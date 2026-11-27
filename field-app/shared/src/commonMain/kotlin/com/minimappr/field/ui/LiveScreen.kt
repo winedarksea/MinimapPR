@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.minimappr.field.FieldLiveViewConfiguration
@@ -47,7 +48,12 @@ fun LiveScreen(serviceStatus: FieldServiceStatus, configuration: FieldLiveViewCo
     Column(verticalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (solo) "Listening solo" else if (session?.isHost == true) "Hosting" else "Joined",
+                when {
+                    solo -> "Listening solo"
+                    session == null -> "Starting…"
+                    session.isHost -> "Hosting"
+                    else -> "Joined"
+                },
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(Modifier.weight(1f))
@@ -55,6 +61,13 @@ fun LiveScreen(serviceStatus: FieldServiceStatus, configuration: FieldLiveViewCo
         }
         StatusStrip(liveStatusLines(session, serviceStatus.classifier, solo))
         RelativePlot(session?.picture, serviceStatus.speciesNames, configuration)
+        if (session?.picture?.coupleBearings?.isNotEmpty() == true) {
+            Text(
+                "Each bearing is drawn twice: two phones can't tell which side of their line a bird is on.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         SpeciesLists(serviceStatus, configuration)
     }
 }
@@ -102,9 +115,11 @@ private fun SpeciesLists(serviceStatus: FieldServiceStatus, configuration: Field
 @Composable
 private fun BirdRow(row: SpeciesRow) {
     Column {
-        Text("${row.commonName}  ${row.scoreText()}", style = MaterialTheme.typography.titleSmall)
-        Text("${row.heardBy.joinToString()} · ${row.ageText()}", style = MaterialTheme.typography.bodyMedium)
-        row.bearingText?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text("${row.commonName}  ${row.scoreText()}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${row.heardBy.joinToString()} · ${row.ageText()}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        row.bearingText?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

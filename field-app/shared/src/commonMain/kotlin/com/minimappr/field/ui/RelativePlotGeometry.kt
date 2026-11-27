@@ -44,6 +44,13 @@ data class RelativePlotModel(
     val entities: List<CouplePlotPoint>,
     val halfWidthM: Double,
     val scaleBarM: Double,
+    /**
+     * True when this phone is node B: the renderer negates x so this phone
+     * is always the left dot, whichever id the session handed out. θ is
+     * mirror-ambiguous about the baseline anyway, so a left-right flip
+     * loses nothing.
+     */
+    val mirrorHorizontally: Boolean,
 )
 
 private const val ENTITY_EXTENT_MARGIN = 1.1
@@ -147,6 +154,7 @@ fun FieldSessionPicture.relativePlotModel(configuration: FieldLiveViewConfigurat
         entities = entityPoints,
         halfWidthM = halfWidth,
         scaleBarM = niceScaleBarLength(2 * halfWidth * configuration.scaleBarTargetFractionOfWidth),
+        mirrorHorizontally = ownNodeId == idB,
     )
 }
 

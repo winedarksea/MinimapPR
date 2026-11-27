@@ -1,5 +1,9 @@
 package com.minimappr.field.ui
 
+import com.minimappr.field.classify.FieldClassifierAvailability
+
+import com.minimappr.field.classify.FieldClassifierStatus
+
 import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.BirdnetV3Label
 import com.minimappr.field.classify.FieldSpeciesNameLookup
@@ -63,9 +67,12 @@ class LivePictureModelTest {
     @Test
     fun bearingTextNamesTheNearerEndAndTheOffLineAngle() {
         val p = picture(emptyList(), emptyList())
-        assertEquals("40° off the line, toward SM-A037F's end (±3°), mirror ambiguous", p.coupleBearingText(bearing(40 * PI / 180, partnerId, null), configuration))
-        assertEquals("30° off the line, toward this phone's end (±3°), mirror ambiguous", p.coupleBearingText(bearing(150 * PI / 180, selfId, null), configuration))
-        assertTrue(p.coupleBearingText(bearing(PI / 2, null, null), configuration).startsWith("broadside"))
+        assertEquals("40° off the line, SM-A037F's end (±3°)", p.coupleBearingText(bearing(40 * PI / 180, partnerId, null), configuration))
+        assertEquals("30° off the line, this phone's end (±3°)", p.coupleBearingText(bearing(150 * PI / 180, selfId, null), configuration))
+        assertEquals("broadside to the line (±3°)", p.coupleBearingText(bearing(PI / 2, null, null), configuration))
+        // At or below the along-the-line threshold the angle is not quoted.
+        assertEquals("along the line, past SM-A037F (±3°)", p.coupleBearingText(bearing(4 * PI / 180, partnerId, null), configuration))
+        assertEquals("along the line past this phone (±3°)", p.shortCoupleBearingText(bearing(178 * PI / 180, selfId, null), configuration))
     }
 
     @Test
@@ -92,6 +99,9 @@ class LivePictureModelTest {
         assertEquals(1.5, model.baselineM)
         assertEquals(configuration.plotMinimumHalfWidthBaselines * 1.5, model.halfWidthM)
         assertEquals(2.0, model.scaleBarM)
+        assertEquals(false, model.mirrorHorizontally, "this phone is node A, already on the left")
+        val partnerView = picture(listOf(bearing(0.7, partnerId, null)), emptyList()).copy(ownNodeId = partnerId)
+        assertEquals(true, assertNotNull(partnerView.relativePlotModel(configuration, names)).mirrorHorizontally, "node B's own phone is flipped onto the left")
         assertEquals(listOf(1.0, 2.0, 5.0, 0.5), listOf(1.4, 2.0, 9.9, 0.7).map(::niceScaleBarLength))
         val solo = FieldSessionPicture(1L, selfId, selfId, 0u, listOf(node(selfId, true, null)), emptyList(), emptyList(), emptyList())
         assertNull(solo.relativePlotModel(configuration, names))
@@ -193,11 +203,21 @@ class LivePictureModelTest {
     fun statusStripIsCompactAndNamesProblemsPlainly() {
         val p = picture(listOf(bearing(0.7, partnerId, null)), emptyList())
         val connected = FieldSessionStatus(transport = FieldLanTransportCounters(connectedPeerCount = 1), isHost = true, picture = p)
-        val lines = liveStatusLines(connected, classifier = null, solo = false)
+        val missing = FieldClassifierStatus(availability = FieldClassifierAvailability.ModelMissing(listOf("model.onnx")))
+        val lines = liveStatusLines(connected, classifier = missing, solo = false)
         assertEquals(listOf("Partner ✓", "Clock not aligned yet", "1.5 m apart"), lines[0].map { it.text })
         assertTrue(lines[1].single().isProblem, "no model is a problem")
         val lost = liveStatusLines(connected.copy(transport = FieldLanTransportCounters()), classifier = null, solo = false)
         assertEquals(StatusSegment("Partner lost", isProblem = true), lost[0][0])
         assertEquals(1, liveStatusLines(null, classifier = null, solo = true).size, "solo has no pair line")
+        val starting = liveStatusLines(null, classifier = null, solo = false).flatten()
+        assertEquals(listOf("Starting session…", "BirdNET starting…"), starting.map { it.text }, "no role, peer or model verdict before the service is up")
+        assertTrue(starting.none { it.isProblem })
+    }
+
+    @Test
+    fun phoneModelsAreTidiedForDisplayOnly() {
+        assertEquals("Pixel 7a", displayPhoneModel("pixel_7a"))
+        assertEquals("SM-A037F", displayPhoneModel("sm-a037f"))
     }
 }

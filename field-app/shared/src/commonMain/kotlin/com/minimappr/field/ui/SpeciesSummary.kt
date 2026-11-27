@@ -42,31 +42,48 @@ fun FieldSessionPicture.phoneName(nodeId: UInt): String {
     val node = nodes.firstOrNull { it.nodeId == nodeId }
     return when {
         nodeId == ownNodeId -> "this phone"
-        node != null && node.platformName.isNotBlank() -> node.platformName
+        node != null && node.platformName.isNotBlank() -> displayPhoneModel(node.platformName)
         else -> "partner"
     }
 }
 
 /**
- * Couple-frame bearing in words. θ is measured from the node_a → node_b
- * axis, so the off-line angle is θ toward B's end and 180° − θ toward A's.
- * A couple cannot tell which side of its line the bird is on. A large σ
- * is worded "direction unclear" rather than a precise-looking angle.
+ * `platform_name` is the lowercased, underscored Build.MODEL (it keys the
+ * per-model config tables, so it stays as is on the wire). For display:
+ * "pixel_7a" → "Pixel 7a", "sm-a037f" → "SM-A037F" (dashed part numbers
+ * are upper case by convention).
+ */
+internal fun displayPhoneModel(platformName: String): String =
+    platformName.split('_').filter { it.isNotEmpty() }.joinToString(" ") { word ->
+        if ('-' in word) word.uppercase() else word.replaceFirstChar { it.uppercase() }
+    }
+
+/**
+ * Couple-frame bearing in words, short enough for one line on a 720 px
+ * phone. θ is measured from the node_a → node_b axis, so the off-line
+ * angle is θ toward B's end and 180° − θ toward A's. Mirror ambiguity is
+ * stated once under the plot rather than on every row. A large σ is
+ * worded "direction unclear" rather than a precise-looking angle.
+ * "40° off the line, SM-A037F's end (±3°)", "along the line, past this
+ * phone (±6°)", "broadside to the line (±18°)".
  */
 fun FieldSessionPicture.coupleBearingText(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): String {
     val sigmaDegrees = (bearing.coneSigmaRad * DEGREES_PER_RADIAN).roundToInt()
     if (bearing.hasLargeSigma(configuration)) return "direction unclear (±$sigmaDegrees°)"
-    val nearer = bearing.nearerNode
-        ?: return "broadside to the line (±$sigmaDegrees°), mirror ambiguous"
-    return "${offLineDegrees(bearing, nearer)}° off the line, toward ${phoneName(nearer)}'s end (±$sigmaDegrees°), mirror ambiguous"
+    val nearer = bearing.nearerNode ?: return "broadside to the line (±$sigmaDegrees°)"
+    val offLine = offLineDegrees(bearing, nearer)
+    if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line, past ${phoneName(nearer)} (±$sigmaDegrees°)"
+    return "$offLine° off the line, ${phoneName(nearer)}'s end (±$sigmaDegrees°)"
 }
 
-/** "40° toward pixel_7a (±3°)", "broadside (±18°)", "direction unclear (±40°)". */
+/** Notification form: "40° toward SM-A037F (±3°)", "along the line past SM-A037F (±6°)", "broadside (±18°)". */
 fun FieldSessionPicture.shortCoupleBearingText(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): String {
     val sigmaDegrees = (bearing.coneSigmaRad * DEGREES_PER_RADIAN).roundToInt()
     if (bearing.hasLargeSigma(configuration)) return "direction unclear (±$sigmaDegrees°)"
     val nearer = bearing.nearerNode ?: return "broadside (±$sigmaDegrees°)"
-    return "${offLineDegrees(bearing, nearer)}° toward ${phoneName(nearer)} (±$sigmaDegrees°)"
+    val offLine = offLineDegrees(bearing, nearer)
+    if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line past ${phoneName(nearer)} (±$sigmaDegrees°)"
+    return "$offLine° toward ${phoneName(nearer)} (±$sigmaDegrees°)"
 }
 
 private fun offLineDegrees(bearing: FieldPictureCoupleBearing, nearer: UInt): Int {

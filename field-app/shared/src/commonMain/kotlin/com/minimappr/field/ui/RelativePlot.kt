@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -46,6 +48,10 @@ private val SCALE_BAR_STROKE = 2.dp
 private val LABEL_DOT_CLEARANCE = 9.dp
 private val LABEL_EDGE_MARGIN = 4.dp
 private val SPECIES_LABEL_GAP = 4.dp
+private val SPECIES_LABEL_PILL_PADDING = 3.dp
+private val SPECIES_LABEL_PILL_CORNER = 4.dp
+/** The label's backing pill: opaque enough to read over wedges, still showing the ray through it. */
+private const val SPECIES_LABEL_PILL_ALPHA = 0.85f
 private const val WEDGE_ALPHA_NEWEST = 0.22f
 private const val RAY_ALPHA_NEWEST = 0.95f
 /** Each older cone is drawn at this fraction of the next newer one's opacity. */
@@ -80,6 +86,7 @@ fun RelativePlot(
     val model = picture?.relativePlotModel(configuration, names)
     // Positional (index 0 = A, 1 = B): a name can never shift onto the other phone.
     val phoneNames = if (picture != null && model != null) listOf(picture.phoneName(model.nodeA), picture.phoneName(model.nodeB)) else emptyList()
+    val screenXSign = if (model?.mirrorHorizontally == true) -1f else 1f
     val textMeasurer = rememberTextMeasurer()
     val colors = MaterialTheme.colorScheme
     val labelStyle = TextStyle(color = colors.onSurface, fontSize = LABEL_TEXT_SP.sp)
@@ -96,7 +103,7 @@ fun RelativePlot(
             }
             val drawable = size.minDimension * (1 - 2 * PLOT_MARGIN_FRACTION)
             val pixelsPerMeter = (drawable / (2 * model.halfWidthM)).toFloat()
-            fun toScreen(point: CouplePlotPoint) = Offset(center.x + point.xM.toFloat() * pixelsPerMeter, center.y - point.yM.toFloat() * pixelsPerMeter)
+            fun toScreen(point: CouplePlotPoint) = Offset(center.x + screenXSign * point.xM.toFloat() * pixelsPerMeter, center.y - point.yM.toFloat() * pixelsPerMeter)
             // Rays must reach the far corner of a non-square canvas.
             val rayLengthM = sqrt((size.width * size.width + size.height * size.height).toDouble()) / 2 / pixelsPerMeter
             val newestCone = model.cones.firstOrNull { it.ageRank == 0 }
@@ -104,7 +111,7 @@ fun RelativePlot(
                 // Oldest first so the newest draws on top.
                 model.cones.sortedByDescending { it.ageRank }.forEach { cone -> drawCone(cone, rayLengthM, colors.tertiary, ::toScreen) }
                 newestCone?.newestSpeciesLabel?.let { label ->
-                    drawSpeciesLabelOnBothRays(textMeasurer, label, newestCone, model.halfWidthM, speciesLabelStyle, ::toScreen)
+                    drawSpeciesLabelOnBothRays(textMeasurer, label, newestCone, model.halfWidthM, speciesLabelStyle, colors.surface, ::toScreen)
                 }
             }
             model.entities.forEach { drawCircle(colors.secondary, ENTITY_DOT_RADIUS.toPx(), toScreen(it)) }
@@ -112,7 +119,12 @@ fun RelativePlot(
             val phoneB = toScreen(CouplePlotPoint(model.baselineM / 2, 0.0))
             drawLine(colors.outline, phoneA, phoneB, BASELINE_STROKE.toPx())
             listOf(phoneA, phoneB).forEach { drawCircle(colors.primary, PHONE_DOT_RADIUS.toPx(), it) }
-            drawPhoneLabels(textMeasurer, phoneNames, phoneA, phoneB, labelStyle)
+            // Label placement expects screen order (left dot first).
+            if (phoneA.x <= phoneB.x) {
+                drawPhoneLabels(textMeasurer, phoneNames, phoneA, phoneB, labelStyle)
+            } else {
+                drawPhoneLabels(textMeasurer, phoneNames.reversed(), phoneB, phoneA, labelStyle)
+            }
             drawScaleBar(model, pixelsPerMeter, textMeasurer, labelStyle, colors.onSurface)
         }
     }
@@ -158,23 +170,29 @@ private fun DrawScope.drawSpeciesLabelOnBothRays(
     cone: PlotCone,
     halfWidthM: Double,
     style: TextStyle,
+    pillColor: Color,
     toScreen: (CouplePlotPoint) -> Offset,
 ) {
     val layout = textMeasurer.measure(label, style)
+    val pad = SPECIES_LABEL_PILL_PADDING.toPx()
     val radiusM = halfWidthM * SPECIES_LABEL_RADIUS_FRACTION
     val gap = SPECIES_LABEL_GAP.toPx()
     listOf(1.0, -1.0).forEach { ySign ->
         val anchor = toScreen(CouplePlotPoint(radiusM * cos(cone.coneAngleRad), ySign * radiusM * sin(cone.coneAngleRad)))
-        // Beside the ray, away from the plot's vertical centre line, kept inside the canvas.
-        val left = if (cos(cone.coneAngleRad) >= 0) anchor.x + gap else anchor.x - gap - layout.size.width
+        // Beside the ray, away from the plot's vertical centre line (in screen terms, so a mirrored plot works), kept inside the canvas.
+        val left = if (anchor.x >= center.x) anchor.x + gap else anchor.x - gap - layout.size.width
         val top = if (ySign > 0) anchor.y - layout.size.height - gap else anchor.y + gap
-        drawText(
-            layout,
-            topLeft = Offset(
-                left.coerceIn(gap, (size.width - gap - layout.size.width).coerceAtLeast(gap)),
-                top.coerceIn(gap, (size.height - gap - layout.size.height).coerceAtLeast(gap)),
-            ),
+        val topLeft = Offset(
+            left.coerceIn(gap + pad, (size.width - gap - pad - layout.size.width).coerceAtLeast(gap + pad)),
+            top.coerceIn(gap + pad, (size.height - gap - pad - layout.size.height).coerceAtLeast(gap + pad)),
         )
+        drawRoundRect(
+            pillColor.copy(alpha = SPECIES_LABEL_PILL_ALPHA),
+            topLeft = Offset(topLeft.x - pad, topLeft.y - pad),
+            size = Size(layout.size.width + 2 * pad, layout.size.height + 2 * pad),
+            cornerRadius = CornerRadius(SPECIES_LABEL_PILL_CORNER.toPx()),
+        )
+        drawText(layout, topLeft = topLeft)
     }
 }
 

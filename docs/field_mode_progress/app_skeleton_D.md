@@ -181,3 +181,12 @@ New `FieldLiveViewConfiguration` keys: `largeBearingSigmaDegrees`, `duplicateBea
 - Most calls at this geometry come out "broadside" (`nearer_node` null) with σ 9–30°; whether that is the speaker being near the perpendicular bisector or the core's broadside threshold being wide is a core/bench question.
 - An angle near the axis reads "0° off the line" (endfire); fine but could say "along the line".
 - Species-list bearing text still wraps to two lines on both phones; a shorter wording ("40° toward X's end, ±3°, either side") would save a line per row.
+
+## Refinement pass (after the informal live check)
+- **This phone is always the left dot.** `RelativePlotModel.mirrorHorizontally` is true when this phone is node B (the core's node A is the lower id, which changes between sessions); the renderer negates x. Couple bearings are mirror-ambiguous anyway, so the flip loses nothing. The two phones' plots are now mirror images, each with itself on the left.
+- **Bearing wording, one line per row:** "52° off the line, SM-A037F's end (±26°)", "along the line, past this phone (±6°)" at or below `alongTheLineMaximumOffLineDegrees` (10°; replaces "0° off the line"), "broadside to the line (±11°)". "Mirror ambiguous" moved from every row to one caption under the plot. Rows are `maxLines = 1` with ellipsis.
+- **Plot species label** sits on a translucent surface-coloured pill so it reads over rays and wedges.
+- **Phone names for display:** `platform_name` stays the lowercased Build.MODEL key on the wire; the UI shows "Pixel 7a" / "SM-A037F".
+- **No dark launch flash:** window theme `Theme.Material.Light.NoActionBar` to match the always-light Compose scheme.
+- **Startup state:** before the service has built the session, the Live screen says "Starting…" / "Starting session…" / "BirdNET starting…" instead of the joiner's "Connecting to host" and a red "model missing". The runner now publishes an explicit `ModelMissing` classifier status when there is no model, so null only means "not probed yet".
+- Verified live on both phones (7a host, A03s joined, 0.53 m apart, fixture clips at volume 55).

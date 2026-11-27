@@ -24,7 +24,7 @@
         android:usesCleartextTraffic="true"
         android:label="@string/field_app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <!-- singleTop: a second am-start launch (mode extras) reaches onNewIntent
              instead of stacking activities. -->

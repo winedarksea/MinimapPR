@@ -17,7 +17,9 @@ data class StatusSegment(val text: String, val isProblem: Boolean = false)
  * failure if any. Problems are spelled out in plain words.
  */
 fun liveStatusLines(session: FieldSessionStatus?, classifier: FieldClassifierStatus?, solo: Boolean): List<List<StatusSegment>> = buildList {
-    if (!solo) add(pairStatusSegments(session))
+    // Before the service has built the session there is no role or peer yet:
+    // say so, instead of a joiner's "Connecting to host" on the host's phone.
+    if (!solo) add(if (session == null) listOf(StatusSegment("Starting session…")) else pairStatusSegments(session))
     add(classifierStatusSegments(classifier))
     session?.failure?.let { add(listOf(StatusSegment("Stopped: $it", isProblem = true))) }
 }
@@ -48,7 +50,8 @@ internal fun FieldSessionStatus.baselineMeters(): Double? =
 
 private fun classifierStatusSegments(classifier: FieldClassifierStatus?): List<StatusSegment> {
     val modelMissing = StatusSegment("BirdNET model missing: sounds are detected but not named", isProblem = true)
-    if (classifier == null) return listOf(modelMissing)
+    // No status yet means the worker has not started (service still coming up), not a missing model.
+    if (classifier == null) return listOf(StatusSegment("BirdNET starting…"))
     val state = when (val availability = classifier.availability) {
         is FieldClassifierAvailability.Ready -> StatusSegment("BirdNET $CHECK_MARK")
         FieldClassifierAvailability.ModelPresentNotLoaded -> StatusSegment("BirdNET loads on the first sound")

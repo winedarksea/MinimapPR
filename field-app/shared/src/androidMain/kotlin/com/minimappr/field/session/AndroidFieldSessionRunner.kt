@@ -84,8 +84,11 @@ class AndroidFieldSessionRunner(
     private var classifierBridge: FieldSessionClassifierBridge? = null
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
 
-    /** Null when the model is missing (Stage-1 only). Set before the controller is published. */
-    val classifierStatus: StateFlow<FieldClassifierStatus>? get() = classifierBridge?.status
+    /** With no model there is no bridge; a fixed ModelMissing status says so (null would read as "not started yet"). */
+    private var modelMissingClassifierStatus: StateFlow<FieldClassifierStatus>? = null
+
+    /** Null only before [start] has probed the model. Set before the controller is published. */
+    val classifierStatus: StateFlow<FieldClassifierStatus>? get() = classifierBridge?.status ?: modelMissingClassifierStatus
     val speciesNames: StateFlow<FieldSpeciesNameLookup> = mutableSpeciesNames.asStateFlow()
 
     val captureSourceName: String? get() = rig?.capture?.activeAudioSourceName
@@ -122,6 +125,7 @@ class AndroidFieldSessionRunner(
                 sessionController.reportClassification(window, species)
             }
         } else {
+            modelMissingClassifierStatus = MutableStateFlow(FieldClassifierStatus(availability = classifier.currentAvailability())).asStateFlow()
             null
         }
         classifierBridge = bridge

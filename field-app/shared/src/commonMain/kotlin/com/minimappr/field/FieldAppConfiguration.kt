@@ -168,6 +168,11 @@ data class FieldLiveViewConfiguration(
      */
     val largeBearingSigmaDegrees: Double = 35.0,
     /**
+     * An off-line angle at or below this is worded "along the line" rather
+     * than "3° off the line": at bench σ (≥ 5°) a few degrees is noise.
+     */
+    val alongTheLineMaximumOffLineDegrees: Int = 10,
+    /**
      * Same-label bearings whose call centres lie within this of each other
      * are one call (overlapping classification windows give two
      * detections); only the smallest-σ one is shown.
