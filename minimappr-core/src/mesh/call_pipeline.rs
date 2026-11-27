@@ -17,7 +17,7 @@ use super::clip_budget::IslandClipBudget;
 use crate::onset_clustering::attribution_cascade::LocoRerunBudget;
 use super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::couple_bearing::{estimate_couple_bearing, COUPLE_NODE_COUNT};
-use super::event_matcher::{merge_species, EventMatcher, MatchDecision};
+use super::event_matcher::{merge_species, DetectionToMatch, EventMatcher, MatchDecision};
 use super::readiness_selection::{select_clip_nodes, ReadinessCandidate};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
@@ -89,15 +89,32 @@ impl CallPipeline {
         let half_window_s = config.clip_half_window_s
             + island_aperture_m(ctx, island_id) / ctx.config.island_sync.sound_speed_mps
             + config.inter_node_delay_margin_s;
-        let decision = ctx.config.matcher.clone();
-        match self.matcher.decide(island_id, centre_reference_s, half_window_s, &detection.species_scores, &decision) {
+        let clock_domain_node_count = ctx
+            .present
+            .iter()
+            .filter(|node| **node == detection.node_id || ctx.engine.share_clock_domain(**node, detection.node_id))
+            .count();
+        let candidate = DetectionToMatch {
+            island_id,
+            node_id: detection.node_id,
+            centre_reference_s,
+            half_window_s,
+            species_scores: &detection.species_scores,
+            fold_same_node_duplicates: clock_domain_node_count <= COUPLE_NODE_COUNT,
+        };
+        match self.matcher.decide(&candidate, &ctx.config.matcher) {
             MatchDecision::BelowThreshold => Vec::new(),
-            MatchDecision::MergedInto { call_id } => {
+            decision @ (MatchDecision::MergedInto { call_id } | MatchDecision::SameNodeDuplicateOf { call_id }) => {
+                // A call already localized keeps its record: a late merge
+                // adds nothing to log and never opens a second call.
                 if let Some(call) = self.pending.iter_mut().find(|call| call.call_id == call_id) {
                     merge_species(&mut call.species_belief, &detection.species_scores);
                     call.detections.push((detection.node_id, detection.local_sequence));
                 }
                 self.counters.detections_merged_into_calls += 1;
+                if matches!(decision, MatchDecision::SameNodeDuplicateOf { .. }) {
+                    self.counters.same_node_duplicate_detections_folded += 1;
+                }
                 Vec::new()
             }
             MatchDecision::NewCall { call_id } => {

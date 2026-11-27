@@ -145,3 +145,25 @@ The widened band is cut to `maximum_call_band_width_hz` (8 kHz) about its centre
 - `classification_window_pcm` stays, documented as the boxed form.
 - The change is additive, so `FIELD_FFI_SURFACE_VERSION` stays 4.
 - The Kotlin half is in `app_skeleton_D.md`.
+
+## Host-side duplicate-call merge (2026-11-27)
+
+Closes the open item from review fix 1: one phone's overlapping windows classified one call twice, so the host opened two calls and logged two `CoupleBearing` entries (FFI test: 4 bearings for 3 calls).
+
+- **Where:** `EventMatcher::decide` (`mesh/event_matcher.rs`), the host's detection → call grouping, before any readiness query or clip fetch. The duplicate never opens a call, so no second clip fetch and no second bearing. Deduping at couple-bearing emission would have fetched clips twice and could not fix calls with a full fix.
+- **Rule:** the existing coverage rule (centre within the call's shared half-window, any node and species) runs first. Then a detection folds into a remembered call when the **same node** already reported into it, with the **same top label**, and the two window centres are within `MatcherConfig::same_node_duplicate_centre_separation_s` (2 s). Merged detections join the call's member list, so a chain of overlapping windows keeps folding. The decision is `MatchDecision::SameNodeDuplicateOf`, counted in `CallPipelineCounters::same_node_duplicate_detections_folded` (also in `detections_merged_into_calls`).
+- **Couple islands only.** `on_detection` sets `DetectionToMatch::fold_same_node_duplicates` when the node's clock domain among present nodes holds ≤ `COUPLE_NODE_COUNT` (2) nodes, i.e. when the call can only end as a couple bearing. With ≥ 3 nodes each call gets a fix and duplicate fixes bind to one entity by position, so folding only loses calls. Measured first with the fold unconditional: nightly `countersinging_pair` (6 phones, two cardinals answering 1.6 s apart) changed on 7 of 19 seeds. Seed 500023 dropped to one pinpointed bird because the second cardinal's answers were folded into the first's calls. With the gate, the nightly output matches the fold-disabled run (see Tests).
+- **Why 2 s:** the scheduler cuts windows ≥ window − pre-roll − coverage (1.5 s) apart; a call held whole by both windows puts their centres < window − pre-roll − call length apart (2.1 s for a 0.4 s call). 2 s matches the app's display dedupe in `CoupleBearingSelection.kt`, so core and UI agree.
+- **Which window wins:** the first one to arrive, which is the earlier window (it is cut first). It keeps its clip fetch and bearing; the duplicate only max-merges its species into the call's belief (if the call is still pending). A duplicate arriving after the call completed is folded without touching the logged record. There is no "better σ replaces the first" step: the second detection is never localized, so there is no σ to compare.
+- `MatcherConfig` moved from `config.rs` into `event_matcher.rs` (re-exported from `config`), like `CoupleBearingConfig`, keeping `config.rs` under 500 lines.
+- **Costs / open:**
+  - A genuinely second call of the same species from one node within 2 s is not localized on its own. Window metadata cannot tell it from a duplicate.
+  - Same node only. A duplicate seen as an earlier window on one phone and a trigger window on the other still opens two calls if the centres are > the shared half-window (≈ 0.85 s) apart; not seen in the tests.
+  - Raw `DetectionEvent`s are still logged per window, so `recent_detections` in the session picture still shows both (5 detections for 3 calls in the FFI test). Only calls and bearings are deduplicated.
+  - Noticed, not changed: the clip is the window centre ± 0.75 s (+ aperture, margin), but with a 0.5 s pre-roll the trigger onset sits 1.0 s before a trigger window's centre, outside the clip. Bearings were right anyway (later onset frames), but centring clips on the trigger rather than the window would be more robust.
+- **Tests:**
+  - `event_matcher` unit tests: the FFI case (centres 26.42 s / 28.04 s, same node and label → one call, third window chains); the negatives (other node, other label, other island, beyond the separation → new calls); and the gate off (≥ 3-node island → two calls).
+  - `couple_session.rs` now asserts one bearing per call: 3 calls → 3 bearings on host and joiner. σ honesty: 18/18 within 2σ (was 24/24 with the duplicates). θ unchanged (45.51–45.52° vs 45.50°, 134.48–134.49° vs 134.50°).
+  - `cargo test -p minimappr-core -p minimappr-ffi`: all green (core lib 382 passed, 1 ignored).
+  - mesh-sim `pr_seeds` (release): 27/27, couple honesty 133/133 within 2σ. Nightly `audio_entity_scenarios` couple tests (`couples`, `couple_bearing`, honesty): pass, 133/133. The other nightly scenarios fail as already recorded in `closeout_D.md`, identically with the rule disabled.
+  - wasm `minimappr-frontend --features field-pwa`: builds.

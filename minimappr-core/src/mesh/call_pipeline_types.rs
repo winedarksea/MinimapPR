@@ -247,6 +247,9 @@ pub struct CallPipelineCounters {
     pub couple_bearings_estimated: u64,
     pub couple_bearings_failed: u64,
     pub detections_merged_into_calls: u64,
+    /// Of those, a node's overlapping window classifying a call it already
+    /// reported (`MatcherConfig::same_node_duplicate_centre_separation_s`).
+    pub same_node_duplicate_detections_folded: u64,
     /// Calls held for a round because a clip's clock σ at the call was
     /// far above a round's pick σ (a one-round model after a membership change).
     pub calls_held_for_clock_model: u64,

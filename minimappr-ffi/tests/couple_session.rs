@@ -125,6 +125,9 @@ fn source_at(angle_rad: f64, range_m: f64) -> [f64; 2] {
 }
 
 fn assert_couple_picture(picture: &FieldSessionPicture, source: [f64; 2], who: &str) {
+    // One bearing per call: a phone's overlapping windows classify a call
+    // twice (the host's matcher folds the duplicate into the first call).
+    assert_eq!(picture.couple_bearings.len(), COUPLE_CALL_STARTS_S.len(), "{who}: one bearing per call: {:#?}", picture.couple_bearings);
     let bearing = picture.couple_bearings.last().unwrap_or_else(|| panic!("{who}: no couple bearing: {picture:#?}"));
     assert_eq!((bearing.node_a, bearing.node_b), (HOST_NODE_ID, JOINER_NODE_ID), "{who}");
     let nearer = expected_nearer_node(source);

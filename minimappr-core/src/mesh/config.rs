@@ -11,6 +11,7 @@ use crate::sync::chirp_waveform::{ChirpWaveformKind, StereoOutputChannel, DEFAUL
 use crate::sync::clock_graph::ClockGraphConfig;
 
 use super::couple_bearing::CoupleBearingConfig;
+pub use super::event_matcher::MatcherConfig;
 use super::speaker_geometry::SpeakerGeometryConfig;
 use super::MeshMilliseconds;
 
@@ -65,27 +66,6 @@ impl Default for EventLogConfig {
             outbox_capacity: 4_096,
             upload_batch_detections: 64,
             catch_up_retry_interval_ms: 1_000,
-        }
-    }
-}
-
-/// Event matcher: which detections start a localization.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MatcherConfig {
-    /// Plan's "localize-to-track" threshold on the top species score.
-    pub localize_to_track_score: f32,
-    /// Pending calls beyond this drop the oldest (counted, never silent).
-    pub pending_call_capacity: usize,
-    /// Completed call windows remembered so a covered detection merges.
-    pub remembered_window_count: usize,
-}
-
-impl Default for MatcherConfig {
-    fn default() -> Self {
-        Self {
-            localize_to_track_score: 0.5,
-            pending_call_capacity: 8,
-            remembered_window_count: 32,
         }
     }
 }
