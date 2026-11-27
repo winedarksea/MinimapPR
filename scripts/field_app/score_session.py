@@ -13,7 +13,14 @@ session_clock_mapping.py), matches detections to clips, and reports:
   tell "nothing triggered" from "classified, nothing found";
 - with --phone-a-xy/--phone-b-xy/--speaker-xy (metres, local frame): each
   couple bearing's cone-angle error, both mirror rays' errors and which side
-  was right, the TDOA error against σ, and whether nearer_node was right.
+  was right, the TDOA error against σ, and whether nearer_node was right;
+  when the speaker sits on the phone line beyond one end, a coarse side
+  check (nearer_node and the sign of τ both point at that end);
+- with round-2 pictures (``calls[]``): per clip, calls counted on each phone
+  vs the expected count (``--sources call_spacing`` clips carry one), and
+  couple bearings per call (target ≤ 1); and the distribution of the
+  bearings' ``first_detected_onset_offset_s``. Older dumps without these
+  keys score as before, with the call section marked absent.
 
 Examples:
   score_session.py --playlist-log data/field_app/X_playback.jsonl --pulls data/field_app/X_pulls.jsonl
@@ -32,7 +39,8 @@ import time
 from pathlib import Path
 
 from birdnet_v3_label_lookup import BirdnetV3LabelTable, load_birdnet_v3_label_table, resolve_label_csv_path
-from couple_bearing_geometry import DEFAULT_SIGMA_MULTIPLE, DEFAULT_TEMPERATURE_C, speed_of_sound_m_per_s
+from call_scoring import CallMatchSettings, onset_offset_distribution, score_calls
+from couple_bearing_geometry import DEFAULT_PLACEMENT_TOLERANCE_DEG, DEFAULT_SIGMA_MULTIPLE, DEFAULT_TEMPERATURE_C, speed_of_sound_m_per_s
 from session_clock_mapping import PullClockSample, estimate_session_to_mac_offset, manual_offset
 from session_picture_parsing import SEAM_COUNTER_NAMES, parse_session_picture
 from session_picture_pulls import (
@@ -71,11 +79,12 @@ def summarise_session(
     offset_search_s: float | None = None,
     use_refined_offset: bool = False,
     geometry: dict | None = None,
+    call_settings: CallMatchSettings | None = None,
 ) -> dict:
     """Pure scoring core (no adb): pulls + playlist log → report dict.
 
     ``geometry``: {"phone_a_xy", "phone_b_xy", "speaker_xy", "phone_a_role",
-    "speed_of_sound_m_per_s", "sigma_multiple"}.
+    "speed_of_sound_m_per_s", "sigma_multiple"[, "placement_tolerance_deg"]}.
     """
     clips = played_clips_from_log(playlist_records)
     node_id_by_role: dict[str, int] = {}
@@ -86,6 +95,8 @@ def summarise_session(
     # the earlier one.
     detections_by_key = {}
     bearings_by_key = {}
+    # Calls are kept per phone: "both phones show the expected calls" is the check.
+    calls_by_role: dict[str, dict] = {}
     clock_samples = []
     for record in pull_records:
         if record.get("session_picture") is None:
@@ -102,6 +113,10 @@ def summarise_session(
             detections_by_key[detection.deduplication_key()] = detection
         for bearing in picture.couple_bearings:
             bearings_by_key[bearing.deduplication_key()] = bearing
+        if picture.has_calls_key and role:
+            role_calls = calls_by_role.setdefault(role, {})
+            for call in picture.calls:
+                role_calls[call.deduplication_key()] = call
         if picture.session_time_s is not None and record.get("mac_before_s") is not None:
             clock_samples.append(PullClockSample(record["mac_before_s"], record["mac_after_s"], picture.session_time_s))
     detections = list(detections_by_key.values())
@@ -157,7 +172,10 @@ def summarise_session(
                 positions[node_id_by_role[role]] = xy
         report["bearings"] = score_bearings(
             bearings, clips, clock,
-            GeometryInput(positions, geometry["speaker_xy"], geometry["speed_of_sound_m_per_s"], geometry["sigma_multiple"]),
+            GeometryInput(
+                positions, geometry["speaker_xy"], geometry["speed_of_sound_m_per_s"], geometry["sigma_multiple"],
+                geometry.get("placement_tolerance_deg", DEFAULT_PLACEMENT_TOLERANCE_DEG),
+            ),
             settings, label_table,
         )
         report["bearings"]["sigma_multiple"] = geometry["sigma_multiple"]
@@ -165,6 +183,16 @@ def summarise_session(
         report["bearings"]["phone_b"] = {"role": phone_b_role, "node_id": node_id_by_role.get(phone_b_role)}
     else:
         report["bearings"] = {"bearing_count": len(bearings), "note": "pass --phone-a-xy/--phone-b-xy/--speaker-xy to score"}
+
+    slack_s = settings.match_tolerance_s + clock.half_width_s
+    if calls_by_role:
+        report["calls"] = score_calls(
+            {role: list(calls.values()) for role, calls in calls_by_role.items()}, node_id_by_role, bearings, clips, clock, slack_s,
+            call_settings or CallMatchSettings(),
+        )
+    else:
+        report["calls"] = {"absent": "no pull carried a calls[] key (pre-round-2 picture)"}
+    report["onset_offsets"] = onset_offset_distribution(bearings)
     return report
 
 
@@ -229,7 +257,64 @@ def format_report(report: dict) -> str:
             )
     elif bearings.get("note"):
         lines.append(f"  {bearings['note']}")
+    if "coarse_side" in bearings:
+        lines.append(_format_coarse_side(bearings["coarse_side"]))
+    lines += _format_calls(report.get("calls", {}))
+    lines.append(_format_onset_offsets(report.get("onset_offsets", {})))
     return "\n".join(lines)
+
+
+def _format_coarse_side(side: dict) -> str:
+    placements = ", ".join(f"{name} {count}" for name, count in side["placement_counts"].items()) or "none"
+    text = f"  coarse side: speaker placement {placements}"
+    if side["end_fire_bearings"]:
+        verdict = "OK" if side["end_fire_side_ok"] else "WRONG SIDE"
+        text += (f"; end-fire {side['end_fire_bearings']}: nearer_node right {side['nearer_node_correct']}, "
+                 f"τ sign right {side['tau_sign_correct']}, both {side['both_correct']} [{verdict}]")
+    if "broadside_bearings" in side:
+        text += f"; broadside median cone {side['broadside_median_reported_cone_deg']:.1f}°"
+    return text
+
+
+def _format_calls(calls: dict) -> list[str]:
+    if "absent" in calls:
+        return [f"\ncalls: {calls['absent']}"]
+    if not calls:
+        return []
+    roles = sorted(calls["phones"])
+    totals = ", ".join(f"{role} {calls['phones'][role]['calls']} ({calls['phones'][role]['calls_outside_clips']} outside clips)" for role in roles)
+    target = calls["bearings_per_call_target_met"]
+    lines = [
+        f"\ncalls: {totals}; bearings per call ≤ {calls['bearings_per_call_target']:g}: {_format(target)}; "
+        f"max bearings on one expected call {_format(calls['max_bearings_per_expected_call'])}; "
+        f"bearings with no linked call {_format(calls['bearings_without_linked_call'])}",
+    ]
+    if calls["clips_with_call_truth"]:
+        matches = ", ".join(f"{role} {calls['call_count_matches_by_role'][role]}/{calls['clips_with_call_truth']}" for role in roles)
+        lines.append(f"  clips with the expected call count: {matches}")
+    header = "  " + f"{'clip':32s} {'exp':>4s} " + " ".join(f"{role + ' calls':>11s}" for role in roles) + f" {'bearings':>8s} {'b/call':>6s} {'lag s':>6s} per expected call: offset " + "/".join(roles) + " calls|bearings"
+    lines.append(header)
+    for row in calls["clips"]:
+        per_call = ""
+        if "per_expected_call" in row:
+            per_call = "  ".join(
+                f"{entry['onset_offset_s']:.1f}s:" + "/".join(str(entry["calls_by_role"][role]) for role in roles) + f"|{entry['bearings']}"
+                for entry in row["per_expected_call"]
+            )
+        counts = " ".join(f"{row['calls_by_role'][role]:>5d} ({row['heard_by_role'][role]:>2d} h)" for role in roles)
+        lines.append(
+            f"  {row['file'][:32]:32s} {_format(row['expected_call_count']):>4s} {counts} {row['bearings']:>8d} "
+            f"{_format(row['bearings_per_call'], 2):>6s} {_format(row.get('playback_lag_s'), 2):>6s} {per_call}"
+        )
+    return lines
+
+
+def _format_onset_offsets(distribution: dict) -> str:
+    if not distribution.get("count"):
+        return f"first_detected_onset_offset_s: none reported ({distribution.get('bearings_without_value', 0)} bearings without it)"
+    percentiles = distribution["percentiles_s"]
+    return (f"first_detected_onset_offset_s over {distribution['count']} bearings: min {distribution['minimum_s']:.3f}, "
+            f"p25 {percentiles['p25']:.3f}, median {percentiles['p50']:.3f}, p75 {percentiles['p75']:.3f}, max {distribution['maximum_s']:.3f} s")
 
 
 def add_scoring_arguments(parser: argparse.ArgumentParser, include_temperature: bool = True) -> None:
@@ -246,6 +331,8 @@ def add_scoring_arguments(parser: argparse.ArgumentParser, include_temperature: 
     if include_temperature:
         group.add_argument("--temperature-c", type=float, default=DEFAULT_TEMPERATURE_C)
     group.add_argument("--sigma-multiple", type=float, default=DEFAULT_SIGMA_MULTIPLE)
+    group.add_argument("--placement-tolerance-deg", type=float, default=DEFAULT_PLACEMENT_TOLERANCE_DEG,
+                       help="speaker within this of the phone line (beyond an end) counts as end-fire for the side check")
 
 
 def geometry_from_arguments(arguments: argparse.Namespace) -> dict | None:
@@ -257,7 +344,7 @@ def geometry_from_arguments(arguments: argparse.Namespace) -> dict | None:
     return {
         "phone_a_xy": arguments.phone_a_xy, "phone_b_xy": arguments.phone_b_xy, "speaker_xy": arguments.speaker_xy,
         "phone_a_role": arguments.phone_a_role, "speed_of_sound_m_per_s": speed_of_sound_m_per_s(arguments.temperature_c),
-        "sigma_multiple": arguments.sigma_multiple,
+        "sigma_multiple": arguments.sigma_multiple, "placement_tolerance_deg": arguments.placement_tolerance_deg,
     }
 
 

@@ -134,7 +134,7 @@ No audio was played during development. The only live macOS call was a read of t
 
 ## Open items
 
-- Not yet run against a real phone dump; the contract test is built from the Kotlin serialiser's code, not a captured line.
+- ~~Not yet run against a real phone dump.~~ Done: the scorer has run on a real two-phone dump, `data/field_phase1/20261127_skeleton_smoke_session/` (in this worktree, gitignored under `data/*`; 82 pulls, 20 detections, 17 couple bearings; its `*_score.json` is the output). Re-scored unchanged after the round-2 parser changes (`app_round2_D.md`).
 - The `push_birdnet_model.sh` interface is assumed to be `<serial>` with `$ADB` honoured.
 - `devices.json` `session_roles.join` is still `pixel10proxl`. Use `--joiner-device sm_a037f` for the A03s, or change the default once the A03s is the standard joiner.
 - Bluefin "expected" species are the server's v2.4 labels, so a miss on those clips may be the server's error, not the phone's.

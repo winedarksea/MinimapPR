@@ -5,7 +5,11 @@ the phone side (FFI ``FieldSessionPicture`` -> Phase D dumpsys line) is a
 one-file edit here. Every lookup is defensive: snake_case or camelCase keys,
 missing optional fields become ``None``, and session times are accepted in
 ns, ms or s. The expected shape is documented in
-``docs/field_mode_progress/app_skeleton_C.md``.
+``docs/field_mode_progress/app_skeleton_C.md``; the round-2 call keys
+(``calls[]``, per-detection ``call_id`` / anchor onset, per-bearing call
+onset / ``first_detected_onset_offset_s``, node ``display_name``) are in
+``docs/field_mode_progress/app_round2_D.md``. All of them are optional, so
+pre-round-2 dumps parse unchanged.
 
 Session time is the host phone's CLOCK_MONOTONIC (``System.nanoTime``), the
 clock every ``FieldMeshDevice`` call takes; joiners run the host's clock via
@@ -61,6 +65,16 @@ def _optional_int(value) -> int | None:
         return None
 
 
+def time_keys_with_divisor(base_name: str) -> tuple[tuple[str, float], ...]:
+    """``<base>_ns`` / ``<base>_ms`` / ``<base>_s`` spellings of one timestamp."""
+    return ((f"{base_name}_ns", NANOSECONDS_PER_SECOND), (f"{base_name}_ms", MILLISECONDS_PER_SECOND), (f"{base_name}_s", 1.0))
+
+
+ANCHOR_ONSET_TIME_KEYS = time_keys_with_divisor("anchor_onset_session_time")
+CALL_ONSET_TIME_KEYS = time_keys_with_divisor("call_onset_session_time")
+ONSET_TIME_KEYS = time_keys_with_divisor("onset_session_time")
+
+
 def session_time_s(record: dict, keys_with_divisor=SESSION_TIME_KEYS_WITH_DIVISOR) -> float | None:
     for name, divisor in keys_with_divisor:
         value = _optional_float(lookup(record, name))
@@ -74,6 +88,7 @@ class PictureNode:
     node_id: int
     east_m: float | None
     north_m: float | None
+    display_name: str | None = None
 
 
 # Session times are re-derived on every pull from refitted clock models, and
@@ -90,6 +105,8 @@ class PictureDetection:
     common_name: str | None
     scientific_name: str | None
     session_time_s: float | None  # first sample of the classified window
+    call_id: int | None = None  # host call this detection was folded into
+    anchor_onset_session_time_s: float | None = None  # strongest Stage-1 onset in the window
 
     def deduplication_key(self) -> tuple:
         # One detection appears in every pull until it ages out of the rolling
@@ -112,6 +129,33 @@ class PictureCoupleBearing:
     nearer_node: int | None
     label_id: int | None
     session_time_s: float | None  # centre of the call, not a window start
+    call_onset_session_time_s: float | None = None
+    # First onset the bearing solve detected, minus the nominal clip start
+    # (call onset − clip pre-onset, 0.25 s): ≈ 0.25 when the clip is centred right.
+    first_detected_onset_offset_s: float | None = None
+
+    def deduplication_key(self) -> tuple:
+        return (self.host_node_id, self.call_id)
+
+    def call_time_s(self) -> float | None:
+        """Best point time for the call: its onset when known, else the centre."""
+        return self.call_onset_session_time_s if self.call_onset_session_time_s is not None else self.session_time_s
+
+
+@dataclass(frozen=True)
+class PictureCall:
+    """One host-identified call: every detection the host matched to it."""
+
+    call_id: int | None
+    host_node_id: int | None
+    label_id: int | None
+    common_name: str | None
+    best_score: float | None
+    node_ids: tuple[int, ...]
+    detection_count: int | None
+    onset_session_time_s: float | None
+    localizable: bool | None
+    bearing_call_id: int | None  # the couple bearing's call_id, when one was solved
 
     def deduplication_key(self) -> tuple:
         return (self.host_node_id, self.call_id)
@@ -142,6 +186,10 @@ class SessionPicture:
     classifier: ClassifierHealth | None = None
     seam: SeamCounters | None = None
     host_node_id: int | None = None
+    calls: list[PictureCall] = field(default_factory=list)
+    # False on pre-round-2 pictures, which have no calls key at all (an empty
+    # list means "no calls yet", which is different).
+    has_calls_key: bool = False
 
 
 def parse_detection(record: dict) -> PictureDetection:
@@ -153,6 +201,8 @@ def parse_detection(record: dict) -> PictureDetection:
         common_name=lookup(record, "common_name", "label", "label_name", "species"),
         scientific_name=lookup(record, "scientific_name"),
         session_time_s=session_time_s(record),
+        call_id=_optional_int(lookup(record, "call_id")),
+        anchor_onset_session_time_s=session_time_s(record, ANCHOR_ONSET_TIME_KEYS),
     )
 
 
@@ -170,6 +220,28 @@ def parse_couple_bearing(record: dict, host_node_id: int | None = None) -> Pictu
         nearer_node=_optional_int(lookup(record, "nearer_node", "nearer_node_id")),
         label_id=_optional_int(lookup(record, "label_id")),
         session_time_s=session_time_s(record),
+        call_onset_session_time_s=session_time_s(record, CALL_ONSET_TIME_KEYS),
+        first_detected_onset_offset_s=_optional_float(lookup(record, "first_detected_onset_offset_s")),
+    )
+
+
+def _optional_bool(value) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+def parse_call(record: dict, host_node_id: int | None = None) -> PictureCall:
+    node_ids = lookup(record, "node_ids", default=[])
+    return PictureCall(
+        call_id=_optional_int(lookup(record, "call_id")),
+        host_node_id=host_node_id,
+        label_id=_optional_int(lookup(record, "label_id")),
+        common_name=lookup(record, "common_name"),
+        best_score=_optional_float(lookup(record, "best_score", "score")),
+        node_ids=tuple(node_id for node_id in map(_optional_int, node_ids if isinstance(node_ids, list) else []) if node_id is not None),
+        detection_count=_optional_int(lookup(record, "detection_count")),
+        onset_session_time_s=session_time_s(record, ONSET_TIME_KEYS),
+        localizable=_optional_bool(lookup(record, "localizable")),
+        bearing_call_id=_optional_int(lookup(record, "bearing_call_id")),
     )
 
 
@@ -236,14 +308,19 @@ def parse_session_picture(payload: dict, sync_status: dict | None = None) -> Ses
                 node_id=_optional_int(lookup(node, "node_id")),
                 east_m=_optional_float(lookup(node, "east_m")),
                 north_m=_optional_float(lookup(node, "north_m")),
+                display_name=lookup(node, "display_name"),
             )
             for node in _records(payload, "nodes")
         ],
         entity_count=len(_records(payload, "entities")),
-        couple_bearings=[parse_couple_bearing(item, host_node_id) for item in _records(payload, "couple_bearings")],
+        # The round-2 contract text says "bearings[]"; the Kotlin writer emits
+        # "couple_bearings". Accept both.
+        couple_bearings=[parse_couple_bearing(item, host_node_id) for item in _records(payload, "couple_bearings", "bearings")],
         recent_detections=[parse_detection(item) for item in _records(payload, "recent_detections", "detections")],
         classifier=parse_classifier_health(classifier_record),
         seam=parse_seam_counters(lookup(payload, "seam")),
+        calls=[parse_call(item, host_node_id) for item in _records(payload, "calls")],
+        has_calls_key=isinstance(lookup(payload, "calls"), list),
     )
 
 

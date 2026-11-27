@@ -34,6 +34,13 @@ DEFAULT_SIGMA_MULTIPLE = 2.0
 SIDE_LEFT = "left"
 SIDE_RIGHT = "right"
 SIDE_ON_AXIS = "on_axis"
+# Coarse speaker placement relative to the phone line (bench side check).
+PLACEMENT_END_FIRE_BEYOND_A = "end_fire_beyond_a"
+PLACEMENT_END_FIRE_BEYOND_B = "end_fire_beyond_b"
+PLACEMENT_BROADSIDE = "broadside"
+PLACEMENT_OBLIQUE = "oblique"
+END_FIRE_PLACEMENTS = (PLACEMENT_END_FIRE_BEYOND_A, PLACEMENT_END_FIRE_BEYOND_B)
+DEFAULT_PLACEMENT_TOLERANCE_DEG = 15.0
 
 Point = tuple[float, float]
 
@@ -153,3 +160,25 @@ def score_couple_bearing(
         baseline_error_m=None if reported_baseline_m is None else reported_baseline_m - truth.baseline_m,
         nearer_node_correct=nearer_correct,
     )
+
+
+def classify_speaker_placement(phone_a: Point, phone_b: Point, speaker: Point, tolerance_rad: float) -> str:
+    """End-fire when the speaker is within ``tolerance_rad`` of the A–B line
+    (seen from the midpoint) and beyond that phone's end; broadside within
+    ``tolerance_rad`` of the perpendicular; otherwise oblique."""
+    axis_x, axis_y = phone_b[0] - phone_a[0], phone_b[1] - phone_a[1]
+    baseline_squared = axis_x * axis_x + axis_y * axis_y
+    if baseline_squared == 0.0:
+        raise ValueError("phone A and phone B are at the same position")
+    midpoint = ((phone_a[0] + phone_b[0]) / 2.0, (phone_a[1] + phone_b[1]) / 2.0)
+    to_speaker_x, to_speaker_y = speaker[0] - midpoint[0], speaker[1] - midpoint[1]
+    angle_from_axis = abs(wrap_angle_rad(math.atan2(to_speaker_y, to_speaker_x) - math.atan2(axis_y, axis_x)))
+    # Position along the line: 0 at A, 1 at B.
+    along = ((speaker[0] - phone_a[0]) * axis_x + (speaker[1] - phone_a[1]) * axis_y) / baseline_squared
+    if angle_from_axis <= tolerance_rad and along > 1.0:
+        return PLACEMENT_END_FIRE_BEYOND_B
+    if angle_from_axis >= math.pi - tolerance_rad and along < 0.0:
+        return PLACEMENT_END_FIRE_BEYOND_A
+    if abs(angle_from_axis - math.pi / 2.0) <= tolerance_rad:
+        return PLACEMENT_BROADSIDE
+    return PLACEMENT_OBLIQUE

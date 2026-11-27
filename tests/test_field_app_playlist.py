@@ -98,3 +98,46 @@ def test_afplay_truncates_long_clips_only():
     playlist = build_playlist(PlaylistSelection(sources=(SOURCE_FIXTURES,), name_filters=("ambience",)), None)
     assert afplay_command(playlist[0], 10.0)[-2:] == ["-t", "10.000"]
     assert "-t" not in afplay_command(playlist[0], None)
+
+
+def test_call_spacing_fixtures_build_play_and_log_truth(tmp_path):
+    """Builds from the real fixture calls; re-detects every onset in the
+    output with an independent threshold scan (no audio is played)."""
+    from build_call_spacing_fixtures import (
+        DEFAULT_ONSET_INTERVALS_S, above_threshold_runs, build_fixtures, frame_energy_dbfs, read_mono_wav,
+    )
+    from field_test_playlist import SOURCE_CALL_SPACING
+
+    bundle = tmp_path / "call_spacing_v1"
+    truth = build_fixtures(bundle, calls_per_clip=3)
+    assert len(truth["clips"]) == 2 * len(DEFAULT_ONSET_INTERVALS_S) + 1
+    cuts = {cut["code"]: cut for cut in truth["source_calls"]}
+    assert all(cut["call_duration_s"] < min(DEFAULT_ONSET_INTERVALS_S) - 0.2 for cut in cuts.values())
+    threshold_by_species = {cut["common_name"]: cut["threshold_dbfs"] for cut in cuts.values()}
+    frame_s, minimum_quiet_s = 0.005, 0.13
+    for clip in truth["clips"]:
+        samples, rate = read_mono_wav(bundle / clip["file"])
+        energy = frame_energy_dbfs(samples, int(frame_s * rate))
+        onsets, previous_end = [], -10**9
+        for start, end in above_threshold_runs(energy > min(threshold_by_species[name] for name in clip["call_species"])):
+            if (start - previous_end) * frame_s >= minimum_quiet_s:
+                onsets.append(start * frame_s)
+            previous_end = end
+        assert len(onsets) == clip["call_count"] == 3, clip["file"]
+        assert onsets == pytest.approx(clip["onset_offsets_s"], abs=2 * frame_s), clip["file"]
+    alternation = next(clip for clip in truth["clips"] if clip["kind"] == "alternation")
+    assert alternation["call_species"] == ["American Crow", "Blue Jay", "American Crow"]
+
+    table = BirdnetV3LabelTable([BirdnetV3Label(2892, "Corvus brachyrhynchos", "American Crow", "Aves"),
+                                 BirdnetV3Label(3205, "Cyanocitta cristata", "Blue Jay", "Aves")])
+    playlist = build_playlist(PlaylistSelection(sources=(SOURCE_CALL_SPACING,), name_filters=("alt_", "amcr_x3_0700")), table,
+                              call_spacing_directory=bundle)
+    assert [call.name for call in playlist] == ["amcr_x3_0700ms.wav", alternation["file"]]
+    assert playlist[1].expected_call_label_ids == (2892, 3205, 2892)
+    options = PlaybackOptions(volume_percent=30, gap_s=4.0, lead_in_s=2.0, maximum_clip_s=None, dry_run=True)
+    records = play_playlist(playlist, options, tmp_path / "log.jsonl", clock=lambda: 1000.0)
+    logged = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text().splitlines()][1:]
+    assert logged[0]["expected_call_count"] == 3 and logged[0]["expected_call_onsets_s"] == [0.5, 1.2, 1.9]
+    assert logged[1]["expected_call_species"] == ["American Crow", "Blue Jay", "American Crow"]
+    assert records[0]["source"] == SOURCE_CALL_SPACING
+    assert build_playlist(PlaylistSelection(sources=(SOURCE_CALL_SPACING,)), None, call_spacing_directory=tmp_path / "missing") == []

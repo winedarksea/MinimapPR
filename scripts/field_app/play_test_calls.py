@@ -12,6 +12,7 @@ Examples:
   play_test_calls.py --dry-run
   play_test_calls.py --sources fixtures --volume 40 --gap-s 5
   play_test_calls.py --only amro --only wtsp --repeat 3 --log data/field_app/robin.jsonl
+  play_test_calls.py --sources call_spacing --gap-s 5   # after build_call_spacing_fixtures.py
 
 Standard library only; macOS only for real playback.
 """
@@ -30,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from birdnet_v3_label_lookup import REPO_ROOT, load_birdnet_v3_label_table, resolve_label_csv_path
-from field_test_playlist import ALL_SOURCES, PlayableCall, PlaylistSelection, build_playlist
+from field_test_playlist import ALL_SOURCES, KNOWN_SOURCES, PlayableCall, PlaylistSelection, build_playlist
 
 DEFAULT_GAP_S = 4.0
 DEFAULT_LEAD_IN_S = 2.0
@@ -154,7 +155,7 @@ def play_playlist(
 def add_playlist_arguments(parser: argparse.ArgumentParser) -> None:
     """Shared with two_phone_session_e2e.py so its --play-calls flow takes the same filters."""
     group = parser.add_argument_group("playlist")
-    group.add_argument("--sources", default=",".join(ALL_SOURCES), help=f"comma list of {', '.join(ALL_SOURCES)}")
+    group.add_argument("--sources", default=",".join(ALL_SOURCES), help=f"comma list of {', '.join(KNOWN_SOURCES)} (call_spacing is opt-in)")
     group.add_argument("--only", action="append", default=[], help="keep clips whose file or species contains this (repeatable)")
     group.add_argument("--no-ambience", action="store_true", help="skip ambience clips")
     group.add_argument("--max-clips", type=int, help="first N clips of the filtered catalogue")
@@ -166,13 +167,14 @@ def add_playlist_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--volume", type=int, default=DEFAULT_VOLUME_PERCENT, help="Mac output volume 0-100")
     group.add_argument("--labels-csv", type=Path, help="BirdNET V3 labels CSV (default: data/models/birdnet_v3 in this or the main checkout)")
     group.add_argument("--bluefin-dir", type=Path, help="bluefin_bird_snippets_v1 cache directory")
+    group.add_argument("--call-spacing-dir", type=Path, help="call_spacing_v1 cache directory (build_call_spacing_fixtures.py output)")
 
 
 def playlist_from_arguments(arguments: argparse.Namespace) -> list[PlayableCall]:
     sources = tuple(source.strip() for source in arguments.sources.split(",") if source.strip())
-    unknown = set(sources) - set(ALL_SOURCES)
+    unknown = set(sources) - set(KNOWN_SOURCES)
     if unknown:
-        raise SystemExit(f"unknown --sources {sorted(unknown)}; choose from {ALL_SOURCES}")
+        raise SystemExit(f"unknown --sources {sorted(unknown)}; choose from {KNOWN_SOURCES}")
     labels_path = resolve_label_csv_path(arguments.labels_csv)
     label_table = load_birdnet_v3_label_table(labels_path) if labels_path else None
     if label_table is None:
@@ -185,7 +187,7 @@ def playlist_from_arguments(arguments: argparse.Namespace) -> list[PlayableCall]
         repeat_count=arguments.repeat,
         shuffle_seed=arguments.shuffle_seed,
     )
-    return build_playlist(selection, label_table, arguments.bluefin_dir)
+    return build_playlist(selection, label_table, arguments.bluefin_dir, getattr(arguments, "call_spacing_dir", None))
 
 
 def playback_options_from_arguments(arguments: argparse.Namespace, dry_run: bool) -> PlaybackOptions:
@@ -215,12 +217,13 @@ def main() -> int:
 
     playlist = playlist_from_arguments(arguments)
     if not playlist:
-        print("playlist is empty (check --sources/--only and that the Bluefin bundle is fetched)", file=sys.stderr)
+        print("playlist is empty (check --sources/--only, that the Bluefin bundle is fetched, and that build_call_spacing_fixtures.py has run)", file=sys.stderr)
         return 1
     if arguments.list:
         for call in playlist:
             label = f"#{call.expected_label_id}" if call.expected_label_id is not None else "#?"
-            print(f"{call.source:12s} {call.role:9s} {call.duration_s:5.1f} s  {call.name:40s} {call.expected_common_name or '-'} {label}")
+            calls = f" {call.expected_call_count} calls" if call.expected_call_count is not None else ""
+            print(f"{call.source:12s} {call.role:9s} {call.duration_s:5.1f} s  {call.name:40s} {call.expected_common_name or '-'} {label}{calls}")
         return 0
     options = playback_options_from_arguments(arguments, dry_run=arguments.dry_run)
     log_path = arguments.log or default_log_path(arguments.label)

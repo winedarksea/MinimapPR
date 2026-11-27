@@ -8,7 +8,8 @@ plus the clock-offset uncertainty. With the default 4 s gap and 3 s window,
 no window can overlap two clips.
 
 A couple bearing's ``session_time_s`` is the call's centre, a point in time,
-so it is assigned to the slack-widened clip span that contains it.
+so it is assigned to the slack-widened clip span that contains it (its
+``call_onset_session_time`` instead, when a round-2 picture carries one).
 """
 
 from __future__ import annotations
@@ -19,7 +20,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from birdnet_v3_label_lookup import BirdnetV3LabelTable, normalise_species_name
-from couple_bearing_geometry import TrueCoupleGeometry, score_couple_bearing, true_couple_geometry
+from couple_bearing_geometry import (
+    DEFAULT_PLACEMENT_TOLERANCE_DEG, END_FIRE_PLACEMENTS, PLACEMENT_BROADSIDE, TrueCoupleGeometry, classify_speaker_placement,
+    score_couple_bearing, true_couple_geometry,
+)
 from session_clock_mapping import ClockOffsetEstimate
 from session_picture_parsing import ClassifierHealth, PictureCoupleBearing, PictureDetection
 
@@ -39,6 +43,15 @@ class PlayedClip:
     expected_common_name: str | None
     expected_scientific_name: str | None
     expected_label_id: int | None
+    # Call-level truth (call_spacing clips); None for species-only clips.
+    expected_call_count: int | None = None
+    expected_call_onsets_s: tuple[float, ...] | None = None  # seconds from clip start
+    expected_call_species: tuple[str, ...] | None = None
+    expected_call_label_ids: tuple[int | None, ...] | None = None
+
+
+def _optional_tuple(value, item_type) -> tuple | None:
+    return None if value is None else tuple(None if item is None else item_type(item) for item in value)
 
 
 def played_clips_from_log(records: list[dict]) -> list[PlayedClip]:
@@ -52,6 +65,10 @@ def played_clips_from_log(records: list[dict]) -> list[PlayedClip]:
             expected_common_name=record.get("expected_common_name"),
             expected_scientific_name=record.get("expected_scientific_name"),
             expected_label_id=record.get("expected_label_id"),
+            expected_call_count=record.get("expected_call_count"),
+            expected_call_onsets_s=_optional_tuple(record.get("expected_call_onsets_s"), float),
+            expected_call_species=_optional_tuple(record.get("expected_call_species"), str),
+            expected_call_label_ids=_optional_tuple(record.get("expected_call_label_ids"), int),
         )
         for record in records
         if record.get("type") == "clip"
@@ -64,15 +81,24 @@ def detection_matches_species(
     clip: PlayedClip,
     label_table: BirdnetV3LabelTable | None,
 ) -> bool:
-    """label_id when both sides have one; otherwise normalised common/scientific names."""
-    if detection_label_id is not None and clip.expected_label_id is not None:
-        return detection_label_id == clip.expected_label_id
+    """label_id when both sides have one; otherwise normalised common/scientific names.
+    A multi-species clip (call_spacing alternation) accepts any of its species."""
+    # Compare ids only when every expected species has one; otherwise an
+    # unresolved alternation species would be rejected instead of name-matched.
+    if clip.expected_call_species is not None:
+        expected_label_ids = tuple(clip.expected_call_label_ids or ()) or (None,)
+    else:
+        expected_label_ids = (clip.expected_label_id,)
+    if detection_label_id is not None and None not in expected_label_ids:
+        return detection_label_id in expected_label_ids
     names = set(filter(None, (normalise_species_name(name) for name in detection_names)))
     if label_table is not None and detection_label_id is not None:
         label = label_table.by_id(detection_label_id)
         if label is not None:
             names |= {normalise_species_name(label.common_name_en), normalise_species_name(label.scientific_name)}
-    expected = {normalise_species_name(clip.expected_common_name), normalise_species_name(clip.expected_scientific_name)} - {""}
+    expected = {normalise_species_name(clip.expected_common_name), normalise_species_name(clip.expected_scientific_name)}
+    expected |= {normalise_species_name(name) for name in clip.expected_call_species or ()}
+    expected -= {""}
     return bool(names & expected)
 
 
@@ -215,6 +241,37 @@ class GeometryInput:
     speaker_xy: tuple[float, float]
     speed_of_sound_m_per_s: float
     sigma_multiple: float
+    placement_tolerance_deg: float = DEFAULT_PLACEMENT_TOLERANCE_DEG
+
+
+def _sign(value: float) -> int:
+    return (value > 0) - (value < 0)
+
+
+def coarse_side_summary(scored_rows: list[dict]) -> dict:
+    """Bench side check: with the speaker on the phone line beyond one end,
+    nearer_node and the sign of τ must both point at that end. Broadside
+    rows only report the cone median (should sit near 90°). Not an accuracy
+    score."""
+    placements = sorted({row["speaker_placement"] for row in scored_rows})
+    end_fire = [row for row in scored_rows if row["speaker_placement"] in END_FIRE_PLACEMENTS]
+    broadside = [row for row in scored_rows if row["speaker_placement"] == PLACEMENT_BROADSIDE]
+    summary: dict = {
+        "placement_counts": {placement: sum(row["speaker_placement"] == placement for row in scored_rows) for placement in placements},
+        "end_fire_bearings": len(end_fire),
+    }
+    if end_fire:
+        both = [row["nearer_node_correct"] is True and row["tau_sign_correct"] is True for row in end_fire]
+        summary.update(
+            nearer_node_correct=sum(row["nearer_node_correct"] is True for row in end_fire),
+            tau_sign_correct=sum(row["tau_sign_correct"] is True for row in end_fire),
+            both_correct=sum(both),
+            end_fire_side_ok=all(both),
+        )
+    if broadside:
+        summary["broadside_bearings"] = len(broadside)
+        summary["broadside_median_reported_cone_deg"] = statistics.median(row["reported_cone_deg"] for row in broadside)
+    return summary
 
 
 def score_bearings(
@@ -234,14 +291,22 @@ def score_bearings(
             geometry.positions_by_node_id[bearing.node_a], geometry.positions_by_node_id[bearing.node_b], geometry.speaker_xy, geometry.speed_of_sound_m_per_s
         )
         nearer_is_b = None if bearing.nearer_node is None else bearing.nearer_node == bearing.node_b
+        placement = classify_speaker_placement(
+            geometry.positions_by_node_id[bearing.node_a], geometry.positions_by_node_id[bearing.node_b], geometry.speaker_xy,
+            math.radians(geometry.placement_tolerance_deg),
+        )
+        tau_sign_correct = None
+        if bearing.tdoa_s is not None and _sign(truth.tdoa_s) != 0:
+            tau_sign_correct = _sign(bearing.tdoa_s) == _sign(truth.tdoa_s)
         error = score_couple_bearing(
             bearing.cone_angle_rad, bearing.cone_sigma_rad, truth, geometry.speed_of_sound_m_per_s,
             bearing.tdoa_s, bearing.tdoa_sigma_s, bearing.baseline_m, nearer_is_b, geometry.sigma_multiple,
         )
         clip = None
-        if clock is not None and bearing.session_time_s is not None:
+        # Round-2 bearings carry the call onset; older ones only the centre.
+        if clock is not None and bearing.call_time_s() is not None:
             slack_s = settings.match_tolerance_s + clock.half_width_s
-            clip = assign_point_to_clip(clock.mac_time_s(bearing.session_time_s), clips, slack_s)
+            clip = assign_point_to_clip(clock.mac_time_s(bearing.call_time_s()), clips, slack_s)
         species_correct = None
         if clip is not None and clip.role == ROLE_BIRD and bearing.label_id is not None:
             species_correct = detection_matches_species(bearing.label_id, (), clip, label_table)
@@ -267,6 +332,8 @@ def score_bearings(
             "implied_far_field_cone_deg": None if error.implied_far_field_angle_rad is None else math.degrees(error.implied_far_field_angle_rad),
             "baseline_error_m": error.baseline_error_m, "true_baseline_m": truth.baseline_m,
             "nearer_node_correct": error.nearer_node_correct,
+            "speaker_placement": placement, "tau_sign_correct": tau_sign_correct,
+            "first_detected_onset_offset_s": bearing.first_detected_onset_offset_s,
         })
     scored = [row for row in rows if "skipped" not in row]
 
@@ -286,5 +353,6 @@ def score_bearings(
         "nearer_node_correct_fraction": fraction("nearer_node_correct"),
         "species_correct_fraction": fraction("species_correct"),
         "matched_ray_counts": {side: sum(row["matched_ray"] == side for row in scored) for side in ("left", "right")},
+        "coarse_side": coarse_side_summary(scored),
         "rows": rows,
     }
