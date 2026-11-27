@@ -35,6 +35,12 @@ pub struct JoinRequest {
     pub join_token: [u8; 16],
     pub requested_role: SessionRole,
     pub node_descriptor: NodeDescriptor,
+    /// Appended in protocol minor 3 (append-only rule, `field_message`).
+    /// User-set phone name for display; `platform_name` stays the config
+    /// key. Here, not in `NodeDescriptor`, because the descriptor is not the
+    /// last field of `SessionMemberRecord`, so it cannot grow there.
+    #[serde(default)]
+    pub display_name: Option<String>,
 }
 
 /// Host -> joiner: node id, chirp slot and where the event log stands.

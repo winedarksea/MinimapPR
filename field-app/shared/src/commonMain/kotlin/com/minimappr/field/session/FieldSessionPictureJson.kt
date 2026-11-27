@@ -69,6 +69,7 @@ private fun JsonObjectBuilder.pictureNode(node: FieldPictureNode) {
     put("north_m", node.northM)
     put("up_m", node.upM)
     put("horizontal_sigma_m", node.horizontalSigmaM)
+    put("display_name", node.displayName)
 }
 
 private fun JsonObjectBuilder.pictureEntity(entity: FieldPictureEntity, names: FieldSpeciesNameLookup) {

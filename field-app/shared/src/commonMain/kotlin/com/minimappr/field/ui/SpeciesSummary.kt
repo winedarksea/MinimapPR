@@ -34,14 +34,24 @@ data class SpeciesRow(
     val isHumanVoice: Boolean,
 )
 
-/** Notification content for the newest bird: title = species and score, text = short bearing. */
-data class NotificationSpeciesSummary(val title: String, val text: String)
+/**
+ * Notification content for the newest bird: title = species and score, text
+ * = short bearing. `newestDetectionSessionTimeNs` lets the service word its
+ * age ([withAgeText]) without the summary changing on every picture.
+ */
+data class NotificationSpeciesSummary(val title: String, val text: String, val newestDetectionSessionTimeNs: Long? = null)
 
-/** "this phone" for self, else the member's platform name, else "partner". */
+/**
+ * "this phone" for self, else the member's user-set name, else its tidied
+ * platform name, else "partner". The one place the UI names a phone (rows,
+ * plot labels, bearing wording).
+ */
 fun FieldSessionPicture.phoneName(nodeId: UInt): String {
     val node = nodes.firstOrNull { it.nodeId == nodeId }
+    val userSetName = node?.displayName?.takeIf { it.isNotBlank() }
     return when {
         nodeId == ownNodeId -> "this phone"
+        userSetName != null -> userSetName
         node != null && node.platformName.isNotBlank() -> displayPhoneModel(node.platformName)
         else -> "partner"
     }
@@ -141,6 +151,7 @@ fun FieldSessionPicture.notificationSpecies(names: FieldSpeciesNameLookup, confi
     return NotificationSpeciesSummary(
         title = newestBird.commonName + (score?.let { " $it" } ?: ""),
         text = newestBird.shortBearingText ?: "heard by ${newestBird.heardBy.joinToString()}",
+        newestDetectionSessionTimeNs = newestBird.newestDetectionSessionTimeNs,
     )
 }
 

@@ -20,6 +20,7 @@ import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.ffi.fieldFfiSurfaceVersion
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceStatusBoard
+import com.minimappr.field.session.AndroidPhoneNamePreferences
 import com.minimappr.field.session.DiscoveredFieldHost
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
@@ -51,6 +52,8 @@ class FieldMainActivity : ComponentActivity() {
     private val discoveredHosts = MutableStateFlow<List<DiscoveredFieldHost>>(emptyList())
     private val readiness = MutableStateFlow(FieldReadiness())
     private val readinessProbe by lazy { FieldReadinessProbe(this, appConfiguration) }
+    private val phoneNamePreferences by lazy { AndroidPhoneNamePreferences(this, appConfiguration.identity) }
+    private val phoneName = MutableStateFlow("")
     private val localNetworkPermission: String? =
         if (Build.VERSION.SDK_INT >= FIRST_SDK_WITH_LOCAL_NETWORK_PERMISSION) ACCESS_LOCAL_NETWORK_PERMISSION else null
     private var hostBrowser: AndroidNsdHostBrowser? = null
@@ -87,12 +90,14 @@ class FieldMainActivity : ComponentActivity() {
         // Loading the Rust library here surfaces a missing/mismatched .so at
         // launch instead of at the first capture block.
         val ffiSurfaceVersion = fieldFfiSurfaceVersion().toLong()
+        phoneName.value = phoneNamePreferences.load()
         hostBrowser = AndroidNsdHostBrowser(this, appConfiguration.session) { hosts -> discoveredHosts.value = hosts }.also { it.start() }
         setContent {
             val serviceStatus by FieldServiceStatusBoard.status.collectAsState()
             val hosts by discoveredHosts.collectAsState()
             val readinessState by readiness.collectAsState()
-            FieldApp(serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView)
+            val phoneNameState by phoneName.collectAsState()
+            FieldApp(serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView, phoneNameState)
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -153,6 +158,7 @@ class FieldMainActivity : ComponentActivity() {
             startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, "${host.hostAddress}:${host.port}", host.sessionIdHex))
         },
         onJoinTypedAddress = { address -> startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, address.trim(), null)) },
+        onPhoneNameChanged = { edited -> phoneName.value = phoneNamePreferences.save(edited) },
         onRequestPermissions = {
             val missing = requiredRuntimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) permissionRequest.launch(missing.toTypedArray())

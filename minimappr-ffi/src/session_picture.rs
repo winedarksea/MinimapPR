@@ -72,6 +72,11 @@ pub struct FieldPictureNode {
     pub north_m: Option<f64>,
     pub up_m: Option<f64>,
     pub horizontal_sigma_m: Option<f64>,
+    /// User-set phone name from the join record; the UI prefers it over
+    /// `platform_name` (which stays the per-model config key). Last, with a
+    /// default, so existing Kotlin constructors keep compiling.
+    #[uniffi(default = None)]
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -379,6 +384,7 @@ impl DeviceState {
                     horizontal_sigma_m: placed.map(|(_, position)| {
                         f64::from(position.position_standard_deviation_m[0]).hypot(f64::from(position.position_standard_deviation_m[1]))
                     }),
+                    display_name: member.display_name.clone(),
                 }
             })
             .collect();

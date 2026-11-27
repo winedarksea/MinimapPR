@@ -72,6 +72,10 @@ pub struct SessionMemberRecord {
     pub node_descriptor: NodeDescriptor,
     /// d_ii of the ranging mic, metres (per-model table).
     pub self_path_length_m: f32,
+    /// Appended in protocol minor 3: the joiner's `JoinRequest.display_name`,
+    /// logged so mirrors and successor hosts can name the phone.
+    #[serde(default)]
+    pub display_name: Option<String>,
 }
 
 /// Node -> host (and logged): audio route, gap, mute or thermal change.

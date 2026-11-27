@@ -24,12 +24,17 @@ import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
 import com.minimappr.field.ui.notificationSpecies
+import com.minimappr.field.ui.withAgeText
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.FileDescriptor
@@ -38,6 +43,7 @@ import java.io.PrintWriter
 private const val LOG_TAG = "FieldCaptureService"
 private const val WAKE_LOCK_TAG = "minimappr:field-run"
 private const val WIFI_LOCK_TAG = "minimappr:field-session"
+private const val MILLISECONDS_PER_SECOND = 1_000L
 
 /**
  * Foreground service for every Field mode (CAPTURE | CHIRP_LAB | SESSION).
@@ -142,12 +148,30 @@ class FieldCaptureForegroundService : Service() {
         }
     }
 
-    /** Re-posts the notification whenever the newest bird (or its bearing) changes. */
+    /**
+     * Re-posts the notification when the newest bird (or its bearing)
+     * changes, and on an age ticker so "just now" moves on to "1 min ago"
+     * even when no new bird arrives. The bird flow is distinct on the
+     * summary alone (stable across 1 s picture polls); the age is worded
+     * only at a tick or a bird change, and an unchanged text is not re-posted.
+     */
     private suspend fun postNewestSpeciesToNotification() {
-        FieldServiceStatusBoard.status
+        val ageRefreshMilliseconds = appConfiguration.liveView.notificationAgeRefreshSeconds * MILLISECONDS_PER_SECOND
+        val ageTicks = flow {
+            while (true) {
+                emit(Unit)
+                delay(ageRefreshMilliseconds)
+            }
+        }
+        val newestBirds = FieldServiceStatusBoard.status
             .map { status -> status.session?.picture?.notificationSpecies(status.speciesNames, appConfiguration.liveView) }
             .distinctUntilChanged()
-            .collect { newestBird -> if (newestBird != null) FieldCaptureNotification.update(this, newestBird) }
+            .filterNotNull()
+        combine(newestBirds, ageTicks) { newestBird, _ ->
+            newestBird.withAgeText(FieldServiceStatusBoard.status.value.session?.picture?.sessionTimeNs)
+        }
+            .distinctUntilChanged()
+            .collect { worded -> FieldCaptureNotification.update(this, worded) }
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO checked in onStartCommand

@@ -21,6 +21,8 @@ fun liveStatusLines(session: FieldSessionStatus?, classifier: FieldClassifierSta
     // say so, instead of a joiner's "Connecting to host" on the host's phone.
     if (!solo) add(if (session == null) listOf(StatusSegment("Starting session…")) else pairStatusSegments(session))
     add(classifierStatusSegments(classifier))
+    // Cleared by the core once headroom has held above its recovery point.
+    if (session?.micOnlyForThermal == true) add(listOf(StatusSegment("Phone too warm: not naming sounds until it cools", isProblem = true)))
     session?.failure?.let { add(listOf(StatusSegment("Stopped: $it", isProblem = true))) }
 }
 

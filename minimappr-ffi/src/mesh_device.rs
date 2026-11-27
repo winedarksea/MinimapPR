@@ -61,6 +61,10 @@ pub struct FieldDeviceSetup {
     pub can_emit_chirps: bool,
     pub stage1_mode: FieldStage1Mode,
     pub rolling_buffer_seconds: u32,
+    /// User-set phone name shown to the partner (picture `display_name`);
+    /// `None` or blank lets the UI fall back to the tidied `platform_name`.
+    #[uniffi(default = None)]
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -71,6 +75,8 @@ pub enum FieldDeviceNotice {
     MicOnlyForThermal,
     ListenOnlyChirps,
     ClockInvalidated,
+    /// Thermal Mic-only cleared: this phone classifies again.
+    ThermalRecovered,
     /// The node asked to become host; this pass never acts on it.
     HostTakeoverRequested,
     /// The host answered with a different session id than expected.
@@ -88,6 +94,7 @@ impl From<NodeUserNotice> for FieldDeviceNotice {
             NodeUserNotice::MicOnlyForThermal => Self::MicOnlyForThermal,
             NodeUserNotice::ListenOnlyChirps => Self::ListenOnlyChirps,
             NodeUserNotice::ClockInvalidated => Self::ClockInvalidated,
+            NodeUserNotice::ThermalRecovered => Self::ThermalRecovered,
         }
     }
 }
@@ -120,6 +127,7 @@ pub(crate) struct DeviceState {
     pub role: FieldDeviceRole,
     pub session_id: Option<[u8; SESSION_ID_LENGTH_BYTES]>,
     pub descriptor: NodeDescriptor,
+    pub display_name: Option<String>,
     pub config: MeshConfig,
     pub node: Option<FieldNodeStateMachine>,
     pub host: Option<FieldHostStateMachine>,
@@ -172,6 +180,7 @@ impl DeviceState {
             return;
         };
         let mut node = FieldNodeStateMachine::new(self.node_id, self.descriptor.clone(), SessionId(session_id), host, self.config.clone(), session_ms);
+        node.display_name = self.display_name.clone();
         node.link.set_link_up(self.link_up, session_ms);
         self.node = Some(node);
         actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionClockLocked });
@@ -269,6 +278,7 @@ impl FieldMeshDevice {
         let chirp_playback_pcm = stereo_pcm16_from_waveform(&waveform, channel, tuning.chirp_peak_dbfs)?;
         let detector = FieldChirpDetector::from_spec(&tuning.waveform, tuning.speed_of_sound_mps())?;
         let is_host = setup.role == FieldDeviceRole::Host;
+        let display_name = setup.display_name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
         let descriptor = NodeDescriptor {
             node_kind: NodeKind::Phone,
             platform_name: setup.platform_name.clone(),
@@ -304,12 +314,14 @@ impl FieldMeshDevice {
             let (host, host_actions) = FieldHostStateMachine::new_session(
                 node_id,
                 descriptor.clone(),
+                display_name.clone(),
                 config.clone(),
                 SessionTransportPreference::LocalOnly,
                 CellLinkQuality::NoSignal,
                 local_ms,
             );
             let mut node = FieldNodeStateMachine::new(node_id, descriptor.clone(), SessionId(session_id), node_id, config.clone(), local_ms);
+            node.display_name = display_name.clone();
             node.link.set_link_up(true, local_ms);
             (Some(host), Some(node), host_actions)
         } else {
@@ -320,6 +332,7 @@ impl FieldMeshDevice {
             role: setup.role,
             session_id: has_session_id.then_some(session_id),
             descriptor,
+            display_name,
             node,
             host,
             host_node_id: is_host.then_some(node_id),

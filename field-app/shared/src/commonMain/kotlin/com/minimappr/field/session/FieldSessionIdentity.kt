@@ -47,6 +47,8 @@ data class FieldSessionIdentity(
         canEmitChirps: Boolean = true,
         /** True when this phone has a classifier: puts it on the host's classification rota. */
         canClassify: Boolean = false,
+        /** User-set phone name shown on the partner's phone; null or blank = its model name. */
+        displayName: String? = null,
     ): FieldDeviceSetup = FieldDeviceSetup(
         nodeId = nodeId,
         sessionId = sessionId,
@@ -57,6 +59,7 @@ data class FieldSessionIdentity(
         canEmitChirps = canEmitChirps,
         stage1Mode = FieldStage1Mode.BIRDS,
         rollingBufferSeconds = rollingBufferSeconds.toUInt(),
+        displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
     )
 
     override fun equals(other: Any?): Boolean =

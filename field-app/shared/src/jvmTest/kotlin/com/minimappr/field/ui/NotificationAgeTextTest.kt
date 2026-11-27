@@ -1,0 +1,41 @@
+package com.minimappr.field.ui
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+
+/** The notification's coarse age buckets, and their wording on the summary. */
+class NotificationAgeTextTest {
+    private val secondNs = 1_000_000_000L
+
+    @Test
+    fun ageBucketsReadJustNowThenMinutesThenHours() {
+        assertEquals("just now", notificationAgeText(0.0))
+        assertEquals("just now", notificationAgeText(-2.0), "a picture clock slightly behind still reads just now")
+        assertEquals("just now", notificationAgeText(59.9))
+        assertEquals("1 min ago", notificationAgeText(60.0))
+        assertEquals("1 min ago", notificationAgeText(119.0))
+        assertEquals("2 min ago", notificationAgeText(120.0))
+        assertEquals("59 min ago", notificationAgeText(3_599.0))
+        assertEquals("1 h ago", notificationAgeText(3_600.0))
+        assertEquals("3 h ago", notificationAgeText(3 * 3_600.0 + 1_799.0))
+    }
+
+    @Test
+    fun summaryTextGainsTheAgeOnlyWhenBothTimesAreKnown() {
+        val summary = NotificationSpeciesSummary("American Robin 0.82", "40° toward SM-A037F (±3°)", newestDetectionSessionTimeNs = 100 * secondNs)
+        assertEquals("40° toward SM-A037F (±3°) · just now", summary.withAgeText(130 * secondNs).text)
+        assertEquals("40° toward SM-A037F (±3°) · 1 min ago", summary.withAgeText(175 * secondNs).text)
+        assertEquals(summary.title, summary.withAgeText(175 * secondNs).title)
+        assertSame(summary, summary.withAgeText(null))
+        val untimed = summary.copy(newestDetectionSessionTimeNs = null)
+        assertSame(untimed, untimed.withAgeText(175 * secondNs))
+    }
+
+    @Test
+    fun theWordingChangesOnlyAtBucketEdgesSoTheTickerRepostsRarely() {
+        val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", newestDetectionSessionTimeNs = 0L)
+        val wordings = (0L..600L step 30L).map { seconds -> summary.withAgeText(seconds * secondNs).text }.distinct()
+        assertEquals(11, wordings.size, "just now + 1..10 min over ten minutes of 30 s ticks: $wordings")
+    }
+}

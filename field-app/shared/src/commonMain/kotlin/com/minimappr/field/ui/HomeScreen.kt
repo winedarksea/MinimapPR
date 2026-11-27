@@ -25,6 +25,7 @@ object HomeScreenTestTags {
     const val LISTEN_SOLO = "field-home-listen-solo"
     const val JOIN_TYPED = "field-home-join-typed"
     const val READINESS = "field-home-readiness"
+    const val PHONE_NAME = "field-home-phone-name"
 }
 
 /**
@@ -33,10 +34,19 @@ object HomeScreenTestTags {
  * is missing and which address the other phone should type.
  */
 @Composable
-fun HomeScreen(readiness: FieldReadiness, discoveredHosts: List<DiscoveredFieldHost>, actions: FieldAppActions) {
+fun HomeScreen(readiness: FieldReadiness, discoveredHosts: List<DiscoveredFieldHost>, actions: FieldAppActions, phoneName: String = "") {
     var typedAddress by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(ROW_SPACING)) {
         ReadinessCard(readiness, actions)
+        // Read when a session starts, so an edit applies to the next session.
+        OutlinedTextField(
+            value = phoneName,
+            onValueChange = actions.onPhoneNameChanged,
+            label = { Text("This phone's name") },
+            supportingText = { Text("Shown on your partner's phone") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag(HomeScreenTestTags.PHONE_NAME),
+        )
         Button(onClick = actions.onHostSession, modifier = Modifier.fillMaxWidth().testTag(HomeScreenTestTags.HOST)) {
             Text("Host a session")
         }
