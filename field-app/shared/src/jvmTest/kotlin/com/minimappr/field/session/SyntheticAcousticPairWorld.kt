@@ -29,7 +29,9 @@ private class SyntheticEmission(val emitterIndex: Int, val trueStartNs: Long, va
  * own monotonic offset, and every chirp a device asks to play is rendered
  * into both capture streams (self path for the emitter, the separation for
  * the other phone) at the nearest 48 kHz sample. Audio crystals are ideal
- * here; the Rust test covers ppm drift.
+ * here; the Rust test covers ppm drift. [birdCalls] are rendered at each
+ * phone's exact range (phone 0 at the origin, phone 1 at (distance, 0)).
+ * One phone works too (solo).
  */
 class SyntheticAcousticPairWorld(
     val phones: List<SyntheticPhone>,
@@ -39,6 +41,7 @@ class SyntheticAcousticPairWorld(
     private val trueNowNs: () -> Long,
 ) {
     private val emissions = CopyOnWriteArrayList<SyntheticEmission>()
+    val birdCalls = CopyOnWriteArrayList<SyntheticBirdCall>()
     private var noiseState = 0x2545F4914F6CDD1DL
 
     fun playbackPort(phoneIndex: Int) = object : ChirpPlaybackPort {
@@ -105,8 +108,16 @@ class SyntheticAcousticPairWorld(
             if (templateIndex < 0 || templateIndex >= emission.template.size) continue
             value += (if (isSelf) SELF_PATH_GAIN else REMOTE_PATH_GAIN) * emission.template[templateIndex.toInt()]
         }
+        val phoneEastM = phoneEastM(phoneIndex)
+        for (call in birdCalls) {
+            val arrivalNs = call.trueStartNs + call.rangeFrom(phoneEastM, 0.0) / soundSpeedMps * NANOSECONDS_PER_SECOND
+            value += call.amplitude * birdCallSample((trueSampleNs - arrivalNs) / NANOSECONDS_PER_SECOND)
+        }
         return value
     }
+
+    /** Phones sit on the east axis: phone 0 at the origin, phone 1 at the separation. */
+    fun phoneEastM(phoneIndex: Int): Double = if (phoneIndex == 0) 0.0 else distanceM
 
     private companion object {
         const val SELF_PATH_GAIN = 0.5

@@ -1,6 +1,8 @@
 package com.minimappr.field.node
 
 import com.minimappr.field.chirplab.ChirpLabStatus
+import com.minimappr.field.classify.FieldClassifierStatus
+import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.session.FieldSessionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +34,10 @@ data class FieldServiceStatus(
     val captureSourceName: String? = null,
     val chirpLab: ChirpLabStatus? = null,
     val session: FieldSessionStatus? = null,
+    /** This phone's classifier worker (SESSION / CAPTURE runs); null when the model is missing. */
+    val classifier: FieldClassifierStatus? = null,
+    /** V3 label names for the live list; [FieldSpeciesNameLookup.NONE] until the CSV is parsed. */
+    val speciesNames: FieldSpeciesNameLookup = FieldSpeciesNameLookup.NONE,
 )
 
 /**

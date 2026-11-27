@@ -23,11 +23,15 @@ import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
+import com.minimappr.field.ui.notificationLine
+import com.minimappr.field.ui.speciesRows
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.FileDescriptor
 import java.io.PrintWriter
@@ -131,11 +135,20 @@ class FieldCaptureForegroundService : Service() {
         }
         activeRun = run
         acquireLocks(request.mode)
+        scope.launch { postNewestSpeciesToNotification() }
         scope.launch {
             startWithCheckedPermission(run, scope)
             Log.i(LOG_TAG, "${request.mode.wireName} running")
             FieldServiceStatusBoard.update { it.copy(serviceState = FieldCaptureServiceState.RUNNING) }
         }
+    }
+
+    /** Re-posts the notification whenever the newest species line (or its bearing) changes. */
+    private suspend fun postNewestSpeciesToNotification() {
+        FieldServiceStatusBoard.status
+            .map { status -> status.session?.picture?.speciesRows(status.speciesNames, appConfiguration.liveView)?.firstOrNull()?.notificationLine() }
+            .distinctUntilChanged()
+            .collect { line -> if (line != null) FieldCaptureNotification.update(this, line) }
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO checked in onStartCommand

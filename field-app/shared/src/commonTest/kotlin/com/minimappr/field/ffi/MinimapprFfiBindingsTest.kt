@@ -13,11 +13,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Exercises the real Rust library (FFI surface v3) through the Gobley bindings. */
+/** Exercises the real Rust library (FFI surface v4) through the Gobley bindings. */
 class MinimapprFfiBindingsTest {
     private val joinRequestKindId = 1
     private val oneSecondAt48KilohertzSamples = 48_000
-    private val expectedSurfaceVersion = 3u
+    private val expectedSurfaceVersion = 4u
     private val chirpSpec = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 13_000.0, 16_000.0, 0.05)
     private val chirpFrames = 2_400
 

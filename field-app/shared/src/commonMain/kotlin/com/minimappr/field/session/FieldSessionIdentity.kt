@@ -45,13 +45,15 @@ data class FieldSessionIdentity(
         appVersion: String,
         rollingBufferSeconds: Int,
         canEmitChirps: Boolean = true,
+        /** True when this phone has a classifier: puts it on the host's classification rota. */
+        canClassify: Boolean = false,
     ): FieldDeviceSetup = FieldDeviceSetup(
         nodeId = nodeId,
         sessionId = sessionId,
         role = role,
         platformName = platformName,
         appVersion = appVersion,
-        canClassify = false,
+        canClassify = canClassify,
         canEmitChirps = canEmitChirps,
         stage1Mode = FieldStage1Mode.BIRDS,
         rollingBufferSeconds = rollingBufferSeconds.toUInt(),

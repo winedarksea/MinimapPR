@@ -1,0 +1,136 @@
+package com.minimappr.field.session
+
+import com.minimappr.field.classify.FieldClassifierAvailability
+import com.minimappr.field.classify.FieldClassifierStatus
+import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.classify.wireName
+import com.minimappr.field.ffi.FieldPictureCoupleBearing
+import com.minimappr.field.ffi.FieldPictureDetection
+import com.minimappr.field.ffi.FieldPictureEntity
+import com.minimappr.field.ffi.FieldPictureNode
+import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ffi.FieldSpeciesScore
+import com.minimappr.field.json.JsonObjectBuilder
+import com.minimappr.field.json.jsonObject
+
+/**
+ * `SESSION_PICTURE {json}`: the contract `scripts/field_app/session_picture_parsing.py`
+ * reads (docs/field_mode_progress/app_skeleton_C.md). snake_case keys; the
+ * required ones are top-level `session_time_ns`, `self_node_id`, each
+ * detection's `node_id` / `label_id` / `session_time_ns` (first sample of the
+ * classified window) and each bearing's `node_a` / `node_b` /
+ * `cone_angle_rad`. Hyperbola points are left out (plot-only, and long).
+ * [classifier] is this phone's worker status; null when it has none.
+ * [session] adds this phone's Stage-1 / classification seam counters
+ * (`seam`), which tell "nothing triggered" apart from "classified, nothing found".
+ */
+fun FieldSessionPicture.toSessionPictureJson(
+    classifier: FieldClassifierStatus?,
+    names: FieldSpeciesNameLookup,
+    session: FieldSessionStatus? = null,
+): String = jsonObject {
+    put("self_node_id", ownNodeId.toLong())
+    put("session_time_ns", sessionTimeNs)
+    put("host_node_id", hostNodeId?.toLong())
+    put("event_log_head_sequence", eventLogHeadSequence.toLong())
+    putObjects("nodes", nodes.map { node -> { pictureNode(node) } })
+    putObjects("entities", entities.map { entity -> { pictureEntity(entity, names) } })
+    putObjects("couple_bearings", coupleBearings.map { bearing -> { coupleBearing(bearing, names) } })
+    putObjects("recent_detections", recentDetections.map { detection -> { detection(detection, names) } })
+    if (classifier == null) put("classifier", null as String?) else putObject("classifier") { classifierBlock(classifier) }
+    session?.let { status -> putObject("seam") { seamBlock(status) } }
+}
+
+private fun JsonObjectBuilder.seamBlock(status: FieldSessionStatus) {
+    put("stage1_triggers_opened", status.stage1TriggersOpened)
+    put("stage1_onsets", status.stage1OnsetsDetected)
+    put("windows_announced", status.classification.windowsAnnounced)
+    put("windows_on_duty", status.classification.windowsOnDuty)
+    put("detections_reported", status.classification.reportsSent)
+    put("reports_rejected_not_in_session", status.classification.reportsRejectedNotInSession)
+}
+
+private fun JsonObjectBuilder.speciesNames(labelId: UInt?, names: FieldSpeciesNameLookup) {
+    val label = labelId?.let { names.labelFor(it.toInt()) }
+    put("common_name", label?.commonName)
+    put("scientific_name", label?.scientificName)
+}
+
+private fun JsonObjectBuilder.speciesScores(key: String, species: List<FieldSpeciesScore>) =
+    putObjects(key, species.map { score -> { put("label_id", score.labelId.toLong()); put("score", score.score) } })
+
+private fun JsonObjectBuilder.pictureNode(node: FieldPictureNode) {
+    put("node_id", node.nodeId.toLong())
+    put("is_self", node.isSelf)
+    put("platform_name", node.platformName)
+    put("can_classify", node.canClassify)
+    put("island_id", node.islandId?.toLong())
+    put("east_m", node.eastM)
+    put("north_m", node.northM)
+    put("up_m", node.upM)
+    put("horizontal_sigma_m", node.horizontalSigmaM)
+}
+
+private fun JsonObjectBuilder.pictureEntity(entity: FieldPictureEntity, names: FieldSpeciesNameLookup) {
+    put("bird_entity_id", entity.birdEntityId.toLong())
+    put("state", entity.state.name.lowercase())
+    put("island_id", entity.islandId.toLong())
+    put("east_m", entity.eastM)
+    put("north_m", entity.northM)
+    put("up_m", entity.upM)
+    put("bearing_from_node_id", entity.bearingFromNodeId?.toLong())
+    put("bearing_azimuth_rad", entity.bearingAzimuthRad)
+    put("bearing_sigma_rad", entity.bearingSigmaRad)
+    put("label_id", entity.species.firstOrNull()?.labelId?.toLong())
+    speciesNames(entity.species.firstOrNull()?.labelId, names)
+    speciesScores("species", entity.species)
+    put("last_heard_session_time_ns", entity.lastHeardSessionTimeNs)
+}
+
+private fun JsonObjectBuilder.coupleBearing(bearing: FieldPictureCoupleBearing, names: FieldSpeciesNameLookup) {
+    put("call_id", bearing.callId.toLong())
+    put("island_id", bearing.islandId.toLong())
+    put("node_a", bearing.nodeA.toLong())
+    put("node_b", bearing.nodeB.toLong())
+    put("tdoa_s", bearing.tdoaS)
+    put("tdoa_sigma_s", bearing.tdoaSigmaS)
+    put("baseline_m", bearing.baselineM)
+    put("baseline_sigma_m", bearing.baselineSigmaM)
+    put("cone_angle_rad", bearing.coneAngleRad)
+    put("cone_sigma_rad", bearing.coneSigmaRad)
+    put("nearer_node", bearing.nearerNode?.toLong())
+    put("label_id", bearing.labelId?.toLong())
+    put("score", bearing.score)
+    speciesNames(bearing.labelId, names)
+    put("bird_entity_id", bearing.birdEntityId?.toLong())
+    put("contributing_onset_frames", bearing.contributingOnsetFrames.toLong())
+    put("session_time_ns", bearing.centreSessionTimeNs)
+    put("hyperbola_point_count", bearing.hyperbolaPoints.size)
+}
+
+private fun JsonObjectBuilder.detection(detection: FieldPictureDetection, names: FieldSpeciesNameLookup) {
+    put("node_id", detection.nodeId.toLong())
+    put("local_sequence", detection.localSequence.toLong())
+    put("label_id", detection.labelId?.toLong())
+    put("score", detection.score)
+    speciesNames(detection.labelId, names)
+    speciesScores("species", detection.species)
+    put("session_time_ns", detection.sessionTimeNs)
+    put("window_first_device_sample_index", detection.windowFirstDeviceSampleIndex.toLong())
+    put("window_sample_count", detection.windowSampleCount.toLong())
+    put("stage1_contrast_db", detection.stage1ContrastDb)
+}
+
+private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus) {
+    put("state", status.availability.wireName)
+    put("model_loaded", status.availability is FieldClassifierAvailability.Ready)
+    put("windows_accepted", status.acceptedWindowCount)
+    put("windows_classified", status.classifiedWindowCount)
+    put("windows_dropped", status.droppedBusyWindowCount)
+    put("windows_skipped_unavailable", status.skippedUnavailableWindowCount)
+    put("windows_failed", status.failedWindowCount)
+    put("window_in_flight", status.windowInFlight)
+    put("latency_ms_last", status.lastInferenceMilliseconds)
+    put("latency_ms_mean", status.meanInferenceMilliseconds)
+    put("latency_ms_max", status.maximumInferenceMilliseconds)
+}

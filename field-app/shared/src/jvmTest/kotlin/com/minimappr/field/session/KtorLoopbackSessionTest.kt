@@ -1,6 +1,11 @@
 package com.minimappr.field.session
 
+import com.minimappr.field.FieldClassifierConfiguration
 import com.minimappr.field.FieldSessionConfiguration
+import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.classify.ScoredSpecies
+import com.minimappr.field.ffi.FieldPictureCoupleBearing
+import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSyncStatus
 import com.minimappr.field.ffi.defaultFieldMeshTuning
 import com.minimappr.field.transport.KtorHostWebSocketServer
@@ -14,7 +19,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -23,8 +32,10 @@ import kotlin.test.assertTrue
 /**
  * Two FieldSessionControllers (host + joiner) over a REAL Ktor WebSocket on
  * 127.0.0.1, with synthetic audio rendered from the chirps each device asks
- * to play. Runs in real time (~15–25 s): join, session-clock lock, and at
- * least two completed chirp rounds with a range to the joiner.
+ * to play. Runs in real time (~45–70 s): join, session-clock lock, at least
+ * two completed chirp rounds with a range to the joiner, then three bird
+ * calls at a known angle classified by a truth-graded fake BirdNET on both
+ * phones' duty rota, ending in a couple bearing in the JOINER's picture.
  */
 class KtorLoopbackSessionTest {
     private val loopbackAddress = "127.0.0.1"
@@ -36,9 +47,21 @@ class KtorLoopbackSessionTest {
     private val requiredRoundsCompleted = 2u
     private val rangeToleranceM = 0.05
     private val secondNs = 1_000_000_000L
+    /** As the Rust couple test: 8 m from the midpoint, 45° off the A → B line. */
+    private val callRangeFromMidpointM = 8.0
+    private val callAngleFromPhone0ToPhone1Rad = PI / 4
+    private val callStartTimesAfterRangingS = listOf(1L, 8L, 15L)
+    private val bearingTimeoutAfterLastCallMilliseconds = 25_000L
+    /**
+     * Cone tolerance: 3σ or 0.05 rad (2.9°), whichever is larger (the Rust
+     * test's bound). Kotlin renders chirps at the nearest sample, so sync
+     * is a little coarser than there; at 3 m that is still well under 1°.
+     */
+    private val coneToleranceFloorRad = 0.05
+    private val robin = ScoredSpecies(labelId = 11_173, commonName = "American Robin", scientificName = "Turdus migratorius", score = 0.82f)
 
     @Test
-    fun hostAndJoinerJoinAlignClocksAndCompleteRoundsOverAWebSocket() = runBlocking {
+    fun hostAndJoinerAlignRangeAndAClassifiedCallReachesTheJoinerAsACoupleBearing() = runBlocking {
         val configuration = FieldSessionConfiguration(hostListenPort = 0)
         val tuning = defaultFieldMeshTuning().copy(periodicRoundIntervalMs = 3_000uL)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -52,19 +75,30 @@ class KtorLoopbackSessionTest {
         val world = SyntheticAcousticPairWorld(phones, distanceM, selfPathM, tuning.speedOfSound(), trueNowNs)
         val host = FieldSessionIdentity.newHost()
         val joiner = FieldSessionIdentity.newJoiner(expectedSessionId = null)
+        val classifierConfiguration = FieldClassifierConfiguration()
+        lateinit var hostController: FieldSessionController
+        lateinit var joinerController: FieldSessionController
+        val hostBridge = FieldSessionClassifierBridge(truthGradedFakeClassifier(robin), classifierConfiguration) { window, species ->
+            hostController.reportClassification(window, species)
+        }
+        val joinerBridge = FieldSessionClassifierBridge(truthGradedFakeClassifier(robin), classifierConfiguration) { window, species ->
+            joinerController.reportClassification(window, species)
+        }
         val server = KtorHostWebSocketServer(host.nodeId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
-        val hostController = FieldSessionController(
-            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20), tuning, configuration, server,
-            world.playbackPort(0), { phones[0].localNs(trueNowNs()) },
+        hostController = FieldSessionController(
+            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = true), tuning, configuration, server,
+            world.playbackPort(0), { phones[0].localNs(trueNowNs()) }, classificationSink = hostBridge,
         )
         phones[0].controller = hostController
+        hostBridge.start()
         hostController.start(scope)
         val client = KtorJoinerWebSocketClient(loopbackAddress, server.boundPort, configuration, { createJvmWebSocketHttpClient(configuration) }, scope)
-        val joinerController = FieldSessionController(
-            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20), tuning, configuration, client,
-            world.playbackPort(1), { phones[1].localNs(trueNowNs()) },
+        joinerController = FieldSessionController(
+            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = true), tuning, configuration, client,
+            world.playbackPort(1), { phones[1].localNs(trueNowNs()) }, classificationSink = joinerBridge,
         )
         phones[1].controller = joinerController
+        joinerBridge.start()
         joinerController.start(scope)
         scope.launch {
             while (isActive) {
@@ -97,13 +131,73 @@ class KtorLoopbackSessionTest {
             assertTrue(hostStatus.toSnakeCaseJson().contains("\"rounds_completed\":${hostStatus.roundsCompleted}"))
             println("loopback session: rounds=${hostStatus.roundsCompleted} range=$range m offset=$measuredOffsetMs ms " +
                 "rtt=${joinerStatus.sessionClockBestRoundTripMs} ms")
+
+            val callEastM = distanceM / 2 + callRangeFromMidpointM * cos(callAngleFromPhone0ToPhone1Rad)
+            val callNorthM = callRangeFromMidpointM * sin(callAngleFromPhone0ToPhone1Rad)
+            val firstCallNs = trueNowNs()
+            callStartTimesAfterRangingS.forEach { world.birdCalls += SyntheticBirdCall(firstCallNs + it * secondNs, callEastM, callNorthM) }
+            val bearingDeadline = System.currentTimeMillis() + callStartTimesAfterRangingS.last() * 1_000 + bearingTimeoutAfterLastCallMilliseconds
+            var joinerPicture: FieldSessionPicture? = null
+            while (System.currentTimeMillis() < bearingDeadline) {
+                joinerPicture = joinerController.sessionPictureNow()
+                if (joinerPicture?.coupleBearings?.isNotEmpty() == true) break
+                delay(captureStepMilliseconds * 50)
+            }
+            val picture = assertNotNull(joinerPicture)
+            val diagnostics = "joiner picture: $picture\nhost classifier: ${hostBridge.status.value}\n" +
+                "joiner classifier: ${joinerBridge.status.value}\nhost seam: ${hostController.status.value.classification}\n" +
+                "joiner seam: ${joinerController.status.value.classification}"
+            val bearing = assertNotNull(picture.coupleBearings.lastOrNull(), "no couple bearing reached the joiner: $diagnostics")
+            assertCoupleBearing(bearing, host.nodeId, joiner.nodeId, world, callEastM, callNorthM, tuning.speedOfSound(), diagnostics)
+            val detection = assertNotNull(picture.recentDetections.lastOrNull(), diagnostics)
+            assertEquals(robin.labelId.toUInt(), detection.labelId, diagnostics)
+            assertNotNull(detection.sessionTimeNs, "detection session time on the joiner: $diagnostics")
+            assertNotNull(picture.sessionTimeNs)
+            val json = picture.toSessionPictureJson(joinerBridge.status.value, FieldSpeciesNameLookup.NONE)
+            assertTrue(json.contains("\"couple_bearings\":[{") && json.contains("\"self_node_id\":${joiner.nodeId}"), json)
+            println("couple bearing on joiner: θ=${bearing.coneAngleRad} σ=${bearing.coneSigmaRad} nearer=${bearing.nearerNode} " +
+                "classified host=${hostBridge.status.value.classifiedWindowCount} joiner=${joinerBridge.status.value.classifiedWindowCount}")
         } finally {
+            hostBridge.stop()
+            joinerBridge.stop()
             joinerController.close()
             hostController.close()
             scope.cancel()
         }
     }
+
+    /**
+     * Truth in the core's convention: node A is the lower node id, θ is the
+     * far-field-equivalent angle of the exact TDOA from the A → B axis,
+     * cos θ = (r_A − r_B) / d, and the nearer node is the one with the shorter range.
+     */
+    @Suppress("LongParameterList")
+    private fun assertCoupleBearing(
+        bearing: FieldPictureCoupleBearing,
+        hostNodeId: UInt,
+        joinerNodeId: UInt,
+        world: SyntheticAcousticPairWorld,
+        callEastM: Double,
+        callNorthM: Double,
+        soundSpeedMps: Double,
+        diagnostics: String,
+    ) {
+        val phoneOfNode = mapOf(hostNodeId to 0, joinerNodeId to 1)
+        assertEquals(minOf(hostNodeId, joinerNodeId), bearing.nodeA, "node A is the lower id: $diagnostics")
+        val call = SyntheticBirdCall(0, callEastM, callNorthM)
+        val rangeA = call.rangeFrom(world.phoneEastM(phoneOfNode.getValue(bearing.nodeA)), 0.0)
+        val rangeB = call.rangeFrom(world.phoneEastM(phoneOfNode.getValue(bearing.nodeB)), 0.0)
+        val trueConeRad = acos(((rangeA - rangeB) / distanceM).coerceIn(-1.0, 1.0))
+        val tolerance = maxOf(3 * bearing.coneSigmaRad, coneToleranceFloorRad)
+        assertTrue(abs(bearing.coneAngleRad - trueConeRad) < tolerance, "θ ${bearing.coneAngleRad} vs truth $trueConeRad (tol $tolerance): $diagnostics")
+        assertEquals(if (rangeA < rangeB) bearing.nodeA else bearing.nodeB, bearing.nearerNode, "nearer node: $diagnostics")
+        val trueTdoaS = (rangeA - rangeB) / soundSpeedMps
+        assertTrue(bearing.tdoaS * trueTdoaS > 0, "τ sign ${bearing.tdoaS} vs truth $trueTdoaS: $diagnostics")
+        assertTrue(abs(bearing.baselineM - distanceM) < rangeToleranceM, "baseline ${bearing.baselineM}: $diagnostics")
+        assertEquals(robin.labelId.toUInt(), bearing.labelId, diagnostics)
+        assertTrue(bearing.hyperbolaPoints.isNotEmpty(), diagnostics)
+    }
 }
 
-private fun com.minimappr.field.ffi.FieldMeshTuning.speedOfSound(): Double =
+internal fun com.minimappr.field.ffi.FieldMeshTuning.speedOfSound(): Double =
     com.minimappr.field.ffi.speedOfSoundForTemperature(airTemperatureC)

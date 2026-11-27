@@ -19,14 +19,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Smoke test: app launches, the Rust library answers (FFI surface v3), the
- * CAPTURE-mode foreground service starts and the solo device advances.
+ * Smoke test: app launches, the Rust library answers (FFI surface v4), the
+ * CAPTURE-mode (Listen solo) foreground service starts, the solo device
+ * advances and its session picture is polled.
  */
 @RunWith(AndroidJUnit4::class)
 class FieldAppSmokeTest {
     private val serviceStartTimeoutMilliseconds = 10_000L
     private val pollIntervalMilliseconds = 100L
-    private val expectedFfiSurfaceVersion = 3u
+    private val expectedFfiSurfaceVersion = 4u
 
     @get:Rule
     val recordAudioPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
@@ -47,11 +48,12 @@ class FieldAppSmokeTest {
         ActivityScenario.launch(FieldMainActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> FieldCaptureForegroundService.start(activity, FieldLaunchRequest.Capture.toExtras()) }
             val running = awaitStatus {
-                it.serviceState == FieldCaptureServiceState.RUNNING && (it.session?.capturedSampleCount ?: 0) > 0
+                it.serviceState == FieldCaptureServiceState.RUNNING && (it.session?.capturedSampleCount ?: 0) > 0 && it.session?.picture != null
             }
             assertEquals(running.failureReason, FieldCaptureServiceState.RUNNING, running.serviceState)
             assertEquals(FieldServiceMode.CAPTURE, running.mode)
             assertTrue("capture advanced", (running.session?.capturedSampleCount ?: 0) > 0)
+            assertTrue("solo session picture polled", running.session?.picture?.sessionTimeNs != null)
 
             FieldCaptureForegroundService.stop(InstrumentationRegistry.getInstrumentation().targetContext)
             val stopped = awaitStatus { it.serviceState == FieldCaptureServiceState.STOPPED }

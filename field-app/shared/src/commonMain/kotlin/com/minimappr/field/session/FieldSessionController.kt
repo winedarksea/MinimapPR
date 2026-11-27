@@ -4,10 +4,15 @@ import com.minimappr.field.FieldSessionConfiguration
 import com.minimappr.field.capture.CaptureBlock
 import com.minimappr.field.capture.CaptureBlockSink
 import com.minimappr.field.capture.toPcm16LittleEndianBytes
+import com.minimappr.field.classify.ScoredSpecies
+import com.minimappr.field.ffi.FieldClassificationWindow
 import com.minimappr.field.ffi.FieldDeviceAction
 import com.minimappr.field.ffi.FieldDeviceSetup
+import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldMeshDevice
 import com.minimappr.field.ffi.FieldMeshTuning
+import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldStage1Event
 import com.minimappr.field.ffi.FieldSyncStatus
 import com.minimappr.field.playback.ChirpPlaybackPort
@@ -41,6 +46,20 @@ data class FieldSessionStatus(
     val noticeHistory: List<String> = emptyList(),
     val isHost: Boolean = false,
     val failure: String? = null,
+    val classification: FieldSessionClassificationCounters = FieldSessionClassificationCounters(),
+    /** Latest polled `session_picture()`; null until the first poll. */
+    val picture: FieldSessionPicture? = null,
+)
+
+/** Classification seam counters, since the controller started. */
+data class FieldSessionClassificationCounters(
+    val windowsAnnounced: Long = 0,
+    /** Announced while this phone held the rota's classification duty. */
+    val windowsOnDuty: Long = 0,
+    /** Detections handed to `report_classification` and accepted. */
+    val reportsSent: Long = 0,
+    /** Refused with NotInSession (joiner before clock lock). */
+    val reportsRejectedNotInSession: Long = 0,
 )
 
 private const val NOTICE_HISTORY_LENGTH = 8
@@ -54,7 +73,7 @@ private const val NOTICE_HISTORY_LENGTH = 8
  * clock family of AudioTimestamp TIMEBASE_MONOTONIC), never wall time.
  *
  * Threading: the Rust device serialises calls with its own mutex, so
- * capture, transport and tick threads call it directly. Action dispatch is
+ * capture, transport, tick and classifier threads call it directly. Action dispatch is
  * thread-safe: transport send enqueues; playback scheduling locks inside
  * the engine; status goes through a StateFlow.
  */
@@ -66,6 +85,8 @@ class FieldSessionController(
     private val playback: ChirpPlaybackPort?,
     private val monotonicNanoTime: () -> Long,
     private val eventLog: FieldRunEventLog = DiscardingFieldRunEventLog,
+    /** Null: no classifier on this phone (Stage-1 only; windows are counted, not classified). */
+    private val classificationSink: FieldClassificationWindowSink? = null,
 ) : CaptureBlockSink, AutoCloseable {
     val device = FieldMeshDevice(deviceSetup, tuning, monotonicNanoTime())
     private val mutableStatus = MutableStateFlow(FieldSessionStatus(isHost = deviceSetup.role == com.minimappr.field.ffi.FieldDeviceRole.HOST))
@@ -74,6 +95,10 @@ class FieldSessionController(
     private val emissionsRejected = atomic(0L)
     private val stage1TriggersOpened = atomic(0L)
     private val stage1OnsetsDetected = atomic(0L)
+    private val classificationWindowsAnnounced = atomic(0L)
+    private val classificationWindowsOnDuty = atomic(0L)
+    private val classificationReportsSent = atomic(0L)
+    private val classificationReportsRejected = atomic(0L)
     private val closed = atomic(false)
     private var lastLoggedRoundId: UInt? = null
     private val jobs = mutableListOf<Job>()
@@ -108,7 +133,18 @@ class FieldSessionController(
                 delay(sessionConfiguration.statusRefreshIntervalMilliseconds)
             }
         }
+        jobs += scope.launch {
+            while (isActive && !closed.value) {
+                val picture = sessionPictureNow() ?: break
+                mutableStatus.update { it.copy(picture = picture) }
+                delay(sessionConfiguration.sessionPictureRefreshIntervalMilliseconds)
+            }
+        }
     }
+
+    /** A fresh picture on this phone's clocks (dumpsys, polling); null once closed. */
+    fun sessionPictureNow(): FieldSessionPicture? =
+        if (closed.value) null else device.sessionPicture(monotonicNanoTime())
 
     override fun onCaptureBlock(block: CaptureBlock) {
         if (closed.value) return
@@ -118,8 +154,48 @@ class FieldSessionController(
                 is FieldStage1Event.TriggerOpened -> stage1TriggersOpened.incrementAndGet()
                 is FieldStage1Event.Onset -> stage1OnsetsDetected.incrementAndGet()
                 is FieldStage1Event.TriggerClosed -> Unit
+                is FieldStage1Event.ClassificationWindowReady -> offerClassificationWindow(event)
             }
         }
+    }
+
+    private fun offerClassificationWindow(event: FieldStage1Event.ClassificationWindowReady) {
+        classificationWindowsAnnounced.incrementAndGet()
+        if (!event.onDuty) return
+        classificationWindowsOnDuty.incrementAndGet()
+        val sink = classificationSink ?: return
+        val window = FieldClassificationWindow(
+            event.firstDeviceSampleIndex, event.sampleCount, event.stage1ContrastDb, event.activeBandLowHz, event.activeBandHighHz,
+        )
+        try {
+            sink.offerClassificationWindow(window) {
+                device.classificationWindowPcm(event.firstDeviceSampleIndex, event.sampleCount).toFloatArray()
+            }
+        } catch (unbuffered: FieldFfiException.InvalidArgument) {
+            // Announced windows are buffered by construction; losing one must
+            // not take the capture thread down with it.
+            recordNotice("classification window unavailable: ${unbuffered.detail}")
+        }
+    }
+
+    /**
+     * Detections for one window (the classifier's above-threshold species;
+     * never empty: `report_classification` does not filter by score). Called
+     * on the classifier thread. A joiner before clock lock has no node yet,
+     * so its report is refused and counted rather than queued.
+     */
+    fun reportClassification(window: FieldClassificationWindow, reportedSpecies: List<ScoredSpecies>) {
+        if (closed.value || reportedSpecies.isEmpty()) return
+        val scores = reportedSpecies.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) }
+        val actions = try {
+            device.reportClassification(monotonicNanoTime(), window, scores)
+        } catch (notInSession: FieldFfiException.NotInSession) {
+            classificationReportsRejected.incrementAndGet()
+            recordNotice("classification not reported: ${notInSession.detail}")
+            return
+        }
+        classificationReportsSent.incrementAndGet()
+        dispatch(actions)
     }
 
     /** AudioRecord.getTimestamp on the device-sample-index timeline. */
@@ -186,6 +262,12 @@ class FieldSessionController(
                 stage1OnsetsDetected = stage1OnsetsDetected.value,
                 emissionsScheduled = emissionsScheduled.value,
                 emissionsRejected = emissionsRejected.value,
+                classification = FieldSessionClassificationCounters(
+                    windowsAnnounced = classificationWindowsAnnounced.value,
+                    windowsOnDuty = classificationWindowsOnDuty.value,
+                    reportsSent = classificationReportsSent.value,
+                    reportsRejectedNotInSession = classificationReportsRejected.value,
+                ),
             )
         }
     }

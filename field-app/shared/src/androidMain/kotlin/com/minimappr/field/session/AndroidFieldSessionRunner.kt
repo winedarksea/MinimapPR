@@ -12,6 +12,11 @@ import com.minimappr.field.chirplab.AndroidDeviceConditionMonitor
 import com.minimappr.field.chirplab.AndroidDeviceSurvey
 import com.minimappr.field.chirplab.ChirpLabWireNames
 import com.minimappr.field.chirplab.fieldPlatformName
+import com.minimappr.field.classify.BirdnetV3OnnxClassifier
+import com.minimappr.field.classify.FieldClassifierAvailability
+import com.minimappr.field.classify.FieldClassifierStatus
+import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.classify.loadBirdnetV3NameLookup
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.recording.DiscardingFieldRunEventLog
@@ -24,15 +29,28 @@ import com.minimappr.field.transport.createAndroidWebSocketHttpClient
 import com.minimappr.field.transport.parseHostAndPort
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private const val LOG_TAG = "FieldSessionRunner"
 private const val NSD_SERVICE_NAME_PREFIX = "minimappr-"
 private const val MODEL_DEFAULT_CHANNEL_LABEL = "model_default"
+
+/** Core headroom scale: 1 = cool, 0 = throttling imminent (`ThermalConfig`). */
+private const val CORE_HEADROOM_COOL = 1f
+
+/**
+ * `PowerManager.getThermalHeadroom` runs the other way (0 = no throttling,
+ * 1 = severe, >1 beyond). Forwarding it raw made every cool phone look hot,
+ * latched the node mic-only and took it off the classification rota.
+ */
+internal fun coreHeadroomFromAndroidThermalHeadroom(androidHeadroom: Float): Float =
+    (CORE_HEADROOM_COOL - androidHeadroom).coerceIn(0f, CORE_HEADROOM_COOL)
 
 /**
  * Android wiring for one LAN session (or the solo CAPTURE node): identity,
@@ -41,6 +59,12 @@ private const val MODEL_DEFAULT_CHANNEL_LABEL = "model_default"
  * transport) exist before capture starts, so no block reaches a missing
  * device; the duplex start then gives the device capture anchors and the
  * playback engine its first timestamp before any EmitChirp can arrive.
+ *
+ * Classification: when the BirdNET files are present this phone declares
+ * `can_classify` (joining the host's duty rota) and runs a
+ * [FieldSessionClassifierBridge]; the model loads lazily on the first
+ * on-duty window and is released at stop. Solo (CAPTURE) classifies the
+ * same way: it is a one-phone host, always on duty.
  */
 class AndroidFieldSessionRunner(
     private val context: Context,
@@ -57,6 +81,12 @@ class AndroidFieldSessionRunner(
     private var advertiser: AndroidNsdHostAdvertiser? = null
     private var browser: AndroidNsdHostBrowser? = null
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
+    private var classifierBridge: FieldSessionClassifierBridge? = null
+    private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
+
+    /** Null when the model is missing (Stage-1 only). Set before the controller is published. */
+    val classifierStatus: StateFlow<FieldClassifierStatus>? get() = classifierBridge?.status
+    val speciesNames: StateFlow<FieldSpeciesNameLookup> = mutableSpeciesNames.asStateFlow()
 
     val captureSourceName: String? get() = rig?.capture?.activeAudioSourceName
     val playbackPerformanceMode: String? get() = rig?.playback?.performanceModeName
@@ -85,10 +115,29 @@ class AndroidFieldSessionRunner(
             withPlayback = !isSolo,
         )
         rig = duplexRig
-        val setup = identity.deviceSetup(fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo)
+        val classifier = BirdnetV3OnnxClassifier.forApplicationModelDirectory(context, configuration.classifier)
+        val canClassify = classifier.currentAvailability() !is FieldClassifierAvailability.ModelMissing
+        val bridge = if (canClassify) {
+            FieldSessionClassifierBridge(classifier, configuration.classifier, eventLog) { window, species ->
+                sessionController.reportClassification(window, species)
+            }
+        } else {
+            null
+        }
+        classifierBridge = bridge
+        scope.launch(Dispatchers.IO) {
+            val labelsFile = File(BirdnetV3OnnxClassifier.modelDirectory(context, configuration.classifier), configuration.classifier.labelsFileName)
+            loadBirdnetV3NameLookup(labelsFile)?.let { mutableSpeciesNames.value = it }
+        }
+        val setup = identity.deviceSetup(
+            fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
+        )
         sessionController = FieldSessionController(
             setup, tuning, sessionConfiguration, transport, if (isSolo) null else duplexRig.playback, System::nanoTime, eventLog,
+            classificationSink = bridge,
         )
+        // Worker before capture: the first on-duty window must find it accepting.
+        bridge?.start()
         mutableController.value = sessionController
         sessionController.start(scope)
         // Throws DuplexAudioStartException; the service shows it and stops.
@@ -100,7 +149,7 @@ class AndroidFieldSessionRunner(
         }
         conditionMonitor = AndroidDeviceConditionMonitor(
             context, configuration.chirpLab, eventLog, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
-            onThermalHeadroom = sessionController::onThermalHeadroom,
+            onThermalHeadroom = { androidHeadroom -> sessionController.onThermalHeadroom(coreHeadroomFromAndroidThermalHeadroom(androidHeadroom)) },
             onAttitude = sessionController::onAttitude,
         ).also { it.start(scope) }
         runRecording?.writeSessionJson(
@@ -174,6 +223,9 @@ class AndroidFieldSessionRunner(
         conditionMonitor = null
         rig?.stop()
         rig = null
+        // After capture stops (no new windows); joins the in-flight inference
+        // (bounded) and the worker thread releases the model.
+        classifierBridge?.stop()
         mutableController.value?.close()
         recording?.close()
         recording = null

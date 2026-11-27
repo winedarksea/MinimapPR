@@ -12,7 +12,11 @@ private const val CAPTURE_NOTIFICATION_CHANNEL_ID = "field-capture"
 private const val OPEN_APP_REQUEST_CODE = 0
 private const val STOP_CAPTURE_REQUEST_CODE = 1
 
-/** Persistent notification the microphone foreground service must show. */
+/**
+ * Persistent notification the microphone foreground service must show.
+ * During a session or solo run it names the newest species and its couple
+ * bearing (re-posted by the service when that line changes).
+ */
 internal object FieldCaptureNotification {
     const val NOTIFICATION_ID = 4801
 
@@ -28,7 +32,7 @@ internal object FieldCaptureNotification {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    fun build(context: Context): Notification {
+    fun build(context: Context, newestSpeciesLine: String? = null): Notification {
         val openAppIntent = PendingIntent.getActivity(
             context,
             OPEN_APP_REQUEST_CODE,
@@ -44,11 +48,17 @@ internal object FieldCaptureNotification {
         return NotificationCompat.Builder(context, CAPTURE_NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(context.getString(R.string.field_capture_notification_title))
-            .setContentText(context.getString(R.string.field_capture_notification_text))
+            .setContentText(newestSpeciesLine ?: context.getString(R.string.field_capture_notification_text))
+            .setStyle(newestSpeciesLine?.let { NotificationCompat.BigTextStyle().bigText(it) })
+            .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent)
             .addAction(0, context.getString(R.string.field_capture_notification_stop_action), stopCaptureIntent)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
+
+    fun update(context: Context, newestSpeciesLine: String?) {
+        context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context, newestSpeciesLine))
     }
 }

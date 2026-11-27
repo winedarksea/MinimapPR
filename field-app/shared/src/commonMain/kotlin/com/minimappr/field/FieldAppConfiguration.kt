@@ -104,6 +104,8 @@ data class FieldSessionConfiguration(
     val deviceTickIntervalMilliseconds: Long = 20,
     /** UI / dumpsys refresh of FieldSyncStatus. */
     val statusRefreshIntervalMilliseconds: Long = 250,
+    /** `session_picture()` poll cadence (live screen, notification). dumpsys builds its own fresh picture. */
+    val sessionPictureRefreshIntervalMilliseconds: Long = 1_000,
     val nsdServiceType: String = "_minimappr-field._tcp",
     val nsdTxtProtocolVersion: String = "1",
     /** Fixed so a typed IP:port join is easy; 0 would pick an ephemeral port. */
@@ -152,6 +154,28 @@ data class FieldClassifierConfiguration(
     val workerStopJoinTimeoutMilliseconds: Long = 3_000,
 )
 
+/**
+ * Live screen, notification and session-picture polling. Display choices for
+ * the skeleton UI; none of these feed the mesh.
+ */
+data class FieldLiveViewConfiguration(
+    /** Newest couple bearings drawn on the relative plot; older ones fade out. */
+    val plotMaximumCoupleBearingCount: Int = 6,
+    /** Smallest plot half-width, in baselines, so a lone pair is not drawn edge to edge. */
+    val plotMinimumHalfWidthBaselines: Double = 3.0,
+    /** Smallest plot half-width in metres, for a not-yet-ranged or very short baseline. */
+    val plotMinimumHalfWidthMeters: Double = 2.0,
+    /** Largest plot half-width in metres; farther entities are clamped to the edge. */
+    val plotMaximumHalfWidthMeters: Double = 500.0,
+    /** Target scale-bar length as a fraction of the plot width (rounded to 1/2/5 x 10^k). */
+    val scaleBarTargetFractionOfWidth: Double = 0.25,
+    /** A couple bearing names a species row when its call is at most this old relative to the row's last detection. */
+    val bearingToDetectionMatchWindowSeconds: Double = 30.0,
+    val speciesListMaximumRowCount: Int = 12,
+    /** Home readiness card refresh (permissions, model files, Wi-Fi, address). */
+    val readinessRefreshIntervalMilliseconds: Long = 2_000,
+)
+
 data class FieldAppConfiguration(
     val capture: FieldCaptureConfiguration = FieldCaptureConfiguration(),
     val playback: FieldPlaybackConfiguration = FieldPlaybackConfiguration(),
@@ -159,4 +183,5 @@ data class FieldAppConfiguration(
     val chirpLab: FieldChirpLabConfiguration = FieldChirpLabConfiguration(),
     val session: FieldSessionConfiguration = FieldSessionConfiguration(),
     val classifier: FieldClassifierConfiguration = FieldClassifierConfiguration(),
+    val liveView: FieldLiveViewConfiguration = FieldLiveViewConfiguration(),
 )

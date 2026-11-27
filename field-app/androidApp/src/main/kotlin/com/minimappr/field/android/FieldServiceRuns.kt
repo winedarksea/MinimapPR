@@ -8,6 +8,7 @@ import com.minimappr.field.chirplab.ChirpLabController
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.AndroidFieldSessionRunner
 import com.minimappr.field.session.SessionLaunchParameters
+import com.minimappr.field.session.toSessionPictureJson
 import com.minimappr.field.session.toSnakeCaseJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -17,6 +18,8 @@ import java.io.File
 object FieldDumpPrefixes {
     const val CHIRP_LAB_STATUS = "CHIRP_LAB_STATUS"
     const val SYNC_STATUS = "SYNC_STATUS"
+    /** Phase C scorer contract: `scripts/field_app/session_picture_parsing.py`. */
+    const val SESSION_PICTURE = "SESSION_PICTURE"
 }
 
 /** Root for run bundles: `getExternalFilesDir("chirp_lab")` (adb-pullable, app-private). */
@@ -66,9 +69,14 @@ class SessionServiceRun(
         scope.launch {
             runner.controller.collect { controller ->
                 controller?.status?.collect { session ->
-                    FieldServiceStatusBoard.update { it.copy(session = session, captureSourceName = runner.captureSourceName) }
+                    FieldServiceStatusBoard.update {
+                        it.copy(session = session, captureSourceName = runner.captureSourceName, classifier = runner.classifierStatus?.value)
+                    }
                 }
             }
+        }
+        scope.launch {
+            runner.speciesNames.collect { names -> FieldServiceStatusBoard.update { it.copy(speciesNames = names) } }
         }
         runner.start(scope)
     }
@@ -95,7 +103,8 @@ class SessionServiceRun(
             put("playback_performance_mode", runner.playbackPerformanceMode)
             putStrings("notices", session.noticeHistory)
         }
-        return listOf("${FieldDumpPrefixes.SYNC_STATUS} $json")
+        val pictureJson = runCatching { controller.sessionPictureNow() }.getOrNull()?.toSessionPictureJson(runner.classifierStatus?.value, runner.speciesNames.value, session)
+        return listOfNotNull("${FieldDumpPrefixes.SYNC_STATUS} $json", pictureJson?.let { "${FieldDumpPrefixes.SESSION_PICTURE} $it" })
     }
 
     override fun mark(label: String) = Unit
