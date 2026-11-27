@@ -20,13 +20,17 @@ pub struct DetectionEvent {
     pub species_scores: Vec<SpeciesScore>,
     pub stage1_contrast_db: f32,
     pub stage1_active_band: Option<FrequencyBandHz>,
-    /// Appended in protocol minor 3 (append-only rule, `field_message`): the
-    /// window's call onset on the node's device clock (its strongest
-    /// Stage-1 trigger; a hop window's strongest onset). The host matches
-    /// phones and centres clips on it. None: no onset in the window.
+    /// Appended in protocol minor 3: the window's call onset on the node's
+    /// device clock (its strongest Stage-1 trigger; a hop window's strongest
+    /// onset). The host matches phones and centres clips on it. None: no
+    /// onset in the window. Mid-body inside kind 21's `Vec<DetectionEvent>`,
+    /// so not even newer → older decodes there. `serde(default)` only
+    /// helps self-describing formats (JSON); postcard ignores it, so every
+    /// phone must run this minor (`field_message`).
     #[serde(default)]
     pub anchor_onset_device_sample_index: Option<u64>,
-    /// Minor 3: Stage-1 onsets inside the window, ascending and capped
+    /// Minor 3 (same compatibility as above): Stage-1 onsets inside the
+    /// window, ascending and capped
     /// (`ClassificationWindowConfig::maximum_reported_onsets_per_window`), so
     /// the host can match a song whose loudest note differs per phone.
     #[serde(default)]
@@ -265,6 +269,8 @@ pub struct CoupleBearingRecord {
     /// Appended in minor 3. The call onset (earliest member anchor) on the
     /// island reference clock, in ns; `centre_reference_s` then carries the
     /// same instant. None: an anchorless call, timed by its window centre.
+    /// `serde(default)` only helps self-describing formats (JSON); postcard
+    /// ignores it, so every phone must run this minor (`field_message`).
     #[serde(default)]
     pub call_onset_reference_time_ns: Option<i64>,
     /// Minor 3 diagnostic: the first onset the host detected in the clips,

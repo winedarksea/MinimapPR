@@ -21,7 +21,7 @@ import statistics
 from dataclasses import dataclass
 
 from session_clock_mapping import ClockOffsetEstimate
-from session_picture_parsing import PictureCall, PictureCoupleBearing
+from session_picture_parsing import PictureCall, PictureCoupleBearing, PictureDetection
 from session_scoring import ROLE_BIRD, PlayedClip, assign_point_to_clip
 
 DEFAULT_MAXIMUM_ASSIGNMENT_TOLERANCE_S = 0.75
@@ -77,6 +77,24 @@ def onset_offset_distribution(bearings: list[PictureCoupleBearing]) -> dict:
     return result
 
 
+def earliest_window_start_by_call_id(detections: list[PictureDetection]) -> dict[int, float]:
+    """Earliest detection window start per host call id: the time of a call
+    with no onset (an anchorless call), as Kotlin's ``speciesRows`` uses."""
+    earliest: dict[int, float] = {}
+    for detection in detections:
+        if detection.call_id is None or detection.session_time_s is None:
+            continue
+        current = earliest.get(detection.call_id)
+        earliest[detection.call_id] = detection.session_time_s if current is None else min(current, detection.session_time_s)
+    return earliest
+
+
+def call_session_time_s(call: PictureCall, earliest_window_start_s: dict[int, float]) -> float | None:
+    if call.onset_session_time_s is not None:
+        return call.onset_session_time_s
+    return None if call.call_id is None else earliest_window_start_s.get(call.call_id)
+
+
 def score_calls(
     calls_by_role: dict[str, list[PictureCall]],
     node_id_by_role: dict[str, int],
@@ -85,15 +103,19 @@ def score_calls(
     clock: ClockOffsetEstimate,
     slack_s: float,
     settings: CallMatchSettings = CallMatchSettings(),
+    detections: list[PictureDetection] = (),
 ) -> dict:
-    """Point times (call onset, else bearing centre) go to the slack-widened
-    clip that contains them, as for bearings in session_scoring."""
+    """Point times (call onset, else the earliest window start among the
+    call's ``detections``, else for bearings the centre) go to the
+    slack-widened clip that contains them, as for bearings in session_scoring."""
     roles = sorted(calls_by_role)
     calls_in_clip: dict[tuple[str, int], list[tuple[float, PictureCall]]] = {}
     unmatched_by_role = {role: 0 for role in roles}
+    earliest_window_start_s = earliest_window_start_by_call_id(list(detections))
     for role in roles:
         for call in calls_by_role[role]:
-            mac_s = None if call.onset_session_time_s is None else clock.mac_time_s(call.onset_session_time_s)
+            session_s = call_session_time_s(call, earliest_window_start_s)
+            mac_s = None if session_s is None else clock.mac_time_s(session_s)
             clip = None if mac_s is None else assign_point_to_clip(mac_s, clips, slack_s)
             if clip is None:
                 unmatched_by_role[role] += 1

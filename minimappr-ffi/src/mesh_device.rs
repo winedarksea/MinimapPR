@@ -81,6 +81,9 @@ pub enum FieldDeviceNotice {
     HostTakeoverRequested,
     /// The host answered with a different session id than expected.
     SessionIdMismatch,
+    /// A peer runs another app build (protocol minor): the host refuses
+    /// the join. Every phone in a session needs the same build.
+    PeerRunsDifferentAppBuild,
     SessionClockLocked,
     JoinedSession,
 }
@@ -120,6 +123,8 @@ pub(crate) struct DeviceCounters {
     pub loopback_overflows: u64,
     pub rejected_hellos: u64,
     pub dropped_unadmitted_frames: u64,
+    /// Field frames dropped because the sender runs another protocol minor.
+    pub refused_other_protocol_minor_frames: u64,
 }
 
 pub(crate) struct DeviceState {
@@ -141,6 +146,9 @@ pub(crate) struct DeviceState {
     pub chirp_playback_pcm: Vec<u8>,
     pub link_up: bool,
     pub admitted_peers: BTreeSet<u32>,
+    /// Peers already reported as running another protocol minor (one
+    /// notice each, not one per refused frame).
+    pub other_protocol_minor_peers: BTreeSet<u32>,
     pub next_sender_sequence: u64,
     pub next_probe_id: u32,
     pub last_probe_local_ns: Option<i64>,
@@ -348,6 +356,7 @@ impl FieldMeshDevice {
             chirp_playback_pcm,
             link_up: is_host,
             admitted_peers: BTreeSet::new(),
+            other_protocol_minor_peers: BTreeSet::new(),
             next_sender_sequence: 0,
             next_probe_id: 0,
             last_probe_local_ns: None,

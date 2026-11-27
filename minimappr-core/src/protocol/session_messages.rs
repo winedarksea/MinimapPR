@@ -35,7 +35,9 @@ pub struct JoinRequest {
     pub join_token: [u8; 16],
     pub requested_role: SessionRole,
     pub node_descriptor: NodeDescriptor,
-    /// Appended in protocol minor 3 (append-only rule, `field_message`).
+    /// Appended in protocol minor 3. `serde(default)` only helps
+    /// self-describing formats (JSON); postcard ignores it, so every phone
+    /// must run this minor (`field_message`).
     /// User-set phone name for display; `platform_name` stays the config
     /// key. Here, not in `NodeDescriptor`, because the descriptor is not the
     /// last field of `SessionMemberRecord`, so it cannot grow there.
@@ -125,7 +127,9 @@ pub struct ChirpArrivalReport {
     pub motion_state: MotionState,
     /// Raised when its own slot was silent (muted phone).
     pub own_chirp_inaudible: bool,
-    /// Appended in protocol minor 1 (append-only rule, `field_message`).
+    /// Appended in protocol minor 1. `serde(default)` only helps
+    /// self-describing formats (JSON); postcard ignores it, so every phone
+    /// must run this minor (`field_message`).
     /// The reporter's latest attitude if fresh enough; `None` without a
     /// rotation sensor.
     #[serde(default)]

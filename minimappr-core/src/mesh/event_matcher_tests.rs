@@ -82,6 +82,23 @@ fn a_same_phone_second_call_one_point_six_seconds_later_is_its_own_call() {
     assert_ne!(first, second);
 }
 
+/// Two robins 1.6 s apart, both heard by both phones. B's window lists
+/// both onsets, so rule 2 folds B into the first call; A's own answer must
+/// still open a second call rather than chain in through B's anchor.
+#[test]
+fn a_same_species_answer_does_not_chain_into_the_first_call_through_the_other_phone() {
+    let mut matcher = EventMatcher::default();
+    let robin = scores(ROBIN, 0.82);
+    let both_calls = [26.0, 27.6];
+    let first = new_call(Detection { onsets_s: &both_calls, ..Detection::anchored(NODE_A, 26.0, &robin) }.decide(&mut matcher));
+    let phone_b = Detection { onsets_s: &both_calls, ..Detection::anchored(NODE_B, 27.6, &robin) };
+    assert_eq!(phone_b.decide(&mut matcher), MatchDecision::MergedInto { call_id: first }, "rule 2: B's anchor is one of A's onsets");
+    let answer = Detection { onsets_s: &both_calls, ..Detection::anchored(NODE_A, 27.6, &robin) };
+    let second = new_call(answer.decide(&mut matcher));
+    assert_ne!(first, second, "A already holds the first call at 26.0, so 27.6 is another call");
+    assert_eq!(matcher.remembered.len(), 2);
+}
+
 /// One call, two overlapping windows from one phone (the earlier window
 /// holds it near its end, the trigger's own window holds it whole): both
 /// anchor on the same trigger, so one call.

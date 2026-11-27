@@ -2,7 +2,10 @@ package com.minimappr.field.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** The notification's coarse age buckets, and their wording on the summary. */
 class NotificationAgeTextTest {
@@ -37,5 +40,18 @@ class NotificationAgeTextTest {
         val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", newestCallSessionTimeNs = 0L)
         val wordings = (0L..600L step 30L).map { seconds -> summary.withAgeText(seconds * secondNs).text }.distinct()
         assertEquals(11, wordings.size, "just now + 1..10 min over ten minutes of 30 s ticks: $wordings")
+    }
+
+    /** A clock refit moves the call time a little; the posted text must not re-post. */
+    @Test
+    fun aClockRefitThatKeepsTheWordingRendersTheSame() {
+        val beforeRefit = NotificationSpeciesSummary("Robin 0.82", "broadside (±18°)", newestCallSessionTimeNs = 100 * secondNs)
+        val afterRefit = beforeRefit.copy(newestCallSessionTimeNs = 100 * secondNs + 200_000_000L)
+        val wordedBefore = beforeRefit.withAgeText(130 * secondNs)
+        val wordedAfter = afterRefit.withAgeText(130 * secondNs)
+        assertNotEquals(wordedBefore, wordedAfter, "the data classes differ by the call time")
+        assertTrue(wordedBefore.rendersSameAs(wordedAfter))
+        assertFalse(wordedBefore.rendersSameAs(beforeRefit.withAgeText(175 * secondNs)), "a new age bucket re-posts")
+        assertFalse(wordedBefore.rendersSameAs(wordedBefore.copy(title = "Robin 0.91")), "a new score re-posts")
     }
 }

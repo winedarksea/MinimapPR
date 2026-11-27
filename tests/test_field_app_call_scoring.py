@@ -157,6 +157,25 @@ def test_calls_per_clip_against_truth_and_bearings_per_call():
     assert "first_detected_onset_offset_s over 6 bearings" in text
 
 
+def test_an_anchorless_call_is_timed_by_its_earliest_detection_window():
+    # No onset on the call (a hop window with no Stage-1 onset): like Kotlin's
+    # speciesRows, the earliest window start among its detections times it.
+    anchorless_robin = {**call(8, ROBIN, 1021.0), "onset_session_time_ns": None}
+    detections = [
+        {"node_id": node, "local_sequence": sequence, "label_id": ROBIN, "score": 0.8, "session_time_ns": ns(window_start_mac_s), "call_id": 8}
+        for node, sequence, window_start_mac_s in ((HOST_NODE, 1, 1020.8), (JOINER_NODE, 1, 1020.5))
+    ]
+    host_pull = pull("host", HOST_NODE, 1030.0, calls=[anchorless_robin], bearings=[])
+    host_pull["session_picture"]["recent_detections"] = detections
+    calls = summarise_session([host_pull], PLAYLIST, None, SETTINGS)["calls"]
+    assert calls["phones"]["host"] == {"calls": 1, "calls_outside_clips": 0}
+    robin = next(row for row in calls["clips"] if row["file"] == "amro_song.wav")
+    assert robin["calls_by_role"] == {"host": 1}
+
+    without_detections = pull("host", HOST_NODE, 1030.0, calls=[anchorless_robin], bearings=[])
+    assert summarise_session([without_detections], PLAYLIST, None, SETTINGS)["calls"]["phones"]["host"]["calls_outside_clips"] == 1
+
+
 def test_pre_round2_dump_marks_calls_absent():
     pulls = [pull("host", HOST_NODE, 1030.0, with_round2=False)]
     report = summarise_session(pulls, PLAYLIST, None, SETTINGS)

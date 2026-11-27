@@ -40,9 +40,17 @@ data class SpeciesRow(
 /**
  * Notification content for the newest bird: title = species and score, text
  * = short bearing. `newestCallSessionTimeNs` lets the service word its
- * age ([withAgeText]) without the summary changing on every picture.
+ * age ([withAgeText]); it moves on clock-model refits, so compare posts
+ * with [rendersSameAs], not `equals`.
  */
 data class NotificationSpeciesSummary(val title: String, val text: String, val newestCallSessionTimeNs: Long? = null)
+
+/**
+ * Same title and text on screen. The notification re-posts only when this is
+ * false: `newestCallSessionTimeNs` moves on every clock-model refit, and the
+ * age it feeds is already worded into `text` by [withAgeText].
+ */
+fun NotificationSpeciesSummary.rendersSameAs(other: NotificationSpeciesSummary): Boolean = title == other.title && text == other.text
 
 /**
  * "this phone" for self, else the member's user-set name, else its tidied

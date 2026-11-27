@@ -24,6 +24,7 @@ import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
 import com.minimappr.field.ui.notificationSpecies
+import com.minimappr.field.ui.rendersSameAs
 import com.minimappr.field.ui.withAgeText
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -151,9 +152,10 @@ class FieldCaptureForegroundService : Service() {
     /**
      * Re-posts the notification when the newest bird (or its bearing)
      * changes, and on an age ticker so "just now" moves on to "1 min ago"
-     * even when no new bird arrives. The bird flow is distinct on the
-     * summary alone (stable across 1 s picture polls); the age is worded
-     * only at a tick or a bird change, and an unchanged text is not re-posted.
+     * even when no new bird arrives. The age is worded from the freshest
+     * call time, and the post is distinct on the rendered title and text
+     * only: the call time shifts on every clock-model refit, which must not
+     * re-post an unchanged notification.
      */
     private suspend fun postNewestSpeciesToNotification() {
         val ageRefreshMilliseconds = appConfiguration.liveView.notificationAgeRefreshSeconds * MILLISECONDS_PER_SECOND
@@ -170,7 +172,7 @@ class FieldCaptureForegroundService : Service() {
         combine(newestBirds, ageTicks) { newestBird, _ ->
             newestBird.withAgeText(FieldServiceStatusBoard.status.value.session?.picture?.sessionTimeNs)
         }
-            .distinctUntilChanged()
+            .distinctUntilChanged { previous, next -> previous.rendersSameAs(next) }
             .collect { worded -> FieldCaptureNotification.update(this, worded) }
     }
 

@@ -67,6 +67,7 @@ data class FieldSessionClassificationCounters(
 )
 
 private const val NOTICE_HISTORY_LENGTH = 8
+private const val PEER_RUNS_DIFFERENT_APP_BUILD_TEXT = "Other phone runs a different app build: install the same build on every phone"
 
 /**
  * Owns one [FieldMeshDevice] and wires it to capture (pushed in), a LAN
@@ -262,7 +263,13 @@ class FieldSessionController(
     }
 
     private fun recordDeviceNotice(notice: FieldDeviceNotice) {
-        recordNotice(notice.name)
+        // The version refusal is the one notice a user must act on, so it
+        // reads as an instruction rather than an enum name.
+        val noticeText = when (notice) {
+            FieldDeviceNotice.PEER_RUNS_DIFFERENT_APP_BUILD -> PEER_RUNS_DIFFERENT_APP_BUILD_TEXT
+            else -> notice.name
+        }
+        recordNotice(noticeText)
         when (notice) {
             FieldDeviceNotice.MIC_ONLY_FOR_THERMAL -> mutableStatus.update { it.copy(micOnlyForThermal = true) }
             FieldDeviceNotice.THERMAL_RECOVERED -> mutableStatus.update { it.copy(micOnlyForThermal = false) }

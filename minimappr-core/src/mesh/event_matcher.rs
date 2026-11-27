@@ -20,6 +20,13 @@
 //!    for any island size: the couple-only gate the time-based fold needed
 //!    is gone (mesh-sim pr_seeds and rendered-audio seeds were identical
 //!    with and without it, docs/field_mode_progress/app_round2_A.md);
+//!
+//! Rules 1 and 2 skip a call in which the detecting phone already has a
+//! member with a different anchor (beyond `same_node_anchor_tolerance_s`):
+//! one phone cannot hear one call at two onsets. Without this, a same-
+//! species answer chains through the other phone: B's window lists both
+//! calls' onsets, rule 2 folds B into the first call, and A's answer then
+//! matches B's anchor by rule 1 (event_matcher_tests.rs reproduces it).
 //! 4. when either side has no anchor (a hop window with no onset): the
 //!    shared-window rule, i.e. a window centre within the call's half-window.
 //!    The shared window serves every species active in it, so that match is
@@ -175,6 +182,18 @@ fn closest_within(distances: impl Iterator<Item = f64>, limit_s: f64) -> Option<
     distances.filter(|distance| *distance <= limit_s).reduce(f64::min)
 }
 
+/// The detecting phone already holds a member of `window` anchored on a
+/// different trigger, so the window cannot be the detection's call.
+fn detecting_node_has_a_different_anchor(window: &CallWindow, detection: &DetectionToMatch<'_>, config: &MatcherConfig) -> bool {
+    let Some(anchor) = detection.anchor_reference_s else { return false };
+    window
+        .members
+        .iter()
+        .filter(|member| member.node_id == detection.node_id)
+        .filter_map(|member| member.anchor_reference_s)
+        .any(|other| (other - anchor).abs() > config.same_node_anchor_tolerance_s)
+}
+
 /// How far (anchor distance) `rule` places `detection` in `window`; None
 /// when the rule does not apply.
 fn rule_distance(window: &CallWindow, detection: &DetectionToMatch<'_>, rule: MatchRule, config: &MatcherConfig) -> Option<f64> {
@@ -184,6 +203,10 @@ fn rule_distance(window: &CallWindow, detection: &DetectionToMatch<'_>, rule: Ma
     let cross_node_tolerance_s = detection.island_delay_s + config.onset_match_margin_s;
     let anchor = detection.anchor_reference_s;
     let other_nodes = window.members.iter().filter(|member| member.node_id != detection.node_id);
+    let cross_node_rule = matches!(rule, MatchRule::CrossNodeAnchor | MatchRule::CrossNodeOnsetList);
+    if cross_node_rule && detecting_node_has_a_different_anchor(window, detection, config) {
+        return None;
+    }
     match rule {
         MatchRule::CrossNodeAnchor => {
             let anchor = anchor?;

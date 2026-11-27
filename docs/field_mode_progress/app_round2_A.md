@@ -187,3 +187,52 @@ It is no longer `Copy` in Rust; in Kotlin it is a plain data class.
 
 ### Bindings
 `field_ffi_surface_version()` now returns 5. Regenerate the Gobley bindings.
+
+## Review fixes
+
+### 1. A same-species answer no longer chains into the first call through the other phone
+- Before: A [anchor 26.0, onsets 26.0/27.6] opens call 1. B [anchor 27.6, same onsets] joins call 1 by rule 2. A's next window [anchor 27.6] then joins call 1 by rule 1 through B's anchor. The second bird never got its own call.
+- Fix (`event_matcher.rs`): rules 1 and 2 skip a call if the detecting phone already has a member there whose anchor differs by more than `same_node_anchor_tolerance_s`. One phone cannot hear one call at two onsets. B still joins call 1 in step 2, because nothing there contradicts it.
+- New unit test `a_same_species_answer_does_not_chain_into_the_first_call_through_the_other_phone` runs exactly that sequence and expects 2 calls.
+- Mesh-sim now fills `onset_device_sample_indices` with every call arrival inside the window that clears the Stage-1 trigger SNR. It keeps the strongest few, up to `ClassificationWindowConfig::maximum_reported_onsets_per_window`, in time order. Before, the list held only the anchor. pr_seeds produce 2052 windows with more than one onset.
+- pr_seeds: 27/27. All 609 per-seed lines are identical at HEAD, with the fix, and with the fix plus sim onset lists. HEAD plus sim onset lists differs on one line: countersinging_pair seed 271828, worst error 0.04 → 0.03 m.
+- Nightly rendered audio: 3 passed / 6 failed in all three runs (fix only; fix plus onset lists; HEAD plus onset lists). Failing seeds match the post-phase-A numbers exactly: asymmetric_bouts 1, collinear_trail 4, countersinging_pair 14, flock_echo 19, omni_to_localized_dedup 9, same_band_two_species 19. `couple_bearing` is green.
+  - Summary lines: fix only and fix plus onset lists are identical.
+  - Against HEAD plus onset lists, one line differs: countersinging_pair seed 700043, worst 2.47 → 2.58 m.
+  - The sim's countersinging answers rarely put both onsets in both phones' windows with the same top label, so the rendered gate does not exercise this case much. The unit test is the real guard.
+
+### 2 and 3. Postcard: mixed minors are unsupported, and the LAN join now refuses them
+- The frame header (`WireHeader { major, minor, kind }`) has always carried the minor, so a host can see a joiner's minor on its `JoinRequest` without a wire change.
+- `protocol::decode_wire_header` reads the header alone. `peer_runs_same_protocol_minor` is the policy check. `JOIN_REQUEST_MESSAGE_KIND_ID` names kind 1, and `every_message_kind_round_trips` asserts it.
+- `mesh_device_lan.rs` checks the header before decoding the body, because an older body fails to decode. A frame from a peer on another minor (or another major) is dropped and counted (`refused_other_protocol_minor_frames`). Each side raises `FieldDeviceNotice::PeerRunsDifferentAppBuild` once per peer.
+  - A host answers that peer's `JoinRequest` with `JoinCodeKeyExchange { flight: KeyExchangeFlight::Rejected }`. This reuses the existing refusal code; its doc now covers this case.
+  - The refusal's own header carries the host's minor, so a joiner with this build trips the same check and gets the notice.
+  - The joiner is never admitted: no `SessionMemberRecord` is logged.
+- Kotlin shows that notice as "Other phone runs a different app build: install the same build on every phone".
+- Tests:
+  - `minimappr-ffi/tests/protocol_minor_join_gate.rs`: host refusal plus a single notice; the joiner gets one notice and never joins.
+  - `protocol_messages.rs::an_older_minor_body_does_not_decode_but_its_header_is_readable` documents the postcard failure.
+- Limits:
+  - A joiner on a build from before this gate gets no readable error. It never joins, and the host shows the notice.
+  - The relay transport (`minimappr-transport::relay_client_session`) has no gate yet. It still decodes and drops undecodable frames.
+  - `FieldDeviceNotice` gained a variant within round 2, so `field_ffi_surface_version` stays at 5.
+- Docs: the `field_message` and `protocol` module notes, and every `#[serde(default)]` comment, now say that minor bumps need the same build on every phone.
+  - Postcard ignores `serde(default)`, so older → newer fails.
+  - Newer → older only tolerates trailing bytes at the end of the frame. `DetectionEvent` inside kind 21's `Vec` shifts every later byte.
+  - The attributes are kept because they are harmless and help JSON.
+
+### 4. Notification no longer re-posts on clock refits
+- `NotificationSpeciesSummary.rendersSameAs` compares title and text only. The service's final `distinctUntilChanged` uses it, so a refit that shifts `newestCallSessionTimeNs` without changing the wording does not re-post.
+- The age is still worded from the freshest call time.
+- New test: `NotificationAgeTextTest.aClockRefitThatKeepsTheWordingRendersTheSame`.
+
+### 5. Python scorer times anchorless calls
+- `call_scoring.score_calls` now takes `detections`. A call with no `onset_session_time_s` uses the earliest `recent_detections` window start for its `call_id`, as Kotlin's `speciesRows` does. `score_session` passes the merged detections.
+- New test: `test_an_anchorless_call_is_timed_by_its_earliest_detection_window`.
+
+### Verification
+- `cargo test --workspace`: 906 passed, 0 failed, 12 ignored, no warnings.
+- `pr_seeds`: 27/27. The nightly results are above.
+- `gradlew_local.sh :shared:jvmTest :androidApp:assembleDebug`: build successful; 66 JVM tests, 0 failures.
+- pytest `tests/test_field_app_call_scoring.py tests/test_field_app_playlist.py`: 14 passed.
+- `minimappr-core/tests/protocol_messages.rs` is now 589 lines (557 before; it was already over 500).

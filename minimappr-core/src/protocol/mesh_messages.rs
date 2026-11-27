@@ -5,6 +5,8 @@
 //! Event-log entries carry *encoded `FieldMessage` frames*, so a mirror on
 //! an older build keeps entries of kinds it does not understand (they decode
 //! to `DecodedFrame::UnknownKind`) instead of failing the whole append.
+//! That covers unknown kinds only: a known kind's body from another minor
+//! may not decode, so a session needs one build on every phone.
 
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +76,8 @@ pub struct SessionMemberRecord {
     pub self_path_length_m: f32,
     /// Appended in protocol minor 3: the joiner's `JoinRequest.display_name`,
     /// logged so mirrors and successor hosts can name the phone.
+    /// `serde(default)` only helps self-describing formats (JSON); postcard
+    /// ignores it, so every phone must run this minor (`field_message`).
     #[serde(default)]
     pub display_name: Option<String>,
 }

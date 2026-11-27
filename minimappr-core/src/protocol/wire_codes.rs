@@ -128,7 +128,8 @@ wire_code_enum! {
         JoinerConfirmation = 3,
         /// Host -> joiner: session key sealed under the exchanged key.
         SealedSessionKey = 4,
-        /// Host -> joiner: attempt rejected (code wrong or attempts exhausted).
+        /// Host -> joiner: attempt rejected (code wrong or attempts exhausted,
+        /// or, on the LAN join, the joiner runs another protocol minor).
         Rejected = 5,
     }
 }

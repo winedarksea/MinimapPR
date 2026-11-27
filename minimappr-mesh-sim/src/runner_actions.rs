@@ -2,6 +2,7 @@
 //! state machines and carries out their actions (network sends, chirps,
 //! listen windows, takeover, transport switches, step-down).
 
+use minimappr_core::field_classification::config::ClassificationWindowConfig;
 use minimappr_core::mesh::message_routing::delivery_for;
 use minimappr_core::mesh::host_state_machine::{FieldHostStateMachine, HostAction, HostInput, HostTakeover};
 use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, LocalClassification, NodeAction, NodeInput};
@@ -216,6 +217,32 @@ impl ScenarioRun {
         }
     }
 
+    /// Every call that opens a Stage-1 trigger on `device` inside the
+    /// classification window starting at `window_start_s`, as the window
+    /// scheduler would list them (strongest first up to its cap, then in
+    /// time order). Calls in one window must all show up: a countersinging
+    /// answer 1.6 s later sits in the same 3 s window and exercises the
+    /// host's onset-list matching rule.
+    fn stage1_onsets_in_window(&self, device: usize, window_start_s: f64) -> Vec<u64> {
+        let config = &self.world.config;
+        let window_end_s = window_start_s + config.classification_window_s;
+        let truth = &self.world.devices[device];
+        let mut onsets_with_snr: Vec<(f64, u64)> = (0..self.world.calls.len())
+            .filter_map(|call| {
+                let snr = self.world.call_snr_db(call, device);
+                let spec = &self.world.calls[call];
+                let arrival = self.world.arrival_time(spec.time_s, spec.position_m, device);
+                let inside = arrival >= window_start_s && arrival < window_end_s;
+                (inside && snr >= config.stage1_trigger_snr_db).then(|| (snr, truth.sample_index_at(arrival).max(0.0) as u64))
+            })
+            .collect();
+        onsets_with_snr.sort_by(|a, b| b.0.total_cmp(&a.0));
+        onsets_with_snr.truncate(ClassificationWindowConfig::default().maximum_reported_onsets_per_window);
+        let mut onsets: Vec<u64> = onsets_with_snr.into_iter().map(|(_, sample)| sample).collect();
+        onsets.sort_unstable();
+        onsets
+    }
+
     pub(crate) fn call_reaches_classifier(&mut self, device: usize, call: usize) {
         if !self.network.alive[device] {
             return;
@@ -245,10 +272,11 @@ impl ScenarioRun {
         if snr < config.classifier_detection_snr_db {
             return;
         }
-        // The trigger opens at the arrival: it is the window's anchor and its
-        // only Stage-1 onset (the stand-in has no note structure).
+        // The trigger opens at the arrival: it is the window's anchor. The
+        // stand-in has no note structure, so each call is one onset.
         let window_start = arrival - config.classification_window_pre_roll_s;
         let window_first_sample = truth.sample_index_at(window_start).max(0.0) as u64;
+        let onset_device_sample_indices = self.stage1_onsets_in_window(device, window_start);
         self.devices[device].last_classified_window_first_sample = Some(window_first_sample);
         let classification = LocalClassification {
             window_first_device_sample_index: window_first_sample,
@@ -261,7 +289,7 @@ impl ScenarioRun {
                 high_hz: (spec.centre_frequency_hz * CALL_BAND_HIGH_FRACTION) as f32,
             }),
             anchor_onset_device_sample_index: Some(trigger_sample),
-            onset_device_sample_indices: vec![trigger_sample],
+            onset_device_sample_indices,
         };
         self.metrics.detections_by_call.entry(call).or_default().push(device);
         self.deliver_node_input(device, NodeInput::ClassifierFired(classification));

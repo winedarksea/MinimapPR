@@ -5,8 +5,10 @@ use minimappr_core::protocol::mesh_messages::*;
 use minimappr_core::protocol::session_messages::*;
 use minimappr_core::protocol::wire_codes::*;
 use minimappr_core::protocol::{
-    decode_field_message_frame, DecodedFrame, FieldMessage, FieldMessageDecodeError, WireHeader,
-    FIELD_PROTOCOL_MAJOR_VERSION, FIELD_PROTOCOL_MINOR_VERSION, KNOWN_MESSAGE_KIND_IDS,
+    decode_field_message_frame, decode_wire_header, peer_runs_same_protocol_minor, DecodedFrame,
+    FieldMessage, FieldMessageDecodeError, WireHeader,
+    FIELD_PROTOCOL_MAJOR_VERSION, FIELD_PROTOCOL_MINOR_VERSION, JOIN_REQUEST_MESSAGE_KIND_ID,
+    KNOWN_MESSAGE_KIND_IDS,
 };
 
 const SESSION: SessionId = SessionId([7; 16]);
@@ -381,6 +383,8 @@ fn every_message_kind_round_trips() {
         kinds, KNOWN_MESSAGE_KIND_IDS,
         "test must cover every kind exactly once"
     );
+    let join_request = messages.iter().find(|message| matches!(message, FieldMessage::JoinRequest(_))).expect("covered");
+    assert_eq!(join_request.message_kind_id(), JOIN_REQUEST_MESSAGE_KIND_ID);
     for message in messages {
         let frame = message.encode_frame().expect("encodes");
         match decode_field_message_frame(&frame).expect("decodes") {
@@ -468,6 +472,9 @@ fn unknown_kind_from_newer_peer_is_kept_not_rejected() {
     );
 }
 
+/// Bytes past the end of a frame body are skipped. This does not make
+/// mixed minors work: an appended field mid-body (inside a `Vec`) or a
+/// shorter older body still breaks, so a session runs one build.
 #[test]
 fn newer_minor_with_appended_fields_still_decodes() {
     let message = FieldMessage::DetectionEvent(detection(5));
@@ -479,6 +486,31 @@ fn newer_minor_with_appended_fields_still_decodes() {
         } => assert_eq!(decoded, message),
         other => panic!("{other:?}"),
     }
+}
+
+/// Why mixed minors are unsupported: postcard ignores `serde(default)`, so
+/// an older peer's body (minor 2: no onset fields) fails on a newer build.
+/// The header still decodes, so a receiver can refuse by version first.
+#[test]
+fn an_older_minor_body_does_not_decode_but_its_header_is_readable() {
+    let older_minor = FIELD_PROTOCOL_MINOR_VERSION - 1;
+    let header = WireHeader { major_version: FIELD_PROTOCOL_MAJOR_VERSION, minor_version: older_minor, message_kind_id: 7 };
+    let mut frame = postcard::to_allocvec(&header).unwrap();
+    let mut older_body = postcard::to_allocvec(&DetectionEvent {
+        anchor_onset_device_sample_index: None,
+        onset_device_sample_indices: None,
+        ..detection(5)
+    })
+    .unwrap();
+    // Each `None` is one byte; minor 2 never wrote them.
+    older_body.truncate(older_body.len() - 2);
+    frame.extend(older_body);
+    assert_eq!(decode_field_message_frame(&frame), Err(FieldMessageDecodeError::MalformedBody { message_kind_id: 7 }));
+    let read_header = decode_wire_header(&frame).expect("header decodes");
+    assert_eq!(read_header, header);
+    assert!(!peer_runs_same_protocol_minor(&read_header));
+    let own_frame = FieldMessage::DetectionEvent(detection(5)).encode_frame().unwrap();
+    assert!(peer_runs_same_protocol_minor(&decode_wire_header(&own_frame).unwrap()));
 }
 
 #[test]

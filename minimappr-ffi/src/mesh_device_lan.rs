@@ -5,12 +5,25 @@
 //! own, so a discovering joiner (zero session id) can adopt it, but accepts
 //! field frames only from senders whose Hello carried the right session id.
 //! A joiner accepts frames only from the host that answered it.
+//!
+//! Protocol minor gate: every phone in a session must run the same minor
+//! (postcard cannot bridge two body layouts; `protocol::field_message`).
+//! A field frame from a peer on another minor is dropped by its header,
+//! before its body can fail to decode. A host answers such a peer's
+//! `JoinRequest` with `KeyExchangeFlight::Rejected`, whose own header shows
+//! the joiner the host's minor, and each side notices
+//! `PeerRunsDifferentAppBuild` once per peer.
 
 use minimappr_core::mesh::host_state_machine::HostInput;
 use minimappr_core::mesh::message_routing::delivery_for;
 use minimappr_core::mesh::node_state_machine::NodeInput;
 use minimappr_core::mesh::session_clock_alignment::ClockProbeExchange;
-use minimappr_core::protocol::{decode_field_message_frame, DecodedFrame, NodeId};
+use minimappr_core::protocol::session_messages::JoinCodeKeyExchange;
+use minimappr_core::protocol::wire_codes::KeyExchangeFlight;
+use minimappr_core::protocol::{
+    decode_field_message_frame, decode_wire_header, peer_runs_same_protocol_minor, DecodedFrame, FieldMessage, NodeId, SessionId, WireHeader,
+    JOIN_REQUEST_MESSAGE_KIND_ID,
+};
 
 use crate::chirp_round_listener::{PlannedRound, SlotSearchResult};
 use crate::error::FieldFfiError;
@@ -157,7 +170,36 @@ impl DeviceState {
         Ok(actions)
     }
 
+    /// The protocol minor gate (module notes).
+    fn refuse_other_protocol_minor(&mut self, from: NodeId, header: WireHeader) -> Vec<FieldDeviceAction> {
+        self.counters.refused_other_protocol_minor_frames += 1;
+        let mut actions = Vec::new();
+        if self.other_protocol_minor_peers.insert(from.0) {
+            actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::PeerRunsDifferentAppBuild });
+        }
+        let refusing_a_join = self.role == FieldDeviceRole::Host && header.message_kind_id == JOIN_REQUEST_MESSAGE_KIND_ID;
+        let Some(session_id) = self.session_id.filter(|_| refusing_a_join) else { return actions };
+        let refusal = FieldMessage::JoinCodeKeyExchange(JoinCodeKeyExchange {
+            session_id: SessionId(session_id),
+            joiner_attempt_id: 0,
+            flight: KeyExchangeFlight::Rejected,
+            payload: Vec::new(),
+        });
+        match refusal.encode_frame() {
+            Ok(frame) => {
+                let envelope = self.envelope(Some(from.0), LanPayload::FieldFrame(frame));
+                actions.push(FieldDeviceAction::SendEnvelope { recipient_node_id: Some(from.0), envelope, is_bulk_traffic: false });
+            }
+            Err(_) => self.counters.encode_failures += 1,
+        }
+        actions
+    }
+
     fn deliver_field_frame(&mut self, local_ns: i64, from: NodeId, frame: &[u8]) -> Result<Vec<FieldDeviceAction>, FieldFfiError> {
+        let header = decode_wire_header(frame).map_err(|error| FieldFfiError::ProtocolFrame { detail: error.to_string() })?;
+        if !peer_runs_same_protocol_minor(&header) {
+            return Ok(self.refuse_other_protocol_minor(from, header));
+        }
         let decoded = decode_field_message_frame(frame).map_err(|error| FieldFfiError::ProtocolFrame { detail: error.to_string() })?;
         let DecodedFrame::Known { message, .. } = decoded else { return Ok(Vec::new()) };
         let Some(session_ms) = self.session_ms(local_ns) else { return Ok(Vec::new()) };

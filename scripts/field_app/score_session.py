@@ -188,7 +188,7 @@ def summarise_session(
     if calls_by_role:
         report["calls"] = score_calls(
             {role: list(calls.values()) for role, calls in calls_by_role.items()}, node_id_by_role, bearings, clips, clock, slack_s,
-            call_settings or CallMatchSettings(),
+            call_settings or CallMatchSettings(), detections,
         )
     else:
         report["calls"] = {"absent": "no pull carried a calls[] key (pre-round-2 picture)"}

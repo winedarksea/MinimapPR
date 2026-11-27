@@ -3,13 +3,23 @@
 //! Frame = postcard(`WireHeader { major, minor, kind }`) ++ postcard(body).
 //! A sealed envelope or transport frame supplies the outer length.
 //!
-//! Forward-compatibility rules (postcard is not self-describing):
+//! Compatibility rules (postcard is not self-describing):
 //! - A different `major` is rejected as `UnsupportedMajorVersion`.
+//! - **Every phone in a session must run the same minor** (the same build).
+//!   Hosts refuse a join whose frame header carries another minor
+//!   (`peer_runs_same_protocol_minor`; the LAN device answers with
+//!   `KeyExchangeFlight::Rejected` and both sides raise a notice). Mixed
+//!   minors are unsupported because postcard cannot bridge them:
+//!   - older → newer: postcard ignores `#[serde(default)]`, so a body
+//!     missing an appended field fails to decode (`MalformedBody`);
+//!   - newer → older: trailing bytes are ignored (`take_from_bytes`), but
+//!     only at the end of the frame body. A field appended to a struct
+//!     that sits inside a `Vec` or before other fields (`DetectionEvent`
+//!     inside kind 21 `QueuedDetectionUpload`) shifts every later byte.
+//! - Fields are still only *appended* within a major, so a minor bump keeps
+//!   a decoder for the older layout possible if mixed builds ever matter.
 //! - An unknown `kind` decodes to `DecodedFrame::UnknownKind` with its raw
 //!   body, so hosts can log/relay it and peers keep running.
-//! - Within a major, bodies only grow by *appending* fields; a decoder
-//!   ignores trailing bytes it does not understand (`take_from_bytes`).
-//!   A field that cannot be appended gets a new kind id instead.
 //! - Kind ids are never reused or renumbered.
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +46,9 @@ pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 ///    `JoinRequest.display_name` and `SessionMemberRecord.display_name`
 ///    appended; `NodeStatusChangeCode::ThermalRecovered` (8).
 pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 3;
+/// Kind id of `JoinRequest` (the `field_messages!` table below), named so a
+/// receiver can refuse a join by its header alone.
+pub const JOIN_REQUEST_MESSAGE_KIND_ID: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireHeader {
@@ -186,7 +199,22 @@ impl FieldMessage {
     }
 }
 
-/// Decodes one frame, tolerating unknown kinds and appended fields.
+/// The frame header alone, so a receiver can check the sender's version
+/// before a body of another minor fails to decode.
+pub fn decode_wire_header(frame: &[u8]) -> Result<WireHeader, FieldMessageDecodeError> {
+    postcard::take_from_bytes::<WireHeader>(frame)
+        .map(|(header, _body)| header)
+        .map_err(|_| FieldMessageDecodeError::MalformedHeader)
+}
+
+/// The sender runs this build's protocol (major and minor): the only case
+/// a session supports (module notes).
+pub fn peer_runs_same_protocol_minor(header: &WireHeader) -> bool {
+    header.major_version == FIELD_PROTOCOL_MAJOR_VERSION
+        && header.minor_version == FIELD_PROTOCOL_MINOR_VERSION
+}
+
+/// Decodes one frame, tolerating unknown kinds and trailing bytes.
 pub fn decode_field_message_frame(frame: &[u8]) -> Result<DecodedFrame, FieldMessageDecodeError> {
     let (header, body) = postcard::take_from_bytes::<WireHeader>(frame)
         .map_err(|_| FieldMessageDecodeError::MalformedHeader)?;
