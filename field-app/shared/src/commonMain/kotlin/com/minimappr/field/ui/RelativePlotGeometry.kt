@@ -120,8 +120,8 @@ fun FieldSessionPicture.relativePlotModel(configuration: FieldLiveViewConfigurat
     val nodeA = nodes.firstOrNull { it.nodeId == idA }
     val nodeB = nodes.firstOrNull { it.nodeId == idB }
     val baseline = baselineM(nodeA, nodeB) ?: return null
+    // The host emits at most one bearing per call, so no client-side dedupe.
     val newestBearings = coupleBearings.filter { it.nodeA == idA && it.nodeB == idB }
-        .withoutDuplicateCalls(configuration)
         .takeLast(configuration.plotMaximumCoupleBearingCount)
     val cones = newestBearings.reversed().mapIndexed { rank, bearing ->
         PlotCone(

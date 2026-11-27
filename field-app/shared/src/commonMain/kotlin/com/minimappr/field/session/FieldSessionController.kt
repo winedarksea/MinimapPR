@@ -168,8 +168,17 @@ class FieldSessionController(
         if (!event.onDuty) return
         classificationWindowsOnDuty.incrementAndGet()
         val sink = classificationSink ?: return
+        // Echo every announced field: the onset fields are what the host
+        // matches calls and centres clips on. Dropping them still "works"
+        // but silently falls back to window-centre matching.
         val window = FieldClassificationWindow(
-            event.firstDeviceSampleIndex, event.sampleCount, event.stage1ContrastDb, event.activeBandLowHz, event.activeBandHighHz,
+            firstDeviceSampleIndex = event.firstDeviceSampleIndex,
+            sampleCount = event.sampleCount,
+            stage1ContrastDb = event.stage1ContrastDb,
+            activeBandLowHz = event.activeBandLowHz,
+            activeBandHighHz = event.activeBandHighHz,
+            anchorOnsetDeviceSampleIndex = event.anchorOnsetDeviceSampleIndex,
+            onsetDeviceSampleIndices = event.onsetDeviceSampleIndices,
         )
         // The provider runs on the classifier thread (copy, 48→32 kHz resample
         // and decode stay off capture). The window was just announced, so it

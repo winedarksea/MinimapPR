@@ -32,7 +32,9 @@ pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 /// 1: `ChirpArrivalReport.reporter_attitude` appended.
 /// 2: kind 34 `CoupleBearing` (two-phone cone bearing, logged).
 /// 3: `DetectionEvent` anchor onset + onset list, `CoupleBearingRecord` call
-///    onset + first-onset offset appended; kind 35 `CallMembership` (logged).
+///    onset + first-onset offset appended; kind 35 `CallMembership` (logged);
+///    `JoinRequest.display_name` and `SessionMemberRecord.display_name`
+///    appended; `NodeStatusChangeCode::ThermalRecovered` (8).
 pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

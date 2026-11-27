@@ -4,7 +4,7 @@ import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
-import com.minimappr.field.ffi.FieldPictureDetection
+import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldSessionPicture
 import kotlin.math.PI
 import kotlin.math.abs
@@ -19,27 +19,30 @@ private const val STRAIGHT_ANGLE_DEGREES = 180.0
 data class SpeciesRow(
     val labelId: UInt?,
     val commonName: String,
+    /** Best score within the newest call. */
     val latestScore: Float?,
     val bestScore: Float?,
-    /** Display names of the phones whose detections named this species. */
+    /** Host calls of this species: one per call, however many windows and phones heard it. */
+    val callCount: Int,
+    /** Display names of the phones that heard any of these calls. */
     val heardBy: List<String>,
-    /** Picture time minus the newest detection's window start; null without session times. */
+    /** Picture time minus the newest call's onset (or, anchorless, its first window start); null without session times. */
     val ageSeconds: Double?,
-    /** Couple-bearing text for the newest matching call, if any. */
+    /** Couple-bearing text for the newest call that has one (within the match window), if any. */
     val bearingText: String?,
     /** The same bearing in a few words, for the notification. */
     val shortBearingText: String?,
-    val newestDetectionSessionTimeNs: Long?,
+    val newestCallSessionTimeNs: Long?,
     val category: FieldSoundCategory,
     val isHumanVoice: Boolean,
 )
 
 /**
  * Notification content for the newest bird: title = species and score, text
- * = short bearing. `newestDetectionSessionTimeNs` lets the service word its
+ * = short bearing. `newestCallSessionTimeNs` lets the service word its
  * age ([withAgeText]) without the summary changing on every picture.
  */
-data class NotificationSpeciesSummary(val title: String, val text: String, val newestDetectionSessionTimeNs: Long? = null)
+data class NotificationSpeciesSummary(val title: String, val text: String, val newestCallSessionTimeNs: Long? = null)
 
 /**
  * "this phone" for self, else the member's user-set name, else its tidied
@@ -102,43 +105,66 @@ private fun offLineDegrees(bearing: FieldPictureCoupleBearing, nearer: UInt): In
     return offLineDegrees.coerceIn(0.0, RIGHT_ANGLE_DEGREES).roundToInt()
 }
 
-private fun FieldPictureDetection.newestFirstKey(): Long = sessionTimeNs ?: Long.MIN_VALUE
+/**
+ * A call's time: its onset, else the earliest window start among its listed
+ * detections. A hop window without a Stage-1 onset gives an anchorless call
+ * with no onset, but its window still has a session time, so its row can
+ * still be aged and matched to a bearing.
+ */
+private fun FieldPictureCall.sessionTimeNs(earliestWindowStartNsByCallId: Map<ULong, Long>): Long? =
+    onsetSessionTimeNs ?: earliestWindowStartNsByCallId[callId]
 
 /**
- * Species rows (birds and other sounds alike), newest first. A row's
- * bearing is the newest call-deduplicated couple bearing of the same label
- * whose call is within the match window of the row's newest detection (or
- * any bearing of that label when times are unknown).
+ * Species rows (birds and other sounds alike), newest first, built from the
+ * host's calls: a call counts once however many overlapping windows or
+ * phones heard it. "Newest" is position in `calls`, the host's log order,
+ * which every phone shares and which needs no clock. A row's bearing is
+ * the couple bearing of its newest call that has one, joined by call id
+ * (the host keeps at most one per call), unless that call is more than the
+ * match window older than the row's newest call.
  */
 fun FieldSessionPicture.speciesRows(names: FieldSpeciesNameLookup, configuration: FieldLiveViewConfiguration): List<SpeciesRow> {
     val matchWindowNs = (configuration.bearingToDetectionMatchWindowSeconds * NANOSECONDS_PER_SECOND).toLong()
-    val oneBearingPerCall = coupleBearings.withoutDuplicateCalls(configuration)
-    return recentDetections
-        .groupBy { it.labelId }
-        .map { (labelId, detections) ->
-            val newest = detections.maxBy { it.newestFirstKey() }
-            val bearing = oneBearingPerCall.lastOrNull { candidate ->
-                candidate.labelId == labelId && labelId != null && withinWindow(candidate.centreSessionTimeNs, newest.sessionTimeNs, matchWindowNs)
+    val bearingsByCallId = coupleBearings.associateBy { it.callId }
+    val earliestWindowStartNsByCallId = recentDetections
+        .mapNotNull { detection -> detection.callId?.let { callId -> detection.sessionTimeNs?.let { callId to it } } }
+        .groupBy({ it.first }, { it.second })
+        .mapValues { (_, windowStartsNs) -> windowStartsNs.min() }
+    return calls.withIndex()
+        .groupBy { it.value.labelId }
+        .map { (labelId, indexedCalls) ->
+            val newestIndexed = indexedCalls.last()
+            val newest = newestIndexed.value
+            val newestNs = newest.sessionTimeNs(earliestWindowStartNsByCallId)
+            val bearing = indexedCalls.asReversed().firstNotNullOfOrNull { (_, call) ->
+                call.coupleBearingCallId?.let(bearingsByCallId::get)?.takeIf {
+                    withinWindow(call.sessionTimeNs(earliestWindowStartNsByCallId), newestNs, matchWindowNs)
+                }
             }
-            SpeciesRow(
+            newestIndexed.index to SpeciesRow(
                 labelId = labelId,
                 commonName = names.commonNameOrId(labelId),
-                latestScore = newest.score,
-                bestScore = detections.mapNotNull { it.score }.maxOrNull(),
-                heardBy = detections.map { it.nodeId }.distinct().map(::phoneName),
-                ageSeconds = sessionTimeNs?.let { now -> newest.sessionTimeNs?.let { (now - it) / NANOSECONDS_PER_SECOND } },
+                latestScore = newest.bestScore,
+                bestScore = indexedCalls.mapNotNull { it.value.bestScore }.maxOrNull(),
+                callCount = indexedCalls.size,
+                heardBy = indexedCalls.flatMap { it.value.heardByNodeIds }.distinct().sorted().map(::phoneName),
+                ageSeconds = sessionTimeNs?.let { now -> newestNs?.let { (now - it) / NANOSECONDS_PER_SECOND } },
                 bearingText = bearing?.let { coupleBearingText(it, configuration) },
                 shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
-                newestDetectionSessionTimeNs = newest.sessionTimeNs,
+                newestCallSessionTimeNs = newestNs,
                 category = names.soundCategory(labelId),
                 isHumanVoice = names.isHumanVoice(labelId),
             )
         }
-        .sortedByDescending { it.newestDetectionSessionTimeNs ?: Long.MIN_VALUE }
+        .sortedByDescending { (newestCallIndex, _) -> newestCallIndex }
+        .map { (_, row) -> row }
 }
 
-private fun withinWindow(bearingNs: Long?, detectionNs: Long?, windowNs: Long): Boolean =
-    bearingNs == null || detectionNs == null || abs(bearingNs - detectionNs) <= windowNs
+private fun withinWindow(bearingCallNs: Long?, newestCallNs: Long?, windowNs: Long): Boolean =
+    bearingCallNs == null || newestCallNs == null || abs(bearingCallNs - newestCallNs) <= windowNs
+
+/** "1 call", "3 calls". */
+fun SpeciesRow.callCountText(): String = if (callCount == 1) "1 call" else "$callCount calls"
 
 /**
  * The newest confirmed bird (taxon group Aves) for the notification, or
@@ -151,7 +177,7 @@ fun FieldSessionPicture.notificationSpecies(names: FieldSpeciesNameLookup, confi
     return NotificationSpeciesSummary(
         title = newestBird.commonName + (score?.let { " $it" } ?: ""),
         text = newestBird.shortBearingText ?: "heard by ${newestBird.heardBy.joinToString()}",
-        newestDetectionSessionTimeNs = newestBird.newestDetectionSessionTimeNs,
+        newestCallSessionTimeNs = newestBird.newestCallSessionTimeNs,
     )
 }
 

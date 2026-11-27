@@ -19,7 +19,7 @@ fun notificationAgeText(ageSeconds: Double): String = when {
 
 /** The summary with its age appended to the text, given the picture's session time; unchanged without both times. */
 fun NotificationSpeciesSummary.withAgeText(pictureSessionTimeNs: Long?): NotificationSpeciesSummary {
-    val detectedNs = newestDetectionSessionTimeNs ?: return this
+    val detectedNs = newestCallSessionTimeNs ?: return this
     val nowNs = pictureSessionTimeNs ?: return this
     return copy(text = "$text · ${notificationAgeText((nowNs - detectedNs) / NANOSECONDS_PER_SECOND)}")
 }

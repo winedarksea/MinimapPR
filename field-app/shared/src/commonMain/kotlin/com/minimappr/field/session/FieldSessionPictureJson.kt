@@ -4,6 +4,7 @@ import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.wireName
+import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
 import com.minimappr.field.ffi.FieldPictureDetection
 import com.minimappr.field.ffi.FieldPictureEntity
@@ -20,6 +21,11 @@ import com.minimappr.field.json.jsonObject
  * detection's `node_id` / `label_id` / `session_time_ns` (first sample of the
  * classified window) and each bearing's `node_a` / `node_b` /
  * `cone_angle_rad`. Hyperbola points are left out (plot-only, and long).
+ * `calls` is one entry per host call (what the species list counts);
+ * `recent_detections` stays one per window. A call joins its bearing on
+ * `calls[].bearing_call_id` == `couple_bearings[].call_id`. The top-level
+ * names `couple_bearings` / `recent_detections` predate the round-2
+ * contract's `bearings` / `detections`; the parser accepts both.
  * [classifier] is this phone's worker status; null when it has none.
  * [session] adds this phone's Stage-1 / classification seam counters
  * (`seam`), which tell "nothing triggered" apart from "classified, nothing found".
@@ -37,6 +43,7 @@ fun FieldSessionPicture.toSessionPictureJson(
     putObjects("entities", entities.map { entity -> { pictureEntity(entity, names) } })
     putObjects("couple_bearings", coupleBearings.map { bearing -> { coupleBearing(bearing, names) } })
     putObjects("recent_detections", recentDetections.map { detection -> { detection(detection, names) } })
+    putObjects("calls", calls.map { call -> { pictureCall(call, names) } })
     if (classifier == null) put("classifier", null as String?) else putObject("classifier") { classifierBlock(classifier) }
     session?.let { status -> putObject("seam") { seamBlock(status) } }
 }
@@ -106,6 +113,8 @@ private fun JsonObjectBuilder.coupleBearing(bearing: FieldPictureCoupleBearing, 
     put("bird_entity_id", bearing.birdEntityId?.toLong())
     put("contributing_onset_frames", bearing.contributingOnsetFrames.toLong())
     put("session_time_ns", bearing.centreSessionTimeNs)
+    put("call_onset_session_time_ns", bearing.callOnsetSessionTimeNs)
+    put("first_detected_onset_offset_s", bearing.firstDetectedOnsetOffsetS)
     put("hyperbola_point_count", bearing.hyperbolaPoints.size)
 }
 
@@ -120,6 +129,20 @@ private fun JsonObjectBuilder.detection(detection: FieldPictureDetection, names:
     put("window_first_device_sample_index", detection.windowFirstDeviceSampleIndex.toLong())
     put("window_sample_count", detection.windowSampleCount.toLong())
     put("stage1_contrast_db", detection.stage1ContrastDb)
+    put("call_id", detection.callId?.toLong())
+    put("anchor_onset_session_time_ns", detection.anchorOnsetSessionTimeNs)
+}
+
+private fun JsonObjectBuilder.pictureCall(call: FieldPictureCall, names: FieldSpeciesNameLookup) {
+    put("call_id", call.callId.toLong())
+    put("label_id", call.labelId?.toLong())
+    speciesNames(call.labelId, names)
+    put("best_score", call.bestScore)
+    putLongs("node_ids", call.heardByNodeIds.map { it.toLong() })
+    put("detection_count", call.detectionCount.toLong())
+    put("onset_session_time_ns", call.onsetSessionTimeNs)
+    put("localizable", call.localizable)
+    put("bearing_call_id", call.coupleBearingCallId?.toLong())
 }
 
 private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus) {

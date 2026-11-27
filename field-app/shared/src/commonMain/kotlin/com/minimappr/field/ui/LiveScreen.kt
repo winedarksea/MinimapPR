@@ -106,7 +106,7 @@ private fun SpeciesLists(serviceStatus: FieldServiceStatus, configuration: Field
         Column(modifier = Modifier.testTag(LiveScreenTestTags.OTHER_SOUNDS_LIST)) {
             Text("Other sounds", style = MaterialTheme.typography.titleSmall, color = muted)
             otherSoundRows.take(configuration.otherSoundsMaximumRowCount).forEach { row ->
-                Text("${row.commonName} ${row.scoreText()} · ${row.heardBy.joinToString()} · ${row.ageText()}", style = MaterialTheme.typography.bodySmall, color = muted)
+                Text("${row.commonName} ${row.scoreText()} · ${row.callCountText()} · ${row.heardBy.joinToString()} · ${row.ageText()}", style = MaterialTheme.typography.bodySmall, color = muted)
             }
         }
     }
@@ -116,7 +116,7 @@ private fun SpeciesLists(serviceStatus: FieldServiceStatus, configuration: Field
 private fun BirdRow(row: SpeciesRow) {
     Column {
         Text("${row.commonName}  ${row.scoreText()}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${row.heardBy.joinToString()} · ${row.ageText()}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${row.callCountText()} · ${row.heardBy.joinToString()} · ${row.ageText()}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         row.bearingText?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

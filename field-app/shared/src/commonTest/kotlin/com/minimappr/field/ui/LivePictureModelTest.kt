@@ -8,6 +8,7 @@ import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.classify.BirdnetV3Label
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldCouplePoint
+import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
 import com.minimappr.field.ffi.FieldPictureDetection
 import com.minimappr.field.ffi.FieldPictureNode
@@ -42,26 +43,53 @@ class LivePictureModelTest {
     }
     private val configuration = FieldLiveViewConfiguration()
 
-    private fun node(id: UInt, isSelf: Boolean, east: Double?) =
-        FieldPictureNode(id, isSelf, if (isSelf) "Pixel 7a" else "SM-A037F", true, 1u, east, east?.let { 0.0 }, null, null)
+    private fun node(id: UInt, isSelf: Boolean, east: Double?, displayName: String? = null) =
+        FieldPictureNode(id, isSelf, if (isSelf) "Pixel 7a" else "SM-A037F", true, 1u, east, east?.let { 0.0 }, null, null, displayName)
 
-    private fun bearing(thetaRad: Double, nearer: UInt?, centreNs: Long?, sigmaRad: Double = 0.05, label: UInt = robinId) = FieldPictureCoupleBearing(
-        callId = 1u, islandId = 1u, nodeA = selfId, nodeB = partnerId, tdoaS = 0.003, tdoaSigmaS = 0.0001, baselineM = 1.5,
+    private fun bearing(
+        thetaRad: Double,
+        nearer: UInt?,
+        centreNs: Long?,
+        sigmaRad: Double = 0.05,
+        label: UInt = robinId,
+        callId: ULong = 1u,
+    ) = FieldPictureCoupleBearing(
+        callId = callId, islandId = 1u, nodeA = selfId, nodeB = partnerId, tdoaS = 0.003, tdoaSigmaS = 0.0001, baselineM = 1.5,
         baselineSigmaM = 0.02, coneAngleRad = thetaRad, coneSigmaRad = sigmaRad, nearerNode = nearer, labelId = label, score = 0.8f,
         birdEntityId = 7u, contributingOnsetFrames = 4u, centreReferenceS = 1.0, centreSessionTimeNs = centreNs,
+        callOnsetSessionTimeNs = centreNs, firstDetectedOnsetOffsetS = 0.26,
         hyperbolaPoints = listOf(FieldCouplePoint(1.0, 1.0), FieldCouplePoint(3.0, 4.0)), eventLogSequence = 3u,
     )
 
-    private fun detection(node: UInt, sessionNs: Long?, score: Float, label: UInt = robinId) = FieldPictureDetection(
+    private fun detection(node: UInt, sessionNs: Long?, score: Float, label: UInt = robinId, callId: ULong? = 1u) = FieldPictureDetection(
         nodeId = node, localSequence = 1u, labelId = label, score = score, species = listOf(FieldSpeciesScore(label, score)),
         windowFirstDeviceSampleIndex = 48_000u, windowSampleCount = 144_000u, sessionTimeNs = sessionNs, referenceTimeS = 1.0,
-        stage1ContrastDb = 12f, eventLogSequence = 2u,
+        stage1ContrastDb = 12f, eventLogSequence = 2u, callId = callId, anchorOnsetSessionTimeNs = sessionNs?.plus(secondNs / 2),
     )
 
-    private fun picture(bearings: List<FieldPictureCoupleBearing>, detections: List<FieldPictureDetection>) = FieldSessionPicture(
+    @Suppress("LongParameterList")
+    private fun call(
+        callId: ULong,
+        onsetNs: Long?,
+        score: Float,
+        heardBy: List<UInt>,
+        label: UInt = robinId,
+        bearingCallId: ULong? = null,
+        windowCount: UInt = 1u,
+    ) = FieldPictureCall(
+        callId = callId, labelId = label, bestScore = score, heardByNodeIds = heardBy, detectionCount = windowCount,
+        onsetReferenceS = null, onsetSessionTimeNs = onsetNs, localizable = true, coupleBearingCallId = bearingCallId,
+    )
+
+    private fun picture(
+        bearings: List<FieldPictureCoupleBearing>,
+        detections: List<FieldPictureDetection>,
+        calls: List<FieldPictureCall> = emptyList(),
+        partnerDisplayName: String? = null,
+    ) = FieldSessionPicture(
         sessionTimeNs = 100 * secondNs, ownNodeId = selfId, hostNodeId = selfId, eventLogHeadSequence = 5u,
-        nodes = listOf(node(selfId, true, 0.0), node(partnerId, false, 1.5)), entities = emptyList(),
-        coupleBearings = bearings, recentDetections = detections,
+        nodes = listOf(node(selfId, true, 0.0), node(partnerId, false, 1.5, partnerDisplayName)), entities = emptyList(),
+        coupleBearings = bearings, recentDetections = detections, calls = calls,
     )
 
     @Test
@@ -78,18 +106,66 @@ class LivePictureModelTest {
     @Test
     fun speciesRowsMergePhonesAndAttachTheMatchingBearing() {
         val p = picture(
-            listOf(bearing(40 * PI / 180, partnerId, 95 * secondNs)),
-            listOf(detection(selfId, 90 * secondNs, 0.6f), detection(partnerId, 96 * secondNs, 0.8f)),
+            listOf(bearing(40 * PI / 180, partnerId, 96 * secondNs, callId = 2u)),
+            emptyList(),
+            listOf(call(1u, 90 * secondNs, 0.6f, listOf(selfId)), call(2u, 96 * secondNs, 0.8f, listOf(partnerId), bearingCallId = 2u)),
         )
         val row = p.speciesRows(names, configuration).single()
         assertEquals("American Robin", row.commonName)
+        assertEquals(2, row.callCount)
+        assertEquals("2 calls", row.callCountText())
         assertEquals(listOf("this phone", "SM-A037F"), row.heardBy)
         assertEquals(4.0, row.ageSeconds)
         assertEquals(0.8f, row.bestScore)
         assertNotNull(row.bearingText)
         assertEquals(NotificationSpeciesSummary("American Robin 0.8", "40° toward SM-A037F (±3°)", 96 * secondNs), p.notificationSpecies(names, configuration))
-        val stale = picture(listOf(bearing(0.7, partnerId, 10 * secondNs)), listOf(detection(selfId, 96 * secondNs, 0.6f)))
+        val stale = picture(
+            listOf(bearing(0.7, partnerId, 10 * secondNs)),
+            emptyList(),
+            listOf(call(1u, 10 * secondNs, 0.6f, listOf(selfId), bearingCallId = 1u), call(2u, 96 * secondNs, 0.6f, listOf(selfId))),
+        )
         assertNull(stale.speciesRows(names, configuration).single().bearingText, "a bearing outside the match window is not this call's")
+    }
+
+    @Test
+    fun speciesRowsCountCallsNotWindowsAndJoinTheBearingByCallId() {
+        // Two overlapping windows on each phone, all one host call: one call, not four.
+        val oneCallFourWindows = listOf(
+            detection(selfId, 50 * secondNs, 0.7f, callId = 7u), detection(selfId, 51 * secondNs, 0.6f, callId = 7u),
+            detection(partnerId, 50 * secondNs, 0.8f, callId = 7u), detection(partnerId, 51 * secondNs, 0.5f, callId = 7u),
+        )
+        // Same label and a later centre than call 7's own bearing, but no call names it: a time/label
+        // match would pick it, the call-id join must not.
+        val ownBearing = bearing(0.8, partnerId, 50 * secondNs, sigmaRad = 0.10, callId = 7u)
+        val unlinkedBearing = bearing(0.3, partnerId, 52 * secondNs, sigmaRad = 0.02, callId = 99u)
+        val p = picture(
+            listOf(ownBearing, unlinkedBearing),
+            oneCallFourWindows,
+            listOf(call(7u, 50 * secondNs, 0.8f, listOf(selfId, partnerId), bearingCallId = 7u, windowCount = 4u)),
+        )
+        val row = p.speciesRows(names, configuration).single()
+        assertEquals(1, row.callCount)
+        assertEquals("1 call", row.callCountText())
+        assertEquals(listOf("this phone", "SM-A037F"), row.heardBy)
+        assertEquals(p.coupleBearingText(ownBearing, configuration), row.bearingText)
+        assertTrue(row.bearingText!!.contains("±6°"))
+    }
+
+    @Test
+    fun anchorlessCallIsAgedFromItsFirstWindow() {
+        val p = picture(emptyList(), listOf(detection(selfId, 92 * secondNs, 0.7f, callId = 3u), detection(selfId, 90 * secondNs, 0.6f, callId = 3u)),
+            listOf(call(3u, onsetNs = null, score = 0.7f, heardBy = listOf(selfId), windowCount = 2u)))
+        assertEquals(10.0, p.speciesRows(names, configuration).single().ageSeconds)
+    }
+
+    @Test
+    fun phoneNamePrefersTheUserSetDisplayName() {
+        assertEquals("Back garden", picture(emptyList(), emptyList(), partnerDisplayName = "Back garden").phoneName(partnerId))
+        assertEquals("SM-A037F", picture(emptyList(), emptyList(), partnerDisplayName = "  ").phoneName(partnerId), "blank falls back to the model")
+        assertEquals("this phone", picture(emptyList(), emptyList()).copy(
+            nodes = listOf(node(selfId, true, 0.0, displayName = "Mine"), node(partnerId, false, 1.5)),
+        ).phoneName(selfId), "self is always \"this phone\"")
+        assertEquals("partner", picture(emptyList(), emptyList()).phoneName(99u))
     }
 
     @Test
@@ -103,37 +179,38 @@ class LivePictureModelTest {
         val partnerView = picture(listOf(bearing(0.7, partnerId, null)), emptyList()).copy(ownNodeId = partnerId)
         assertEquals(true, assertNotNull(partnerView.relativePlotModel(configuration, names)).mirrorHorizontally, "node B's own phone is flipped onto the left")
         assertEquals(listOf(1.0, 2.0, 5.0, 0.5), listOf(1.4, 2.0, 9.9, 0.7).map(::niceScaleBarLength))
-        val solo = FieldSessionPicture(1L, selfId, selfId, 0u, listOf(node(selfId, true, null)), emptyList(), emptyList(), emptyList())
+        val solo = FieldSessionPicture(1L, selfId, selfId, 0u, listOf(node(selfId, true, null)), emptyList(), emptyList(), emptyList(), emptyList())
         assertNull(solo.relativePlotModel(configuration, names))
     }
 
     @Test
     fun sessionPictureJsonCarriesTheScorerKeys() {
-        val json = picture(listOf(bearing(0.7, partnerId, 95 * secondNs)), listOf(detection(partnerId, 96 * secondNs, 0.8f)))
-            .toSessionPictureJson(classifier = null, names = names)
+        val json = picture(
+            listOf(bearing(0.7, partnerId, 95 * secondNs)),
+            listOf(detection(partnerId, 96 * secondNs, 0.8f)),
+            listOf(call(1u, 95 * secondNs, 0.8f, listOf(selfId, partnerId), bearingCallId = 1u, windowCount = 3u)),
+            partnerDisplayName = "Back garden",
+        ).toSessionPictureJson(classifier = null, names = names)
         listOf(
             "\"self_node_id\":10", "\"session_time_ns\":100000000000", "\"node_a\":10", "\"node_b\":20", "\"cone_angle_rad\":0.7",
             "\"nearer_node\":20", "\"session_time_ns\":95000000000", "\"session_time_ns\":96000000000", "\"common_name\":\"American Robin\"",
-            "\"label_id\":11173", "\"classifier\":null",
+            "\"label_id\":11173", "\"classifier\":null", "\"display_name\":\"Back garden\"",
+            // Round-2 call keys (scripts/field_app/session_picture_parsing.py).
+            "\"couple_bearings\":[{", "\"recent_detections\":[{", "\"calls\":[{\"call_id\":1,\"label_id\":11173",
+            "\"best_score\":0.8", "\"node_ids\":[10,20]", "\"detection_count\":3", "\"onset_session_time_ns\":95000000000",
+            "\"localizable\":true", "\"bearing_call_id\":1", "\"call_onset_session_time_ns\":95000000000",
+            "\"first_detected_onset_offset_s\":0.26", "\"anchor_onset_session_time_ns\":96500000000",
         ).forEach { key -> assertTrue(json.contains(key), "$key missing from $json") }
+        assertTrue(json.contains("\"stage1_contrast_db\":12.0,\"call_id\":1"), "detection call_id missing from $json")
     }
 
     @Test
-    fun overlappingWindowsOfOneCallShowOnlyTheSmallestSigmaBearing() {
-        val wide = bearing(0.9, partnerId, 50 * secondNs, sigmaRad = 0.30)
-        val tight = bearing(0.8, partnerId, 51 * secondNs, sigmaRad = 0.10)
-        val laterCall = bearing(0.7, partnerId, 60 * secondNs, sigmaRad = 0.20)
-        val otherSpecies = bearing(0.6, partnerId, 50 * secondNs, sigmaRad = 0.05, label = dogId)
-        val kept = listOf(wide, tight, laterCall, otherSpecies).withoutDuplicateCalls(configuration)
-        assertEquals(listOf(tight, laterCall, otherSpecies), kept)
-        val untimed = listOf(bearing(0.9, partnerId, null), bearing(0.8, partnerId, null))
-        assertEquals(untimed, untimed.withoutDuplicateCalls(configuration), "bearings without a centre time are never merged")
-
-        val p = picture(listOf(wide, tight), listOf(detection(selfId, 50 * secondNs, 0.7f)))
-        val model = assertNotNull(p.relativePlotModel(configuration, names))
-        assertEquals(listOf(0.10), model.cones.map { it.coneSigmaRad })
-        assertEquals("American Robin", model.cones.single().newestSpeciesLabel)
-        assertTrue(p.speciesRows(names, configuration).single().bearingText!!.contains("±6°"))
+    fun plotDrawsEveryHostBearingWithoutClientSideMerging() {
+        // Two same-label bearings close in time are two host calls now; the plot no longer folds them.
+        val first = bearing(0.9, partnerId, 50 * secondNs, sigmaRad = 0.30, callId = 1u)
+        val second = bearing(0.8, partnerId, 51 * secondNs, sigmaRad = 0.10, callId = 2u)
+        val model = assertNotNull(picture(listOf(first, second), emptyList()).relativePlotModel(configuration, names))
+        assertEquals(listOf(0.10, 0.30), model.cones.map { it.coneSigmaRad })
     }
 
     @Test
@@ -162,10 +239,11 @@ class LivePictureModelTest {
     fun nonBirdLabelsAreOtherSoundsAndNeverReachTheNotification() {
         val p = picture(
             emptyList(),
+            emptyList(),
             listOf(
-                detection(selfId, 80 * secondNs, 0.7f),
-                detection(partnerId, 90 * secondNs, 0.4f, label = dogId),
-                detection(partnerId, 95 * secondNs, 0.3f, label = humanId),
+                call(1u, 80 * secondNs, 0.7f, listOf(selfId)),
+                call(2u, 90 * secondNs, 0.4f, listOf(partnerId), label = dogId),
+                call(3u, 95 * secondNs, 0.3f, listOf(partnerId), label = humanId),
             ),
         )
         val rows = p.speciesRows(names, configuration)
@@ -174,9 +252,9 @@ class LivePictureModelTest {
         assertTrue(rows.first().isHumanVoice)
         assertEquals("American Robin 0.7", p.notificationSpecies(names, configuration)?.title)
         assertEquals("heard by this phone", p.notificationSpecies(names, configuration)?.text)
-        val onlyHuman = picture(emptyList(), listOf(detection(partnerId, 95 * secondNs, 0.3f, label = humanId)))
+        val onlyHuman = picture(emptyList(), emptyList(), listOf(call(1u, 95 * secondNs, 0.3f, listOf(partnerId), label = humanId)))
         assertNull(onlyHuman.notificationSpecies(names, configuration))
-        val unnamed = picture(emptyList(), listOf(detection(partnerId, 95 * secondNs, 0.3f, label = 9_999u)))
+        val unnamed = picture(emptyList(), emptyList(), listOf(call(1u, 95 * secondNs, 0.3f, listOf(partnerId), label = 9_999u)))
         assertEquals(FieldSoundCategory.UNKNOWN, unnamed.speciesRows(names, configuration).single().category)
         assertNull(unnamed.notificationSpecies(names, configuration), "an unnamed label could be a voice")
     }

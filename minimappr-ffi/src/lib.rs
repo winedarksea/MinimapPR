@@ -43,7 +43,9 @@ pub use error::FieldFfiError;
 /// 4: classification windows/reports, `session_picture`, `NotInSession` error.
 /// 5: window call onset + onset list (`ClassificationWindowReady`,
 ///    `FieldClassificationWindow`), picture `calls`, detection call ids and
-///    anchors, couple-bearing call onset and first-onset offset.
+///    anchors, couple-bearing call onset and first-onset offset;
+///    `FieldDeviceSetup.display_name`, `FieldPictureNode.display_name`,
+///    `FieldDeviceNotice::ThermalRecovered`.
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 5;
 
 /// Lets the shell verify the native library loaded and matches its bindings.

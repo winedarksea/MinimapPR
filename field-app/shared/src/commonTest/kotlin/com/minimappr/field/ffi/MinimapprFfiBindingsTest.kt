@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 class MinimapprFfiBindingsTest {
     private val joinRequestKindId = 1
     private val oneSecondAt48KilohertzSamples = 48_000
-    private val expectedSurfaceVersion = 4u
+    private val expectedSurfaceVersion = 5u
     private val chirpSpec = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 13_000.0, 16_000.0, 0.05)
     private val chirpFrames = 2_400
 

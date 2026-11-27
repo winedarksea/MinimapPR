@@ -172,12 +172,6 @@ data class FieldLiveViewConfiguration(
      * than "3° off the line": at bench σ (≥ 5°) a few degrees is noise.
      */
     val alongTheLineMaximumOffLineDegrees: Int = 10,
-    /**
-     * Same-label bearings whose call centres lie within this of each other
-     * are one call (overlapping classification windows give two
-     * detections); only the smallest-σ one is shown.
-     */
-    val duplicateBearingGroupingWindowSeconds: Double = 2.0,
     /** The newest bearing's species label on the plot is cut to this many characters. */
     val plotNewestBearingLabelMaximumCharacters: Int = 18,
     /** The plot is square but at most this fraction of the window height, so species rows stay above the fold. */
@@ -192,7 +186,7 @@ data class FieldLiveViewConfiguration(
     val plotMaximumHalfWidthMeters: Double = 500.0,
     /** Target scale-bar length as a fraction of the plot width (rounded to 1/2/5 x 10^k). */
     val scaleBarTargetFractionOfWidth: Double = 0.25,
-    /** A couple bearing names a species row when its call is at most this old relative to the row's last detection. */
+    /** A couple bearing names a species row when its call's onset is at most this much older than the row's newest call. */
     val bearingToDetectionMatchWindowSeconds: Double = 30.0,
     val speciesListMaximumRowCount: Int = 12,
     /** Home readiness card refresh (permissions, model files, Wi-Fi, address). */

@@ -19,7 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Smoke test: app launches, the Rust library answers (FFI surface v4), the
+ * Smoke test: app launches, the Rust library answers (FFI surface v5), the
  * CAPTURE-mode (Listen solo) foreground service starts, the solo device
  * advances and its session picture is polled.
  */
@@ -27,7 +27,7 @@ import org.junit.runner.RunWith
 class FieldAppSmokeTest {
     private val serviceStartTimeoutMilliseconds = 10_000L
     private val pollIntervalMilliseconds = 100L
-    private val expectedFfiSurfaceVersion = 4u
+    private val expectedFfiSurfaceVersion = 5u
 
     @get:Rule
     val recordAudioPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)

@@ -74,6 +74,9 @@ class SoloListeningSessionTest {
             assertEquals(identity.nodeId, detection.nodeId, diagnostics)
             assertNotNull(detection.sessionTimeNs, "solo detection session time: $diagnostics")
             assertTrue(picture!!.coupleBearings.isEmpty(), "no partner, no bearing: $diagnostics")
+            // The species list is built from calls, so a solo detection must still land in one.
+            val call = assertNotNull(picture.calls.firstOrNull { it.callId == detection.callId }, "solo detection not in a call: $diagnostics")
+            assertEquals(listOf(identity.nodeId), call.heardByNodeIds, diagnostics)
             assertTrue(classifier.classifiedWindowCount >= 1, diagnostics)
             val json = picture.toSessionPictureJson(bridge.status.value, FieldSpeciesNameLookup.NONE)
             assertTrue(json.startsWith("{\"self_node_id\":${identity.nodeId},\"session_time_ns\":") && json.contains("\"label_id\":${sparrow.labelId}"), json)

@@ -23,18 +23,18 @@ class NotificationAgeTextTest {
 
     @Test
     fun summaryTextGainsTheAgeOnlyWhenBothTimesAreKnown() {
-        val summary = NotificationSpeciesSummary("American Robin 0.82", "40° toward SM-A037F (±3°)", newestDetectionSessionTimeNs = 100 * secondNs)
+        val summary = NotificationSpeciesSummary("American Robin 0.82", "40° toward SM-A037F (±3°)", newestCallSessionTimeNs = 100 * secondNs)
         assertEquals("40° toward SM-A037F (±3°) · just now", summary.withAgeText(130 * secondNs).text)
         assertEquals("40° toward SM-A037F (±3°) · 1 min ago", summary.withAgeText(175 * secondNs).text)
         assertEquals(summary.title, summary.withAgeText(175 * secondNs).title)
         assertSame(summary, summary.withAgeText(null))
-        val untimed = summary.copy(newestDetectionSessionTimeNs = null)
+        val untimed = summary.copy(newestCallSessionTimeNs = null)
         assertSame(untimed, untimed.withAgeText(175 * secondNs))
     }
 
     @Test
     fun theWordingChangesOnlyAtBucketEdgesSoTheTickerRepostsRarely() {
-        val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", newestDetectionSessionTimeNs = 0L)
+        val summary = NotificationSpeciesSummary("Robin", "broadside (±18°)", newestCallSessionTimeNs = 0L)
         val wordings = (0L..600L step 30L).map { seconds -> summary.withAgeText(seconds * secondNs).text }.distinct()
         assertEquals(11, wordings.size, "just now + 1..10 min over ten minutes of 30 s ticks: $wordings")
     }

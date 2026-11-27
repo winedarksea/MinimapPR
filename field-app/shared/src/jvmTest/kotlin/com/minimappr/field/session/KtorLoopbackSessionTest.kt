@@ -1,6 +1,7 @@
 package com.minimappr.field.session
 
 import com.minimappr.field.FieldClassifierConfiguration
+import com.minimappr.field.FieldLiveViewConfiguration
 import com.minimappr.field.FieldSessionConfiguration
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.ScoredSpecies
@@ -11,6 +12,7 @@ import com.minimappr.field.ffi.defaultFieldMeshTuning
 import com.minimappr.field.transport.KtorHostWebSocketServer
 import com.minimappr.field.transport.KtorJoinerWebSocketClient
 import com.minimappr.field.transport.createJvmWebSocketHttpClient
+import com.minimappr.field.ui.speciesRows
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -152,9 +154,20 @@ class KtorLoopbackSessionTest {
             val detection = assertNotNull(picture.recentDetections.lastOrNull(), diagnostics)
             assertEquals(robin.labelId.toUInt(), detection.labelId, diagnostics)
             assertNotNull(detection.sessionTimeNs, "detection session time on the joiner: $diagnostics")
+            assertTrue(picture.recentDetections.all { it.callId != null }, "the host puts every detection in a call: $diagnostics")
+            // A detection's anchor only exists if the controller echoed the window's onset fields into
+            // report_classification; without them the host silently falls back to window-centre matching.
+            assertTrue(picture.recentDetections.any { it.anchorOnsetSessionTimeNs != null }, "no window onset reached the host: $diagnostics")
+            val bearingCall = assertNotNull(picture.calls.firstOrNull { it.coupleBearingCallId == bearing.callId }, "no call links to the bearing: $diagnostics")
+            assertEquals(robin.labelId.toUInt(), bearingCall.labelId, diagnostics)
+            val robinRow = picture.speciesRows(FieldSpeciesNameLookup.NONE, FieldLiveViewConfiguration()).single { it.labelId == robin.labelId.toUInt() }
+            assertEquals(picture.calls.count { it.labelId == robin.labelId.toUInt() }, robinRow.callCount, "species row counts calls: $diagnostics")
+            assertTrue(robinRow.callCount <= callStartTimesAfterRangingS.size, "more calls than were played: $diagnostics")
+            assertNotNull(robinRow.bearingText, "the row joins its call's bearing: $diagnostics")
             assertNotNull(picture.sessionTimeNs)
             val json = picture.toSessionPictureJson(joinerBridge.status.value, FieldSpeciesNameLookup.NONE)
             assertTrue(json.contains("\"couple_bearings\":[{") && json.contains("\"self_node_id\":${joiner.nodeId}"), json)
+            assertTrue(json.contains("\"calls\":[{") && json.contains("\"bearing_call_id\":${bearing.callId}"), json)
             println("couple bearing on joiner: θ=${bearing.coneAngleRad} σ=${bearing.coneSigmaRad} nearer=${bearing.nearerNode} " +
                 "classified host=${hostBridge.status.value.classifiedWindowCount} joiner=${joinerBridge.status.value.classifiedWindowCount}")
         } finally {
