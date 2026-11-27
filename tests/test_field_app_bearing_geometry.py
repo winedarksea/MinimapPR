@@ -28,7 +28,7 @@ def speaker_at(cone_angle_deg: float, distance_m: float, side: int = 1) -> tuple
 def test_broadside_is_half_pi_with_zero_tdoa():
     truth = true_couple_geometry(PHONE_A, PHONE_B, speaker_at(90.0, 2.5), SPEED_OF_SOUND)
     assert truth.cone_angle_rad == pytest.approx(math.pi / 2)
-    assert truth.range_difference_cone_angle_rad == pytest.approx(math.pi / 2)
+    assert truth.midpoint_cone_angle_rad == pytest.approx(math.pi / 2)
     assert truth.tdoa_s == pytest.approx(0.0, abs=1e-12)
     assert truth.side == SIDE_LEFT
 
@@ -49,8 +49,8 @@ def test_end_fire_toward_a_is_pi():
 
 def test_45_degrees_far_field_matches_range_difference_angle():
     truth = true_couple_geometry(PHONE_A, PHONE_B, speaker_at(45.0, 500.0, side=-1), SPEED_OF_SOUND)
-    assert truth.cone_angle_rad == pytest.approx(math.pi / 4)
-    assert truth.range_difference_cone_angle_rad == pytest.approx(math.pi / 4, abs=1e-5)
+    assert truth.midpoint_cone_angle_rad == pytest.approx(math.pi / 4)
+    assert truth.cone_angle_rad == pytest.approx(math.pi / 4, abs=1e-5)
     assert truth.side == SIDE_RIGHT
     assert math.acos(SPEED_OF_SOUND * truth.tdoa_s / truth.baseline_m) == pytest.approx(math.pi / 4, abs=1e-5)
 
@@ -58,18 +58,36 @@ def test_45_degrees_far_field_matches_range_difference_angle():
 def test_45_degrees_near_field_differs_from_hyperbola_angle():
     # At 1 m from a 1.5 m baseline the hyperbola is far from its asymptote.
     truth = true_couple_geometry(PHONE_A, PHONE_B, speaker_at(45.0, 1.0), SPEED_OF_SOUND)
-    assert truth.cone_angle_rad == pytest.approx(math.pi / 4)
-    assert abs(truth.range_difference_cone_angle_rad - math.pi / 4) > math.radians(5.0)
+    assert truth.midpoint_cone_angle_rad == pytest.approx(math.pi / 4)
+    assert abs(truth.cone_angle_rad - math.pi / 4) > math.radians(5.0)
 
 
 def test_mirror_rays_identify_true_side():
     truth = true_couple_geometry(PHONE_A, PHONE_B, speaker_at(45.0, 3.0, side=-1), SPEED_OF_SOUND)
     error = score_couple_bearing(math.radians(47.0), math.radians(3.0), truth, SPEED_OF_SOUND)
-    assert error.cone_angle_error_rad == pytest.approx(math.radians(2.0))
-    assert error.within_sigma is True
+    assert error.midpoint_cone_angle_error_rad == pytest.approx(math.radians(2.0))
     assert error.right_ray_error_rad == pytest.approx(math.radians(2.0))
     assert error.left_ray_error_rad == pytest.approx(math.radians(92.0))
     assert error.matched_ray == SIDE_RIGHT == error.true_side
+
+
+def test_headline_truth_is_range_difference_angle_the_phone_reports():
+    # Bench geometry: 1.5 m baseline, speaker 2 m from the midpoint at 50°.
+    speaker = speaker_at(50.0, 2.0, side=-1)
+    truth = true_couple_geometry(PHONE_A, PHONE_B, speaker, SPEED_OF_SOUND)
+    range_difference = math.dist(PHONE_A, speaker) - math.dist(PHONE_B, speaker)
+    assert truth.cone_angle_rad == pytest.approx(math.acos(range_difference / 1.5))
+    assert 1.0 < abs(math.degrees(truth.midpoint_cone_angle_rad - truth.cone_angle_rad)) < 5.0
+    # A perfect phone: τ = Δr / c, reported acos(c·τ / d), tight σ.
+    perfect_tdoa = range_difference / SPEED_OF_SOUND
+    reported = math.acos(SPEED_OF_SOUND * perfect_tdoa / 1.5)
+    error = score_couple_bearing(reported, math.radians(0.5), truth, SPEED_OF_SOUND, perfect_tdoa, 1e-6, 1.5, True)
+    assert error.cone_angle_error_rad == pytest.approx(0.0, abs=1e-9)
+    assert error.within_sigma is True  # against the midpoint direction it would fail 2·0.5°
+    assert abs(math.degrees(error.midpoint_cone_angle_error_rad)) > 1.0
+    assert error.matched_ray == SIDE_RIGHT == error.true_side
+    mirrored = true_couple_geometry(PHONE_A, PHONE_B, speaker_at(50.0, 2.0, side=1), SPEED_OF_SOUND)
+    assert score_couple_bearing(reported, math.radians(0.5), mirrored, SPEED_OF_SOUND).matched_ray == SIDE_LEFT == mirrored.side
 
 
 def test_tdoa_nearer_node_and_implied_angle_checks():

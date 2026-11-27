@@ -4,13 +4,15 @@ Conventions (local 2D frame, metres; x = east, y = north, any fixed origin):
 
 - ``tdoa_s`` = arrival time at node A minus arrival time at node B. A source
   toward B's end reaches B first, so τ > 0.
-- ``cone_angle_rad`` θ ∈ [0, π] is the angle between the A→B axis and the
-  direction from the baseline midpoint to the source: θ = 0 is end-fire
-  beyond B, π/2 is broadside, π is end-fire beyond A. Far-field,
-  cos θ = c·τ / d. At close range the exact locus is a hyperbola branch whose
-  asymptote is the far-field cone; the midpoint direction is what a user
-  wants ("where is the bird"), so it is the primary truth here, and the
-  range-difference angle acos(Δr / d) is reported alongside it.
+- ``cone_angle_rad`` θ ∈ [0, π] is measured from the A→B axis: θ = 0 is
+  end-fire beyond B, π/2 is broadside, π is end-fire beyond A. The phone
+  reports θ = acos(c·τ / d), the asymptote of the hyperbola branch the
+  source lies on, so the headline truth is the same quantity from taped
+  positions: acos((|S−A| − |S−B|) / d). Scoring against anything else would
+  charge the phone for a near-field bias it never claimed to remove.
+- The midpoint→source direction differs from that by 1–5° at bench range
+  (1.5 m baseline, speaker 1.5–2.5 m). It is what a user reading the ray on
+  the plot experiences, so it is kept as a secondary truth/error.
 - Mirror ambiguity: two mono phones cannot tell which side of the A–B line
   the source is on, so θ draws two rays from the midpoint: the *left* ray
   (axis rotated +θ, counter-clockwise, i.e. left of an observer at A facing
@@ -56,8 +58,8 @@ class TrueCoupleGeometry:
     distance_to_a_m: float
     distance_to_b_m: float
     tdoa_s: float
-    cone_angle_rad: float
-    range_difference_cone_angle_rad: float
+    cone_angle_rad: float  # acos(Δr / d): what the phone's acos(c·τ / d) estimates
+    midpoint_cone_angle_rad: float  # |midpoint→source angle from the axis|
     signed_bearing_from_axis_rad: float
     side: str
     nearer: str  # "a" or "b"
@@ -85,8 +87,8 @@ def true_couple_geometry(phone_a: Point, phone_b: Point, speaker: Point, speed_o
         distance_to_a_m=distance_to_a,
         distance_to_b_m=distance_to_b,
         tdoa_s=range_difference / speed_of_sound,
-        cone_angle_rad=abs(signed_bearing),
-        range_difference_cone_angle_rad=math.acos(_clamp_unit(range_difference / baseline_m)),
+        cone_angle_rad=math.acos(_clamp_unit(range_difference / baseline_m)),
+        midpoint_cone_angle_rad=abs(signed_bearing),
         signed_bearing_from_axis_rad=signed_bearing,
         side=side,
         nearer="b" if distance_to_b < distance_to_a else "a",
@@ -95,9 +97,11 @@ def true_couple_geometry(phone_a: Point, phone_b: Point, speaker: Point, speed_o
 
 @dataclass(frozen=True)
 class CoupleBearingError:
-    cone_angle_error_rad: float  # reported − true midpoint cone angle
-    range_difference_angle_error_rad: float
-    within_sigma: bool | None
+    cone_angle_error_rad: float  # reported − true range-difference cone angle
+    midpoint_cone_angle_error_rad: float  # reported − true midpoint direction angle
+    within_sigma: bool | None  # of cone_angle_error_rad
+    # Mirror rays are drawn from the midpoint, so they are scored against the
+    # midpoint direction; the side test only needs the sign of the bearing.
     left_ray_error_rad: float
     right_ray_error_rad: float
     matched_ray: str  # the ray nearer the true direction
@@ -137,7 +141,7 @@ def score_couple_bearing(
         nearer_correct = reported_nearer_is_b == (truth.nearer == "b")
     return CoupleBearingError(
         cone_angle_error_rad=cone_error,
-        range_difference_angle_error_rad=reported_cone_angle_rad - truth.range_difference_cone_angle_rad,
+        midpoint_cone_angle_error_rad=reported_cone_angle_rad - truth.midpoint_cone_angle_rad,
         within_sigma=within_sigma,
         left_ray_error_rad=left_error,
         right_ray_error_rad=right_error,

@@ -8,7 +8,9 @@ session_clock_mapping.py), matches detections to clips, and reports:
 
 - per phone: species top-1 hit rate, any-rank hits, false detections
   (wrong species inside a clip + detections outside every clip), ambience
-  detections, classifier latency and dropped windows;
+  detections, the classifier block (latency, dropped/failed windows) and
+  the seam counters (Stage-1 triggers -> windows on duty -> reports), which
+  tell "nothing triggered" from "classified, nothing found";
 - with --phone-a-xy/--phone-b-xy/--speaker-xy (metres, local frame): each
   couple bearing's cone-angle error, both mirror rays' errors and which side
   was right, the TDOA error against σ, and whether nearer_node was right.
@@ -23,8 +25,8 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -32,7 +34,7 @@ from pathlib import Path
 from birdnet_v3_label_lookup import BirdnetV3LabelTable, load_birdnet_v3_label_table, resolve_label_csv_path
 from couple_bearing_geometry import DEFAULT_SIGMA_MULTIPLE, DEFAULT_TEMPERATURE_C, speed_of_sound_m_per_s
 from session_clock_mapping import PullClockSample, estimate_session_to_mac_offset, manual_offset
-from session_picture_parsing import parse_session_picture
+from session_picture_parsing import SEAM_COUNTER_NAMES, parse_session_picture
 from session_picture_pulls import (
     DEFAULT_POLL_INTERVAL_S, append_records, load_lab_config_with_roles, pull_all, pull_record_from_raw_dump, read_pull_records,
 )
@@ -78,6 +80,10 @@ def summarise_session(
     clips = played_clips_from_log(playlist_records)
     node_id_by_role: dict[str, int] = {}
     classifier_by_role = {}
+    seam_by_role = {}
+    # Pulls are in time order and identity keys carry no time, so a later
+    # pull's copy (refitted session time, possibly updated score) replaces
+    # the earlier one.
     detections_by_key = {}
     bearings_by_key = {}
     clock_samples = []
@@ -90,10 +96,12 @@ def summarise_session(
             node_id_by_role[role] = picture.self_node_id
         if picture.classifier is not None and role:
             classifier_by_role[role] = picture.classifier
+        if picture.seam is not None and role:
+            seam_by_role[role] = picture.seam
         for detection in picture.recent_detections:
-            detections_by_key.setdefault(detection.deduplication_key(), detection)
+            detections_by_key[detection.deduplication_key()] = detection
         for bearing in picture.couple_bearings:
-            bearings_by_key.setdefault(bearing.deduplication_key(), bearing)
+            bearings_by_key[bearing.deduplication_key()] = bearing
         if picture.session_time_s is not None and record.get("mac_before_s") is not None:
             clock_samples.append(PullClockSample(record["mac_before_s"], record["mac_after_s"], picture.session_time_s))
     detections = list(detections_by_key.values())
@@ -124,22 +132,16 @@ def summarise_session(
         role = role_by_node_id.get(node_id, f"node {node_id}")
         node_detections = [d for d in detections if d.node_id == node_id]
         phone = score_phone_detections(role, node_id, node_detections, clips, clock, settings, label_table, classifier_by_role.get(role))
-        latencies = [d.classifier_latency_ms for d in node_detections if d.classifier_latency_ms is not None]
         health = phone.classifier
+        seam = seam_by_role.get(role)
         phones.append({
             "role": role, "node_id": node_id,
             "bird_clips_played": phone.bird_clips_played, "clips_with_any_detection": phone.clips_with_any_detection,
             "top1_hits": phone.top1_hits, "top1_hit_rate": phone.top1_hit_rate, "any_rank_hits": phone.any_rank_hits,
             "false_detections": phone.false_detections, "wrong_species_detections": phone.wrong_species_detections,
             "unmatched_detections": phone.unmatched_detections, "ambience_detections": phone.ambience_detections,
-            "detection_delay_s_median": statistics.median(phone.detection_delays_s) if phone.detection_delays_s else None,
-            "detection_latency_ms_mean": statistics.fmean(latencies) if latencies else None,
-            "detection_latency_ms_max": max(latencies) if latencies else None,
-            "classifier": None if health is None else {
-                "model_loaded": health.model_loaded, "windows_classified": health.windows_classified,
-                "windows_dropped": health.windows_dropped, "latency_ms_mean": health.latency_ms_mean,
-                "latency_ms_max": health.latency_ms_max, "latency_ms_last": health.latency_ms_last,
-            },
+            "classifier": None if health is None else dataclasses.asdict(health),
+            "seam": None if seam is None else dataclasses.asdict(seam),
             "clips": phone.clip_outcomes,
         })
     report["phones"] = phones
@@ -190,13 +192,16 @@ def format_report(report: dict) -> str:
         health = phone["classifier"] or {}
         rate = phone["top1_hit_rate"]
         top1 = f"{phone['top1_hits']}/{phone['bird_clips_played']}" + (f" {rate * 100:.0f}%" if rate is not None else "")
-        latency_mean = health.get("latency_ms_mean") or phone["detection_latency_ms_mean"]
-        latency_max = health.get("latency_ms_max") or phone["detection_latency_ms_max"]
         lines.append(
             f"{phone['role']:10s} {_format(phone['node_id']):>6s} {top1:>9s} {phone['any_rank_hits']:>5d} {phone['false_detections']:>6d} "
-            f"{phone['unmatched_detections']:>8d} {phone['ambience_detections']:>6d} {_format(latency_mean, 0):>8s} {_format(latency_max, 0):>8s} "
-            f"{_format(health.get('windows_dropped')):>6s} {_format(health.get('windows_classified')):>8s}"
+            f"{phone['unmatched_detections']:>8d} {phone['ambience_detections']:>6d} {_format(health.get('latency_ms_mean'), 0):>8s} "
+            f"{_format(health.get('latency_ms_max'), 0):>8s} {_format(health.get('windows_dropped')):>6s} {_format(health.get('windows_classified')):>8s}"
         )
+    for phone in report["phones"]:
+        health, seam = phone["classifier"], phone["seam"]
+        state = "no classifier block" if health is None else f"classifier {health.get('state') or '-'}, failed {_format(health.get('windows_failed'))}"
+        seam_text = "no seam block" if seam is None else ", ".join(f"{name} {_format(seam[name])}" for name in SEAM_COUNTER_NAMES)
+        lines.append(f"  {phone['role']} {state}; seam: {seam_text}")
     for phone in report["phones"]:
         lines.append(f"\n{phone['role']} per clip:")
         for clip in phone["clips"]:
@@ -206,11 +211,12 @@ def format_report(report: dict) -> str:
     lines.append(f"\ncouple bearings: {bearings.get('bearing_count', 0)}")
     if "rows" in bearings:
         lines.append(
-            f"  scored {bearings['scored_count']}, median |cone error| {_format(bearings['median_abs_cone_error_deg'], 1, '°')}, "
+            f"  scored {bearings['scored_count']}, median |cone error| {_format(bearings['median_abs_cone_error_deg'], 1, '°')} "
+            f"(vs midpoint ray {_format(bearings['median_abs_midpoint_cone_error_deg'], 1, '°')}), "
             f"within {bearings.get('sigma_multiple', DEFAULT_SIGMA_MULTIPLE):g}σ {_format(bearings['within_sigma_fraction'], 2)}, τ within σ {_format(bearings['tdoa_within_sigma_fraction'], 2)}, "
             f"nearer_node right {_format(bearings['nearer_node_correct_fraction'], 2)}, species right {_format(bearings['species_correct_fraction'], 2)}"
         )
-        lines.append(f"  {'clip':32s} {'rep°':>6s} {'σ°':>5s} {'true°':>6s} {'err°':>6s} {'left°':>6s} {'right°':>6s} {'side':>8s} {'τ ms':>7s} {'trueτ':>7s} {'near':>5s}")
+        lines.append(f"  {'clip':32s} {'rep°':>6s} {'σ°':>5s} {'true°':>6s} {'err°':>6s} {'mid°':>6s} {'left°':>6s} {'right°':>6s} {'side':>8s} {'τ ms':>7s} {'trueτ':>7s} {'near':>5s}")
         for row in bearings["rows"]:
             if "skipped" in row:
                 lines.append(f"  skipped ({row['skipped']}): node_a {row['node_a']} node_b {row['node_b']}")
@@ -218,7 +224,7 @@ def format_report(report: dict) -> str:
             side = f"{row['true_side']}{'✓' if row['matched_ray'] == row['true_side'] else '✗'}"
             lines.append(
                 f"  {str(row['clip'] or '-')[:32]:32s} {row['reported_cone_deg']:6.1f} {_format(row['reported_sigma_deg']):>5s} {row['true_cone_deg']:6.1f} "
-                f"{row['cone_error_deg']:+6.1f} {row['left_ray_error_deg']:6.1f} {row['right_ray_error_deg']:6.1f} {side:>8s} "
+                f"{row['cone_error_deg']:+6.1f} {row['midpoint_cone_error_deg']:+6.1f} {row['left_ray_error_deg']:6.1f} {row['right_ray_error_deg']:6.1f} {side:>8s} "
                 f"{_format(row['reported_tdoa_ms'], 3):>7s} {row['true_tdoa_ms']:7.3f} {_format(row['nearer_node_correct']):>5s}"
             )
     elif bearings.get("note"):

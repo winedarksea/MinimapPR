@@ -6,6 +6,9 @@ covers [t, t + classification_window_s]. It is assigned to the played clip
 its window overlaps most, after widening each clip by the match tolerance
 plus the clock-offset uncertainty. With the default 4 s gap and 3 s window,
 no window can overlap two clips.
+
+A couple bearing's ``session_time_s`` is the call's centre, a point in time,
+so it is assigned to the slack-widened clip span that contains it.
 """
 
 from __future__ import annotations
@@ -90,6 +93,13 @@ def assign_to_clip(window_start_mac_s: float, window_s: float, clips: list[Playe
     return best_clip
 
 
+def assign_point_to_clip(mac_time_s: float, clips: list[PlayedClip], slack_s: float) -> PlayedClip | None:
+    """The clip whose slack-widened span contains ``mac_time_s``; when two
+    widened spans overlap, the one whose centre is nearer."""
+    containing = [clip for clip in clips if clip.mac_start_s - slack_s <= mac_time_s <= clip.mac_end_s + slack_s]
+    return min(containing, key=lambda clip: abs(mac_time_s - (clip.mac_start_s + clip.mac_end_s) / 2.0), default=None)
+
+
 @dataclass
 class PhoneScore:
     role: str
@@ -101,7 +111,6 @@ class PhoneScore:
     wrong_species_detections: int = 0
     unmatched_detections: int = 0
     ambience_detections: int = 0
-    detection_delays_s: list[float] = field(default_factory=list)
     classifier: ClassifierHealth | None = None
     clip_outcomes: list[dict] = field(default_factory=list)
 
@@ -161,9 +170,6 @@ def score_phone_detections(
             top = clip_detections[top_index]
             outcome.update(top1=_detection_label(top, label_table), top1_score=top.score, hit=matches[top_index])
             score.top1_hits += matches[top_index]
-            for detection, matched in zip(clip_detections, matches):
-                if matched and detection.reported_session_time_s is not None:
-                    score.detection_delays_s.append(clock.mac_time_s(detection.reported_session_time_s) - clip.mac_start_s)
         score.clip_outcomes.append(outcome)
     return score
 
@@ -235,19 +241,22 @@ def score_bearings(
         clip = None
         if clock is not None and bearing.session_time_s is not None:
             slack_s = settings.match_tolerance_s + clock.half_width_s
-            clip = assign_to_clip(clock.mac_time_s(bearing.session_time_s), settings.classification_window_s, clips, slack_s)
+            clip = assign_point_to_clip(clock.mac_time_s(bearing.session_time_s), clips, slack_s)
         species_correct = None
         if clip is not None and clip.role == ROLE_BIRD and bearing.label_id is not None:
             species_correct = detection_matches_species(bearing.label_id, (), clip, label_table)
         rows.append({
-            "node_a": bearing.node_a, "node_b": bearing.node_b, "clip": clip.file if clip else None,
+            "call_id": bearing.call_id, "node_a": bearing.node_a, "node_b": bearing.node_b, "clip": clip.file if clip else None,
             "species_correct": species_correct,
             "reported_cone_deg": math.degrees(bearing.cone_angle_rad),
             "reported_sigma_deg": None if bearing.cone_sigma_rad is None else math.degrees(bearing.cone_sigma_rad),
+            # Headline: the range-difference angle the phone estimates.
             "true_cone_deg": math.degrees(truth.cone_angle_rad),
-            "true_range_difference_cone_deg": math.degrees(truth.range_difference_cone_angle_rad),
             "cone_error_deg": math.degrees(error.cone_angle_error_rad),
             "within_sigma": error.within_sigma,
+            # Secondary: what a user reading the midpoint ray experiences.
+            "true_midpoint_cone_deg": math.degrees(truth.midpoint_cone_angle_rad),
+            "midpoint_cone_error_deg": math.degrees(error.midpoint_cone_angle_error_rad),
             "left_ray_error_deg": math.degrees(error.left_ray_error_rad),
             "right_ray_error_deg": math.degrees(error.right_ray_error_rad),
             "matched_ray": error.matched_ray, "true_side": error.true_side,
@@ -266,10 +275,12 @@ def score_bearings(
         return sum(values) / len(values) if values else None
 
     absolute_errors = [abs(row["cone_error_deg"]) for row in scored]
+    absolute_midpoint_errors = [abs(row["midpoint_cone_error_deg"]) for row in scored]
     return {
         "bearing_count": len(bearings),
         "scored_count": len(scored),
         "median_abs_cone_error_deg": statistics.median(absolute_errors) if absolute_errors else None,
+        "median_abs_midpoint_cone_error_deg": statistics.median(absolute_midpoint_errors) if absolute_midpoint_errors else None,
         "within_sigma_fraction": fraction("within_sigma"),
         "tdoa_within_sigma_fraction": fraction("tdoa_within_sigma"),
         "nearer_node_correct_fraction": fraction("nearer_node_correct"),
