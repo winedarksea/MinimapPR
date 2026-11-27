@@ -1,6 +1,8 @@
 package com.minimappr.field.ui
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.classify.commonNameOrId
 import com.minimappr.field.ffi.FieldPictureNode
 import com.minimappr.field.ffi.FieldSessionPicture
 import kotlin.math.abs
@@ -15,8 +17,19 @@ import kotlin.math.sin
 /** A point in the couple frame (metres): origin at the midpoint, x along A → B, y left of A→B. */
 data class CouplePlotPoint(val xM: Double, val yM: Double)
 
-/** One mirrored cone to draw: θ about the A → B axis, σ, and its hyperbola branch (y ≥ 0). */
-data class PlotCone(val coneAngleRad: Double, val coneSigmaRad: Double, val hyperbola: List<CouplePlotPoint>, val ageRank: Int)
+/**
+ * One mirrored cone to draw: θ about the A → B axis, σ, its hyperbola
+ * branch (y ≥ 0) and its age rank (0 = newest). A large-σ cone is drawn as
+ * a dashed ray with no wedge; only the newest carries a species label.
+ */
+data class PlotCone(
+    val coneAngleRad: Double,
+    val coneSigmaRad: Double,
+    val hyperbola: List<CouplePlotPoint>,
+    val ageRank: Int,
+    val hasLargeSigma: Boolean,
+    val newestSpeciesLabel: String?,
+)
 
 /**
  * Everything the relative plot draws, already in the couple frame. node A
@@ -70,6 +83,12 @@ private fun FieldSessionPicture.baselineM(nodeA: FieldPictureNode?, nodeB: Field
     return hypot(b.first - a.first, b.second - a.second).takeIf { it > 0 }
 }
 
+/** The couple's baseline as the relative plot draws it (bearing's, else layout distance); null solo or unranged. */
+fun FieldSessionPicture.coupleBaselineM(): Double? {
+    val (idA, idB) = coupleNodeIds() ?: return null
+    return baselineM(nodes.firstOrNull { it.nodeId == idA }, nodes.firstOrNull { it.nodeId == idB })
+}
+
 /** ENU (island layout) → couple frame, when both phones have layout positions. */
 private fun enuToCoupleFrame(nodeA: FieldPictureNode?, nodeB: FieldPictureNode?): ((Double, Double) -> CouplePlotPoint)? {
     val a = nodeA?.eastNorth() ?: return null
@@ -89,14 +108,27 @@ private fun enuToCoupleFrame(nodeA: FieldPictureNode?, nodeB: FieldPictureNode?)
 }
 
 /** Null for a solo phone or a pair not yet ranged: the plot then shows only this phone. */
-fun FieldSessionPicture.relativePlotModel(configuration: FieldLiveViewConfiguration): RelativePlotModel? {
+fun FieldSessionPicture.relativePlotModel(configuration: FieldLiveViewConfiguration, names: FieldSpeciesNameLookup): RelativePlotModel? {
     val (idA, idB) = coupleNodeIds() ?: return null
     val nodeA = nodes.firstOrNull { it.nodeId == idA }
     val nodeB = nodes.firstOrNull { it.nodeId == idB }
     val baseline = baselineM(nodeA, nodeB) ?: return null
-    val newestBearings = coupleBearings.filter { it.nodeA == idA && it.nodeB == idB }.takeLast(configuration.plotMaximumCoupleBearingCount)
+    val newestBearings = coupleBearings.filter { it.nodeA == idA && it.nodeB == idB }
+        .withoutDuplicateCalls(configuration)
+        .takeLast(configuration.plotMaximumCoupleBearingCount)
     val cones = newestBearings.reversed().mapIndexed { rank, bearing ->
-        PlotCone(bearing.coneAngleRad, bearing.coneSigmaRad, bearing.hyperbolaPoints.map { CouplePlotPoint(it.xM, it.yM) }, rank)
+        PlotCone(
+            coneAngleRad = bearing.coneAngleRad,
+            coneSigmaRad = bearing.coneSigmaRad,
+            hyperbola = bearing.hyperbolaPoints.map { CouplePlotPoint(it.xM, it.yM) },
+            ageRank = rank,
+            hasLargeSigma = bearing.hasLargeSigma(configuration),
+            newestSpeciesLabel = if (rank == 0 && bearing.labelId != null) {
+                names.commonNameOrId(bearing.labelId).truncatedWithEllipsis(configuration.plotNewestBearingLabelMaximumCharacters)
+            } else {
+                null
+            },
+        )
     }
     val toCouple = enuToCoupleFrame(nodeA, nodeB)
     val entityPoints = if (toCouple == null) emptyList() else entities.mapNotNull { entity ->
@@ -129,3 +161,8 @@ fun wedgePolygon(coneAngleRad: Double, coneSigmaRad: Double, radiusM: Double, mi
     }
     return listOf(CouplePlotPoint(0.0, 0.0)) + arc
 }
+
+private const val ELLIPSIS = "…"
+
+internal fun String.truncatedWithEllipsis(maximumCharacters: Int): String =
+    if (length <= maximumCharacters) this else take((maximumCharacters - ELLIPSIS.length).coerceAtLeast(1)).trimEnd() + ELLIPSIS

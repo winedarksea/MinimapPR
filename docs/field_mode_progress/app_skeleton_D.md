@@ -152,3 +152,32 @@ JVM tests:
 - `field-app/scripts/gradlew_local.sh :shared:jvmTest`: green, 52 tests, including 9 in `FieldClassificationWorkerTest` and the 2 new decode tests.
 - `:androidApp:assembleDebug :androidApp:assembleDebugAndroidTest`: green. The arm64 `.so` exports `classification_window_pcm_le_f32`.
 - Pixel 7a `34081JEHN18099` and A03s `R9ZRC0JQ8ZR`: `FieldAppSmokeTest` + `BirdnetOnDeviceClassificationTest` give **OK (3 tests)** on each.
+
+## UI polish (2026-11-27)
+
+Done after the first live two-phone session (7a hosting, A03s joined, 0.52 m apart). Kotlin/Compose only; `SYNC_STATUS`, `SESSION_PICTURE`, `CHIRP_LAB_STATUS`, launch extras and what reaches the FFI are unchanged.
+
+| Change | Where |
+| --- | --- |
+| Phone labels go outward from their own end of the baseline; if a canvas edge would push one back over the dots, A goes above and B below. Both stay inside the canvas. | `ui/PhoneLabelPlacement.kt` (pure), `RelativePlot.kt` |
+| Plot is square but at most `plotMaximumHeightFractionOfWindow` (0.38) of the window height (`LocalWindowInfo`), so the status, plot and first species rows fit on 1080x2400 and 720x1600. The whole screen already scrolled (FieldApp's column). | `RelativePlot.kt` |
+| Only the newest `plotMaximumCoupleBearingCount` (now 3) bearings, alpha fading by age. The newest one gets a thicker ray and a short species label beside **both** mirror rays. Mirror rays are drawn identically. Style sizes are now dp. | `RelativePlot.kt`, `RelativePlotGeometry.kt` |
+| σ > `largeBearingSigmaDegrees` (35°): thin dashed ray, no wedge, no hyperbola; worded "direction unclear (±N°)". | `CoupleBearingSelection.kt`, `SpeciesSummary.kt` |
+| One call, two bearings (overlapping windows): same label, same pair, centres within `duplicateBearingGroupingWindowSeconds` (2 s) → keep the smallest σ. Applied to the plot and the species list. Bearings with no centre time or no label are never merged. | `CoupleBearingSelection.withoutDuplicateCalls` |
+| Birds vs other sounds: the V3 labels CSV `taxon_group` column (`Aves` 9788 rows; also Insecta, Amphibia, Mammalia incl. "Human" = *Homo sapiens*, Anthropogenic = Gun/Engine/Siren/…, Geophony, Music). Non-Aves rows go to a muted "Other sounds" group below "Birds". No CSV → `UNKNOWN`, listed with the birds. | `ui/SoundCategory.kt`, `LiveScreen.kt` |
+| Status strip: 2–3 lines, e.g. "Partner ✓ · Clock ✓ · 0.53 m apart" and "BirdNET ✓ · 134 ms · 16 windows" ("N dropped" only when > 0). Problems in plain words, coloured as errors: "Partner lost", "Clock not aligned yet", "BirdNET model missing: …", "BirdNET failed to load: …", "Stopped: …". The joiner's distance now falls back to the island layout (only the host has live peer ranges). The Stage-1 seam counters left the strip; they are still in the dumpsys `seam` block. | `ui/LiveStatusSummary.kt` |
+| Dark status/navigation bar icons: `enableEdgeToEdge(SystemBarStyle.light(...))`. The window theme is dark but the Compose scheme is light, so forced edge-to-edge (7a) drew white icons. The A03s is now edge-to-edge too; `safeDrawingPadding` handles the insets. | `FieldMainActivity.kt` |
+| Notification: title = newest **confirmed bird** and score, text = short bearing ("60° toward pixel_7a (±30°)", "broadside (±16°)", "direction unclear (±40°)"), else "heard by …". Other sounds, a human voice and unnamed labels never reach it; before the first bird the idle title/text stay. | `SpeciesSummary.notificationSpecies`, `FieldCaptureNotification.kt`, one line in `FieldCaptureForegroundService.kt` |
+
+New `FieldLiveViewConfiguration` keys: `largeBearingSigmaDegrees`, `duplicateBearingGroupingWindowSeconds`, `plotNewestBearingLabelMaximumCharacters`, `plotMaximumHeightFractionOfWindow`, `otherSoundsMaximumRowCount`; `plotMaximumCoupleBearingCount` 6 → 3. `speciesRows` no longer truncates (the screen takes per group).
+
+### Verification
+
+- `:shared:jvmTest` green. `LivePictureModelTest` gained: call dedup (and that it reaches plot and list), newest-few + label on the newest, large σ, non-bird split and notification exclusion (human, unnamed), label placement (outward and stacked, inside the canvas), status strip states.
+- `:androidApp:assembleDebug` green; installed on both phones. Live session (7a host, A03s joined via NSD, 0.53 m), `play_test_calls.py --sources fixtures`: both phones show the compact strip, a clean plot with 3 bearings and the labelled newest, birds above the fold, and "Other sounds" (Human, Harbor Seal) muted. Notification on both: "Rose-breasted Grosbeak 0.95" / "60° toward this phone (±30°)" (7a), "… toward pixel_7a …" (A03s). Home and solo work; the dumpsys lines are present.
+
+### Noticed, not fixed
+
+- Most calls at this geometry come out "broadside" (`nearer_node` null) with σ 9–30°; whether that is the speaker being near the perpendicular bisector or the core's broadside threshold being wide is a core/bench question.
+- An angle near the axis reads "0° off the line" (endfire); fine but could say "along the line".
+- Species-list bearing text still wraps to two lines on both phones; a shorter wording ("40° toward X's end, ±3°, either side") would save a line per row.

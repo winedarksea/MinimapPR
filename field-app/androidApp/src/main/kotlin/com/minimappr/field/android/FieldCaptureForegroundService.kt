@@ -23,8 +23,7 @@ import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
-import com.minimappr.field.ui.notificationLine
-import com.minimappr.field.ui.speciesRows
+import com.minimappr.field.ui.notificationSpecies
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -143,12 +142,12 @@ class FieldCaptureForegroundService : Service() {
         }
     }
 
-    /** Re-posts the notification whenever the newest species line (or its bearing) changes. */
+    /** Re-posts the notification whenever the newest bird (or its bearing) changes. */
     private suspend fun postNewestSpeciesToNotification() {
         FieldServiceStatusBoard.status
-            .map { status -> status.session?.picture?.speciesRows(status.speciesNames, appConfiguration.liveView)?.firstOrNull()?.notificationLine() }
+            .map { status -> status.session?.picture?.notificationSpecies(status.speciesNames, appConfiguration.liveView) }
             .distinctUntilChanged()
-            .collect { line -> if (line != null) FieldCaptureNotification.update(this, line) }
+            .collect { newestBird -> if (newestBird != null) FieldCaptureNotification.update(this, newestBird) }
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO checked in onStartCommand

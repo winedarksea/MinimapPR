@@ -159,8 +159,26 @@ data class FieldClassifierConfiguration(
  * the skeleton UI; none of these feed the mesh.
  */
 data class FieldLiveViewConfiguration(
-    /** Newest couple bearings drawn on the relative plot; older ones fade out. */
-    val plotMaximumCoupleBearingCount: Int = 6,
+    /** Newest couple bearings drawn on the relative plot; older ones fade out (alpha by age rank). */
+    val plotMaximumCoupleBearingCount: Int = 3,
+    /**
+     * A bearing whose σ exceeds this is drawn as a thin dashed ray with no
+     * wedge and worded "direction unclear": a wide wedge reads as a
+     * confident sector when it is mostly noise.
+     */
+    val largeBearingSigmaDegrees: Double = 35.0,
+    /**
+     * Same-label bearings whose call centres lie within this of each other
+     * are one call (overlapping classification windows give two
+     * detections); only the smallest-σ one is shown.
+     */
+    val duplicateBearingGroupingWindowSeconds: Double = 2.0,
+    /** The newest bearing's species label on the plot is cut to this many characters. */
+    val plotNewestBearingLabelMaximumCharacters: Int = 18,
+    /** The plot is square but at most this fraction of the window height, so species rows stay above the fold. */
+    val plotMaximumHeightFractionOfWindow: Float = 0.38f,
+    /** Rows shown in the muted "Other sounds" group (non-bird BirdNET classes). */
+    val otherSoundsMaximumRowCount: Int = 4,
     /** Smallest plot half-width, in baselines, so a lone pair is not drawn edge to edge. */
     val plotMinimumHalfWidthBaselines: Double = 3.0,
     /** Smallest plot half-width in metres, for a not-yet-ranged or very short baseline. */

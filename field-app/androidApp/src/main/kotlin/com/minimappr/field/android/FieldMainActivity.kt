@@ -6,7 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
@@ -74,6 +77,13 @@ class FieldMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The Compose UI is always the light Material scheme, but the window
+        // theme is dark, so forced edge-to-edge (Android 15+) drew white
+        // status-bar icons on a light background. Dark icons, transparent bars.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         // Loading the Rust library here surfaces a missing/mismatched .so at
         // launch instead of at the first capture block.
         val ffiSurfaceVersion = fieldFfiSurfaceVersion().toLong()
