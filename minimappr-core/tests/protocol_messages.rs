@@ -64,6 +64,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             join_token: [9; 16],
             requested_role: SessionRole::Joiner,
             node_descriptor: descriptor.clone(),
+            display_name: Some("Marsh phone".into()),
         }),
         FieldMessage::JoinAccepted(JoinAccepted {
             session_id: SESSION,
@@ -309,6 +310,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             join_order: 2,
             node_descriptor: descriptor.clone(),
             self_path_length_m: 0.02,
+            display_name: Some("Marsh phone".into()),
         }),
         FieldMessage::NodeStatusChange(NodeStatusChange {
             node_id: NodeId(3),

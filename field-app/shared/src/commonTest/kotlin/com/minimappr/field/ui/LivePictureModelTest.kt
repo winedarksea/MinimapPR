@@ -87,7 +87,7 @@ class LivePictureModelTest {
         assertEquals(4.0, row.ageSeconds)
         assertEquals(0.8f, row.bestScore)
         assertNotNull(row.bearingText)
-        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "40° toward SM-A037F (±3°)"), p.notificationSpecies(names, configuration))
+        assertEquals(NotificationSpeciesSummary("American Robin 0.8", "40° toward SM-A037F (±3°)", 96 * secondNs), p.notificationSpecies(names, configuration))
         val stale = picture(listOf(bearing(0.7, partnerId, 10 * secondNs)), listOf(detection(selfId, 96 * secondNs, 0.6f)))
         assertNull(stale.speciesRows(names, configuration).single().bearingText, "a bearing outside the match window is not this call's")
     }

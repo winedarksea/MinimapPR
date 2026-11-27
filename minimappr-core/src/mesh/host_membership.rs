@@ -50,7 +50,13 @@ pub struct HeartbeatChanges {
 
 impl SessionMembership {
     /// Admit a joiner (idempotent: a rejoin keeps its join order).
-    pub fn admit(&mut self, node_id: NodeId, descriptor: NodeDescriptor, self_path_length_m: f64) -> Option<SessionMemberRecord> {
+    pub fn admit(
+        &mut self,
+        node_id: NodeId,
+        descriptor: NodeDescriptor,
+        display_name: Option<String>,
+        self_path_length_m: f64,
+    ) -> Option<SessionMemberRecord> {
         if self.members.contains_key(&node_id) {
             return None;
         }
@@ -61,6 +67,7 @@ impl SessionMembership {
             join_order,
             node_descriptor: descriptor,
             self_path_length_m: self_path_length_m as f32,
+            display_name,
         };
         self.restore(&record);
         Some(record)

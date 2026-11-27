@@ -13,4 +13,6 @@ class FieldAppActions(
     val onJoinDiscoveredHost: (DiscoveredFieldHost) -> Unit = {},
     val onJoinTypedAddress: (String) -> Unit = {},
     val onRequestPermissions: () -> Unit = {},
+    /** Home name field edits; the shell caps, saves and echoes back the value. */
+    val onPhoneNameChanged: (String) -> Unit = {},
 )

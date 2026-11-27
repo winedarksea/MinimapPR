@@ -197,6 +197,18 @@ data class FieldLiveViewConfiguration(
     val speciesListMaximumRowCount: Int = 12,
     /** Home readiness card refresh (permissions, model files, Wi-Fi, address). */
     val readinessRefreshIntervalMilliseconds: Long = 2_000,
+    /**
+     * The notification's "just now" / "N min ago" is re-checked this often.
+     * The coarsest bucket step is a minute, so 30 s keeps it at most half a
+     * bucket stale while re-posting (silently) only when the wording changes.
+     */
+    val notificationAgeRefreshSeconds: Long = 30,
+)
+
+/** Who this phone says it is to its partner. */
+data class FieldIdentityConfiguration(
+    /** User-set phone name cap: fits a plot label and a bearing line on a 360 dp screen. */
+    val phoneNameMaximumCharacters: Int = 24,
 )
 
 data class FieldAppConfiguration(
@@ -207,4 +219,5 @@ data class FieldAppConfiguration(
     val session: FieldSessionConfiguration = FieldSessionConfiguration(),
     val classifier: FieldClassifierConfiguration = FieldClassifierConfiguration(),
     val liveView: FieldLiveViewConfiguration = FieldLiveViewConfiguration(),
+    val identity: FieldIdentityConfiguration = FieldIdentityConfiguration(),
 )

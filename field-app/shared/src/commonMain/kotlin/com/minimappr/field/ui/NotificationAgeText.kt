@@ -1,0 +1,25 @@
+package com.minimappr.field.ui
+
+private const val SECONDS_PER_MINUTE = 60.0
+private const val SECONDS_PER_HOUR = 3_600.0
+private const val NANOSECONDS_PER_SECOND = 1e9
+
+/**
+ * Coarse age wording for the lock-screen notification: "just now" under a
+ * minute, then whole minutes, then whole hours. Coarse on purpose: the
+ * notification is re-posted only when this text changes, so second-level
+ * wording would re-post every refresh. A negative age (a picture clock just
+ * behind the detection) reads as "just now".
+ */
+fun notificationAgeText(ageSeconds: Double): String = when {
+    ageSeconds < SECONDS_PER_MINUTE -> "just now"
+    ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()} min ago"
+    else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
+}
+
+/** The summary with its age appended to the text, given the picture's session time; unchanged without both times. */
+fun NotificationSpeciesSummary.withAgeText(pictureSessionTimeNs: Long?): NotificationSpeciesSummary {
+    val detectedNs = newestDetectionSessionTimeNs ?: return this
+    val nowNs = pictureSessionTimeNs ?: return this
+    return copy(text = "$text · ${notificationAgeText((nowNs - detectedNs) / NANOSECONDS_PER_SECOND)}")
+}

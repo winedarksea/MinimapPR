@@ -52,6 +52,9 @@ pub mod message_routing;
 pub mod node_host_link;
 pub mod node_message_handling;
 pub mod node_state_machine;
+mod node_thermal_latch;
+#[cfg(test)]
+mod node_thermal_latch_tests;
 #[cfg(feature = "flac-codec")]
 pub mod onset_clip_alignment;
 #[cfg(feature = "flac-codec")]

@@ -150,6 +150,9 @@ wire_code_enum! {
         ThermalMicOnly = 6,
         /// Audio session interrupted (call, another recorder).
         AudioSessionInterrupted = 7,
+        /// Thermal Mic-only cleared after headroom held above the recovery
+        /// point: node classifies again. (Ships under protocol minor 3.)
+        ThermalRecovered = 8,
     }
 }
 

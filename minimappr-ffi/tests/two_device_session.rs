@@ -7,7 +7,7 @@
 mod support;
 
 use minimappr_ffi::sync_status::FieldSyncStatus;
-use support::two_phone_session::{world, DISTANCE_M, HOST_NODE_ID, JOINER_NODE_ID, SECOND_NS, SESSION_ID, STEP_NS};
+use support::two_phone_session::{display_name_for, world, DISTANCE_M, HOST_NODE_ID, JOINER_NODE_ID, SECOND_NS, SESSION_ID, STEP_NS};
 
 fn joiner_peer(status: &FieldSyncStatus) -> minimappr_ffi::sync_status::FieldPeerSyncStatus {
     status.peers.iter().find(|peer| peer.node_id == JOINER_NODE_ID).cloned().expect("joiner in the host's peer table")
@@ -40,6 +40,26 @@ fn host_and_joiner_join_range_and_align_clocks() {
 
     let last_round = joiner.last_local_round.expect("joiner heard a round");
     assert!(last_round.slots.iter().all(|slot| slot.detected), "{last_round:?}");
+}
+
+/// The user-set names travel in `JoinRequest` / `SessionMemberRecord` and
+/// reach both pictures; `platform_name` (the config key) is untouched.
+#[test]
+fn both_pictures_carry_each_phones_display_name() {
+    let mut world = world([0; 16]);
+    world.run_until(10 * SECOND_NS, STEP_NS);
+    for phone in &world.phones {
+        let picture = phone.device.session_picture(phone.local_ns(world.true_now_ns));
+        let mut names: Vec<(u32, Option<String>, String)> =
+            picture.nodes.iter().map(|node| (node.node_id, node.display_name.clone(), node.platform_name.clone())).collect();
+        names.sort();
+        let mut expected = vec![
+            (HOST_NODE_ID, Some(display_name_for(HOST_NODE_ID)), "synthetic".to_owned()),
+            (JOINER_NODE_ID, Some(display_name_for(JOINER_NODE_ID)), "synthetic".to_owned()),
+        ];
+        expected.sort();
+        assert_eq!(names, expected);
+    }
 }
 
 #[test]

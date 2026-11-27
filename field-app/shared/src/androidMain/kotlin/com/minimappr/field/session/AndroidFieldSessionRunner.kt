@@ -135,6 +135,7 @@ class AndroidFieldSessionRunner(
         }
         val setup = identity.deviceSetup(
             fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
+            displayName = AndroidPhoneNamePreferences(context, configuration.identity).load(),
         )
         sessionController = FieldSessionController(
             setup, tuning, sessionConfiguration, transport, if (isSolo) null else duplexRig.playback, System::nanoTime, eventLog,

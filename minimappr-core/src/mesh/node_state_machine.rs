@@ -19,6 +19,7 @@ use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
 use super::detection_outbox::DetectionOutbox;
 use super::event_log::MirroredEventLog;
 use super::node_host_link::{HostLink, HostLinkEvent};
+use super::node_thermal_latch::{ThermalLatchTransition, ThermalMicOnlyLatch};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
 /// Re-send a join request this often until accepted.
@@ -100,6 +101,8 @@ pub enum NodeUserNotice {
     MicOnlyForThermal,
     ListenOnlyChirps,
     ClockInvalidated,
+    /// The thermal Mic-only latch cleared: classifying again.
+    ThermalRecovered,
 }
 
 /// One emission the listener must search for, on the session clock. The
@@ -159,9 +162,12 @@ pub struct FieldNodeStateMachine {
     last_heartbeat_ms: Option<MeshMilliseconds>,
     pub(super) last_catch_up_request_ms: Option<MeshMilliseconds>,
     pub mic_only: bool,
+    /// User-set phone name sent at join (display only, not a config key).
+    pub display_name: Option<String>,
     pub listen_only: bool,
     pub(super) muted_notified: bool,
     thermal_headroom: f32,
+    thermal_latch: ThermalMicOnlyLatch,
     motion_state: MotionState,
     placement: PhonePlacement,
     overrun_count: u32,
@@ -182,6 +188,7 @@ impl FieldNodeStateMachine {
         Self {
             node_id,
             mic_only: !descriptor.can_classify,
+            display_name: None,
             listen_only: !descriptor.can_emit_chirps,
             descriptor,
             session_id,
@@ -198,6 +205,7 @@ impl FieldNodeStateMachine {
             last_catch_up_request_ms: None,
             muted_notified: false,
             thermal_headroom: 1.0,
+            thermal_latch: ThermalMicOnlyLatch::default(),
             motion_state: MotionState::Still,
             placement: PhonePlacement::Handheld,
             overrun_count: 0,
@@ -282,16 +290,19 @@ impl FieldNodeStateMachine {
             }
             DeviceStatusChange::ThermalHeadroom(headroom) => {
                 self.thermal_headroom = headroom;
-                if headroom < self.config.thermal.node_mic_only_below_headroom && !self.mic_only {
-                    self.mic_only = true;
-                    let mut actions = self.status_change(NodeStatusChangeCode::ThermalMicOnly, device_sample_index_now);
-                    actions.push(NodeAction::UserNotice(NodeUserNotice::MicOnlyForThermal));
-                    return actions;
-                }
-                Vec::new()
+                let (change, notice) = match self.thermal_latch.observe(headroom, now_ms, &self.config.thermal, !self.mic_only) {
+                    Some(ThermalLatchTransition::Latched) => (NodeStatusChangeCode::ThermalMicOnly, NodeUserNotice::MicOnlyForThermal),
+                    Some(ThermalLatchTransition::Recovered) => (NodeStatusChangeCode::ThermalRecovered, NodeUserNotice::ThermalRecovered),
+                    None => return Vec::new(),
+                };
+                self.mic_only = change == NodeStatusChangeCode::ThermalMicOnly;
+                let mut actions = self.status_change(change, device_sample_index_now);
+                actions.push(NodeAction::UserNotice(notice));
+                actions
             }
             DeviceStatusChange::ShedClassification => {
                 self.mic_only = true;
+                self.thermal_latch.release_to_sticky_cause();
                 self.status_change(NodeStatusChangeCode::ThermalMicOnly, device_sample_index_now)
             }
             DeviceStatusChange::Motion(state) => {
@@ -388,6 +399,7 @@ impl FieldNodeStateMachine {
                     join_token: [0; 16],
                     requested_role: SessionRole::Joiner,
                     node_descriptor: self.descriptor.clone(),
+                    display_name: self.display_name.clone(),
                 })));
             }
             return actions;

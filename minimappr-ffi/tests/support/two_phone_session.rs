@@ -33,7 +33,13 @@ pub fn setup(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], can_clas
         can_emit_chirps: true,
         stage1_mode: FieldStage1Mode::Birds,
         rolling_buffer_seconds: 20,
+        display_name: Some(display_name_for(node_id)),
     }
+}
+
+/// The user-set name each test phone joins with (picture `display_name`).
+pub fn display_name_for(node_id: u32) -> String {
+    format!("Phone {node_id}")
 }
 
 pub fn phone(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], offset_ns: i64, ppm: f64, capture_start_s: f64, can_classify: bool) -> PhoneWorld {

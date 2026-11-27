@@ -122,6 +122,7 @@ impl FieldHostStateMachine {
     pub fn new_session(
         host_node_id: NodeId,
         host_descriptor: NodeDescriptor,
+        host_display_name: Option<String>,
         config: MeshConfig,
         preference: SessionTransportPreference,
         cell: CellLinkQuality,
@@ -130,7 +131,7 @@ impl FieldHostStateMachine {
         let (transport, decision) = HostTransportPolicy::new(preference, cell);
         let mut host = Self::with_parts(host_node_id, 1, config, transport);
         let self_path = host.self_path_length_for(&host_descriptor);
-        if let Some(record) = host.membership.admit(host_node_id, host_descriptor, self_path) {
+        if let Some(record) = host.membership.admit(host_node_id, host_descriptor, host_display_name, self_path) {
             host.append(&FieldMessage::SessionMemberRecord(record));
         }
         host.membership.note_heard(host_node_id, now_ms);
@@ -259,7 +260,7 @@ impl FieldHostStateMachine {
         }
     }
 
-    fn refresh_rotas(&mut self) {
+    pub(super) fn refresh_rotas(&mut self) {
         let islands: Vec<_> = self.sync.engine.islands.values().cloned().collect();
         for island in islands {
             let Some(layout) = &island.layout else { continue };

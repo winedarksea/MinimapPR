@@ -8,6 +8,7 @@ import com.minimappr.field.capture.toPcm16LittleEndianBytes
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldClassificationWindow
 import com.minimappr.field.ffi.FieldDeviceAction
+import com.minimappr.field.ffi.FieldDeviceNotice
 import com.minimappr.field.ffi.FieldDeviceSetup
 import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldMeshDevice
@@ -45,6 +46,8 @@ data class FieldSessionStatus(
     val emissionsScheduled: Long = 0,
     val emissionsRejected: Long = 0,
     val noticeHistory: List<String> = emptyList(),
+    /** Between MIC_ONLY_FOR_THERMAL and THERMAL_RECOVERED: not classifying (history may have rolled past the notice). */
+    val micOnlyForThermal: Boolean = false,
     val isHost: Boolean = false,
     val failure: String? = null,
     val classification: FieldSessionClassificationCounters = FieldSessionClassificationCounters(),
@@ -225,7 +228,7 @@ class FieldSessionController(
             when (action) {
                 is FieldDeviceAction.SendEnvelope -> transport?.send(action.recipientNodeId, action.envelope)
                 is FieldDeviceAction.EmitChirp -> emitChirp(action)
-                is FieldDeviceAction.UserNotice -> recordNotice(action.notice.name)
+                is FieldDeviceAction.UserNotice -> recordDeviceNotice(action.notice)
                 is FieldDeviceAction.HostRoleChanged -> mutableStatus.update { it.copy(isHost = action.isHost) }
             }
         }
@@ -247,6 +250,15 @@ class FieldSessionController(
 
     private fun recordNotice(notice: String) {
         mutableStatus.update { it.copy(noticeHistory = (it.noticeHistory + notice).takeLast(NOTICE_HISTORY_LENGTH)) }
+    }
+
+    private fun recordDeviceNotice(notice: FieldDeviceNotice) {
+        recordNotice(notice.name)
+        when (notice) {
+            FieldDeviceNotice.MIC_ONLY_FOR_THERMAL -> mutableStatus.update { it.copy(micOnlyForThermal = true) }
+            FieldDeviceNotice.THERMAL_RECOVERED -> mutableStatus.update { it.copy(micOnlyForThermal = false) }
+            else -> Unit
+        }
     }
 
     fun refreshStatus() {

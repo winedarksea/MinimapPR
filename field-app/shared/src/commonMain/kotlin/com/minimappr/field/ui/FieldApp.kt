@@ -56,6 +56,8 @@ fun FieldApp(
     readiness: FieldReadiness,
     actions: FieldAppActions,
     liveViewConfiguration: FieldLiveViewConfiguration = FieldLiveViewConfiguration(),
+    /** The saved user-set phone name, edited on Home. */
+    phoneName: String = "",
 ) {
     val chirpLabRunning = serviceStatus.mode == FieldServiceMode.CHIRP_LAB
     var showDeveloper by rememberSaveable(chirpLabRunning) { mutableStateOf(chirpLabRunning) }
@@ -75,7 +77,7 @@ fun FieldApp(
                 when {
                     showDeveloper -> DeveloperScreen(serviceStatus, ffiSurfaceVersion, discoveredHosts, actions)
                     serviceStatus.showsLiveScreen() -> LiveScreen(serviceStatus, liveViewConfiguration, actions)
-                    else -> HomeScreen(readiness, discoveredHosts, actions)
+                    else -> HomeScreen(readiness, discoveredHosts, actions, phoneName)
                 }
             }
         }

@@ -42,7 +42,7 @@ impl FieldHostStateMachine {
         match message {
             FieldMessage::JoinRequest(request) => {
                 let self_path = self.self_path_length_for(&request.node_descriptor);
-                if let Some(record) = self.membership.admit(from, request.node_descriptor, self_path) {
+                if let Some(record) = self.membership.admit(from, request.node_descriptor, request.display_name, self_path) {
                     self.append(&FieldMessage::SessionMemberRecord(record));
                 }
                 self.membership.note_heard(from, now_ms);
@@ -100,9 +100,16 @@ impl FieldHostStateMachine {
                             member.listen_only = true;
                         }
                     }
-                    NodeStatusChangeCode::ThermalMicOnly => {
+                    NodeStatusChangeCode::ThermalMicOnly | NodeStatusChangeCode::ThermalRecovered => {
+                        let recovered = change.change == NodeStatusChangeCode::ThermalRecovered;
                         if let Some(member) = self.membership.members.get_mut(&change.node_id) {
-                            member.mic_only = true;
+                            member.mic_only = !recovered || !member.descriptor.can_classify;
+                        }
+                        // Re-deal duty now rather than at the next layout
+                        // change, so a clump partner covers (or hands back)
+                        // this node's windows without a gap.
+                        if self.config.rota.enabled {
+                            self.refresh_rotas();
                         }
                     }
                     _ => {}

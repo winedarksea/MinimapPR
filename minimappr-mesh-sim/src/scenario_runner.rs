@@ -142,6 +142,7 @@ impl ScenarioRun {
         let (host, actions) = FieldHostStateMachine::new_session(
             NodeId(host_device as u32),
             self.spec.devices[host_device].node_descriptor(),
+            None,
             self.spec.mesh.clone(),
             self.spec.transport_preference,
             self.spec.initial_cell,
