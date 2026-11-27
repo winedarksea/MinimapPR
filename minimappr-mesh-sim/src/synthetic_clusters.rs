@@ -54,7 +54,7 @@ fn arrival_of(arrivals: &[SyntheticArrival], call_index: u32) -> Option<&Synthet
 
 /// Calls by (clips holding them, summed SNR), strongest first; the first is
 /// the call the single-source localizer always picked.
-fn ranked_calls(decoded: &DecodedClips) -> Vec<u32> {
+pub fn ranked_calls(decoded: &DecodedClips) -> Vec<u32> {
     let mut votes: BTreeMap<u32, (usize, f32)> = BTreeMap::new();
     for (_, arrivals) in decoded {
         for arrival in arrivals {

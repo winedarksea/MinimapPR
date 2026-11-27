@@ -46,6 +46,10 @@ impl NodeRollingAudioBuffer {
         self.capture_gap_count
     }
 
+    pub fn stage1_trigger_is_open(&self) -> bool {
+        self.stage1_detector.trigger_is_open()
+    }
+
     /// Appends a capture block. A block that does not continue the buffer
     /// restarts it: a clip spanning a gap would carry wrong sample timing,
     /// which is worse for TDOA than having no clip.

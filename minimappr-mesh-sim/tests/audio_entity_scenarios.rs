@@ -37,4 +37,5 @@ audio_scenario_tests!(
     omni_to_localized_dedup,
     collinear_trail,
     couples,
+    couple_bearing,
 );

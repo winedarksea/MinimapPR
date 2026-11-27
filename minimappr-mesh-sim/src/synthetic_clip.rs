@@ -14,10 +14,12 @@ use std::cell::RefCell;
 
 use minimappr_core::mesh::arrival_time_localizer::ArrivalTimeLocalizer;
 use minimappr_core::mesh::call_pipeline::{CallFix, CallLocalizationRequest, ClipSetLocalizer, LocalizedCluster};
+use minimappr_core::mesh::couple_bearing::{CoupleBearingConfig, PairTdoaMeasurement, COUPLE_NODE_COUNT};
+use minimappr_core::protocol::wire_codes::FrequencyBandHz;
 use minimappr_core::onset_clustering::attribution_decision::{ClassifierAnswer, InterfererOnset};
 use minimappr_core::protocol::NodeId;
 
-use crate::synthetic_clusters::{classify_window, decode_request_clips, localize_window_clusters};
+use crate::synthetic_clusters::{classify_window, decode_request_clips, localize_window_clusters, ranked_calls};
 
 const SYNTHETIC_CLIP_MAGIC: &[u8; 4] = b"MSIM";
 const ENTRY_BYTES: usize = 4 + 8 + 4 + 4 + 4 + 4 + 4;
@@ -124,6 +126,31 @@ impl ClipSetLocalizer for ArrivalClipLocalizer {
         let (clusters, traces) = localize_window_clusters(&self.localizer, request, &decoded);
         self.traces.borrow_mut().extend(traces);
         clusters
+    }
+
+    /// The stand-in's pair pick: the strongest call both clips hold, each
+    /// arrival (with its SNR-graded timing noise) on the reference clock.
+    fn measure_couple_tdoa(&self, request: &CallLocalizationRequest, _call_band: FrequencyBandHz, config: &CoupleBearingConfig) -> Result<PairTdoaMeasurement, String> {
+        let decoded = decode_request_clips(request);
+        if decoded.len() != COUPLE_NODE_COUNT {
+            return Err(format!("{} decodable clips for a couple", decoded.len()));
+        }
+        let call = *ranked_calls(&decoded).first().ok_or("no call in the clips")?;
+        let mut picks = Vec::new();
+        for (clip_index, arrivals) in &decoded {
+            let clip = &request.clips[*clip_index];
+            let arrival = arrivals.iter().find(|arrival| arrival.call_index == call).ok_or("the call is in only one clip")?;
+            picks.push((clip.node_id, clip.clock.reference_seconds_from_node_sample(arrival.arrival_device_sample), f64::from(arrival.timing_std_s)));
+        }
+        picks.sort_by_key(|(node, _, _)| *node);
+        let ((node_a, arrival_a, std_a), (node_b, arrival_b, std_b)) = (picks[0], picks[1]);
+        Ok(PairTdoaMeasurement {
+            node_a,
+            node_b,
+            tdoa_s: arrival_a - arrival_b,
+            pick_sigma_s: std_a.hypot(std_b).max(config.pick_sigma_floor_s),
+            contributing_onset_frames: 1,
+        })
     }
 
     fn classify_cluster_window(

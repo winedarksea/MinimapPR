@@ -48,9 +48,10 @@ scenario_tests!(
     omni_to_localized_dedup,
     collinear_trail,
     couples,
+    couple_bearing,
 );
 
 #[test]
 fn every_catalogued_scenario_has_a_test() {
-    assert_eq!(minimappr_mesh_sim::SCENARIO_NAMES.len(), 24);
+    assert_eq!(minimappr_mesh_sim::SCENARIO_NAMES.len(), 25);
 }

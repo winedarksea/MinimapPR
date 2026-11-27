@@ -16,6 +16,7 @@ use super::call_attribution::attribute_window_clusters;
 use super::clip_budget::IslandClipBudget;
 use crate::onset_clustering::attribution_cascade::LocoRerunBudget;
 use super::config::DEVICE_SAMPLE_RATE_HZ;
+use super::couple_bearing::{estimate_couple_bearing, COUPLE_NODE_COUNT};
 use super::event_matcher::{merge_species, EventMatcher, MatchDecision};
 use super::readiness_selection::{select_clip_nodes, ReadinessCandidate};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
@@ -146,6 +147,7 @@ impl CallPipeline {
                     received_ms: now_ms,
                     species_belief,
                     detections: vec![(detection.node_id, detection.local_sequence)],
+                    call_band: band,
                     held_for_clock_model: false,
                     stage: PendingStage::AwaitingReadiness {
                         deadline_ms: now_ms + config.readiness_answer_timeout_ms,
@@ -247,9 +249,10 @@ impl CallPipeline {
             .entry(island_id)
             .or_insert_with(|| IslandClipBudget::new(config.island_clip_budget_burst, config.island_clip_budget_refill_per_s, now_ms));
         let wanted = selection.selected.len();
-        if wanted < config.minimum_clips_for_fix || budget.available(now_ms) < config.minimum_clips_for_fix {
-            let reason = if wanted < config.minimum_clips_for_fix { "too few ready nodes" } else { "island clip budget exhausted" };
-            if wanted >= config.minimum_clips_for_fix {
+        let required = ctx.config.couple_bearing.minimum_clips_to_fetch(config.minimum_clips_for_fix);
+        if wanted < required || budget.available(now_ms) < required {
+            let reason = if wanted < required { "too few ready nodes" } else { "island clip budget exhausted" };
+            if wanted >= required {
                 self.counters.calls_skipped_for_clip_budget += 1;
             }
             let call = self.pending.remove(index).expect("index valid");
@@ -328,21 +331,38 @@ impl CallPipeline {
             .iter()
             .map(|clip| (clip.node_id, clip.island_id, clip.island_epoch, clip.clock_epoch_at_request, clip.clock.clock_epoch))
             .collect();
-        if clips.len() < ctx.config.clip_fetch.minimum_clips_for_fix {
-            record.failure = Some(format!("only {} usable clips", clips.len()));
+        let request = CallLocalizationRequest {
+            call_id: call.call_id,
+            island_id: call.island_id,
+            classifying_node: call.classifying_node,
+            centre_reference_s: call.centre_reference_s,
+            half_window_s: call.half_window_s,
+            clips,
+            chirality_confidence: record.chirality_confidence,
+            chirality_locked: record.chirality_locked,
+            region_context: record.region_context,
+        };
+        let minimum_clips_for_fix = ctx.config.clip_fetch.minimum_clips_for_fix;
+        let couple_only = ctx.config.couple_bearing.enabled && request.clips.len() == COUPLE_NODE_COUNT && request.clips.len() < minimum_clips_for_fix;
+        if couple_only {
+            // No fix from two phones: the call stays unlocalized (it binds to
+            // an entity by species) and carries the couple's cone.
+            match estimate_couple_bearing(&request, call.call_band, ctx, localizer) {
+                Ok(estimate) => {
+                    self.counters.couple_bearings_estimated += 1;
+                    record.couple_bearing = Some(estimate);
+                    record.failure = Some("two clips: couple bearing, no fix".to_string());
+                }
+                Err(reason) => {
+                    self.counters.couple_bearings_failed += 1;
+                    self.counters.calls_abandoned += 1;
+                    record.failure = Some(format!("couple bearing failed: {reason}"));
+                }
+            }
+        } else if request.clips.len() < minimum_clips_for_fix {
+            record.failure = Some(format!("only {} usable clips", request.clips.len()));
             self.counters.calls_abandoned += 1;
         } else {
-            let request = CallLocalizationRequest {
-                call_id: call.call_id,
-                island_id: call.island_id,
-                classifying_node: call.classifying_node,
-                centre_reference_s: call.centre_reference_s,
-                half_window_s: call.half_window_s,
-                clips,
-                chirality_confidence: record.chirality_confidence,
-                chirality_locked: record.chirality_locked,
-                region_context: record.region_context,
-            };
             match localizer.localize_clusters(&request) {
                 Ok(mut clusters) if !clusters.is_empty() => {
                     self.counters.calls_localized += 1;

@@ -142,6 +142,8 @@ pub(crate) struct DeviceState {
     pub peer_board: PeerStatusBoard,
     pub last_local_round: Option<FieldLocalRoundStatus>,
     pub counters: DeviceCounters,
+    pub classification: crate::mesh_device_classification::DeviceClassification,
+    pub picture: crate::session_picture::SessionPictureBuilder,
 }
 
 impl DeviceState {
@@ -342,6 +344,8 @@ impl FieldMeshDevice {
             peer_board: PeerStatusBoard::default(),
             last_local_round: None,
             counters: DeviceCounters::default(),
+            classification: crate::mesh_device_classification::DeviceClassification::new(PHONE_CAPTURE_SAMPLE_RATE_HZ),
+            picture: crate::session_picture::SessionPictureBuilder::default(),
             config,
         };
         // The host's opening announcements reach only its own node now;
@@ -352,8 +356,7 @@ impl FieldMeshDevice {
 
     pub fn push_capture_block(&self, first_device_sample_index: u64, pcm16_little_endian_bytes: Vec<u8>) -> Result<Vec<FieldStage1Event>, FieldFfiError> {
         let samples = pcm16_samples_from_little_endian_bytes(&pcm16_little_endian_bytes)?;
-        let mut state = self.lock();
-        Ok(state.buffer.push_capture_block(first_device_sample_index, &samples).into_iter().map(FieldStage1Event::from).collect())
+        Ok(self.lock().push_capture_block_scheduling_windows(first_device_sample_index, &samples))
     }
 
     /// `AudioRecord.getTimestamp` result on the same frame timeline as the
@@ -435,6 +438,12 @@ impl FieldMeshDevice {
 
     pub fn sync_status(&self) -> crate::sync_status::FieldSyncStatus {
         self.lock().sync_status()
+    }
+
+    /// The session as this phone's event-log mirror shows it (poll next to
+    /// `sync_status`); identical on host and joiners up to mirror lag.
+    pub fn session_picture(&self, local_now_ns: i64) -> crate::session_picture::FieldSessionPicture {
+        self.lock().session_picture(local_now_ns)
     }
 }
 

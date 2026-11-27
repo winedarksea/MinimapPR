@@ -5,7 +5,6 @@
 //! (`minimappr-transport` web adapter). Server-backed `api.rs`/`ws.rs` are
 //! replaced by the local shim in `mock::field_shim`.
 
-mod birdnet_input_resampler;
 mod browser_bindings;
 mod capture_controller;
 mod field_configuration;

@@ -51,23 +51,24 @@ pub struct OnsetClusteringInput {
     pub attribution_audible_snr_db: Option<f64>,
 }
 
-/// Localize every onset cluster in one window. The window's strongest cluster
-/// is never suppressed (only annotated); tentative / echo clusters are kept
-/// with their reasons so hosts can log them but should not surface them.
-pub fn localize_onset_clusters(
-    input: &OnsetClusteringInput,
-    config: &OnsetClusteringConfig,
-) -> OnsetClusteringResult {
-    localize_onset_clusters_traced(input, config, None)
+/// Steps 1–2 of a window: per-node onsets and each onset's template-vs-
+/// search GCC-PHAT curves. Shared by the full pipeline and by callers that
+/// only need pair picks (the two-phone couple bearing).
+struct OnsetFrameAssembly {
+    nodes: BTreeMap<String, Vec<String>>,
+    histories: BTreeMap<String, super::onset_detection::SubbandHistory>,
+    frames: BTreeMap<usize, OnsetFrame>,
+    onset_count: usize,
+    frame_samples: usize,
+    consumed_now: BTreeMap<String, Vec<usize>>,
 }
 
-/// [`localize_onset_clusters`], also filling `trace` with the intermediate stages.
-pub fn localize_onset_clusters_traced(
+fn assemble_onset_frames(
     input: &OnsetClusteringInput,
     config: &OnsetClusteringConfig,
+    transforms: &mut SpectralTransforms,
     mut trace: Option<&mut OnsetClusteringTrace>,
-) -> OnsetClusteringResult {
-    let mut transforms = SpectralTransforms::default();
+) -> OnsetFrameAssembly {
     let sample_rate = input.sample_rate_hz as f64;
     let nodes = group_sensors_by_node(input);
     let frame_samples = python_round_to_i64(config.frame_seconds * sample_rate) as usize;
@@ -82,7 +83,7 @@ pub fn localize_onset_clusters_traced(
                     signal,
                     input.sample_rate_hz,
                     frame_samples,
-                    &mut transforms,
+                    transforms,
                 ),
             )
         })
@@ -116,7 +117,7 @@ pub fn localize_onset_clusters_traced(
                     / node_sensors.len() as f64
             })
             .collect();
-        let history = build_subband_history(&node_mix, &history_settings, &mut transforms);
+        let history = build_subband_history(&node_mix, &history_settings, transforms);
         let onsets = detect_onsets(&history, &detection_settings);
         if let Some(trace) = trace.as_deref_mut() {
             trace.onsets_by_node.push((node_id.clone(), onsets.clone()));
@@ -143,7 +144,7 @@ pub fn localize_onset_clusters_traced(
                 input,
                 &noise_spectra,
                 config,
-                &mut transforms,
+                transforms,
             ) {
                 frames.insert(frame.frame_index, frame);
             }
@@ -161,6 +162,35 @@ pub fn localize_onset_clusters_traced(
             (node.clone(), samples)
         })
         .collect();
+    OnsetFrameAssembly { nodes, histories, frames, onset_count, frame_samples, consumed_now }
+}
+
+/// Every onset frame of a window (template node, band, pair curves), without
+/// the SRP, clustering and refinement stages.
+pub fn detect_onset_frames(input: &OnsetClusteringInput, config: &OnsetClusteringConfig) -> Vec<OnsetFrame> {
+    let mut transforms = SpectralTransforms::default();
+    assemble_onset_frames(input, config, &mut transforms, None).frames.into_values().collect()
+}
+
+/// Localize every onset cluster in one window. The window's strongest cluster
+/// is never suppressed (only annotated); tentative / echo clusters are kept
+/// with their reasons so hosts can log them but should not surface them.
+pub fn localize_onset_clusters(
+    input: &OnsetClusteringInput,
+    config: &OnsetClusteringConfig,
+) -> OnsetClusteringResult {
+    localize_onset_clusters_traced(input, config, None)
+}
+
+/// [`localize_onset_clusters`], also filling `trace` with the intermediate stages.
+pub fn localize_onset_clusters_traced(
+    input: &OnsetClusteringInput,
+    config: &OnsetClusteringConfig,
+    mut trace: Option<&mut OnsetClusteringTrace>,
+) -> OnsetClusteringResult {
+    let mut transforms = SpectralTransforms::default();
+    let OnsetFrameAssembly { nodes, histories, mut frames, onset_count, frame_samples, consumed_now } =
+        assemble_onset_frames(input, config, &mut transforms, trace.as_deref_mut());
     if frames.is_empty() {
         return OnsetClusteringResult {
             clusters: Vec::new(),

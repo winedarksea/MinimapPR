@@ -3,6 +3,7 @@
 //! assertions from the test strategy's Layer 2 table.
 
 pub mod call_scenarios;
+pub mod couple_scenarios;
 pub mod entity_scenarios;
 pub mod host_scenarios;
 pub mod network_scenarios;
@@ -50,10 +51,11 @@ pub const SCENARIOS: &[(&str, ScenarioFunction)] = &[
     ("omni_to_localized_dedup", entity_scenarios::omni_to_localized_dedup),
     ("collinear_trail", entity_scenarios::collinear_trail),
     ("couples", entity_scenarios::couples),
+    ("couple_bearing", couple_scenarios::couple_bearing),
 ];
 
-pub const SCENARIO_NAMES: [&str; 24] = {
-    let mut names = [""; 24];
+pub const SCENARIO_NAMES: [&str; 25] = {
+    let mut names = [""; 25];
     let mut index = 0;
     while index < SCENARIOS.len() {
         names[index] = SCENARIOS[index].0;

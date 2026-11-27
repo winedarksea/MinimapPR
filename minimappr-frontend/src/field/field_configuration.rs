@@ -9,36 +9,19 @@ pub const WORKLET_CHUNK_SAMPLE_COUNT: u32 = 960;
 
 /// Rolling capture buffer feeding classification windows and clips.
 pub const ROLLING_BUFFER_SECONDS: f64 = 12.0;
-/// Audio kept before the Stage-1 trigger so the call's start is inside.
-pub const CLASSIFICATION_PRE_ROLL_SECONDS: f64 = 0.5;
-/// BirdNET V3 window. 3 s scores best for short calls (birdnet_v3.md
-/// window-dilution table: 0.92 at 3 s vs 0.83 at 6 s).
-pub const CLASSIFICATION_WINDOW_SECONDS: f64 = 3.0;
-/// While a trigger stays open, a new window starts this long after the last.
-pub const CLASSIFICATION_WINDOW_HOP_SECONDS: f64 = 3.0;
+// Window scheduling (pre-roll, 3 s window, hop) and the BirdNET resampler
+// live in `minimappr_core::field_classification`, shared with the phone FFI.
 /// Windows waiting for the (single) classifier; the oldest is dropped beyond.
 pub const MAXIMUM_QUEUED_CLASSIFICATION_WINDOWS: usize = 2;
 /// Clip cut around each classified window (plan: shared 1.0-1.5 s window).
 pub const CLIP_WINDOW_SECONDS: f64 = 1.5;
 
-/// BirdNET V3 input rate (Hz).
-pub const BIRDNET_INPUT_SAMPLE_RATE_HZ: u32 = 32_000;
+pub use minimappr_core::field_classification::{BIRDNET_INPUT_SAMPLE_RATE_HZ, BIRDNET_V3_CLASSIFIER_MODEL_ID};
 /// Classes reported per window.
 pub const BIRDNET_TOP_CLASS_COUNT: u32 = 5;
 /// Detections at or above this top score are pushed to the feed and relay.
 /// Untuned for V3 (W3-birdnet-cutover re-tunes thresholds).
 pub const BIRDNET_REPORT_MINIMUM_SCORE: f32 = 0.25;
-/// Wire id of the classifier in `DetectionEvent::classifier_model_id`.
-pub const BIRDNET_V3_CLASSIFIER_MODEL_ID: u16 = 3;
-
-/// Windowed-sinc resampler: taps on each side of the interpolation point.
-pub const RESAMPLER_HALF_WIDTH_TAPS: usize = 16;
-/// Precomputed fractional phases (timing error <= 1 / (2 * phases) sample).
-pub const RESAMPLER_PHASE_COUNT: usize = 256;
-/// Cutoff as a fraction of the output Nyquist (transition band headroom).
-pub const RESAMPLER_CUTOFF_FRACTION_OF_NYQUIST: f64 = 0.92;
-/// Kaiser window shape for the resampler kernel (~80 dB sidelobes).
-pub const RESAMPLER_KAISER_BETA: f64 = 8.0;
 
 /// Asset URLs (same origin; the dev server mounts the gitignored model dir).
 pub const WORKLET_MODULE_URL: &str = "/field-mic-worklet.js";

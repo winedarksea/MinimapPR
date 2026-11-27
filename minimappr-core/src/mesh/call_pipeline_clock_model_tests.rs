@@ -106,6 +106,7 @@ fn pipeline_with_clips_in() -> CallPipeline {
         received_ms: RECEIVED_MS,
         species_belief: Vec::new(),
         detections: vec![(node(0), 1)],
+        call_band: crate::protocol::wire_codes::FrequencyBandHz { low_hz: 1_500.0, high_hz: 10_000.0 },
         held_for_clock_model: false,
         stage: PendingStage::FetchingClips {
             deadline_ms: RECEIVED_MS + 4_000,

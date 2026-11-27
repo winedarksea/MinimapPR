@@ -196,6 +196,40 @@ pub struct BirdEntityUpdate {
     pub last_heard_reference_sample_index: u64,
 }
 
+/// Host -> session (rides the event log): the preliminary bearing of a call
+/// heard by exactly two chirp-synced mono phones (plan §Couples). One TDOA
+/// gives a cone about the line node A → node B; `cone_angle_rad` ∈ [0, π] is
+/// measured from that line's direction (0 = end-fire beyond B, π/2 =
+/// broadside, π = beyond A), mirror-ambiguous about it. Kind 34, minor 2.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoupleBearingRecord {
+    pub call_id: u64,
+    pub island_id: u32,
+    pub node_a: NodeId,
+    pub node_b: NodeId,
+    /// Call centre on the island reference clock (s).
+    pub centre_reference_s: f64,
+    /// arrival(A) − arrival(B), island reference clock (s): positive when
+    /// the source is toward B. Far field: cos(cone_angle_rad) = c·τ / d.
+    pub tdoa_s: f64,
+    /// Pick spread ⊕ both clocks' σ at the call (s).
+    pub tdoa_sigma_s: f64,
+    /// Live chirp-ranged A–B distance (speaker-geometry corrected) and its σ.
+    pub baseline_m: f64,
+    pub baseline_sigma_m: f64,
+    /// Far-field cone half-angle about A → B, the near-field hyperbola's asymptote.
+    pub cone_angle_rad: f64,
+    pub cone_sigma_rad: f64,
+    /// The phone that heard the call first (on the source's end of the
+    /// line); None when |τ| is within its σ of broadside.
+    pub nearer_node: Option<NodeId>,
+    /// Onset frames whose GCC-PHAT pick agreed with the reported TDOA.
+    pub contributing_onset_frames: u16,
+    pub species_belief: Vec<SpeciesScore>,
+    /// The entity the call bound to (None: entity tracking produced none).
+    pub bird_entity_id: Option<u64>,
+}
+
 /// Node -> host after solo fallback: detections held while disconnected.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueuedDetectionUpload {

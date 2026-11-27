@@ -439,6 +439,7 @@ impl FieldHostStateMachine {
                 let update = self.entity_update_for(record);
                 self.append(&FieldMessage::BirdEntityUpdate(update));
             }
+            self.log_couple_bearing(record);
         }
         if self.config.entity_tracking.enabled {
             let context = EntityUpdateContext::for_islands(&self.config.entity_contour, &self.config.fix_covariance_calibration, self.event_log.head_sequence() + 1, &self.sync.engine);

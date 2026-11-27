@@ -10,6 +10,8 @@ pub enum FieldFfiError {
     ClipCodec { detail: String },
     /// Wire frame could not be encoded or decoded.
     ProtocolFrame { detail: String },
+    /// The call needs a joined session (node created, session clock locked).
+    NotInSession { detail: String },
 }
 
 impl std::fmt::Display for FieldFfiError {
@@ -18,6 +20,7 @@ impl std::fmt::Display for FieldFfiError {
             Self::InvalidArgument { detail } => write!(formatter, "invalid argument: {detail}"),
             Self::ClipCodec { detail } => write!(formatter, "clip codec: {detail}"),
             Self::ProtocolFrame { detail } => write!(formatter, "protocol frame: {detail}"),
+            Self::NotInSession { detail } => write!(formatter, "not in session: {detail}"),
         }
     }
 }

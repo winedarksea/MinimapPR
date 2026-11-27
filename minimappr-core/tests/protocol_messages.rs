@@ -337,6 +337,23 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             reason: SessionChangeReasonCode::RelayMessageCapReached,
             clip_fetch_enabled: true,
         }),
+        FieldMessage::CoupleBearing(CoupleBearingRecord {
+            call_id: 12,
+            island_id: 1,
+            node_a: NodeId(1),
+            node_b: NodeId(2),
+            centre_reference_s: 31.5,
+            tdoa_s: -0.0021,
+            tdoa_sigma_s: 4.0e-5,
+            baseline_m: 1.52,
+            baseline_sigma_m: 0.02,
+            cone_angle_rad: 1.07,
+            cone_sigma_rad: 0.03,
+            nearer_node: Some(NodeId(2)),
+            contributing_onset_frames: 4,
+            species_belief: vec![SpeciesScore { label_id: 811, score: 0.82 }],
+            bird_entity_id: Some(3),
+        }),
     ]
 }
 

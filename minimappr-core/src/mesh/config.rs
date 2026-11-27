@@ -10,6 +10,7 @@ use crate::sync::clock_filter::ClockFilterConfig;
 use crate::sync::chirp_waveform::{ChirpWaveformKind, StereoOutputChannel, DEFAULT_CHIRP_DURATION_S};
 use crate::sync::clock_graph::ClockGraphConfig;
 
+use super::couple_bearing::CoupleBearingConfig;
 use super::speaker_geometry::SpeakerGeometryConfig;
 use super::MeshMilliseconds;
 
@@ -492,4 +493,6 @@ pub struct MeshConfig {
     pub entity_tracking: EntityTrackingConfig,
     /// S5 species attribution for windows holding several source clusters.
     pub attribution: MeshAttributionConfig,
+    /// Two-phone cone bearings for calls only a couple heard.
+    pub couple_bearing: CoupleBearingConfig,
 }

@@ -377,6 +377,21 @@ impl IslandSyncEngine {
         Some(NodeClockMapping::from_prediction(epoch, reference_time_s, &prediction))
     }
 
+    /// The live chirp-ranged distance between two nodes of one island and
+    /// its σ, from the latest layout (built from speaker-geometry corrected
+    /// ranges; a 2-node layout is exactly the pair range).
+    pub fn pair_baseline_m(&self, first: NodeId, second: NodeId, config: &IslandSyncConfig) -> Option<(f64, f64)> {
+        let island = self.island_of(first)?;
+        if !island.members.contains(&second) {
+            return None;
+        }
+        let layout = island.layout.as_ref()?;
+        let (a, b) = (layout.local_positions_m.get(&first)?, layout.local_positions_m.get(&second)?);
+        let distance_m = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        let sigma_of = |node: &NodeId| layout.sigmas_m.get(node).copied().unwrap_or(config.range_sigma_m);
+        Some((distance_m, sigma_of(&first).hypot(sigma_of(&second)).max(config.range_sigma_m)))
+    }
+
     /// Position for a solve. A node that walked at call time gets the layout
     /// captured before the call, never a later one (plan: geometry goes
     /// backward only for phones that were still).

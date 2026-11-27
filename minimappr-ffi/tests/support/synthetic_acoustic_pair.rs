@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 
 use minimappr_core::sync::chirp_waveform::{generate_up_down_chirp, ChirpBand, SweepLaw};
 use minimappr_ffi::mesh_device::{FieldDeviceAction, FieldMeshDevice};
+use minimappr_ffi::mesh_device_classification::{FieldClassificationWindow, FieldSpeciesScore};
+use minimappr_ffi::stage1_detector::FieldStage1Event;
 
 pub const NOMINAL_RATE_HZ: f64 = 48_000.0;
 pub const OVERSAMPLING: f64 = 16.0;
@@ -26,6 +28,41 @@ pub struct PhoneWorld {
     /// Emission ids this phone must report as not played.
     pub skip_emission_ids: Vec<u64>,
     pub skipped_emissions: u64,
+    /// Every Stage-1 event the device returned (classification windows included).
+    pub stage1_events: Vec<FieldStage1Event>,
+    /// Fake classifier: on-duty windows are fetched and reported with this.
+    pub fake_classification: Option<FieldSpeciesScore>,
+    pub classified_window_sample_counts: Vec<usize>,
+}
+
+/// A bird call: notes of a 2.5 → 4.5 kHz sweep at a point in the phones'
+/// plane (phone 0 at the origin, phone 1 at (distance, 0)).
+#[derive(Debug, Clone, Copy)]
+pub struct BirdCall {
+    pub true_start_s: f64,
+    pub position_m: [f64; 2],
+    pub amplitude: f32,
+}
+
+const BIRD_NOTE_COUNT: usize = 4;
+const BIRD_NOTE_SPACING_S: f64 = 0.25;
+const BIRD_NOTE_DURATION_S: f64 = 0.12;
+const BIRD_SWEEP_LOW_HZ: f64 = 2_500.0;
+const BIRD_SWEEP_HIGH_HZ: f64 = 4_500.0;
+
+fn bird_call_sample(offset_s: f64) -> f32 {
+    let note = (offset_s / BIRD_NOTE_SPACING_S).floor();
+    if note < 0.0 || note as usize >= BIRD_NOTE_COUNT {
+        return 0.0;
+    }
+    let t = offset_s - note * BIRD_NOTE_SPACING_S;
+    if t >= BIRD_NOTE_DURATION_S {
+        return 0.0;
+    }
+    let sweep_rate = (BIRD_SWEEP_HIGH_HZ - BIRD_SWEEP_LOW_HZ) / BIRD_NOTE_DURATION_S;
+    let phase = std::f64::consts::TAU * (BIRD_SWEEP_LOW_HZ * t + 0.5 * sweep_rate * t * t);
+    let envelope = (std::f64::consts::PI * t / BIRD_NOTE_DURATION_S).sin().powi(2);
+    (envelope * phase.sin()) as f32
 }
 
 pub struct Emission {
@@ -42,6 +79,7 @@ pub struct PairWorld {
     pub emissions: Vec<Emission>,
     pub network: VecDeque<(i64, usize, Vec<u8>)>,
     pub playback_error_ns: i64,
+    pub bird_calls: Vec<BirdCall>,
     fine_template: Vec<f32>,
     noise_state: u64,
     message_count: u64,
@@ -78,6 +116,7 @@ impl PairWorld {
             emissions: Vec::new(),
             network: VecDeque::new(),
             playback_error_ns: 1_500_000,
+            bird_calls: Vec::new(),
             fine_template,
             noise_state: 0x2545_F491_4F6C_DD1D,
             message_count: 0,
@@ -133,7 +172,44 @@ impl PairWorld {
             let fine_index = (offset_s * NOMINAL_RATE_HZ * OVERSAMPLING).round() as usize;
             value += amplitude * self.fine_template[fine_index.min(self.fine_template.len() - 1)];
         }
+        let phone_position = [if phone == 0 { 0.0 } else { self.distance_m }, 0.0];
+        for call in &self.bird_calls {
+            let range_m = (call.position_m[0] - phone_position[0]).hypot(call.position_m[1] - phone_position[1]);
+            value += call.amplitude * bird_call_sample(true_s - call.true_start_s - range_m / self.sound_speed_mps);
+        }
         value
+    }
+
+    fn window_holds_bird_call(&self, phone: usize, first_device_sample_index: u64, sample_count: u32) -> bool {
+        let world = &self.phones[phone];
+        let start_s = world.capture_start_true_s + first_device_sample_index as f64 / world.capture_rate_hz();
+        let end_s = start_s + f64::from(sample_count) / world.capture_rate_hz();
+        let phone_position = [if phone == 0 { 0.0 } else { self.distance_m }, 0.0];
+        self.bird_calls.iter().any(|call| {
+            let arrival_s = call.true_start_s + (call.position_m[0] - phone_position[0]).hypot(call.position_m[1] - phone_position[1]) / self.sound_speed_mps;
+            arrival_s >= start_s && arrival_s < end_s
+        })
+    }
+
+    /// The fake classifier: fetch each on-duty window and report it.
+    fn classify_windows(&mut self, phone: usize, events: &[FieldStage1Event]) {
+        let local_now_ns = self.phones[phone].local_ns(self.true_now_ns);
+        for event in events {
+            let FieldStage1Event::ClassificationWindowReady { first_device_sample_index, sample_count, stage1_contrast_db, active_band_low_hz, active_band_high_hz, on_duty } = *event else { continue };
+            // Truth-graded like BirdNET: only windows holding a bird call
+            // score (a chirp round's trigger window scores nothing).
+            if !self.window_holds_bird_call(phone, first_device_sample_index, sample_count) {
+                continue;
+            }
+            let world = &mut self.phones[phone];
+            let Some(score) = world.fake_classification.filter(|_| on_duty) else { continue };
+            let pcm = world.device.classification_window_pcm(first_device_sample_index, sample_count).expect("window buffered");
+            world.classified_window_sample_counts.push(pcm.len());
+            let window = FieldClassificationWindow { first_device_sample_index, sample_count, stage1_contrast_db, active_band_low_hz, active_band_high_hz };
+            if let Ok(actions) = world.device.report_classification(local_now_ns, window, vec![score]) {
+                self.handle_actions(phone, actions);
+            }
+        }
     }
 
     /// Capture audio up to the current true time and report anchors.
@@ -159,11 +235,13 @@ impl PairWorld {
             }
             let bytes: Vec<u8> = block.iter().flat_map(|s| s.to_le_bytes()).collect();
             let world = &mut self.phones[phone];
-            world.device.push_capture_block(first, bytes).expect("capture block");
+            let events = world.device.push_capture_block(first, bytes).expect("capture block");
             world.next_sample_index = end_index;
             let anchor_true_s = world.capture_start_true_s + end_index as f64 / world.capture_rate_hz();
             let anchor_local_ns = (anchor_true_s * NS_PER_S) as i64 + world.monotonic_offset_ns;
             world.device.report_capture_timestamp(end_index, anchor_local_ns);
+            world.stage1_events.extend(events.iter().cloned());
+            self.classify_windows(phone, &events);
         }
     }
 

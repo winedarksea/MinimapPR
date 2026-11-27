@@ -42,6 +42,17 @@ pub enum FieldStage1Event {
         device_sample_index: u64,
         positive_flux_db: f64,
     },
+    /// `FieldMeshDevice` only: a 3 s window (48 kHz device samples) is fully
+    /// buffered. Fetch it with `classification_window_pcm` and classify it
+    /// when `on_duty` (the host's classification rota; true without one).
+    ClassificationWindowReady {
+        first_device_sample_index: u64,
+        sample_count: u32,
+        stage1_contrast_db: f32,
+        active_band_low_hz: f32,
+        active_band_high_hz: f32,
+        on_duty: bool,
+    },
 }
 
 impl From<Stage1Event> for FieldStage1Event {

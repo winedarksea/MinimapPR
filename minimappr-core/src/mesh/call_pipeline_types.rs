@@ -6,11 +6,12 @@ use crate::onset_clustering::attribution_cascade::AttributionTier;
 use crate::onset_clustering::attribution_decision::{ClassifierAnswer, InterfererOnset};
 use crate::onset_clustering::attribution_evidence::ClusterAttributionEvidence;
 use crate::protocol::detection_messages::{ClipPayload, ReadinessAnswer, ReadinessQuery};
-use crate::protocol::wire_codes::SpeciesScore;
+use crate::protocol::wire_codes::{FrequencyBandHz, SpeciesScore};
 use crate::protocol::NodeId;
 
 use super::clock_mapping::NodeClockMapping;
 use super::config::MeshConfig;
+use super::couple_bearing::{CoupleBearingConfig, CoupleBearingEstimate, PairTdoaMeasurement};
 use super::fix_contour::RegionContext;
 use super::host_membership::SessionMembership;
 use super::island_sync_engine::{IslandSyncEngine, NodePositionForSolve};
@@ -115,6 +116,19 @@ pub trait ClipSetLocalizer {
     fn masked_cell_fraction(&self, request: &CallLocalizationRequest, cluster: &LocalizedCluster, masked: &[InterfererOnset]) -> f64 {
         self.classify_cluster_window(request, cluster, masked).map_or(0.0, |(_, fraction)| fraction)
     }
+
+    /// The pair TDOA of a two-clip call (`couple_bearing`): pick σ only, the
+    /// pipeline adds the clocks. The default cannot measure one.
+    /// `call_band` is the detection's Stage-1 band: picks from onsets outside
+    /// it (chirp-round sweeps, other birds) are not this call.
+    fn measure_couple_tdoa(
+        &self,
+        _request: &CallLocalizationRequest,
+        _call_band: FrequencyBandHz,
+        _config: &CoupleBearingConfig,
+    ) -> Result<PairTdoaMeasurement, String> {
+        Err("this localizer cannot measure a couple TDOA".to_string())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -152,6 +166,8 @@ pub struct PendingCall {
     pub received_ms: MeshMilliseconds,
     pub species_belief: Vec<SpeciesScore>,
     pub detections: Vec<DetectionKey>,
+    /// The first detection's Stage-1 band (or the default query band).
+    pub call_band: FrequencyBandHz,
     pub stage: PendingStage,
     /// Counted once in `calls_held_for_clock_model`.
     pub held_for_clock_model: bool,
@@ -182,6 +198,8 @@ pub struct LocalizedCallRecord {
     pub fix: Option<CallFix>,
     /// Every localized source (the first is `fix`), with attributed species.
     pub clusters: Vec<LocalizedCluster>,
+    /// Two-clip call: the preliminary couple cone (no fix is possible).
+    pub couple_bearing: Option<CoupleBearingEstimate>,
     pub failure: Option<String>,
 }
 
@@ -225,6 +243,9 @@ pub struct CallPipelineCounters {
     pub calls_without_clip_fetch: u64,
     pub calls_localized: u64,
     pub calls_abandoned: u64,
+    /// Two-clip calls that produced a couple cone / failed to.
+    pub couple_bearings_estimated: u64,
+    pub couple_bearings_failed: u64,
     pub detections_merged_into_calls: u64,
     /// Calls held for a round because a clip's clock σ at the call was
     /// far above a round's pick σ (a one-round model after a membership change).

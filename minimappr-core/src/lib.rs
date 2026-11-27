@@ -35,6 +35,8 @@ pub mod protocol;
 #[cfg(feature = "session-crypto")]
 pub mod session_crypto;
 pub mod stage1;
+// Field app skeleton A: trigger → classification windows + BirdNET resampler (PWA + phone FFI).
+pub mod field_classification;
 // W2-core-solver
 pub mod tdoa_solver;
 // W2-core-sync: chirp sync, clock model, acoustic islands, layout + GPS anchor.

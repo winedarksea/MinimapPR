@@ -1,0 +1,59 @@
+//! Field classification tunables shared by the PWA and the phone FFI
+//! (AGENTS.md: no magic numbers). Defaults are the PWA's W4 values.
+
+/// BirdNET V3 input rate (Hz).
+pub const BIRDNET_INPUT_SAMPLE_RATE_HZ: u32 = 32_000;
+/// Wire id of BirdNET+ V3 in `DetectionEvent::classifier_model_id`.
+pub const BIRDNET_V3_CLASSIFIER_MODEL_ID: u16 = 3;
+
+/// Trigger → classification window scheduling (all on the device clock).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassificationWindowConfig {
+    /// Audio kept before the Stage-1 trigger so the call's start is inside.
+    pub pre_roll_seconds: f64,
+    /// BirdNET V3 window. 3 s scores best for short calls (birdnet_v3.md
+    /// window-dilution table: 0.92 at 3 s vs 0.83 at 6 s).
+    pub window_seconds: f64,
+    /// While a trigger stays open, a new window starts this long after the last.
+    pub hop_seconds: f64,
+}
+
+impl Default for ClassificationWindowConfig {
+    fn default() -> Self {
+        Self { pre_roll_seconds: 0.5, window_seconds: 3.0, hop_seconds: 3.0 }
+    }
+}
+
+/// Kaiser-windowed sinc resampler kernel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowedSincResamplerConfig {
+    /// Taps on each side of the interpolation point.
+    pub half_width_taps: usize,
+    /// Precomputed fractional phases (timing error <= 1 / (2 * phases) sample).
+    pub phase_count: usize,
+    /// Cutoff as a fraction of the output Nyquist (transition band headroom).
+    pub cutoff_fraction_of_nyquist: f64,
+    /// Kaiser window shape (~80 dB sidelobes at 8).
+    pub kaiser_beta: f64,
+}
+
+impl Default for WindowedSincResamplerConfig {
+    fn default() -> Self {
+        Self { half_width_taps: 16, phase_count: 256, cutoff_fraction_of_nyquist: 0.92, kaiser_beta: 8.0 }
+    }
+}
+
+/// What a phone reports per classified window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClassificationReportConfig {
+    /// Species kept per detection (highest scores first); the rest are
+    /// dropped before the detection reaches the wire.
+    pub reported_species_count: usize,
+    pub classifier_model_id: u16,
+}
+
+impl Default for ClassificationReportConfig {
+    fn default() -> Self {
+        Self { reported_species_count: 5, classifier_model_id: BIRDNET_V3_CLASSIFIER_MODEL_ID }
+    }
+}

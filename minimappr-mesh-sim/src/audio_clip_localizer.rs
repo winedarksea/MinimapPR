@@ -17,6 +17,8 @@ use std::sync::Arc;
 
 use minimappr_core::layout::gps_anchor_fit::weighted_kabsch_2d;
 use minimappr_core::mesh::call_pipeline::{CallFix, CallLocalizationRequest, ClipSetLocalizer, LocalizedCluster};
+use minimappr_core::mesh::couple_bearing::{CoupleBearingConfig, PairTdoaMeasurement};
+use minimappr_core::protocol::wire_codes::FrequencyBandHz;
 use minimappr_core::mesh::onset_clip_set_localizer::{ClusterClassificationInput, OnsetClipLocalizerConfig, OnsetClipSetLocalizer, OnsetLocalizedCluster};
 use minimappr_core::onset_clustering::attribution_decision::{ClassifierAnswer, InterfererOnset};
 
@@ -158,6 +160,10 @@ impl ClipSetLocalizer for AudioClipLocalizer {
     fn classify_cluster_window(&self, request: &CallLocalizationRequest, cluster: &LocalizedCluster, masked: &[InterfererOnset]) -> Option<(ClassifierAnswer, f64)> {
         self.localizer.classify_cluster_window(request, cluster, masked)
     }
+
+    fn measure_couple_tdoa(&self, request: &CallLocalizationRequest, call_band: FrequencyBandHz, config: &CoupleBearingConfig) -> Result<PairTdoaMeasurement, String> {
+        self.localizer.measure_couple_tdoa(request, call_band, config)
+    }
 }
 
 /// The localizer a run hands its hosts.
@@ -197,5 +203,9 @@ impl ClipSetLocalizer for SimulatedClipLocalizer {
 
     fn masked_cell_fraction(&self, request: &CallLocalizationRequest, cluster: &LocalizedCluster, masked: &[InterfererOnset]) -> f64 {
         self.inner().masked_cell_fraction(request, cluster, masked)
+    }
+
+    fn measure_couple_tdoa(&self, request: &CallLocalizationRequest, call_band: FrequencyBandHz, config: &CoupleBearingConfig) -> Result<PairTdoaMeasurement, String> {
+        self.inner().measure_couple_tdoa(request, call_band, config)
     }
 }

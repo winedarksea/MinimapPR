@@ -13,7 +13,8 @@ use serde::Serialize;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen_futures::spawn_local;
 
-use super::birdnet_input_resampler::WindowedSincResampler;
+use minimappr_core::field_classification::WindowedSincResampler;
+
 use super::browser_bindings::{
     classify_with_birdnet, load_birdnet, publish_diagnostic, start_capture, stop_capture, BirdnetLoadOptions,
     CaptureStartOptions,

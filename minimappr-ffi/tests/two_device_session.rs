@@ -6,67 +6,8 @@
 
 mod support;
 
-use minimappr_core::sync::chirp_waveform::ChirpBand;
-use minimappr_ffi::mesh_device::{FieldDeviceSetup, FieldMeshDevice};
-use minimappr_ffi::mesh_tuning::{default_field_mesh_tuning, FieldMeshTuning};
-use minimappr_ffi::stage1_detector::FieldStage1Mode;
-use minimappr_ffi::sync_status::{FieldDeviceRole, FieldSyncStatus};
-use support::synthetic_acoustic_pair::{PairWorld, PhoneWorld};
-
-const HOST_NODE_ID: u32 = 0x1111_0001;
-const JOINER_NODE_ID: u32 = 0x2222_0002;
-const SESSION_ID: [u8; 16] = [7; 16];
-const DISTANCE_M: f64 = 3.0;
-/// The FFI's default d_ii for an unknown model (`IslandSyncConfig`).
-const SELF_PATH_M: f64 = 0.02;
-const STEP_NS: i64 = 10_000_000;
-const SECOND_NS: i64 = 1_000_000_000;
-
-fn tuning() -> FieldMeshTuning {
-    FieldMeshTuning { periodic_round_interval_ms: 3_000, ..default_field_mesh_tuning() }
-}
-
-fn setup(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16]) -> FieldDeviceSetup {
-    FieldDeviceSetup {
-        node_id,
-        session_id: session_id.to_vec(),
-        role,
-        platform_name: "synthetic".into(),
-        app_version: "test".into(),
-        can_classify: false,
-        can_emit_chirps: true,
-        stage1_mode: FieldStage1Mode::Birds,
-        rolling_buffer_seconds: 20,
-    }
-}
-
-fn phone(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], offset_ns: i64, ppm: f64, capture_start_s: f64) -> PhoneWorld {
-    PhoneWorld {
-        device: FieldMeshDevice::new(setup(node_id, role, session_id), tuning(), offset_ns).expect("device"),
-        monotonic_offset_ns: offset_ns,
-        capture_start_true_s: capture_start_s,
-        audio_rate_ppm: ppm,
-        next_sample_index: 0,
-        skip_emission_ids: Vec::new(),
-        skipped_emissions: 0,
-    }
-}
-
-fn world(joiner_session_id: [u8; 16]) -> PairWorld {
-    let tuning = tuning();
-    let band = ChirpBand { low_hz: tuning.waveform.band_low_hz, high_hz: tuning.waveform.band_high_hz };
-    let phones = vec![
-        // Host booted ~3 h before the test's true zero, joiner ~41 min.
-        phone(HOST_NODE_ID, FieldDeviceRole::Host, SESSION_ID, 10_800 * SECOND_NS, 60.0, 0.013),
-        phone(JOINER_NODE_ID, FieldDeviceRole::Joiner, joiner_session_id, 2_460 * SECOND_NS + 123_456_789, -60.0, 0.37),
-    ];
-    let mut world = PairWorld::new(phones, DISTANCE_M, SELF_PATH_M, tuning.speed_of_sound_mps(), band, tuning.waveform.duration_s);
-    for phone in 0..2 {
-        let actions = world.phones[phone].device.set_transport_link_up(world.phones[phone].local_ns(0), true);
-        world.handle_actions(phone, actions);
-    }
-    world
-}
+use minimappr_ffi::sync_status::FieldSyncStatus;
+use support::two_phone_session::{world, DISTANCE_M, HOST_NODE_ID, JOINER_NODE_ID, SECOND_NS, SESSION_ID, STEP_NS};
 
 fn joiner_peer(status: &FieldSyncStatus) -> minimappr_ffi::sync_status::FieldPeerSyncStatus {
     status.peers.iter().find(|peer| peer.node_id == JOINER_NODE_ID).cloned().expect("joiner in the host's peer table")

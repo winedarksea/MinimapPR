@@ -11,12 +11,12 @@ use std::collections::VecDeque;
 
 use minimappr_core::clip_codec::field_clip::encode_field_clip;
 use minimappr_core::clip_codec::{DecimationFilterId, FieldClipDecimator};
+use minimappr_core::field_classification::window_scheduler::seconds_to_samples;
+use minimappr_core::field_classification::{ClassificationWindowConfig, ClassificationWindowScheduler};
 use minimappr_core::stage1::{Stage1Configuration, Stage1Counters, Stage1DetectionMode, Stage1Detector, Stage1Event};
 
 use super::field_configuration::{
-    CLASSIFICATION_PRE_ROLL_SECONDS, CLASSIFICATION_WINDOW_HOP_SECONDS, CLASSIFICATION_WINDOW_SECONDS,
-    CLIP_CODEC_REQUIRED_SAMPLE_RATE_HZ, CLIP_WINDOW_SECONDS, MAXIMUM_QUEUED_CLASSIFICATION_WINDOWS,
-    ROLLING_BUFFER_SECONDS,
+    CLIP_CODEC_REQUIRED_SAMPLE_RATE_HZ, CLIP_WINDOW_SECONDS, MAXIMUM_QUEUED_CLASSIFICATION_WINDOWS, ROLLING_BUFFER_SECONDS,
 };
 
 const FLOAT_TO_PCM16_SCALE: f32 = 32_767.0;
@@ -50,20 +50,14 @@ pub struct CapturePipelineCounters {
     pub windows_dropped_classifier_busy: u64,
 }
 
-/// The trigger that the next classification window belongs to.
-struct OpenTriggerContext {
-    next_window_first_index: u64,
-    contrast_db: f32,
-    active_band_hz: (f32, f32),
-}
-
 pub struct Stage1CapturePipeline {
     sample_rate_hz: u32,
     detector: Stage1Detector,
     rolling_buffer: VecDeque<f32>,
     rolling_buffer_first_index: u64,
     rolling_buffer_capacity: usize,
-    open_trigger: Option<OpenTriggerContext>,
+    /// Shared with the phone FFI (`minimappr-core::field_classification`).
+    window_scheduler: ClassificationWindowScheduler,
     ready_windows: VecDeque<ClassificationWindow>,
     counters: CapturePipelineCounters,
     clip_decimator: Option<FieldClipDecimator>,
@@ -82,7 +76,7 @@ impl Stage1CapturePipeline {
             rolling_buffer: VecDeque::new(),
             rolling_buffer_first_index: 0,
             rolling_buffer_capacity: seconds_to_samples(ROLLING_BUFFER_SECONDS, sample_rate_hz),
-            open_trigger: None,
+            window_scheduler: ClassificationWindowScheduler::new(sample_rate_hz, &ClassificationWindowConfig::default()),
             ready_windows: VecDeque::new(),
             counters: CapturePipelineCounters::default(),
             clip_decimator,
@@ -129,54 +123,35 @@ impl Stage1CapturePipeline {
         self.counters.samples_received += samples.len() as u64;
         self.append_to_rolling_buffer(first_device_sample_index, samples);
         let mut outcome = CaptureChunkOutcome::default();
-        for event in self.detector.process_block(first_device_sample_index, samples) {
+        let events = self.detector.process_block(first_device_sample_index, samples);
+        self.window_scheduler.observe_stage1_events(&events);
+        for event in events {
             match event {
-                Stage1Event::TriggerOpened {
-                    device_sample_index,
-                    contrast_db,
-                    active_band_low_hz,
-                    active_band_high_hz,
-                    ..
-                } => {
+                Stage1Event::TriggerOpened { contrast_db, .. } => {
                     outcome.trigger_opened_count += 1;
                     outcome.last_trigger_contrast_db = Some(contrast_db);
-                    let pre_roll = seconds_to_samples(CLASSIFICATION_PRE_ROLL_SECONDS, self.sample_rate_hz) as u64;
-                    self.open_trigger = Some(OpenTriggerContext {
-                        next_window_first_index: device_sample_index.saturating_sub(pre_roll),
-                        contrast_db: contrast_db as f32,
-                        active_band_hz: (active_band_low_hz as f32, active_band_high_hz as f32),
-                    });
                 }
                 Stage1Event::TriggerClosed { .. } => {}
                 Stage1Event::Onset(_) => outcome.onset_count += 1,
             }
         }
-        self.cut_due_windows();
+        self.cut_due_window();
         outcome
     }
 
-    /// Emits every window whose audio is complete. A window that started
-    /// while the trigger was open is cut even if the trigger closed since.
-    fn cut_due_windows(&mut self) {
-        let window_length = seconds_to_samples(CLASSIFICATION_WINDOW_SECONDS, self.sample_rate_hz);
-        let hop = seconds_to_samples(CLASSIFICATION_WINDOW_HOP_SECONDS, self.sample_rate_hz) as u64;
+    /// Queues the next window whose audio is complete (see the scheduler).
+    fn cut_due_window(&mut self) {
         let buffer_end = self.rolling_buffer_first_index + self.rolling_buffer.len() as u64;
         let trigger_open = self.detector.trigger_is_open();
-        let Some(context) = self.open_trigger.as_mut() else { return };
-        let first_index = context.next_window_first_index.max(self.rolling_buffer_first_index);
-        if first_index + window_length as u64 > buffer_end {
+        let Some(scheduled) = self.window_scheduler.take_due_window(self.rolling_buffer_first_index, buffer_end, trigger_open) else {
             return;
-        }
-        let window = ClassificationWindow {
-            first_device_sample_index: first_index,
-            samples: copy_range(&self.rolling_buffer, self.rolling_buffer_first_index, first_index, window_length),
-            stage1_contrast_db: context.contrast_db,
-            stage1_active_band_hz: Some(context.active_band_hz),
         };
-        context.next_window_first_index = first_index + hop;
-        if !trigger_open {
-            self.open_trigger = None;
-        }
+        let window = ClassificationWindow {
+            first_device_sample_index: scheduled.first_device_sample_index,
+            samples: copy_range(&self.rolling_buffer, self.rolling_buffer_first_index, scheduled.first_device_sample_index, scheduled.sample_count),
+            stage1_contrast_db: scheduled.stage1_contrast_db,
+            stage1_active_band_hz: Some(scheduled.stage1_active_band_hz),
+        };
         if self.ready_windows.len() >= MAXIMUM_QUEUED_CLASSIFICATION_WINDOWS {
             self.ready_windows.pop_front();
             self.counters.windows_dropped_classifier_busy += 1;
@@ -209,7 +184,7 @@ impl Stage1CapturePipeline {
                 self.counters.last_gap_expected_index = expected_index;
                 self.counters.last_gap_received_index = first_device_sample_index;
                 // A window spanning the gap would splice unrelated audio.
-                self.open_trigger = None;
+                self.window_scheduler.on_capture_gap();
             }
             self.rolling_buffer.clear();
             self.rolling_buffer_first_index = first_device_sample_index;
@@ -226,10 +201,6 @@ impl Stage1CapturePipeline {
 fn copy_range(buffer: &VecDeque<f32>, buffer_first_index: u64, first_index: u64, length: usize) -> Vec<f32> {
     let start = (first_index - buffer_first_index) as usize;
     buffer.range(start..start + length).copied().collect()
-}
-
-fn seconds_to_samples(seconds: f64, sample_rate_hz: u32) -> usize {
-    (seconds * f64::from(sample_rate_hz)).round() as usize
 }
 
 fn float_to_pcm16(sample: f32) -> i16 {
