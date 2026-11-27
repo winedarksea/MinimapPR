@@ -113,3 +113,42 @@ SESSION_PICTURE {"self_node_id":N,"session_time_ns":T|null,"host_node_id":N,"eve
 - **Entities on the plot** need ENU positions for both phones. A 2-node layout may lack them, so entities often will not draw for a couple. The cones and hyperbola are drawn in the couple frame regardless.
 - **The mic-only latch never clears** in the core. With the fix, only a really hot phone (Android headroom > 0.65) latches. Whether it should recover is a core question.
 - The dumpsys `seam` block is an addition beyond C's contract; the scorer ignores unknown keys.
+
+## Review fixes (2026-11-27)
+
+### 5. One exception killed the classifier worker — fixed
+
+`FieldClassificationWorker`:
+- A throw from `onWindowClassified` (`reportClassification` → FFI `InvalidArgument`, or a uniffi destroyed-object error racing close) is caught. It is counted in `FieldClassifierStatus.reportFailedWindowCount` and logged as `classification_window` with outcome `report_failed`.
+- Any other exception from a window is counted as failed, and the loop keeps running.
+- The gate is always released in `finally`.
+- `classifier.release()` now runs in a `finally` around the whole loop, so the ORT session is freed even if the loop dies.
+
+JVM tests:
+- a throwing callback: counted, the gate is released, the next window is classified, and stop still releases the model;
+- a throwing classifier still releases the model on stop.
+
+### 6. Capture thread stalled by window PCM — fixed
+
+- The PCM provider now runs on the classifier thread, as B's lazy `pcmProvider` intended. It runs only for an accepted window, and only once the model is ready.
+- The capture thread now does nothing but offer the window.
+- The controller's provider calls the new FFI `classificationWindowPcmLeF32` (one `ByteArray` of little-endian f32 instead of 96 000 boxed `Float`s) and decodes it with `ByteArray.float32LittleEndianToFloatArray()` (commonMain, tested).
+- **Buffer lifetime:**
+  - A window is announced when its last sample arrives, so it stays buffered for `rollingBufferSeconds` − 3 s (27 s with the default 30 s).
+  - The gate only admits a window when the worker is idle, so the fetch follows within at most one lazy model load.
+  - A fetch that still misses (evicted, or the session closed: the provider checks `closed` first) is counted in `pcmUnavailableWindowCount` (outcome `pcm_unavailable`). It never reaches the capture thread.
+- JVM test: the provider runs off the offering thread, and a failed fetch is counted while the worker carries on.
+- `FIELD_FFI_SURFACE_VERSION` stays 4: the FFI change only adds a method.
+- New `SESSION_PICTURE` classifier keys: `windows_pcm_unavailable` and `windows_report_failed`. The scorer ignores unknown keys.
+
+### 7. The plot implied a mirror side — fixed
+
+- `RelativePlot` draws both mirror rays, wedges and hyperbola branches at the same opacity; `MIRROR_ALPHA_FRACTION` is removed.
+- Phone labels are now paired by position (A = index 0, B = index 1).
+- **The name shift the review described cannot happen today:** `phoneName` never returns null (it falls back to "partner"), so `listOfNotNull` could not drop A's name while a model exists. The positional pairing removes the hazard anyway.
+
+### Verification
+
+- `field-app/scripts/gradlew_local.sh :shared:jvmTest`: green, 52 tests, including 9 in `FieldClassificationWorkerTest` and the 2 new decode tests.
+- `:androidApp:assembleDebug :androidApp:assembleDebugAndroidTest`: green. The arm64 `.so` exports `classification_window_pcm_le_f32`.
+- Pixel 7a `34081JEHN18099` and A03s `R9ZRC0JQ8ZR`: `FieldAppSmokeTest` + `BirdnetOnDeviceClassificationTest` give **OK (3 tests)** on each.

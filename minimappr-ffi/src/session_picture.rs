@@ -10,6 +10,10 @@
 //! phone (remote device sample → reference via that node's clock model →
 //! own device sample via ours → local ns via the capture anchor → session
 //! ns via the session clock alignment). None while any link is missing.
+//! A logged reference time (couple bearing centre, entity last-heard) is on
+//! its island's reference clock under the clock epoch current when it was
+//! logged; it converts only on a phone in that island whose own clock model
+//! still has that epoch (an epoch bump is a re-reference or domain reset).
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -147,6 +151,22 @@ pub struct FieldSessionPicture {
     pub recent_detections: Vec<FieldPictureDetection>,
 }
 
+/// A node's logged clock model: its mapping onto its island's reference.
+#[derive(Debug, Clone)]
+struct PictureNodeClock {
+    mapping: NodeClockMapping,
+    reference_node: NodeId,
+    island_id: u32,
+}
+
+impl PictureNodeClock {
+    /// Whether a reference time logged in `island_id` under `logged_epoch`
+    /// is still on this clock's reference.
+    fn holds_logged_frame(&self, island_id: u32, logged_epoch: Option<u32>) -> bool {
+        self.island_id == island_id && Some(self.mapping.clock_epoch) == logged_epoch
+    }
+}
+
 /// The mirror folded into session state (no device-local clocks).
 #[derive(Debug, Default)]
 pub(crate) struct SessionPictureBuilder {
@@ -155,9 +175,11 @@ pub(crate) struct SessionPictureBuilder {
     last_consumed: Option<(u64, u32)>,
     members: BTreeMap<NodeId, SessionMemberRecord>,
     layouts: BTreeMap<u32, LayoutModel>,
-    clocks: BTreeMap<NodeId, (NodeClockMapping, NodeId)>,
-    entities: BTreeMap<u64, BirdEntityUpdate>,
-    couple_bearings: VecDeque<(u64, CoupleBearingRecord)>,
+    clocks: BTreeMap<NodeId, PictureNodeClock>,
+    /// Latest clock epoch per island, as the log stood when each entry applied.
+    island_clock_epochs: BTreeMap<u32, u32>,
+    entities: BTreeMap<u64, (BirdEntityUpdate, Option<u32>)>,
+    couple_bearings: VecDeque<(u64, CoupleBearingRecord, Option<u32>)>,
     detections: VecDeque<(u64, DetectionEvent)>,
 }
 
@@ -205,10 +227,14 @@ impl SessionPictureBuilder {
                 if update.state == BirdEntityState::Expired {
                     self.entities.remove(&update.bird_entity_id);
                 } else {
-                    self.entities.insert(update.bird_entity_id, update);
+                    let logged_epoch = self.island_clock_epochs.get(&update.island_id).copied();
+                    self.entities.insert(update.bird_entity_id, (update, logged_epoch));
                 }
             }
-            FieldMessage::CoupleBearing(record) => push_capped(&mut self.couple_bearings, (sequence, record), self.limits.recent_couple_bearing_capacity),
+            FieldMessage::CoupleBearing(record) => {
+                let logged_epoch = self.island_clock_epochs.get(&record.island_id).copied();
+                push_capped(&mut self.couple_bearings, (sequence, record, logged_epoch), self.limits.recent_couple_bearing_capacity);
+            }
             FieldMessage::DetectionEvent(detection) => push_capped(&mut self.detections, (sequence, detection), self.limits.recent_detection_capacity),
             FieldMessage::QueuedDetectionUpload(upload) => {
                 for detection in upload.detections {
@@ -220,9 +246,11 @@ impl SessionPictureBuilder {
     }
 
     fn apply_clock_model(&mut self, model: &ClockModel) {
-        self.clocks.insert(model.reference_node_id, (NodeClockMapping::identity(model.clock_epoch, 0.0), model.reference_node_id));
+        self.island_clock_epochs.insert(model.island_id, model.clock_epoch);
+        let node_clock = |mapping| PictureNodeClock { mapping, reference_node: model.reference_node_id, island_id: model.island_id };
+        self.clocks.insert(model.reference_node_id, node_clock(NodeClockMapping::identity(model.clock_epoch, 0.0)));
         for estimate in &model.node_clocks {
-            self.clocks.insert(estimate.node_id, (NodeClockMapping::from_wire(model.clock_epoch, estimate), model.reference_node_id));
+            self.clocks.insert(estimate.node_id, node_clock(NodeClockMapping::from_wire(model.clock_epoch, estimate)));
         }
     }
 }
@@ -240,23 +268,34 @@ impl PictureClocks<'_> {
     }
 
     fn reference_s_of_node_sample(&self, node: NodeId, sample_index: f64) -> Option<f64> {
-        let (mapping, _) = self.builder.clocks.get(&node)?;
-        Some(mapping.reference_seconds_from_node_sample(sample_index))
+        let clock = self.builder.clocks.get(&node)?;
+        Some(clock.mapping.reference_seconds_from_node_sample(sample_index))
     }
 
-    fn session_ns_of_reference_s(&self, reference_s: f64, reference_node: Option<NodeId>) -> Option<i64> {
-        let (own, own_reference) = self.builder.clocks.get(&self.state.node_id)?;
-        if reference_node.is_some_and(|reference| reference != *own_reference) {
+    fn session_ns_of_reference_s(&self, reference_s: f64, reference_node: NodeId) -> Option<i64> {
+        let own = self.builder.clocks.get(&self.state.node_id)?;
+        if reference_node != own.reference_node {
             return None;
         }
-        self.session_ns_of_own_sample(own.node_seconds_from_reference_seconds(reference_s) * DEVICE_SAMPLE_RATE_HZ)
+        self.session_ns_of_own_sample(own.mapping.node_seconds_from_reference_seconds(reference_s) * DEVICE_SAMPLE_RATE_HZ)
+    }
+
+    /// A reference time logged in `island_id` under `logged_epoch`: None on a
+    /// phone in another island, or once our clock epoch has moved on (the
+    /// reference it was on may no longer be ours).
+    fn session_ns_of_logged_reference_s(&self, reference_s: f64, island_id: u32, logged_epoch: Option<u32>) -> Option<i64> {
+        let own = self.builder.clocks.get(&self.state.node_id)?;
+        if !own.holds_logged_frame(island_id, logged_epoch) {
+            return None;
+        }
+        self.session_ns_of_reference_s(reference_s, own.reference_node)
     }
 
     fn session_ns_of_node_sample(&self, node: NodeId, sample_index: f64) -> Option<i64> {
         if node == self.state.node_id {
             return self.session_ns_of_own_sample(sample_index);
         }
-        let reference_node = self.builder.clocks.get(&node).map(|(_, reference)| *reference);
+        let reference_node = self.builder.clocks.get(&node)?.reference_node;
         self.session_ns_of_reference_s(self.reference_s_of_node_sample(node, sample_index)?, reference_node)
     }
 }
@@ -315,7 +354,7 @@ impl DeviceState {
         let entities = builder
             .entities
             .values()
-            .filter_map(|update| {
+            .filter_map(|(update, logged_epoch)| {
                 let state = match update.state {
                     BirdEntityState::HeardNearby => FieldEntityState::HeardNearby,
                     BirdEntityState::DirectionKnown => FieldEntityState::DirectionKnown,
@@ -337,7 +376,7 @@ impl DeviceState {
                     bearing_sigma_rad: update.bearing.as_ref().map(|bearing| f64::from(bearing.azimuth_standard_deviation_deg).to_radians()),
                     species: species_list(&update.species_belief),
                     last_heard_reference_s,
-                    last_heard_session_time_ns: clocks.session_ns_of_reference_s(last_heard_reference_s, None),
+                    last_heard_session_time_ns: clocks.session_ns_of_logged_reference_s(last_heard_reference_s, update.island_id, *logged_epoch),
                     event_log_sequence: update.event_log_sequence,
                 })
             })
@@ -345,7 +384,7 @@ impl DeviceState {
         let couple_bearings = builder
             .couple_bearings
             .iter()
-            .map(|(sequence, record)| {
+            .map(|(sequence, record, logged_epoch)| {
                 let top = species_list(&record.species_belief).first().copied();
                 FieldPictureCoupleBearing {
                     call_id: record.call_id,
@@ -364,7 +403,7 @@ impl DeviceState {
                     bird_entity_id: record.bird_entity_id,
                     contributing_onset_frames: u32::from(record.contributing_onset_frames),
                     centre_reference_s: record.centre_reference_s,
-                    centre_session_time_ns: clocks.session_ns_of_reference_s(record.centre_reference_s, None),
+                    centre_session_time_ns: clocks.session_ns_of_logged_reference_s(record.centre_reference_s, record.island_id, *logged_epoch),
                     hyperbola_points: hyperbola_points(record, sound_speed_mps, &self.config.couple_bearing),
                     event_log_sequence: *sequence,
                 }
@@ -403,3 +442,7 @@ impl DeviceState {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "session_picture_tests.rs"]
+mod tests;

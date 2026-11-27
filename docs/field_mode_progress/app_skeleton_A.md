@@ -70,3 +70,78 @@ The FFI end-to-end test (`tests/couple_session.rs`) uses a 3 m baseline and a so
 - Couple σ does not include speaker-geometry uncertainty beyond what the layout σ carries.
 - The couple cone does not update entity position, and mirror disambiguation (walking-track heading, synthetic aperture, stereo phones) is still deferred, as the plan says.
 - The wasm build was checked with `cargo build --target wasm32-unknown-unknown --features field-pwa`. A full `trunk build --config Trunk.field.toml` and the Playwright PWA specs were not run.
+
+## Review fixes (2026-11-27)
+
+### 1. Window scheduler starvation — fixed
+
+`window_scheduler.rs`: each `TriggerOpened` overwrote the pending start, so a bird repeating every 1–2 s pushed the window later and no window was ever cut. Now:
+- **A trigger never moves a pending window.** Starts wait in a queue, bounded by `ClassificationWindowConfig::maximum_pending_window_starts` (4). Overflow drops the newest trigger and counts it (`dropped_trigger_count`).
+- **Covered triggers are absorbed.** A trigger counts as covered by the newest pending or just-cut window when at least `minimum_post_trigger_coverage_seconds` (1 s) of that window follows it. Otherwise the trigger queues its own window, so consecutive windows are at least window − pre-roll − coverage = 1.5 s apart.
+- **Hop windows give way to real triggers.** A real trigger just before a pending hop window (trigger still open) replaces it with an earlier start. Moving a window earlier cannot starve it.
+- **Late windows are clamped and deduplicated.** A start already evicted from the buffer is clamped to the buffer's first sample, and later starts the clamped window covers are dropped.
+- **Strongest trigger wins.** A pending window takes the Stage-1 band and contrast of the strongest trigger inside it. Found by the FFI test: a chirp round's faint trigger (9.5–10.2 kHz) opened a window that then held the whole bird call, and its chirp band drove the couple TDOA, giving bearings at 120–150° against a truth of 45°. The old overwrite had been hiding this.
+- Tests:
+  - a trigger arriving while a window waits does not delay it;
+  - the queue bound and its counter;
+  - strongest-trigger context;
+  - calls every 1.2 s, 1.5 s and 2 s for 15 s: windows are cut, every call (0.4 s) sits wholly inside some window, and spacing is ≥ 1.5 s.
+- The PWA wasm build (`minimappr-frontend`, `--features field-pwa`) is clean.
+- Side effect: overlapping windows can now produce two detections of one call, the trigger's own window plus an earlier window that holds it whole. The host logs them as separate calls; the FFI test now shows 4 bearings for 3 calls, all correct. Merging them is a host call-matching question and is still open.
+- The FFI fake classifier now scores a window only if it holds the whole call (`BIRD_CALL_DURATION_S`). A window clipping just the first note no longer counts as a detection.
+
+### 2. Honest couple σ — fixed (the angles did not change)
+
+The pick code moved to the new `mesh/couple_tdoa_picks.rs`, so `onset_clip_set_localizer.rs` stays under 500 lines. σ is now √(spread² + disagreement² + cycle²), and every constant lives in `CoupleBearingConfig`:
+- **Design effect.** The inliers' standard error divides by at most `maximum_effective_independent_onset_frames` (2), not by √n.
+- **Disagreement.** Once rejected picks carry ≥ `disagreement_minimum_rejected_weight_fraction` (0.25) of the weight, their weighted RMS distance is added. Rendered end-fire picks split into clusters 1.1–1.4 ms apart, and the inlier gate had kept one cluster with σ 40 µs.
+- **Carrier-cycle ambiguity.** Each pick records the best fine GCC peak 0.5–1.5 carrier periods away. The term rises linearly from adjacent/best = `cycle_ambiguity_minimum_peak_ratio` (0.5) up to `cycle_ambiguity_sigma_carrier_periods` (0.7) periods; the weighted median over the inliers is used. Measured on rendered audio: the curves are near-sinusoidal (effective bandwidth 300–500 Hz), with adjacent peaks at 0.95–0.99. The near-field slip of 184 µs is exactly one 5.4 kHz cycle.
+- **End-fire.** The cone σ is now the half-width of acos over cos θ ± 2σ_cos, divided by 2 (`cone_sigma_interval_multiple`). It equals the first-order σ at broadside. It replaces the first-order σ capped by √(2σ_cos), which under-reported on the steep side of a biased end-fire estimate.
+
+Rendered-audio nightly (`couple_bearing`, the 19 `PULL_REQUEST_SEEDS`). The θ values are identical before and after:
+
+| | within 2σ | per-seed gate fails | broadside σ | far 45° σ | end-fire σ (median) | near-field σ |
+|---|---|---|---|---|---|---|
+| before | 96/133 = 72% (near 45°: 1/19, near 135°: 7/19, end-fire: 31/38) | 5 seeds (1234, 8675309, 20261122, 500073, 700043) | 0.38° | 1.92° | 8.8–9.0° | 0.88–1.44° |
+| after | 133/133 = 100% | 0 | 1.7–2.9° | 3.2° | 12.2–12.7° | 2.0–5.4° |
+
+- Seed 1234, end-fire beyond A: θ 136.31° against 167.75° (error 31.4°); σ went from 2.16° to 21.85°.
+- Seed 8675309, end-fire beyond B: θ 44.80° against 12.25° (error 32.6°); σ went from 2.00° to 22.40°.
+- **Both seeds now pass only because σ is wider. The angles are still wrong.** The end-fire multipath picks themselves are not fixed. In several failures the truth was not among any frame's picks, and 4458 µs is a lag-window-edge pick.
+- Near field: the one-cycle slip (2.64°) is still there and is now within 2σ (σ ≈ 2.05°).
+- The cost: clean calls report a wider σ too (broadside 0.38° → 1.7°). The ambiguity is real in these narrowband curves, even when the pick happens to be right.
+
+Other runs:
+- **Arrival-time mode (PR gate):** 133/133 within 2σ both before and after. End-fire σ went from 9.0° to 6.2°: the acos-interval form is tighter than the old bound at the true end-fire.
+- **FFI two-phone test:** σ went from 0.97° to about 2.1° (the cycle term), with θ 45.52° against a truth of 45.50°.
+- **New FFI geometry,** the source toward A at 135°: θ 134.48° against 134.50°. Two geometries × 3 noise seeds give 24/24 bearings within 2σ, with no floor.
+
+Gates:
+- The mesh-sim per-seed gate is now cone error ≤ 3σ, with the 0.05 rad floor removed.
+- New cross-seed tests, `couple_bearing_sigma_is_honest_across_seeds`, require ≥ 85% of bearings within 2σ. One is in `pr_seeds` (arrival mode). The other is in `audio_entity_scenarios` (nightly `--ignored`, rendered); before these fixes it would have read 72%.
+- The FFI test `couple_bearing_sigma_is_honest_toward_either_phone_across_noise_seeds` applies the same gate.
+
+### 3. Session-picture time conversion — fixed
+
+`session_picture.rs`:
+- Each couple bearing and entity update now stores the island clock epoch current when it was logged.
+- `centre_session_time_ns` and `last_heard_session_time_ns` are `None` when this phone's clock model is for a different island, or when its epoch has moved on since. An epoch bump means a re-reference or a domain reset.
+- A record logged before any clock model for its island also gets `None`.
+- Tests are in `session_picture_tests.rs`.
+
+### 4. Out-of-range call band — fixed
+
+`couple_onset_config` returns `CoupleCallBandError`:
+- `InvalidCallBand`: non-finite or inverted;
+- `OutsideOnsetBand`: the widened band overlaps 500–12000 Hz by less than `minimum_call_band_width_hz` (500 Hz).
+
+The localizer turns these into its `Err(String)`, which skips the call. It never inverts the band.
+
+The widened band is cut to `maximum_call_band_width_hz` (8 kHz) about its centre, so a broadband 0.5–12 kHz trigger cannot reopen the chirp round's broadband onsets. 8 kHz rather than 6 kHz because a 6 kHz cap trims the rendered calls' own band (2–8 kHz + 0.5 kHz margins = 7 kHz). Measured: with 6 kHz, every end-fire pick moved to the lag-window edge and θ clamped to the axis on every seed.
+
+### 6. Window PCM off the capture thread (Rust half)
+
+- New `classification_window_pcm_le_f32(first, count) -> Vec<u8>`: the same resampled PCM as little-endian f32, which crosses uniffi as one `ByteArray`. The FFI test checks that it matches `classification_window_pcm` byte for byte.
+- `classification_window_pcm` stays, documented as the boxed form.
+- The change is additive, so `FIELD_FFI_SURFACE_VERSION` stays 4.
+- The Kotlin half is in `app_skeleton_D.md`.

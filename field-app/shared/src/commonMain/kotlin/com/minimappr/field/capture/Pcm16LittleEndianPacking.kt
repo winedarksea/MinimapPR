@@ -26,3 +26,21 @@ fun ByteArray.pcm16LittleEndianToShortArray(): ShortArray {
         ((highByte shl BITS_PER_BYTE) or lowByte).toShort()
     }
 }
+
+private const val FLOAT32_BYTES_PER_SAMPLE = 4
+
+/**
+ * Decodes `classification_window_pcm_le_f32` (little-endian IEEE f32): one
+ * ByteArray crosses UniFFI instead of a boxed `List<Float>` per sample.
+ */
+fun ByteArray.float32LittleEndianToFloatArray(): FloatArray {
+    require(size % FLOAT32_BYTES_PER_SAMPLE == 0) { "f32 byte count $size is not a multiple of $FLOAT32_BYTES_PER_SAMPLE" }
+    return FloatArray(size / FLOAT32_BYTES_PER_SAMPLE) { sampleIndex ->
+        val offset = sampleIndex * FLOAT32_BYTES_PER_SAMPLE
+        var bits = 0
+        for (byteIndex in FLOAT32_BYTES_PER_SAMPLE - 1 downTo 0) {
+            bits = (bits shl BITS_PER_BYTE) or (this[offset + byteIndex].toInt() and LOW_BYTE_MASK)
+        }
+        Float.fromBits(bits)
+    }
+}

@@ -55,3 +55,13 @@ scenario_tests!(
 fn every_catalogued_scenario_has_a_test() {
     assert_eq!(minimappr_mesh_sim::SCENARIO_NAMES.len(), 25);
 }
+
+/// Couple σ honesty across the PR seeds (arrival-time mode): ≥ 85% of
+/// bearings within 2σ, no σ floor.
+#[test]
+fn couple_bearing_sigma_is_honest_across_seeds() {
+    use minimappr_mesh_sim::audio_world::AcousticMode;
+    use minimappr_mesh_sim::scenarios::couple_scenarios::couple_bearing_sigma_honesty;
+    let summary = couple_bearing_sigma_honesty(&seeds_for_test(), AcousticMode::ArrivalTimes).unwrap_or_else(|message| panic!("{message}"));
+    println!("couple σ honesty (arrival times): {summary}");
+}

@@ -17,6 +17,7 @@ use minimappr_core::protocol::detection_messages::CoupleBearingRecord;
 use minimappr_core::protocol::wire_codes::BirdEntityState;
 use minimappr_core::protocol::FieldMessage;
 
+use crate::audio_world::AcousticMode;
 use crate::device_spec::DeviceSpec;
 use crate::invariants::ensure;
 use crate::scenario::{ScenarioSpec, DEFAULT_CALL_LEVEL_DB_SPL};
@@ -34,11 +35,15 @@ const CALL_SPACING_S: f64 = 7.0;
 const FAR_RANGE_M: f64 = 12.0;
 const NEAR_RANGE_M: f64 = 2.0;
 const BIRD_HEIGHT_M: f64 = 4.0;
-/// Gates (PR seeds, arrival-time mode): most calls bearing'd, cones within
-/// 3σ (σ floor 0.05 rad), nearer end right on every call off broadside.
+/// Per-seed gates: most calls bearing'd, every cone within 3σ (no floor:
+/// σ must carry the error itself), nearer end right on every call off
+/// broadside.
 const MINIMUM_BEARING_FRACTION: f64 = 0.8;
 const CONE_ERROR_SIGMA_GATE: f64 = 3.0;
-const CONE_ERROR_FLOOR_RAD: f64 = 0.05;
+/// Cross-seed σ honesty: at least this fraction of bearings within 2σ (a
+/// Gaussian gives 95%; the slack allows non-Gaussian slips).
+pub const SIGMA_HONESTY_MULTIPLE: f64 = 2.0;
+pub const MINIMUM_WITHIN_SIGMA_HONESTY_FRACTION: f64 = 0.85;
 
 /// (label, angle from the A → B axis, range from the midpoint) of each call.
 fn couple_calls() -> Vec<(u32, f64, f64)> {
@@ -178,10 +183,38 @@ pub fn couple_bearing(seed: u64) -> Result<ScenarioReport, String> {
             .cone_errors_rad
             .iter()
             .zip(&metrics.cone_sigmas_rad)
-            .all(|(error, sigma)| *error <= (CONE_ERROR_SIGMA_GATE * sigma).max(CONE_ERROR_FLOOR_RAD));
+            .all(|(error, sigma)| *error <= CONE_ERROR_SIGMA_GATE * sigma);
         ensure(within_gate, detail)?;
         let pinpointed = outcome.host_log_records().iter().any(|message| matches!(message, FieldMessage::BirdEntityUpdate(update) if update.state == BirdEntityState::Pinpointed));
         ensure(!pinpointed, || "a two-phone couple must never pinpoint".to_string())?;
         Ok(detail())
     })())
+}
+
+/// σ honesty over `seeds` in `mode`: the fraction of logged bearings whose
+/// cone error is within 2σ must reach `MINIMUM_WITHIN_SIGMA_HONESTY_FRACTION`.
+/// Onset frames of one call are correlated (shared path, shared cycle slip),
+/// so this is checked across seeds, not per call.
+pub fn couple_bearing_sigma_honesty(seeds: &[u64], mode: AcousticMode) -> Result<String, String> {
+    let mut within = 0usize;
+    let mut total = 0usize;
+    let mut worst = Vec::new();
+    for &seed in seeds {
+        let mut spec = couple_bearing_spec();
+        spec.acoustic_mode = mode;
+        let outcome = run_checked(spec, seed)?;
+        let metrics = couple_bearing_metrics(&outcome);
+        for (index, (error, sigma)) in metrics.cone_errors_rad.iter().zip(&metrics.cone_sigmas_rad).enumerate() {
+            total += 1;
+            if *error <= SIGMA_HONESTY_MULTIPLE * sigma {
+                within += 1;
+            } else {
+                worst.push(format!("seed {seed} bearing {index}: error {:.2}° σ {:.2}°", error.to_degrees(), sigma.to_degrees()));
+            }
+        }
+    }
+    let fraction = within as f64 / total.max(1) as f64;
+    let summary = format!("{within}/{total} bearings within {SIGMA_HONESTY_MULTIPLE}σ ({fraction:.3}); outside: {worst:?}");
+    ensure(total > 0 && fraction >= MINIMUM_WITHIN_SIGMA_HONESTY_FRACTION, || summary.clone())?;
+    Ok(summary)
 }

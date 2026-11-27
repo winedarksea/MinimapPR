@@ -5,8 +5,18 @@
 //! scheduler which device indices it holds. A window that started while the
 //! trigger was open is still cut after the trigger closes; while the
 //! trigger stays open a new window starts every `hop_seconds`. A capture gap
-//! drops the open trigger, because a window spanning it would splice
+//! drops pending windows, because a window spanning it would splice
 //! unrelated audio and carry wrong sample timing.
+//!
+//! A trigger never moves a pending window: a bird repeating every 1–2 s
+//! would otherwise push the window later forever and no window would be cut.
+//! A trigger already covered by a pending (or just-cut) window is absorbed;
+//! one too near that window's end queues its own window, which therefore
+//! overlaps the previous by at most `window − pre_roll − coverage`. A
+//! pending window reports the Stage-1 context of the strongest trigger
+//! inside it, not merely of the first.
+
+use std::collections::VecDeque;
 
 use crate::stage1::Stage1Event;
 
@@ -22,10 +32,13 @@ pub struct ScheduledClassificationWindow {
     pub stage1_active_band_hz: (f32, f32),
 }
 
-/// The trigger the next window belongs to.
+/// A window start waiting for its audio, with the trigger that queued it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct OpenTriggerContext {
-    next_window_first_index: u64,
+struct PendingWindowStart {
+    first_index: u64,
+    trigger_index: u64,
+    /// Queued because the trigger stayed open, not by a trigger opening.
+    from_hop: bool,
     contrast_db: f32,
     active_band_hz: (f32, f32),
 }
@@ -35,7 +48,12 @@ pub struct ClassificationWindowScheduler {
     pre_roll_samples: u64,
     window_samples: usize,
     hop_samples: u64,
-    open_trigger: Option<OpenTriggerContext>,
+    post_trigger_coverage_samples: u64,
+    maximum_pending_window_starts: usize,
+    /// Ascending by `first_index`; the front is cut next.
+    pending_starts: VecDeque<PendingWindowStart>,
+    last_cut_first_index: Option<u64>,
+    dropped_trigger_count: u64,
 }
 
 pub fn seconds_to_samples(seconds: f64, sample_rate_hz: u32) -> usize {
@@ -48,7 +66,11 @@ impl ClassificationWindowScheduler {
             pre_roll_samples: seconds_to_samples(config.pre_roll_seconds, sample_rate_hz) as u64,
             window_samples: seconds_to_samples(config.window_seconds, sample_rate_hz),
             hop_samples: seconds_to_samples(config.hop_seconds, sample_rate_hz) as u64,
-            open_trigger: None,
+            post_trigger_coverage_samples: seconds_to_samples(config.minimum_post_trigger_coverage_seconds, sample_rate_hz) as u64,
+            maximum_pending_window_starts: config.maximum_pending_window_starts.max(1),
+            pending_starts: VecDeque::new(),
+            last_cut_first_index: None,
+            dropped_trigger_count: 0,
         }
     }
 
@@ -56,43 +78,100 @@ impl ClassificationWindowScheduler {
         self.window_samples
     }
 
+    /// Triggers dropped because `maximum_pending_window_starts` were waiting.
+    pub fn dropped_trigger_count(&self) -> u64 {
+        self.dropped_trigger_count
+    }
+
+    fn covers(&self, window_first_index: u64, trigger_index: u64) -> bool {
+        trigger_index >= window_first_index
+            && trigger_index + self.post_trigger_coverage_samples <= window_first_index + self.window_samples as u64
+    }
+
     /// Feed one block's Stage-1 events (only trigger openings matter).
     pub fn observe_stage1_events(&mut self, events: &[Stage1Event]) {
         for event in events {
             if let Stage1Event::TriggerOpened { device_sample_index, contrast_db, active_band_low_hz, active_band_high_hz, .. } = event {
-                self.open_trigger = Some(OpenTriggerContext {
-                    next_window_first_index: device_sample_index.saturating_sub(self.pre_roll_samples),
-                    contrast_db: *contrast_db as f32,
-                    active_band_hz: (*active_band_low_hz as f32, *active_band_high_hz as f32),
-                });
+                let trigger_index = *device_sample_index;
+                let contrast_db = *contrast_db as f32;
+                let active_band_hz = (*active_band_low_hz as f32, *active_band_high_hz as f32);
+                self.adopt_stronger_trigger_context(trigger_index, contrast_db, active_band_hz);
+                let covered = self.last_cut_first_index.is_some_and(|first_index| self.covers(first_index, trigger_index))
+                    || self.pending_starts.back().is_some_and(|start| self.covers(start.first_index, trigger_index));
+                if covered {
+                    continue;
+                }
+                let start = PendingWindowStart {
+                    first_index: trigger_index.saturating_sub(self.pre_roll_samples),
+                    trigger_index,
+                    from_hop: false,
+                    contrast_db,
+                    active_band_hz,
+                };
+                // A call opening just before a hop window takes that window's
+                // place (earlier, with its pre-roll); moving a window earlier
+                // can never starve it.
+                if let Some(hop) = self.pending_starts.back_mut().filter(|pending| pending.from_hop && start.first_index < pending.first_index) {
+                    *hop = PendingWindowStart { first_index: start.first_index.max(self.last_cut_first_index.unwrap_or(0)), ..start };
+                    continue;
+                }
+                if self.pending_starts.len() >= self.maximum_pending_window_starts {
+                    self.dropped_trigger_count += 1;
+                    continue;
+                }
+                // Never before the newest window start: the queue stays ordered.
+                let newest_first_index = self.pending_starts.back().map(|pending| pending.first_index).or(self.last_cut_first_index);
+                self.pending_starts.push_back(PendingWindowStart { first_index: start.first_index.max(newest_first_index.unwrap_or(0)), ..start });
             }
         }
     }
 
-    /// The capture restarted at a new index: the open trigger is dropped.
+    /// A pending window takes the Stage-1 context (band, contrast) of the
+    /// strongest trigger inside it: a chirp round's faint trigger can open a
+    /// window that then holds a loud call, and the call's band, not the
+    /// chirp's, is what the classifier scores and the couple TDOA must use.
+    fn adopt_stronger_trigger_context(&mut self, trigger_index: u64, contrast_db: f32, active_band_hz: (f32, f32)) {
+        let window_samples = self.window_samples as u64;
+        for pending in self.pending_starts.iter_mut() {
+            let inside = trigger_index >= pending.first_index && trigger_index < pending.first_index + window_samples;
+            if inside && contrast_db > pending.contrast_db {
+                pending.contrast_db = contrast_db;
+                pending.active_band_hz = active_band_hz;
+            }
+        }
+    }
+
+    /// The capture restarted at a new index: pending windows are dropped.
     pub fn on_capture_gap(&mut self) {
-        self.open_trigger = None;
+        self.pending_starts.clear();
+        self.last_cut_first_index = None;
     }
 
     /// The next window whose audio is complete in `[buffer_first_index,
-    /// buffer_end_index)`, at most one per call (one per capture block).
+    /// buffer_end_index)`, at most one per call (one per capture block). A
+    /// start already evicted from the buffer is clamped to its first sample.
     pub fn take_due_window(&mut self, buffer_first_index: u64, buffer_end_index: u64, trigger_open: bool) -> Option<ScheduledClassificationWindow> {
-        let context = self.open_trigger.as_mut()?;
-        let first_index = context.next_window_first_index.max(buffer_first_index);
-        if first_index + self.window_samples as u64 > buffer_end_index {
+        let start = *self.pending_starts.front()?;
+        let first_index = start.first_index.max(buffer_first_index);
+        let end_index = first_index + self.window_samples as u64;
+        if end_index > buffer_end_index {
             return None;
         }
-        let window = ScheduledClassificationWindow {
+        self.pending_starts.pop_front();
+        self.last_cut_first_index = Some(first_index);
+        // A clamped (late) window can cover triggers queued after it.
+        while self.pending_starts.front().is_some_and(|next| self.covers(first_index, next.trigger_index)) {
+            self.pending_starts.pop_front();
+        }
+        if trigger_open && self.pending_starts.is_empty() {
+            self.pending_starts.push_back(PendingWindowStart { first_index: first_index + self.hop_samples, trigger_index: end_index, from_hop: true, ..start });
+        }
+        Some(ScheduledClassificationWindow {
             first_device_sample_index: first_index,
             sample_count: self.window_samples,
-            stage1_contrast_db: context.contrast_db,
-            stage1_active_band_hz: context.active_band_hz,
-        };
-        context.next_window_first_index = first_index + self.hop_samples;
-        if !trigger_open {
-            self.open_trigger = None;
-        }
-        Some(window)
+            stage1_contrast_db: start.contrast_db,
+            stage1_active_band_hz: start.active_band_hz,
+        })
     }
 }
 
@@ -142,5 +221,100 @@ mod tests {
         scheduler.observe_stage1_events(&[opened_at(48_000)]);
         let window = scheduler.take_due_window(30_000, 400_000, true).expect("clamped");
         assert_eq!(window.first_device_sample_index, 30_000);
+    }
+
+    #[test]
+    fn a_trigger_while_a_window_waits_does_not_delay_it() {
+        let mut scheduler = ClassificationWindowScheduler::new(RATE_HZ, &ClassificationWindowConfig::default());
+        scheduler.observe_stage1_events(&[opened_at(96_000)]);
+        scheduler.observe_stage1_events(&[opened_at(96_000 + 57_600)]);
+        let window = scheduler.take_due_window(0, 72_000 + 144_000, false).expect("cut on schedule");
+        assert_eq!(window.first_device_sample_index, 72_000, "the second call (1.2 s later) is inside it");
+        assert_eq!(scheduler.take_due_window(0, 10_000_000, false), None, "covered: no second window");
+    }
+
+    #[test]
+    fn pending_starts_are_bounded_and_overflow_is_counted() {
+        let config = ClassificationWindowConfig::default();
+        let mut scheduler = ClassificationWindowScheduler::new(RATE_HZ, &config);
+        let spacing = 3 * u64::from(RATE_HZ);
+        let triggers: Vec<Stage1Event> = (1..=(config.maximum_pending_window_starts as u64 + 2)).map(|k| opened_at(k * spacing)).collect();
+        scheduler.observe_stage1_events(&triggers);
+        assert_eq!(scheduler.dropped_trigger_count(), 2);
+        let mut cut = 0;
+        while scheduler.take_due_window(0, 100 * spacing, false).is_some() {
+            cut += 1;
+        }
+        assert_eq!(cut, config.maximum_pending_window_starts);
+    }
+
+    /// One call: the trigger opens at `start_s` and stays open `CALL_SECONDS`.
+    const CALL_SECONDS: f64 = 0.4;
+    const BLOCK_SAMPLES: u64 = 960;
+    const ROLLING_BUFFER_SECONDS: u64 = 12;
+
+    /// Drive the scheduler block by block over calls repeating every
+    /// `period_s` from 1 s to 16 s; returns (call starts, window starts).
+    fn windows_for_repeating_calls(period_s: f64) -> (Vec<f64>, Vec<u64>) {
+        let config = ClassificationWindowConfig::default();
+        let mut scheduler = ClassificationWindowScheduler::new(RATE_HZ, &config);
+        let rate = f64::from(RATE_HZ);
+        let call_starts: Vec<f64> = (0..).map(|k| 1.0 + f64::from(k) * period_s).take_while(|start| *start < 16.0).collect();
+        let mut windows = Vec::new();
+        let mut block_first = 0u64;
+        while block_first < 22 * u64::from(RATE_HZ) {
+            let block_end = block_first + BLOCK_SAMPLES;
+            let events: Vec<Stage1Event> = call_starts
+                .iter()
+                .map(|start| (start * rate) as u64)
+                .filter(|index| (block_first..block_end).contains(index))
+                .map(opened_at)
+                .collect();
+            scheduler.observe_stage1_events(&events);
+            let end_s = block_end as f64 / rate;
+            let trigger_open = call_starts.iter().any(|start| end_s >= *start && end_s < start + CALL_SECONDS);
+            let buffer_first = block_end.saturating_sub(ROLLING_BUFFER_SECONDS * u64::from(RATE_HZ));
+            if let Some(window) = scheduler.take_due_window(buffer_first, block_end, trigger_open) {
+                windows.push(window.first_device_sample_index);
+            }
+            block_first = block_end;
+        }
+        (call_starts, windows)
+    }
+
+    #[test]
+    fn calls_repeating_every_one_to_two_seconds_are_all_classified() {
+        let config = ClassificationWindowConfig::default();
+        let rate = f64::from(RATE_HZ);
+        let minimum_spacing_s = config.window_seconds - config.pre_roll_seconds - config.minimum_post_trigger_coverage_seconds;
+        for period_s in [1.2, 1.5, 2.0] {
+            let (calls, windows) = windows_for_repeating_calls(period_s);
+            assert!(windows.len() >= (15.0 / config.window_seconds) as usize, "period {period_s} s: windows {windows:?}");
+            for call_s in &calls {
+                let covered = windows.iter().any(|first| {
+                    let first_s = *first as f64 / rate;
+                    *call_s >= first_s && call_s + CALL_SECONDS <= first_s + config.window_seconds
+                });
+                assert!(covered, "period {period_s} s: call at {call_s} s in no window {:?}", windows.iter().map(|w| *w as f64 / rate).collect::<Vec<_>>());
+            }
+            for pair in windows.windows(2) {
+                let spacing_s = (pair[1] - pair[0]) as f64 / rate;
+                assert!(spacing_s >= minimum_spacing_s - 1e-9, "period {period_s} s: windows {spacing_s} s apart overlap too much");
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_reports_the_strongest_trigger_inside_it() {
+        let mut scheduler = ClassificationWindowScheduler::new(RATE_HZ, &ClassificationWindowConfig::default());
+        let faint_chirp = Stage1Event::TriggerOpened { frame_index: 0, device_sample_index: 48_000, contrast_db: 7.0, active_band_low_hz: 9_455.0, active_band_high_hz: 10_237.0 };
+        scheduler.observe_stage1_events(&[faint_chirp]);
+        // A loud call 2.2 s later: inside the chirp's window, too late to be covered.
+        scheduler.observe_stage1_events(&[opened_at(48_000 + 105_600)]);
+        let first = scheduler.take_due_window(0, 1_000_000, false).expect("chirp-opened window");
+        assert_eq!(first.first_device_sample_index, 24_000);
+        assert_eq!((first.stage1_contrast_db, first.stage1_active_band_hz), (14.0, (2_000.0, 6_000.0)), "the call's context");
+        let second = scheduler.take_due_window(0, 1_000_000, false).expect("the call's own window");
+        assert_eq!(second.first_device_sample_index, 48_000 + 105_600 - 24_000);
     }
 }

@@ -34,7 +34,6 @@ private const val WEDGE_ALPHA_NEWEST = 0.28f
 private const val RAY_ALPHA_NEWEST = 0.95f
 /** Each older cone is drawn at this fraction of the next newer one's opacity. */
 private const val AGE_ALPHA_DECAY = 0.6f
-private const val MIRROR_ALPHA_FRACTION = 0.55f
 private const val WEDGE_ARC_STEPS = 24
 private const val PLOT_MARGIN_FRACTION = 0.06f
 private const val LABEL_TEXT_SP = 12
@@ -55,7 +54,8 @@ object RelativePlotTestTags {
 @Composable
 fun RelativePlot(picture: FieldSessionPicture?, configuration: FieldLiveViewConfiguration, modifier: Modifier = Modifier) {
     val model = picture?.relativePlotModel(configuration)
-    val phoneNames = model?.let { listOfNotNull(picture?.phoneName(it.nodeA), picture?.phoneName(it.nodeB)) }.orEmpty()
+    // Positional (index 0 = A, 1 = B): a name can never shift onto the other phone.
+    val phoneNames = if (picture != null && model != null) listOf(picture.phoneName(model.nodeA), picture.phoneName(model.nodeB)) else emptyList()
     val textMeasurer = rememberTextMeasurer()
     val colors = MaterialTheme.colorScheme
     val labelStyle = TextStyle(color = colors.onSurface, fontSize = LABEL_TEXT_SP.sp)
@@ -76,9 +76,9 @@ fun RelativePlot(picture: FieldSessionPicture?, configuration: FieldLiveViewConf
         val phoneA = toScreen(CouplePlotPoint(-model.baselineM / 2, 0.0))
         val phoneB = toScreen(CouplePlotPoint(model.baselineM / 2, 0.0))
         drawLine(colors.outline, phoneA, phoneB, RAY_STROKE_PX)
-        listOf(phoneA, phoneB).zip(phoneNames).forEach { (position, name) ->
+        listOf(phoneA, phoneB).forEachIndexed { index, position ->
             drawCircle(colors.primary, PHONE_DOT_RADIUS_PX, position)
-            drawLabel(textMeasurer, name, position, labelStyle)
+            phoneNames.getOrNull(index)?.let { name -> drawLabel(textMeasurer, name, position, labelStyle) }
         }
         drawScaleBar(model, pixelsPerMeter, textMeasurer, labelStyle, colors.onSurface)
     }
@@ -87,8 +87,9 @@ fun RelativePlot(picture: FieldSessionPicture?, configuration: FieldLiveViewConf
 private fun DrawScope.drawCone(cone: PlotCone, rayLengthM: Double, color: Color, toScreen: (CouplePlotPoint) -> Offset) {
     var ageAlpha = 1f
     repeat(cone.ageRank) { ageAlpha *= AGE_ALPHA_DECAY }
+    // Both mirror rays alike: a couple cannot tell which side the bird is on.
     listOf(false, true).forEach { mirrored ->
-        val sideAlpha = ageAlpha * if (mirrored) MIRROR_ALPHA_FRACTION else 1f
+        val sideAlpha = ageAlpha
         val wedge = wedgePolygon(cone.coneAngleRad, cone.coneSigmaRad, rayLengthM, mirrored, WEDGE_ARC_STEPS)
         val wedgePath = Path().apply {
             wedge.forEachIndexed { index, point -> toScreen(point).let { if (index == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }

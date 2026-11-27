@@ -47,6 +47,7 @@ pub struct BirdCall {
 const BIRD_NOTE_COUNT: usize = 4;
 const BIRD_NOTE_SPACING_S: f64 = 0.25;
 const BIRD_NOTE_DURATION_S: f64 = 0.12;
+const BIRD_CALL_DURATION_S: f64 = (BIRD_NOTE_COUNT - 1) as f64 * BIRD_NOTE_SPACING_S + BIRD_NOTE_DURATION_S;
 const BIRD_SWEEP_LOW_HZ: f64 = 2_500.0;
 const BIRD_SWEEP_HIGH_HZ: f64 = 4_500.0;
 
@@ -123,6 +124,11 @@ impl PairWorld {
         }
     }
 
+    /// Reseed the background noise (xorshift; zero would stick at zero).
+    pub fn set_noise_seed(&mut self, seed: u64) {
+        self.noise_state = seed.max(1);
+    }
+
     fn noise(&mut self) -> f32 {
         self.noise_state ^= self.noise_state << 13;
         self.noise_state ^= self.noise_state >> 7;
@@ -187,7 +193,10 @@ impl PairWorld {
         let phone_position = [if phone == 0 { 0.0 } else { self.distance_m }, 0.0];
         self.bird_calls.iter().any(|call| {
             let arrival_s = call.true_start_s + (call.position_m[0] - phone_position[0]).hypot(call.position_m[1] - phone_position[1]) / self.sound_speed_mps;
-            arrival_s >= start_s && arrival_s < end_s
+            // The whole call, as BirdNET needs to score it: a window that only
+            // clips a call's first note (a chirp round's trigger window just
+            // before the call) scores nothing.
+            arrival_s >= start_s && arrival_s + BIRD_CALL_DURATION_S <= end_s
         })
     }
 

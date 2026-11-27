@@ -76,10 +76,11 @@ fn near_field_hyperbola_passes_through_the_true_source_and_the_far_field_angle_i
 #[test]
 fn robust_combination_drops_an_echo_pick_and_floors_sigma() {
     let config = CoupleBearingConfig::default();
-    let mut picks: Vec<PairTdoaPick> = [1.00e-3, 1.01e-3, 0.99e-3, 1.02e-3].iter().map(|&tdoa_s| PairTdoaPick { tdoa_s, peak_value: 0.8 }).collect();
-    picks.push(PairTdoaPick { tdoa_s: -2.5e-3, peak_value: 0.5 });
-    picks.push(PairTdoaPick { tdoa_s: 0.0, peak_value: config.minimum_pair_peak_value / 2.0 });
-    let (tdoa_s, sigma_s, count) = combine_pair_picks(&picks, &config).expect("combined");
+    let mut picks: Vec<PairTdoaPick> = [1.00e-3, 1.01e-3, 0.99e-3, 1.02e-3].iter().map(|&tdoa_s| PairTdoaPick::unambiguous(tdoa_s, 0.8)).collect();
+    picks.push(PairTdoaPick::unambiguous(-2.5e-3, 0.5));
+    picks.push(PairTdoaPick::unambiguous(0.0, config.minimum_pair_peak_value / 2.0));
+    let combined = combine_pair_picks(&picks, &config).expect("combined");
+    let (tdoa_s, sigma_s, count) = (combined.tdoa_s, combined.sigma_s, combined.contributing_onset_frames);
     assert_eq!(count, 4);
     assert!((tdoa_s - 1.005e-3).abs() < 1e-6);
     assert!(sigma_s >= config.pick_sigma_floor_s);

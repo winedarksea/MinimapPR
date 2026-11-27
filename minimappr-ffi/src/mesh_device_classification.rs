@@ -3,9 +3,9 @@
 //! 1. `push_capture_block` also runs the shared window scheduler
 //!    (`minimappr_core::field_classification`, the PWA's own) and emits
 //!    `FieldStage1Event::ClassificationWindowReady` with the rota duty;
-//! 2. the shell fetches the window as 32 kHz float PCM
-//!    (`classification_window_pcm`, 96 000 samples for 3 s) and runs BirdNET
-//!    off the capture thread;
+//! 2. the shell's classifier thread (never the capture thread) fetches the
+//!    window as 32 kHz float PCM (`classification_window_pcm_le_f32`, 96 000
+//!    samples for 3 s as little-endian bytes) and runs BirdNET;
 //! 3. `report_classification` hands the scores to the node as
 //!    `NodeInput::ClassifierFired`, which becomes a `DetectionEvent` to the
 //!    host (and, once logged, in every phone's session picture).
@@ -100,8 +100,23 @@ impl DeviceState {
 impl FieldMeshDevice {
     /// The window as BirdNET input: 48 kHz device samples resampled to 32 kHz
     /// float PCM in [-1, 1] (3 s → 96 000 samples). Errors when the window
-    /// is no longer (or not yet) wholly in the rolling buffer.
+    /// is no longer (or not yet) wholly in the rolling buffer. Kotlin sees a
+    /// boxed `List<Float>`; shells use `classification_window_pcm_le_f32`.
     pub fn classification_window_pcm(&self, first_device_sample_index: u64, sample_count: u32) -> Result<Vec<f32>, FieldFfiError> {
+        self.resampled_classification_window(first_device_sample_index, sample_count)
+    }
+
+    /// `classification_window_pcm` as little-endian f32 bytes (4 per sample):
+    /// one `ByteArray` across uniffi instead of 96 000 boxed floats. Meant for
+    /// the classifier thread (copy, resample and encode all run on the caller).
+    pub fn classification_window_pcm_le_f32(&self, first_device_sample_index: u64, sample_count: u32) -> Result<Vec<u8>, FieldFfiError> {
+        let samples = self.resampled_classification_window(first_device_sample_index, sample_count)?;
+        Ok(samples.iter().flat_map(|sample| sample.to_le_bytes()).collect())
+    }
+}
+
+impl FieldMeshDevice {
+    fn resampled_classification_window(&self, first_device_sample_index: u64, sample_count: u32) -> Result<Vec<f32>, FieldFfiError> {
         let (capture_rate_window, resampler) = {
             let state = self.lock();
             let window = state.buffer.copy_window_as_f32(first_device_sample_index, sample_count as usize).ok_or_else(|| {
@@ -118,6 +133,10 @@ impl FieldMeshDevice {
         // Resampled outside the lock: the capture thread keeps pushing.
         Ok(resampler.resample(&capture_rate_window))
     }
+}
+
+#[uniffi::export]
+impl FieldMeshDevice {
 
     /// The classifier's scores for one window. The node keeps the
     /// `reported_species_count` highest and sends a `DetectionEvent` to the

@@ -3,6 +3,7 @@ package com.minimappr.field.session
 import com.minimappr.field.FieldSessionConfiguration
 import com.minimappr.field.capture.CaptureBlock
 import com.minimappr.field.capture.CaptureBlockSink
+import com.minimappr.field.capture.float32LittleEndianToFloatArray
 import com.minimappr.field.capture.toPcm16LittleEndianBytes
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldClassificationWindow
@@ -167,14 +168,13 @@ class FieldSessionController(
         val window = FieldClassificationWindow(
             event.firstDeviceSampleIndex, event.sampleCount, event.stage1ContrastDb, event.activeBandLowHz, event.activeBandHighHz,
         )
-        try {
-            sink.offerClassificationWindow(window) {
-                device.classificationWindowPcm(event.firstDeviceSampleIndex, event.sampleCount).toFloatArray()
-            }
-        } catch (unbuffered: FieldFfiException.InvalidArgument) {
-            // Announced windows are buffered by construction; losing one must
-            // not take the capture thread down with it.
-            recordNotice("classification window unavailable: ${unbuffered.detail}")
+        // The provider runs on the classifier thread (copy, 48→32 kHz resample
+        // and decode stay off capture). The window was just announced, so it
+        // is buffered for rolling_buffer_seconds − window ≫ one inference; a
+        // late fetch errors in the FFI and the worker counts it.
+        sink.offerClassificationWindow(window) {
+            check(!closed.value) { "session closed before the window was classified" }
+            device.classificationWindowPcmLeF32(event.firstDeviceSampleIndex, event.sampleCount).float32LittleEndianToFloatArray()
         }
     }
 

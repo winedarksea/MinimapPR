@@ -25,7 +25,8 @@ use crate::srp_layout::lm_handoff::{LmSeed, PairTdoaObservation, TdoaSeedRefiner
 
 use super::call_pipeline_types::{CallFix, CallLocalizationRequest, ClipSetLocalizer, LocalizedCluster};
 use super::config::DEVICE_SAMPLE_RATE_HZ;
-use super::couple_bearing::{combine_pair_picks, CoupleBearingConfig, PairTdoaMeasurement, PairTdoaPick, COUPLE_NODE_COUNT};
+use super::couple_bearing::{CoupleBearingConfig, PairTdoaMeasurement, COUPLE_NODE_COUNT};
+use super::couple_tdoa_picks::{combine_pair_picks, couple_onset_config, pick_from_curve, PairTdoaPick};
 use super::onset_clip_alignment::{align_call_clips, AlignedCallWindow, AlignedNodeWindow};
 use super::srp_seed_refiner::{JointLmSeedRefiner, RefinedTdoaFix, SeedRefinerConfig};
 
@@ -408,29 +409,12 @@ impl ClipSetLocalizer for OnsetClipSetLocalizer {
         // Band-limited to the call (its Stage-1 band plus a margin): the
         // post-detection chirp round lands in the clip window too, and its
         // broadband onsets otherwise read as end-fire toward the emitter.
-        let mut onset_config = self.config.onset.clone();
-        onset_config.band_min_hz = (f64::from(call_band.low_hz) - config.call_band_margin_hz).max(self.config.onset.band_min_hz);
-        onset_config.band_max_hz = (f64::from(call_band.high_hz) + config.call_band_margin_hz).min(self.config.onset.band_max_hz);
-        // Same sub-band width as the full-band pipeline.
-        let full_band_hz = self.config.onset.band_max_hz - self.config.onset.band_min_hz;
-        let band_fraction = (onset_config.band_max_hz - onset_config.band_min_hz) / full_band_hz;
-        onset_config.subband_count = ((self.config.onset.subband_count as f64 * band_fraction).round() as usize).max(config.minimum_call_subband_count);
+        let onset_config = couple_onset_config(&self.config.onset, call_band, config).map_err(|error| error.to_string())?;
         let frames = detect_onset_frames(&self.clustering_input(request, &window), &onset_config);
-        let picks: Vec<PairTdoaPick> = frames
-            .iter()
-            .flat_map(|frame| frame.curves.iter())
-            .map(|curve| {
-                let coarse_index = curve.values.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1)).map_or(0, |(index, _)| index);
-                let coarse_lag_s = curve.lags_s.get(coarse_index).copied().unwrap_or(0.0);
-                let (lag_s, peak_value) = curve.fine_peak_lag_near(coarse_lag_s, f64::INFINITY);
-                // Curve lag > 0: sensor_b (searched) later than sensor_a (template),
-                // i.e. lag = arrival(searched) − arrival(template).
-                let tdoa_s = if curve.sensor_a == sensor_a { -lag_s } else { lag_s };
-                PairTdoaPick { tdoa_s, peak_value }
-            })
-            .collect();
-        let (tdoa_s, pick_sigma_s, contributing_onset_frames) = combine_pair_picks(&picks, config)
+        let picks: Vec<PairTdoaPick> = frames.iter().flat_map(|frame| frame.curves.iter()).map(|curve| pick_from_curve(curve, &sensor_a)).collect();
+        let combined = combine_pair_picks(&picks, config)
             .ok_or_else(|| format!("no coherent pair pick ({} onset frames, {} picks)", frames.len(), picks.len()))?;
+        let (tdoa_s, pick_sigma_s, contributing_onset_frames) = (combined.tdoa_s, combined.sigma_s, combined.contributing_onset_frames);
         Ok(PairTdoaMeasurement { node_a, node_b, tdoa_s, pick_sigma_s, contributing_onset_frames })
     }
 

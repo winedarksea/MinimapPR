@@ -39,3 +39,13 @@ audio_scenario_tests!(
     couples,
     couple_bearing,
 );
+
+/// Couple σ honesty through rendered audio and the real onset localizer:
+/// ≥ 85% of bearings within 2σ across the seeds, no σ floor.
+#[test]
+#[ignore = "nightly: rendered-audio mode, seconds per run"]
+fn couple_bearing_sigma_is_honest_across_seeds() {
+    use minimappr_mesh_sim::scenarios::couple_scenarios::couple_bearing_sigma_honesty;
+    let summary = couple_bearing_sigma_honesty(&seeds_for_test(), AcousticMode::RenderedAudio).unwrap_or_else(|message| panic!("{message}"));
+    println!("couple σ honesty (rendered audio): {summary}");
+}

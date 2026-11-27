@@ -16,11 +16,25 @@ pub struct ClassificationWindowConfig {
     pub window_seconds: f64,
     /// While a trigger stays open, a new window starts this long after the last.
     pub hop_seconds: f64,
+    /// A trigger counts as covered by a window when at least this much audio
+    /// follows it inside the window; otherwise it queues its own window.
+    /// A repeating call (every 1–2 s) must never push a pending window later.
+    pub minimum_post_trigger_coverage_seconds: f64,
+    /// Bound on window starts waiting for audio. Starts come from audio, so
+    /// the queue only grows if the caller stops taking windows; past this
+    /// the newest trigger is dropped (the earlier calls keep their windows).
+    pub maximum_pending_window_starts: usize,
 }
 
 impl Default for ClassificationWindowConfig {
     fn default() -> Self {
-        Self { pre_roll_seconds: 0.5, window_seconds: 3.0, hop_seconds: 3.0 }
+        Self {
+            pre_roll_seconds: 0.5,
+            window_seconds: 3.0,
+            hop_seconds: 3.0,
+            minimum_post_trigger_coverage_seconds: 1.0,
+            maximum_pending_window_starts: 4,
+        }
     }
 }
 

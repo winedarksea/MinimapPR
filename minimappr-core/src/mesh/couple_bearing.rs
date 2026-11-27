@@ -24,10 +24,10 @@ use crate::protocol::NodeId;
 
 use super::call_pipeline_types::{CallContext, CallLocalizationRequest, ClipSetLocalizer};
 
+pub use super::couple_tdoa_picks::{combine_pair_picks, CombinedPairTdoa, PairTdoaPick};
+
 /// A couple is exactly two phones with clips for one call.
 pub const COUPLE_NODE_COUNT: usize = 2;
-/// Standard-deviation scale of a median absolute deviation (Gaussian).
-const MEDIAN_ABSOLUTE_DEVIATION_TO_SIGMA: f64 = 1.4826;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoupleBearingConfig {
@@ -44,6 +44,12 @@ pub struct CoupleBearingConfig {
     /// every onset sub-band, and over the full band it read as end-fire
     /// toward the emitter (τ = ±d/c) instead of the bird.
     pub call_band_margin_hz: f64,
+    /// The widened call band is cut to at most this width about its centre:
+    /// a broadband trigger must not reopen the chirp round's onsets.
+    pub maximum_call_band_width_hz: f64,
+    /// A call band overlapping the onset band by less than this is refused
+    /// (`CoupleCallBandError::OutsideOnsetBand`), never inverted.
+    pub minimum_call_band_width_hz: f64,
     /// Fewest onset sub-bands over the call band (the full-band pipeline's
     /// sub-band width is kept, but a narrow call still gets a flux profile).
     pub minimum_call_subband_count: usize,
@@ -53,6 +59,25 @@ pub struct CoupleBearingConfig {
     /// Picks further than this many robust σ (or two floors) from the
     /// median are echoes or another source and are left out.
     pub pick_inlier_sigma_multiple: f64,
+    /// Onset frames of one call share their path, so the inliers' standard
+    /// error divides by at most this many effective frames, not √n.
+    pub maximum_effective_independent_onset_frames: f64,
+    /// Picks the inlier gate rejected widen σ (their weighted RMS distance)
+    /// once they carry at least this share of the pick weight: the frames
+    /// disagree and the inlier cluster may be the wrong one (end-fire
+    /// multipath in rendered audio: 1–1.5 ms between clusters).
+    pub disagreement_minimum_rejected_weight_fraction: f64,
+    /// Cycle ambiguity: when the fine GCC-PHAT peak one carrier period from
+    /// the pick reaches this fraction of it, σ grows linearly up to
+    /// `cycle_ambiguity_sigma_carrier_periods` periods (adjacent peak equal
+    /// to the pick). Measured: near-field rendered calls slipped one 5.4 kHz
+    /// cycle (184 µs) with every frame agreeing; adjacent peaks were 0.95–0.99.
+    pub cycle_ambiguity_minimum_peak_ratio: f64,
+    pub cycle_ambiguity_sigma_carrier_periods: f64,
+    /// Cone σ is the half-width of acos over cos θ ± this many cosine σ,
+    /// divided by the multiple: equal to first order at broadside, and
+    /// honest near end-fire where acos is steep on one side only.
+    pub cone_sigma_interval_multiple: f64,
     /// End-fire clamp: |c·τ| may exceed d by this many σ (noise at the
     /// line's ends) and is clamped to the axis; beyond it the pair is
     /// inconsistent (wrong pick or stale baseline) and the bearing fails.
@@ -70,9 +95,16 @@ impl Default for CoupleBearingConfig {
             minimum_pair_peak_value: 0.15,
             minimum_contributing_onset_frames: 1,
             call_band_margin_hz: 500.0,
+            maximum_call_band_width_hz: 8_000.0,
+            minimum_call_band_width_hz: 500.0,
             minimum_call_subband_count: 4,
             pick_sigma_floor_s: 25e-6,
             pick_inlier_sigma_multiple: 3.0,
+            maximum_effective_independent_onset_frames: 2.0,
+            disagreement_minimum_rejected_weight_fraction: 0.25,
+            cycle_ambiguity_minimum_peak_ratio: 0.5,
+            cycle_ambiguity_sigma_carrier_periods: 0.7,
+            cone_sigma_interval_multiple: 2.0,
             end_fire_excess_tolerance_sigma: 3.0,
             display_hyperbola_maximum_range_baselines: 20.0,
             display_hyperbola_point_count: 16,
@@ -93,13 +125,6 @@ impl CoupleBearingConfig {
     }
 }
 
-/// One onset frame's pick: τ = arrival(A) − arrival(B) and its peak value.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PairTdoaPick {
-    pub tdoa_s: f64,
-    pub peak_value: f64,
-}
-
 /// What a localizer measured for a two-clip call (pick σ only, no clocks).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairTdoaMeasurement {
@@ -108,43 +133,6 @@ pub struct PairTdoaMeasurement {
     pub tdoa_s: f64,
     pub pick_sigma_s: f64,
     pub contributing_onset_frames: usize,
-}
-
-/// Weighted median + MAD inlier set, then the inliers' weighted mean and
-/// standard error (floored). `None` when too few picks qualify.
-pub fn combine_pair_picks(picks: &[PairTdoaPick], config: &CoupleBearingConfig) -> Option<(f64, f64, usize)> {
-    let usable: Vec<PairTdoaPick> =
-        picks.iter().copied().filter(|pick| pick.tdoa_s.is_finite() && pick.peak_value >= config.minimum_pair_peak_value).collect();
-    if usable.len() < config.minimum_contributing_onset_frames.max(1) {
-        return None;
-    }
-    let median = weighted_median(usable.iter().map(|pick| (pick.tdoa_s, pick.peak_value)).collect())?;
-    let deviation = weighted_median(usable.iter().map(|pick| ((pick.tdoa_s - median).abs(), pick.peak_value)).collect())?;
-    let half_width = (config.pick_inlier_sigma_multiple * MEDIAN_ABSOLUTE_DEVIATION_TO_SIGMA * deviation).max(2.0 * config.pick_sigma_floor_s);
-    let inliers: Vec<PairTdoaPick> = usable.into_iter().filter(|pick| (pick.tdoa_s - median).abs() <= half_width).collect();
-    if inliers.len() < config.minimum_contributing_onset_frames.max(1) {
-        return None;
-    }
-    let weight_sum: f64 = inliers.iter().map(|pick| pick.peak_value).sum();
-    let mean = inliers.iter().map(|pick| pick.tdoa_s * pick.peak_value).sum::<f64>() / weight_sum;
-    let spread = if inliers.len() > 1 {
-        let variance = inliers.iter().map(|pick| pick.peak_value * (pick.tdoa_s - mean).powi(2)).sum::<f64>() / weight_sum;
-        (variance / inliers.len() as f64).sqrt()
-    } else {
-        0.0
-    };
-    Some((mean, spread.max(config.pick_sigma_floor_s), inliers.len()))
-}
-
-fn weighted_median(mut values: Vec<(f64, f64)>) -> Option<f64> {
-    values.retain(|(_, weight)| *weight > 0.0);
-    values.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let half = values.iter().map(|(_, weight)| weight).sum::<f64>() / 2.0;
-    let mut cumulative = 0.0;
-    values.iter().find(|(_, weight)| {
-        cumulative += weight;
-        cumulative >= half
-    }).map(|(value, _)| *value)
 }
 
 /// Which end of the couple's line the source is on.
@@ -166,8 +154,9 @@ pub struct CoupleCone {
     pub nearer_end: Option<CoupleEnd>,
 }
 
-/// θ = acos(c·τ / d) with first-order σ, capped near end-fire by the
-/// second-order bound √(2 σ_r) (dθ/dr diverges on the axis).
+/// θ = acos(c·τ / d). σ maps cos θ ± k·σ_cos through acos and takes the
+/// larger side over k: first order at broadside, and near end-fire it covers
+/// the steep side (a first-order σ at a biased estimate there under-reports).
 pub fn cone_from_tdoa(
     tdoa_s: f64,
     tdoa_sigma_s: f64,
@@ -187,8 +176,10 @@ pub fn cone_from_tdoa(
         return Err(format!("|c·τ| = {:.3} m exceeds the {baseline_m:.3} m baseline beyond its σ", path_difference_m.abs()));
     }
     let clamped = cosine.clamp(-1.0, 1.0);
-    let first_order = cosine_sigma / (1.0 - clamped * clamped).sqrt();
-    let end_fire_bound = (2.0 * cosine_sigma).sqrt();
+    let cone_angle_rad = clamped.acos();
+    let multiple = config.cone_sigma_interval_multiple.max(f64::EPSILON);
+    let angle_at = |offset: f64| (clamped + offset * multiple * cosine_sigma).clamp(-1.0, 1.0).acos();
+    let cone_sigma_rad = (angle_at(-1.0) - cone_angle_rad).abs().max((angle_at(1.0) - cone_angle_rad).abs()) / multiple;
     let nearer_end = if tdoa_s.abs() <= tdoa_sigma_s {
         None
     } else if tdoa_s > 0.0 {
@@ -199,8 +190,8 @@ pub fn cone_from_tdoa(
     Ok(CoupleCone {
         path_difference_m,
         baseline_m,
-        cone_angle_rad: clamped.acos(),
-        cone_sigma_rad: first_order.min(end_fire_bound).min(std::f64::consts::PI),
+        cone_angle_rad,
+        cone_sigma_rad: cone_sigma_rad.min(std::f64::consts::PI),
         nearer_end,
     })
 }

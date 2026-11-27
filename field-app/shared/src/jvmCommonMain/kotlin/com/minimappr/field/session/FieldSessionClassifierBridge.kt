@@ -30,7 +30,7 @@ class FieldSessionClassifierBridge(
 ) : FieldClassificationWindowSink {
     // The worker admits one window at a time, so one slot recovers the full
     // FFI window (contrast, band) for the report. Written inside the PCM
-    // provider, which only runs for an accepted window and before handoff.
+    // provider, which runs on the worker thread just before classification.
     @Volatile
     private var windowInFlight: FieldClassificationWindow? = null
 

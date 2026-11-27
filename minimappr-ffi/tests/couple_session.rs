@@ -23,6 +23,14 @@ const BLOCK_SAMPLES: usize = 960;
 /// The PWA's rolling buffer (`field_configuration::ROLLING_BUFFER_SECONDS`).
 const PWA_ROLLING_BUFFER_SECONDS: usize = 12;
 const BIRDNET_WINDOW_SAMPLES_AT_32_KHZ: usize = 96_000;
+const COUPLE_SOURCE_RANGE_M: f64 = 8.0;
+const COUPLE_CALL_STARTS_S: [f64; 3] = [20.0, 27.0, 34.0];
+const COUPLE_CALL_AMPLITUDE: f32 = 0.05;
+const COUPLE_SESSION_SECONDS: i64 = 45;
+/// σ honesty: the fraction of bearings within this many σ of the truth.
+const SIGMA_HONESTY_MULTIPLE: f64 = 2.0;
+const MINIMUM_WITHIN_SIGMA_HONESTY_FRACTION: f64 = 0.85;
+const HONESTY_NOISE_SEEDS: [u64; 3] = [0x2545_F491_4F6C_DD1D, 0x9E37_79B9_7F4A_7C15, 0x0123_4567_89AB_CDEF];
 
 /// A tone burst every few seconds over faint noise, as PCM16.
 fn bursty_capture(seconds: usize) -> Vec<i16> {
@@ -87,7 +95,12 @@ fn classification_windows_match_the_pwa_scheduler_and_resample_to_birdnet_input(
     assert_eq!(ffi_windows.iter().map(|(first, _)| *first).collect::<Vec<_>>(), pwa_starts);
     assert!(ffi_windows.iter().all(|(_, count)| *count == 3 * CAPTURE_RATE_HZ));
     let (first, count) = *ffi_windows.last().expect("window");
-    assert_eq!(device.classification_window_pcm(first, count).expect("buffered").len(), BIRDNET_WINDOW_SAMPLES_AT_32_KHZ);
+    let pcm = device.classification_window_pcm(first, count).expect("buffered");
+    assert_eq!(pcm.len(), BIRDNET_WINDOW_SAMPLES_AT_32_KHZ);
+    let bytes = device.classification_window_pcm_le_f32(first, count).expect("buffered");
+    let decoded: Vec<f32> = bytes.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect();
+    assert_eq!(decoded, pcm, "byte form is the same PCM, little-endian f32");
+    assert!(device.classification_window_pcm_le_f32(u64::MAX - 10, count).is_err());
     assert!(device.classification_window_pcm(u64::MAX - 10, count).is_err(), "unbuffered window is an error, not silence");
 }
 
@@ -99,13 +112,26 @@ fn true_cone_angle_rad(source: [f64; 2]) -> f64 {
     ((range_a - range_b) / DISTANCE_M).clamp(-1.0, 1.0).acos()
 }
 
+/// The phone the source is nearer to, and the sign of τ = t_A − t_B.
+fn expected_nearer_node(source: [f64; 2]) -> u32 {
+    let range_a = source[0].hypot(source[1]);
+    let range_b = (source[0] - DISTANCE_M).hypot(source[1]);
+    if range_b < range_a { JOINER_NODE_ID } else { HOST_NODE_ID }
+}
+
+/// A source `range_m` from the couple's midpoint, `angle_rad` off the A → B line.
+fn source_at(angle_rad: f64, range_m: f64) -> [f64; 2] {
+    [DISTANCE_M / 2.0 + range_m * angle_rad.cos(), range_m * angle_rad.sin()]
+}
+
 fn assert_couple_picture(picture: &FieldSessionPicture, source: [f64; 2], who: &str) {
     let bearing = picture.couple_bearings.last().unwrap_or_else(|| panic!("{who}: no couple bearing: {picture:#?}"));
     assert_eq!((bearing.node_a, bearing.node_b), (HOST_NODE_ID, JOINER_NODE_ID), "{who}");
-    assert_eq!(bearing.nearer_node, Some(JOINER_NODE_ID), "{who}: the source is toward B");
-    assert!(bearing.tdoa_s > 0.0, "{who}: τ = t_A − t_B > 0 toward B");
+    let nearer = expected_nearer_node(source);
+    assert_eq!(bearing.nearer_node, Some(nearer), "{who}");
+    assert_eq!(bearing.tdoa_s > 0.0, nearer == JOINER_NODE_ID, "{who}: τ = t_A − t_B > 0 toward B");
     let error = (bearing.cone_angle_rad - true_cone_angle_rad(source)).abs();
-    assert!(error < (3.0 * bearing.cone_sigma_rad).max(0.05), "{who}: cone {} vs truth {} (σ {}): {bearing:#?}", bearing.cone_angle_rad, true_cone_angle_rad(source), bearing.cone_sigma_rad);
+    assert!(error <= SIGMA_HONESTY_MULTIPLE * bearing.cone_sigma_rad, "{who}: cone {} vs truth {} (σ {}): {bearing:#?}", bearing.cone_angle_rad, true_cone_angle_rad(source), bearing.cone_sigma_rad);
     assert!((bearing.baseline_m - DISTANCE_M).abs() < 0.05, "{who}: baseline {}", bearing.baseline_m);
     assert_eq!(bearing.label_id, Some(ROBIN_LABEL_ID), "{who}");
     assert!(bearing.bird_entity_id.is_some(), "{who}: bound to an entity");
@@ -119,25 +145,32 @@ fn assert_couple_picture(picture: &FieldSessionPicture, source: [f64; 2], who: &
     assert!(picture.session_time_ns.is_some());
 }
 
-#[test]
-fn couple_bearing_from_classified_calls_reaches_host_and_joiner_pictures() {
+/// Two classifying phones hear three calls from `source`; returns the host
+/// and joiner pictures at the end.
+fn run_couple_session(source: [f64; 2], noise_seed: Option<u64>) -> (FieldSessionPicture, FieldSessionPicture) {
     let mut world = world_with_classifiers([0; 16], true);
+    if let Some(seed) = noise_seed {
+        world.set_noise_seed(seed);
+    }
     for phone in &mut world.phones {
         phone.fake_classification = Some(FieldSpeciesScore { label_id: ROBIN_LABEL_ID, score: ROBIN_SCORE });
     }
-    // 8 m from the couple's midpoint, 45° off the A → B line toward B.
-    let angle = std::f64::consts::FRAC_PI_4;
-    let source = [DISTANCE_M / 2.0 + 8.0 * angle.cos(), 8.0 * angle.sin()];
-    for start_s in [20.0, 27.0, 34.0] {
-        world.bird_calls.push(BirdCall { true_start_s: start_s, position_m: source, amplitude: 0.05 });
+    for start_s in COUPLE_CALL_STARTS_S {
+        world.bird_calls.push(BirdCall { true_start_s: start_s, position_m: source, amplitude: COUPLE_CALL_AMPLITUDE });
     }
-    world.run_until(45 * SECOND_NS, STEP_NS);
+    world.run_until(COUPLE_SESSION_SECONDS * SECOND_NS, STEP_NS);
     assert!(world.phones.iter().any(|phone| !phone.classified_window_sample_counts.is_empty()), "nobody classified");
     assert!(world.phones.iter().flat_map(|phone| &phone.classified_window_sample_counts).all(|&count| count == BIRDNET_WINDOW_SAMPLES_AT_32_KHZ));
     let host_local = world.phones[0].local_ns(world.true_now_ns);
     let joiner_local = world.phones[1].local_ns(world.true_now_ns);
-    let host_picture = world.phones[0].device.session_picture(host_local);
-    let joiner_picture = world.phones[1].device.session_picture(joiner_local);
+    (world.phones[0].device.session_picture(host_local), world.phones[1].device.session_picture(joiner_local))
+}
+
+#[test]
+fn couple_bearing_from_classified_calls_reaches_host_and_joiner_pictures() {
+    // 8 m from the couple's midpoint, 45° off the A → B line toward B.
+    let source = source_at(std::f64::consts::FRAC_PI_4, COUPLE_SOURCE_RANGE_M);
+    let (host_picture, joiner_picture) = run_couple_session(source, None);
     assert_couple_picture(&host_picture, source, "host");
     assert_couple_picture(&joiner_picture, source, "joiner");
     assert_eq!(host_picture.couple_bearings, joiner_picture.couple_bearings.iter().map(|bearing| {
@@ -148,6 +181,32 @@ fn couple_bearing_from_classified_calls_reaches_host_and_joiner_pictures() {
     }).collect::<Vec<_>>(), "host and joiner mirror the same bearings");
     let session_time_disagreement_ns = (host_picture.recent_detections[0].session_time_ns.unwrap() - joiner_picture.recent_detections[0].session_time_ns.unwrap()).abs();
     assert!(session_time_disagreement_ns < 5_000_000, "detection session time differs by {session_time_disagreement_ns} ns between phones");
+}
+
+/// σ honesty over the real LAN envelopes, chirp-synced clocks and onset
+/// localizer: sources toward B (45°) and toward A (135°), several noise
+/// seeds; ≥ 85% of all logged bearings within 2σ, with no σ floor.
+#[test]
+fn couple_bearing_sigma_is_honest_toward_either_phone_across_noise_seeds() {
+    let mut within = 0usize;
+    let mut bearings = Vec::new();
+    for angle_rad in [std::f64::consts::FRAC_PI_4, 3.0 * std::f64::consts::FRAC_PI_4] {
+        let source = source_at(angle_rad, COUPLE_SOURCE_RANGE_M);
+        for seed in HONESTY_NOISE_SEEDS {
+            let (host_picture, _) = run_couple_session(source, Some(seed));
+            assert_couple_picture(&host_picture, source, &format!("host, {:.0}°, seed {seed}", angle_rad.to_degrees()));
+            for bearing in &host_picture.couple_bearings {
+                let error = (bearing.cone_angle_rad - true_cone_angle_rad(source)).abs();
+                if error <= SIGMA_HONESTY_MULTIPLE * bearing.cone_sigma_rad {
+                    within += 1;
+                }
+                bearings.push(format!("{:.0}° seed {seed}: θ {:.2}° σ {:.2}° truth {:.2}°", angle_rad.to_degrees(), bearing.cone_angle_rad.to_degrees(), bearing.cone_sigma_rad.to_degrees(), true_cone_angle_rad(source).to_degrees()));
+            }
+        }
+    }
+    let fraction = within as f64 / bearings.len() as f64;
+    println!("couple σ honesty (FFI): {within}/{} within 2σ\n  {}", bearings.len(), bearings.join("\n  "));
+    assert!(fraction >= MINIMUM_WITHIN_SIGMA_HONESTY_FRACTION, "{within}/{} within 2σ:\n  {}", bearings.len(), bearings.join("\n  "));
 }
 
 #[test]

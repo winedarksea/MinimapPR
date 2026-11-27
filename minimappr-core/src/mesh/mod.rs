@@ -29,6 +29,7 @@ pub mod clip_budget;
 pub mod clock_mapping;
 pub mod config;
 pub mod couple_bearing;
+pub mod couple_tdoa_picks;
 pub mod detection_outbox;
 pub mod event_log;
 pub mod event_matcher;

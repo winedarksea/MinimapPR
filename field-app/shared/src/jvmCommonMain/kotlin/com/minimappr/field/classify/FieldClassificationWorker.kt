@@ -20,9 +20,13 @@ private const val WORKER_THREAD_NAME = "field-classifier"
  * [offerWindow] never blocks: while a window is in flight, newer windows are
  * dropped and counted ([DropWhileBusyBackpressureGate]) rather than queued, so
  * a slow phone falls behind by skipping windows, never by stalling capture or
- * the device tick. The worker thread owns the classifier's lifecycle: it
- * loads lazily on the first accepted window and releases on exit, so stop
- * never frees a model under a running inference.
+ * the device tick. The window's PCM is fetched on the worker thread too, so
+ * the capture thread never copies, resamples or decodes it. The worker
+ * thread owns the classifier's lifecycle: it loads lazily on the first
+ * accepted window and releases on exit (also when the loop dies), so stop
+ * never frees a model under a running inference. A throw from the PCM
+ * provider or from [onWindowClassified] is counted and logged; it never ends
+ * the thread or leaves the gate held.
  *
  * One worker per run: [start] once, [stop] once.
  */
@@ -30,17 +34,17 @@ class FieldClassificationWorker(
     private val classifier: FieldSpeciesClassifier,
     private val configuration: FieldClassifierConfiguration,
     private val eventLog: FieldRunEventLog = DiscardingFieldRunEventLog,
-    /** Called on the worker thread for every classified window (including ones with no reported species). */
+    /** Called on the worker thread for every classified window (including ones with no reported species). Throws are counted, not fatal. */
     private val onWindowClassified: (FieldWindowClassificationReport) -> Unit = {},
     private val monotonicNanoTime: () -> Long = System::nanoTime,
 ) {
-    private class PendingWindow(val windowKey: FieldClassificationWindowKey, val samples: FloatArray, val offeredAtNanoTime: Long)
+    private class PendingWindow(val windowKey: FieldClassificationWindowKey, val samplesProvider: () -> FloatArray, val offeredAtNanoTime: Long)
 
     private val backpressureGate = DropWhileBusyBackpressureGate()
     // Unbounded only in type: the gate admits one window at a time; the
     // extra slot is the stop sentinel.
     private val handoffQueue = LinkedBlockingQueue<PendingWindow>()
-    private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), FloatArray(0), 0)
+    private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), { FloatArray(0) }, 0)
     private val mutableStatus = MutableStateFlow(FieldClassifierStatus(availability = classifier.currentAvailability()))
     private var totalInferenceMilliseconds = 0.0
 
@@ -62,8 +66,12 @@ class FieldClassificationWorker(
 
     /**
      * Hands a window to the classifier unless one is already in flight.
-     * [samplesProvider] runs on the caller's thread and only for an accepted
-     * window, so a dropped window costs no PCM copy. Returns true if accepted.
+     * [samplesProvider] runs later on the worker thread, only for an accepted
+     * window and only once the model is ready, so neither a dropped window
+     * nor the caller's thread pays for the PCM. It must still find the window
+     * buffered then (the rolling buffer outlasts one inference by far); if it
+     * throws, the window is counted in `pcmUnavailableWindowCount`.
+     * Returns true if accepted.
      */
     fun offerWindow(windowKey: FieldClassificationWindowKey, samplesProvider: () -> FloatArray): Boolean {
         if (!acceptingWindows) return false
@@ -76,14 +84,8 @@ class FieldClassificationWorker(
             }
             return false
         }
-        val samples = try {
-            samplesProvider()
-        } catch (providerFailure: Throwable) {
-            backpressureGate.release()
-            throw providerFailure
-        }
         mutableStatus.update { it.copy(acceptedWindowCount = backpressureGate.acceptedWindowCount, windowInFlight = true) }
-        handoffQueue.put(PendingWindow(windowKey, samples, monotonicNanoTime()))
+        handoffQueue.put(PendingWindow(windowKey, samplesProvider, monotonicNanoTime()))
         return true
     }
 
@@ -96,18 +98,39 @@ class FieldClassificationWorker(
     }
 
     private fun runWorkerLoop() {
-        while (true) {
-            val pending = handoffQueue.take()
-            if (pending === stopSentinel) break
-            try {
-                processWindow(pending)
-            } finally {
-                mutableStatus.update { it.copy(windowInFlight = false) }
-                backpressureGate.release()
+        try {
+            while (true) {
+                val pending = handoffQueue.take()
+                if (pending === stopSentinel) break
+                try {
+                    processWindow(pending)
+                } catch (unexpected: Exception) {
+                    // Last line of defence: one bad window must not end the worker.
+                    recordWindowFailure(pending, "failed", unexpected) { it.copy(failedWindowCount = it.failedWindowCount + 1) }
+                } finally {
+                    mutableStatus.update { it.copy(windowInFlight = false) }
+                    backpressureGate.release()
+                }
             }
+        } finally {
+            acceptingWindows = false
+            classifier.release()
+            publishAvailability(classifier.currentAvailability())
         }
-        classifier.release()
-        publishAvailability(classifier.currentAvailability())
+    }
+
+    private fun recordWindowFailure(
+        pending: PendingWindow,
+        outcome: String,
+        failure: Throwable,
+        countFailure: (FieldClassifierStatus) -> FieldClassifierStatus,
+    ) {
+        mutableStatus.update(countFailure)
+        eventLog.append(FieldRunEventTypes.CLASSIFICATION_WINDOW) {
+            put("first_device_sample_index", pending.windowKey.firstDeviceSampleIndex)
+            put("outcome", outcome)
+            put("error", failure.toString())
+        }
     }
 
     private fun processWindow(pending: PendingWindow) {
@@ -128,16 +151,17 @@ class FieldClassificationWorker(
             }
             return
         }
+        val samples = try {
+            pending.samplesProvider()
+        } catch (providerFailure: Exception) {
+            recordWindowFailure(pending, "pcm_unavailable", providerFailure) { it.copy(pcmUnavailableWindowCount = it.pcmUnavailableWindowCount + 1) }
+            return
+        }
         val inferenceStartNanoTime = monotonicNanoTime()
         val rankedSpecies = try {
-            classifier.classifyWindow(pending.samples, configuration.rankedSpeciesCount)
+            classifier.classifyWindow(samples, configuration.rankedSpeciesCount)
         } catch (inferenceFailure: Exception) {
-            mutableStatus.update { it.copy(failedWindowCount = it.failedWindowCount + 1) }
-            eventLog.append(FieldRunEventTypes.CLASSIFICATION_WINDOW) {
-                put("first_device_sample_index", pending.windowKey.firstDeviceSampleIndex)
-                put("outcome", "failed")
-                put("error", inferenceFailure.toString())
-            }
+            recordWindowFailure(pending, "failed", inferenceFailure) { it.copy(failedWindowCount = it.failedWindowCount + 1) }
             return
         }
         val inferenceEndNanoTime = monotonicNanoTime()
@@ -149,7 +173,12 @@ class FieldClassificationWorker(
             queueWaitMilliseconds = (inferenceStartNanoTime - pending.offeredAtNanoTime) / NANOSECONDS_PER_MILLISECOND,
         )
         recordClassified(report)
-        onWindowClassified(report)
+        try {
+            onWindowClassified(report)
+        } catch (callbackFailure: Exception) {
+            // e.g. report_classification refusing, or a destroyed FFI object racing close.
+            recordWindowFailure(pending, "report_failed", callbackFailure) { it.copy(reportFailedWindowCount = it.reportFailedWindowCount + 1) }
+        }
     }
 
     private fun recordClassified(report: FieldWindowClassificationReport) {

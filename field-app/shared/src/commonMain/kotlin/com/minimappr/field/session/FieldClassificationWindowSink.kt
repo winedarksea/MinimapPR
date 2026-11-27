@@ -11,7 +11,9 @@ interface FieldClassificationWindowSink {
     /**
      * Called on the capture thread. Must not block: drop the window if busy.
      * [pcmProvider] returns the window as 32 kHz float PCM; call it only for
-     * a window that is accepted (it copies and resamples 3 s of audio).
+     * an accepted window and only off the capture thread (it copies,
+     * resamples and decodes 3 s of audio). It may throw (window evicted,
+     * session closed).
      */
     fun offerClassificationWindow(window: FieldClassificationWindow, pcmProvider: () -> FloatArray)
 }

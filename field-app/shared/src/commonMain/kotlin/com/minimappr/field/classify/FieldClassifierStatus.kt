@@ -36,6 +36,10 @@ data class FieldClassifierStatus(
     val classifiedWindowCount: Long = 0,
     /** Inference threw (bad input, runtime error); the worker keeps going. */
     val failedWindowCount: Long = 0,
+    /** The window's PCM could not be fetched on the worker (evicted, device closed). */
+    val pcmUnavailableWindowCount: Long = 0,
+    /** Classified, but handing the result on (`report_classification`) threw. */
+    val reportFailedWindowCount: Long = 0,
     val windowInFlight: Boolean = false,
     val lastInferenceMilliseconds: Double? = null,
     val maximumInferenceMilliseconds: Double? = null,

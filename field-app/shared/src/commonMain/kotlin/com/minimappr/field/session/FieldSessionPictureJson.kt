@@ -129,6 +129,8 @@ private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus) {
     put("windows_dropped", status.droppedBusyWindowCount)
     put("windows_skipped_unavailable", status.skippedUnavailableWindowCount)
     put("windows_failed", status.failedWindowCount)
+    put("windows_pcm_unavailable", status.pcmUnavailableWindowCount)
+    put("windows_report_failed", status.reportFailedWindowCount)
     put("window_in_flight", status.windowInFlight)
     put("latency_ms_last", status.lastInferenceMilliseconds)
     put("latency_ms_mean", status.meanInferenceMilliseconds)

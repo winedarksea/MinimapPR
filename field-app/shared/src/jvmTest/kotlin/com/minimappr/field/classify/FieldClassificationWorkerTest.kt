@@ -146,6 +146,52 @@ class FieldClassificationWorkerTest {
         assertEquals(0, worker.status.value.droppedBusyWindowCount, "a stopped worker's refusals are not busy drops")
     }
 
+    @Test
+    fun aThrowingReportCallbackIsCountedAndTheWorkerKeepsGoing() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(robin) })
+        var callbackCalls = 0
+        val worker = FieldClassificationWorker(classifier, configuration, events, onWindowClassified = { report ->
+            callbackCalls += 1
+            // First window: the FFI refuses (e.g. a destroyed object racing close).
+            if (callbackCalls == 1) throw IllegalStateException("FieldMeshDevice object has already been destroyed")
+            reports.put(report)
+        }).also {
+            this.worker = it
+            it.start()
+        }
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertTrue(awaitCondition { worker.status.value.reportFailedWindowCount == 1L && !worker.status.value.windowInFlight })
+        assertTrue(events.ofType(FieldRunEventTypes.CLASSIFICATION_WINDOW).any { it.contains("\"outcome\":\"report_failed\"") })
+        assertTrue(worker.offerWindow(windowKey(48_000)) { FloatArray(16) }, "the gate was released")
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS), "the worker thread survived")
+        worker.stop()
+        assertEquals(1, classifier.releaseCount, "the model is still released on stop")
+    }
+
+    @Test
+    fun pcmIsFetchedOnTheWorkerThreadAndAFailedFetchIsCounted() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(robin) })
+        val worker = startWorker(classifier)
+        val providerThreads = LinkedBlockingQueue<Thread>()
+        assertTrue(worker.offerWindow(windowKey(0)) { throw IllegalArgumentException("window 0+144000 not buffered") })
+        assertTrue(awaitCondition { worker.status.value.pcmUnavailableWindowCount == 1L && !worker.status.value.windowInFlight })
+        assertTrue(events.ofType(FieldRunEventTypes.CLASSIFICATION_WINDOW).single().contains("\"outcome\":\"pcm_unavailable\""))
+        assertTrue(worker.offerWindow(windowKey(48_000)) { providerThreads.put(Thread.currentThread()); FloatArray(16) })
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        val providerThread = assertNotNull(providerThreads.poll(awaitSeconds, TimeUnit.SECONDS))
+        assertTrue(providerThread !== Thread.currentThread(), "the PCM provider must not run on the offering (capture) thread")
+    }
+
+    @Test
+    fun aClassifierThatThrowsAnUncheckedErrorStillReleasesTheModelOnStop() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, beforeClassify = { throw IllegalStateException("ORT session closed") })
+        val worker = startWorker(classifier)
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertTrue(awaitCondition { worker.status.value.failedWindowCount == 1L && !worker.status.value.windowInFlight })
+        worker.stop()
+        assertEquals(1, classifier.releaseCount)
+    }
+
     private fun awaitCondition(condition: () -> Boolean): Boolean {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(awaitSeconds)
         while (System.nanoTime() < deadline) {
