@@ -38,6 +38,9 @@ android {
         compose = true
         buildConfig = true
     }
+    // The repo's tagged field-audio fixtures (48 kHz WAVs) as test-APK assets
+    // for the on-device BirdNET test; never in the app APK.
+    sourceSets.getByName("androidTest").assets.srcDir("../../tests/fixtures/field_audio")
     packaging {
         resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/INDEX.LIST", "/META-INF/io.netty.versions.properties") }
     }

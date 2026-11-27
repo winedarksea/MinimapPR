@@ -1,0 +1,161 @@
+package com.minimappr.field.classify
+
+import com.minimappr.field.FieldClassifierConfiguration
+import com.minimappr.field.json.JsonObjectBuilder
+import com.minimappr.field.recording.FieldRunEventLog
+import com.minimappr.field.recording.FieldRunEventTypes
+import com.minimappr.field.testsupport.FakeFieldSpeciesClassifier
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class FieldClassificationWorkerTest {
+    private val awaitSeconds = 5L
+    private val configuration = FieldClassifierConfiguration(windowSampleCount = 16, rankedSpeciesCount = 3)
+    private val robin = ScoredSpecies(11173, "American Robin", "Turdus migratorius", 0.81f)
+    private val jay = ScoredSpecies(2048, "Blue Jay", "Cyanocitta cristata", 0.30f)
+    private val crow = ScoredSpecies(900, "American Crow", "Corvus brachyrhynchos", 0.10f)
+    private val events = RecordingEventLog()
+    private val reports = LinkedBlockingQueue<FieldWindowClassificationReport>()
+    private var worker: FieldClassificationWorker? = null
+
+    private class RecordingEventLog : FieldRunEventLog {
+        val lines: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
+        override fun append(type: String, fields: JsonObjectBuilder.() -> Unit) {
+            lines += type to JsonObjectBuilder().apply(fields).build()
+        }
+        fun ofType(type: String) = synchronized(lines) { lines.filter { it.first == type }.map { it.second } }
+    }
+
+    private fun startWorker(classifier: FakeFieldSpeciesClassifier) =
+        FieldClassificationWorker(classifier, configuration, events, onWindowClassified = { reports.put(it) }).also {
+            worker = it
+            it.start()
+        }
+
+    private fun windowKey(index: Long) = FieldClassificationWindowKey(index, deviceSampleCount = 144_000)
+
+    @AfterTest
+    fun stopWorker() = worker?.stop() ?: Unit
+
+    @Test
+    fun classifiesOffThreadAndReportsOnlySpeciesAtOrAboveTheThreshold() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(crow, robin, jay) })
+        val worker = startWorker(classifier)
+        assertTrue(worker.offerWindow(windowKey(48_000)) { FloatArray(16) })
+        val report = assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        assertEquals(listOf(robin, jay, crow), report.rankedSpecies)
+        assertEquals(listOf(robin, jay), report.reportedSpecies, "threshold 0.25 keeps robin and jay")
+        assertEquals(48_000, report.windowKey.firstDeviceSampleIndex)
+        assertIs<FieldClassifierAvailability.Ready>(worker.status.value.availability)
+        assertEquals(1, worker.status.value.classifiedWindowCount)
+        val windowLine = events.ofType(FieldRunEventTypes.CLASSIFICATION_WINDOW).single()
+        assertTrue(windowLine.contains("\"outcome\":\"classified\""), windowLine)
+        assertTrue(windowLine.contains("\"top_label_id\":11173"), windowLine)
+        assertTrue(windowLine.contains("\"inference_ms\":"), windowLine)
+    }
+
+    @Test
+    fun windowsOfferedWhileBusyAreDroppedWithoutBlockingOrFetchingPcm() {
+        val inFlight = CountDownLatch(1)
+        val releaseInference = CountDownLatch(1)
+        val classifier = FakeFieldSpeciesClassifier(
+            windowSampleCount = 16,
+            beforeClassify = {
+                inFlight.countDown()
+                releaseInference.await(awaitSeconds, TimeUnit.SECONDS)
+            },
+            scoreWindow = { listOf(robin) },
+        )
+        val worker = startWorker(classifier)
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertTrue(inFlight.await(awaitSeconds, TimeUnit.SECONDS))
+        var droppedProviderCalls = 0
+        repeat(3) { index ->
+            assertFalse(worker.offerWindow(windowKey(48_000L * (index + 1))) { droppedProviderCalls += 1; FloatArray(16) })
+        }
+        assertEquals(0, droppedProviderCalls, "a dropped window must not copy PCM")
+        assertEquals(3, worker.status.value.droppedBusyWindowCount)
+        assertEquals(3, events.ofType(FieldRunEventTypes.CLASSIFICATION_DROP).size)
+        releaseInference.countDown()
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        // The gate is free again once the window completes.
+        assertTrue(awaitCondition { !worker.status.value.windowInFlight })
+        assertTrue(worker.offerWindow(windowKey(192_000)) { FloatArray(16) })
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        assertEquals(2, worker.status.value.acceptedWindowCount)
+    }
+
+    @Test
+    fun missingModelSkipsWindowsThenPicksUpAModelPushedMidRun() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, modelPresent = false, scoreWindow = { listOf(robin) })
+        val worker = startWorker(classifier)
+        assertIs<FieldClassifierAvailability.ModelMissing>(worker.status.value.availability)
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertTrue(awaitCondition { worker.status.value.skippedUnavailableWindowCount == 1L && !worker.status.value.windowInFlight })
+        assertTrue(events.ofType(FieldRunEventTypes.CLASSIFICATION_WINDOW).single().contains("skipped_model_missing"))
+        assertTrue(events.ofType(FieldRunEventTypes.CLASSIFIER_STATE).first().contains("\"state\":\"model_missing\""))
+
+        classifier.modelPresent = true
+        assertTrue(worker.offerWindow(windowKey(48_000)) { FloatArray(16) })
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        assertIs<FieldClassifierAvailability.Ready>(worker.status.value.availability)
+    }
+
+    @Test
+    fun failedLoadIsStickyAndNotRetriedPerWindow() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, loadFailureReason = "truncated model")
+        val worker = startWorker(classifier)
+        repeat(2) { index ->
+            assertTrue(awaitCondition { !worker.status.value.windowInFlight })
+            assertTrue(worker.offerWindow(windowKey(48_000L * index)) { FloatArray(16) })
+        }
+        assertTrue(awaitCondition { worker.status.value.skippedUnavailableWindowCount == 2L })
+        assertEquals(FieldClassifierAvailability.LoadFailed("truncated model"), worker.status.value.availability)
+        assertEquals(1, classifier.ensureLoadedCallCount, "the second window must not retry the load")
+    }
+
+    @Test
+    fun inferenceFailureIsCountedAndTheWorkerKeepsGoing() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(robin) })
+        val worker = startWorker(classifier)
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(5) })
+        assertTrue(awaitCondition { worker.status.value.failedWindowCount == 1L && !worker.status.value.windowInFlight })
+        assertTrue(worker.offerWindow(windowKey(48_000)) { FloatArray(16) })
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun stopReleasesTheModelOnTheWorkerThreadAndRefusesNewWindows() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(robin) })
+        val worker = startWorker(classifier)
+        assertTrue(worker.offerWindow(windowKey(0)) { FloatArray(16) })
+        assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS))
+        worker.stop()
+        assertEquals(1, classifier.releaseCount)
+        assertFalse(classifier.loaded)
+        assertFalse(worker.offerWindow(windowKey(48_000)) { FloatArray(16) })
+        assertEquals(0, worker.status.value.droppedBusyWindowCount, "a stopped worker's refusals are not busy drops")
+    }
+
+    private fun awaitCondition(condition: () -> Boolean): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(awaitSeconds)
+        while (System.nanoTime() < deadline) {
+            if (condition()) return true
+            Thread.sleep(POLL_MILLISECONDS)
+        }
+        return condition()
+    }
+
+    private companion object {
+        const val POLL_MILLISECONDS = 5L
+    }
+}
