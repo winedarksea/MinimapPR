@@ -150,6 +150,7 @@ impl ClipSetLocalizer for ArrivalClipLocalizer {
             tdoa_s: arrival_a - arrival_b,
             pick_sigma_s: std_a.hypot(std_b).max(config.pick_sigma_floor_s),
             contributing_onset_frames: 1,
+            first_detected_onset_reference_s: Some(arrival_a.min(arrival_b)),
         })
     }
 

@@ -79,8 +79,13 @@ pub struct ClipFetchConfig {
     /// Ranking bonus per metre of separation from already chosen nodes.
     pub spread_bonus_db_per_m: f64,
     pub spread_bonus_cap_db: f64,
-    /// Shared window half-length around the trigger (plan: 1.0–1.5 s window).
-    pub clip_half_window_s: f64,
+    /// The shared clip spans [call onset − pre, call onset + post] (plus the
+    /// island delay margin each side), so the call's leading edge, its
+    /// cleanest direct path, is inside. A call with no onset is centred on
+    /// its window with the same (pre + post) length. The node's 0.5 s window
+    /// pre-roll and its rolling buffer already hold this span.
+    pub clip_pre_onset_s: f64,
+    pub clip_post_onset_s: f64,
     /// Margin added on top of the island aperture's largest delay.
     pub inter_node_delay_margin_s: f64,
     pub clip_abandon_after_ms: MeshMilliseconds,
@@ -120,7 +125,8 @@ impl Default for ClipFetchConfig {
             readiness_answer_timeout_ms: 1_500,
             spread_bonus_db_per_m: 0.25,
             spread_bonus_cap_db: 6.0,
-            clip_half_window_s: 0.75,
+            clip_pre_onset_s: 0.25,
+            clip_post_onset_s: 1.25,
             inter_node_delay_margin_s: 0.1,
             clip_abandon_after_ms: 4_000,
             minimum_clips_for_fix: 3,

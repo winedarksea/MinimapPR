@@ -7,7 +7,7 @@ use minimappr_core::clip_codec::DecimationFilterId;
 use minimappr_core::mesh::node_state_machine::{EncodedLocalClip, LocalAudioReadiness, NodeAudioWindowSource};
 use minimappr_core::protocol::detection_messages::ClipOnset;
 use minimappr_core::protocol::wire_codes::FrequencyBandHz;
-use minimappr_core::stage1::{Stage1Configuration, Stage1DetectionMode, Stage1Detector, Stage1Event};
+use minimappr_core::stage1::{NoteOnset, Stage1Configuration, Stage1DetectionMode, Stage1Detector, Stage1Event};
 
 use crate::clip_codec::encode_clip_from_rolling_buffer_slice;
 
@@ -48,6 +48,11 @@ impl NodeRollingAudioBuffer {
 
     pub fn stage1_trigger_is_open(&self) -> bool {
         self.stage1_detector.trigger_is_open()
+    }
+
+    /// Stage-1 onsets in `[start, end)` (a classification window's onsets).
+    pub fn stage1_onsets_in_device_range(&self, start: u64, end: u64) -> Vec<NoteOnset> {
+        self.stage1_detector.onsets_in_device_range(start, end)
     }
 
     /// Appends a capture block. A block that does not continue the buffer

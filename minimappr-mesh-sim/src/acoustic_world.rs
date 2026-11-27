@@ -40,6 +40,15 @@ pub struct WorldConfig {
     /// Below this a clip gives no usable correlation peak.
     pub clip_correlation_minimum_snr_db: f64,
     pub classification_window_s: f64,
+    /// A window starts this long before its Stage-1 trigger (the phone
+    /// scheduler's geometry), so the host sees the same anchor-to-window
+    /// offset it gets from real phones.
+    pub classification_window_pre_roll_s: f64,
+    /// A trigger with at least this much of the device's last classified
+    /// window after it is absorbed into that window, not classified again
+    /// (the scheduler's `minimum_post_trigger_coverage_seconds`): a call's
+    /// echo, or an answer within ~1.5 s, never gets a window of its own.
+    pub classification_window_minimum_post_trigger_coverage_s: f64,
     pub classification_latency_after_arrival_s: f64,
     pub rolling_buffer_s: f64,
     pub maximum_clock_offset_s: f64,
@@ -78,6 +87,9 @@ impl Default for WorldConfig {
             classifier_detection_snr_db: 15.0,
             clip_correlation_minimum_snr_db: 0.0,
             classification_window_s: 3.0,
+            classification_window_pre_roll_s: minimappr_core::field_classification::ClassificationWindowConfig::default().pre_roll_seconds,
+            classification_window_minimum_post_trigger_coverage_s: minimappr_core::field_classification::ClassificationWindowConfig::default()
+                .minimum_post_trigger_coverage_seconds,
             classification_latency_after_arrival_s: 2.0,
             rolling_buffer_s: 30.0,
             maximum_clock_offset_s: 0.02,

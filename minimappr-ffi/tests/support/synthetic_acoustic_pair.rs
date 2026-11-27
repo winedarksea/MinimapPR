@@ -204,7 +204,19 @@ impl PairWorld {
     fn classify_windows(&mut self, phone: usize, events: &[FieldStage1Event]) {
         let local_now_ns = self.phones[phone].local_ns(self.true_now_ns);
         for event in events {
-            let FieldStage1Event::ClassificationWindowReady { first_device_sample_index, sample_count, stage1_contrast_db, active_band_low_hz, active_band_high_hz, on_duty } = *event else { continue };
+            let FieldStage1Event::ClassificationWindowReady {
+                first_device_sample_index,
+                sample_count,
+                stage1_contrast_db,
+                active_band_low_hz,
+                active_band_high_hz,
+                on_duty,
+                anchor_onset_device_sample_index,
+                ref onset_device_sample_indices,
+            } = *event
+            else {
+                continue;
+            };
             // Truth-graded like BirdNET: only windows holding a bird call
             // score (a chirp round's trigger window scores nothing).
             if !self.window_holds_bird_call(phone, first_device_sample_index, sample_count) {
@@ -214,7 +226,16 @@ impl PairWorld {
             let Some(score) = world.fake_classification.filter(|_| on_duty) else { continue };
             let pcm = world.device.classification_window_pcm(first_device_sample_index, sample_count).expect("window buffered");
             world.classified_window_sample_counts.push(pcm.len());
-            let window = FieldClassificationWindow { first_device_sample_index, sample_count, stage1_contrast_db, active_band_low_hz, active_band_high_hz };
+            // The shell echoes the announced window back unchanged (v5 onsets included).
+            let window = FieldClassificationWindow {
+                first_device_sample_index,
+                sample_count,
+                stage1_contrast_db,
+                active_band_low_hz,
+                active_band_high_hz,
+                anchor_onset_device_sample_index,
+                onset_device_sample_indices: onset_device_sample_indices.clone(),
+            };
             if let Ok(actions) = world.device.report_classification(local_now_ns, window, vec![score]) {
                 self.handle_actions(phone, actions);
             }

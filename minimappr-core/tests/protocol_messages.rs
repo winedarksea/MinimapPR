@@ -41,6 +41,8 @@ fn detection(local_sequence: u64) -> DetectionEvent {
         species_scores: species(),
         stage1_contrast_db: 11.5,
         stage1_active_band: Some(band()),
+        anchor_onset_device_sample_index: Some(9_876_567_210),
+        onset_device_sample_indices: Some(vec![9_876_567_210, 9_876_590_000]),
     }
 }
 
@@ -353,6 +355,17 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             contributing_onset_frames: 4,
             species_belief: vec![SpeciesScore { label_id: 811, score: 0.82 }],
             bird_entity_id: Some(3),
+            call_onset_reference_time_ns: Some(31_250_000_000),
+            first_detected_onset_offset_s: Some(0.26),
+        }),
+        FieldMessage::CallMembership(CallMembership {
+            call_id: 12,
+            island_id: Some(1),
+            anchor_reference_time_ns: Some(31_250_000_000),
+            member_node_id: NodeId(2),
+            member_local_sequence: 44,
+            top_label_id: Some(811),
+            localizable: true,
         }),
     ]
 }

@@ -230,6 +230,14 @@ impl ScenarioRun {
         let arrival = self.world.arrival_time(spec.time_s, spec.position_m, device);
         let truth = &self.world.devices[device];
         let trigger_sample = truth.sample_index_at(arrival).max(0.0) as u64;
+        let window_sample_count = (config.classification_window_s * DEVICE_SAMPLE_RATE_HZ) as u64;
+        let coverage_samples = (config.classification_window_minimum_post_trigger_coverage_s * DEVICE_SAMPLE_RATE_HZ) as u64;
+        let absorbed = self.devices[device]
+            .last_classified_window_first_sample
+            .is_some_and(|first| trigger_sample >= first && trigger_sample + coverage_samples <= first + window_sample_count);
+        if absorbed {
+            return;
+        }
         if !self.devices[device].node.has_classification_duty(trigger_sample) {
             return;
         }
@@ -237,10 +245,14 @@ impl ScenarioRun {
         if snr < config.classifier_detection_snr_db {
             return;
         }
-        let window_start = arrival - config.classification_window_s / 2.0;
+        // The trigger opens at the arrival: it is the window's anchor and its
+        // only Stage-1 onset (the stand-in has no note structure).
+        let window_start = arrival - config.classification_window_pre_roll_s;
+        let window_first_sample = truth.sample_index_at(window_start).max(0.0) as u64;
+        self.devices[device].last_classified_window_first_sample = Some(window_first_sample);
         let classification = LocalClassification {
-            window_first_device_sample_index: truth.sample_index_at(window_start).max(0.0) as u64,
-            window_sample_count: (config.classification_window_s * DEVICE_SAMPLE_RATE_HZ) as u32,
+            window_first_device_sample_index: window_first_sample,
+            window_sample_count: window_sample_count as u32,
             classifier_model_id: CLASSIFIER_MODEL_ID,
             species_scores: vec![SpeciesScore { label_id: spec.species_label, score: spec.classifier_score }],
             stage1_contrast_db: snr as f32,
@@ -248,6 +260,8 @@ impl ScenarioRun {
                 low_hz: (spec.centre_frequency_hz * CALL_BAND_LOW_FRACTION) as f32,
                 high_hz: (spec.centre_frequency_hz * CALL_BAND_HIGH_FRACTION) as f32,
             }),
+            anchor_onset_device_sample_index: Some(trigger_sample),
+            onset_device_sample_indices: vec![trigger_sample],
         };
         self.metrics.detections_by_call.entry(call).or_default().push(device);
         self.deliver_node_input(device, NodeInput::ClassifierFired(classification));

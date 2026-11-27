@@ -215,6 +215,8 @@ mod tests {
             species_scores: vec![],
             stage1_contrast_db: 0.0,
             stage1_active_band: None,
+            anchor_onset_device_sample_index: None,
+            onset_device_sample_indices: None,
         }
     }
 

@@ -102,6 +102,7 @@ fn pipeline_with_clips_in() -> CallPipeline {
         island_epoch: 1,
         classifying_node: node(0),
         centre_reference_s: CALL_CENTRE_S,
+        call_onset_reference_s: None,
         half_window_s: 0.8,
         received_ms: RECEIVED_MS,
         species_belief: Vec::new(),

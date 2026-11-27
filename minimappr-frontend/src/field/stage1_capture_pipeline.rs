@@ -28,6 +28,10 @@ pub struct ClassificationWindow {
     pub samples: Vec<f32>,
     pub stage1_contrast_db: f32,
     pub stage1_active_band_hz: Option<(f32, f32)>,
+    /// The window's call onset and Stage-1 onsets (device clock), sent with
+    /// the detection so the host matches phones and centres clips on them.
+    pub anchor_onset_device_sample_index: Option<u64>,
+    pub onset_device_sample_indices: Vec<u64>,
 }
 
 /// What one chunk produced, for the UI and the classifier queue.
@@ -143,14 +147,19 @@ impl Stage1CapturePipeline {
     fn cut_due_window(&mut self) {
         let buffer_end = self.rolling_buffer_first_index + self.rolling_buffer.len() as u64;
         let trigger_open = self.detector.trigger_is_open();
-        let Some(scheduled) = self.window_scheduler.take_due_window(self.rolling_buffer_first_index, buffer_end, trigger_open) else {
+        let Some(mut scheduled) = self.window_scheduler.take_due_window(self.rolling_buffer_first_index, buffer_end, trigger_open) else {
             return;
         };
+        let window_end = scheduled.first_device_sample_index + scheduled.sample_count as u64;
+        let onsets = self.detector.onsets_in_device_range(scheduled.first_device_sample_index, window_end);
+        self.window_scheduler.attach_stage1_onsets(&mut scheduled, &onsets);
         let window = ClassificationWindow {
             first_device_sample_index: scheduled.first_device_sample_index,
             samples: copy_range(&self.rolling_buffer, self.rolling_buffer_first_index, scheduled.first_device_sample_index, scheduled.sample_count),
             stage1_contrast_db: scheduled.stage1_contrast_db,
             stage1_active_band_hz: Some(scheduled.stage1_active_band_hz),
+            anchor_onset_device_sample_index: scheduled.anchor_onset_device_sample_index,
+            onset_device_sample_indices: scheduled.onset_device_sample_indices,
         };
         if self.ready_windows.len() >= MAXIMUM_QUEUED_CLASSIFICATION_WINDOWS {
             self.ready_windows.pop_front();

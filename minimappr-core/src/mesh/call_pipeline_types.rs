@@ -139,6 +139,9 @@ pub struct RequestedClip {
 
 #[derive(Debug, Clone)]
 pub enum PendingStage {
+    /// Waiting until every phone has captured the clip span
+    /// (`call_pipeline_intake::capture_wait_ms`); then readiness starts.
+    AwaitingCapture { release_at_ms: MeshMilliseconds },
     AwaitingReadiness {
         deadline_ms: MeshMilliseconds,
         /// When unanswered queries are re-sent once (a 20 B query is cheap;
@@ -161,7 +164,11 @@ pub struct PendingCall {
     pub island_id: u32,
     pub island_epoch: u64,
     pub classifying_node: NodeId,
+    /// Centre of the shared clip span (onset-centred when the call has one).
     pub centre_reference_s: f64,
+    /// The call onset the clip span was placed on (earliest member anchor
+    /// when the clips were requested); None for an anchorless call.
+    pub call_onset_reference_s: Option<f64>,
     pub half_window_s: f64,
     pub received_ms: MeshMilliseconds,
     pub species_belief: Vec<SpeciesScore>,
@@ -181,6 +188,7 @@ pub struct LocalizedCallRecord {
     pub received_ms: MeshMilliseconds,
     pub completed_ms: MeshMilliseconds,
     pub centre_reference_s: f64,
+    pub call_onset_reference_s: Option<f64>,
     pub classifying_node: NodeId,
     pub species_belief: Vec<SpeciesScore>,
     pub detections: Vec<DetectionKey>,
@@ -211,6 +219,7 @@ impl LocalizedCallRecord {
             received_ms: call.received_ms,
             completed_ms: now_ms,
             centre_reference_s: call.centre_reference_s,
+            call_onset_reference_s: call.call_onset_reference_s,
             classifying_node: call.classifying_node,
             species_belief: call.species_belief.clone(),
             detections: call.detections.clone(),
@@ -248,8 +257,15 @@ pub struct CallPipelineCounters {
     pub couple_bearings_failed: u64,
     pub detections_merged_into_calls: u64,
     /// Of those, a node's overlapping window classifying a call it already
-    /// reported (`MatcherConfig::same_node_duplicate_centre_separation_s`).
+    /// reported (same anchor, `MatcherConfig::same_node_anchor_tolerance_s`).
     pub same_node_duplicate_detections_folded: u64,
+    /// Calls opened by a detection below the localize-to-track score
+    /// (listed in the log, not localized), and of those, calls a later
+    /// strong detection promoted to localizable.
+    pub weak_calls_listed: u64,
+    pub weak_calls_promoted: u64,
+    /// Detections from a node with no island clock yet, listed alone.
+    pub detections_without_island_clock: u64,
     /// Calls held for a round because a clip's clock σ at the call was
     /// far above a round's pick σ (a one-round model after a membership change).
     pub calls_held_for_clock_model: u64,

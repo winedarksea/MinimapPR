@@ -8,20 +8,22 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::protocol::detection_messages::{ClipPayload, ClipRequest, DetectionEvent, ReadinessAnswer, ReadinessQuery};
-use crate::protocol::wire_codes::{FrequencyBandHz, SpeciesScore};
+use crate::protocol::detection_messages::{ClipPayload, ClipRequest, ReadinessAnswer, ReadinessQuery};
 use crate::protocol::{FieldMessage, NodeId};
 
 use super::call_attribution::attribute_window_clusters;
 use super::clip_budget::IslandClipBudget;
 use crate::onset_clustering::attribution_cascade::LocoRerunBudget;
-use super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::couple_bearing::{estimate_couple_bearing, COUPLE_NODE_COUNT};
-use super::event_matcher::{merge_species, DetectionToMatch, EventMatcher, MatchDecision};
+use super::event_matcher::EventMatcher;
 use super::readiness_selection::{select_clip_nodes, ReadinessCandidate};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
 pub use super::call_pipeline_types::*;
+pub use intake::DetectionIntake;
+
+#[path = "call_pipeline_intake.rs"]
+mod intake;
 
 /// Unanswered readiness queries are re-sent once at timeout / this.
 const READINESS_RETRY_FRACTION_DIVISOR: u64 = 2;
@@ -76,130 +78,6 @@ impl CallPipeline {
     fn allocate_message_id(&mut self) -> u32 {
         self.next_message_id = self.next_message_id.wrapping_add(1);
         self.next_message_id
-    }
-
-    /// A detection the host just logged. Returns readiness queries.
-    pub fn on_detection(&mut self, detection: &DetectionEvent, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> Vec<OutboundMessage> {
-        let config = &ctx.config.clip_fetch;
-        let Some(island) = ctx.engine.island_of(detection.node_id) else { return Vec::new() };
-        let Some(mapping) = ctx.engine.clock_mapping(detection.node_id) else { return Vec::new() };
-        let island_id = island.island_id;
-        let centre_sample = detection.window_first_device_sample_index as f64 + detection.window_sample_count as f64 / 2.0;
-        let centre_reference_s = mapping.reference_seconds_from_node_sample(centre_sample);
-        let half_window_s = config.clip_half_window_s
-            + island_aperture_m(ctx, island_id) / ctx.config.island_sync.sound_speed_mps
-            + config.inter_node_delay_margin_s;
-        let clock_domain_node_count = ctx
-            .present
-            .iter()
-            .filter(|node| **node == detection.node_id || ctx.engine.share_clock_domain(**node, detection.node_id))
-            .count();
-        let candidate = DetectionToMatch {
-            island_id,
-            node_id: detection.node_id,
-            centre_reference_s,
-            half_window_s,
-            species_scores: &detection.species_scores,
-            fold_same_node_duplicates: clock_domain_node_count <= COUPLE_NODE_COUNT,
-        };
-        match self.matcher.decide(&candidate, &ctx.config.matcher) {
-            MatchDecision::BelowThreshold => Vec::new(),
-            decision @ (MatchDecision::MergedInto { call_id } | MatchDecision::SameNodeDuplicateOf { call_id }) => {
-                // A call already localized keeps its record: a late merge
-                // adds nothing to log and never opens a second call.
-                if let Some(call) = self.pending.iter_mut().find(|call| call.call_id == call_id) {
-                    merge_species(&mut call.species_belief, &detection.species_scores);
-                    call.detections.push((detection.node_id, detection.local_sequence));
-                }
-                self.counters.detections_merged_into_calls += 1;
-                if matches!(decision, MatchDecision::SameNodeDuplicateOf { .. }) {
-                    self.counters.same_node_duplicate_detections_folded += 1;
-                }
-                Vec::new()
-            }
-            MatchDecision::NewCall { call_id } => {
-                if !ctx.clip_fetch_enabled {
-                    self.counters.calls_without_clip_fetch += 1;
-                    self.complete_unlocalized(call_id, island_id, detection, centre_reference_s, now_ms, "clip fetch disabled on this transport");
-                    return Vec::new();
-                }
-                if self.pending.len() >= ctx.config.matcher.pending_call_capacity {
-                    if let Some(dropped) = self.pending.pop_front() {
-                        self.counters.calls_dropped_backpressure += 1;
-                        self.completed.push(LocalizedCallRecord::abandoned(&dropped, now_ms, "dropped oldest pending call"));
-                    }
-                }
-                let band = detection.stage1_active_band.unwrap_or(FrequencyBandHz {
-                    low_hz: config.default_query_band_hz[0],
-                    high_hz: config.default_query_band_hz[1],
-                });
-                let mut queries = BTreeMap::new();
-                let mut messages = Vec::new();
-                for node in ctx.present.iter().copied() {
-                    if node == detection.node_id || !ctx.engine.share_clock_domain(node, detection.node_id) {
-                        continue;
-                    }
-                    let Some(node_mapping) = ctx.engine.clock_mapping(node) else { continue };
-                    let query_id = self.allocate_message_id();
-                    let query = ReadinessQuery {
-                        query_id,
-                        target_node_id: node,
-                        centre_device_sample_index: node_mapping.node_sample_index_from_reference_seconds(centre_reference_s),
-                        half_window_samples: (half_window_s * DEVICE_SAMPLE_RATE_HZ) as u32,
-                        band,
-                    };
-                    queries.insert(node, query.clone());
-                    self.counters.readiness_queries_sent += 1;
-                    messages.push(OutboundMessage::control(MessageRecipient::Node(node), FieldMessage::ReadinessQuery(query)));
-                }
-                let mut species_belief: Vec<SpeciesScore> = Vec::new();
-                merge_species(&mut species_belief, &detection.species_scores);
-                self.pending.push_back(PendingCall {
-                    call_id,
-                    island_id,
-                    island_epoch: island.tracker_epoch,
-                    classifying_node: detection.node_id,
-                    centre_reference_s,
-                    half_window_s,
-                    received_ms: now_ms,
-                    species_belief,
-                    detections: vec![(detection.node_id, detection.local_sequence)],
-                    call_band: band,
-                    held_for_clock_model: false,
-                    stage: PendingStage::AwaitingReadiness {
-                        deadline_ms: now_ms + config.readiness_answer_timeout_ms,
-                        retry_at_ms: Some(now_ms + config.readiness_answer_timeout_ms / READINESS_RETRY_FRACTION_DIVISOR),
-                        queries,
-                        answers: BTreeMap::new(),
-                    },
-                });
-                messages
-            }
-        }
-    }
-
-    fn complete_unlocalized(
-        &mut self,
-        call_id: u64,
-        island_id: u32,
-        detection: &DetectionEvent,
-        centre_reference_s: f64,
-        now_ms: MeshMilliseconds,
-        reason: &str,
-    ) {
-        let mut species_belief = Vec::new();
-        merge_species(&mut species_belief, &detection.species_scores);
-        self.completed.push(LocalizedCallRecord {
-            call_id,
-            island_id,
-            completed_ms: now_ms,
-            received_ms: now_ms,
-            centre_reference_s,
-            classifying_node: detection.node_id,
-            species_belief,
-            failure: Some(reason.to_string()),
-            ..LocalizedCallRecord::default()
-        });
     }
 
     pub fn on_readiness_answer(&mut self, answer: &ReadinessAnswer) {
@@ -442,6 +320,13 @@ impl CallPipeline {
         while index < self.pending.len() {
             let before = self.pending.len();
             match &self.pending[index].stage {
+                PendingStage::AwaitingCapture { release_at_ms } => {
+                    if now_ms >= *release_at_ms {
+                        let mut call = self.pending[index].clone();
+                        messages.extend(self.start_readiness(&mut call, ctx, now_ms));
+                        self.pending[index] = call;
+                    }
+                }
                 PendingStage::AwaitingReadiness { deadline_ms, queries, answers, retry_at_ms } => {
                     if now_ms >= *deadline_ms || answers.len() == queries.len() {
                         messages.extend(self.request_clips(index, ctx, now_ms));

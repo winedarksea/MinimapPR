@@ -415,7 +415,9 @@ impl ClipSetLocalizer for OnsetClipSetLocalizer {
         let combined = combine_pair_picks(&picks, config)
             .ok_or_else(|| format!("no coherent pair pick ({} onset frames, {} picks)", frames.len(), picks.len()))?;
         let (tdoa_s, pick_sigma_s, contributing_onset_frames) = (combined.tdoa_s, combined.sigma_s, combined.contributing_onset_frames);
-        Ok(PairTdoaMeasurement { node_a, node_b, tdoa_s, pick_sigma_s, contributing_onset_frames })
+        // Leading-edge diagnostic: did the onset-centred clip catch the call's start?
+        let first_detected_onset_reference_s = frames.iter().map(|frame| frame.onset_sample).min().map(|sample| window.reference_seconds_of_sample(sample as f64));
+        Ok(PairTdoaMeasurement { node_a, node_b, tdoa_s, pick_sigma_s, contributing_onset_frames, first_detected_onset_reference_s })
     }
 
     fn classify_cluster_window(

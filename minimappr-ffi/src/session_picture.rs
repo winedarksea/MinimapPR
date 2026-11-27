@@ -1,8 +1,8 @@
 //! `FieldSessionPicture`: what the session knows, for the live screen and
 //! the `SESSION_PICTURE` dumpsys JSON. Built only from this phone's mirror
 //! of the host's event log, so host and joiners show the same picture:
-//! members and layout positions, bird entities, couple bearings and recent
-//! detections. Folded incrementally; a rewritten log tail (new host term)
+//! members and layout positions, bird entities, couple bearings, calls
+//! ([`calls`]) and recent detections. Folded incrementally; a rewritten log tail (new host term)
 //! rebuilds from scratch.
 //!
 //! Times: `*_reference_s` is the island reference audio clock (logged clock
@@ -21,7 +21,7 @@ use minimappr_core::mesh::clock_mapping::NodeClockMapping;
 use minimappr_core::mesh::config::DEVICE_SAMPLE_RATE_HZ;
 use minimappr_core::mesh::couple_bearing::{couple_frame_hyperbola_point, CoupleBearingConfig};
 use minimappr_core::mesh::event_log::decode_entry;
-use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CoupleBearingRecord, DetectionEvent};
+use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CoupleBearingRecord};
 use minimappr_core::protocol::mesh_messages::{EventLogEntry, SessionMemberRecord};
 use minimappr_core::protocol::session_messages::{ClockModel, LayoutModel};
 use minimappr_core::protocol::wire_codes::BirdEntityState;
@@ -30,16 +30,26 @@ use minimappr_core::protocol::{FieldMessage, NodeId};
 use crate::mesh_device::DeviceState;
 use crate::mesh_device_classification::FieldSpeciesScore;
 
+pub use calls::FieldPictureCall;
+use calls::{picture_calls, PictureCallAggregate, PictureDetectionEntry};
+
+#[path = "session_picture_calls.rs"]
+mod calls;
+
+/// Reference-clock ns as logged → seconds.
+const NANOSECONDS_PER_SECOND: f64 = 1e9;
+
 /// How much history a picture carries (it is polled ~1 Hz and dumped as JSON).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionPictureLimits {
     pub recent_detection_capacity: usize,
     pub recent_couple_bearing_capacity: usize,
+    pub recent_call_capacity: usize,
 }
 
 impl Default for SessionPictureLimits {
     fn default() -> Self {
-        Self { recent_detection_capacity: 50, recent_couple_bearing_capacity: 32 }
+        Self { recent_detection_capacity: 50, recent_couple_bearing_capacity: 32, recent_call_capacity: 50 }
     }
 }
 
@@ -113,8 +123,15 @@ pub struct FieldPictureCoupleBearing {
     pub score: Option<f32>,
     pub bird_entity_id: Option<u64>,
     pub contributing_onset_frames: u32,
+    /// The call's time: its onset when it has one (v5), else the window centre.
     pub centre_reference_s: f64,
     pub centre_session_time_ns: Option<i64>,
+    /// v5: the call onset the clip was centred on, as session time (None
+    /// for an anchorless call or without the clock links).
+    pub call_onset_session_time_ns: Option<i64>,
+    /// v5 diagnostic: first host-detected onset, seconds after the nominal
+    /// clip start (onset − 0.25 s); ≈ 0.25 when the leading edge was caught.
+    pub first_detected_onset_offset_s: Option<f64>,
     /// Near-field branch (y ≥ 0), nearest the vertex first.
     pub hyperbola_points: Vec<FieldCouplePoint>,
     pub event_log_sequence: u64,
@@ -134,6 +151,10 @@ pub struct FieldPictureDetection {
     pub reference_time_s: Option<f64>,
     pub stage1_contrast_db: f32,
     pub event_log_sequence: u64,
+    /// v5: the call the host put this window in (`FieldPictureCall.call_id`).
+    pub call_id: Option<u64>,
+    /// v5: session time of the window's call onset (its anchor).
+    pub anchor_onset_session_time_ns: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -147,8 +168,11 @@ pub struct FieldSessionPicture {
     pub entities: Vec<FieldPictureEntity>,
     /// Oldest first.
     pub couple_bearings: Vec<FieldPictureCoupleBearing>,
-    /// Oldest first.
+    /// Oldest first; one per classification window (debugging).
     pub recent_detections: Vec<FieldPictureDetection>,
+    /// v5: oldest first; one per call, however many windows and phones
+    /// heard it. What the species list should count.
+    pub calls: Vec<FieldPictureCall>,
 }
 
 /// A node's logged clock model: its mapping onto its island's reference.
@@ -180,7 +204,8 @@ pub(crate) struct SessionPictureBuilder {
     island_clock_epochs: BTreeMap<u32, u32>,
     entities: BTreeMap<u64, (BirdEntityUpdate, Option<u32>)>,
     couple_bearings: VecDeque<(u64, CoupleBearingRecord, Option<u32>)>,
-    detections: VecDeque<(u64, DetectionEvent)>,
+    detections: VecDeque<PictureDetectionEntry>,
+    calls: VecDeque<PictureCallAggregate>,
 }
 
 fn species_list(scores: &[minimappr_core::protocol::wire_codes::SpeciesScore]) -> Vec<FieldSpeciesScore> {
@@ -235,14 +260,20 @@ impl SessionPictureBuilder {
                 let logged_epoch = self.island_clock_epochs.get(&record.island_id).copied();
                 push_capped(&mut self.couple_bearings, (sequence, record, logged_epoch), self.limits.recent_couple_bearing_capacity);
             }
-            FieldMessage::DetectionEvent(detection) => push_capped(&mut self.detections, (sequence, detection), self.limits.recent_detection_capacity),
+            FieldMessage::DetectionEvent(detection) => self.push_detection(sequence, detection),
             FieldMessage::QueuedDetectionUpload(upload) => {
                 for detection in upload.detections {
-                    push_capped(&mut self.detections, (sequence, detection), self.limits.recent_detection_capacity);
+                    self.push_detection(sequence, detection);
                 }
             }
+            FieldMessage::CallMembership(membership) => self.apply_call_membership(membership),
             _ => {}
         }
+    }
+
+    fn push_detection(&mut self, event_log_sequence: u64, detection: minimappr_core::protocol::detection_messages::DetectionEvent) {
+        let entry = PictureDetectionEntry { event_log_sequence, detection, call_id: None };
+        push_capped(&mut self.detections, entry, self.limits.recent_detection_capacity);
     }
 
     fn apply_clock_model(&mut self, model: &ClockModel) {
@@ -404,6 +435,10 @@ impl DeviceState {
                     contributing_onset_frames: u32::from(record.contributing_onset_frames),
                     centre_reference_s: record.centre_reference_s,
                     centre_session_time_ns: clocks.session_ns_of_logged_reference_s(record.centre_reference_s, record.island_id, *logged_epoch),
+                    call_onset_session_time_ns: record.call_onset_reference_time_ns.and_then(|onset_ns| {
+                        clocks.session_ns_of_logged_reference_s(onset_ns as f64 / NANOSECONDS_PER_SECOND, record.island_id, *logged_epoch)
+                    }),
+                    first_detected_onset_offset_s: record.first_detected_onset_offset_s,
                     hyperbola_points: hyperbola_points(record, sound_speed_mps, &self.config.couple_bearing),
                     event_log_sequence: *sequence,
                 }
@@ -412,7 +447,8 @@ impl DeviceState {
         let recent_detections = builder
             .detections
             .iter()
-            .map(|(sequence, detection)| {
+            .map(|entry| {
+                let detection = &entry.detection;
                 let species = species_list(&detection.species_scores);
                 let first_sample = detection.window_first_device_sample_index as f64;
                 FieldPictureDetection {
@@ -426,7 +462,11 @@ impl DeviceState {
                     session_time_ns: clocks.session_ns_of_node_sample(detection.node_id, first_sample),
                     reference_time_s: clocks.reference_s_of_node_sample(detection.node_id, first_sample),
                     stage1_contrast_db: detection.stage1_contrast_db,
-                    event_log_sequence: *sequence,
+                    event_log_sequence: entry.event_log_sequence,
+                    call_id: entry.call_id,
+                    anchor_onset_session_time_ns: detection
+                        .anchor_onset_device_sample_index
+                        .and_then(|anchor| clocks.session_ns_of_node_sample(detection.node_id, anchor as f64)),
                 }
             })
             .collect();
@@ -439,6 +479,7 @@ impl DeviceState {
             entities,
             couple_bearings,
             recent_detections,
+            calls: picture_calls(builder, &clocks),
         }
     }
 }

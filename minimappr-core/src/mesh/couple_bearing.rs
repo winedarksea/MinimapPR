@@ -19,10 +19,10 @@
 //! failure, never clamped silently.
 
 use crate::protocol::detection_messages::CoupleBearingRecord;
-use crate::protocol::wire_codes::{FrequencyBandHz, SpeciesScore};
+use crate::protocol::wire_codes::FrequencyBandHz;
 use crate::protocol::NodeId;
 
-use super::call_pipeline_types::{CallContext, CallLocalizationRequest, ClipSetLocalizer};
+use super::call_pipeline_types::{CallContext, CallLocalizationRequest, ClipSetLocalizer, LocalizedCallRecord};
 
 pub use super::couple_tdoa_picks::{combine_pair_picks, CombinedPairTdoa, PairTdoaPick};
 
@@ -133,6 +133,9 @@ pub struct PairTdoaMeasurement {
     pub tdoa_s: f64,
     pub pick_sigma_s: f64,
     pub contributing_onset_frames: usize,
+    /// The earliest onset frame the host detected in the clips, on the
+    /// island reference clock (None: this localizer does not detect onsets).
+    pub first_detected_onset_reference_s: Option<f64>,
 }
 
 /// Which end of the couple's line the source is on.
@@ -225,6 +228,7 @@ pub struct CoupleBearingEstimate {
     pub baseline_sigma_m: f64,
     pub cone: CoupleCone,
     pub contributing_onset_frames: usize,
+    pub first_detected_onset_reference_s: Option<f64>,
 }
 
 impl CoupleBearingEstimate {
@@ -235,20 +239,20 @@ impl CoupleBearingEstimate {
         })
     }
 
-    pub fn wire_record(
-        &self,
-        call_id: u64,
-        island_id: u32,
-        centre_reference_s: f64,
-        species_belief: &[SpeciesScore],
-        bird_entity_id: Option<u64>,
-    ) -> CoupleBearingRecord {
+    /// The logged record for `call`. Its time is the call onset when the call
+    /// has one, else the clip window centre; the first-onset offset is read
+    /// from the nominal clip start (onset − `clip_pre_onset_s`).
+    pub fn wire_record(&self, call: &LocalizedCallRecord, clip_pre_onset_s: f64, bird_entity_id: Option<u64>) -> CoupleBearingRecord {
+        let first_detected_onset_offset_s = call
+            .call_onset_reference_s
+            .zip(self.first_detected_onset_reference_s)
+            .map(|(call_onset_s, first_onset_s)| first_onset_s - (call_onset_s - clip_pre_onset_s));
         CoupleBearingRecord {
-            call_id,
-            island_id,
+            call_id: call.call_id,
+            island_id: call.island_id,
             node_a: self.node_a,
             node_b: self.node_b,
-            centre_reference_s,
+            centre_reference_s: call.call_onset_reference_s.unwrap_or(call.centre_reference_s),
             tdoa_s: self.tdoa_s,
             tdoa_sigma_s: self.tdoa_sigma_s,
             baseline_m: self.baseline_m,
@@ -257,8 +261,10 @@ impl CoupleBearingEstimate {
             cone_sigma_rad: self.cone.cone_sigma_rad,
             nearer_node: self.nearer_node(),
             contributing_onset_frames: u16::try_from(self.contributing_onset_frames).unwrap_or(u16::MAX),
-            species_belief: species_belief.to_vec(),
+            species_belief: call.species_belief.clone(),
             bird_entity_id,
+            call_onset_reference_time_ns: call.call_onset_reference_s.map(reference_seconds_to_ns),
+            first_detected_onset_offset_s,
         }
     }
 }
@@ -294,7 +300,14 @@ pub fn estimate_couple_bearing(
         baseline_sigma_m,
         cone,
         contributing_onset_frames: measurement.contributing_onset_frames,
+        first_detected_onset_reference_s: measurement.first_detected_onset_reference_s,
     })
+}
+
+/// Reference-clock seconds as the integer ns logged records carry.
+pub fn reference_seconds_to_ns(reference_s: f64) -> i64 {
+    const NANOSECONDS_PER_SECOND: f64 = 1e9;
+    (reference_s * NANOSECONDS_PER_SECOND).round() as i64
 }
 
 #[cfg(test)]

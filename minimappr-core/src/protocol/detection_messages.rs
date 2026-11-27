@@ -20,6 +20,38 @@ pub struct DetectionEvent {
     pub species_scores: Vec<SpeciesScore>,
     pub stage1_contrast_db: f32,
     pub stage1_active_band: Option<FrequencyBandHz>,
+    /// Appended in protocol minor 3 (append-only rule, `field_message`): the
+    /// window's call onset on the node's device clock (its strongest
+    /// Stage-1 trigger; a hop window's strongest onset). The host matches
+    /// phones and centres clips on it. None: no onset in the window.
+    #[serde(default)]
+    pub anchor_onset_device_sample_index: Option<u64>,
+    /// Minor 3: Stage-1 onsets inside the window, ascending and capped
+    /// (`ClassificationWindowConfig::maximum_reported_onsets_per_window`), so
+    /// the host can match a song whose loudest note differs per phone.
+    #[serde(default)]
+    pub onset_device_sample_indices: Option<Vec<u64>>,
+}
+
+/// Host -> session (rides the event log, minor 3): which call one accepted
+/// detection belongs to. The host logs one per accepted detection, right
+/// after it, so every phone's picture can list calls rather than windows.
+/// A call's later memberships may carry an earlier anchor or flip
+/// `localizable` on; readers fold them (earliest anchor, any localizable).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallMembership {
+    pub call_id: u64,
+    /// None when the detecting node had no island yet (no clock to place it).
+    pub island_id: Option<u32>,
+    /// The call's onset so far (earliest member anchor) on the island
+    /// reference clock, in ns. None: no member carried an anchor.
+    pub anchor_reference_time_ns: Option<i64>,
+    pub member_node_id: NodeId,
+    pub member_local_sequence: u64,
+    pub top_label_id: Option<u32>,
+    /// False while every member scored below the localize-to-track
+    /// threshold: the call is listed but never localized.
+    pub localizable: bool,
 }
 
 /// Host -> island node: is your audio around this index usable?
@@ -200,14 +232,16 @@ pub struct BirdEntityUpdate {
 /// heard by exactly two chirp-synced mono phones (plan §Couples). One TDOA
 /// gives a cone about the line node A → node B; `cone_angle_rad` ∈ [0, π] is
 /// measured from that line's direction (0 = end-fire beyond B, π/2 =
-/// broadside, π = beyond A), mirror-ambiguous about it. Kind 34, minor 2.
+/// broadside, π = beyond A), mirror-ambiguous about it. Kind 34, minor 2;
+/// onset fields appended in minor 3.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoupleBearingRecord {
     pub call_id: u64,
     pub island_id: u32,
     pub node_a: NodeId,
     pub node_b: NodeId,
-    /// Call centre on the island reference clock (s).
+    /// Call time on the island reference clock (s): the call onset when the
+    /// call has one (minor 3), else the shared window's centre.
     pub centre_reference_s: f64,
     /// arrival(A) − arrival(B), island reference clock (s): positive when
     /// the source is toward B. Far field: cos(cone_angle_rad) = c·τ / d.
@@ -228,6 +262,17 @@ pub struct CoupleBearingRecord {
     pub species_belief: Vec<SpeciesScore>,
     /// The entity the call bound to (None: entity tracking produced none).
     pub bird_entity_id: Option<u64>,
+    /// Appended in minor 3. The call onset (earliest member anchor) on the
+    /// island reference clock, in ns; `centre_reference_s` then carries the
+    /// same instant. None: an anchorless call, timed by its window centre.
+    #[serde(default)]
+    pub call_onset_reference_time_ns: Option<i64>,
+    /// Minor 3 diagnostic: the first onset the host detected in the clips,
+    /// in seconds after the nominal clip start (call onset −
+    /// `ClipFetchConfig::clip_pre_onset_s`). About that pre-onset span
+    /// (0.25 s) when the call's leading edge was captured.
+    #[serde(default)]
+    pub first_detected_onset_offset_s: Option<f64>,
 }
 
 /// Node -> host after solo fallback: detections held while disconnected.

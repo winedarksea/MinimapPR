@@ -34,6 +34,10 @@ pub struct LocalClassification {
     pub species_scores: Vec<SpeciesScore>,
     pub stage1_contrast_db: f32,
     pub stage1_active_band: Option<FrequencyBandHz>,
+    /// The window's call onset and its Stage-1 onsets (device clock), as
+    /// the scheduler reported them; they ride the `DetectionEvent`.
+    pub anchor_onset_device_sample_index: Option<u64>,
+    pub onset_device_sample_indices: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -325,6 +329,8 @@ impl FieldNodeStateMachine {
             species_scores: classification.species_scores,
             stage1_contrast_db: classification.stage1_contrast_db,
             stage1_active_band: classification.stage1_active_band,
+            anchor_onset_device_sample_index: classification.anchor_onset_device_sample_index,
+            onset_device_sample_indices: Some(classification.onset_device_sample_indices),
         };
         self.outbox.push(detection.clone());
         if !self.link.connected() {

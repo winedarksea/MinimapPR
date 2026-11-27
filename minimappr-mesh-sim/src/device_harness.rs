@@ -35,6 +35,9 @@ pub struct SimulatedDevice {
     pub listening_rounds: BTreeSet<u32>,
     pub round_arrivals: BTreeMap<u32, Vec<ChirpArrival>>,
     pub chirp_direction_enabled: bool,
+    /// Device-clock start of the last window this device classified: a
+    /// later trigger it covers is absorbed, as the phone scheduler does.
+    pub last_classified_window_first_sample: Option<u64>,
 }
 
 impl SimulatedDevice {
@@ -53,6 +56,7 @@ impl SimulatedDevice {
             listening_rounds: BTreeSet::new(),
             round_arrivals: BTreeMap::new(),
             chirp_direction_enabled: false,
+            last_classified_window_first_sample: None,
         }
     }
 }

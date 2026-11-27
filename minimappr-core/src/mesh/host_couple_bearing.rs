@@ -20,7 +20,7 @@ impl FieldHostStateMachine {
             // One entity per call: `entity_update_for` just assigned this id.
             Some(self.next_bird_entity_id)
         };
-        let wire = estimate.wire_record(record.call_id, record.island_id, record.centre_reference_s, &record.species_belief, bird_entity_id);
+        let wire = estimate.wire_record(record, self.config.clip_fetch.clip_pre_onset_s, bird_entity_id);
         self.append(&FieldMessage::CoupleBearing(wire));
     }
 }

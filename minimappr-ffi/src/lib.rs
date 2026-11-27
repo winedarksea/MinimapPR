@@ -10,9 +10,9 @@
 //! - [`mesh_device`]: one phone in a LAN session (node, optional host, session
 //!   clock, chirp listener), stepped by the shell with local monotonic time.
 //! - [`mesh_device_classification`]: classification windows, 32 kHz BirdNET
-//!   input and classifier reports (v4).
-//! - [`session_picture`]: nodes, entities, couple bearings and detections
-//!   from the mirrored event log (v4).
+//!   input and classifier reports (v4; window call onsets v5).
+//! - [`session_picture`]: nodes, entities, couple bearings, calls and
+//!   detections from the mirrored event log (v4; calls v5).
 //!
 //! Field messages cross the boundary only as encoded frames (`Vec<u8>`), so
 //! the message enum never has to be mirrored in UniFFI types.
@@ -41,7 +41,10 @@ pub use error::FieldFfiError;
 /// Version of this FFI surface; bump on any breaking signature change so the
 /// shell can refuse a mismatched native library at startup.
 /// 4: classification windows/reports, `session_picture`, `NotInSession` error.
-pub const FIELD_FFI_SURFACE_VERSION: u32 = 4;
+/// 5: window call onset + onset list (`ClassificationWindowReady`,
+///    `FieldClassificationWindow`), picture `calls`, detection call ids and
+///    anchors, couple-bearing call onset and first-onset offset.
+pub const FIELD_FFI_SURFACE_VERSION: u32 = 5;
 
 /// Lets the shell verify the native library loaded and matches its bindings.
 #[uniffi::export]

@@ -24,6 +24,11 @@ pub struct ClassificationWindowConfig {
     /// the queue only grows if the caller stops taking windows; past this
     /// the newest trigger is dropped (the earlier calls keep their windows).
     pub maximum_pending_window_starts: usize,
+    /// Stage-1 onsets a window reports with its detection (strongest flux
+    /// first, then in time order). The host matches a call across phones on
+    /// any of them, so a song's notes all count; past this the faintest are
+    /// dropped to keep a `DetectionEvent` small on the wire.
+    pub maximum_reported_onsets_per_window: usize,
 }
 
 impl Default for ClassificationWindowConfig {
@@ -34,6 +39,7 @@ impl Default for ClassificationWindowConfig {
             hop_seconds: 3.0,
             minimum_post_trigger_coverage_seconds: 1.0,
             maximum_pending_window_starts: 4,
+            maximum_reported_onsets_per_window: 8,
         }
     }
 }

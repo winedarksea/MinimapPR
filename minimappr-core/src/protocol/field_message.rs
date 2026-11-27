@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::detection_messages::{
-    BirdEntityUpdate, ClipPayload, CoupleBearingRecord, ClipPayloadChunk, ClipRequest, DetectionEvent, DoaBearing,
+    BirdEntityUpdate, CallMembership, ClipPayload, CoupleBearingRecord, ClipPayloadChunk, ClipRequest, DetectionEvent, DoaBearing,
     LocoOcclusionRequest, LocoRescoredSpecies, QueuedDetectionUpload, ReadinessAnswer,
     ReadinessQuery, TapToHearPayload, TapToHearRequest,
 };
@@ -31,7 +31,9 @@ use super::session_messages::{
 pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 /// 1: `ChirpArrivalReport.reporter_attitude` appended.
 /// 2: kind 34 `CoupleBearing` (two-phone cone bearing, logged).
-pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 2;
+/// 3: `DetectionEvent` anchor onset + onset list, `CoupleBearingRecord` call
+///    onset + first-onset offset appended; kind 35 `CallMembership` (logged).
+pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireHeader {
@@ -160,6 +162,8 @@ field_messages! {
     33 => TransportNotice(TransportNotice),
     // Field app skeleton A: preliminary two-phone (couple) cone bearing.
     34 => CoupleBearing(CoupleBearingRecord),
+    // Field app round 2 A: which call each accepted detection joined.
+    35 => CallMembership(CallMembership),
 }
 
 impl FieldMessage {

@@ -1,6 +1,7 @@
-//! FFI surface v4 end to end: classification windows (parity with the PWA's
-//! scheduler), fake-classifier reports → DetectionEvents in the log, and a
-//! two-phone couple bearing that reaches host and joiner session pictures.
+//! FFI surface v5 end to end: classification windows (parity with the PWA's
+//! scheduler) with their call onsets, fake-classifier reports →
+//! DetectionEvents and call memberships in the log, and a two-phone couple
+//! bearing per call that reaches host and joiner session pictures.
 
 mod support;
 
@@ -27,6 +28,15 @@ const COUPLE_SOURCE_RANGE_M: f64 = 8.0;
 const COUPLE_CALL_STARTS_S: [f64; 3] = [20.0, 27.0, 34.0];
 const COUPLE_CALL_AMPLITUDE: f32 = 0.05;
 const COUPLE_SESSION_SECONDS: i64 = 45;
+/// Onset-centred clips: the clip's nominal start is the call onset minus
+/// `ClipFetchConfig::clip_pre_onset_s` (0.25 s), so a caught leading edge
+/// reads near 0.25 s. The Stage-1 trigger opens a hop or two into the first
+/// note and host onset frames sit within a frame of a note start, hence the
+/// tolerance.
+const EXPECTED_FIRST_ONSET_OFFSET_S: f64 = 0.25;
+const FIRST_ONSET_OFFSET_TOLERANCE_S: f64 = 0.1;
+/// Four 0.12 s notes 0.25 s apart (`support::synthetic_acoustic_pair`).
+const SYNTHETIC_CALL_DURATION_S: f64 = 0.87;
 /// σ honesty: the fraction of bearings within this many σ of the truth.
 const SIGMA_HONESTY_MULTIPLE: f64 = 2.0;
 const MINIMUM_WITHIN_SIGMA_HONESTY_FRACTION: f64 = 0.85;
@@ -140,6 +150,39 @@ fn assert_couple_picture(picture: &FieldSessionPicture, source: [f64; 2], who: &
     assert!(bearing.bird_entity_id.is_some(), "{who}: bound to an entity");
     assert!(!bearing.hyperbola_points.is_empty(), "{who}");
     assert!(bearing.centre_session_time_ns.is_some(), "{who}: session time of the call");
+    assert_eq!(bearing.call_onset_session_time_ns, bearing.centre_session_time_ns, "{who}: an anchored call is timed by its onset");
+    // Every first host onset is a note of the call (none before it), and
+    // the leading edge itself is caught at least once. Measured: call 1 reads
+    // 0.21 s; calls 2 and 3 read 0.73 and 0.47 s, i.e. the host's onset
+    // detection first fires on note 3 / note 2 of four identical notes even
+    // though note 1 is in the clip (open question for the bench).
+    let offsets: Vec<f64> = picture
+        .couple_bearings
+        .iter()
+        .map(|bearing| bearing.first_detected_onset_offset_s.unwrap_or_else(|| panic!("{who}: no first-onset offset: {bearing:#?}")))
+        .collect();
+    for offset_s in &offsets {
+        assert!(*offset_s >= EXPECTED_FIRST_ONSET_OFFSET_S - FIRST_ONSET_OFFSET_TOLERANCE_S, "{who}: an onset before the call at {offset_s:.3} s: {offsets:?}");
+        assert!(*offset_s <= EXPECTED_FIRST_ONSET_OFFSET_S + SYNTHETIC_CALL_DURATION_S, "{who}: first onset after the call at {offset_s:.3} s: {offsets:?}");
+    }
+    assert!(
+        offsets.iter().any(|offset_s| (offset_s - EXPECTED_FIRST_ONSET_OFFSET_S).abs() <= FIRST_ONSET_OFFSET_TOLERANCE_S),
+        "{who}: no bearing caught a call's leading edge: {offsets:?}"
+    );
+    // Calls, not windows: one per call however many windows classified it.
+    assert_eq!(picture.calls.len(), COUPLE_CALL_STARTS_S.len(), "{who}: one call per call: {:#?}", picture.calls);
+    assert!(picture.recent_detections.len() >= picture.calls.len(), "{who}");
+    for call in &picture.calls {
+        // Phones that *classified* the call: the rota can leave one off duty.
+        assert!(!call.heard_by_node_ids.is_empty() && call.heard_by_node_ids.iter().all(|node| [HOST_NODE_ID, JOINER_NODE_ID].contains(node)), "{who}: {call:#?}");
+        assert_eq!(call.label_id, Some(ROBIN_LABEL_ID), "{who}");
+        assert!(call.localizable && call.onset_session_time_ns.is_some(), "{who}: {call:#?}");
+        assert_eq!(call.couple_bearing_call_id, Some(call.call_id), "{who}: each call has its bearing");
+    }
+    assert!(
+        picture.recent_detections.iter().all(|detection| detection.call_id.is_some_and(|id| picture.calls.iter().any(|call| call.call_id == id))),
+        "{who}: every detection is listed under a call"
+    );
     let detection = picture.recent_detections.last().unwrap_or_else(|| panic!("{who}: no detection"));
     assert_eq!(detection.label_id, Some(ROBIN_LABEL_ID));
     assert!(detection.session_time_ns.is_some(), "{who}: detection session time: {detection:#?}");
@@ -179,11 +222,15 @@ fn couple_bearing_from_classified_calls_reaches_host_and_joiner_pictures() {
     assert_eq!(host_picture.couple_bearings, joiner_picture.couple_bearings.iter().map(|bearing| {
         // Session-time conversions run on each phone's own clocks.
         let mut own = bearing.clone();
-        own.centre_session_time_ns = host_picture.couple_bearings.iter().find(|b| b.call_id == bearing.call_id).and_then(|b| b.centre_session_time_ns);
+        let host_bearing = host_picture.couple_bearings.iter().find(|b| b.call_id == bearing.call_id);
+        own.centre_session_time_ns = host_bearing.and_then(|b| b.centre_session_time_ns);
+        own.call_onset_session_time_ns = host_bearing.and_then(|b| b.call_onset_session_time_ns);
         own
     }).collect::<Vec<_>>(), "host and joiner mirror the same bearings");
     let session_time_disagreement_ns = (host_picture.recent_detections[0].session_time_ns.unwrap() - joiner_picture.recent_detections[0].session_time_ns.unwrap()).abs();
     assert!(session_time_disagreement_ns < 5_000_000, "detection session time differs by {session_time_disagreement_ns} ns between phones");
+    let call_ids = |picture: &FieldSessionPicture| picture.calls.iter().map(|call| call.call_id).collect::<Vec<_>>();
+    assert_eq!(call_ids(&host_picture), call_ids(&joiner_picture), "host and joiner list the same calls");
 }
 
 /// σ honesty over the real LAN envelopes, chirp-synced clocks and onset
@@ -217,8 +264,16 @@ fn a_joiner_before_clock_lock_refuses_classification_reports() {
     use minimappr_ffi::error::FieldFfiError;
     use minimappr_ffi::mesh_device_classification::FieldClassificationWindow;
     let joiner = FieldMeshDevice::new(setup(JOINER_NODE_ID, FieldDeviceRole::Joiner, [0; 16], true), tuning(), 0).expect("device");
-    let window = FieldClassificationWindow { first_device_sample_index: 0, sample_count: 144_000, stage1_contrast_db: 12.0, active_band_low_hz: 2_000.0, active_band_high_hz: 5_000.0 };
-    let result = joiner.report_classification(0, window, vec![FieldSpeciesScore { label_id: ROBIN_LABEL_ID, score: ROBIN_SCORE }]);
+    let window = FieldClassificationWindow {
+        first_device_sample_index: 0,
+        sample_count: 144_000,
+        stage1_contrast_db: 12.0,
+        active_band_low_hz: 2_000.0,
+        active_band_high_hz: 5_000.0,
+        anchor_onset_device_sample_index: Some(24_000),
+        onset_device_sample_indices: vec![24_000],
+    };
+    let result = joiner.report_classification(0, window.clone(), vec![FieldSpeciesScore { label_id: ROBIN_LABEL_ID, score: ROBIN_SCORE }]);
     assert!(matches!(result, Err(FieldFfiError::NotInSession { .. })), "{result:?}");
     let empty = joiner.report_classification(0, window, Vec::new());
     assert!(matches!(empty, Err(FieldFfiError::InvalidArgument { .. })));

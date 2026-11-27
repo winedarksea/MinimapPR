@@ -45,6 +45,7 @@ pub enum FieldStage1Event {
     /// `FieldMeshDevice` only: a 3 s window (48 kHz device samples) is fully
     /// buffered. Fetch it with `classification_window_pcm` and classify it
     /// when `on_duty` (the host's classification rota; true without one).
+    /// Echo every field except `on_duty` back in `FieldClassificationWindow`.
     ClassificationWindowReady {
         first_device_sample_index: u64,
         sample_count: u32,
@@ -52,6 +53,11 @@ pub enum FieldStage1Event {
         active_band_low_hz: f32,
         active_band_high_hz: f32,
         on_duty: bool,
+        /// v5: the window's call onset (device clock): its strongest Stage-1
+        /// trigger, or a hop window's strongest onset; None without one.
+        anchor_onset_device_sample_index: Option<u64>,
+        /// v5: Stage-1 onsets inside the window, ascending, capped at 8.
+        onset_device_sample_indices: Vec<u64>,
     },
 }
 

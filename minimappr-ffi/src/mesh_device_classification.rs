@@ -1,4 +1,5 @@
-//! On-phone classification seam of `FieldMeshDevice` (FFI surface v4):
+//! On-phone classification seam of `FieldMeshDevice` (FFI surface v4; the
+//! window's call onset and onset list since v5):
 //!
 //! 1. `push_capture_block` also runs the shared window scheduler
 //!    (`minimappr_core::field_classification`, the PWA's own) and emits
@@ -30,14 +31,20 @@ pub struct FieldSpeciesScore {
 }
 
 /// The window a classification belongs to, as `ClassificationWindowReady`
-/// announced it (device clock, 48 kHz samples).
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+/// announced it (device clock, 48 kHz samples). The shell echoes every
+/// field back unchanged: the onset fields are what the host matches phones
+/// on and centres the call's clip at.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FieldClassificationWindow {
     pub first_device_sample_index: u64,
     pub sample_count: u32,
     pub stage1_contrast_db: f32,
     pub active_band_low_hz: f32,
     pub active_band_high_hz: f32,
+    /// v5: `ClassificationWindowReady.anchor_onset_device_sample_index`.
+    pub anchor_onset_device_sample_index: Option<u64>,
+    /// v5: `ClassificationWindowReady.onset_device_sample_indices`.
+    pub onset_device_sample_indices: Vec<u64>,
 }
 
 /// Scheduler, resampler and counters for the classification seam.
@@ -79,7 +86,10 @@ impl DeviceState {
             self.buffer.next_device_sample_index(),
             self.buffer.stage1_trigger_is_open(),
         );
-        if let Some(window) = due {
+        if let Some(mut window) = due {
+            let window_end = window.first_device_sample_index + window.sample_count as u64;
+            let onsets = self.buffer.stage1_onsets_in_device_range(window.first_device_sample_index, window_end);
+            self.classification.scheduler.attach_stage1_onsets(&mut window, &onsets);
             self.classification.windows_announced += 1;
             // No node yet (joiner before clock lock) means no rota: classify.
             let on_duty = self.node.as_ref().is_none_or(|node| node.has_classification_duty(window.first_device_sample_index));
@@ -90,6 +100,8 @@ impl DeviceState {
                 active_band_low_hz: window.stage1_active_band_hz.0,
                 active_band_high_hz: window.stage1_active_band_hz.1,
                 on_duty,
+                anchor_onset_device_sample_index: window.anchor_onset_device_sample_index,
+                onset_device_sample_indices: window.onset_device_sample_indices,
             });
         }
         events
@@ -168,6 +180,8 @@ impl FieldMeshDevice {
             species_scores: scores,
             stage1_contrast_db: window.stage1_contrast_db,
             stage1_active_band: Some(FrequencyBandHz { low_hz: window.active_band_low_hz, high_hz: window.active_band_high_hz }),
+            anchor_onset_device_sample_index: window.anchor_onset_device_sample_index,
+            onset_device_sample_indices: window.onset_device_sample_indices,
         };
         state.classification.classifications_reported += 1;
         let node_actions = state.step_node(session_ms, NodeInput::ClassifierFired(classification));

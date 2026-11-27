@@ -19,9 +19,11 @@ impl FieldHostStateMachine {
         self.sync.note_detection(detection.node_id, now_ms, &self.config);
         let present = self.present_nodes(now_ms);
         let mut calls = std::mem::take(&mut self.calls);
-        let messages = calls.on_detection(detection, &self.call_context(&present), now_ms);
+        let intake = calls.on_detection(detection, &self.call_context(&present), now_ms);
         self.calls = calls;
-        messages.into_iter().map(HostAction::Send).collect()
+        // Right after the detection, so every mirror lists it under its call.
+        self.append(&FieldMessage::CallMembership(intake.membership));
+        intake.messages.into_iter().map(HostAction::Send).collect()
     }
 
     /// A rival host's announcement: the higher term wins; on a tie the
