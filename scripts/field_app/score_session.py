@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Score a two-phone session against the clips play_test_calls.py played.
+
+Reads SESSION_PICTURE pulls (JSONL from --pulls, live from both phones with
+--pull/--watch-s, or saved dumpsys text with --raw-dump ROLE=PATH plus
+--clock-offset-s), maps session time onto the Mac clock (see
+session_clock_mapping.py), matches detections to clips, and reports:
+
+- per phone: species top-1 hit rate, any-rank hits, false detections
+  (wrong species inside a clip + detections outside every clip), ambience
+  detections, classifier latency and dropped windows;
+- with --phone-a-xy/--phone-b-xy/--speaker-xy (metres, local frame): each
+  couple bearing's cone-angle error, both mirror rays' errors and which side
+  was right, the TDOA error against σ, and whether nearer_node was right.
+
+Examples:
+  score_session.py --playlist-log data/field_app/X_playback.jsonl --pulls data/field_app/X_pulls.jsonl
+  score_session.py --playlist-log L.jsonl --pulls P.jsonl --pull   # one more live pull first
+  score_session.py --playlist-log L.jsonl --pulls P.jsonl \\
+      --phone-a-xy 0,0 --phone-b-xy 1.5,0 --speaker-xy 0.75,2.5 --json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+import time
+from pathlib import Path
+
+from birdnet_v3_label_lookup import BirdnetV3LabelTable, load_birdnet_v3_label_table, resolve_label_csv_path
+from couple_bearing_geometry import DEFAULT_SIGMA_MULTIPLE, DEFAULT_TEMPERATURE_C, speed_of_sound_m_per_s
+from session_clock_mapping import PullClockSample, estimate_session_to_mac_offset, manual_offset
+from session_picture_parsing import parse_session_picture
+from session_picture_pulls import (
+    DEFAULT_POLL_INTERVAL_S, append_records, load_lab_config_with_roles, pull_all, pull_record_from_raw_dump, read_pull_records,
+)
+from session_scoring import (
+    DEFAULT_CLASSIFICATION_WINDOW_S, DEFAULT_MATCH_TOLERANCE_S, GeometryInput, MatchSettings,
+    played_clips_from_log, refine_offset_by_alignment, score_bearings, score_phone_detections,
+)
+
+ROLE_HOST = "host"
+ROLE_JOINER = "join"
+SESSION_ROLES = (ROLE_HOST, ROLE_JOINER)
+# A saved dump has no bracket; assume this much uncertainty unless told otherwise.
+DEFAULT_MANUAL_OFFSET_HALF_WIDTH_S = 0.5
+
+
+def parse_xy(text: str) -> tuple[float, float]:
+    try:
+        east, north = (float(part) for part in text.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"expected 'east,north' metres, got {text!r}") from error
+    return east, north
+
+
+def read_playlist_log(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def summarise_session(
+    pull_records: list[dict],
+    playlist_records: list[dict],
+    label_table: BirdnetV3LabelTable | None,
+    settings: MatchSettings,
+    clock_override: tuple[float, float] | None = None,
+    offset_search_s: float | None = None,
+    use_refined_offset: bool = False,
+    geometry: dict | None = None,
+) -> dict:
+    """Pure scoring core (no adb): pulls + playlist log → report dict.
+
+    ``geometry``: {"phone_a_xy", "phone_b_xy", "speaker_xy", "phone_a_role",
+    "speed_of_sound_m_per_s", "sigma_multiple"}.
+    """
+    clips = played_clips_from_log(playlist_records)
+    node_id_by_role: dict[str, int] = {}
+    classifier_by_role = {}
+    detections_by_key = {}
+    bearings_by_key = {}
+    clock_samples = []
+    for record in pull_records:
+        if record.get("session_picture") is None:
+            continue
+        picture = parse_session_picture(record["session_picture"], record.get("sync_status"))
+        role = record.get("role")
+        if picture.self_node_id is not None and role:
+            node_id_by_role[role] = picture.self_node_id
+        if picture.classifier is not None and role:
+            classifier_by_role[role] = picture.classifier
+        for detection in picture.recent_detections:
+            detections_by_key.setdefault(detection.deduplication_key(), detection)
+        for bearing in picture.couple_bearings:
+            bearings_by_key.setdefault(bearing.deduplication_key(), bearing)
+        if picture.session_time_s is not None and record.get("mac_before_s") is not None:
+            clock_samples.append(PullClockSample(record["mac_before_s"], record["mac_after_s"], picture.session_time_s))
+    detections = list(detections_by_key.values())
+    bearings = list(bearings_by_key.values())
+
+    if clock_override is not None:
+        clock = manual_offset(*clock_override)
+    else:
+        clock = estimate_session_to_mac_offset(clock_samples)
+    report: dict = {"clip_count": len(clips), "pull_count": len(pull_records), "detection_count": len(detections), "node_id_by_role": node_id_by_role}
+    if clock is None:
+        report["error"] = "no pull carried both a Mac bracket and a picture session_time_ns; pass --clock-offset-s"
+        return report
+    report["clock"] = {"offset_s": clock.offset_s, "half_width_s": clock.half_width_s, "samples": clock.sample_count, "offset_spread_s": clock.offset_spread_s, "method": clock.method}
+    if offset_search_s:
+        refined_offset, refined_matches = refine_offset_by_alignment(detections, clips, clock, settings, label_table, offset_search_s)
+        report["clock"]["refined_offset_s"] = refined_offset
+        report["clock"]["refined_offset_delta_s"] = refined_offset - clock.offset_s
+        report["clock"]["refined_species_matches"] = refined_matches
+        if use_refined_offset:
+            clock = manual_offset(refined_offset, settings.match_tolerance_s)
+            report["clock"]["applied"] = "refined"
+
+    role_by_node_id = {node_id: role for role, node_id in node_id_by_role.items()}
+    node_ids = sorted({d.node_id for d in detections if d.node_id is not None} | set(role_by_node_id))
+    phones = []
+    for node_id in node_ids:
+        role = role_by_node_id.get(node_id, f"node {node_id}")
+        node_detections = [d for d in detections if d.node_id == node_id]
+        phone = score_phone_detections(role, node_id, node_detections, clips, clock, settings, label_table, classifier_by_role.get(role))
+        latencies = [d.classifier_latency_ms for d in node_detections if d.classifier_latency_ms is not None]
+        health = phone.classifier
+        phones.append({
+            "role": role, "node_id": node_id,
+            "bird_clips_played": phone.bird_clips_played, "clips_with_any_detection": phone.clips_with_any_detection,
+            "top1_hits": phone.top1_hits, "top1_hit_rate": phone.top1_hit_rate, "any_rank_hits": phone.any_rank_hits,
+            "false_detections": phone.false_detections, "wrong_species_detections": phone.wrong_species_detections,
+            "unmatched_detections": phone.unmatched_detections, "ambience_detections": phone.ambience_detections,
+            "detection_delay_s_median": statistics.median(phone.detection_delays_s) if phone.detection_delays_s else None,
+            "detection_latency_ms_mean": statistics.fmean(latencies) if latencies else None,
+            "detection_latency_ms_max": max(latencies) if latencies else None,
+            "classifier": None if health is None else {
+                "model_loaded": health.model_loaded, "windows_classified": health.windows_classified,
+                "windows_dropped": health.windows_dropped, "latency_ms_mean": health.latency_ms_mean,
+                "latency_ms_max": health.latency_ms_max, "latency_ms_last": health.latency_ms_last,
+            },
+            "clips": phone.clip_outcomes,
+        })
+    report["phones"] = phones
+    unattributed = [d for d in detections if d.node_id is None]
+    if unattributed:
+        report["detections_without_node_id"] = len(unattributed)
+
+    if geometry is not None:
+        phone_b_role = next(role for role in SESSION_ROLES if role != geometry["phone_a_role"])
+        positions = {}
+        for role, xy in ((geometry["phone_a_role"], geometry["phone_a_xy"]), (phone_b_role, geometry["phone_b_xy"])):
+            if role in node_id_by_role:
+                positions[node_id_by_role[role]] = xy
+        report["bearings"] = score_bearings(
+            bearings, clips, clock,
+            GeometryInput(positions, geometry["speaker_xy"], geometry["speed_of_sound_m_per_s"], geometry["sigma_multiple"]),
+            settings, label_table,
+        )
+        report["bearings"]["sigma_multiple"] = geometry["sigma_multiple"]
+        report["bearings"]["phone_a"] = {"role": geometry["phone_a_role"], "node_id": node_id_by_role.get(geometry["phone_a_role"])}
+        report["bearings"]["phone_b"] = {"role": phone_b_role, "node_id": node_id_by_role.get(phone_b_role)}
+    else:
+        report["bearings"] = {"bearing_count": len(bearings), "note": "pass --phone-a-xy/--phone-b-xy/--speaker-xy to score"}
+    return report
+
+
+def _format(value, digits: int = 1, suffix: str = "") -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        return f"{value:.{digits}f}{suffix}"
+    return f"{value}{suffix}"
+
+
+def format_report(report: dict) -> str:
+    lines = [f"clips {report['clip_count']}, pulls {report['pull_count']}, unique detections {report['detection_count']}"]
+    if "error" in report:
+        return "\n".join(lines + [f"ERROR: {report['error']}"])
+    clock = report["clock"]
+    lines.append(f"clock: mac = session + {clock['offset_s']:.3f} s (±{clock['half_width_s'] * 1e3:.0f} ms, {clock['samples']} samples, spread {clock['offset_spread_s'] * 1e3:.0f} ms, {clock['method']})")
+    if "refined_offset_s" in clock:
+        lines.append(f"  alignment cross-check: best offset {clock['refined_offset_delta_s']:+.2f} s from bracket ({clock['refined_species_matches']} species matches){' [applied]' if clock.get('applied') else ''}")
+    lines.append("")
+    lines.append(f"{'phone':10s} {'node':>6s} {'top1':>9s} {'any':>5s} {'false':>6s} {'unmatch':>8s} {'ambnc':>6s} {'lat ms':>8s} {'max ms':>8s} {'drops':>6s} {'windows':>8s}")
+    for phone in report["phones"]:
+        health = phone["classifier"] or {}
+        rate = phone["top1_hit_rate"]
+        top1 = f"{phone['top1_hits']}/{phone['bird_clips_played']}" + (f" {rate * 100:.0f}%" if rate is not None else "")
+        latency_mean = health.get("latency_ms_mean") or phone["detection_latency_ms_mean"]
+        latency_max = health.get("latency_ms_max") or phone["detection_latency_ms_max"]
+        lines.append(
+            f"{phone['role']:10s} {_format(phone['node_id']):>6s} {top1:>9s} {phone['any_rank_hits']:>5d} {phone['false_detections']:>6d} "
+            f"{phone['unmatched_detections']:>8d} {phone['ambience_detections']:>6d} {_format(latency_mean, 0):>8s} {_format(latency_max, 0):>8s} "
+            f"{_format(health.get('windows_dropped')):>6s} {_format(health.get('windows_classified')):>8s}"
+        )
+    for phone in report["phones"]:
+        lines.append(f"\n{phone['role']} per clip:")
+        for clip in phone["clips"]:
+            mark = "HIT " if clip["hit"] else ("miss" if clip["top1"] else "none")
+            lines.append(f"  {mark} {clip['file']:40s} expected {clip['expected'] or '-':28s} top1 {clip['top1'] or '-'} {_format(clip['top1_score'], 2)}")
+    bearings = report["bearings"]
+    lines.append(f"\ncouple bearings: {bearings.get('bearing_count', 0)}")
+    if "rows" in bearings:
+        lines.append(
+            f"  scored {bearings['scored_count']}, median |cone error| {_format(bearings['median_abs_cone_error_deg'], 1, '°')}, "
+            f"within {bearings.get('sigma_multiple', DEFAULT_SIGMA_MULTIPLE):g}σ {_format(bearings['within_sigma_fraction'], 2)}, τ within σ {_format(bearings['tdoa_within_sigma_fraction'], 2)}, "
+            f"nearer_node right {_format(bearings['nearer_node_correct_fraction'], 2)}, species right {_format(bearings['species_correct_fraction'], 2)}"
+        )
+        lines.append(f"  {'clip':32s} {'rep°':>6s} {'σ°':>5s} {'true°':>6s} {'err°':>6s} {'left°':>6s} {'right°':>6s} {'side':>8s} {'τ ms':>7s} {'trueτ':>7s} {'near':>5s}")
+        for row in bearings["rows"]:
+            if "skipped" in row:
+                lines.append(f"  skipped ({row['skipped']}): node_a {row['node_a']} node_b {row['node_b']}")
+                continue
+            side = f"{row['true_side']}{'✓' if row['matched_ray'] == row['true_side'] else '✗'}"
+            lines.append(
+                f"  {str(row['clip'] or '-')[:32]:32s} {row['reported_cone_deg']:6.1f} {_format(row['reported_sigma_deg']):>5s} {row['true_cone_deg']:6.1f} "
+                f"{row['cone_error_deg']:+6.1f} {row['left_ray_error_deg']:6.1f} {row['right_ray_error_deg']:6.1f} {side:>8s} "
+                f"{_format(row['reported_tdoa_ms'], 3):>7s} {row['true_tdoa_ms']:7.3f} {_format(row['nearer_node_correct']):>5s}"
+            )
+    elif bearings.get("note"):
+        lines.append(f"  {bearings['note']}")
+    return "\n".join(lines)
+
+
+def add_scoring_arguments(parser: argparse.ArgumentParser, include_temperature: bool = True) -> None:
+    """Shared with two_phone_session_e2e.py, which has its own --temperature-c."""
+    group = parser.add_argument_group("scoring")
+    group.add_argument("--classification-window-s", type=float, default=DEFAULT_CLASSIFICATION_WINDOW_S)
+    group.add_argument("--match-tolerance-s", type=float, default=DEFAULT_MATCH_TOLERANCE_S, help="extra slack around each clip (plus the clock uncertainty)")
+    group.add_argument("--offset-search-s", type=float, help="cross-check the clock offset by species alignment within ±this")
+    group.add_argument("--use-refined-offset", action="store_true", help="score with the alignment offset instead of the bracket")
+    group.add_argument("--phone-a-xy", type=parse_xy, help="taped east,north of phone A (m)")
+    group.add_argument("--phone-b-xy", type=parse_xy, help="taped east,north of phone B (m)")
+    group.add_argument("--speaker-xy", type=parse_xy, help="taped east,north of the Mac speaker (m)")
+    group.add_argument("--phone-a-role", choices=SESSION_ROLES, default=ROLE_HOST, help="which phone --phone-a-xy is (B is the other)")
+    if include_temperature:
+        group.add_argument("--temperature-c", type=float, default=DEFAULT_TEMPERATURE_C)
+    group.add_argument("--sigma-multiple", type=float, default=DEFAULT_SIGMA_MULTIPLE)
+
+
+def geometry_from_arguments(arguments: argparse.Namespace) -> dict | None:
+    supplied = [arguments.phone_a_xy, arguments.phone_b_xy, arguments.speaker_xy]
+    if all(value is None for value in supplied):
+        return None
+    if any(value is None for value in supplied):
+        raise SystemExit("--phone-a-xy, --phone-b-xy and --speaker-xy go together")
+    return {
+        "phone_a_xy": arguments.phone_a_xy, "phone_b_xy": arguments.phone_b_xy, "speaker_xy": arguments.speaker_xy,
+        "phone_a_role": arguments.phone_a_role, "speed_of_sound_m_per_s": speed_of_sound_m_per_s(arguments.temperature_c),
+        "sigma_multiple": arguments.sigma_multiple,
+    }
+
+
+def score_from_arguments(arguments: argparse.Namespace, pull_records: list[dict], playlist_log: Path) -> dict:
+    labels_path = resolve_label_csv_path(getattr(arguments, "labels_csv", None))
+    label_table = load_birdnet_v3_label_table(labels_path) if labels_path else None
+    clock_override = None
+    if getattr(arguments, "clock_offset_s", None) is not None:
+        clock_override = (arguments.clock_offset_s, arguments.clock_offset_half_width_s)
+    return summarise_session(
+        pull_records, read_playlist_log(playlist_log), label_table,
+        MatchSettings(arguments.classification_window_s, arguments.match_tolerance_s),
+        clock_override, arguments.offset_search_s, arguments.use_refined_offset, geometry_from_arguments(arguments),
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--playlist-log", type=Path, required=True, help="JSONL written by play_test_calls.py")
+    parser.add_argument("--pulls", type=Path, help="pull JSONL to read (and append to with --pull/--watch-s)")
+    parser.add_argument("--raw-dump", action="append", default=[], metavar="ROLE=PATH", help="saved dumpsys text (needs --clock-offset-s)")
+    parser.add_argument("--clock-offset-s", type=float, help="manual mac_time = session_time + offset")
+    parser.add_argument("--clock-offset-half-width-s", type=float, default=DEFAULT_MANUAL_OFFSET_HALF_WIDTH_S)
+    parser.add_argument("--pull", action="store_true", help="pull both phones once now")
+    parser.add_argument("--watch-s", type=float, help="poll both phones for this long first")
+    parser.add_argument("--interval-s", type=float, default=DEFAULT_POLL_INTERVAL_S)
+    parser.add_argument("--wifi", action="store_true", help="adb over Wi-Fi (devices.json addresses)")
+    parser.add_argument("--host-device", help="devices.json name of the host (default session_roles.host)")
+    parser.add_argument("--joiner-device", help="devices.json name of the joiner (default session_roles.join)")
+    parser.add_argument("--labels-csv", type=Path)
+    parser.add_argument("--json", action="store_true", help="print the report as JSON instead of the table")
+    parser.add_argument("--json-out", type=Path, help="also write the JSON report here")
+    add_scoring_arguments(parser)
+    arguments = parser.parse_args()
+
+    pull_records = read_pull_records(arguments.pulls) if arguments.pulls and arguments.pulls.exists() else []
+    if arguments.pull or arguments.watch_s:
+        if not arguments.pulls:
+            raise SystemExit("--pull/--watch-s need --pulls to append to")
+        config, devices_by_role = load_lab_config_with_roles(arguments.wifi, arguments.host_device, arguments.joiner_device)
+        deadline = time.time() + (arguments.watch_s or 0.0)
+        while True:
+            fresh = pull_all(config, devices_by_role)
+            append_records(arguments.pulls, fresh)
+            pull_records += fresh
+            if time.time() >= deadline:
+                break
+            time.sleep(arguments.interval_s)
+    for entry in arguments.raw_dump:
+        role, _, path = entry.partition("=")
+        if not path:
+            raise SystemExit(f"--raw-dump expects ROLE=PATH, got {entry!r}")
+        pull_records.append(pull_record_from_raw_dump(role, Path(path).read_text()))
+    if not pull_records:
+        raise SystemExit("no pulls: give --pulls with data, --pull, --watch-s or --raw-dump")
+
+    report = score_from_arguments(arguments, pull_records, arguments.playlist_log)
+    if arguments.json_out:
+        arguments.json_out.parent.mkdir(parents=True, exist_ok=True)
+        arguments.json_out.write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2) if arguments.json else format_report(report))
+    return 1 if "error" in report else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
