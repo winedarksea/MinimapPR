@@ -115,6 +115,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.androidx.core.ktx)
             implementation(libs.ktor.client.okhttp)
+            implementation(libs.onnxruntime.android)
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)

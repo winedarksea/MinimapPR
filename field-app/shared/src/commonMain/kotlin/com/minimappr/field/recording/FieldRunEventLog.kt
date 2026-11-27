@@ -33,4 +33,10 @@ object FieldRunEventTypes {
     const val SESSION_ROUND = "session_round"
     const val SELF_CHIRP = "self_chirp"
     const val ACTIVE_MICROPHONES = "active_microphones"
+    /** Model availability change (load, missing, failure, release). */
+    const val CLASSIFIER_STATE = "classifier_state"
+    /** One window classified, skipped or failed: latency and running drop counts. */
+    const val CLASSIFICATION_WINDOW = "classification_window"
+    /** A window dropped because the classifier was still busy. */
+    const val CLASSIFICATION_DROP = "classification_drop"
 }

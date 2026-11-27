@@ -120,10 +120,43 @@ data class FieldSessionConfiguration(
     val nsdAutoJoinTimeoutMilliseconds: Long = 30_000,
 )
 
+/**
+ * On-phone BirdNET+ V3 classifier (FP16 pruned ONNX, same files as the PWA).
+ * The model is pushed by `field-app/scripts/push_birdnet_model.sh` into
+ * `getExternalFilesDir(modelDirectoryName)`, never bundled in the APK.
+ */
+data class FieldClassifierConfiguration(
+    /** A ranked species at or above this score is reported as a detection. */
+    val reportScoreThreshold: Float = 0.25f,
+    /** Must match push_birdnet_model.sh and scripts/fetch_birdnet_v3.py. */
+    val modelFileName: String = "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx",
+    val labelsFileName: String = "BirdNET+_V3.0_Global_12K_Labels.csv",
+    /** `Context.getExternalFilesDir` type argument: `/sdcard/Android/data/<app>/files/models/`. */
+    val modelDirectoryName: String = "models",
+    /** BirdNET V3 input rate. */
+    val inputSampleRateHz: Int = 32_000,
+    /** One 3 s window: the PWA scheduler's length, and short enough not to dilute short calls. */
+    val windowSampleCount: Int = 96_000,
+    /** Classes kept per window (status, events.jsonl, reports); the threshold then picks detections. */
+    val rankedSpeciesCount: Int = 5,
+    /**
+     * ONNX Runtime intra-op threads. Leaves cores for capture, the Rust tick
+     * and transport; the A03s (mt6765) has 8 little cores.
+     */
+    val intraOpThreadCount: Int = 4,
+    /**
+     * Stop waits this long for an in-flight inference before returning. The
+     * worker thread itself releases the model when it exits, so a slow phone
+     * never has its session freed under a running inference.
+     */
+    val workerStopJoinTimeoutMilliseconds: Long = 3_000,
+)
+
 data class FieldAppConfiguration(
     val capture: FieldCaptureConfiguration = FieldCaptureConfiguration(),
     val playback: FieldPlaybackConfiguration = FieldPlaybackConfiguration(),
     val node: FieldNodeConfiguration = FieldNodeConfiguration(),
     val chirpLab: FieldChirpLabConfiguration = FieldChirpLabConfiguration(),
     val session: FieldSessionConfiguration = FieldSessionConfiguration(),
+    val classifier: FieldClassifierConfiguration = FieldClassifierConfiguration(),
 )
