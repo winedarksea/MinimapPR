@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from minimappr.core.aerial_track_category import AERIAL_LABEL_CATEGORY, is_aerial_label_name
 from minimappr.interfaces import TaxonomyProvider
 
 _logger = logging.getLogger(__name__)
@@ -27,12 +28,16 @@ DEFAULT_CATEGORY_TO_IFF = {
     "security": "hostile",
     "human": "unknown",
     "vehicle": "unknown",
+    AERIAL_LABEL_CATEGORY: "unknown",
     "unknown": "unknown",
 }
 
 
-def _heuristic_category_for_name(label: str) -> str:
+def _heuristic_category_for_name(label: str, *, aerial_category_enabled: bool = False) -> str:
     value = label.strip().lower()
+    # Ahead of the vehicle tokens: "aircraft engine" is aerial, not a ground vehicle.
+    if aerial_category_enabled and is_aerial_label_name(value):
+        return AERIAL_LABEL_CATEGORY
     if any(token in value for token in ("bird", "wild", "animal", "canid", "feline", "dog", "cat", "hawk", "coyote")):
         return "wildlife"
     if any(token in value for token in ("speech", "voice", "shout", "scream", "human", "talk")):
@@ -53,7 +58,11 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
         label_to_category: dict[str, str] | None = None,
         category_to_iff: dict[str, str] | None = None,
         label_aliases: dict[str, str] | None = None,
+        aerial_category_enabled: bool = False,
     ) -> None:
+        # ``tracking_aerial_category_enabled``: drone/aircraft labels file under
+        # ``aerial`` instead of ``vehicle`` (core/aerial_track_category.py).
+        self._aerial_category_enabled = bool(aerial_category_enabled)
         self._label_aliases = {
             str(key).strip().lower(): str(value).strip().lower()
             for key, value in (label_aliases or {}).items()
@@ -76,7 +85,9 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
         }
 
     @classmethod
-    def from_config_file(cls, path: Path | None) -> "RuntimeTaxonomyProvider":
+    def from_config_file(
+        cls, path: Path | None, *, aerial_category_enabled: bool = False
+    ) -> "RuntimeTaxonomyProvider":
         """Load the taxonomy map, degrading loudly rather than silently.
 
         Every failure here downgrades the whole system's labels to ``unknown``
@@ -86,7 +97,7 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
         discoverable from the logs instead of by inspecting detections.
         """
         if path is None:
-            return cls()
+            return cls(aerial_category_enabled=aerial_category_enabled)
         if not path.exists():
             # Not the same degradation as the malformed cases below: with no
             # explicit map, categories still resolve through the built-in name
@@ -98,7 +109,7 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
                 "defaults and name heuristics. Create it to override them",
                 path,
             )
-            return cls()
+            return cls(aerial_category_enabled=aerial_category_enabled)
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -108,7 +119,7 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
                 path,
                 exc,
             )
-            return cls()
+            return cls(aerial_category_enabled=aerial_category_enabled)
         if not isinstance(raw, dict):
             _logger.warning(
                 "taxonomy config at %s must be a JSON object, got %s; all labels "
@@ -116,7 +127,7 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
                 path,
                 type(raw).__name__,
             )
-            return cls()
+            return cls(aerial_category_enabled=aerial_category_enabled)
         label_to_category = _extract_map(raw.get("label_to_category"))
         if not label_to_category:
             _logger.warning(
@@ -128,6 +139,7 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
             label_to_category=label_to_category,
             category_to_iff=_extract_map(raw.get("category_to_iff")),
             label_aliases=_extract_map(raw.get("label_aliases")),
+            aerial_category_enabled=aerial_category_enabled,
         )
 
     def merge_labels(self, rows: list[dict[str, Any]]) -> None:
@@ -165,9 +177,23 @@ class RuntimeTaxonomyProvider(TaxonomyProvider):
 
     def category_for_label(self, label: str) -> str:
         key = label.strip().lower()
-        if key in self._label_to_category:
-            return self._label_to_category[key]
-        return _heuristic_category_for_name(label)
+        if (
+            self._aerial_category_enabled
+            and key not in self._configured_label_to_category
+            and is_aerial_label_name(key)
+        ):
+            # Beats learned rows: a labels table from before the flag holds
+            # ("drone", "vehicle") and would otherwise re-impose it on every start.
+            return AERIAL_LABEL_CATEGORY
+        learned_or_configured = self._label_to_category.get(key)
+        if learned_or_configured == AERIAL_LABEL_CATEGORY and not self._aerial_category_enabled:
+            if key in self._configured_label_to_category:
+                return learned_or_configured
+            # A row learned while the flag was on must not outlive it.
+            return _heuristic_category_for_name(label)
+        if learned_or_configured is not None:
+            return learned_or_configured
+        return _heuristic_category_for_name(label, aerial_category_enabled=self._aerial_category_enabled)
 
     def iff_for_category(self, category: str) -> str:
         key = category.strip().lower() or "unknown"

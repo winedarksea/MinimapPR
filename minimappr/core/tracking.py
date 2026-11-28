@@ -30,12 +30,14 @@ from typing import Iterable
 import numpy as np
 
 from minimappr.config import Settings, TrackingConfig
+from minimappr.core.aerial_track_category import process_noise_for_category, stale_seconds_for_category
 from minimappr.core.track_associators import (
     NearestNeighborAssociator,
     cosine_similarity,
 )
 from minimappr.core.track_field_mode_extensions import FieldModeTrackExtensions
 from minimappr.core.track_filters import KalmanTrackFilter, LinearTrackFilter
+from minimappr.core.track_speed_aware_gate import FastTargetAssociationGatePolicy
 from minimappr.core.tracking_field_mode_methods import TrackManagerFieldModeMethods
 from minimappr.core.tracking_mode_methods import TrackManagerTrackingModeMethods
 from minimappr.core.tracking_position_observation_methods import TrackManagerPositionObservationMethods
@@ -182,6 +184,9 @@ class TrackManager(
                     coast_velocity_half_life_seconds=float(
                         getattr(cfg, "kalman_coast_velocity_half_life_seconds", 10.0)
                     ),
+                    two_point_velocity_initialization_enabled=bool(
+                        getattr(cfg, "tracking_two_point_velocity_initialization_enabled", False)
+                    ),
                 )
             elif filter_name == "linear":
                 if cfg.linear_position_alpha < 0.0 or cfg.linear_position_alpha > 1.0:
@@ -198,6 +203,9 @@ class TrackManager(
                     f"Unsupported tracking_filter '{cfg.tracking_filter}'. "
                     f"Supported values: linear, kalman"
                 )
+
+        # Use-case plan 3D: fast-target gate widening (both flags default off).
+        self._fast_target_gate_policy = FastTargetAssociationGatePolicy.from_tracking_config(cfg)
 
         # Field Mode W2-tracker hooks (all flag-gated; defaults change nothing).
         self._field_mode = FieldModeTrackExtensions(cfg)
@@ -310,6 +318,9 @@ class TrackManager(
                         label_category=label_category,
                         classifier_scores=classifier_scores,
                         track_fingerprints=self._fingerprints,
+                        gate_widening_m_by_track_id=self._fast_target_gate_widenings(
+                            predicted_tracks, timestamp_ns
+                        ),
                     ),
                 )
             elif self._associator_accepts_measurement_covariance:
@@ -519,11 +530,7 @@ class TrackManager(
         cached = self._lifecycle_ns_cache.get(key)
         if cached is not None:
             return cached
-        resolver = getattr(self._cfg, "stale_seconds_for", None)
-        if callable(resolver):
-            stale_seconds = float(resolver(key))
-        else:
-            stale_seconds = float(self._cfg.track_stale_seconds)
+        stale_seconds = stale_seconds_for_category(self._cfg, key)
         stale_ns = int(stale_seconds * 1_000_000_000)
         thresholds = (
             stale_ns,
@@ -549,10 +556,18 @@ class TrackManager(
         hook = getattr(self._filter, "set_track_process_noise", None)
         if not callable(hook):
             return
-        resolver = getattr(self._cfg, "process_noise_for", None)
-        if not callable(resolver):
+        process_noise = process_noise_for_category(self._cfg, label_category)
+        if process_noise is None:
             return
-        hook(track_id, float(resolver(label_category)))
+        hook(track_id, process_noise)
+
+    def _fast_target_gate_widenings(self, tracks: Iterable[TrackState], timestamp_ns: int) -> dict[str, float]:
+        """Per-track gate widening for fast targets (``core/track_speed_aware_gate.py``)."""
+        return self._fast_target_gate_policy.widening_by_track_id(
+            tracks,
+            timestamp_ns,
+            holds_station=lambda track: self.tracking_modes.holds_station(track.label_category),
+        )
 
     def _update_fingerprint(
         self,

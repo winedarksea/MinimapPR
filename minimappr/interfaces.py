@@ -81,12 +81,15 @@ class AssociationContext:
     parameter — 3- and 4-argument custom strategies keep working unchanged.
     ``track_fingerprints`` maps track id -> L2-normalised classifier-score
     fingerprint (see ``TrackManager``); it is read-only for the associator.
+    ``gate_widening_m_by_track_id`` adds metres to a track's gate radii (fast
+    targets, ``core/track_speed_aware_gate.py``); absent tracks are not widened.
     """
 
     label: str = "unknown"
     label_category: str = "unknown"
     classifier_scores: dict[str, float] | None = None
     track_fingerprints: Mapping[str, dict[str, float]] = field(default_factory=dict)
+    gate_widening_m_by_track_id: Mapping[str, float] = field(default_factory=dict)
 
 
 @runtime_checkable
