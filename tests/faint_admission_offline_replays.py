@@ -71,6 +71,11 @@ class _SingleNodeRegistry:
     async def list_nodes(self):
         return [self._runtime]
 
+    async def sensor_positions(self):
+        # No registered geometry: the scanner keeps the plain channel mean,
+        # which is what these admission replays were calibrated against.
+        return {}
+
 
 @dataclass(frozen=True)
 class OmniScanReplayResult:

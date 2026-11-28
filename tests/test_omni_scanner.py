@@ -18,11 +18,15 @@ class _Runtime:
 
 
 class _StubRegistry:
-    def __init__(self, runtimes):
+    def __init__(self, runtimes, sensor_positions=None):
         self._runtimes = runtimes
+        self._sensor_positions = sensor_positions or {}
 
     async def list_nodes(self):
         return self._runtimes
+
+    async def sensor_positions(self):
+        return self._sensor_positions
 
 
 class _StubBuffer:
@@ -196,6 +200,89 @@ async def test_stop_closes_classifier_exactly_once():
     # Double-stop must be safe and not double-close.
     await scanner.stop()
     assert classifier.close_calls == 2
+
+
+def _two_mic_half_cycle_windows():
+    """5 kHz call half a cycle apart on two mics (mean cancels it) + a 300 Hz tone."""
+    t = np.arange(16000) / 16000.0
+    low = 0.05 * np.sin(2 * np.pi * 300.0 * t)
+    high = 0.05 * np.sin(2 * np.pi * 5000.0 * t)
+    windows = {
+        "node-a:ch0": (low + high).astype(np.float32),
+        "node-a:ch1": (low - 1.2 * high).astype(np.float32),
+    }
+    # 34.3 mm baseline: alias cutoff ≈ 5 kHz, unsteered crossover ≈ 2.5 kHz.
+    positions = {
+        "node-a:ch0": np.array([0.0, 0.0, 2.0]),
+        "node-a:ch1": np.array([0.0343, 0.0, 2.0]),
+    }
+    return windows, positions
+
+
+def _tone_amplitude(signal, freq_hz, sample_rate_hz=16000):
+    t = np.arange(signal.size) / sample_rate_hz
+    basis = np.column_stack([np.sin(2 * np.pi * freq_hz * t), np.cos(2 * np.pi * freq_hz * t)])
+    coefficients, *_ = np.linalg.lstsq(basis, signal.astype(np.float64), rcond=None)
+    return float(np.hypot(*coefficients))
+
+
+@pytest.mark.asyncio
+async def test_high_band_comes_from_reference_mic_when_geometry_is_registered():
+    windows, positions = _two_mic_half_cycle_windows()
+    results: list[OmniScanResult] = []
+    scanner = ContinuousOmniScanner(
+        settings=_Settings(),
+        classifier=_StubClassifier(),
+        registry=_StubRegistry([_Runtime(_node(), list(windows))], sensor_positions=positions),
+        buffer=_StubBuffer(windows),
+        sink=lambda r: results.append(r) or _noop(),
+        high_band_reference_mic_enabled=True,
+    )
+    await scanner.scan_once()
+
+    audio = results[0].audio
+    # ch1 carries more 5 kHz energy, so it is the reference above the crossover.
+    assert _tone_amplitude(audio, 5000.0) == pytest.approx(0.06, rel=0.02)
+    # Below the crossover the normalized sum is unchanged.
+    assert _tone_amplitude(audio, 300.0) == pytest.approx(0.05, rel=0.02)
+    assert scanner.stats()["high_band_reference_renders"] == 1
+
+
+@pytest.mark.asyncio
+async def test_high_band_reference_flag_off_keeps_channel_mean():
+    windows, positions = _two_mic_half_cycle_windows()
+    results: list[OmniScanResult] = []
+    scanner = ContinuousOmniScanner(
+        settings=_Settings(),
+        classifier=_StubClassifier(),
+        registry=_StubRegistry([_Runtime(_node(), list(windows))], sensor_positions=positions),
+        buffer=_StubBuffer(windows),
+        sink=lambda r: results.append(r) or _noop(),
+        high_band_reference_mic_enabled=False,
+    )
+    await scanner.scan_once()
+
+    expected_mean = np.mean(np.stack(list(windows.values())), axis=0)
+    assert np.allclose(results[0].audio, expected_mean, atol=1e-7)
+    assert scanner.stats()["high_band_reference_renders"] == 0
+
+
+@pytest.mark.asyncio
+async def test_missing_geometry_keeps_channel_mean_and_counts_it():
+    windows, _ = _two_mic_half_cycle_windows()
+    results: list[OmniScanResult] = []
+    scanner = ContinuousOmniScanner(
+        settings=_Settings(),
+        classifier=_StubClassifier(),
+        registry=_StubRegistry([_Runtime(_node(), list(windows))]),
+        buffer=_StubBuffer(windows),
+        sink=lambda r: results.append(r) or _noop(),
+        high_band_reference_mic_enabled=True,
+    )
+    await scanner.scan_once()
+
+    assert np.allclose(results[0].audio, np.mean(np.stack(list(windows.values())), axis=0), atol=1e-7)
+    assert scanner.stats()["high_band_reference_skipped_no_geometry"] == 1
 
 
 async def _noop():

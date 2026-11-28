@@ -13,6 +13,9 @@ Canonical implementations live in mirrored files; **keep them in sync**:
   [`src/birdnet_render.rs`](src/birdnet_render.rs) (`render_band_split`)
 - Python: [`minimappr/core/beamforming.py`](../minimappr/core/beamforming.py)
   (`BandSplitDasRenderer`, `raised_cosine_band_weights`)
+- Reference-mic high band (§2a): Rust
+  [`src/birdnet_render/high_band_reference.rs`](src/birdnet_render/high_band_reference.rs) ↔ Python
+  [`minimappr/core/classifier_high_band_reference.py`](../minimappr/core/classifier_high_band_reference.py)
 
 ## 1. Steering model
 
@@ -42,14 +45,71 @@ that cutoff; above it, steered summing scrambles the spectrum instead of
 focusing it.
 
 - Steered band: `[render_highpass_hz (default 100 Hz), alias_cutoff_hz]`.
-- Omni (mean of channels) everywhere else — **including below the highpass**,
-  so low rumble is kept for the classifier rather than discarded.
+- Omni (mean of channels) **below the highpass**, so low rumble is kept for the
+  classifier rather than discarded.
+- Above the alias cutoff: one reference microphone (§2a) when its flag is on;
+  the mean otherwise (current default, see §2a "Rollout").
 - `alias_cutoff_hz` is computed **from the actual registered sensor geometry at
   render time** (`alias_cutoff_from_positions`), never hardcoded. For the Sirith
   tetra (50 mm edges) this is ≈ 3432 Hz.
 - Rust's legacy hardcoded `[1000, 3400]` band becomes an optional clamp:
   effective upper edge = `min(band_max_clamp_hz, alias_cutoff_hz)` when the
   clamp is configured.
+
+## 2a. Reference-microphone high band
+
+Above the alias cutoff the unsteered channel mean comb-filters: the mics hear
+the source with large relative phase (up to π at the cutoff, more above it), so
+the mean partially cancels high bird song (e.g. ≈ −15 dB at 5 kHz from
+near-endfire on the Sirith tetra). A single microphone has no comb, so the
+non-steered complement is:
+
+```
+complement(f) = (1 − r(f))·omni(f) + r(f)·ref(f)
+r(f) = raised-cosine rise across render_highpass_hz ± W_lo/2   (the §3 low ramp)
+```
+
+- **Choice (steered render):** the microphone nearest the steer position
+  (steering delay τ = 0; ties within 1 µs → lowest channel index). `ref(f)` is
+  that mic's *phase-advanced* spectrum `S_ref(f)·exp(+j2πfτ_ref)`, i.e. the same
+  time base as `steered(f)`, so the alias crossover blends in-phase signals and
+  stays seamless. Geometry-only selection keeps f32 Rust and f64 Python on the
+  same channel; an SNR/level pick would flip between languages on a 5 cm array
+  whose channel levels are near-equal.
+- **Level:** unit gain. For a coherent source the aligned mean and a single
+  mic have the same amplitude, so no level matching is applied (channel gains
+  are calibrated upstream). The single mic carries up to 6 dB more incoherent
+  noise than the mean above the cutoff — accepted: recall beats a combed call.
+- **Unsteered render** (continuous omni scan, no localization): no steer
+  direction or common time base exists. The mean is coherent for *every*
+  direction only while the max inter-mic phase ≤ π/2, i.e. below
+  `c / (4·max_baseline)` = `alias_cutoff_hz / 2`; the crossover is a raised
+  cosine centered there (width `max(400 Hz, 0.15·crossover)`), mean below,
+  reference above. The reference is the channel with most energy at or above
+  the crossover (ties within 0.1 % → lowest index): the least-shadowed mic for
+  the high band (full-band RMS would pick the windiest mic). No geometry → the
+  plain mean (cutoff unknown).
+- **Flag:** Python `BandSplitRenderConfig.high_band_reference_mic_enabled`
+  / `ContinuousOmniScanner(high_band_reference_mic_enabled=...)`; Rust
+  `ClassifierHighBandSource::{ReferenceMicrophone, ChannelMean}` passed to
+  `render_band_split_*_with_high_band_source`. Settings key
+  `classifier_render_high_band_reference_mic_enabled`.
+- **Rollout:** default **off** (channel mean) in both languages until the bird
+  chorus gate passes with the real classifier. Trade-off measured on the
+  stub-classifier onset scenes: the mean's comb also attenuates an *off-axis*
+  interferer above the cutoff by a direction-dependent, accidental amount; the
+  reference mic passes it at full level. In `onset_single_tetra_overlap` /
+  `onset_overlap_two_species` (robin 2–2.6 kHz steered band, tanager trill
+  3.6–4.8 kHz above the cutoff) the peak-picking stub then labels robin beams
+  as tanager (single-tetra label accuracy 1.0 → 0.75; three-tetra
+  localized-and-classified recall ≥ 0.75 → 0.5). Neither render has spatial selectivity above
+  the cutoff; the reference mic gives the target's complete spectrum, the mean
+  gives a direction-random comb on target and interferer alike.
+- **Parity fixture:** `tests/fixtures/classifier_high_band_reference_parity_cases.json`
+  (steered, kill switch, delay tie, 2-mic, unsteered), read by
+  `tests/test_classifier_high_band_reference_parity.py` and
+  `src/birdnet_render/high_band_reference_parity_tests.rs`; also covered by the
+  `beamform-oracle` comparison (§5), whose default is the reference mic.
 
 ## 3. Crossover
 
@@ -79,7 +139,8 @@ One rFFT per channel, single inverse FFT:
 2. `omni(f) = mean_m S_m(f)`.
 3. `steered(f) = mean_m S_m(f) · exp(+j 2π f τ_m)` — phase *advance*, matching
    Python `FrequencyDomainDelayAndSumBeamformer`.
-4. `y(f) = w(f)·steered(f) + (1−w(f))·omni(f)`; `y = irfft(y(f), n)`.
+4. `complement(f)` per §2a (`= omni(f)` with the kill switch off).
+5. `y(f) = w(f)·steered(f) + (1−w(f))·complement(f)`; `y = irfft(y(f), n)`.
 
 This is cheaper than the previous Rust live render (time-domain fractional
 interpolation + separate FFT/IFFT blend pass).
