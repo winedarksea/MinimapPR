@@ -97,6 +97,10 @@ use iamf_writer::{
 const BINARY_ENDPOINT: &str = "/api/v1/ingest/binary";
 const STORE_FORWARD_ENDPOINT: &str = "/api/v1/ingest/store-forward";
 const ENV_ENDPOINT: &str = "/api/v1/ingest/env";
+// Kept (plan 1E asked to remove it): with a 3 s classification window the
+// km point-network e2e (`test_localization_km_range_e2e.py`) publishes no
+// event solve at all. Default 30 s windows never reach the floor.
+const MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 15.0;
 const DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 30.0;
 const DEFAULT_CLASSIFIER_RENDER_OVERLAP_SECONDS: f64 = 2.0;
 const OVERLOAD_RETRY_AFTER_SECONDS: &str = "1";
@@ -926,6 +930,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS
             } else {
                 args.classification_window_seconds
+                    .max(MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS)
             }
             .max(localization_window_seconds)
         } else if args.classification_window_seconds <= 0.0 {

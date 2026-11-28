@@ -50,6 +50,9 @@ class TimeBoundLabel:
     confidence: float
     start_seconds: float
     end_seconds: float
+    # Ensemble member whose row produced the label (``segment_rows[].member_id``);
+    # None for a single-model classification.
+    member_id: str | None = None
 
     def covers(self, onset_seconds: float) -> bool:
         # Half-open, except a whole-clip label also owns an onset on its last sample.
@@ -120,12 +123,14 @@ def _labels_from_rows(rows: Iterable[Mapping[str, Any]], clip_duration_seconds: 
         end = _first_number(row, SEGMENT_ROW_END_KEYS)
         if not is_species_label(label) or confidence is None or start is None or end is None or end < start:
             continue
+        member_id = row.get("member_id")
         labels.append(
             TimeBoundLabel(
                 label=str(label),
                 confidence=confidence,
                 start_seconds=max(0.0, start),
                 end_seconds=min(end, clip_duration_seconds),
+                member_id=str(member_id) if member_id is not None else None,
             )
         )
     return labels
@@ -142,6 +147,7 @@ def _merge_same_label_spans(labels: list[TimeBoundLabel]) -> list[TimeBoundLabel
                 confidence=max(previous.confidence, label.confidence),
                 start_seconds=previous.start_seconds,
                 end_seconds=max(previous.end_seconds, label.end_seconds),
+                member_id=previous.member_id if previous.member_id == label.member_id else None,
             )
         else:
             merged.append(label)
@@ -182,12 +188,26 @@ def bind_labels_to_targets(labels: Sequence[TimeBoundLabel], targets: Sequence[O
 def classification_for_bound_labels(
     classification: ClassificationResult, bound_labels: Sequence[TimeBoundLabel]
 ) -> ClassificationResult:
-    """The classification restricted to one target's bound labels (best one wins).
+    """The classification restricted to one target's bound labels.
+
+    Binding only removes labels whose span misses the target; it does not
+    re-run the ensemble's vote. So the classification's own top label wins when
+    bound, then labels from the ensemble's winning member, then confidence: a
+    composite's rows hold every member's vocabulary, and a generic YAMNet
+    "Bird" row at 0.99 must not outrank the BirdNET species the ensemble chose.
 
     Scores keep every label the classification scored, raised to the bound
     labels' segment confidences, so attribution can still see what collapsed.
     """
-    best = max(bound_labels, key=lambda item: item.confidence)
+    winner_member = classification.features.get("winner_member")
+    best = max(
+        bound_labels,
+        key=lambda item: (
+            item.label == classification.label,
+            winner_member is not None and item.member_id == winner_member,
+            item.confidence,
+        ),
+    )
     scores = dict(classification.scores)
     for label in bound_labels:
         scores[label.label] = max(float(scores.get(label.label, 0.0)), label.confidence)

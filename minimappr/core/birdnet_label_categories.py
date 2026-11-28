@@ -16,8 +16,10 @@ the caller.
 from __future__ import annotations
 
 import csv
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from minimappr.classifiers.base import ClassificationResult
 from minimappr.classifiers.birdnet_v3_labels import (
@@ -75,24 +77,45 @@ BIRDNET_V3_HUMAN_SCIENTIFIC_NAME = "homo sapiens"
 HUMAN_CATEGORY = "human"
 
 
+def _label_provenance_features(classification: ClassificationResult) -> Mapping[str, Any]:
+    """The features of the model that produced the label.
+
+    An ensemble (``classifiers/composite.py``) stamps its own top-level
+    ``model`` (the last member's) and keeps each member's features under
+    ``"<member_id>:<key>"``; the label is the ``winner_member``'s. Reading the
+    top-level ``model`` there filed every BirdNET-won ensemble label by the name
+    heuristics ("scarlet tanager" -> vehicle), which kept those birds out of
+    entity reporting (one detection = one entity in the bird chorus gate).
+    """
+    features = classification.features
+    winner_member = features.get("winner_member")
+    if isinstance(winner_member, str) and winner_member:
+        prefix = f"{winner_member}:"
+        member_features = {key[len(prefix):]: value for key, value in features.items() if key.startswith(prefix)}
+        if "model" in member_features:
+            return member_features
+    return features
+
+
 def birdnet_vocabulary_category(classification: ClassificationResult) -> str | None:
     """Category implied by the BirdNET vocabulary, or None for non-BirdNET results."""
-    model_name = classification.features.get("model")
+    provenance = _label_provenance_features(classification)
+    model_name = provenance.get("model")
     if not isinstance(model_name, str):
         return None
     normalized_model_name = model_name.strip().lower()
     label_key = classification.label.strip().lower()
     if normalized_model_name == BIRDNET_V3_MODEL_NAME:
-        return _birdnet_v3_category(classification, label_key)
+        return _birdnet_v3_category(provenance, label_key)
     if normalized_model_name == BIRDNET_V24_MODEL_NAME:
         return BIRDNET_V24_NON_SPECIES_CLASS_CATEGORIES.get(label_key, WILDLIFE_CATEGORY)
     return None
 
 
-def _birdnet_v3_category(classification: ClassificationResult, label_key: str) -> str | None:
-    taxon_group = classification.features.get("taxon_group")
+def _birdnet_v3_category(provenance: Mapping[str, Any], label_key: str) -> str | None:
+    taxon_group = provenance.get("taxon_group")
     if taxon_group in BIRDNET_V3_ANIMAL_TAXON_GROUPS:
-        scientific_name = str(classification.features.get("scientific_name") or "").strip().lower()
+        scientific_name = str(provenance.get("scientific_name") or "").strip().lower()
         if scientific_name == BIRDNET_V3_HUMAN_SCIENTIFIC_NAME:
             return HUMAN_CATEGORY
         return WILDLIFE_CATEGORY

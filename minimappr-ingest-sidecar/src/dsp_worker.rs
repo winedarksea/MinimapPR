@@ -30,6 +30,10 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::mpsc, sync::RwLock, time};
 use tracing::{debug, error, info, warn};
 
+// Kept (plan 1E asked to remove it): with a 3 s classification window the
+// km point-network e2e (`test_localization_km_range_e2e.py`) publishes no
+// event solve at all. Default 30 s windows never reach the floor.
+const MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 15.0;
 const DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 30.0;
 const DEFAULT_CLASSIFIER_RENDER_OVERLAP_SECONDS: f64 = 2.0;
 const AUTOMATIC_GPS_CLUSTER_ID: &str = "auto-gps";

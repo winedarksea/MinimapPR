@@ -118,3 +118,28 @@ def test_python_direct_is_unchanged_without_rows_or_without_a_covering_row() -> 
     rows = [{"label": "robin", "confidence": 0.9, "start_s": 0.0, "end_s": 3.0}]
     uncovered = _classification("robin", 0.9, rows)
     assert python_direct_time_bound_classification(uncovered, _context(9000), min_secondary_confidence=0.4) is uncovered
+
+
+def test_the_ensembles_top_label_outranks_a_more_confident_generic_member_row() -> None:
+    """A composite's rows hold every member's labels; binding keeps the vote."""
+    rows = [
+        {"label": "Bird", "confidence": 0.99, "start_s": 0.0, "end_s": 2.4, "member_id": "yamnet"},
+        {"label": "scarlet tanager", "confidence": 0.97, "start_s": 0.0, "end_s": 3.0, "member_id": "birdnet"},
+    ]
+    features = {CLASSIFIER_SEGMENT_ROWS_FEATURE_KEY: rows, "winner_member": "birdnet"}
+    classification = ClassificationResult(
+        label="scarlet tanager", confidence=0.97, scores={"scarlet tanager": 0.97}, features=features
+    )
+    result = python_direct_time_bound_classification(classification, _context(3000), min_secondary_confidence=0.4)
+    assert result.label == "scarlet tanager"
+
+
+def test_without_the_top_label_the_winning_members_bound_label_wins() -> None:
+    original = ClassificationResult(
+        label="jay", confidence=0.6, scores={}, features={"winner_member": "birdnet"}
+    )
+    bound = [
+        TimeBoundLabel("Bird", 0.99, 0.0, 3.0, member_id="yamnet"),
+        TimeBoundLabel("wren", 0.7, 0.0, 3.0, member_id="birdnet"),
+    ]
+    assert classification_for_bound_labels(original, bound).label == "wren"

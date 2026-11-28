@@ -227,3 +227,27 @@ def test_known_species_labels_exclude_every_non_wildlife_class_name() -> None:
         if category != "wildlife":
             assert non_wildlife_name not in species_labels
     assert "human" not in species_labels
+
+
+def test_an_ensemble_label_won_by_birdnet_is_wildlife_despite_the_primary_model() -> None:
+    """The composite stamps the primary member's ``model`` (YAMNet) at top level;
+    the winner's own ``birdnet:model`` decides a BirdNET-won label's category."""
+    taxonomy = RuntimeTaxonomyProvider()
+    ensemble_features = {
+        "model": "yamnet",
+        "winner_member": "birdnet",
+        "birdnet:model": "birdnet_v2m4",
+        "birdnet:raw_species": "Piranga olivacea_Scarlet Tanager",
+    }
+    won_by_birdnet = ClassificationResult(
+        label="scarlet tanager", confidence=0.9, scores={}, features=ensemble_features
+    )
+    assert _resolve_label_category(won_by_birdnet, taxonomy) == "wildlife"
+    # A label won by the primary member keeps the primary's (non-BirdNET) provenance.
+    won_by_yamnet = ClassificationResult(
+        label="scarlet tanager",
+        confidence=0.9,
+        scores={},
+        features={**ensemble_features, "winner_member": "yamnet"},
+    )
+    assert _resolve_label_category(won_by_yamnet, taxonomy) == taxonomy.category_for_label("scarlet tanager")
