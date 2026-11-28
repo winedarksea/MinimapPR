@@ -13,6 +13,12 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.birdnet_segment_rows import birdnet_pooling_features
+from minimappr.classifiers.score_pooling import (
+    DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
+    ClassifierScorePoolingRequest,
+    current_classifier_score_pooling_request,
+)
 from minimappr.models import ClassificationResult
 
 
@@ -54,10 +60,17 @@ _DIRECT_DEFAULT_THREADS = 4
 class _BatchRequest:
     """One caller's clip waiting to ride along in a coalesced BirdNET call."""
 
-    __slots__ = ("audio", "done", "result", "error")
+    __slots__ = ("audio", "pooling_request", "done", "result", "error")
 
-    def __init__(self, audio: np.ndarray) -> None:
+    def __init__(
+        self,
+        audio: np.ndarray,
+        pooling_request: ClassifierScorePoolingRequest = DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
+    ) -> None:
         self.audio = audio
+        # Captured on the caller's thread: the batcher thread cannot see the
+        # caller's pooling scope (a ContextVar).
+        self.pooling_request = pooling_request
         self.done = threading.Event()
         self.result: ClassificationResult | None = None
         self.error: BaseException | None = None
@@ -225,13 +238,15 @@ class BirdNETClassifier(AudioClassifier):
         if self._closed:
             raise RuntimeError("BirdNETClassifier has been closed")
 
+        pooling_request = current_classifier_score_pooling_request()
         if self._direct is not None:
             return self._build_result(
-                self._direct.predict_rows(self._to_model_rate(samples, sample_rate_hz))
+                self._direct.predict_rows(self._to_model_rate(samples, sample_rate_hz)),
+                pooling_request,
             )
 
         if not self._batching_enabled:
-            return self._run_single(self._to_model_rate(samples, sample_rate_hz))
+            return self._run_single(self._to_model_rate(samples, sample_rate_hz), pooling_request)
 
         # Register as an arriving caller *before* resampling so the batcher
         # holds its window open for us; _classify_batched clears the
@@ -263,7 +278,7 @@ class BirdNETClassifier(AudioClassifier):
         Resampling already happened on the caller's thread, so the batch worker
         only pays for the shared inference call.
         """
-        request = _BatchRequest(audio)
+        request = _BatchRequest(audio, current_classifier_score_pooling_request())
         with self._batch_ready:
             self._batch_pending.append(request)
             self._batch_arriving -= 1
@@ -348,7 +363,9 @@ class BirdNETClassifier(AudioClassifier):
             self.clips_batched += len(batch)
             rows_by_input = self._rows_by_input(result, len(batch))
             for index, request in enumerate(batch):
-                request.settle(result=self._build_result(rows_by_input[index]))
+                request.settle(
+                    result=self._build_result(rows_by_input[index], request.pooling_request)
+                )
         except BaseException as exc:  # noqa: BLE001 - one bad batch must not hang callers
             logger.warning("BirdNET batch of %d failed: %s", len(batch), exc)
             for request in batch:
@@ -370,7 +387,11 @@ class BirdNETClassifier(AudioClassifier):
                 grouped[index].append(row)
         return grouped
 
-    def _run_single(self, audio: np.ndarray) -> ClassificationResult:
+    def _run_single(
+        self,
+        audio: np.ndarray,
+        pooling_request: ClassifierScorePoolingRequest = DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
+    ) -> ClassificationResult:
         session = self._acquire_session()
         with self._session_lock:
             self._inflight_sessions.add(session)
@@ -381,7 +402,7 @@ class BirdNETClassifier(AudioClassifier):
                 self._inflight_sessions.discard(session)
             if not self._closed:
                 self._session_pool.put(session)
-        return self._build_result(list(result.to_structured_array()))
+        return self._build_result(list(result.to_structured_array()), pooling_request)
 
     def _acquire_session(self) -> Any:
         # Acquire a pooled session with a short-poll loop (bounded by an overall
@@ -402,19 +423,28 @@ class BirdNETClassifier(AudioClassifier):
                 raise RuntimeError("BirdNETClassifier has been closed")
             return session
 
-    def _build_result(self, detections: list[Any]) -> ClassificationResult:
+    def _build_result(
+        self,
+        detections: list[Any],
+        pooling_request: ClassifierScorePoolingRequest = DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
+    ) -> ClassificationResult:
         """Turn one clip's result rows into a ClassificationResult.
 
         Rows carry fields: input, start_time, end_time, species_name, confidence
         — above-threshold only. Shared by the single and batched paths so both
-        produce byte-identical results.
+        produce byte-identical results. The aggregate is each species' best
+        segment in every pooling mode; a non-default ``pooling_request`` adds
+        the timed per-segment rows (``birdnet_segment_rows``).
         """
         if len(detections) == 0:
             return ClassificationResult(
                 label="unknown",
                 confidence=0.0,
                 scores={},
-                features={"model": "birdnet_v2m4"},
+                features={
+                    "model": "birdnet_v2m4",
+                    **_birdnet_pooling_features(detections, pooling_request),
+                },
             )
 
         # Deduplicate across segments: keep max confidence per species.
@@ -438,7 +468,11 @@ class BirdNETClassifier(AudioClassifier):
             label=label,
             confidence=max(0.0, min(1.0, top_conf)),
             scores=scores_map,
-            features={"model": "birdnet_v2m4", "raw_species": top_raw_label},
+            features={
+                "model": "birdnet_v2m4",
+                "raw_species": top_raw_label,
+                **_birdnet_pooling_features(detections, pooling_request),
+            },
         )
 
     def close(self) -> None:
@@ -742,6 +776,17 @@ def _resolve_segment_fn() -> Any:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+def _birdnet_pooling_features(
+    detections: list[Any], pooling_request: ClassifierScorePoolingRequest
+) -> dict[str, Any]:
+    return birdnet_pooling_features(
+        detections,
+        pooling_request,
+        display_label_for_species=_extract_common_name,
+        top_k=_SCORES_MAP_TOP_K,
+    )
+
 
 def _extract_common_name(species_label: str) -> str:
     """Extract the common name from BirdNET's 'ScientificName_Common Name' format.

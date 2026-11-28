@@ -14,10 +14,22 @@ from typing import Any
 
 import numpy as np
 
+from minimappr.classifiers.base import AudioClassifier
 from minimappr.classifiers.factory import create_context_classifier
 from minimappr.classifiers.routing import CONTEXT_LOCALIZED_RENDER
+from minimappr.classifiers.score_pooling import (
+    DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
+    SCORE_POOLING_APPLIED_FEATURE_KEY,
+    SEGMENT_ROWS_FEATURE_KEY,
+    ClassifierScorePoolingRequest,
+    classifier_score_pooling_scope,
+    segment_rows_from_wire,
+)
+from minimappr.classifiers.score_pooling_mode import ClassifierScorePooling
 from minimappr.config import Settings
 from minimappr.sidecar_classifier_helper_protocol import (
+    CLASSIFIER_HELPER_PROTOCOL_VERSION_V2,
+    ClassifierHelperRequest,
     classifier_helper_response,
     parse_classifier_helper_request,
 )
@@ -47,6 +59,46 @@ def _json_safe_features(features: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
+def classify_helper_request(
+    classifier: AudioClassifier,
+    request: ClassifierHelperRequest,
+    audio: np.ndarray,
+) -> dict[str, Any]:
+    """Classify one render under the request's pooling and build the response.
+
+    A v1 request runs in the default scope (mean, no rows) so its response is
+    byte-identical to before v2 existed. ``score_pooling_applied`` is what the
+    winning member reported (absent = mean): a classifier that cannot pool is
+    never claimed to have done so.
+    """
+    pooling_request = (
+        ClassifierScorePoolingRequest(
+            pooling=request.score_pooling,
+            include_segment_rows=request.include_segment_rows,
+        )
+        if request.protocol_version >= CLASSIFIER_HELPER_PROTOCOL_VERSION_V2
+        else DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST
+    )
+    with classifier_score_pooling_scope(pooling_request):
+        classification = classifier.classify(audio, request.sample_rate_hz)
+    features = _json_safe_features(classification.features)
+    # Rows travel in the protocol field; keeping them in features too would
+    # send them twice. timed_labels stay in features for the detection record.
+    segment_rows = segment_rows_from_wire(features.pop(SEGMENT_ROWS_FEATURE_KEY, None) or ())
+    score_pooling_applied = ClassifierScorePooling(
+        features.get(SCORE_POOLING_APPLIED_FEATURE_KEY, ClassifierScorePooling.MEAN.value)
+    )
+    return classifier_helper_response(
+        request,
+        label=classification.label,
+        confidence=classification.confidence,
+        scores=classification.scores,
+        features=features,
+        score_pooling_applied=score_pooling_applied,
+        segment_rows=segment_rows,
+    )
+
+
 def _emit_response(payload: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload) + "\n")
     sys.stdout.flush()
@@ -70,21 +122,7 @@ def main() -> None:
                     audio = _decode_pcm16le_mono_bytes(base64.b64decode(request.pcm16le_b64))
                 else:
                     audio = _decode_pcm16le_mono(Path(str(request.pcm16le_path)))
-                classification = classifier.classify(
-                    audio,
-                    request.sample_rate_hz,
-                )
-                # Protocol v2 pooling / segment rows land with plan 1D; until
-                # then a v2 request is answered truthfully as mean, no rows.
-                _emit_response(
-                    classifier_helper_response(
-                        request,
-                        label=classification.label,
-                        confidence=classification.confidence,
-                        scores=classification.scores,
-                        features=_json_safe_features(classification.features),
-                    )
-                )
+                _emit_response(classify_helper_request(classifier, request, audio))
             except Exception as exc:  # noqa: BLE001
                 _emit_response(
                     {
