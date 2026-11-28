@@ -1,0 +1,33 @@
+package com.minimappr.field.ui.live
+
+/** Stable test tags for the Live screen's Compose UI tests. */
+object LiveScreenTestTags {
+    const val SCREEN = "field-live"
+    const val HEADER_TITLE = "field-live-header-title"
+    const val STOP = "field-live-stop"
+    const val PHONES = "field-live-phones"
+    const val STATUS_LINE = "field-live-status-line"
+    const val PROBLEM_CHIPS = "field-live-problems"
+    const val SCENE = "field-live-scene"
+    const val SCENE_HINTS = "field-live-scene-hints"
+    const val SPECIES_LIST = "field-live-species"
+    const val SPECIES_EMPTY = "field-live-species-empty"
+    const val OTHER_SOUNDS_HEADER = "field-live-other-sounds"
+    const val OTHER_SOUNDS_TOGGLE = "field-live-other-sounds-toggle"
+    const val OTHER_SOUNDS_LIST = "field-live-other-sounds-list"
+    const val INVITE_CARD = "field-live-invite"
+    const val INVITE_WIFI_TEXT = "field-live-invite-wifi"
+    const val INVITE_CODE = "field-live-invite-code"
+    const val INVITE_COUNTDOWN = "field-live-invite-countdown"
+    const val INVITE_FAILED_ATTEMPTS = "field-live-invite-failed-attempts"
+    const val INVITE_NEW_CODE = "field-live-invite-new-code"
+
+    /** One phone's sync dot in the header ("field-live-phone-<nodeId>"). */
+    fun phoneSyncDot(nodeId: UInt): String = "field-live-phone-$nodeId"
+
+    /** One problem chip ("field-live-problem-phone_warm"). */
+    fun problemChip(kind: LiveProblemKind): String = "field-live-problem-${kind.name.lowercase()}"
+
+    /** One species card by label id ("field-live-species-11173"; "field-live-species-unnamed" for a null label). */
+    fun speciesCard(soundKey: LiveSoundKey): String = "field-live-species-${soundKey.labelId ?: "unnamed"}"
+}
