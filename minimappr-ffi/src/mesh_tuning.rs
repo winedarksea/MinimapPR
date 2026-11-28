@@ -107,7 +107,10 @@ pub fn default_field_mesh_tuning() -> FieldMeshTuning {
     let scheduler = MeshConfig::default().scheduler;
     FieldMeshTuning {
         schedule_mode: FieldChirpScheduleMode::Periodic,
-        periodic_round_interval_ms: 5_000,
+        // 2026-11-27: a round every 5 s was audibly annoying with three
+        // phones; the clock filter carries rate between rounds, so 10 s keeps
+        // positions fresh. Launches can still override it (PERIODIC_MS).
+        periodic_round_interval_ms: 10_000,
         schedule_lead_time_ms: 1_000,
         slot_duration_ms: scheduler.slot_duration_ms,
         coarse_schedule_uncertainty_ms: scheduler.coarse_schedule_uncertainty_ms,
