@@ -154,10 +154,12 @@ class LongRangeLadderCriteriaConfig:
     impulse_startup_false_triggers_max: int = 6
     impulse_localized_and_clipped_min_count: int = 1
     howl_low_snr_cross_node_solve_min_fraction: float = 0.75
-    # "False triggers/hour not above baseline in rain": the Wave 0 baseline
-    # of this gate's rain scene per backend (set from the baseline run).
+    # "False triggers/hour not above baseline in rain": this gate's Wave 0
+    # baseline on its 60 s rain scene (2026-11-28, base f164d9e): sidecar 0
+    # triggers, direct 1 (its absolute 0.001 gate on a raindrop burst). One
+    # trigger is 60/h at this exposure.
     rain_scene_false_triggers_per_hour_baseline_by_backend: dict[str, float] = field(
-        default_factory=lambda: {"rust_sidecar": 0.0, "python_direct": 0.0}
+        default_factory=lambda: {"rust_sidecar": 0.0, "python_direct": 60.0}
     )
 
 
