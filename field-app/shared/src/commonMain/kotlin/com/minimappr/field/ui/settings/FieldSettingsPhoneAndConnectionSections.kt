@@ -20,14 +20,14 @@ import com.minimappr.field.ui.components.FieldSectionHeader
 @Composable
 internal fun FieldSettingsPhoneSection(state: FieldSettingsPhoneSectionState, onIntent: (FieldSettingsIntent) -> Unit) {
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_PHONE)) {
-        FieldSectionHeader(title = "This phone", testTag = "${FieldSettingsTestTags.SECTION_PHONE}-header")
+        FieldSectionHeader(title = FieldSettingsUserFacingText.PHONE_SECTION, testTag = "${FieldSettingsTestTags.SECTION_PHONE}-header")
         FieldCard {
             OutlinedTextField(
                 value = state.phoneNameText,
                 onValueChange = { onIntent(FieldSettingsIntent.EditPhoneName(it)) },
-                label = { Text("Phone name") },
+                label = { Text(FieldSettingsUserFacingText.PHONE_NAME_LABEL) },
                 supportingText = {
-                    Text(state.phoneNameProblem ?: "Shown to other phones. ${state.phoneNameText.length}/${state.phoneNameMaximumCharacters}")
+                    Text(state.phoneNameProblem ?: FieldSettingsUserFacingText.phoneNameSupporting(state.phoneNameText.length, state.phoneNameMaximumCharacters))
                 },
                 isError = state.phoneNameProblem != null,
                 singleLine = true,
@@ -45,11 +45,11 @@ internal fun FieldSettingsPhoneSection(state: FieldSettingsPhoneSectionState, on
 @Composable
 internal fun FieldSettingsConnectionSection(state: FieldSettingsConnectionSectionState, onIntent: (FieldSettingsIntent) -> Unit) {
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_CONNECTION)) {
-        FieldSectionHeader(title = "Connection", testTag = "${FieldSettingsTestTags.SECTION_CONNECTION}-header")
+        FieldSectionHeader(title = FieldSettingsUserFacingText.CONNECTION_SECTION, testTag = "${FieldSettingsTestTags.SECTION_CONNECTION}-header")
         FieldCard {
             FieldSettingsSwitchRow(
-                label = "Download models on mobile data",
-                supportingText = "Off: model downloads wait for Wi-Fi",
+                label = FieldSettingsUserFacingText.MOBILE_DATA_DOWNLOADS,
+                supportingText = FieldSettingsUserFacingText.MOBILE_DATA_DOWNLOADS_SUPPORTING,
                 checked = state.allowModelDownloadOnMobileData,
                 enabled = true,
                 testTag = FieldSettingsTestTags.ALLOW_MOBILE_DATA_SWITCH,
@@ -62,9 +62,9 @@ internal fun FieldSettingsConnectionSection(state: FieldSettingsConnectionSectio
                 OutlinedTextField(
                     value = state.relayAddressText,
                     onValueChange = { onIntent(FieldSettingsIntent.EditRelayAddress(it)) },
-                    label = { Text("Relay address (cellular sessions)") },
-                    placeholder = { Text("Built-in relay") },
-                    supportingText = { Text(state.relayAddressProblem ?: "Leave empty for the built-in relay") },
+                    label = { Text(FieldSettingsUserFacingText.RELAY_ADDRESS_LABEL) },
+                    placeholder = { Text(FieldSettingsUserFacingText.RELAY_ADDRESS_PLACEHOLDER) },
+                    supportingText = { Text(state.relayAddressProblem ?: FieldSettingsUserFacingText.RELAY_ADDRESS_SUPPORTING) },
                     isError = state.relayAddressProblem != null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),

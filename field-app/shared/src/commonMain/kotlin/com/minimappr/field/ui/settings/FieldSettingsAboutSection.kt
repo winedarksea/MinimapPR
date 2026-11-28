@@ -23,12 +23,12 @@ import com.minimappr.field.ui.theme.FieldSpacing
 @Composable
 internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, navigation: FieldSettingsNavigation) {
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_ABOUT), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-        FieldSectionHeader(title = "About", testTag = "${FieldSettingsTestTags.SECTION_ABOUT}-header")
+        FieldSectionHeader(title = FieldSettingsUserFacingText.ABOUT_SECTION, testTag = "${FieldSettingsTestTags.SECTION_ABOUT}-header")
         FieldCard {
-            Text("MinimapPR Field ${state.appVersionText}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(FieldSettingsTestTags.APP_VERSION))
+            Text(FieldSettingsUserFacingText.appVersion(state.appVersionText), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(FieldSettingsTestTags.APP_VERSION))
         }
         FieldCard {
-            Text("Models", style = MaterialTheme.typography.titleSmall)
+            Text(FieldSettingsUserFacingText.ABOUT_MODELS, style = MaterialTheme.typography.titleSmall)
             state.modelLicences.forEach { row ->
                 Text("${row.displayName} — ${row.licence.licenceName}", style = MaterialTheme.typography.bodyMedium)
                 Text(row.licence.attribution, style = MaterialTheme.typography.bodySmall)
@@ -36,7 +36,7 @@ internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, na
             }
         }
         FieldCard {
-            Text("Open-source libraries", style = MaterialTheme.typography.titleSmall)
+            Text(FieldSettingsUserFacingText.OPEN_SOURCE_LIBRARIES, style = MaterialTheme.typography.titleSmall)
             state.libraryNotices.forEach { notice ->
                 Text("${notice.libraryName} — ${notice.licenceKind.displayName}", style = MaterialTheme.typography.bodyMedium)
                 Text("${notice.copyrightNotice}. ${notice.sourceUrl}", style = MaterialTheme.typography.bodySmall)
@@ -45,15 +45,15 @@ internal fun FieldSettingsAboutSection(state: FieldSettingsAboutSectionState, na
             state.libraryNotices.map { it.licenceKind }.distinct().forEach { kind -> LicenceTextExpander(kind) }
         }
         FieldCard {
-            Text("Developer tools", style = MaterialTheme.typography.titleSmall)
+            Text(FieldSettingsUserFacingText.DEVELOPER_TOOLS, style = MaterialTheme.typography.titleSmall)
             OutlinedButton(
                 onClick = navigation.onOpenChirpLab,
                 modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.DEVELOPER_CHIRP_LAB),
-            ) { Text("Chirp lab") }
+            ) { Text(FieldSettingsUserFacingText.CHIRP_LAB) }
             OutlinedButton(
                 onClick = navigation.onOpenSyncStatus,
                 modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.DEVELOPER_SYNC_STATUS),
-            ) { Text("Sync status panel") }
+            ) { Text(FieldSettingsUserFacingText.SYNC_STATUS_PANEL) }
         }
     }
 }
@@ -65,6 +65,6 @@ private fun LicenceTextExpander(kind: FieldOpenSourceLicenceKind) {
     TextButton(
         onClick = { expanded = !expanded },
         modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.licenceTextToggle(kind)),
-    ) { Text(if (expanded) "Hide ${kind.displayName}" else "Show ${kind.displayName}") }
+    ) { Text(if (expanded) FieldSettingsUserFacingText.hideLicence(kind.displayName) else FieldSettingsUserFacingText.showLicence(kind.displayName)) }
     if (expanded) Text(FieldOpenSourceLicenceTexts.textFor(kind), style = MaterialTheme.typography.bodySmall)
 }

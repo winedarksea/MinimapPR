@@ -23,6 +23,12 @@ data class LiveScreenConfiguration(
     val sceneEntityExtentMarginFactor: Double = 1.1,
     /** Scene canvas inset as a fraction of its smaller side (keeps phones and the scale bar off the edge). */
     val sceneCanvasMarginFraction: Float = 0.08f,
+    /**
+     * Font scale from which the header's Settings / Stop buttons sit under
+     * the title instead of beside it (at 1.3x on a 360 dp phone the side
+     * buttons leave the title under ~100 dp).
+     */
+    val headerStackedLayoutMinimumFontScale: Float = 1.3f,
     /** The cellular invite card's countdown re-renders this often. */
     val inviteCountdownRefreshMilliseconds: Long = 1_000,
 )

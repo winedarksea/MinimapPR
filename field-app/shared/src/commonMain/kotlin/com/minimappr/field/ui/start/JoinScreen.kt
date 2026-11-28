@@ -32,22 +32,6 @@ import com.minimappr.field.ui.components.FieldEmptyState
 import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.theme.FieldSpacing
 
-/** Join screen copy. */
-object JoinScreenCopy {
-    const val TITLE = "Join a session"
-    const val NEARBY_HEADER = "Sessions on this Wi-Fi"
-    const val NEARBY_SUPPORTING = "Tap one to join."
-    const val CODE_HEADER = "Enter a code"
-    const val CODE_SUPPORTING = "For a session hosted over cellular. The host's screen shows the code."
-    const val CODE_LABEL = "Join code"
-    const val CODE_SUBMIT = "Join with code"
-    const val ADVANCED_SHOW = "Advanced"
-    const val ADVANCED_HIDE = "Hide advanced"
-    const val ADDRESS_LABEL = "Enter address"
-    const val ADDRESS_SUPPORTING = "If the session doesn't appear above (some networks block discovery), type the host's IP address and port."
-    const val ADDRESS_SUBMIT = "Join address"
-}
-
 /**
  * Live list of Wi-Fi sessions (one tap joins), then "Enter a code" for a
  * cellular session, then "Enter address" under Advanced for networks that

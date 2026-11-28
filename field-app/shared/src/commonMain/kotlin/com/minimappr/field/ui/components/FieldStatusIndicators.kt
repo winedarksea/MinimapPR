@@ -23,6 +23,8 @@ import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.FieldStatusTone
 import com.minimappr.field.ui.theme.FieldTheme
 
+private const val STATUS_CHIP_MAXIMUM_LINES = 2
+
 /**
  * Compact status pill: tone-coloured fill, leading tone dot, one short label
  * ("Phone warm", "Model missing", "Synced"). Not tappable; put it inside a
@@ -54,7 +56,8 @@ fun FieldStatusChip(
                     .background(toneColors.indicator, CircleShape)
                     .testTag(FieldComponentTestTags.toneMarkerTag(testTag, tone)),
             )
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Two lines, not one: at large font scales a one-line chip cut "model failed to load" to "model fa…".
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = STATUS_CHIP_MAXIMUM_LINES, overflow = TextOverflow.Ellipsis)
         }
     }
 }

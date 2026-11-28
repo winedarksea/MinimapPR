@@ -16,6 +16,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import com.minimappr.field.ui.theme.FieldSpacing
 import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
@@ -53,12 +55,12 @@ fun FieldSettingsScreen(
                 TextButton(
                     onClick = navigation.onBack,
                     modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.BACK),
-                ) { Text("← Back") }
-                Text("Settings", style = MaterialTheme.typography.headlineSmall)
+                ) { Text(FieldSettingsUserFacingText.BACK) }
+                Text(FieldSettingsUserFacingText.TITLE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
             }
             if (state.sessionSettingsAreHostControlled) {
                 Text(
-                    "You joined this session, so the host sets chirps and models for everyone.",
+                    FieldSettingsUserFacingText.JOINED_SESSION_EXPLANATION,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

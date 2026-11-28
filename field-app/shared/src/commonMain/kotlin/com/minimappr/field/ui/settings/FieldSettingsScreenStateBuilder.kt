@@ -68,7 +68,7 @@ class FieldSettingsScreenStateBuilder(
                 is ClassifierChainParseResult.Parsed -> chainMembers = parsed.members
                 is ClassifierChainParseResult.Invalid -> {
                     chainMembers = emptyList()
-                    chainProblem = "Saved model chain could not be read: ${parsed.detail}"
+                    chainProblem = FieldSettingsUserFacingText.chainUnreadable(parsed.detail)
                 }
             }
         }

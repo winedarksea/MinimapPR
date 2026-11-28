@@ -22,11 +22,11 @@ import kotlin.math.roundToInt
 @Composable
 internal fun FieldSettingsModelsSection(state: FieldSettingsModelsSectionState, onIntent: (FieldSettingsIntent) -> Unit) {
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_MODELS), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-        FieldSectionHeader(title = "Models", supportingText = "On this phone: ${state.totalBytesUsedOnDeviceText}")
+        FieldSectionHeader(title = FieldSettingsUserFacingText.MODELS_SECTION, supportingText = FieldSettingsUserFacingText.modelsOnThisPhone(state.totalBytesUsedOnDeviceText))
         if (state.readOnly) FieldSettingsSetByHostChip(FieldSettingsTestTags.MODELS_SET_BY_HOST)
         if (state.waitingForHostSettings) {
             Text(
-                "Waiting for the host's model settings.",
+                FieldSettingsUserFacingText.WAITING_FOR_HOST_MODELS,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag(FieldSettingsTestTags.MODELS_WAITING_FOR_HOST),
             )
@@ -70,7 +70,7 @@ private fun ModelMemberDetails(
         }
         member.sourceText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         FieldSettingsSliderRow(
-            label = "Confidence threshold",
+            label = FieldSettingsUserFacingText.CONFIDENCE_THRESHOLD,
             value = member.minimumConfidence,
             range = member.thresholdRange,
             valueText = { "${(it * PERCENT).roundToInt()}%" },
@@ -82,7 +82,7 @@ private fun ModelMemberDetails(
             problemTestTag = FieldSettingsTestTags.chainMemberProblem(member.memberId),
         )
         member.licence?.let { licence ->
-            Text("Licence: ${licence.licenceName}. ${licence.attribution}", style = MaterialTheme.typography.bodySmall)
+            Text(FieldSettingsUserFacingText.licenceLine(licence.licenceName, licence.attribution), style = MaterialTheme.typography.bodySmall)
             licence.distributionCaveat?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         ModelActions(member, onIntent)
@@ -97,13 +97,13 @@ private fun ModelActions(member: FieldSettingsModelMemberRow, onIntent: (FieldSe
             val modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(FieldSettingsTestTags.modelAction(member.memberId, action))
             when (action) {
                 FieldModelAction.DOWNLOAD -> OutlinedButton(onClick = { onIntent(FieldSettingsIntent.StartModelDownload(member.memberId)) }, modifier = modifier) {
-                    Text("Download")
+                    Text(FieldSettingsUserFacingText.DOWNLOAD)
                 }
                 FieldModelAction.CANCEL_DOWNLOAD -> TextButton(onClick = { onIntent(FieldSettingsIntent.CancelModelDownload(member.memberId)) }, modifier = modifier) {
-                    Text("Cancel")
+                    Text(FieldSettingsUserFacingText.CANCEL_DOWNLOAD)
                 }
                 FieldModelAction.DELETE -> TextButton(onClick = { onIntent(FieldSettingsIntent.DeleteModel(member.memberId)) }, modifier = modifier) {
-                    Text("Delete download")
+                    Text(FieldSettingsUserFacingText.DELETE_DOWNLOAD)
                 }
             }
         }

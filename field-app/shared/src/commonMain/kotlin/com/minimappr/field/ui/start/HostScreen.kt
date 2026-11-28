@@ -12,8 +12,6 @@ import com.minimappr.field.ui.components.FieldChoiceCard
 import com.minimappr.field.ui.components.FieldStatusChip
 import com.minimappr.field.ui.theme.FieldSpacing
 
-const val HOST_SCREEN_TITLE = "Host a session"
-
 /** Two cards, Over Wi-Fi and Over cellular, each with its reasons and its pre-flight readiness. */
 @Composable
 fun HostScreen(

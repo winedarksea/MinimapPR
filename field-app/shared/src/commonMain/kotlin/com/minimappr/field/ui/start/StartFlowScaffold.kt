@@ -55,7 +55,7 @@ fun StartFlowScaffold(
                     TextButton(
                         onClick = it.onBack,
                         modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(it.testTag),
-                    ) { Text("← Back") }
+                    ) { Text(StartFlowCommonText.BACK) }
                 }
                 Text(
                     title,

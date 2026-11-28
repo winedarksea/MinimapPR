@@ -13,7 +13,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.minimappr.field.ui.components.FieldStatusChip
 import com.minimappr.field.ui.components.FieldSyncDot
@@ -25,11 +28,13 @@ private const val HEADER_TITLE_MAXIMUM_LINES = 2
  * Role and transport with Settings (when [onOpenSettings] is given) and
  * Stop, then each phone with its sync dot. The title may wrap to two lines
  * so "Joined <long phone name> · Cellular" stays readable on a 360 dp
- * screen and at large font scales.
+ * screen. From [stackedLayoutMinimumFontScale] up the buttons move under
+ * the title: beside it they would squeeze it to a few characters.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LiveHeader(header: LiveHeaderModel, onStop: () -> Unit, onOpenSettings: (() -> Unit)?) {
+internal fun LiveHeader(header: LiveHeaderModel, onStop: () -> Unit, onOpenSettings: (() -> Unit)?, stackedLayoutMinimumFontScale: Float) {
+    val stacked = LocalDensity.current.fontScale >= stackedLayoutMinimumFontScale
     Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -37,12 +42,14 @@ internal fun LiveHeader(header: LiveHeaderModel, onStop: () -> Unit, onOpenSetti
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = HEADER_TITLE_MAXIMUM_LINES,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.HEADER_TITLE),
+                modifier = Modifier.weight(1f).semantics { heading() }.testTag(LiveScreenTestTags.HEADER_TITLE),
             )
-            onOpenSettings?.let { open ->
-                TextButton(onClick = open, modifier = Modifier.testTag(LiveScreenTestTags.SETTINGS)) { Text(LiveUserFacingText.SETTINGS) }
+            if (!stacked) LiveHeaderActions(onStop, onOpenSettings)
+        }
+        if (stacked) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                LiveHeaderActions(onStop, onOpenSettings)
             }
-            OutlinedButton(onClick = onStop, modifier = Modifier.testTag(LiveScreenTestTags.STOP)) { Text(LiveUserFacingText.STOP) }
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth().testTag(LiveScreenTestTags.PHONES),
@@ -57,6 +64,14 @@ internal fun LiveHeader(header: LiveHeaderModel, onStop: () -> Unit, onOpenSetti
             }
         }
     }
+}
+
+@Composable
+private fun LiveHeaderActions(onStop: () -> Unit, onOpenSettings: (() -> Unit)?) {
+    onOpenSettings?.let { open ->
+        TextButton(onClick = open, modifier = Modifier.testTag(LiveScreenTestTags.SETTINGS)) { Text(LiveUserFacingText.SETTINGS) }
+    }
+    OutlinedButton(onClick = onStop, modifier = Modifier.testTag(LiveScreenTestTags.STOP)) { Text(LiveUserFacingText.STOP) }
 }
 
 /** The plain status line and, below it, one chip per problem. */

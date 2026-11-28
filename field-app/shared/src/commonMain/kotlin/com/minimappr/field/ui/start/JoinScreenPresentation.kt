@@ -15,8 +15,6 @@ data class JoinSessionRow(
     val session: DiscoveredSession,
 )
 
-const val NEEDS_APP_UPDATE_TEXT = "Needs app update"
-
 /** Rows in the coordinator's order (it already puts joinable rows first and dedupes NSD renames). */
 fun joinSessionRows(sessions: List<DiscoveredSession>): List<JoinSessionRow> = sessions.map { session ->
     val needsUpdate = session.compatibility == SessionCompatibility.HOST_RUNS_OTHER_APP_BUILD
@@ -28,16 +26,6 @@ fun joinSessionRows(sessions: List<DiscoveredSession>): List<JoinSessionRow> = s
         blockedReason = if (needsUpdate) NEEDS_APP_UPDATE_TEXT else null,
         session = session,
     )
-}
-
-fun phoneCountText(phoneCount: Int): String = if (phoneCount == 1) "1 phone" else "$phoneCount phones"
-
-/** The Join screen's empty state: what the host has to do for a row to appear. */
-object JoinEmptyStateText {
-    const val TITLE = "No sessions on this Wi-Fi yet"
-    const val MESSAGE =
-        "Ask the host to tap Host a session → Over Wi-Fi on the same Wi-Fi or hotspot. " +
-            "It appears here by the host's phone name. For a cellular session, enter the host's code below."
 }
 
 /**

@@ -130,13 +130,13 @@ internal fun FieldSettingsInlineProblem(text: String, testTag: String) {
 /** Marks session-wide values in a joined session. */
 @Composable
 internal fun FieldSettingsSetByHostChip(testTag: String) {
-    FieldStatusChip(label = "Set by host", tone = FieldStatusTone.NEUTRAL, testTag = testTag)
+    FieldStatusChip(label = FieldSettingsUserFacingText.SET_BY_HOST, tone = FieldStatusTone.NEUTRAL, testTag = testTag)
 }
 
 @Composable
 internal fun FieldSettingsAdvancedToggle(expanded: Boolean, testTag: String, onToggle: (Boolean) -> Unit) {
     TextButton(onClick = { onToggle(!expanded) }, modifier = Modifier.heightIn(min = FieldSpacing.minimumTouchTarget).testTag(testTag)) {
-        Text(if (expanded) "Hide advanced" else "Advanced")
+        Text(if (expanded) FieldSettingsUserFacingText.ADVANCED_HIDE else FieldSettingsUserFacingText.ADVANCED_SHOW)
     }
 }
 

@@ -16,15 +16,13 @@ sealed interface StartBannerAction {
 
     /** The saved chain can't be read; Settings reports exactly why. */
     data object OpenSettings : StartBannerAction {
-        override val label = "Settings"
+        override val label = StartFlowCommonText.SETTINGS
     }
 }
 
 /** The Start screen's single banner. */
 data class StartBanner(val message: String, val tone: FieldStatusTone, val action: StartBannerAction?)
 
-private const val DOWNLOAD_LABEL = "Download"
-private const val RETRY_LABEL = "Retry"
 private const val UNREADABLE_CHAIN_MESSAGE = "Model settings can't be read. Open Settings to fix them."
 
 /**
@@ -60,12 +58,12 @@ private fun modelBanner(noun: String, model: FieldChainMemberModelState?): Start
     return when (label.kind) {
         FieldModelStateKind.DOWNLOAD_AVAILABLE -> {
             val size = model?.manifest?.expectedTotalBytes?.let { ", ${FieldByteSizeText.format(it)}" }.orEmpty()
-            StartBanner("$noun not downloaded$size", FieldStatusTone.WARNING, model?.let { StartBannerAction.DownloadModel(it.memberId, DOWNLOAD_LABEL) })
+            StartBanner("$noun not downloaded$size", FieldStatusTone.WARNING, model?.let { StartBannerAction.DownloadModel(it.memberId, StartFlowCommonText.DOWNLOAD) })
         }
         FieldModelStateKind.FAILED -> StartBanner(
             "$noun download failed. ${(model?.state as? FieldModelFileState.Failed)?.reason.orEmpty()}".trim(),
             FieldStatusTone.PROBLEM,
-            model?.takeIf { it.downloadAvailable }?.let { StartBannerAction.DownloadModel(it.memberId, RETRY_LABEL) },
+            model?.takeIf { it.downloadAvailable }?.let { StartBannerAction.DownloadModel(it.memberId, StartFlowCommonText.RETRY) },
         )
         FieldModelStateKind.NOT_AVAILABLE_ON_THIS_PHONE ->
             StartBanner("$noun is not available on this phone, so those sounds won't be named.", FieldStatusTone.PROBLEM, null)

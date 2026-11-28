@@ -19,24 +19,6 @@ data class HostChoiceCard(
     val canStart: Boolean,
 )
 
-/** Card copy from the plan's Host design; wording is load-bearing (cellular is honest about earshot). */
-object HostChoiceCopy {
-    const val WIFI_TITLE = "Over Wi-Fi"
-    val wifiReasons = listOf(
-        "No mobile data, works with no cell signal.",
-        "Everyone must be on the same Wi-Fi or hotspot.",
-    )
-    const val CELLULAR_TITLE = "Over cellular"
-    val cellularReasons = listOf(
-        "No shared Wi-Fi needed, works anywhere with signal.",
-        "Uses a little mobile data.",
-        "Phones still need to be within earshot of each other to locate birds.",
-    )
-    const val READY_LABEL = "Ready"
-    const val BLOCKED_LABEL = "Not ready"
-    const val CHECKING_LABEL = "Checking"
-}
-
 fun hostChoiceCards(readiness: HostingReadinessByChoice): List<HostChoiceCard> = HostingChoice.all.map { choice ->
     val cardReadiness = readiness.forChoice(choice)
     val (title, reasons) = when (choice) {

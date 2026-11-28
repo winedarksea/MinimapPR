@@ -16,18 +16,6 @@ data class StartScreenCallbacks(
     val onBannerAction: (StartBannerAction) -> Unit,
 )
 
-/** Start-screen copy: one line of explanation per choice. */
-object StartScreenCopy {
-    const val TITLE = "MinimapPR Field"
-    const val JOIN_TITLE = "Join a session"
-    const val JOIN_EXPLANATION = "Listen together with phones that are already in a session."
-    const val HOST_TITLE = "Host a session"
-    const val HOST_EXPLANATION = "Start a session other phones can join, over Wi-Fi or cellular."
-    const val SOLO_TITLE = "Listen solo"
-    const val SOLO_EXPLANATION = "Name the birds this phone hears, no other phones needed."
-    const val SETTINGS = "Settings"
-}
-
 /** Join / Host / Listen solo, Settings in the top bar, and at most one blocking banner. */
 @Composable
 fun StartScreen(banner: StartBanner?, callbacks: StartScreenCallbacks, modifier: Modifier = Modifier) {

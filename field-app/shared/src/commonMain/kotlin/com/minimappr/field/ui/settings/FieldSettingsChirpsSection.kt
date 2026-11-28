@@ -28,15 +28,15 @@ internal fun FieldSettingsChirpsSection(state: FieldSettingsChirpsSectionState, 
     val sessionEditable = !state.sessionValuesReadOnly
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_CHIRPS)) {
         FieldSectionHeader(
-            title = "Chirps",
-            supportingText = "Phones chirp to measure distances and keep their clocks in step.",
+            title = FieldSettingsUserFacingText.CHIRPS_SECTION,
+            supportingText = FieldSettingsUserFacingText.CHIRPS_SUPPORTING,
             testTag = "${FieldSettingsTestTags.SECTION_CHIRPS}-header",
         )
         FieldCard {
             if (state.sessionValuesReadOnly) FieldSettingsSetByHostChip(FieldSettingsTestTags.CHIRPS_SET_BY_HOST)
             if (state.waitingForHostSettings) {
                 Text(
-                    "Waiting for the host's chirp settings.",
+                    FieldSettingsUserFacingText.WAITING_FOR_HOST_CHIRPS,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag(FieldSettingsTestTags.CHIRPS_WAITING_FOR_HOST),
                 )
@@ -45,7 +45,7 @@ internal fun FieldSettingsChirpsSection(state: FieldSettingsChirpsSectionState, 
             }
             // Volume is this phone's speaker level, so it stays editable in a joined session.
             FieldSettingsSliderRow(
-                label = "Volume",
+                label = FieldSettingsUserFacingText.VOLUME,
                 value = state.chirpPeakDbfs,
                 range = state.chirpPeakRangeDbfs,
                 valueText = { "${it.roundToLong()} dBFS peak" },
@@ -67,18 +67,18 @@ internal fun FieldSettingsChirpsSection(state: FieldSettingsChirpsSectionState, 
 
 @Composable
 private fun SessionWideChirpControls(state: FieldSettingsChirpsSectionState, editable: Boolean, onIntent: (FieldSettingsIntent) -> Unit) {
-    Text("Schedule", style = MaterialTheme.typography.titleSmall)
+    Text(FieldSettingsUserFacingText.SCHEDULE, style = MaterialTheme.typography.titleSmall)
     FieldSettingsRadioRow(
-        label = "Silent until needed",
-        supportingText = "Chirp only when a phone joins or loses sync",
+        label = FieldSettingsUserFacingText.SILENT_UNTIL_NEEDED,
+        supportingText = FieldSettingsUserFacingText.SILENT_UNTIL_NEEDED_SUPPORTING,
         selected = state.scheduleMode == FieldChirpScheduleMode.SILENT_UNTIL_NEEDED,
         enabled = editable,
         testTag = FieldSettingsTestTags.scheduleModeChoice(FieldChirpScheduleMode.SILENT_UNTIL_NEEDED),
         onSelect = { onIntent(FieldSettingsIntent.SetScheduleMode(FieldChirpScheduleMode.SILENT_UNTIL_NEEDED)) },
     )
     FieldSettingsRadioRow(
-        label = "Periodic",
-        supportingText = "Chirp every round interval",
+        label = FieldSettingsUserFacingText.PERIODIC,
+        supportingText = FieldSettingsUserFacingText.PERIODIC_SUPPORTING,
         selected = state.scheduleMode == FieldChirpScheduleMode.PERIODIC,
         enabled = editable,
         testTag = FieldSettingsTestTags.scheduleModeChoice(FieldChirpScheduleMode.PERIODIC),
@@ -89,7 +89,7 @@ private fun SessionWideChirpControls(state: FieldSettingsChirpsSectionState, edi
     }
     if (state.scheduleMode == FieldChirpScheduleMode.PERIODIC) {
         FieldSettingsSliderRow(
-            label = "Round interval",
+            label = FieldSettingsUserFacingText.ROUND_INTERVAL,
             value = state.periodicRoundIntervalMs.toDouble(),
             range = state.periodicRoundIntervalRangeMs,
             valueText = { "${(it / MILLISECONDS_PER_SECOND).roundToLong()} s" },
@@ -101,7 +101,7 @@ private fun SessionWideChirpControls(state: FieldSettingsChirpsSectionState, edi
         )
     }
     FieldSettingsSliderRow(
-        label = "Air temperature",
+        label = FieldSettingsUserFacingText.AIR_TEMPERATURE,
         value = state.airTemperatureC,
         range = state.airTemperatureRangeC,
         valueText = { "${it.roundToLong()} °C" },
@@ -123,7 +123,7 @@ private fun AdvancedChirpControls(state: FieldSettingsChirpsSectionState, editab
     var dragBand by remember(state.bandLowHz, state.bandHighHz) { mutableStateOf(state.bandLowHz.toFloat()..state.bandHighHz.toFloat()) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Band", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(FieldSettingsUserFacingText.BAND, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(
                 "${formatOneDecimal(range.snap(dragBand.start.toDouble()) / HERTZ_PER_KILOHERTZ)}–" +
                     "${formatOneDecimal(range.snap(dragBand.endInclusive.toDouble()) / HERTZ_PER_KILOHERTZ)} kHz",
@@ -144,7 +144,7 @@ private fun AdvancedChirpControls(state: FieldSettingsChirpsSectionState, editab
         state.problemFor(FieldSettingField.WAVEFORM_BAND)?.let {
             FieldSettingsInlineProblem(it, FieldSettingsTestTags.settingProblem(FieldSettingField.WAVEFORM_BAND))
         }
-        Text("Waveform", style = MaterialTheme.typography.titleSmall)
+        Text(FieldSettingsUserFacingText.WAVEFORM, style = MaterialTheme.typography.titleSmall)
         FieldChirpWaveformKind.entries.forEach { kind ->
             FieldSettingsRadioRow(
                 label = waveformKindLabel(kind),
@@ -161,9 +161,9 @@ private fun AdvancedChirpControls(state: FieldSettingsChirpsSectionState, editab
 }
 
 internal fun waveformKindLabel(kind: FieldChirpWaveformKind): String = when (kind) {
-    FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC -> "Up-down hyperbolic sweep"
-    FieldChirpWaveformKind.HYPERBOLIC_FM -> "Hyperbolic sweep"
-    FieldChirpWaveformKind.LINEAR_FM -> "Linear sweep"
+    FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC -> FieldSettingsUserFacingText.WAVEFORM_UP_DOWN_HYPERBOLIC
+    FieldChirpWaveformKind.HYPERBOLIC_FM -> FieldSettingsUserFacingText.WAVEFORM_HYPERBOLIC
+    FieldChirpWaveformKind.LINEAR_FM -> FieldSettingsUserFacingText.WAVEFORM_LINEAR
 }
 
 private fun FieldSettingsChirpsSectionState.problemFor(field: FieldSettingField): String? =

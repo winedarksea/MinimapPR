@@ -34,7 +34,7 @@ fun SessionEntryPreparingScreen(
         OutlinedButton(
             onClick = onCancel,
             modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.PREPARING_CANCEL),
-        ) { Text("Cancel") }
+        ) { Text(StartFlowCommonText.CANCEL) }
     }
 }
 
@@ -55,11 +55,11 @@ fun SessionEntryFailedScreen(
             Button(
                 onClick = it,
                 modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.FAILED_RETRY),
-            ) { Text("Try again") }
+            ) { Text(StartFlowCommonText.TRY_AGAIN) }
         }
         OutlinedButton(
             onClick = onBack,
             modifier = Modifier.fillMaxWidth().heightIn(min = FieldSpacing.minimumTouchTarget).testTag(StartFlowTestTags.FAILED_BACK),
-        ) { Text("Back") }
+        ) { Text(StartFlowCommonText.FAILED_BACK) }
     }
 }
