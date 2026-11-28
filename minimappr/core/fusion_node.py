@@ -429,7 +429,10 @@ class FusionNode:
         self.live_callback = live_callback
         self.coordinate_frame = coordinate_frame
         self.zone_matcher = zone_matcher
-        self.taxonomy_provider = taxonomy_provider or RuntimeTaxonomyProvider.from_config_file(settings.taxonomy_config_path)
+        # Use-case plan 3D: drone/aircraft labels file under 'aerial' only with the flag.
+        self.taxonomy_provider = taxonomy_provider or RuntimeTaxonomyProvider.from_config_file(
+            settings.taxonomy_config_path, aerial_category_enabled=settings.tracking_aerial_category_enabled
+        )
         # --- Field Mode W3-birdnet-cutover --- v2.4-keyed config keeps
         # matching under V3 (in-memory migration; no-op under v2.4).
         self.rules_engine = rules_engine or ConfigRuleEngine(

@@ -43,14 +43,18 @@ import asyncio
 import logging
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from minimappr.core.localization_overhaul_config import POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
-from minimappr.core.localized_render_handoff_hooks import SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION
 from minimappr.core.position_observation import PositionObservation, position_observation_from_localized_product
 from minimappr.core.position_observation_config import PositionObservationConfig
+from minimappr.core.position_observation_solve_ledger import (
+    _POSITION_REACHED_TRACKER_STATES,
+    _STATES_WITH_OBSERVED_TRACK,
+    SolveLedgerState,
+    _solve_brings_its_classification,
+    _SolveLedgerEntry,
+)
 from minimappr.core.tracking_position_observation_methods import (
     TrackManagerPositionObservationMethods,
     classification_is_abstention,
@@ -62,58 +66,6 @@ if TYPE_CHECKING:
     from minimappr.models import TrackState
 
 logger = logging.getLogger(__name__)
-
-
-class SolveLedgerState(StrEnum):
-    QUEUED = "queued"
-    APPLYING = "applying"
-    # The solve's position reached ``track_id``.
-    APPLIED = "applied"
-    # Waits for the classification; ``track_id`` is the one gating (stationary_hold) track.
-    HELD_FOR_LABEL = "held_for_label"
-    # The classification abstained, found nothing, or labelled an untracked category:
-    # the held fix never reaches the tracker.
-    HELD_DROPPED = "held_dropped"
-    # The position never reached the tracker; the classification will update it.
-    DROPPED_QUEUE_FULL = "dropped_queue_full"
-    TRACK_NOT_STARTED = "track_not_started"
-    DEFERRED_AMBIGUOUS = "deferred_ambiguous"
-    APPLY_FAILED = "apply_failed"
-
-
-_POSITION_REACHED_TRACKER_STATES = frozenset(
-    {SolveLedgerState.QUEUED, SolveLedgerState.APPLYING, SolveLedgerState.APPLIED, SolveLedgerState.HELD_FOR_LABEL}
-)
-# States whose ``track_id`` holds (or will hold) the solve's position.
-_STATES_WITH_OBSERVED_TRACK = frozenset({SolveLedgerState.APPLIED, SolveLedgerState.HELD_FOR_LABEL})
-
-
-def _solve_brings_its_classification(observation: PositionObservation) -> bool:
-    """An event-only Rust solve carries no audio and only one per classifier
-    render interval is ever covered by a render, so holding it would only
-    delay it by the deadline; it applies at once, and the attach-time gates
-    still catch a covering render's contradicting label."""
-    return observation.solve_origin != SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION
-
-
-# eq=False: queue membership and removal must be by identity, never by value.
-@dataclass(slots=True, eq=False)
-class _SolveLedgerEntry:
-    observation: PositionObservation
-    state: SolveLedgerState = SolveLedgerState.QUEUED
-    track_id: str | None = None
-    # This solve's fix started ``track_id`` (a provisional, hidden track).
-    started_track: bool = False
-    # No classification will come (queue drop, suppression, failure): never hold.
-    classification_abandoned: bool = False
-    held_deadline: asyncio.TimerHandle | None = None
-    # Serialises the drain and this solve's classifications (event + covering render).
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-    def cancel_held_deadline(self) -> None:
-        if self.held_deadline is not None:
-            self.held_deadline.cancel()
-            self.held_deadline = None
 
 
 class PositionObservationPipeline:

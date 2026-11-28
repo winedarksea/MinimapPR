@@ -26,6 +26,7 @@ from minimappr.core.entity_reporting_config import (
 from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
+from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
 from minimappr.core.report_window_sibling_cluster_policy import DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
@@ -539,6 +540,12 @@ class TrackingConfig:
     tracking_speed_aware_association_gate_scale: float = (
         fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE
     )
+    tracking_two_point_velocity_initialization_max_birth_speed_mps: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS
+    )
+    tracking_two_point_velocity_initialization_max_pairing_seconds: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS
+    )
     # --- end use-case plan 0B ---
 
     def stale_seconds_for(self, label_category: str) -> float:
@@ -548,6 +555,7 @@ class TrackingConfig:
             "vehicle": self.track_stale_seconds_vehicle,
             "human": self.track_stale_seconds_human,
             "security": self.track_stale_seconds_security,
+            **self._aerial_category_overrides(self.track_stale_seconds_aerial),
         }.get((label_category or "").strip().lower(), 0.0)
         return float(override) if override > 0.0 else float(self.track_stale_seconds)
 
@@ -558,8 +566,14 @@ class TrackingConfig:
             "vehicle": self.kalman_process_noise_vehicle,
             "human": self.kalman_process_noise_human,
             "security": self.kalman_process_noise_security,
+            **self._aerial_category_overrides(self.kalman_process_noise_aerial),
         }.get((label_category or "").strip().lower(), 0.0)
         return float(override) if override > 0.0 else float(self.kalman_process_noise)
+
+    def _aerial_category_overrides(self, aerial_value: float) -> dict[str, float]:
+        # Use-case plan 3D: 'aerial' resolves like any unlisted category (base value)
+        # until tracking_aerial_category_enabled.
+        return {"aerial": aerial_value} if self.tracking_aerial_category_enabled else {}
 
 
 @dataclass(slots=True)
@@ -1990,6 +2004,18 @@ class Settings:
         fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED
     )
     # --- end use-case plan 0B ---
+    # --- use-case Wave 3 integration (3A publisher tuning, 3D birth-pairing bounds) ---
+    tracking_two_point_velocity_initialization_max_birth_speed_mps: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS
+    )
+    tracking_two_point_velocity_initialization_max_pairing_seconds: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS
+    )
+    live_track_publish_min_interval_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS
+    live_track_stale_after_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS
+    live_track_removal_sweep_interval_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS
+    live_track_publish_queue_max_items: int = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS
+    # --- end use-case Wave 3 integration ---
 
     node_audio_overrides: dict = field(default_factory=dict)
 
@@ -3847,6 +3873,32 @@ class Settings:
                 fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED,
             ),
             # --- end use-case plan 0B ---
+            # --- use-case Wave 3 integration ---
+            tracking_two_point_velocity_initialization_max_birth_speed_mps=_env_float(
+                "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS",
+                fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS,
+            ),
+            tracking_two_point_velocity_initialization_max_pairing_seconds=_env_float(
+                "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS,
+            ),
+            live_track_publish_min_interval_seconds=_env_float(
+                "MINIMAPPR_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS,
+            ),
+            live_track_stale_after_seconds=_env_float(
+                "MINIMAPPR_LIVE_TRACK_STALE_AFTER_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS,
+            ),
+            live_track_removal_sweep_interval_seconds=_env_float(
+                "MINIMAPPR_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS,
+            ),
+            live_track_publish_queue_max_items=_env_int(
+                "MINIMAPPR_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS,
+            ),
+            # --- end use-case Wave 3 integration ---
         )
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
@@ -4331,7 +4383,10 @@ class Settings:
             reconnect_backoff_initial_seconds=self.hass_reconnect_backoff_initial_seconds,
             reconnect_backoff_max_seconds=self.hass_reconnect_backoff_max_seconds,
             detection_off_delay_seconds=self.hass_detection_off_delay_seconds,
-            detection_classes=tuple(self.hass_detection_classes),
+            # Use-case plan 3D: drones move to 'aerial' with the flag; keep them on HASS.
+            detection_classes=hass_detection_classes_with_aerial(
+                tuple(self.hass_detection_classes), aerial_category_enabled=self.tracking_aerial_category_enabled
+            ),
             track_slot_count=self.hass_track_slot_count,
             zone_spl_window_seconds=self.hass_zone_spl_window_seconds,
             discovery_ledger_path=self.hass_discovery_ledger_path,

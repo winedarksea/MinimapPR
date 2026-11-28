@@ -33,14 +33,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# Defaults for the two keys the integrator registers (see the 3D report).
-# 30 m/s (108 km/h) covers survey / sport multirotors with margin over the
-# 25 m/s gate scene. It is also the price: two unclassified sources closer than
-# association_distance + speed * dt (32 m at 0.8 s) can pair, so it is kept no
-# higher than needed (E6 birds 40 m apart must stay apart).
-# 2 s covers one missed 0.8 s solve.
-DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS = 30.0
-DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS = 2.0
+from minimappr.core.fast_target_tracking_settings import (
+    DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS,
+    DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS,
+)
+
 # Spread of the velocity averaged over dt vs the instantaneous velocity under
 # the constant-velocity filter's white-noise acceleration: Var = q * dt / 3.
 _MEAN_VELOCITY_PROCESS_NOISE_FRACTION = 1.0 / 3.0
@@ -56,24 +53,11 @@ class TwoPointVelocityInitialisationConfig:
 
     @classmethod
     def from_tracking_config(cls, tracking_config: object) -> "TwoPointVelocityInitialisationConfig":
-        """Read from a ``TrackingConfig`` (or Settings). The bound keys default
-        here until the integrator projects them into ``TrackingConfig``."""
+        """Read from a ``TrackingConfig`` (or Settings)."""
         return cls(
-            enabled=bool(getattr(tracking_config, "tracking_two_point_velocity_initialization_enabled", False)),
-            max_birth_speed_mps=float(
-                getattr(
-                    tracking_config,
-                    "tracking_two_point_velocity_initialization_max_birth_speed_mps",
-                    DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS,
-                )
-            ),
-            max_pairing_seconds=float(
-                getattr(
-                    tracking_config,
-                    "tracking_two_point_velocity_initialization_max_pairing_seconds",
-                    DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS,
-                )
-            ),
+            enabled=bool(tracking_config.tracking_two_point_velocity_initialization_enabled),
+            max_birth_speed_mps=float(tracking_config.tracking_two_point_velocity_initialization_max_birth_speed_mps),
+            max_pairing_seconds=float(tracking_config.tracking_two_point_velocity_initialization_max_pairing_seconds),
         )
 
     def birth_gate_widening_m(self, dt_seconds: float) -> float:

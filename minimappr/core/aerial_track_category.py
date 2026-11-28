@@ -19,6 +19,8 @@ AERIAL_LABEL_CATEGORY = "aerial"
 # Name tokens that filed a label under ``vehicle`` and now file it under
 # ``aerial`` (the same two tokens, so no label changes category except these).
 AERIAL_LABEL_NAME_TOKENS = ("drone", "aircraft")
+# The category aerial labels filed under before the flag (HASS / model vocabularies).
+PRE_AERIAL_LABEL_CATEGORY = "vehicle"
 
 
 def is_aerial_label_name(label: str) -> bool:
@@ -53,3 +55,19 @@ def process_noise_for_category(tracking_config: object, label_category: str) -> 
     if callable(resolver):
         return float(resolver(label_category))
     return None
+
+
+def hass_detection_classes_with_aerial(
+    detection_classes: tuple[str, ...], *, aerial_category_enabled: bool
+) -> tuple[str, ...]:
+    """HASS detection classes, with ``aerial`` added wherever ``vehicle`` is listed
+    while the flag is on: drones leave the ``vehicle`` sensor, so they get their own
+    rather than silently vanishing from Home Assistant."""
+    normalised_classes = {str(name).strip().lower() for name in detection_classes}
+    if (
+        not aerial_category_enabled
+        or PRE_AERIAL_LABEL_CATEGORY not in normalised_classes
+        or AERIAL_LABEL_CATEGORY in normalised_classes
+    ):
+        return tuple(detection_classes)
+    return (*detection_classes, AERIAL_LABEL_CATEGORY)

@@ -23,6 +23,7 @@ from minimappr.classifiers.score_pooling import (
     current_product_score_pooling_override,
 )
 from minimappr.config import LocalizationConfig
+from minimappr.core.aerial_track_category import AERIAL_LABEL_CATEGORY, PRE_AERIAL_LABEL_CATEGORY
 from minimappr.core.birdnet_label_categories import birdnet_vocabulary_category
 from minimappr.core.preprocessing import create_classification_preprocessor
 from minimappr.core.taxonomy import ABSTENTION_LABELS
@@ -78,6 +79,10 @@ def _resolve_label_category(
             return configured_category
     elif taxonomy_category.strip().lower() != "unknown":
         # Providers without the configured/learned split: their answer stands.
+        return taxonomy_category
+    if model_category == PRE_AERIAL_LABEL_CATEGORY and taxonomy_category == AERIAL_LABEL_CATEGORY:
+        # Use-case plan 3D: the taxonomy answers 'aerial' only with the flag on, and
+        # BirdNET V3 files "Aircraft" under vehicle; the finer category wins.
         return taxonomy_category
     return model_category
 

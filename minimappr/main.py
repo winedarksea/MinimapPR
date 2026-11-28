@@ -34,6 +34,12 @@ from starlette.requests import ClientDisconnect
 
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.live import LiveEventHub
+from minimappr.api.live_event_relay import api_process_should_run_live_event_relay
+from minimappr.api.live_event_relay_stream import live_event_relay_router
+from minimappr.api.live_event_relay_wiring import (
+    attach_ingest_side_live_event_relay,
+    start_api_side_live_event_relay,
+)
 from minimappr.api.entity_routes import (  # Field Mode W3-entity
     entity_reporting_patch_errors,
     entity_router,
@@ -800,11 +806,15 @@ async def _api_live_db_poll_loop(app: FastAPI) -> None:
     last_environment_ts = 0
     seen_detection_ids: set[str] = set()
     seen_track_ids: set[str] = set()
+    # With the ingest->API live relay running, detections and tracks arrive
+    # live (including never-stored provisional tracks); polling them too would
+    # double every event. Site-origin and environment hydration still poll.
+    live_events_arrive_via_relay = api_process_should_run_live_event_relay(settings)
     while True:
         try:
             await _sync_site_origin_from_storage(app)
 
-            detections = await state.storage.list_detections(
+            detections = [] if live_events_arrive_via_relay else await state.storage.list_detections(
                 limit=100,
                 since_ns=last_detection_ts,
                 min_label_confidence=settings.detection_min_confidence,
@@ -828,7 +838,11 @@ async def _api_live_db_poll_loop(app: FastAPI) -> None:
                         seen_detection_ids = set(list(seen_detection_ids)[-256:])
                 last_detection_ts = max(last_detection_ts, timestamp_ns)
 
-            tracks = await state.storage.list_tracks(limit=100, since_ns=last_track_ts)
+            tracks = (
+                []
+                if live_events_arrive_via_relay
+                else await state.storage.list_tracks(limit=100, since_ns=last_track_ts)
+            )
             for track in sorted(tracks, key=lambda item: int(item.get("last_seen_ns") or 0)):
                 track_id = str(track.get("id") or "")
                 last_seen_ns = int(track.get("last_seen_ns") or last_track_ts)
@@ -1564,7 +1578,11 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
     )
 
     task_handles = _ApiOnlyRuntimeTaskHandles()
+    live_event_relay_client = None
     try:
+        live_event_relay_client = start_api_side_live_event_relay(
+            settings, live_hub=common_live_runtime_services.live_hub
+        )
         task_handles = await _start_api_only_runtime_services(
             app,
             api_live_db_poll_loop=_api_live_db_poll_loop,
@@ -1580,6 +1598,8 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
         yield
     finally:
         shutdown_timeout_s = 15.0
+        if live_event_relay_client is not None:
+            await live_event_relay_client.stop()
         await _stop_site_geometry_publisher(app.state)
         await _shutdown_managed_ingest_sidecar(
             sidecar_state,
@@ -1713,6 +1733,9 @@ async def lifespan(app: FastAPI):
     # Late-bound, mirroring set_target_zone_resolver: the provider closes over
     # runtime state (tracker, zone_matcher, storage) that only exists post-bind.
     hass_bridge.set_state_snapshot_provider(_build_hass_state_snapshot_provider(app.state))
+    detach_live_event_relay_outbox = attach_ingest_side_live_event_relay(
+        app.state, settings, live_hub=common_live_runtime_services.live_hub
+    )
 
     ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
 
@@ -1764,6 +1787,8 @@ async def lifespan(app: FastAPI):
         )
 
         unsubscribe_hass_tee()
+        if detach_live_event_relay_outbox is not None:
+            detach_live_event_relay_outbox()
         await hass_bridge.stop()
         await effector_manager.stop()
         await _stop_combined_runtime_background_tasks(
@@ -1797,6 +1822,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
+app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
 
 
 @app.middleware("http")

@@ -793,6 +793,12 @@ _FAST_TARGET_TRACKING_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Speed-aware gate scale", "tracking_speed_aware_association_gate_scale", ""),
     ("Live track publishing", "live_track_publishing_enabled", ""),
     ("Provisional tracks visible", "live_track_provisional_tracks_visible_enabled", ""),
+    ("Two-point max birth speed", "tracking_two_point_velocity_initialization_max_birth_speed_mps", " m/s"),
+    ("Two-point max pairing gap", "tracking_two_point_velocity_initialization_max_pairing_seconds", " s"),
+    ("Live publish min interval", "live_track_publish_min_interval_seconds", " s"),
+    ("Live track stale after", "live_track_stale_after_seconds", " s"),
+    ("Live removal sweep", "live_track_removal_sweep_interval_seconds", " s"),
+    ("Live publish queue", "live_track_publish_queue_max_items", ""),
 )
 
 

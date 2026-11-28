@@ -398,6 +398,13 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "tracking_speed_aware_association_gate_scale",
             "live_track_publishing_enabled",
             "live_track_provisional_tracks_visible_enabled",
+            # use-case Wave 3: publisher tuning + two-point birth-pairing bounds
+            "tracking_two_point_velocity_initialization_max_birth_speed_mps",
+            "tracking_two_point_velocity_initialization_max_pairing_seconds",
+            "live_track_publish_min_interval_seconds",
+            "live_track_stale_after_seconds",
+            "live_track_removal_sweep_interval_seconds",
+            "live_track_publish_queue_max_items",
         ),
     ),
     (

@@ -450,6 +450,14 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "live_track_publishing_enabled": bool,
     "live_track_provisional_tracks_visible_enabled": bool,
     # --- end use-case plan 0B ---
+    # --- use-case Wave 3 integration ---
+    "tracking_two_point_velocity_initialization_max_birth_speed_mps": float,
+    "tracking_two_point_velocity_initialization_max_pairing_seconds": float,
+    "live_track_publish_min_interval_seconds": float,
+    "live_track_stale_after_seconds": float,
+    "live_track_removal_sweep_interval_seconds": float,
+    "live_track_publish_queue_max_items": int,
+    # --- end use-case Wave 3 integration ---
 }
 
 

@@ -62,6 +62,8 @@ _DETECTION_DEVICE_CLASS: dict[str, str] = {
     "speech": "sound",
     "vehicle": "motion",
     "drone": "motion",
+    # Use-case plan 3D category (tracking_aerial_category_enabled).
+    "aerial": "motion",
 }
 _DETECTION_DEVICE_CLASS_DEFAULT = "sound"
 

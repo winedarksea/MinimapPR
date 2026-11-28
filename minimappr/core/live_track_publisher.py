@@ -40,29 +40,15 @@ from minimappr.api.live_track_event_shapes import (
     build_track_removed_event,
     build_track_update_event,
 )
+from minimappr.core.fast_target_tracking_settings import (
+    DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS,
+    DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS,
+    DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS,
+    DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS,
+)
 from minimappr.models import TrackStatus
 
 logger = logging.getLogger(__name__)
-
-# Per-track publish floor. Cadence solves arrive every 0.5 s and event solves can
-# burst faster; 0.25 s keeps every cadence solve while capping a burst at 4/s.
-DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS = 0.25
-# Equal to the vehicle/aerial ``track_stale_seconds``: past it the tracker would
-# only coast the track, so the live map stops showing it.
-DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS = 60.0
-# How often published tracks are checked for drop/reap/stale while no solve arrives.
-DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS = 1.0
-# Pending broadcasts; past this the oldest is dropped (a stalled hub must not grow memory).
-DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS = 256
-
-# Keys the integrator registers on Settings (see the 3A report); read with the
-# module defaults until then.
-LIVE_TRACK_PUBLISHER_TUNING_SETTING_DEFAULTS: dict[str, float | int] = {
-    "live_track_publish_min_interval_seconds": DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS,
-    "live_track_stale_after_seconds": DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS,
-    "live_track_removal_sweep_interval_seconds": DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS,
-    "live_track_publish_queue_max_items": DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS,
-}
 
 LiveBroadcast = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -88,16 +74,13 @@ class LiveTrackPublisherConfig:
 
 
 def live_track_publisher_config_from_settings(settings: Any) -> LiveTrackPublisherConfig:
-    tuning = {
-        key: getattr(settings, key, default) for key, default in LIVE_TRACK_PUBLISHER_TUNING_SETTING_DEFAULTS.items()
-    }
     return LiveTrackPublisherConfig(
         publishing_enabled=bool(settings.live_track_publishing_enabled),
         provisional_tracks_visible=bool(settings.live_track_provisional_tracks_visible_enabled),
-        publish_min_interval_seconds=float(tuning["live_track_publish_min_interval_seconds"]),
-        stale_after_seconds=float(tuning["live_track_stale_after_seconds"]),
-        removal_sweep_interval_seconds=float(tuning["live_track_removal_sweep_interval_seconds"]),
-        publish_queue_max_items=int(tuning["live_track_publish_queue_max_items"]),
+        publish_min_interval_seconds=float(settings.live_track_publish_min_interval_seconds),
+        stale_after_seconds=float(settings.live_track_stale_after_seconds),
+        removal_sweep_interval_seconds=float(settings.live_track_removal_sweep_interval_seconds),
+        publish_queue_max_items=int(settings.live_track_publish_queue_max_items),
     )
 
 

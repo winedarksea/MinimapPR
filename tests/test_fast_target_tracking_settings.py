@@ -47,8 +47,13 @@ def test_tracking_config_carries_the_tracking_keys() -> None:
     tracking_config = settings.tracking_config()
     for key in FAST_TARGET_TRACKING_CONFIG_KEYS:
         assert getattr(tracking_config, key) == getattr(settings, key), key
-    # No behaviour yet: the per-category lookups ignore the aerial keys.
-    assert tracking_config.stale_seconds_for("aerial") == settings.track_stale_seconds
+    # Wave 3 integration: the per-category lookups know 'aerial' once the flag is on.
+    assert tracking_config.stale_seconds_for("aerial") == 12.0
+    disabled = Settings(track_stale_seconds_aerial=12.0, kalman_process_noise_aerial=9.0).tracking_config()
+    assert disabled.stale_seconds_for("aerial") == settings.track_stale_seconds
+    assert disabled.process_noise_for("aerial") == settings.kalman_process_noise
+    enabled = Settings(tracking_aerial_category_enabled=True, kalman_process_noise_aerial=9.0).tracking_config()
+    assert enabled.process_noise_for("aerial") == 9.0
 
 
 def test_from_env_matches_defaults_and_parses_overrides(monkeypatch) -> None:
@@ -70,6 +75,12 @@ def test_from_env_matches_defaults_and_parses_overrides(monkeypatch) -> None:
         ({"track_stale_seconds_aerial": -1.0}, "track_stale_seconds_aerial"),
         ({"kalman_process_noise_aerial": float("nan")}, "kalman_process_noise_aerial"),
         ({"tracking_speed_aware_association_gate_scale": 0.0}, "gate_scale"),
+        ({"tracking_two_point_velocity_initialization_max_birth_speed_mps": 0.0}, "max_birth_speed_mps"),
+        ({"tracking_two_point_velocity_initialization_max_pairing_seconds": -1.0}, "max_pairing_seconds"),
+        ({"live_track_publish_min_interval_seconds": -0.1}, "live_track_publish_min_interval_seconds"),
+        ({"live_track_stale_after_seconds": 0.0}, "live_track_stale_after_seconds"),
+        ({"live_track_removal_sweep_interval_seconds": float("inf")}, "live_track_removal_sweep_interval_seconds"),
+        ({"live_track_publish_queue_max_items": 0}, "live_track_publish_queue_max_items"),
     ],
 )
 def test_invalid_values_are_rejected(overrides, message_fragment) -> None:
@@ -108,3 +119,25 @@ def test_keys_appear_on_the_pipeline_tracking_node() -> None:
     config_keys = {param.config_key for param in tracking_node.params}
     for key in FAST_TARGET_TRACKING_SETTING_KEYS:
         assert key in config_keys, key
+
+
+def test_wave3_tuning_keys_reach_the_publisher_and_two_point_configs() -> None:
+    from minimappr.core.live_track_publisher import live_track_publisher_config_from_settings
+    from minimappr.core.track_velocity_initialisation import TwoPointVelocityInitialisationConfig
+
+    settings = Settings(
+        live_track_publish_min_interval_seconds=0.5,
+        live_track_stale_after_seconds=30.0,
+        live_track_removal_sweep_interval_seconds=2.0,
+        live_track_publish_queue_max_items=8,
+        tracking_two_point_velocity_initialization_max_birth_speed_mps=40.0,
+        tracking_two_point_velocity_initialization_max_pairing_seconds=3.0,
+    )
+    publisher_config = live_track_publisher_config_from_settings(settings)
+    assert publisher_config.publish_min_interval_seconds == 0.5
+    assert publisher_config.stale_after_seconds == 30.0
+    assert publisher_config.removal_sweep_interval_seconds == 2.0
+    assert publisher_config.publish_queue_max_items == 8
+    two_point = TwoPointVelocityInitialisationConfig.from_tracking_config(settings.tracking_config())
+    assert two_point.max_birth_speed_mps == 40.0
+    assert two_point.max_pairing_seconds == 3.0
