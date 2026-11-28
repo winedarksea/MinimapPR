@@ -6,6 +6,12 @@ import json
 import pytest
 
 from minimappr.api.live import LiveEventHub, LiveSubscriptionFilter
+from minimappr.api.live_track_event_shapes import (
+    TrackRemovalReason,
+    build_track_removed_event,
+    build_track_update_event,
+)
+from minimappr.models import TrackState
 
 
 def test_node_state_events_bypass_content_filters() -> None:
@@ -142,3 +148,40 @@ async def test_broadcast_does_not_serialize_a_stalled_client_ahead_of_others() -
 
     gate.set()
     await task
+
+
+# --- plan 3A: flat track_update / track_removed payloads ---------------------
+
+
+def _flat_track_update(*, label="drone", label_category="aircraft", status="confirmed", confidence=0.8) -> dict:
+    track = TrackState(
+        id="trk-00001", first_seen_ns=1, last_seen_ns=2, position_m=(1.0, 2.0, 3.0), velocity_mps=(0.0, 0.0, 0.0),
+        label=label, label_category=label_category, confidence=confidence, update_count=3, status=status,
+    )
+    return build_track_update_event(track, provisional=False, server_time_ns=3)
+
+
+def test_flat_track_update_is_filtered_by_category_label_status_and_confidence() -> None:
+    drone = _flat_track_update()
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter()) is True
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(label_categories={"aircraft"})) is True
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(label_categories={"wildlife"})) is False
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(labels={"drone"})) is True
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(labels={"robin"})) is False
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(track_statuses={"confirmed"})) is True
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(track_statuses={"coasting"})) is False
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(min_confidence=0.5)) is True
+    assert LiveEventHub._matches_filter(drone, LiveSubscriptionFilter(min_confidence=0.9)) is False
+
+
+def test_unclassified_flat_track_update_matches_the_unknown_category() -> None:
+    provisional = _flat_track_update(label="unknown", label_category="unknown", status="tentative", confidence=0.0)
+    assert provisional["label_category"] is None
+    assert LiveEventHub._matches_filter(provisional, LiveSubscriptionFilter(label_categories={"unknown"})) is True
+    assert LiveEventHub._matches_filter(provisional, LiveSubscriptionFilter(label_categories={"aircraft"})) is False
+
+
+def test_track_removed_always_reaches_filtered_clients() -> None:
+    removed = build_track_removed_event("trk-00001", reason=TrackRemovalReason.STALE)
+    strict = LiveSubscriptionFilter(label_categories={"aircraft"}, track_statuses={"confirmed"}, min_confidence=0.9)
+    assert LiveEventHub._matches_filter(removed, strict) is True

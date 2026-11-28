@@ -139,6 +139,7 @@ def build_localization_seam_collaborators(host: "FusionNode") -> LocalizationSea
     )
     from minimappr.core.localized_handoff_geometry import ManifestSolveGeometryResolver
     from minimappr.core.localized_handoff_solution import SnapshotGeometrySolutionResolver
+    from minimappr.core.live_track_publisher import LiveTrackPublisher, live_track_publisher_config_from_settings
     from minimappr.core.position_observation_config import position_observation_config_from_settings
     from minimappr.core.position_observation_pipeline import PositionObservationPipeline
 
@@ -152,5 +153,11 @@ def build_localization_seam_collaborators(host: "FusionNode") -> LocalizationSea
             config=position_observation_config_from_settings(host.settings),
             tracker_provider=lambda: host.tracker,
             metrics_provider=lambda: host._metrics,
+            # Plan 3A: a no-op unless live_track_publishing_enabled.
+            live_track_publisher=LiveTrackPublisher(
+                config=live_track_publisher_config_from_settings(host.settings),
+                tracker_provider=lambda: host.tracker,
+                broadcast=lambda payload: host.live_callback(payload),
+            ),
         ),
     )

@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 from fastapi import WebSocket
 
+from minimappr.api.live_track_event_shapes import TRACK_REMOVED_EVENT_TYPE, TRACK_UPDATE_EVENT_TYPE
+
 logger = logging.getLogger(__name__)
 
 LiveEventSubscriber = Callable[[dict], None]
@@ -188,8 +190,18 @@ class LiveEventHub:
 
     @staticmethod
     def _matches_filter(payload: dict[str, Any], flt: LiveSubscriptionFilter) -> bool:
-        detection = payload.get("detection") if isinstance(payload.get("detection"), dict) else {}
-        track = payload.get("track") if isinstance(payload.get("track"), dict) else {}
+        payload_type = payload.get("type")
+        if payload_type == TRACK_REMOVED_EVENT_TYPE:
+            # Carries no label/status to filter on; deleting a track the client
+            # never received is a no-op, while withholding it would leave a ghost.
+            return True
+        if payload_type == TRACK_UPDATE_EVENT_TYPE:
+            # Flat: the track fields sit next to "type" (api/live_track_event_shapes.py).
+            detection: dict[str, Any] = {}
+            track = payload
+        else:
+            detection = payload.get("detection") if isinstance(payload.get("detection"), dict) else {}
+            track = payload.get("track") if isinstance(payload.get("track"), dict) else {}
 
         # Content filters (zones/labels/categories/confidence/statuses) only apply to
         # detection/track payloads. System/state events (e.g. node_updated,
