@@ -625,6 +625,13 @@ class IngestProcessor:
             time_quality=frame.time_quality.value,
         )
 
+        # Same decision as the sidecar's localization_trigger_noise_floor_relative_*
+        # (shared core semantics, parity goldens). Intentional differences: the
+        # floor here follows each 20 ms frame, the sidecar's each upload segment
+        # (finer: admits sub-upload chips, costs more rain triggers); floor
+        # time constants come from Settings (sidecar: core defaults, equal
+        # values). Not yet mirrored: the sidecar's floor reset on reboot or a
+        # stream-inactivity gap (needs a forget_node on the Python trigger).
         relatively_loud = self._relative_trigger is not None and self._relative_trigger.observe(
             normalized_node.id,
             frame_energy,

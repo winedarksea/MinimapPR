@@ -24,6 +24,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from minimappr.config import Settings
+from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGateConfig
 from minimappr.core.omni_scanner import ContinuousOmniScanner
 from minimappr.models import NodeSpec, NodeType
 # The noise replay moved to minimappr.sim (the long-range ladder gate reuses it); re-exported here.
@@ -99,6 +100,7 @@ def replay_omni_scans(
     *,
     clearest_channel_gate: bool,
     settings: Settings,
+    noise_floor_gate_config: OmniScanNoiseFloorGateConfig | None = None,
 ) -> list[OmniScanReplayResult]:
     received = pcm16_received(capture)
     capture_seconds = received.shape[1] / SAMPLE_RATE_HZ
@@ -125,6 +127,9 @@ def replay_omni_scans(
             registry=_SingleNodeRegistry(node, sensor_ids),
             buffer=buffer,
             sink=_sink,
+            noise_floor_gate_config=noise_floor_gate_config,
+            # Capture time, so the tracked floor rises between scans as it would live.
+            clock=lambda current=buffer: current.scan_end_seconds,
         )
         scan_ends = _scan_end_times_seconds(phase, settings.omni_scan_interval_seconds, capture_seconds)
 
@@ -147,7 +152,8 @@ def replay_omni_scans(
         )
         results.append(
             OmniScanReplayResult(
-                gate_mode="clearest_channel" if clearest_channel_gate else "channel_mean",
+                gate_mode=("clearest_channel" if clearest_channel_gate else "channel_mean")
+                + ("+noise_floor_relative" if noise_floor_gate_config is not None and noise_floor_gate_config.enabled else ""),
                 phase=phase,
                 classified_call_indices=classified,
                 scans=len(scan_ends),
