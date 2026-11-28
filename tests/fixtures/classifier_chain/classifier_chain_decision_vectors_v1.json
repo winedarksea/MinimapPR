@@ -1,0 +1,2722 @@
+{
+ "schema": "classifier_chain_decision_vectors_v1",
+ "classifier_model_ids": {
+  "birdnet": 3,
+  "yamnet": 4,
+  "drone_head": 5
+ },
+ "session_label_ids": [
+  {
+   "classifier_model_id": 3,
+   "row": 0,
+   "label_id": 0
+  },
+  {
+   "classifier_model_id": 3,
+   "row": 11559,
+   "label_id": 11559
+  },
+  {
+   "classifier_model_id": 4,
+   "row": 0,
+   "label_id": 16777216
+  },
+  {
+   "classifier_model_id": 4,
+   "row": 520,
+   "label_id": 16777736
+  },
+  {
+   "classifier_model_id": 5,
+   "row": 1,
+   "label_id": 33554433
+  },
+  {
+   "classifier_model_id": 5,
+   "row": 16777215,
+   "label_id": 50331647
+  }
+ ],
+ "routing_validation_cases": [
+  {
+   "name": "phone_default",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": true
+  },
+  {
+   "name": "full_server_default",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2,
+      "model_path": "data/models/drone_head.onnx"
+     },
+     "stt": {
+      "backend": "moonshine_stt",
+      "min_confidence": 0.0,
+      "keep_embeddings": false
+     },
+     "t3t4_alarm": {
+      "backend": "t3t4_alarm",
+      "min_confidence": 0.5,
+      "keep_embeddings": false
+     }
+    },
+    "contexts": {
+     "detection_trigger": {
+      "run": []
+     },
+     "localized_render": {
+      "run": [
+       "yamnet",
+       "birdnet"
+      ]
+     },
+     "omni_continuous": {
+      "run": [
+       "birdnet",
+       "t3t4_alarm"
+      ],
+      "interval_seconds": 30.0,
+      "window_seconds": 21.0,
+      "min_rms": 0.001
+     },
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": [
+     {
+      "id": "stt_on_speech",
+      "on": "yamnet",
+      "action": "speech_capture",
+      "labels": [
+       "speech"
+      ],
+      "min_confidence": 0.5
+     }
+    ]
+   },
+   "accepted": true
+  },
+  {
+   "name": "version_2",
+   "document": {
+    "version": 2,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "unknown_backend",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "whisper",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "backend_case_and_spaces",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "  BirdNET ",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": true
+  },
+  {
+   "name": "member_threshold_above_one",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 1.5,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "frame_fraction_negative",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": -0.1
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "unknown_context",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     },
+     "phone_nightly": {
+      "run": []
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "run_unknown_member",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet",
+       "ghost"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "embedding_only_in_run",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet",
+       "drone_head"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "chain_audio_input_for_embedding_head",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "audio",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "chain_after_itself",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "drone_head",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "chain_unknown_parent",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "ghost",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "chain_zero_score_weight_reads_one",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": true
+  },
+  {
+   "name": "chain_labels_as_string",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": " Speech ",
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": true
+  },
+  {
+   "name": "field_phone_threshold_above_one",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 1.2
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "field_phone_threshold_unreached_member",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "field_phone_disabled_unknown",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head",
+       "ghost"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "field_phone_server_only_interval",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ],
+      "interval_seconds": 30.0
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "field_phone_non_phone_backend",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     },
+     "alarm": {
+      "backend": "t3t4_alarm",
+      "min_confidence": 0.5
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet",
+       "alarm"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "server_context_with_phone_override",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     },
+     "localized_render": {
+      "run": [
+       "birdnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.3
+      }
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "server_context_with_disabled_members",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     },
+     "localized_render": {
+      "run": [
+       "birdnet"
+      ],
+      "disabled_members": [
+       "birdnet"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "trigger_unknown_action",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": [
+     {
+      "id": "t",
+      "on": "yamnet",
+      "action": "page_operator"
+     }
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "trigger_empty_id",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": [
+     {
+      "id": " ",
+      "on": "yamnet",
+      "action": "speech_capture"
+     }
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "name": "context_window_zero",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     },
+     "omni_continuous": {
+      "run": [],
+      "window_seconds": 0
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "context_negative_min_rms",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {
+     "field_phone": {
+      "run": [
+       "birdnet",
+       "yamnet"
+      ],
+      "member_min_confidence": {
+       "birdnet": 0.25
+      },
+      "disabled_members": [
+       "yamnet",
+       "drone_head"
+      ]
+     },
+     "omni_continuous": {
+      "run": [],
+      "min_rms": -1
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "no_field_phone_context_is_valid_routing",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+     },
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+     }
+    },
+    "contexts": {},
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": true
+  }
+ ],
+ "embedding_head_frame_vote_cases": [
+  {
+   "name": "ambient_dominant_different_frames_2026_08_01",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.969,
+     0.02,
+     0.011
+    ],
+    [
+     0.15,
+     0.835,
+     0.015
+    ],
+    [
+     0.9,
+     0.09,
+     0.01
+    ],
+    [
+     0.95,
+     0.04,
+     0.01
+    ],
+    [
+     0.92,
+     0.07,
+     0.01
+    ],
+    [
+     0.94,
+     0.05,
+     0.01
+    ]
+   ],
+   "expected_label": "unknown",
+   "expected_confidence": 0.0,
+   "expected_frame_fractions": {
+    "drone": 0.16666666666666666,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "sustained_drone",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.1,
+     0.85,
+     0.05
+    ],
+    [
+     0.2,
+     0.75,
+     0.05
+    ],
+    [
+     0.3,
+     0.65,
+     0.05
+    ],
+    [
+     0.6,
+     0.35,
+     0.05
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.6499999761581421,
+   "expected_frame_fractions": {
+    "drone": 0.75,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "minority_burst_one_of_five",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.9,
+     0.08,
+     0.02
+    ],
+    [
+     0.1,
+     0.88,
+     0.02
+    ],
+    [
+     0.9,
+     0.08,
+     0.02
+    ],
+    [
+     0.92,
+     0.06,
+     0.02
+    ],
+    [
+     0.95,
+     0.03,
+     0.02
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.22599998116493225,
+   "expected_frame_fractions": {
+    "drone": 0.2,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "minority_burst_with_ambient_margin",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.1,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.9,
+     0.08,
+     0.02
+    ],
+    [
+     0.1,
+     0.88,
+     0.02
+    ],
+    [
+     0.9,
+     0.08,
+     0.02
+    ],
+    [
+     0.92,
+     0.06,
+     0.02
+    ],
+    [
+     0.95,
+     0.03,
+     0.02
+    ]
+   ],
+   "expected_label": "unknown",
+   "expected_confidence": 0.0,
+   "expected_frame_fractions": {
+    "drone": 0.2,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "winner_below_mean_floor",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.6
+   },
+   "frame_probabilities": [
+    [
+     0.1,
+     0.85,
+     0.05
+    ],
+    [
+     0.4,
+     0.55,
+     0.05
+    ],
+    [
+     0.7,
+     0.25,
+     0.05
+    ]
+   ],
+   "expected_label": "unknown",
+   "expected_confidence": 0.0,
+   "expected_frame_fractions": {
+    "drone": 0.6666666666666666,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "single_confident_frame",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.2,
+     0.7,
+     0.1
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.699999988079071,
+   "expected_frame_fractions": {
+    "drone": 1.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "single_frame_below_threshold",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.3,
+     0.45,
+     0.25
+    ]
+   ],
+   "expected_label": "unknown",
+   "expected_confidence": 0.0,
+   "expected_frame_fractions": {
+    "drone": 0.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "two_positives_highest_mean_wins",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.4,
+    "min_frame_fraction": 0.25,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.1,
+     0.5,
+     0.4
+    ],
+    [
+     0.1,
+     0.3,
+     0.6
+    ],
+    [
+     0.1,
+     0.45,
+     0.45
+    ],
+    [
+     0.1,
+     0.42,
+     0.48
+    ]
+   ],
+   "expected_label": "coyote",
+   "expected_confidence": 0.48250001668930054,
+   "expected_frame_fractions": {
+    "drone": 0.5,
+    "coyote": 0.5
+   }
+  },
+  {
+   "name": "tie_on_frame_keeps_first_argmax",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.4,
+    "min_frame_fraction": 0.0,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.1,
+     0.45,
+     0.45
+    ],
+    [
+     0.1,
+     0.45,
+     0.45
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.44999998807907104,
+   "expected_frame_fractions": {
+    "drone": 1.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "legacy_binary_model",
+   "labels": [
+    "no_drone",
+    "drone"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.6,
+    "min_frame_fraction": 0.5,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.3,
+     0.7
+    ],
+    [
+     0.35,
+     0.65
+    ],
+    [
+     0.8,
+     0.2
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.5166666507720947,
+   "expected_frame_fractions": {
+    "drone": 0.6666666666666666
+   }
+  },
+  {
+   "name": "explicit_negative_label_metadata",
+   "labels": [
+    "noise",
+    "drone",
+    "ambient"
+   ],
+   "negative_label": "noise",
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.1,
+     0.2,
+     0.7
+    ],
+    [
+     0.1,
+     0.3,
+     0.6
+    ]
+   ],
+   "expected_label": "ambient",
+   "expected_confidence": 0.6499999761581421,
+   "expected_frame_fractions": {
+    "drone": 0.0,
+    "ambient": 1.0
+   }
+  },
+  {
+   "name": "threshold_exactly_float32_boundary",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.7,
+    "min_frame_fraction": 0.5,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.2,
+     0.7,
+     0.1
+    ],
+    [
+     0.25,
+     0.7,
+     0.05
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.699999988079071,
+   "expected_frame_fractions": {
+    "drone": 1.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "clamped_frame_fraction_above_one",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 1.7,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0
+   },
+   "frame_probabilities": [
+    [
+     0.1,
+     0.85,
+     0.05
+    ],
+    [
+     0.1,
+     0.85,
+     0.05
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.8500000238418579,
+   "expected_frame_fractions": {
+    "drone": 1.0,
+    "coyote": 0.0
+   }
+  }
+ ],
+ "yamnet_bounded_rms_gain_profile": {
+  "profile_name": "yamnet",
+  "mean_center": true,
+  "target_rms_dbfs": -20.0,
+  "max_gain_db": 30.10299956639812,
+  "peak_ceiling_dbfs": -0.175478486150103,
+  "boost_only": true
+ },
+ "yamnet_bounded_rms_gain_cases": [
+  {
+   "name": "quiet_noise_capped_at_32x",
+   "input": [
+    0.00031814572867006063,
+    -0.0002722583303693682,
+    -0.00027074405807070434,
+    0.0001555868366267532,
+    -0.00013714414671994746,
+    0.00015802950656507164,
+    0.0006596165476366878,
+    -6.127475353423506e-05,
+    -0.0005067881429567933,
+    0.0011981389252468944,
+    7.328912761295214e-05,
+    0.0008413824834860861,
+    -0.0007078182534314692,
+    0.00044204056030139327,
+    -0.00029747196822427213,
+    -0.00023207090271171182,
+    0.00021785541321150959,
+    -0.0001831902627600357,
+    -0.00034641363890841603,
+    0.00013824584311805665,
+    -0.0003681304515339434,
+    0.0004830659891013056,
+    -0.0004293927631806582,
+    0.000667851883918047,
+    -0.0006376682431437075,
+    0.0008401388768106699,
+    8.242886906373315e-06,
+    -6.4122534240596e-05,
+    0.00025679098325781524,
+    0.00021139152522664517,
+    -0.0004792932595591992,
+    0.0004988734726794064,
+    0.0010322531452402472,
+    0.0003680209338199347,
+    0.0005591394728980958,
+    -0.0007931460859254003,
+    -0.0008647075155749917,
+    -0.00015650961722712964,
+    -0.0006467442726716399,
+    -0.0004166417638771236,
+    0.00010888366523431614,
+    -0.0003935846616514027,
+    -0.0004674493393395096,
+    -0.0003576634917408228,
+    0.0008668837836012244,
+    0.00018693262245506048,
+    -0.0004717803676612675,
+    0.00017055327771231532,
+    -0.0003317918162792921,
+    -2.0229215806466527e-05,
+    0.0005029981839470565,
+    0.0003771795891225338,
+    -0.00011125401215394959,
+    9.986687655327842e-05,
+    -0.00024191570992115885,
+    0.0004898368497379124,
+    -0.0005112349754199386,
+    -0.0012669031275436282,
+    -0.0001782523322617635,
+    0.00021513040701393038,
+    -0.00043357370304875076,
+    0.000930921349208802,
+    0.00025142449885606766,
+    -0.00036154809640720487
+   ],
+   "expected_applied_gain_db": 30.10299956639812,
+   "expected_output": [
+    0.010025663301348686,
+    -0.008867266587913036,
+    -0.008818809874355793,
+    0.004823778755962849,
+    -0.004543612711131573,
+    0.0049019441939890385,
+    0.020952729508280754,
+    -0.0021157918963581324,
+    -0.01637222059071064,
+    0.038185447454452515,
+    0.002190252300351858,
+    0.026769239455461502,
+    -0.02280518412590027,
+    0.01399029791355133,
+    -0.009674102999269962,
+    -0.0075812689028680325,
+    0.006816373206675053,
+    -0.006017088424414396,
+    -0.011240236461162567,
+    0.004268866963684559,
+    -0.011935174465179443,
+    0.015303111635148525,
+    -0.013895568437874317,
+    0.02121626026928425,
+    -0.020560383796691895,
+    0.026729444041848183,
+    0.00010877256863750517,
+    -0.0022069208789616823,
+    0.008062311448156834,
+    0.006609528791159391,
+    -0.015492384321987629,
+    0.01580895110964775,
+    0.03287710249423981,
+    0.011621669866144657,
+    0.017737463116645813,
+    -0.025535674765706062,
+    -0.02782564051449299,
+    -0.0051633077673614025,
+    -0.02085081674158573,
+    -0.013487536460161209,
+    0.003329277504235506,
+    -0.012749709188938141,
+    -0.015113378874957561,
+    -0.011600231751799583,
+    0.027585281059145927,
+    0.005826843902468681,
+    -0.015251971781253815,
+    0.005302704870700836,
+    -0.010772338137030602,
+    -0.0008023347472772002,
+    0.015940941870212555,
+    0.011914746835827827,
+    -0.0037151281721889973,
+    0.003040740266442299,
+    -0.00789630226790905,
+    0.015519779175519943,
+    -0.016514519229531288,
+    -0.04069589823484421,
+    -0.0058590746484696865,
+    0.006729173008352518,
+    -0.014029358513653278,
+    0.02963448315858841,
+    0.007890583947300911,
+    -0.01172453910112381
+   ]
+  },
+  {
+   "name": "moderate_reaches_target",
+   "input": [
+    -0.009386524558067322,
+    0.013805460184812546,
+    0.015412579290568829,
+    -0.011034024879336357,
+    0.005293024703860283,
+    0.010888206772506237,
+    0.0022466215305030346,
+    0.020399775356054306,
+    -0.022815456613898277,
+    -0.01942085288465023,
+    0.019934549927711487,
+    -0.02142976224422455,
+    0.007722329348325729,
+    0.01984420418739319,
+    0.020993493497371674,
+    0.010271401144564152,
+    0.01965610682964325,
+    -0.026240108534693718,
+    0.0014379785861819983,
+    -0.003014372428879142,
+    0.023117225617170334,
+    0.036342598497867584,
+    0.041158389300107956,
+    -0.02257509157061577,
+    -0.0283118337392807,
+    -0.007162746507674456,
+    -0.006770949345082045,
+    -0.016709420830011368,
+    0.0016525154933333397,
+    -0.014987735077738762,
+    -0.020978277549147606,
+    0.0183479692786932,
+    -0.0061475676484405994,
+    0.04433519020676613,
+    -0.004940982908010483,
+    0.012254885397851467,
+    0.014424243941903114,
+    -0.0008650596719235182,
+    -0.018730226904153824,
+    -0.00025239086244255304,
+    -0.007583806291222572,
+    -0.012955782003700733,
+    0.00041912824963219464,
+    0.003665355034172535,
+    -0.014871652238070965,
+    -0.02017262578010559,
+    0.01262994110584259,
+    -0.009563809260725975,
+    -0.02102709747850895,
+    0.0032809360418468714,
+    0.04087425395846367,
+    0.020855944603681564,
+    -0.0038379435427486897,
+    -0.025283465161919594,
+    -0.00025166431441903114,
+    -0.009259596467018127,
+    0.03103318065404892,
+    0.020364271476864815,
+    -0.030169464647769928,
+    -0.007855232805013657,
+    0.03409320116043091,
+    0.014135335572063923,
+    -0.0018577388254925609,
+    0.006918597035109997
+   ],
+   "expected_applied_gain_db": 14.642739779678111,
+   "expected_output": [
+    -0.06088975816965103,
+    0.0642729327082634,
+    0.07294625043869019,
+    -0.06978100538253784,
+    0.01833295449614525,
+    0.04852907732129097,
+    0.0018921002047136426,
+    0.09986118972301483,
+    -0.13336312770843506,
+    -0.11504310369491577,
+    0.09735045582056046,
+    -0.1258848011493683,
+    0.03144344314932823,
+    0.09686287492513657,
+    0.1030653715133667,
+    0.04520029574632645,
+    0.09584774821996689,
+    -0.151845321059227,
+    -0.0024719906505197287,
+    -0.02650047466158867,
+    0.11452674865722656,
+    0.18590155243873596,
+    0.21189145743846893,
+    -0.13206592202186584,
+    -0.16302601993083954,
+    -0.04888845235109329,
+    -0.0467739999294281,
+    -0.10041002184152603,
+    -0.0013141761301085353,
+    -0.09111841768026352,
+    -0.12344822287559509,
+    0.0887879803776741,
+    -0.04340972751379013,
+    0.22903603315353394,
+    -0.03689802438020706,
+    0.055904779583215714,
+    0.06761238723993301,
+    -0.014901046641170979,
+    -0.11131592839956284,
+    -0.011594590730965137,
+    -0.05116083472967148,
+    -0.08015235513448715,
+    -0.007970530539751053,
+    0.0095487330108881,
+    -0.09049193561077118,
+    -0.11910028010606766,
+    0.05792888253927231,
+    -0.0618465319275856,
+    -0.12371169775724411,
+    0.007474096957594156,
+    0.21035802364349365,
+    0.10232304781675339,
+    -0.030945129692554474,
+    -0.1466825008392334,
+    -0.011590668931603432,
+    -0.060204751789569855,
+    0.1572476327419281,
+    0.09966958314180374,
+    -0.17305128276348114,
+    -0.05262567102909088,
+    0.1737619936466217,
+    0.06605320423841476,
+    -0.0202583447098732,
+    0.02710585482418537
+   ]
+  },
+  {
+   "name": "loud_left_at_unity",
+   "input": [
+    -0.07160791754722595,
+    0.2964649200439453,
+    -0.26139765977859497,
+    -0.28136205673217773,
+    0.12893065810203552,
+    -0.037198275327682495,
+    0.2559138536453247,
+    -0.316000759601593,
+    -0.4994935989379883,
+    -0.12982742488384247,
+    0.09907498210668564,
+    0.1623789668083191,
+    -0.3512476682662964,
+    0.07778589427471161,
+    -0.04145653173327446,
+    0.44589391350746155,
+    -0.30764999985694885,
+    0.0012171128764748573,
+    -0.949999988079071,
+    0.1303141713142395,
+    0.532405436038971,
+    -0.14553004503250122,
+    0.36566463112831116,
+    0.07890534400939941,
+    -0.03378600254654884,
+    -0.0359305776655674,
+    0.29065608978271484,
+    0.47290900349617004,
+    0.8592793345451355,
+    -0.3808300793170929,
+    -0.40946558117866516,
+    0.06749016046524048,
+    0.059706345200538635,
+    -0.051739245653152466,
+    -0.38367584347724915,
+    0.23029711842536926,
+    0.17928610742092133,
+    0.4668788015842438,
+    -0.27931568026542664,
+    -0.106705442070961,
+    0.290005087852478,
+    0.11817307025194168,
+    0.31294041872024536,
+    0.19452083110809326,
+    -0.2022905796766281,
+    -0.07851741462945938,
+    -0.21419768035411835,
+    0.007780051790177822,
+    -0.23501648008823395,
+    0.10395835340023041,
+    0.12811993062496185,
+    -0.1939849704504013,
+    -0.30071499943733215,
+    0.34223082661628723,
+    0.3072306215763092,
+    -0.0605502612888813,
+    0.35592174530029297,
+    0.16579195857048035,
+    0.1790277063846588,
+    0.06616491079330444,
+    -0.32330167293548584,
+    -0.09647822380065918,
+    -0.11312923580408096,
+    -0.08148501813411713
+   ],
+   "expected_applied_gain_db": 0.0,
+   "expected_output": [
+    -0.08409903943538666,
+    0.2839738130569458,
+    -0.2738887667655945,
+    -0.29385316371917725,
+    0.11643953621387482,
+    -0.0496893934905529,
+    0.243422731757164,
+    -0.32849186658859253,
+    -0.5119847059249878,
+    -0.14231854677200317,
+    0.08658386766910553,
+    0.1498878449201584,
+    -0.3637387752532959,
+    0.0652947723865509,
+    -0.05394764989614487,
+    0.43340280652046204,
+    -0.32014110684394836,
+    -0.01127400528639555,
+    -0.9624910950660706,
+    0.1178230494260788,
+    0.5199143290519714,
+    -0.15802116692066193,
+    0.35317352414131165,
+    0.06641422212123871,
+    -0.04627712070941925,
+    -0.048421695828437805,
+    0.27816498279571533,
+    0.46041789650917053,
+    0.846788227558136,
+    -0.3933211863040924,
+    -0.4219566881656647,
+    0.05499904230237007,
+    0.04721522703766823,
+    -0.06423036754131317,
+    -0.39616695046424866,
+    0.21780599653720856,
+    0.16679498553276062,
+    0.45438769459724426,
+    -0.29180678725242615,
+    -0.1191965639591217,
+    0.2775139808654785,
+    0.10568195581436157,
+    0.30044931173324585,
+    0.18202970921993256,
+    -0.21478170156478882,
+    -0.09100852906703949,
+    -0.22668880224227905,
+    -0.004711066372692585,
+    -0.24750760197639465,
+    0.0914672315120697,
+    0.11562880873680115,
+    -0.206476092338562,
+    -0.31320610642433167,
+    0.3297397196292877,
+    0.2947395145893097,
+    -0.07304137945175171,
+    0.34343063831329346,
+    0.15330083668231964,
+    0.1665365844964981,
+    0.053673792630434036,
+    -0.33579277992248535,
+    -0.10896934568881989,
+    -0.12562035024166107,
+    -0.09397614002227783
+   ]
+  },
+  {
+   "name": "peak_limited_spike",
+   "input": [
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.0010000000474974513,
+    0.5
+   ],
+   "expected_applied_gain_db": 4.168183050545357,
+   "expected_output": [
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    -0.012598815374076366,
+    0.7937253713607788
+   ]
+  },
+  {
+   "name": "dc_offset_centered",
+   "input": [
+    0.19745177030563354,
+    0.20203758776187897,
+    0.20067642629146576,
+    0.196495920419693,
+    0.2016003131866455,
+    0.20258939266204834,
+    0.20116645097732544,
+    0.20676307380199432,
+    0.20449493825435638,
+    0.19772280752658844,
+    0.2044026106595993,
+    0.20480021834373474,
+    0.20444630086421967,
+    0.1945575624704361,
+    0.2018583118915558,
+    0.19464167952537537,
+    0.19760392606258392,
+    0.20059460401535034,
+    0.20037487149238586,
+    0.19773726165294647,
+    0.20001494884490967,
+    0.20023967325687408,
+    0.20045731961727142,
+    0.20597511529922485,
+    0.19654393196105957,
+    0.196089968085289,
+    0.19708150625228882,
+    0.20042264461517334,
+    0.2040797472000122,
+    0.2015940248966217,
+    0.19838009774684906,
+    0.19667579233646393
+   ],
+   "expected_applied_gain_db": 29.706578943332854,
+   "expected_output": [
+    -0.08704910427331924,
+    0.053150154650211334,
+    0.011536238715052605,
+    -0.11627168953418732,
+    0.03978164121508598,
+    0.07002013176679611,
+    0.02651744894683361,
+    0.19761940836906433,
+    0.12827715277671814,
+    -0.07876285165548325,
+    0.12545448541641235,
+    0.1376102864742279,
+    0.12679019570350647,
+    -0.17553186416625977,
+    0.047669269144535065,
+    -0.17296020686626434,
+    -0.08239734172821045,
+    0.009034737944602966,
+    0.0023169966880232096,
+    -0.0783209577202797,
+    -0.008686687797307968,
+    -0.0018163322238251567,
+    0.004837630316615105,
+    0.17352965474128723,
+    -0.11480386555194855,
+    -0.12868261337280273,
+    -0.09836895018815994,
+    0.003777533769607544,
+    0.11558378487825394,
+    0.03958939388394356,
+    -0.05866794288158417,
+    -0.11077257990837097
+   ]
+  },
+  {
+   "name": "digital_silence",
+   "input": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "expected_applied_gain_db": 30.10299956639812,
+   "expected_output": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "name": "over_ceiling_attenuated",
+   "input": [
+    1.2000000476837158,
+    -1.100000023841858,
+    0.4000000059604645,
+    -0.30000001192092896
+   ],
+   "expected_applied_gain_db": -1.3894360135275121,
+   "expected_output": [
+    0.9800000190734863,
+    -0.9799998998641968,
+    0.2982608675956726,
+    -0.2982608675956726
+   ]
+  }
+ ]
+}

@@ -937,9 +937,13 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
 
     ctx_order = [CONTEXT_DETECTION_TRIGGER, CONTEXT_LOCALIZED_RENDER, CONTEXT_OMNI_CONTINUOUS]
 
-    # Members (deduped across contexts).
+    # Members (deduped across contexts). The phone-only field_phone context is
+    # never executed by the server, so its members get no server cards.
     seen_members: set[str] = set()
-    for ctx in routing.contexts.values():
+    for ctx_name in ctx_order:
+        ctx = routing.contexts.get(ctx_name)
+        if ctx is None:
+            continue
         for member_id in ctx.run:
             if member_id in seen_members:
                 continue

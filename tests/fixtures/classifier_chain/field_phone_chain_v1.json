@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "classifiers": {
+    "birdnet": {
+      "backend": "birdnet",
+      "min_confidence": 0.4,
+      "keep_embeddings": false
+    },
+    "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true,
+      "preprocess_profile": "yamnet"
+    },
+    "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "keep_embeddings": false,
+      "min_frame_fraction": 0.2
+    }
+  },
+  "contexts": {
+    "field_phone": {
+      "run": [
+        "birdnet",
+        "yamnet"
+      ],
+      "member_min_confidence": {
+        "birdnet": 0.25
+      },
+      "disabled_members": [
+        "yamnet",
+        "drone_head"
+      ]
+    }
+  },
+  "chains": [
+    {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding",
+      "trigger_labels": [],
+      "trigger_categories": [],
+      "min_confidence": 0.0,
+      "score_weight": 1.0
+    }
+  ],
+  "triggers": []
+}
