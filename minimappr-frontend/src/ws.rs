@@ -1,5 +1,6 @@
 use crate::api::{list_overlays, upsert_transcript_line};
 use crate::map::bindings::{pulse_track_marker, trigger_node_omni_ripple};
+use crate::state::track_live_merge::{apply_live_track_update, apply_track_removed};
 use crate::state::{AppState, LiveEvent, NodeStatus, WsStatus, MAX_FEED_LEN};
 use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
@@ -109,12 +110,19 @@ fn handle_message(state: &AppState, text: &str) {
             });
         }
         LiveEvent::TrackUpdate(track) => {
-            state.tracks.update(|ts| {
-                if let Some(existing) = ts.iter_mut().find(|t| t.track_id == track.track_id) {
-                    *existing = track;
-                } else {
-                    ts.push(track);
-                }
+            let now_ms = js_sys::Date::now();
+            state.tracks.update(|tracks| {
+                state.track_live_ledger.update_value(|ledger| {
+                    apply_live_track_update(tracks, ledger, track, now_ms);
+                });
+            });
+        }
+        LiveEvent::TrackRemoved(removed) => {
+            let now_ms = js_sys::Date::now();
+            state.tracks.update(|tracks| {
+                state.track_live_ledger.update_value(|ledger| {
+                    apply_track_removed(tracks, ledger, &removed, now_ms);
+                });
             });
         }
         LiveEvent::ConfigUpdated { config } => {

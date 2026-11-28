@@ -2,6 +2,7 @@ use crate::state::{
     Alert, AppState, CopStatus, Detection, FusionStatus, NodeOmniDetectionSummary, NodeStatus,
     Track, TranscriptLine, ZoneOccupancyState, ZoneSpec, MAX_FEED_LEN,
 };
+use crate::state::track_live_merge::merge_polled_tracks;
 use futures::StreamExt;
 use gloo_net::http::Request;
 use gloo_timers::future::IntervalStream;
@@ -226,8 +227,18 @@ async fn poll_once(state: AppState) {
     if let Some(nodes) = fetch_json::<Vec<NodeStatus>>("/api/v1/nodes?limit=64").await {
         state.nodes.set(nodes);
     }
-    if let Some(tracks) = fetch_json::<Vec<Track>>("/api/v1/tracks?limit=100").await {
-        state.tracks.set(tracks);
+    if let Some(polled_tracks) = fetch_json::<Vec<Track>>("/api/v1/tracks?limit=100").await {
+        // Merge, not replace: a live track_update newer than this (already
+        // in-flight) response must survive it.
+        let now_ms = js_sys::Date::now();
+        state.tracks.update(|tracks| {
+            let merged = state.track_live_ledger.try_update_value(|ledger| {
+                merge_polled_tracks(tracks, polled_tracks, ledger, now_ms)
+            });
+            if let Some(merged) = merged {
+                *tracks = merged;
+            }
+        });
     }
     if let Some(dets) = fetch_json::<Vec<Detection>>("/api/v1/detections?limit=50").await {
         state.detections.update(|d| {
