@@ -797,8 +797,8 @@
    ]
   },
   {
-   "name": "audio_time_stepping_back_resets_the_gate",
-   "why": "a buffer re-anchor to an earlier time re-opens the gate at that time",
+   "name": "audio_time_stepping_back_past_the_quiet_window_resets_the_gate",
+   "why": "a buffer re-anchor 1.6 s back re-opens the gate at the new time",
    "config": {
     "cadence_seconds": 0.5,
     "close_after_quiet_seconds": 0.4,
@@ -806,37 +806,47 @@
    },
    "frames": [
     {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
      "audio_ns": 1700000000000000000,
      "trigger_open_evidence": true,
      "other_solve_opened": false
     },
     {
      "audio_ns": 1700000000100000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000000200000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000000300000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000000400000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000000500000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000000600000000,
      "trigger_open_evidence": true,
      "other_solve_opened": false
     },
@@ -874,16 +884,6 @@
      "audio_ns": 1700000000800000000,
      "trigger_open_evidence": true,
      "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000000900000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
-    },
-    {
-     "audio_ns": 1700000001000000000,
-     "trigger_open_evidence": true,
-     "other_solve_opened": false
     }
    ],
    "expect_due_frame_indices": [
@@ -891,6 +891,517 @@
     12
    ],
    "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "interleaved_node_frames_stepping_back_a_few_ms_are_clamped",
+   "why": "two nodes of a cluster post frames 7 ms apart in alternating order; the schedule is that of one stream",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000007000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000057000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000050000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000107000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000157000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000150000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000207000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000257000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000250000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000307000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000357000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000350000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000407000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000457000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000450000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000507000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000557000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000550000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000607000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000657000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000650000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000707000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000757000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000750000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000807000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000857000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000850000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000907000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000957000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000950000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001007000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001057000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001050000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001107000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001157000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001150000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001207000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001257000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001250000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001307000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001357000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001350000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001407000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001457000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001450000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001507000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001557000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001550000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001607000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001657000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001650000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001707000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001757000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001750000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001807000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001857000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001850000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001907000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001957000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001950000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002007000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    20,
+    40,
+    60,
+    80
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
     "open",
     "open",
     "open",

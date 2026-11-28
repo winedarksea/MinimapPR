@@ -10,8 +10,8 @@ candidate carries attempt kind ``continuous_source_cadence``, which
 ``minimappr-core/src/detector_families/continuous_source_cadence.rs`` (state
 machine documented there: Closed -> Open on evidence, fixed-grid due times,
 re-phase on another family's solve, close after ``close_after_quiet_seconds``
-without evidence, Exhausted after ``max_open_seconds``, reset when audio time
-steps back). Both read ``tests/fixtures/continuous_source_cadence_cases.json``.
+without evidence, Exhausted after ``max_open_seconds``, monotonic clock that
+resets on a step back beyond the quiet window). Both read ``tests/fixtures/continuous_source_cadence_cases.json``.
 
 Interface for the Python family dispatcher (``core/ingest_detector_families.py``,
 plan 2C) or the integrator, once per accepted ingest frame:
@@ -107,9 +107,7 @@ class ContinuousSourceCadenceScheduler:
     def observe(
         self, *, audio_ns: int, trigger_open_evidence: bool, other_solve_opened: bool
     ) -> ContinuousSourceCadenceDecision:
-        now_ns = int(audio_ns)
-        if self._last_audio_ns is not None and now_ns < self._last_audio_ns:
-            self._phase = ContinuousSourceCadencePhase.CLOSED
+        now_ns = self._monotonic_now_ns(int(audio_ns))
         self._last_audio_ns = now_ns
         if (
             self._phase is not ContinuousSourceCadencePhase.CLOSED
@@ -118,6 +116,15 @@ class ContinuousSourceCadenceScheduler:
             self._phase = ContinuousSourceCadencePhase.CLOSED
         due = self._advance(now_ns, bool(trigger_open_evidence), bool(other_solve_opened))
         return ContinuousSourceCadenceDecision(cadence_solve_due=due, phase=self._phase)
+
+    def _monotonic_now_ns(self, audio_ns: int) -> int:
+        """Small steps back (interleaved node frames) clamp; one beyond the quiet window resets."""
+        if self._last_audio_ns is None:
+            return audio_ns
+        if audio_ns + self._close_after_quiet_ns < self._last_audio_ns:
+            self._phase = ContinuousSourceCadencePhase.CLOSED
+            return audio_ns
+        return max(audio_ns, self._last_audio_ns)
 
     def _advance(self, now_ns: int, evidence: bool, other_solve_opened: bool) -> bool:
         if self._phase is ContinuousSourceCadencePhase.CLOSED:

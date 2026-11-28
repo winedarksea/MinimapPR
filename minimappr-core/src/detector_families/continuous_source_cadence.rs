@@ -22,7 +22,9 @@
 //!   cadence solves until it closes. Bounds the cost of a source that never
 //!   stops (a generator, steady wind) and that cadence fixes cannot turn into
 //!   a track anyway.
-//! - Audio time stepping backwards (buffer re-anchor) resets to `Closed`.
+//! - Audio time is clamped monotonic (frames of a cluster's nodes interleave
+//!   by milliseconds); a step back beyond the quiet window (a buffer
+//!   re-anchor) resets to `Closed`.
 //!
 //! Mirrored by `minimappr/core/continuous_source_cadence.py`; both read
 //! `tests/fixtures/continuous_source_cadence_cases.json`.
@@ -137,17 +139,32 @@ impl ContinuousSourceCadenceScheduler {
     }
 
     pub fn observe(&mut self, frame: ContinuousSourceCadenceFrame) -> ContinuousSourceCadenceDecision {
-        let now_ns = frame.audio_ns;
-        if self.last_audio_ns.is_some_and(|last_ns| now_ns < last_ns) {
-            self.state = GateState::Closed;
-        }
+        let now_ns = self.monotonic_now_ns(frame.audio_ns);
         self.last_audio_ns = Some(now_ns);
         self.close_when_quiet_too_long(now_ns);
-        let cadence_solve_due = self.advance(frame);
+        let cadence_solve_due = self.advance(ContinuousSourceCadenceFrame {
+            audio_ns: now_ns,
+            ..frame
+        });
         ContinuousSourceCadenceDecision {
             cadence_solve_due,
             phase: self.phase(),
         }
+    }
+
+    /// Frames of a cluster buffer arrive per node, so their end times
+    /// interleave by a few milliseconds: a small step back is clamped to the
+    /// gate's clock. A step back by more than the quiet window is a timeline
+    /// re-anchor and resets the gate.
+    fn monotonic_now_ns(&mut self, audio_ns: u128) -> u128 {
+        let Some(last_ns) = self.last_audio_ns else {
+            return audio_ns;
+        };
+        if audio_ns.saturating_add(self.close_after_quiet_ns) < last_ns {
+            self.state = GateState::Closed;
+            return audio_ns;
+        }
+        audio_ns.max(last_ns)
     }
 
     /// A gap without evidence (quiet frames or no frames) closes the gate
