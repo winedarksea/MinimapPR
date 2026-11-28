@@ -1,0 +1,94 @@
+# Drone flyby gate (use-case plan 0E): ambient only, no drone (false-track reference).
+# Rendered by minimappr/sim/drone_flyby_gate.py, which writes the referenced
+# WAVs next to a copy of this file from the git-ignored drone dataset
+# (MINIMAPPR_DRONE_DATASET_DIR) and splits the long drone emission into short
+# segments so air absorption follows the range. Three tetra nodes on a 40 m
+# triangle around the origin; four ambient beds at 150 m; straight level
+# flight along +x with closest approach at t = 20 s. Every gate scene shares
+# the site, devices, ambient beds and duration (the ambient-only scene is the
+# noise reference for the audibility SNR).
+name = "gate_drone_flyby_ambient_only"
+seed = 20261128
+duration_s = 40.0
+sample_rate_hz = 48000
+
+[site]
+origin_lat = 45.0
+origin_lon = -93.0
+origin_alt_m = 250.0
+start_time_ns = 1763700000000000000
+
+[environment]
+temperature_c = 15.0
+humidity_fraction = 0.6
+
+[ground]
+enabled = true
+reflection_coefficient = 0.6
+
+[ambient_noise]
+level_db_spl = 35.0
+spectral_tilt_corner_hz = 800.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [-20.0, -12.0, 1.5]
+
+[[devices]]
+device_id = "tetra-b"
+kind = "sirith_tetra"
+position_m = [20.0, -12.0, 1.5]
+
+[[devices]]
+device_id = "tetra-c"
+kind = "sirith_tetra"
+position_m = [0.0, 23.0, 1.5]
+
+[[sources]]
+individual_id = "ambient-bed-0"
+species = "ambient"
+label = "ambient"
+label_category = "ambient"
+position_m = [106.1, 106.1, 2.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 72.0
+generator = { kind = "wav_file", path = "ambient_bed_0.wav", max_duration_s = 40.0 }
+
+[[sources]]
+individual_id = "ambient-bed-1"
+species = "ambient"
+label = "ambient"
+label_category = "ambient"
+position_m = [-106.1, 106.1, 2.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 72.0
+generator = { kind = "wav_file", path = "ambient_bed_1.wav", max_duration_s = 40.0 }
+
+[[sources]]
+individual_id = "ambient-bed-2"
+species = "ambient"
+label = "ambient"
+label_category = "ambient"
+position_m = [-106.1, -106.1, 2.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 72.0
+generator = { kind = "wav_file", path = "ambient_bed_2.wav", max_duration_s = 40.0 }
+
+[[sources]]
+individual_id = "ambient-bed-3"
+species = "ambient"
+label = "ambient"
+label_category = "ambient"
+position_m = [106.1, -106.1, 2.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 72.0
+generator = { kind = "wav_file", path = "ambient_bed_3.wav", max_duration_s = 40.0 }
