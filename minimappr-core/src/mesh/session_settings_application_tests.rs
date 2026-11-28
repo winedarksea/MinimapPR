@@ -159,3 +159,31 @@ fn a_successor_host_schedules_the_session_chirp_not_its_own_config() {
     assert_eq!(successor.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(2));
     assert_eq!(successor.config.scheduler, host.config.scheduler);
 }
+
+#[test]
+fn settings_from_a_discarded_log_tail_are_rolled_back_so_the_successor_epoch_applies() {
+    let mut host = host_with_periodic_schedule();
+    let mut node = joiner_node();
+    let head_before_change = host.event_log.head_sequence();
+    let mut changed: SessionSettings = host.session_settings.clone().unwrap();
+    changed.chirp.periodic_round_interval_ms = 20_000;
+    host.publish_session_settings(changed).unwrap();
+    deliver(&mut node, append_of(&host));
+    assert_eq!(node.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(2));
+
+    // The host dies; a successor that never mirrored epoch 2 announces a
+    // shorter log, so the node discards that tail and must fall back to
+    // epoch 1 (and its chirp), or the successor's own epoch 2 would be
+    // ignored as stale.
+    let successor = NodeId(3);
+    let announcement = FieldMessage::HostAnnouncement(crate::protocol::mesh_messages::HostAnnouncement {
+        host_node_id: successor,
+        host_term: host.host_term + 1,
+        event_log_head_sequence: head_before_change,
+        transport: crate::protocol::wire_codes::SessionTransportCode::LocalHotspot,
+        reason: crate::protocol::wire_codes::SessionChangeReasonCode::HostSilent,
+    });
+    node.handle(20, 0, NodeInput::MessageReceived { from: successor, message: announcement }, &SilentAudio);
+    assert_eq!(node.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(1));
+    assert_eq!(node.config.scheduler.periodic_round_interval_ms, 7_000);
+}

@@ -245,8 +245,8 @@ impl FieldHostStateMachine {
     }
 
     /// Logs `settings` under the next epoch and runs its schedule from now
-    /// on. Joiners apply it from their mirror; rounds already scheduled
-    /// keep the previous chirp.
+    /// on. Joiners apply it from their mirror; a phone device drops rounds
+    /// it had planned under the previous chirp (`adopt_session_settings`).
     pub fn publish_session_settings(&mut self, mut settings: SessionSettings) -> Result<SessionSettings, SessionSettingsError> {
         settings.settings_epoch = self
             .session_settings

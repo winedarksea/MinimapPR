@@ -12,7 +12,7 @@ use super::clock_mapping::NodeClockMapping;
 use super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::event_log::decode_entry;
 use super::host_membership::descriptor_is_host_eligible;
-use super::session_settings_application::{apply_session_chirp_settings, supersedes};
+use super::session_settings_application::{apply_session_chirp_settings, latest_session_settings_in_log, supersedes};
 use super::node_state_machine::{FieldNodeStateMachine, NodeAction, NodeAudioWindowSource, NodeUserNotice, ScheduledChirpSlot};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
@@ -71,6 +71,21 @@ impl FieldNodeStateMachine {
         }
     }
 
+    /// Settings adopted from a discarded log tail must not outlive it: the
+    /// newest epoch left in the mirror is re-applied, so the new host's own
+    /// next epoch (numbered from its shorter log) is not refused as stale.
+    fn rederive_session_settings_from_mirror(&mut self) {
+        let remaining = latest_session_settings_in_log(self.mirror.entries());
+        let epoch_of = |settings: Option<&crate::protocol::session_settings_messages::SessionSettings>| settings.map(|settings| settings.settings_epoch);
+        if epoch_of(remaining.as_ref()) == epoch_of(self.session_settings.as_ref()) {
+            return;
+        }
+        // Mirrored records were applicable when adopted, so this re-apply
+        // only fails on a record this node never adopted; keep it unadopted.
+        let applied = remaining.as_ref().is_none_or(|settings| apply_session_chirp_settings(&mut self.config.scheduler, &settings.chirp).is_ok());
+        self.session_settings = if applied { remaining } else { None };
+    }
+
     pub(super) fn on_message(
         &mut self,
         from: NodeId,
@@ -101,6 +116,9 @@ impl FieldNodeStateMachine {
                         discarded.extend(self.mirror.truncate_to(announcement.event_log_head_sequence));
                     }
                     self.requeue_discarded(&discarded);
+                    if !discarded.is_empty() {
+                        self.rederive_session_settings_from_mirror();
+                    }
                 }
                 if outcome.rejoined_from_solo {
                     self.counters.rejoins += 1;

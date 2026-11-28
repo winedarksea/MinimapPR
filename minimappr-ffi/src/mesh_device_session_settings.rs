@@ -16,7 +16,7 @@
 use minimappr_core::classifier_chain::FieldPhoneClassifierBackend;
 use minimappr_core::mesh::session_settings_application::{
     chirp_schedule_mode_from_code, chirp_waveform_kind_from_code, missing_classifier_model_ids, session_chirp_settings_from_scheduler,
-    stage1_mode_code, stage1_mode_from_code, supersedes, INITIAL_SESSION_SETTINGS_EPOCH,
+    stage1_mode_code, stage1_mode_from_code, INITIAL_SESSION_SETTINGS_EPOCH,
 };
 use minimappr_core::mesh::config::ChirpScheduleMode;
 use minimappr_core::protocol::session_settings_messages::{SessionChirpSettings, SessionClassifierMember, SessionSettings};
@@ -232,11 +232,16 @@ impl DeviceState {
         Ok(())
     }
 
-    /// Joiner: adopt a newer mirrored record before acting on node output.
+    /// Joiner: adopt the node's mirrored record before acting on node output.
+    /// Any epoch change counts, not only a newer one: the core node rolls its
+    /// record back when a new host's shorter log discards the tail it came
+    /// from, and the device must follow or its detector and the node's
+    /// scheduler would run different chirps.
     pub(crate) fn adopt_mirrored_session_settings(&mut self, actions: &mut Vec<FieldDeviceAction>) {
         let Some(mirrored) = self.node.as_ref().and_then(|node| node.session_settings.clone()) else { return };
         let state = &self.session_settings;
-        if !supersedes(&mirrored, state.adopted.as_ref()) || state.refused_epoch == Some(mirrored.settings_epoch) {
+        let adopted_epoch = state.adopted.as_ref().map(|settings| settings.settings_epoch);
+        if adopted_epoch == Some(mirrored.settings_epoch) || state.refused_epoch == Some(mirrored.settings_epoch) {
             return;
         }
         if self.adopt_session_settings(&mirrored).is_err() {
@@ -279,7 +284,8 @@ impl FieldMeshDevice {
 
     /// Host only: publish new settings under the next epoch. The host runs
     /// them at once; joiners adopt them from the log within a heartbeat.
-    /// Rounds already scheduled keep the previous chirp.
+    /// Listening rounds planned under the previous chirp are dropped, not
+    /// ranged with the old waveform.
     pub fn update_session_settings(
         &self,
         tuning: FieldMeshTuning,
