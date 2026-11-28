@@ -29,6 +29,7 @@ from minimappr.core.classifier_high_band_reference import (
     render_unsteered_band_split,
 )
 from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGate, OmniScanNoiseFloorGateConfig
 from minimappr.models import ClassificationResult, NodeSpec
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ class ContinuousOmniScanner:
         clock: Callable[[], float] = time.monotonic,
         high_band_reference_mic_enabled: bool = False,
         unsteered_render_config: UnsteeredBandSplitRenderConfig | None = None,
+        noise_floor_gate_config: OmniScanNoiseFloorGateConfig | None = None,
     ) -> None:
         self._settings = settings
         self._classifier = classifier
@@ -84,6 +86,13 @@ class ContinuousOmniScanner:
         # the integrator passes the classifier_render_high_band_reference_mic_enabled setting.
         self._high_band_reference_mic_enabled = bool(high_band_reference_mic_enabled)
         self._unsteered_render_config = unsteered_render_config or UnsteeredBandSplitRenderConfig()
+        # Plan 2E (default off): a window also passes when it stands over the
+        # node's tracked floor, so a faint far call is not lost to min_rms.
+        # The integrator passes the omni_scan_noise_floor_relative_* projection.
+        noise_floor_gate_config = noise_floor_gate_config or OmniScanNoiseFloorGateConfig()
+        self._noise_floor_gate = (
+            OmniScanNoiseFloorGate(noise_floor_gate_config) if noise_floor_gate_config.enabled else None
+        )
 
         self._task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
@@ -98,6 +107,8 @@ class ContinuousOmniScanner:
         self._errors = 0
         self._high_band_reference_renders = 0
         self._high_band_reference_skipped_no_geometry = 0
+        self._scans_admitted_noise_floor_relative = 0
+        self._last_noise_floor_peak_excess_db: float | None = None
 
     # ------------------------------------------------------------------ #
     # Lifecycle
@@ -198,9 +209,12 @@ class ContinuousOmniScanner:
         else:
             audio = await self._unsteered_audio(aligned, common_sample_count, sample_rate_hz)
         rms = _rms(audio)
+        stands_over_floor = await self._stands_over_noise_floor(node.id, audio, sample_rate_hz)
         if rms < self._min_rms:
-            self._scans_skipped_rms += 1
-            return
+            if not stands_over_floor:
+                self._scans_skipped_rms += 1
+                return
+            self._scans_admitted_noise_floor_relative += 1
 
         classification = await asyncio.to_thread(
             self._classifier.classify, audio, sample_rate_hz
@@ -218,6 +232,18 @@ class ContinuousOmniScanner:
                 rms=rms,
             )
         )
+
+    async def _stands_over_noise_floor(self, node_id: str, audio: np.ndarray, sample_rate_hz: int) -> bool:
+        """Relative gate decision; evaluated on every window (not only those the
+        absolute gate rejects) so the node's floor keeps tracking loud sites too."""
+        if self._noise_floor_gate is None:
+            return False
+        # One rFFT pass over the whole window: off the event loop.
+        decision = await asyncio.to_thread(
+            self._noise_floor_gate.evaluate, node_id, audio, int(sample_rate_hz), self._clock()
+        )
+        self._last_noise_floor_peak_excess_db = decision.peak_excess_db
+        return decision.passed
 
     async def _unsteered_audio(
         self, aligned: dict[str, np.ndarray], common_sample_count: int, sample_rate_hz: int
@@ -261,6 +287,12 @@ class ContinuousOmniScanner:
             "window_seconds": self._window_seconds,
             "min_rms": self._min_rms,
             "clearest_channel_gate_enabled": self._clearest_channel_gate_enabled,
+            "noise_floor_relative_gate_enabled": self._noise_floor_gate is not None,
+            "noise_floor_relative_db": (
+                self._noise_floor_gate.config.relative_db if self._noise_floor_gate is not None else None
+            ),
+            "scans_admitted_noise_floor_relative": self._scans_admitted_noise_floor_relative,
+            "last_noise_floor_peak_excess_db": self._last_noise_floor_peak_excess_db,
             "scans_completed": self._scans_completed,
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
