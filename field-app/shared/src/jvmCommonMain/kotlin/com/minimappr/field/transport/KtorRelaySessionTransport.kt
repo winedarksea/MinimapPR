@@ -1,0 +1,298 @@
+package com.minimappr.field.transport
+
+import com.minimappr.field.ffi.FieldFfiException
+import com.minimappr.field.ffi.FieldRelayLink
+import com.minimappr.field.ffi.FieldRelayLinkEvent
+import com.minimappr.field.ffi.FieldRelayLinkStatus
+import com.minimappr.field.ffi.relayConnectPathAndQuery
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readBytes
+import io.ktor.websocket.readText
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.TimeSource
+
+/**
+ * The cloud relay as a session transport: one WebSocket to the relay
+ * Worker, driven through the sans-IO `FieldRelayLink` (sealing, SPAKE2
+ * join-code exchange, chunking, resume, backoff all live in Rust). This
+ * class only moves frames and turns link events into listener calls and
+ * [state] / [linkEvents].
+ *
+ * Shape: it implements the same [FieldLanTransport] method set the LAN
+ * transports do, so `FieldSessionController` can take it unchanged; I1's
+ * rename to `FieldSessionTransport` is mechanical (the bulk-aware [send]
+ * overload below becomes the interface method). Envelopes reach the device
+ * through [FieldLanTransportListener] rather than a Flow: the controller
+ * consumes them synchronously and a Flow would need a drop policy for
+ * protocol traffic.
+ *
+ * Joiner order (plan: wrong code fails before audio): [connect], then
+ * [awaitJoinerAdmission]; only then build/start the session controller,
+ * whose [start] attaches the listener (and replays link-up if it is
+ * already up). Hosts may call [start] directly.
+ *
+ * Threading: [send] is called from the device tick and never blocks (the
+ * link queues; the writer coroutine drains). Every link call is cheap and
+ * takes only the link's own mutex.
+ */
+class KtorRelaySessionTransport(
+    private val link: FieldRelayLink,
+    private val baseUrl: RelayBaseUrl,
+    private val relaySessionName: String,
+    private val roleToken: String,
+    private val httpClientFactory: () -> HttpClient,
+    private val scope: CoroutineScope,
+    private val configuration: RelayTransportConfiguration = RelayTransportConfiguration(),
+    private val diagnosticLog: (String) -> Unit = {},
+) : FieldLanTransport {
+    private val clockOrigin = TimeSource.Monotonic.markNow()
+    private val isHost = link.status().isHost
+    private val mutableState = MutableStateFlow(RelayTransportState(isHost = isHost))
+    private val mutableLinkEvents = MutableSharedFlow<FieldRelayLinkEvent>(
+        extraBufferCapacity = configuration.linkEventBufferCapacity,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val wakeTransmitter = Channel<Unit>(Channel.CONFLATED)
+    private val envelopesRejectedByLink = atomic(0L)
+    private val envelopesReceivedWithoutListener = atomic(0L)
+    private val reconnectAttempts = atomic(0L)
+    @Volatile private var listener: FieldLanTransportListener? = null
+    @Volatile private var closed = false
+    private var connectionJob: Job? = null
+    private var client: HttpClient? = null
+
+    /** Socket, readiness, peers and admission, derived from link events. */
+    val state: StateFlow<RelayTransportState> = mutableState.asStateFlow()
+
+    /**
+     * Every link event except `EnvelopeReceived` (those go to the listener),
+     * for the host's join-code display and the entry UI.
+     */
+    val linkEvents: SharedFlow<FieldRelayLinkEvent> = mutableLinkEvents.asSharedFlow()
+
+    override val endpointDescription: String get() = "relay $baseUrl session $relaySessionName"
+
+    /** Opens the socket loop without a listener (joiner admission first). Idempotent. */
+    @Synchronized
+    fun connect() {
+        check(!closed) { "relay transport is closed" }
+        if (connectionJob != null) return
+        val httpClient = httpClientFactory()
+        client = httpClient
+        connectionJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                connectOnce(httpClient)
+                handleEvents(link.onSocketClosed(nowMilliseconds()))
+                while (isActive && !link.reconnectDue(nowMilliseconds())) {
+                    delay(configuration.reconnectDuePollIntervalMilliseconds)
+                }
+                reconnectAttempts.incrementAndGet()
+                mutableState.update { it.copy(reconnectAttempts = reconnectAttempts.value) }
+            }
+        }
+    }
+
+    override fun start(listener: FieldLanTransportListener) {
+        this.listener = listener
+        if (mutableState.value.linkReady) notifyLinkState(listener, true)
+        connect()
+    }
+
+    /**
+     * Joiner: suspends until the host accepted the code and the link is
+     * ready. Throws [RelaySessionEntryException] with
+     * [RelaySessionEntryFailure.JoinCodeRejectedByHost] on a wrong code or
+     * [RelaySessionEntryFailure.JoinCodeExchangeTimedOut].
+     */
+    suspend fun awaitJoinerAdmission() {
+        check(!isHost) { "only a joiner is admitted by code" }
+        val timeout = configuration.joinerAdmissionTimeoutMilliseconds
+        val settled = withTimeoutOrNull(timeout) {
+            state.first { it.joinerAdmission == RelayJoinerAdmission.REJECTED || (it.joinerAdmission == RelayJoinerAdmission.ACCEPTED && it.linkReady) }
+        } ?: throw RelaySessionEntryException(RelaySessionEntryFailure.JoinCodeExchangeTimedOut(timeout))
+        if (settled.joinerAdmission == RelayJoinerAdmission.REJECTED) {
+            throw RelaySessionEntryException(RelaySessionEntryFailure.JoinCodeRejectedByHost)
+        }
+    }
+
+    /** Joiner: a corrected code after a rejection, on the same socket (never automatic). */
+    fun retryJoinCode(typedJoinCode: String) {
+        val events = link.joinerRetryJoinCode(typedJoinCode)
+        mutableState.update { it.copy(joinerAdmission = RelayJoinerAdmission.AWAITING_HOST) }
+        handleEvents(events)
+        wakeTransmitter.trySend(Unit)
+    }
+
+    override fun send(recipientNodeId: UInt?, envelope: ByteArray) = send(recipientNodeId, envelope, isBulkTraffic = false)
+
+    /** `FieldDeviceAction.SendEnvelope` with its bulk flag: bulk (clips) is chunked below control traffic. */
+    fun send(recipientNodeId: UInt?, envelope: ByteArray, isBulkTraffic: Boolean) {
+        if (closed) return
+        try {
+            link.queueEnvelope(recipientNodeId, envelope, isBulkTraffic, nowMilliseconds())
+        } catch (rejected: FieldFfiException) {
+            // Backpressure or a foreign envelope: count and drop, as the LAN's full queue does.
+            envelopesRejectedByLink.incrementAndGet()
+            recordError("link refused envelope: ${rejected.detailText()}")
+            return
+        }
+        wakeTransmitter.trySend(Unit)
+    }
+
+    fun linkStatus(): FieldRelayLinkStatus = link.status()
+
+    override fun counters(): FieldLanTransportCounters {
+        val status = link.status()
+        val current = mutableState.value
+        return FieldLanTransportCounters(
+            connectedPeerCount = if (isHost) current.connectedPeerIds.size else if (current.linkReady) 1 else 0,
+            envelopesSent = status.envelopesQueued.toLong(),
+            envelopesReceived = status.envelopesReceived.toLong(),
+            envelopesDroppedQueueFull = envelopesRejectedByLink.value,
+            // LAN parity: the joiner client counts "dropped while disconnected" here too.
+            envelopesDroppedUnknownRecipient = status.envelopesDroppedLinkNotReady.toLong() + envelopesReceivedWithoutListener.value,
+            reconnectAttempts = reconnectAttempts.value,
+            lastError = current.lastError,
+        )
+    }
+
+    /**
+     * Stops the socket loop (the relay then tells the others PeerLeft). The
+     * link is left to UniFFI's cleaner: the device tick may still call
+     * [send] during shutdown and must not hit a destroyed object.
+     */
+    @Synchronized
+    override fun close() {
+        closed = true
+        listener = null
+        connectionJob?.cancel()
+        connectionJob = null
+        client?.close()
+        client = null
+    }
+
+    private suspend fun connectOnce(httpClient: HttpClient) {
+        val url = baseUrl.webSocketUrl(relayConnectPathAndQuery(relaySessionName, roleToken, link.connectParameters()))
+        try {
+            httpClient.webSocket(urlString = url) {
+                link.onSocketOpened()
+                diagnosticLog("relay socket open: $endpointDescription")
+                val writer = launch { transmitUntilCancelled(this@webSocket) }
+                try {
+                    for (frame in incoming) {
+                        when (frame) {
+                            is Frame.Text -> handleEvents(link.onTextFrame(frame.readText()))
+                            is Frame.Binary -> handleEvents(link.onBinaryFrame(frame.readBytes(), nowMilliseconds()))
+                            else -> Unit
+                        }
+                        wakeTransmitter.trySend(Unit)
+                    }
+                } finally {
+                    writer.cancel()
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // Refused upgrade (403/409), DNS, reset: the link's backoff paces the retry.
+            recordError("relay socket: ${failure.message ?: failure::class.simpleName}")
+        }
+    }
+
+    /** One frame in flight at a time, so a control frame queued now overtakes the next chunk. */
+    private suspend fun transmitUntilCancelled(session: DefaultClientWebSocketSession) {
+        while (true) {
+            while (true) {
+                val frame = try {
+                    link.pollTransmit(nowMilliseconds())
+                } catch (failure: FieldFfiException) {
+                    recordError("relay transmit: ${failure.detailText()}")
+                    null
+                } ?: break
+                session.send(Frame.Binary(true, frame))
+            }
+            withTimeoutOrNull(configuration.transmitIdleWakeIntervalMilliseconds) { wakeTransmitter.receive() }
+        }
+    }
+
+    private fun handleEvents(events: List<FieldRelayLinkEvent>) {
+        if (events.isEmpty()) return
+        for (event in events) {
+            if (event is FieldRelayLinkEvent.EnvelopeReceived) {
+                deliverEnvelope(event.envelope)
+                continue
+            }
+            mutableState.update { applyEvent(it, event) }
+            if (event is FieldRelayLinkEvent.LinkReadyChanged) listener?.let { notifyLinkState(it, event.ready) }
+            mutableLinkEvents.tryEmit(event)
+        }
+        val hostPresent = link.status().hostPresent
+        mutableState.update { it.copy(hostPresent = hostPresent) }
+    }
+
+    private fun applyEvent(current: RelayTransportState, event: FieldRelayLinkEvent): RelayTransportState = when (event) {
+        is FieldRelayLinkEvent.Connected -> current.copy(socketWelcomed = true, hostPresent = event.hostPresent, connectedPeerIds = emptySet())
+        is FieldRelayLinkEvent.Disconnected -> current.copy(socketWelcomed = false, hostPresent = false, connectedPeerIds = emptySet())
+        is FieldRelayLinkEvent.LinkReadyChanged -> current.copy(linkReady = event.ready)
+        is FieldRelayLinkEvent.PeerJoined -> current.copy(connectedPeerIds = current.connectedPeerIds + event.peerId)
+        is FieldRelayLinkEvent.PeerLeft -> current.copy(connectedPeerIds = current.connectedPeerIds - event.peerId)
+        FieldRelayLinkEvent.JoinCodeExchangeStarted -> current.copy(joinerAdmission = RelayJoinerAdmission.EXCHANGING)
+        FieldRelayLinkEvent.JoinCodeAccepted -> current.copy(joinerAdmission = RelayJoinerAdmission.ACCEPTED)
+        is FieldRelayLinkEvent.JoinCodeRejected -> current.copy(joinerAdmission = RelayJoinerAdmission.REJECTED)
+        is FieldRelayLinkEvent.FrameRejectedByRelay -> current.copy(lastError = "relay rejected frame: ${event.reason}")
+        is FieldRelayLinkEvent.HostAdmittedJoinerByCode,
+        is FieldRelayLinkEvent.HostJoinAttemptFailed,
+        FieldRelayLinkEvent.HostJoinCodeExhausted,
+        is FieldRelayLinkEvent.EnvelopeReceived -> current
+    }
+
+    private fun deliverEnvelope(envelope: ByteArray) {
+        val currentListener = listener
+        if (currentListener == null) {
+            envelopesReceivedWithoutListener.incrementAndGet()
+            return
+        }
+        try {
+            currentListener.onEnvelopeReceived(envelope)
+        } catch (failure: RuntimeException) {
+            // A closed device during shutdown must not kill the socket loop.
+            recordError("device rejected envelope: ${failure.message}")
+        }
+    }
+
+    private fun notifyLinkState(target: FieldLanTransportListener, linkUp: Boolean) {
+        try {
+            target.onLinkStateChanged(linkUp)
+        } catch (failure: RuntimeException) {
+            recordError("device rejected link change: ${failure.message}")
+        }
+    }
+
+    private fun recordError(message: String) {
+        mutableState.update { it.copy(lastError = message) }
+        diagnosticLog(message)
+    }
+
+    private fun nowMilliseconds(): ULong = clockOrigin.elapsedNow().inWholeMilliseconds.toULong()
+}
