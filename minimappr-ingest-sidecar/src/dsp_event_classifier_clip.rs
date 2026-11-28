@@ -22,6 +22,12 @@
 //! Rate limit, per dispatch gate: one clip per
 //! `classifier_event_clip_min_interval_seconds` of onset time; onsets must
 //! advance, so a render that repeats an event never clips it twice.
+//!
+//! Impulse family (plan 2A): an impulse solve always gets its clip while the
+//! family is enabled, even with `classifier_event_clip_enabled` off. A single
+//! shot has no other way to be labelled: the survey render mean-pools a 30 s
+//! window, so the clip (1 s, `max_over_frames` from the family policy) is the
+//! impulse's label path (`event_classifier_clips_wanted`).
 
 use std::collections::VecDeque;
 
@@ -30,7 +36,22 @@ use crate::{
     classifier_helper_protocol::ClassifierHelperRequestOptions,
     dsp_render_output::ClassifierRenderClipFields,
 };
+use crate::detector_family_config::DetectorFamilyLaunchConfig;
 use minimappr_core::detector_families::{ClassifierScorePooling, DetectorFamilyPolicy};
+
+/// Whether payloads leaving for compute go through `event_classifier_clip_for`:
+/// event clips are on, or the impulse family is (its clips are its labels).
+#[allow(dead_code)] // Wired by the integrator in `prepare_dispatch` (2A hot-file request).
+pub(crate) fn event_classifier_clips_wanted(families: &DetectorFamilyLaunchConfig) -> bool {
+    families.classifier_event_clip.enabled || families.policies.is_enabled(DetectorFamily::Impulse)
+}
+
+/// Whether a solve of `family` gets an event clip: every family while event
+/// clips are on, otherwise only the impulse family (when enabled).
+fn event_clip_wanted_for_family(families: &DetectorFamilyLaunchConfig, family: DetectorFamily) -> bool {
+    families.classifier_event_clip.enabled
+        || (family == DetectorFamily::Impulse && families.policies.is_enabled(DetectorFamily::Impulse))
+}
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 
@@ -105,10 +126,17 @@ impl EventClassifierClipState {
     }
 }
 
-/// Onset of an event solve: its window is centred half a node-local window
-/// after the onset (`localization_event_onset::event_window_center_time_ns`).
-fn event_onset_time_ns(payload: &ComputePayload) -> i128 {
-    payload.localization_window_center_time_ns - seconds_to_ns(0.5 * payload.config.window_seconds)
+/// Onset of an event solve: where its family's placement put the window
+/// relative to the onset (`localization_event_onset::family_event_solve_window_placement`):
+/// half a node-local window before the centre for `fixed_window` (broadband),
+/// the centre itself for the impulse family's `onset_centred`. A
+/// `trigger_open_to_close` solve keeps the broadband rule.
+pub(crate) fn event_onset_time_ns(payload: &ComputePayload) -> i128 {
+    let policy = payload.config.detector_families.policies.policy(payload.detector_family);
+    let window_seconds = policy.effective_solve_window_seconds(payload.config.window_seconds);
+    let onset_to_center_seconds = onset_to_solve_center_seconds(policy.solve_span_policy, window_seconds)
+        .unwrap_or(0.5 * payload.config.window_seconds);
+    payload.localization_window_center_time_ns - seconds_to_ns(onset_to_center_seconds)
 }
 
 impl ComputePayload {
@@ -185,6 +213,7 @@ impl DspWorker {
     fn is_newly_remembered_event_solve(&self, gate_key: &str, payload: &ComputePayload) -> bool {
         payload.run_srp
             && is_event_trigger(payload.attempt_kind)
+            && event_clip_wanted_for_family(&self.config.detector_families, payload.detector_family)
             && self
                 .recent_event_trigger_solves
                 .remembered_solve_id(gate_key, payload.localization_window_center_time_ns)

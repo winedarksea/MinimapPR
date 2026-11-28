@@ -9,6 +9,13 @@ triggers in the first 30 s"; the Rust relative trigger makes the same
 decisions for the same levels (``relative_trigger_short_block`` parity
 goldens), so it stands in for the sidecar's relative trigger too. It does not
 model the sidecar's absolute gate on 80 ms windows.
+
+With ``impulse_family`` (use-case plan 2A) the replay also models the impulse
+detector family: a frame whose short block fires while its frame decision does
+not opens an impulse trigger under the family's own cooldown; the broadband
+trigger wins a frame where both open (the sidecar's precedence). Startup and
+steady counts include both sources; ``startup_impulse_false_triggers`` /
+``steady_impulse_false_triggers`` break out the family's share.
 """
 
 from __future__ import annotations
@@ -19,6 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.config import Settings
+from minimappr.core.impulse_detector_family import ImpulseFamilyParameters, impulse_family_opens
 from minimappr.core.ingest_relative_trigger import (
     NoiseFloorRelativeTrigger,
     RelativeTriggerConfig,
@@ -54,6 +62,8 @@ class TriggerNoiseReplayResult:
     startup_false_triggers: int
     steady_false_triggers: int
     microseconds_per_frame: float
+    startup_impulse_false_triggers: int = 0
+    steady_impulse_false_triggers: int = 0
 
     @property
     def steady_false_triggers_per_hour(self) -> float:
@@ -73,6 +83,7 @@ def replay_python_trigger_on_noise(
     frame_samples: int = INGEST_FRAME_SAMPLES,
     relative_trigger_config: RelativeTriggerConfig | None = None,
     short_block_seconds: float | None = None,
+    impulse_family: ImpulseFamilyParameters | None = None,
 ) -> TriggerNoiseReplayResult:
     """The ``IngestProcessor`` decision per frame: absolute gate OR the
     relative trigger, then a plain cooldown (one node, so the geometry-aware
@@ -86,12 +97,18 @@ def replay_python_trigger_on_noise(
         relative_trigger_config = settings.relative_trigger_config()
     if short_block_seconds is None:
         short_block_seconds = settings.trigger_short_block_seconds
-    trigger = NoiseFloorRelativeTrigger(relative_trigger_config) if relative_enabled else None
+    # The floors are tracked for the impulse family even with the relative trigger off (as the sidecar does).
+    trigger = (
+        NoiseFloorRelativeTrigger(relative_trigger_config) if relative_enabled or impulse_family is not None else None
+    )
+    block_seconds = impulse_family.short_block_seconds if impulse_family is not None else short_block_seconds
+    measure_blocks = short_block_enabled or impulse_family is not None
     frame_seconds = frame_samples / sample_rate_hz
     chunk_samples = int(NOISE_REPLAY_CHUNK_SECONDS * sample_rate_hz)
     frames_per_chunk = chunk_samples // frame_samples
     last_trigger_seconds = -np.inf
-    startup = steady = 0
+    last_impulse_frame_end_seconds = -np.inf
+    startup = steady = startup_impulse = steady_impulse = 0
     frame_index = 0
     decision_seconds = 0.0
     for _ in range(int(np.ceil(replay_seconds / NOISE_REPLAY_CHUNK_SECONDS))):
@@ -100,18 +117,39 @@ def replay_python_trigger_on_noise(
             frame = chunk[:, local_frame * frame_samples : (local_frame + 1) * frame_samples]
             decision_started = time.perf_counter()
             frame_energy = trigger_rms(frame)
-            block_rms = peak_short_block_rms(frame, sample_rate_hz, short_block_seconds) if short_block_enabled else None
-            relatively_loud = trigger is not None and trigger.observe("noise", frame_energy, frame_seconds, block_rms)
+            block_rms = peak_short_block_rms(frame, sample_rate_hz, block_seconds) if measure_blocks else None
+            observation = (
+                None if trigger is None else trigger.observe_with_decision("noise", frame_energy, frame_seconds, block_rms)
+            )
+            relatively_loud = (
+                relative_enabled
+                and observation is not None
+                and (observation.frame_triggered or (short_block_enabled and observation.short_block_fired))
+            )
             decision_seconds += time.perf_counter() - decision_started
             frame_start_seconds = frame_index * frame_seconds
+            frame_end_seconds = frame_start_seconds + frame_seconds
+            in_startup = frame_start_seconds < NOISE_REPLAY_STARTUP_SECONDS
             if (frame_energy >= settings.trigger_rms or relatively_loud) and (
                 frame_start_seconds - last_trigger_seconds >= settings.trigger_cooldown_seconds
             ):
                 last_trigger_seconds = frame_start_seconds
-                if frame_start_seconds < NOISE_REPLAY_STARTUP_SECONDS:
+                if in_startup:
                     startup += 1
                 else:
                     steady += 1
+            elif (
+                impulse_family is not None
+                and impulse_family_opens(observation)
+                and frame_end_seconds - last_impulse_frame_end_seconds >= impulse_family.cooldown_seconds
+            ):
+                last_impulse_frame_end_seconds = frame_end_seconds
+                if in_startup:
+                    startup += 1
+                    startup_impulse += 1
+                else:
+                    steady += 1
+                    steady_impulse += 1
             frame_index += 1
     return TriggerNoiseReplayResult(
         candidate=candidate,
@@ -120,4 +158,6 @@ def replay_python_trigger_on_noise(
         startup_false_triggers=startup,
         steady_false_triggers=steady,
         microseconds_per_frame=decision_seconds * 1e6 / max(frame_index, 1),
+        startup_impulse_false_triggers=startup_impulse,
+        steady_impulse_false_triggers=steady_impulse,
     )

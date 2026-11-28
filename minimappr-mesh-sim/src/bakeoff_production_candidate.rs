@@ -89,6 +89,7 @@ fn srp_config(config: &ProductionCandidateConfig, quietest_node_floor_rms: f64, 
                 noise_floor_rms: quietest_node_floor_rms as f32,
                 relative_db: config.solver_floor_relative_db,
             }),
+            ..SolverReferenceChannelFloor::default()
         },
         ..SrpPhatConfig::default()
     }

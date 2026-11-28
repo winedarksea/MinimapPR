@@ -28,7 +28,11 @@ remainder. When the caller also passes the frame's loudest short block
 its own fluctuation allowance (block maxima fluctuate more than frame means)
 and OR'd with the frame decision, so every frame that triggers today still
 does. The floor itself always follows the whole-frame level. Same semantics as
-``minimappr-core/src/stage1/noise_floor_relative_trigger.rs``.
+``minimappr-core/src/stage1/noise_floor_relative_trigger.rs``. The block test
+itself is ``core/short_block_excess_decision.py`` (use-case plan 2A):
+``observe_with_decision`` reports it separately, so the impulse family
+(``core/impulse_detector_family.py``) can open on it alone; its fluctuation
+allowance is seeded by a running mean during warm-up (see that module).
 
 O(1) per frame, no I/O, no per-frame allocation beyond Python floats: safe on
 the ingest hot path (``peak_short_block_rms`` is one O(N) numpy pass).
@@ -45,12 +49,18 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.config import RelativeTriggerConfig
+from minimappr.core.short_block_excess_decision import (
+    ShortBlockExcessDecision,
+    bootstrapped_excess_smoothing,
+    decide_short_block_excess,
+    level_db,
+    one_pole_smoothing,
+    rms_from_db,
+)
 
-DECIBELS_PER_AMPLITUDE_DECADE = 20.0
 # Least-recently-heard node floors are evicted beyond this (memory bound only;
 # far above any real deployment's node count).
 MAX_TRACKED_NODE_FLOORS = 1024
-MINIMUM_TIME_CONSTANT_SECONDS = 1e-9
 
 
 @dataclass(slots=True)
@@ -61,6 +71,22 @@ class _NodeFloorState:
     mean_excess_db: float = 0.0
     # Same, for the loudest short block (only fed when the caller passes one).
     mean_short_block_excess_db: float = 0.0
+    # Seconds of frames fed into ``mean_short_block_excess_db`` (warm-up seeding).
+    short_block_excess_fed_seconds: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class RelativeTriggerObservation:
+    """One frame's relative-trigger outcome with the short-block sub-decision kept apart."""
+
+    # The whole-frame level cleared the floor (+ its fluctuation allowance).
+    frame_triggered: bool
+    # None when no block level was passed (or the node was only just seeded).
+    short_block: ShortBlockExcessDecision | None
+
+    @property
+    def short_block_fired(self) -> bool:
+        return self.short_block is not None and self.short_block.fired
 
 
 def short_block_samples(sample_rate_hz: float, block_seconds: float) -> int:
@@ -100,7 +126,7 @@ class NoiseFloorRelativeTrigger:
 
     def floor_rms(self, node_id: str) -> float | None:
         state = self._floor_by_node.get(node_id)
-        return None if state is None else 10.0 ** (state.floor_db / DECIBELS_PER_AMPLITUDE_DECADE)
+        return None if state is None else rms_from_db(state.floor_db)
 
     def tracked_node_count(self) -> int:
         return len(self._floor_by_node)
@@ -116,45 +142,59 @@ class NoiseFloorRelativeTrigger:
         when given, its loudest short block) stands ``snr_db`` (+ its
         fluctuation allowance) above the floor as it was *before* the frame
         (so a call never raises its own bar)."""
+        observation = self.observe_with_decision(node_id, frame_rms, frame_seconds, peak_short_block_rms)
+        return observation is not None and (observation.frame_triggered or observation.short_block_fired)
+
+    def observe_with_decision(
+        self,
+        node_id: str,
+        frame_rms: float,
+        frame_seconds: float,
+        peak_short_block_rms: float | None = None,
+    ) -> RelativeTriggerObservation | None:
+        """``observe`` with the frame and short-block decisions reported
+        separately; None for an ignored (non-finite) frame."""
         if not math.isfinite(frame_rms) or not math.isfinite(frame_seconds):
-            return False
+            return None
         if peak_short_block_rms is not None and not math.isfinite(peak_short_block_rms):
-            return False
+            return None
         config = self._config
-        level_db = DECIBELS_PER_AMPLITUDE_DECADE * math.log10(max(frame_rms, config.minimum_rms))
+        frame_level_db = level_db(frame_rms, config.minimum_rms)
         state = self._floor_by_node.get(node_id)
         if state is None:
-            self._floor_by_node[node_id] = _NodeFloorState(floor_db=level_db, observed_seconds=frame_seconds)
+            self._floor_by_node[node_id] = _NodeFloorState(floor_db=frame_level_db, observed_seconds=frame_seconds)
             if len(self._floor_by_node) > MAX_TRACKED_NODE_FLOORS:
                 self._floor_by_node.popitem(last=False)
-            return False
+            return RelativeTriggerObservation(frame_triggered=False, short_block=None)
         self._floor_by_node.move_to_end(node_id)
-        excess_db = level_db - state.floor_db
+        excess_db = frame_level_db - state.floor_db
         warmed_up = state.observed_seconds >= config.warmup_seconds
         required_db = config.snr_db + config.fluctuation_multiplier * state.mean_excess_db
-        triggered = warmed_up and frame_rms > config.minimum_rms and excess_db >= required_db
-        short_block_excess_db: float | None = None
+        frame_triggered = warmed_up and frame_rms > config.minimum_rms and excess_db >= required_db
+        short_block: ShortBlockExcessDecision | None = None
         if peak_short_block_rms is not None:
-            short_block_level_db = DECIBELS_PER_AMPLITUDE_DECADE * math.log10(
-                max(peak_short_block_rms, config.minimum_rms)
-            )
-            short_block_excess_db = short_block_level_db - state.floor_db
-            short_block_required_db = config.snr_db + config.fluctuation_multiplier * state.mean_short_block_excess_db
-            triggered = triggered or (
-                warmed_up
-                and peak_short_block_rms > config.minimum_rms
-                and short_block_excess_db >= short_block_required_db
+            short_block = decide_short_block_excess(
+                peak_short_block_rms=peak_short_block_rms,
+                floor_db=state.floor_db,
+                mean_short_block_excess_db=state.mean_short_block_excess_db,
+                warmed_up=warmed_up,
+                snr_db=config.snr_db,
+                fluctuation_multiplier=config.fluctuation_multiplier,
+                minimum_rms=config.minimum_rms,
             )
         step_seconds = max(frame_seconds, 0.0)
         time_constant = config.fall_seconds if excess_db < 0.0 else config.rise_seconds
-        smoothing = 1.0 - math.exp(-step_seconds / max(time_constant, MINIMUM_TIME_CONSTANT_SECONDS))
-        state.floor_db += smoothing * excess_db
-        if not triggered:
-            excess_smoothing = 1.0 - math.exp(-step_seconds / max(config.rise_seconds, MINIMUM_TIME_CONSTANT_SECONDS))
+        state.floor_db += one_pole_smoothing(step_seconds, time_constant) * excess_db
+        if not (frame_triggered or (short_block is not None and short_block.fired)):
+            excess_smoothing = one_pole_smoothing(step_seconds, config.rise_seconds)
             state.mean_excess_db += excess_smoothing * (max(excess_db, 0.0) - state.mean_excess_db)
-            if short_block_excess_db is not None:
-                state.mean_short_block_excess_db += excess_smoothing * (
-                    max(short_block_excess_db, 0.0) - state.mean_short_block_excess_db
+            if short_block is not None:
+                state.short_block_excess_fed_seconds += step_seconds
+                block_smoothing = bootstrapped_excess_smoothing(
+                    step_seconds, config.rise_seconds, state.short_block_excess_fed_seconds
+                )
+                state.mean_short_block_excess_db += block_smoothing * (
+                    max(short_block.excess_db, 0.0) - state.mean_short_block_excess_db
                 )
         state.observed_seconds += frame_seconds
-        return triggered
+        return RelativeTriggerObservation(frame_triggered=frame_triggered, short_block=short_block)

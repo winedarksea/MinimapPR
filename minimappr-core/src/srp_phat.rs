@@ -72,11 +72,22 @@ pub struct NoiseFloorRelativeReference {
 /// quiet node's whole floor). The relative level alone would reject a loud
 /// sustained source (a hovering drone) once the floor tracker had risen to
 /// it, so the absolute level keeps every window it accepted before.
+///
+/// Energy-floor dilution (plan 2A): the reference level used to be the whole
+/// window's RMS, so a 30 ms shot in a long solve span (a km-wide cross-node
+/// span lasts seconds) was diluted by the span's noise, by
+/// `10 log10(span / shot)` dB (17 dB for 30 ms in 1.5 s), below a floor the
+/// shot itself clears by far. With `reference_level_short_block_seconds` the
+/// level is the reference channel's loudest block of that length (the trigger's
+/// short block), which does not depend on the span.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SolverReferenceChannelFloor {
     pub absolute_rms: f32,
     /// `None` for callers with no noise-floor tracker (offline tools, tests).
     pub noise_floor_relative: Option<NoiseFloorRelativeReference>,
+    /// `Some(seconds)`: judge the loudest block of this length instead of the
+    /// whole-window RMS. `None` (default): whole window, as before.
+    pub reference_level_short_block_seconds: Option<f64>,
 }
 
 impl Default for SolverReferenceChannelFloor {
@@ -84,11 +95,24 @@ impl Default for SolverReferenceChannelFloor {
         Self {
             absolute_rms: DEFAULT_ABSOLUTE_REFERENCE_CHANNEL_RMS,
             noise_floor_relative: None,
+            reference_level_short_block_seconds: None,
         }
     }
 }
 
 impl SolverReferenceChannelFloor {
+    /// The level of the reference channel's window this floor judges.
+    pub fn reference_level_rms(self, window: &[f32], sample_rate_hz: u32) -> f32 {
+        match self.reference_level_short_block_seconds {
+            None => window_rms(window),
+            Some(block_seconds) => crate::stage1::noise_floor_relative_trigger::peak_short_block_rms(
+                &[window],
+                f64::from(sample_rate_hz),
+                block_seconds,
+            ) as f32,
+        }
+    }
+
     pub fn minimum_reference_rms(self) -> f32 {
         match self.noise_floor_relative {
             None => self.absolute_rms,
@@ -349,7 +373,9 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
                 })
         })
         .unwrap_or(ordered_channels[0]);
-    let reference_rms = window_rms(&windows[reference_channel]);
+    let reference_rms = config
+        .reference_channel_floor
+        .reference_level_rms(&windows[reference_channel], sample_rate_hz);
     if config.reference_channel_floor.rejects(reference_rms) {
         return SrpPhatEvaluation {
             localization: degraded_localization("srp_phat_degraded_low_energy", sound_speed_mps),
@@ -1770,6 +1796,10 @@ fn euclidean_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 #[cfg(test)]
 #[path = "srp_phat_reference_floor_tests.rs"]
 mod srp_phat_reference_floor_tests;
+
+#[cfg(test)]
+#[path = "srp_phat_energy_floor_dilution_tests.rs"]
+mod srp_phat_energy_floor_dilution_tests;
 
 #[cfg(test)]
 mod tests {

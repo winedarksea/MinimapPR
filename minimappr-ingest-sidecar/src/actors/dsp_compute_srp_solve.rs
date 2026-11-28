@@ -2,10 +2,13 @@
 //! pairs, configured from the worker config and the payload's snapshots.
 
 use crate::{
-    dsp_worker::{solver_reference_channel_floor, ComputePayload},
+    dsp_worker::{
+        solver_reference_channel_floor, solver_reference_level_short_block_seconds,
+        ComputePayload,
+    },
     srp_phat::{
         estimate_tetrahedral_steering_with_solve_constraints, SolveChannelConstraints,
-        SrpPhatConfig, SrpPhatEvaluation,
+        SolverReferenceChannelFloor, SrpPhatConfig, SrpPhatEvaluation,
     },
 };
 
@@ -68,16 +71,21 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
         range_prior_m,
         range_prior_std_m,
         half_space: payload.sensor_layout.solve_half_space(solve_channels),
-        reference_channel_floor: solver_reference_channel_floor(
-            &payload.sensor_layout,
-            solve_channels,
-            &payload.channel_states,
-            &payload.node_noise_floor_rms,
-            payload
-                .config
-                .localization_solve
-                .localization_solver_floor_relative_db,
-        ),
+        reference_channel_floor: SolverReferenceChannelFloor {
+            reference_level_short_block_seconds: solver_reference_level_short_block_seconds(
+                &payload.config,
+            ),
+            ..solver_reference_channel_floor(
+                &payload.sensor_layout,
+                solve_channels,
+                &payload.channel_states,
+                &payload.node_noise_floor_rms,
+                payload
+                    .config
+                    .localization_solve
+                    .localization_solver_floor_relative_db,
+            )
+        },
         ..SrpPhatConfig::default()
     };
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);

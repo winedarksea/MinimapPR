@@ -7,13 +7,30 @@
 //! active node: if the loudest channel is not even `relative_db` over that
 //! floor, no member holds a usable signal. A noisy member cannot raise the
 //! bar for a quiet member that heard a faint far call.
+//!
+//! With the impulse family enabled (plan 2A) the level judged is the
+//! reference channel's loudest short block (the trigger's block length), not
+//! the whole-window RMS: a 30 ms shot in a seconds-long cross-node span is
+//! otherwise diluted below the floor it clears by far
+//! (`srp_phat_energy_floor_dilution_tests`).
 
 use std::collections::BTreeMap;
 
 use super::dsp_localization_trigger::window_rms;
 use super::*;
 use crate::srp_phat::{NoiseFloorRelativeReference, SolverReferenceChannelFloor};
+use minimappr_core::detector_families::DetectorFamily;
 use minimappr_core::stage1::noise_floor_relative_trigger::RelativeTriggerConfig;
+
+/// Block length the solver floor judges (`Some` while the impulse family is
+/// enabled), else `None`: the whole-window RMS, as before.
+pub(crate) fn solver_reference_level_short_block_seconds(config: &DspWorkerConfig) -> Option<f64> {
+    config
+        .detector_families
+        .policies
+        .is_enabled(DetectorFamily::Impulse)
+        .then_some(config.localization_solve.localization_trigger_short_block_seconds)
+}
 
 /// No floor estimate yet: the node gets the trigger's own bootstrap, which
 /// seeds a floor from the first level it hears (clamped at the digital-silence

@@ -23,7 +23,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::*;
 use minimappr_core::stage1::noise_floor_relative_trigger::{
-    peak_short_block_rms, NoiseFloorRelativeTrigger, RelativeTriggerConfig,
+    peak_short_block_rms, short_block_samples, NoiseFloorRelativeTrigger, RelativeTriggerConfig,
+};
+use minimappr_core::stage1::short_block_excess_decision::{
+    short_block_onset_offset_seconds, ShortBlockExcessDecision,
 };
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1_000_000_000.0;
@@ -33,7 +36,6 @@ pub(crate) enum LocalizationTriggerSource {
     AbsoluteRms,
     NoiseFloorRelative,
     /// Impulse family (`dsp_impulse_detector_family.rs`, plan 2A).
-    #[allow(dead_code)]
     Impulse,
     /// Sustained narrowband family (`dsp_sustained_narrowband_family.rs`, plan 2C).
     #[allow(dead_code)]
@@ -72,6 +74,12 @@ pub(crate) struct LocalizationEventTrigger {
     /// `Some(block seconds)` when the short-block excess candidate is on
     /// (only consulted with the relative trigger on).
     short_block_seconds: Option<f64>,
+    /// `Some(block seconds)` while the impulse family is enabled: blocks are
+    /// measured for its sub-decision whatever the relative trigger does.
+    impulse_short_block_seconds: Option<f64>,
+    /// Per node: the newest frame's impulse sub-decision, taken once by
+    /// `impulse_family_trigger_opening` for that same frame.
+    impulse_frame_by_node: HashMap<String, ImpulseFrameEvidence>,
     node_noise_floors: NoiseFloorRelativeTrigger,
     last_dispatched_trigger_by_stream: HashMap<String, DispatchedTrigger>,
     /// Per node: the firmware boot session and receipt time of its last frame,
@@ -93,13 +101,25 @@ struct NodeFloorSession {
     last_heard_ns: u128,
 }
 
+/// The short-block sub-decision of a node's newest frame (impulse family).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ImpulseFrameEvidence {
+    /// The whole-frame decision fired (the broadband trigger's frame).
+    pub(crate) frame_triggered: bool,
+    pub(crate) short_block: ShortBlockExcessDecision,
+    /// Seconds from the frame's first sample to the first block at the block bar.
+    pub(crate) onset_offset_seconds: Option<f64>,
+    pub(crate) frame_seconds: f64,
+}
+
 /// What the reporter's newest frame says about an event.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct NodeFrameTrigger {
     /// The frame stood above the node's floor and the relative trigger is on.
     pub(crate) relatively_loud: bool,
     /// Seconds from the frame's first sample to the event onset (the first
-    /// short block that reaches the trigger level); set when `relatively_loud`.
+    /// short block that reaches the trigger level); set when `relatively_loud`,
+    /// or when the impulse family's sub-decision opens on the frame.
     pub(crate) onset_offset_seconds: Option<f64>,
     pub(crate) frame_seconds: f64,
 }
@@ -123,6 +143,12 @@ impl LocalizationEventTrigger {
                 .localization_solve
                 .localization_trigger_short_block_excess_enabled
                 .then_some(config.localization_solve.localization_trigger_short_block_seconds),
+            impulse_short_block_seconds: config
+                .detector_families
+                .policies
+                .is_enabled(DetectorFamily::Impulse)
+                .then_some(config.localization_solve.localization_trigger_short_block_seconds),
+            impulse_frame_by_node: HashMap::new(),
             node_noise_floors: NoiseFloorRelativeTrigger::new(relative_trigger_config),
             last_dispatched_trigger_by_stream: HashMap::new(),
             node_floor_sessions: HashMap::new(),
@@ -154,6 +180,7 @@ impl LocalizationEventTrigger {
             let stale = now_ns.saturating_sub(previous.last_heard_ns) >= stale_after_ns;
             if rebooted || stale {
                 self.node_noise_floors.forget_node(node_id);
+                self.impulse_frame_by_node.remove(node_id);
             }
         }
     }
@@ -163,10 +190,12 @@ impl LocalizationEventTrigger {
     /// when it returns.
     pub(crate) fn evict_stale_node_floors(&mut self, now_ns: u128, stale_after_ns: u128) {
         let node_floors = &mut self.node_noise_floors;
+        let impulse_frames = &mut self.impulse_frame_by_node;
         self.node_floor_sessions.retain(|node_id, session| {
             let keep = now_ns.saturating_sub(session.last_heard_ns) < stale_after_ns;
             if !keep {
                 node_floors.forget_node(node_id);
+                impulse_frames.remove(node_id);
             }
             keep
         });
@@ -194,27 +223,79 @@ impl LocalizationEventTrigger {
             .fold(0.0, f64::max);
         // The bar this frame is judged against, before the frame moves the floor.
         let trigger_level_rms = self.node_noise_floors.trigger_level_rms(node_id);
-        // Off (or relative off): `None`, so the floors evolve exactly as before.
-        let frame_peak_short_block_rms = self
+        // Blocks are measured for the broadband short-block OR (relative on)
+        // and for the impulse family; neither: `None`, so the floors evolve
+        // exactly as before.
+        let broadband_short_block_seconds = self
             .short_block_seconds
-            .filter(|_| self.noise_floor_relative_enabled)
-            .map(|block_seconds| {
-                peak_short_block_rms(channels, f64::from(sample_rate_hz), block_seconds)
-            });
-        let relatively_loud = self.node_noise_floors.observe_with_short_blocks(
+            .filter(|_| self.noise_floor_relative_enabled);
+        let block_seconds = broadband_short_block_seconds.or(self.impulse_short_block_seconds);
+        let frame_peak_short_block_rms = block_seconds.map(|block_seconds| {
+            peak_short_block_rms(channels, f64::from(sample_rate_hz), block_seconds)
+        });
+        let observation = self.node_noise_floors.observe_with_decision(
             node_id,
             frame_rms,
             frame_seconds,
             frame_peak_short_block_rms,
-        ) && self.noise_floor_relative_enabled;
-        let onset_offset_seconds = trigger_level_rms
+        );
+        let frame_triggered = observation.is_some_and(|observed| observed.frame_triggered);
+        let short_block_fired = observation.is_some_and(|observed| observed.short_block_fired());
+        let relatively_loud = self.noise_floor_relative_enabled
+            && (frame_triggered
+                || (broadband_short_block_seconds.is_some() && short_block_fired));
+        let mut onset_offset_seconds = trigger_level_rms
             .filter(|_| relatively_loud)
             .and_then(|level_rms| event_onset_offset_seconds(channels, sample_rate_hz, level_rms));
+        self.impulse_frame_by_node.remove(node_id);
+        if let (Some(block_seconds), Some(short_block)) = (
+            self.impulse_short_block_seconds,
+            observation.and_then(|observed| observed.short_block),
+        ) {
+            let impulse_onset_offset_seconds = short_block
+                .fired
+                .then(|| {
+                    short_block_onset_offset_seconds(
+                        channels,
+                        f64::from(sample_rate_hz),
+                        short_block_samples(f64::from(sample_rate_hz), block_seconds),
+                        short_block.trigger_level_rms(),
+                    )
+                })
+                .flatten();
+            // The broadband onset (frame bar) wins; an impulse-only frame
+            // places its window at the block onset.
+            if onset_offset_seconds.is_none() && !frame_triggered {
+                onset_offset_seconds = impulse_onset_offset_seconds;
+            }
+            self.impulse_frame_by_node.insert(
+                node_id.to_string(),
+                ImpulseFrameEvidence {
+                    frame_triggered,
+                    short_block,
+                    onset_offset_seconds: impulse_onset_offset_seconds,
+                    frame_seconds,
+                },
+            );
+        }
         NodeFrameTrigger {
             relatively_loud,
             onset_offset_seconds,
             frame_seconds,
         }
+    }
+
+    /// The impulse sub-decision of `node_id`'s newest frame, once.
+    pub(crate) fn take_impulse_frame_evidence(&mut self, node_id: &str) -> Option<ImpulseFrameEvidence> {
+        self.impulse_frame_by_node.remove(node_id)
+    }
+
+    /// The last dispatched trigger under `gate_key` (a family gate key for a
+    /// non-broadband family): its audio time and trigger node.
+    pub(crate) fn last_dispatched_trigger(&self, gate_key: &str) -> Option<(u128, &str)> {
+        self.last_dispatched_trigger_by_stream
+            .get(gate_key)
+            .map(|last| (last.audio_ns, last.node_id.as_str()))
     }
 
     /// Which gate opens a solve on this buffer now, without starting the
@@ -283,8 +364,18 @@ impl LocalizationEventTrigger {
         Arc::new(floors)
     }
 
+    /// Forgets the gate's trigger state and every detector family's under it.
     pub(crate) fn forget_stream(&mut self, stream_key: &str) {
-        self.last_dispatched_trigger_by_stream.remove(stream_key);
+        for family in DetectorFamily::ALL {
+            self.last_dispatched_trigger_by_stream
+                .remove(&detector_family_gate_key(stream_key, family));
+        }
+    }
+
+    /// Stands in for `observe_node_frame` when a test supplies the sub-decision.
+    #[cfg(test)]
+    pub(crate) fn set_impulse_frame_evidence(&mut self, node_id: &str, evidence: ImpulseFrameEvidence) {
+        self.impulse_frame_by_node.insert(node_id.to_string(), evidence);
     }
 
     #[cfg(test)]

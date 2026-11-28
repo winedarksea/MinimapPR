@@ -18,7 +18,9 @@ the repository checkout: the gate is a development benchmark run from a
 checkout. Which relative trigger and short-block flags the offline replay
 models follows the backend: Python direct reads the ``trigger_*`` keys; the
 sidecar reads ``localization_trigger_noise_floor_relative_enabled`` /
-``_relative_db`` and ``localization_trigger_short_block_*``.
+``_relative_db`` and ``localization_trigger_short_block_*``. With
+``localization_impulse_family_enabled`` the replay also models the impulse
+family (its own cooldown, short-block sub-decision), on both backends.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from minimappr.config import Settings
+from minimappr.core.impulse_detector_family import ImpulseFamilyParameters
 from minimappr.core.ingest_relative_trigger import RelativeTriggerConfig
 from minimappr.sim.long_range_ladder_config import AdmissionCriteriaRunConfig
 from minimappr.sim.replay_app_environment import scoped_environment, without_persisted_config_overrides
@@ -74,13 +77,22 @@ def modelled_relative_trigger_parameters(backend: IngestBackend, settings: Setti
     return python_config, float(settings.trigger_short_block_seconds)
 
 
+def modelled_impulse_family(settings: Settings, short_block_seconds: float) -> ImpulseFamilyParameters | None:
+    """The impulse family the replay models (None while the flag is off), at the backend's block length."""
+    if not settings.localization_impulse_family_enabled:
+        return None
+    return dataclasses.replace(ImpulseFamilyParameters.from_settings(settings), short_block_seconds=short_block_seconds)
+
+
 def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, replay_seconds: float) -> dict[str, Any]:
     relative_enabled, short_block_enabled = modelled_trigger_flags(backend, settings)
     relative_trigger_config, short_block_seconds = modelled_relative_trigger_parameters(backend, settings)
+    impulse_family = modelled_impulse_family(settings, short_block_seconds)
     metrics: dict[str, Any] = {
         "offline_noise_replay_seconds": replay_seconds,
         "offline_relative_trigger_modelled": relative_enabled,
         "offline_short_block_excess_modelled": short_block_enabled,
+        "offline_impulse_family_modelled": impulse_family is not None,
         "offline_relative_trigger_snr_db_modelled": relative_trigger_config.snr_db,
         "offline_short_block_seconds_modelled": short_block_seconds,
     }
@@ -94,9 +106,12 @@ def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, re
             replay_seconds=replay_seconds,
             relative_trigger_config=relative_trigger_config,
             short_block_seconds=short_block_seconds,
+            impulse_family=impulse_family,
         )
         metrics[f"offline_{background.name}_steady_false_triggers_per_hour"] = replay.steady_false_triggers_per_hour
         metrics[f"offline_{background.name}_startup_false_triggers"] = replay.startup_false_triggers
+        metrics[f"offline_{background.name}_startup_impulse_false_triggers"] = replay.startup_impulse_false_triggers
+        metrics[f"offline_{background.name}_steady_impulse_false_triggers"] = replay.steady_impulse_false_triggers
         metrics[f"offline_{background.name}_trigger_microseconds_per_frame"] = replay.microseconds_per_frame
     return metrics
 

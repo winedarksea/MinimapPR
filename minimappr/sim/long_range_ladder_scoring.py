@@ -11,8 +11,10 @@ Both backends are reduced to the same observations on the bundle clock
   cross-node solve, measured from the array centroid (no single observer,
   the tier scorer's rule); otherwise from its reporting node;
 - **clips**: classifier inputs with a time span: sidecar ``classifier_render``
-  manifests (clip start, else render start, to render end), direct detections'
-  report windows.
+  manifests (clip start, else render start, to render end); direct detections'
+  event clip span (``feature_summary.classifier_clip_start_ns`` /
+  ``_end_ns``, stamped by the impulse family, ``core/impulse_detector_family.py``),
+  else their report windows (a 30 s bucket, which is never "clipped").
 
 Per emission: detected (a trigger in its association window), localized,
 best bearing error and the position error of that solve, cross-node solve,
@@ -31,6 +33,11 @@ import numpy as np
 
 from minimappr.api.rust_localization_solve_contract import EVENT_TRIGGERED_ATTEMPT_KINDS
 from minimappr.calibration.ground_truth_events import GroundTruthEvent, GroundTruthSpecies
+from minimappr.core.impulse_detector_family import (
+    CLASSIFIER_CLIP_END_FEATURE_KEY,
+    CLASSIFIER_CLIP_KIND_FEATURE_KEY,
+    CLASSIFIER_CLIP_START_FEATURE_KEY,
+)
 from minimappr.sim.long_range_ladder_config import SOURCE_KINDS_BY_NAME, LadderScoringConfig
 from minimappr.sim.long_range_ladder_scenes import LadderBundle, LadderEmission
 from minimappr.sim.replay_entity_metrics import angular_difference_deg, bearing_deg
@@ -202,7 +209,16 @@ def direct_observations(
     solves = []
     clips = []
     for detection in detections:
-        if detection.get("report_window_start_ns") is not None and detection.get("report_window_end_ns") is not None:
+        features = detection.get("feature_summary") or {}
+        if features.get(CLASSIFIER_CLIP_START_FEATURE_KEY) is not None and features.get(CLASSIFIER_CLIP_END_FEATURE_KEY) is not None:
+            clips.append(
+                ClipObservation(
+                    to_bundle_seconds(int(features[CLASSIFIER_CLIP_START_FEATURE_KEY])),
+                    to_bundle_seconds(int(features[CLASSIFIER_CLIP_END_FEATURE_KEY])),
+                    features.get(CLASSIFIER_CLIP_KIND_FEATURE_KEY),
+                )
+            )
+        elif detection.get("report_window_start_ns") is not None and detection.get("report_window_end_ns") is not None:
             clips.append(
                 ClipObservation(
                     to_bundle_seconds(int(detection["report_window_start_ns"])),

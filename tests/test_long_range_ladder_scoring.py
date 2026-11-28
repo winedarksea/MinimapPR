@@ -255,6 +255,29 @@ def test_direct_scoring_reads_triggered_frames_and_localized_detections():
     assert score.position_error_m == pytest.approx(math.dist((480.0, -60.0), (500.0, 0.0)))
 
 
+def test_direct_scoring_reads_the_impulse_event_clip_span_over_the_report_window():
+    shot = _emission("i1", SOURCE_KIND_IMPULSE, (0.0, 200.0, 3.0), 2.0, 0.03)
+    bundle = _bundle(shot)
+    arrival = shot.first_arrival_seconds
+    detection = {
+        "timestamp_ns": _replay_ns(arrival),
+        "reporting_modality": "omni",
+        "position_m": None,
+        "report_window_start_ns": _replay_ns(arrival - 15.0),
+        "report_window_end_ns": _replay_ns(arrival + 15.0),
+        # Stamped by core/impulse_detector_family.impulse_detection_features: a 1 s event clip.
+        "feature_summary": {
+            "classifier_clip_start_ns": _replay_ns(arrival - 0.1),
+            "classifier_clip_end_ns": _replay_ns(arrival + 0.9),
+            "classifier_clip_kind": "event",
+        },
+    }
+    observations = direct_observations([], [detection], list(NODE_POSITIONS), _to_bundle_seconds)
+    assert [clip.clip_kind for clip in observations.clips] == ["event"]
+    (score,) = score_emissions(bundle, observations, set(), SCORING)
+    assert score.clipped
+
+
 def test_labels_are_associated_at_arrival_time_not_emission_time():
     far = _emission("c1", "coyote", (0.0, 1000.0, 3.0), 2.0, 3.0)
     near = _emission("c2", "coyote", (0.0, 120.0, 3.0), 20.0, 3.0)
