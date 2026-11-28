@@ -28,6 +28,9 @@ androidx-datastore = "1.1.7"
 # Compose UI test for androidApp instrumentation; matches the androidx Compose
 # UI version Compose Multiplatform 1.9.0 resolves to.
 androidx-compose-ui-test = "1.9.0"
+# Compose UI test 1.9.0 pulls Espresso 3.5, which reflects on the removed
+# InputManager.getInstance() and fails every test on Android 16+; 3.7 fixes it.
+androidx-test-espresso = "3.7.0"
 
 android-compileSdk = "36"
 android-targetSdk = "36"
@@ -57,6 +60,7 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "androidx-datastore" }
 androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4", version.ref = "androidx-compose-ui-test" }
 androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "androidx-compose-ui-test" }
+androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "androidx-test-espresso" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime-android" }
 
 [plugins]
