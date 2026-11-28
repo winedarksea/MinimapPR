@@ -79,7 +79,7 @@ fn no_active_channel_leaves_only_the_absolute_level() {
 }
 
 #[test]
-fn only_impulse_solves_judge_the_loudest_block_and_sustained_skips_the_relative_bar() {
+fn only_impulse_solves_judge_the_loudest_block_and_sustained_needs_only_to_clear_the_floor() {
     let mut config = DspWorkerConfig::default();
     config
         .detector_families
@@ -105,7 +105,18 @@ fn only_impulse_solves_judge_the_loudest_block_and_sustained_skips_the_relative_
         solver_reference_level_short_block_seconds(&impulse_disabled, DetectorFamily::Impulse),
         None
     );
-    assert!(solver_floor_judges_noise_floor_relative(DetectorFamily::Broadband));
-    assert!(solver_floor_judges_noise_floor_relative(DetectorFamily::Impulse));
-    assert!(!solver_floor_judges_noise_floor_relative(DetectorFamily::SustainedNarrowband));
+    assert_eq!(solver_floor_relative_db(DetectorFamily::Broadband, RELATIVE_DB), RELATIVE_DB);
+    assert_eq!(solver_floor_relative_db(DetectorFamily::Impulse, RELATIVE_DB), RELATIVE_DB);
+    let sustained_db = solver_floor_relative_db(DetectorFamily::SustainedNarrowband, RELATIVE_DB);
+    assert_eq!(sustained_db, SUSTAINED_NARROWBAND_SOLVER_FLOOR_RELATIVE_DB);
+    // A -81 dBFS window over a -84 dBFS floor: rejected at 3 dB and by the
+    // absolute level, admitted as a sustained solve (above the floor at all).
+    let floor_rms = 10f32.powf(-84.0 / 20.0);
+    let window_rms = 10f32.powf(-81.2 / 20.0);
+    let floor_at = |relative_db: f32| SolverReferenceChannelFloor {
+        noise_floor_relative: Some(NoiseFloorRelativeReference { noise_floor_rms: floor_rms, relative_db }),
+        ..SolverReferenceChannelFloor::default()
+    };
+    assert!(floor_at(RELATIVE_DB).rejects(window_rms));
+    assert!(!floor_at(sustained_db).rejects(window_rms));
 }

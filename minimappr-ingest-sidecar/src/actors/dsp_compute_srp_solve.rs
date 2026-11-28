@@ -3,7 +3,7 @@
 
 use crate::{
     dsp_worker::{
-        solver_floor_judges_noise_floor_relative, solver_reference_channel_floor,
+        solver_floor_relative_db, solver_reference_channel_floor,
         solver_reference_level_short_block_seconds, ComputePayload,
     },
     srp_phat::{
@@ -94,22 +94,21 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
 /// The reference-channel floor for `payload`'s family (see
 /// `dsp_solver_reference_floor`).
 fn solve_reference_channel_floor(payload: &ComputePayload, solve_channels: &[usize]) -> SolverReferenceChannelFloor {
-    let tracked_floor = solver_reference_channel_floor(
-        &payload.sensor_layout,
-        solve_channels,
-        &payload.channel_states,
-        &payload.node_noise_floor_rms,
-        payload.config.localization_solve.localization_solver_floor_relative_db,
-    );
     SolverReferenceChannelFloor {
         reference_level_short_block_seconds: solver_reference_level_short_block_seconds(
             &payload.config,
             payload.detector_family,
         ),
-        noise_floor_relative: tracked_floor
-            .noise_floor_relative
-            .filter(|_| solver_floor_judges_noise_floor_relative(payload.detector_family)),
-        ..tracked_floor
+        ..solver_reference_channel_floor(
+            &payload.sensor_layout,
+            solve_channels,
+            &payload.channel_states,
+            &payload.node_noise_floor_rms,
+            solver_floor_relative_db(
+                payload.detector_family,
+                payload.config.localization_solve.localization_solver_floor_relative_db,
+            ),
+        )
     }
 }
 

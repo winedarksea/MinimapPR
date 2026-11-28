@@ -15,12 +15,12 @@
 //! do: the loudest 5 ms block of a long noise-only window clears a 3 dB bar,
 //! so applied to every family it would disable the floor for all of them.
 //!
-//! A sustained-narrowband solve keeps only the absolute dead-channel floor: its
-//! in-band detector already established the call over the gated in-band floor,
-//! and a 3-6 dB in-band howl barely moves the broadband RMS this floor reads,
-//! so the broadband relative bar rejected faint howls the family exists to
-//! solve (ladder: half the 3-6 dB howls lost as `srp_phat_degraded_low_energy`).
-//! Python direct ingest has no solver floor, so both paths now admit them.
+//! A sustained-narrowband solve only has to stand above the quietest node's
+//! floor (0 dB, not `relative_db`): its in-band detector already established
+//! the call over the gated in-band floor, and a 3 dB in-band howl barely moves
+//! the broadband RMS this floor reads (ladder: every 3 dB howl lost as
+//! `srp_phat_degraded_low_energy` at -81 dBFS, under both the 3 dB relative bar
+//! and the 1e-4 absolute one). Python direct ingest has no solver floor.
 
 use std::collections::BTreeMap;
 
@@ -41,10 +41,18 @@ pub(crate) fn solver_reference_level_short_block_seconds(
         .then_some(config.localization_solve.localization_trigger_short_block_seconds)
 }
 
-/// Whether a solve of `family` is held to the noise-floor-relative bar (all
-/// but sustained narrowband, whose detector judged the call in band).
-pub(crate) fn solver_floor_judges_noise_floor_relative(family: DetectorFamily) -> bool {
-    family != DetectorFamily::SustainedNarrowband
+/// A sustained solve's bar over the quietest node floor: above the floor at all.
+pub(crate) const SUSTAINED_NARROWBAND_SOLVER_FLOOR_RELATIVE_DB: f32 = 0.0;
+
+/// The noise-floor-relative bar (dB) a solve of `family` is held to: the
+/// configured one, or `SUSTAINED_NARROWBAND_SOLVER_FLOOR_RELATIVE_DB` for a
+/// sustained call (its detector judged the call in band).
+pub(crate) fn solver_floor_relative_db(family: DetectorFamily, configured_relative_db: f32) -> f32 {
+    if family == DetectorFamily::SustainedNarrowband {
+        SUSTAINED_NARROWBAND_SOLVER_FLOOR_RELATIVE_DB
+    } else {
+        configured_relative_db
+    }
 }
 
 /// No floor estimate yet: the node gets the trigger's own bootstrap, which
