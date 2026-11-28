@@ -29,8 +29,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.signal import lfilter
 
+# Backgrounds moved to minimappr.sim (the long-range ladder gate reuses them); re-exported here.
+from minimappr.sim.synthetic_noise_backgrounds import (  # noqa: F401 - re-exported names
+    BACKGROUNDS,
+    QUIET_BACKGROUND,
+    RAIN_BACKGROUND,
+    Background,
+    in_band_rms,
+    render_background,
+)
 from tests.acoustic_scene_synthesis import AcousticScene, fractionally_delayed
 from tests.range_matrix_cells import AIR_ABSORPTION_DB_PER_M, SAMPLE_RATE_HZ, SOURCE_BAND_HZ
 from tests.realistic_capture_synthesis import spreading_gains_relative_to_nearest
@@ -98,59 +106,6 @@ CALL_KINDS = (
     CallKind("sustained", 1.0, lambda: vibrato_whistle(1.0, 2400.0, 6.0, 150.0)),
 )
 CALL_KIND_BY_NAME = {kind.name: kind for kind in CALL_KINDS}
-
-
-@dataclass(frozen=True)
-class Background:
-    name: str
-    broadband_noise_rms: float
-    raindrop_rate_per_second: float = 0.0
-    raindrop_median_amplitude: float = 0.0
-    raindrop_amplitude_log_sigma: float = 0.0
-    raindrop_decay_seconds: float = 0.0
-    seed: int = 0
-
-
-QUIET_BACKGROUND = Background(name="quiet", broadband_noise_rms=2.5e-5, seed=41)
-# Steady floor at a normal site's level plus ~150 raindrop clicks/s per microphone.
-RAIN_BACKGROUND = Background(
-    name="rain",
-    broadband_noise_rms=1.0e-4,
-    raindrop_rate_per_second=150.0,
-    raindrop_median_amplitude=3.5e-4,
-    raindrop_amplitude_log_sigma=0.6,
-    raindrop_decay_seconds=0.0015,
-    seed=43,
-)
-BACKGROUNDS = (QUIET_BACKGROUND, RAIN_BACKGROUND)
-
-
-def render_background(background: Background, channel_count: int, sample_count: int, rng: np.random.Generator) -> np.ndarray:
-    """Channels-first float64. Raindrops: an exponentially decaying envelope
-    (one-pole over a sparse impulse train) times white noise, per microphone."""
-    channels = background.broadband_noise_rms * rng.standard_normal((channel_count, sample_count))
-    if background.raindrop_rate_per_second <= 0.0:
-        return channels
-    decay_per_sample = float(np.exp(-1.0 / (background.raindrop_decay_seconds * SAMPLE_RATE_HZ)))
-    drop_probability = background.raindrop_rate_per_second / SAMPLE_RATE_HZ
-    for channel in channels:
-        impulses = np.zeros(sample_count)
-        drop_indices = np.flatnonzero(rng.random(sample_count) < drop_probability)
-        impulses[drop_indices] = background.raindrop_median_amplitude * np.exp(
-            background.raindrop_amplitude_log_sigma * rng.standard_normal(drop_indices.size)
-        )
-        envelope = lfilter([1.0], [1.0, -decay_per_sample], impulses)
-        channel += envelope * rng.standard_normal(sample_count)
-    return channels
-
-
-def in_band_rms(channels: np.ndarray, band_hz: tuple[float, float]) -> float:
-    """Mean over channels of the RMS inside ``band_hz`` (Parseval on the rfft)."""
-    spectrum = np.fft.rfft(channels, axis=1)
-    frequencies_hz = np.fft.rfftfreq(channels.shape[1], d=1.0 / SAMPLE_RATE_HZ)
-    in_band = (frequencies_hz >= band_hz[0]) & (frequencies_hz <= band_hz[1])
-    power = 2.0 * np.sum(np.abs(spectrum[:, in_band]) ** 2, axis=1) / channels.shape[1] ** 2
-    return float(np.mean(np.sqrt(power)))
 
 
 @dataclass(frozen=True)
