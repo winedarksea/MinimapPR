@@ -25,3 +25,11 @@ minimappr-core = { workspace = true }
 # Pinned exactly: Gobley 0.3.7's bindgen is built against uniffi 0.29.4 and
 # the scaffolding contract version must match the generated Kotlin.
 uniffi = "=0.29.4"
+# FFI v6 relay link: the sans-IO relay client core only (no tokio adapter),
+# the relay's wire/HTTP bodies, and the OS CSPRNG for the host's session
+# key, join-code secret and sealing nonces (getrandom supports Android/iOS).
+minimappr-transport = { path = "../minimappr-transport", default-features = false }
+minimappr-relay-wire = { path = "../minimappr-relay-wire" }
+rand_core = { version = "0.6", default-features = false, features = ["getrandom"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

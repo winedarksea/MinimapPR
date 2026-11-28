@@ -28,6 +28,12 @@ pub enum RelayClientEvent {
         sender: NodeId,
         message: FieldMessage,
     },
+    /// Tunnelled lane: an authenticated, de-duplicated opaque envelope
+    /// (chunked ones arrive once, reassembled).
+    TunnelledEnvelopeReceived {
+        sender: NodeId,
+        envelope: Vec<u8>,
+    },
     /// Authenticated message of a kind this build does not know.
     UnknownMessageKindReceived {
         sender: NodeId,
@@ -60,6 +66,8 @@ pub enum RelayClientError {
     SealFailed,
     Queue(OutboundQueueError),
     Chunking(ClipChunkingError),
+    /// The call belongs to the other `SealedPlaintextLane`.
+    WrongSealedPlaintextLane,
     /// `send_clip_payload` takes only `ClipPayload` or `TapToHearPayload`.
     NotAClipPayloadMessage,
 }

@@ -34,6 +34,7 @@ pub fn setup(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], can_clas
         stage1_mode: FieldStage1Mode::Birds,
         rolling_buffer_seconds: 20,
         display_name: Some(display_name_for(node_id)),
+        transport: None,
     }
 }
 

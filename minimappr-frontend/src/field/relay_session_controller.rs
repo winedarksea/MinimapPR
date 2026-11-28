@@ -91,6 +91,8 @@ fn handle_common_event(event: &RelayClientEvent, signals: FieldSignals, app_stat
         }
         RelayClientEvent::FrameRejectedByRelay { reason, .. } => signals.log_relay(format!("relay rejected a frame: {reason:?}")),
         RelayClientEvent::KeyExchangeFlightReceived { .. } => {}
+        // Phone-app tunnel lane only; the PWA uses the field-message lane.
+        RelayClientEvent::TunnelledEnvelopeReceived { .. } => {}
     }
 }
 

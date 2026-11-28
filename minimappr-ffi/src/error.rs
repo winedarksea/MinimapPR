@@ -12,6 +12,9 @@ pub enum FieldFfiError {
     ProtocolFrame { detail: String },
     /// The call needs a joined session (node created, session clock locked).
     NotInSession { detail: String },
+    /// Relay link or relay HTTP failure (non-2xx carries the status and the
+    /// Worker's error text; queue backpressure; key-exchange state).
+    RelayLink { detail: String },
 }
 
 impl std::fmt::Display for FieldFfiError {
@@ -21,6 +24,7 @@ impl std::fmt::Display for FieldFfiError {
             Self::ClipCodec { detail } => write!(formatter, "clip codec: {detail}"),
             Self::ProtocolFrame { detail } => write!(formatter, "protocol frame: {detail}"),
             Self::NotInSession { detail } => write!(formatter, "not in session: {detail}"),
+            Self::RelayLink { detail } => write!(formatter, "relay link: {detail}"),
         }
     }
 }

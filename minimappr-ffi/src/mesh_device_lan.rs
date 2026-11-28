@@ -243,7 +243,7 @@ impl DeviceState {
             last_local_round: self.last_local_round.clone(),
             peers: self.peer_board.snapshot(),
             ranged_pairs: self.peer_board.pair_snapshot(),
-            transport_unsealed: true,
+            transport_unsealed: self.session_transport.carries_unsealed_envelopes(),
         }
     }
 }

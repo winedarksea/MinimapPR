@@ -13,6 +13,9 @@
 //!   input and classifier reports (v4; window call onsets v5).
 //! - [`session_picture`]: nodes, entities, couple bearings, calls and
 //!   detections from the mirrored event log (v4; calls v5).
+//! - [`relay_link`] / [`relay_http_bodies`]: the cloud relay as a sealed
+//!   tunnel for the same envelopes, SPAKE2 join codes and the relay's HTTP
+//!   bodies (v6); [`mesh_device_setup`] picks the transport.
 //!
 //! Field messages cross the boundary only as encoded frames (`Vec<u8>`), so
 //! the message enum never has to be mirrored in UniFFI types.
@@ -26,6 +29,7 @@ pub mod chirp_round_listener;
 pub mod lan_envelope;
 pub mod mesh_device;
 pub mod mesh_device_classification;
+pub mod mesh_device_setup;
 mod mesh_device_lan;
 mod mesh_device_routing;
 pub mod mesh_tuning;
@@ -33,6 +37,10 @@ pub mod sync_status;
 pub mod node_rolling_audio_buffer;
 pub mod pcm16_bytes;
 pub mod protocol_frames;
+pub mod relay_http_bodies;
+pub mod relay_link;
+mod relay_link_join_code;
+pub mod relay_link_types;
 pub mod session_picture;
 pub mod stage1_detector;
 
@@ -46,7 +54,9 @@ pub use error::FieldFfiError;
 ///    anchors, couple-bearing call onset and first-onset offset;
 ///    `FieldDeviceSetup.display_name`, `FieldPictureNode.display_name`,
 ///    `FieldDeviceNotice::ThermalRecovered`.
-pub const FIELD_FFI_SURFACE_VERSION: u32 = 5;
+/// 6: `FieldRelayLink` + relay HTTP bodies, `FieldSessionTransport` on
+///    `FieldDeviceSetup.transport`, `FieldFfiError::RelayLink`.
+pub const FIELD_FFI_SURFACE_VERSION: u32 = 6;
 
 /// Lets the shell verify the native library loaded and matches its bindings.
 #[uniffi::export]

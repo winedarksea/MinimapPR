@@ -1493,6 +1493,11 @@ name = "minimappr-ffi"
 version = "0.1.0"
 dependencies = [
  "minimappr-core",
+ "minimappr-relay-wire",
+ "minimappr-transport",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
  "uniffi",
 ]
 

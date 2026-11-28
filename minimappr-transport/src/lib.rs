@@ -7,6 +7,8 @@
 //!   `ClipPayloadChunk`s strictly below control frames, abandoned when late.
 //! - `join_code` + `join_code_exchange_over_relay`: `LOOKUP-SECRET` codes
 //!   and the SPAKE2 exchange carried as relay flights.
+//! - `tunnelled_envelope_lane`: the phone app's LAN envelope as the sealed
+//!   plaintext (whole, or chunked below control traffic when bulk/large).
 //!
 //! `native_websocket` (feature `native-websocket`) adapts it to
 //! tokio-tungstenite and the relay's HTTP API. `web_websocket` (feature
@@ -21,6 +23,7 @@ pub mod reconnect_backoff;
 pub mod relay_client_events;
 pub mod relay_client_session;
 pub mod transport_config;
+pub mod tunnelled_envelope_lane;
 
 #[cfg(feature = "native-websocket")]
 pub mod native_websocket;
@@ -30,5 +33,7 @@ pub mod web_websocket;
 
 pub use join_code::FieldJoinCode;
 pub use relay_client_events::{RelayClientError, RelayClientEvent, RelayClientInboundStatistics};
-pub use relay_client_session::{RelayClientSession, RelayConnectParameters, RelayConnectionPhase};
+pub use relay_client_session::{
+    RelayClientSession, RelayConnectParameters, RelayConnectionPhase, SealedPlaintextLane,
+};
 pub use transport_config::RelayTransportConfig;

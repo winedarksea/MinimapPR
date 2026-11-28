@@ -13,33 +13,45 @@
 //! log (plan §Host handover). Clips are resent after a reconnect while inside
 //! their deadline.
 
+mod relay_client_inbound;
+
 use std::collections::VecDeque;
 
 use minimappr_core::protocol::session_messages::JoinCodeKeyExchange;
 use minimappr_core::protocol::{
-    decode_field_message_frame, DecodedFrame, FieldMessage, NodeId, SessionId,
+    FieldMessage, NodeId, SessionId,
 };
 use minimappr_core::session_crypto::{
-    EnvelopeRouting, MessageSealer, ReplayWindow, SealingError, SessionKey,
+    EnvelopeRouting, MessageSealer, ReplayWindow, SessionKey,
 };
 use minimappr_relay_wire::{
-    decode_relay_frame, encode_relay_frame, RelayControlNotice, RelayFrameHeader, RelayFrameKind,
+    encode_relay_frame, RelayControlNotice, RelayFrameHeader, RelayFrameKind,
 };
 use rand_core::{CryptoRng, RngCore};
 
-use crate::clip_chunking::{split_payload_frame_into_chunks, ClipReassembler, ClipReassemblyProgress};
+use crate::clip_chunking::{split_payload_frame_into_chunks, ClipReassembler};
 use crate::outbound_scheduler::{
     OutboundScheduler, OutboundSchedulerStatistics, QueuedControlFrame, ScheduledOutbound,
 };
 use crate::reconnect_backoff::ReconnectBackoff;
 use crate::relay_client_events::{RelayClientError, RelayClientEvent, RelayClientInboundStatistics};
 use crate::transport_config::RelayTransportConfig;
+use crate::tunnelled_envelope_lane::encode_envelope_chunk_plaintext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelayConnectionPhase {
     Disconnected { reconnect_at_milliseconds: u64 },
     AwaitingWelcome,
     Connected,
+}
+
+/// What the sealed plaintext of a `SealedEnvelope` relay frame is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedPlaintextLane {
+    /// An encoded `FieldMessage` frame (the Field PWA).
+    FieldMessageFrames,
+    /// An opaque application envelope (`tunnelled_envelope_lane`; phone app).
+    TunnelledEnvelopes,
 }
 
 /// Values the adapter puts in the connect URL.
@@ -51,6 +63,9 @@ pub struct RelayConnectParameters {
 
 pub struct RelayClientSession {
     config: RelayTransportConfig,
+    sealed_plaintext_lane: SealedPlaintextLane,
+    /// Request id of the next chunked tunnelled envelope.
+    next_tunnelled_transfer_id: u32,
     local_peer_id: u32,
     host_peer_id: Option<u32>,
     sealer: Option<MessageSealer>,
@@ -76,7 +91,29 @@ impl RelayClientSession {
         session_key_and_id: Option<(&SessionKey, &SessionId)>,
         initial_sender_sequence: u64,
     ) -> Self {
+        Self::with_sealed_plaintext_lane(
+            config,
+            local_peer_id,
+            session_key_and_id,
+            initial_sender_sequence,
+            SealedPlaintextLane::FieldMessageFrames,
+        )
+    }
+
+    /// As `new`, choosing the sealed plaintext lane. Tunnelled transfer ids
+    /// start from the low bits of `initial_sender_sequence` for the same
+    /// reason the sequence must grow: a restarted peer reusing its peer id
+    /// must not collide with transfers receivers remember as complete.
+    pub fn with_sealed_plaintext_lane(
+        config: RelayTransportConfig,
+        local_peer_id: u32,
+        session_key_and_id: Option<(&SessionKey, &SessionId)>,
+        initial_sender_sequence: u64,
+        sealed_plaintext_lane: SealedPlaintextLane,
+    ) -> Self {
         Self {
+            sealed_plaintext_lane,
+            next_tunnelled_transfer_id: initial_sender_sequence as u32,
             scheduler: OutboundScheduler::new(&config),
             reassembler: ClipReassembler::new(&config),
             backoff: ReconnectBackoff::new(&config),
@@ -103,6 +140,40 @@ impl RelayClientSession {
 
     pub fn local_peer_id(&self) -> u32 {
         self.local_peer_id
+    }
+
+    pub fn sealed_plaintext_lane(&self) -> SealedPlaintextLane {
+        self.sealed_plaintext_lane
+    }
+
+    pub fn has_session_key(&self) -> bool {
+        self.sealer.is_some()
+    }
+
+    pub fn config(&self) -> &RelayTransportConfig {
+        &self.config
+    }
+
+    pub(crate) fn scheduler_mut(&mut self) -> &mut OutboundScheduler {
+        &mut self.scheduler
+    }
+
+    pub(crate) fn reassembler_mut(&mut self) -> &mut ClipReassembler {
+        &mut self.reassembler
+    }
+
+    pub(crate) fn inbound_statistics_mut(&mut self) -> &mut RelayClientInboundStatistics {
+        &mut self.inbound_statistics
+    }
+
+    pub(crate) fn push_event(&mut self, event: RelayClientEvent) {
+        self.pending_events.push_back(event);
+    }
+
+    pub(crate) fn take_tunnelled_transfer_id(&mut self) -> u32 {
+        let transfer_id = self.next_tunnelled_transfer_id;
+        self.next_tunnelled_transfer_id = transfer_id.wrapping_add(1);
+        transfer_id
     }
 
     pub fn host_peer_id(&self) -> Option<u32> {
@@ -162,6 +233,7 @@ impl RelayClientSession {
         recipient: NodeId,
         message: &FieldMessage,
     ) -> Result<(), RelayClientError> {
+        self.require_field_message_lane()?;
         if self.sealer.is_none() {
             return Err(RelayClientError::NoSessionKeyYet);
         }
@@ -174,6 +246,14 @@ impl RelayClientSession {
             plaintext_field_frame,
         })?;
         Ok(())
+    }
+
+    fn require_field_message_lane(&self) -> Result<(), RelayClientError> {
+        if self.sealed_plaintext_lane == SealedPlaintextLane::FieldMessageFrames {
+            Ok(())
+        } else {
+            Err(RelayClientError::WrongSealedPlaintextLane)
+        }
     }
 
     /// Queues an unsealed join-code flight at control priority.
@@ -203,6 +283,7 @@ impl RelayClientSession {
         abandon_after_milliseconds: Option<u64>,
         now_milliseconds: u64,
     ) -> Result<(), RelayClientError> {
+        self.require_field_message_lane()?;
         if self.sealer.is_none() {
             return Err(RelayClientError::NoSessionKeyYet);
         }
@@ -252,9 +333,12 @@ impl RelayClientSession {
             } => (
                 recipient_peer_id,
                 RelayFrameKind::SealedEnvelope,
-                FieldMessage::ClipPayloadChunk(chunk)
-                    .encode_frame()
-                    .map_err(|error| RelayClientError::EncodeFailed(error.0))?,
+                match self.sealed_plaintext_lane {
+                    SealedPlaintextLane::FieldMessageFrames => FieldMessage::ClipPayloadChunk(chunk)
+                        .encode_frame()
+                        .map_err(|error| RelayClientError::EncodeFailed(error.0))?,
+                    SealedPlaintextLane::TunnelledEnvelopes => encode_envelope_chunk_plaintext(&chunk),
+                },
             ),
         };
         let body = match kind {
@@ -326,107 +410,5 @@ impl RelayClientSession {
             },
         };
         self.pending_events.push_back(event);
-    }
-
-    pub fn on_binary_frame(&mut self, frame: &[u8], now_milliseconds: u64) {
-        self.inbound_statistics.frames_received += 1;
-        let Ok((header, body)) = decode_relay_frame(frame) else {
-            self.inbound_statistics.malformed_relay_frames += 1;
-            return;
-        };
-        match header.kind {
-            RelayFrameKind::JoinCodeKeyExchange => self.on_key_exchange_body(&header, body),
-            RelayFrameKind::SealedEnvelope => self.on_sealed_body(&header, body, now_milliseconds),
-        }
-    }
-
-    fn on_key_exchange_body(&mut self, header: &RelayFrameHeader, body: &[u8]) {
-        match decode_field_message_frame(body) {
-            Ok(DecodedFrame::Known {
-                message: FieldMessage::JoinCodeKeyExchange(exchange),
-                ..
-            }) => self
-                .pending_events
-                .push_back(RelayClientEvent::KeyExchangeFlightReceived {
-                    sender_peer_id: header.sender_peer_id,
-                    exchange,
-                }),
-            // Only key-exchange flights may travel unsealed; anything else
-            // in this lane is a relay or attacker injection.
-            _ => self.inbound_statistics.undecodable_field_frames += 1,
-        }
-    }
-
-    fn on_sealed_body(&mut self, header: &RelayFrameHeader, body: &[u8], now_milliseconds: u64) {
-        let Some(sealer) = self.sealer.as_ref() else {
-            self.inbound_statistics.sealed_frames_before_session_key += 1;
-            return;
-        };
-        // The AAD stops the relay editing routing, not mis-delivering or
-        // reflecting authentic envelopes; the core check covers both.
-        let (routing, plaintext) =
-            match sealer.open_addressed_to_local_node(body, NodeId(self.local_peer_id)) {
-                Ok(opened) => opened,
-                Err(SealingError::NotAddressedToLocalNode) => {
-                    self.inbound_statistics.misaddressed_envelopes += 1;
-                    return;
-                }
-                Err(SealingError::ReflectedOwnMessage) => {
-                    self.inbound_statistics.reflected_own_envelopes += 1;
-                    return;
-                }
-                Err(_) => {
-                    self.inbound_statistics.authentication_failures += 1;
-                    return;
-                }
-            };
-        if routing.sender_node_id.0 != header.sender_peer_id {
-            self.inbound_statistics.sender_mismatches += 1;
-            return;
-        }
-        if !self
-            .replay_window
-            .accept(routing.sender_node_id, routing.sender_sequence)
-        {
-            self.inbound_statistics.replays_dropped += 1;
-            return;
-        }
-        self.deliver_plaintext_frame(routing.sender_node_id, &plaintext, now_milliseconds, true);
-    }
-
-    fn deliver_plaintext_frame(
-        &mut self,
-        sender: NodeId,
-        plaintext_field_frame: &[u8],
-        now_milliseconds: u64,
-        chunks_allowed: bool,
-    ) {
-        match decode_field_message_frame(plaintext_field_frame) {
-            Ok(DecodedFrame::Known {
-                message: FieldMessage::ClipPayloadChunk(chunk),
-                ..
-            }) if chunks_allowed => {
-                match self.reassembler.accept_chunk(sender, chunk, now_milliseconds) {
-                    Ok(ClipReassemblyProgress::Complete(payload_frame)) => {
-                        // A reassembled frame may not itself be a chunk.
-                        self.deliver_plaintext_frame(sender, &payload_frame, now_milliseconds, false);
-                    }
-                    Ok(_) => {}
-                    Err(_) => self.inbound_statistics.clip_chunks_rejected += 1,
-                }
-            }
-            Ok(DecodedFrame::Known { message, .. }) => self
-                .pending_events
-                .push_back(RelayClientEvent::MessageReceived { sender, message }),
-            Ok(DecodedFrame::UnknownKind {
-                message_kind_id, ..
-            }) => self
-                .pending_events
-                .push_back(RelayClientEvent::UnknownMessageKindReceived {
-                    sender,
-                    message_kind_id,
-                }),
-            Err(_) => self.inbound_statistics.undecodable_field_frames += 1,
-        }
     }
 }

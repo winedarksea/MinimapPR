@@ -1,4 +1,5 @@
-//! One phone in a LAN session: its node, its host role when it started the
+//! One phone in a session (LAN, or the cloud relay tunnelling the same
+//! envelopes; `FieldDeviceSetup.transport`): its node, its host role when it started the
 //! session, the session clock, the capture anchor, the rolling buffer and
 //! the chirp-round listener. Every call takes the phone's **local**
 //! monotonic nanoseconds; the device converts to the host's session clock
@@ -19,8 +20,7 @@ use std::sync::Mutex;
 
 use minimappr_core::mesh::config::MeshConfig;
 use minimappr_core::mesh::host_state_machine::{FieldHostStateMachine, HostInput};
-use minimappr_core::mesh::host_transport_policy::{CellLinkQuality, SessionTransportPreference};
-use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, FieldNodeStateMachine, NodeInput, NodeUserNotice};
+use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, FieldNodeStateMachine, NodeInput};
 use minimappr_core::mesh::onset_clip_set_localizer::{OnsetClipLocalizerConfig, OnsetClipSetLocalizer};
 use minimappr_core::mesh::session_clock_alignment::{SessionClockAlignment, SessionClockAlignmentConfig};
 use minimappr_core::protocol::session_messages::{DeviceAttitude, NodeDescriptor};
@@ -34,9 +34,10 @@ use crate::chirp_waveforms::{chirp_waveform_from_spec, stereo_pcm16_from_wavefor
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{LanEnvelope, LanPayload, SESSION_ID_LENGTH_BYTES};
 use crate::mesh_tuning::FieldMeshTuning;
+pub use crate::mesh_device_setup::{FieldDeviceNotice, FieldDeviceSetup, FieldSessionTransport};
 use crate::node_rolling_audio_buffer::NodeRollingAudioBuffer;
 use crate::pcm16_bytes::pcm16_samples_from_little_endian_bytes;
-use crate::stage1_detector::{FieldStage1Event, FieldStage1Mode};
+use crate::stage1_detector::FieldStage1Event;
 use crate::sync_status::{FieldDeviceRole, FieldLocalRoundStatus, PeerStatusBoard};
 
 const PHONE_CAPTURE_SAMPLE_RATE_HZ: u32 = 48_000;
@@ -47,60 +48,6 @@ const MAXIMUM_ROLLING_BUFFER_SECONDS: u32 = 120;
 /// with what is known (capture lagging, playback outcome lost).
 const ROUND_ABANDON_AFTER_LISTEN_MS: u64 = 3_000;
 const NANOSECONDS_PER_MILLISECOND: i64 = 1_000_000;
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct FieldDeviceSetup {
-    pub node_id: u32,
-    /// 16 bytes. A host always has one; a joiner may pass all zeros to adopt
-    /// the host's (typed IP:port path) or the id from discovery.
-    pub session_id: Vec<u8>,
-    pub role: FieldDeviceRole,
-    pub platform_name: String,
-    pub app_version: String,
-    pub can_classify: bool,
-    pub can_emit_chirps: bool,
-    pub stage1_mode: FieldStage1Mode,
-    pub rolling_buffer_seconds: u32,
-    /// User-set phone name shown to the partner (picture `display_name`);
-    /// `None` or blank lets the UI fall back to the tidied `platform_name`.
-    #[uniffi(default = None)]
-    pub display_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum FieldDeviceNotice {
-    MediaVolumeMuted,
-    EnteredSolo,
-    Rejoined,
-    MicOnlyForThermal,
-    ListenOnlyChirps,
-    ClockInvalidated,
-    /// Thermal Mic-only cleared: this phone classifies again.
-    ThermalRecovered,
-    /// The node asked to become host; this pass never acts on it.
-    HostTakeoverRequested,
-    /// The host answered with a different session id than expected.
-    SessionIdMismatch,
-    /// A peer runs another app build (protocol minor): the host refuses
-    /// the join. Every phone in a session needs the same build.
-    PeerRunsDifferentAppBuild,
-    SessionClockLocked,
-    JoinedSession,
-}
-
-impl From<NodeUserNotice> for FieldDeviceNotice {
-    fn from(notice: NodeUserNotice) -> Self {
-        match notice {
-            NodeUserNotice::MediaVolumeMuted => Self::MediaVolumeMuted,
-            NodeUserNotice::EnteredSolo => Self::EnteredSolo,
-            NodeUserNotice::Rejoined => Self::Rejoined,
-            NodeUserNotice::MicOnlyForThermal => Self::MicOnlyForThermal,
-            NodeUserNotice::ListenOnlyChirps => Self::ListenOnlyChirps,
-            NodeUserNotice::ClockInvalidated => Self::ClockInvalidated,
-            NodeUserNotice::ThermalRecovered => Self::ThermalRecovered,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum FieldDeviceAction {
@@ -130,6 +77,7 @@ pub(crate) struct DeviceCounters {
 pub(crate) struct DeviceState {
     pub node_id: NodeId,
     pub role: FieldDeviceRole,
+    pub session_transport: FieldSessionTransport,
     pub session_id: Option<[u8; SESSION_ID_LENGTH_BYTES]>,
     pub descriptor: NodeDescriptor,
     pub display_name: Option<String>,
@@ -286,6 +234,7 @@ impl FieldMeshDevice {
         let chirp_playback_pcm = stereo_pcm16_from_waveform(&waveform, channel, tuning.chirp_peak_dbfs)?;
         let detector = FieldChirpDetector::from_spec(&tuning.waveform, tuning.speed_of_sound_mps())?;
         let is_host = setup.role == FieldDeviceRole::Host;
+        let session_transport = setup.session_transport();
         let display_name = setup.display_name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
         let descriptor = NodeDescriptor {
             node_kind: NodeKind::Phone,
@@ -318,14 +267,15 @@ impl FieldMeshDevice {
                 .below_chirp_band(config.scheduler.chirp_band_hz),
         );
         let local_ms = (local_now_ns.max(0) / NANOSECONDS_PER_MILLISECOND) as u64;
+        let (transport_preference, cell_link_quality) = session_transport.host_transport_policy_inputs();
         let (host, node, host_actions) = if is_host {
             let (host, host_actions) = FieldHostStateMachine::new_session(
                 node_id,
                 descriptor.clone(),
                 display_name.clone(),
                 config.clone(),
-                SessionTransportPreference::LocalOnly,
-                CellLinkQuality::NoSignal,
+                transport_preference,
+                cell_link_quality,
                 local_ms,
             );
             let mut node = FieldNodeStateMachine::new(node_id, descriptor.clone(), SessionId(session_id), node_id, config.clone(), local_ms);
@@ -338,6 +288,7 @@ impl FieldMeshDevice {
         let mut state = DeviceState {
             node_id,
             role: setup.role,
+            session_transport,
             session_id: has_session_id.then_some(session_id),
             descriptor,
             display_name,
