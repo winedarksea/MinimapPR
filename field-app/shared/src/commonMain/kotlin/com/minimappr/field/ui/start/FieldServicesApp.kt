@@ -1,0 +1,166 @@
+package com.minimappr.field.ui.start
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.node.FieldServiceStatus
+import com.minimappr.field.session.DiscoveredFieldHost
+import com.minimappr.field.session.entry.SessionEntryRequest
+import com.minimappr.field.ui.FieldAppActions
+import com.minimappr.field.ui.FieldAppServices
+import com.minimappr.field.ui.FieldPlatformBackHandler
+import com.minimappr.field.ui.FieldScreen
+import com.minimappr.field.ui.live.LiveInviteCardState
+import com.minimappr.field.ui.live.LiveScreen
+import com.minimappr.field.ui.theme.FieldSpacing
+import com.minimappr.field.ui.theme.fieldScreenInsetsPadding
+
+/** Everything the services-driven app needs besides [FieldAppServices]. */
+class FieldServicesAppInputs(
+    val serviceStatus: FieldServiceStatus,
+    val ffiSurfaceVersion: Long,
+    /** Raw NSD hosts, only for the legacy Session developer tab. */
+    val discoveredHosts: List<DiscoveredFieldHost>,
+    val actions: FieldAppActions,
+    val liveViewConfiguration: FieldLiveViewConfiguration,
+    val platformBackHandler: FieldPlatformBackHandler,
+    val configuration: StartFlowConfiguration = StartFlowConfiguration(),
+)
+
+/**
+ * The app once the shell provides [FieldAppServices]: Start / Join / Host /
+ * Settings / Developer tools by route, Preparing / Failed / Live by session
+ * state ([resolveFieldAppScreen]). The route stack lives in saved state.
+ */
+@Composable
+fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs) {
+    val sessionEntry = services.sessionEntry
+    val entryState by sessionEntry.state.collectAsState()
+    val settings by services.settingsStore.settings.collectAsState()
+    var savedRouteStack by rememberSaveable { mutableStateOf(FieldAppRouteStack().toSavedState()) }
+    val routeStack = FieldAppRouteStack.fromSavedState(savedRouteStack)
+    val navigateTo: (FieldAppRouteStack) -> Unit = { savedRouteStack = it.toSavedState() }
+    val push: (FieldAppRoute) -> Unit = { route -> navigateTo(FieldAppRouteStack.fromSavedState(savedRouteStack).push(route)) }
+    val pop: () -> Unit = { FieldAppRouteStack.fromSavedState(savedRouteStack).pop()?.let(navigateTo) }
+    // Not saveable (requests are not Parcelable); after process death Failed simply offers no Try again.
+    var lastRequest by remember { mutableStateOf<SessionEntryRequest?>(null) }
+    val startRequest: (SessionEntryRequest) -> Unit = { request ->
+        inputs.actions.onEnsurePermissionsForSessionEntry(request) {
+            lastRequest = request
+            sessionEntry.start(request)
+        }
+    }
+
+    val screen = resolveFieldAppScreen(routeStack, entryState, inputs.serviceStatus)
+    val currentRouteStack by rememberUpdatedState(routeStack)
+    LaunchedEffect(screen == FieldAppScreen.Live) {
+        if (screen == FieldAppScreen.Live) navigateTo(currentRouteStack.afterRunStarted())
+    }
+    val backAction = fieldAppBackAction(screen, routeStack)
+    inputs.platformBackHandler(backAction != FieldAppBackAction.NotHandled) {
+        when (backAction) {
+            is FieldAppBackAction.PopRoute -> navigateTo(backAction.remaining)
+            FieldAppBackAction.CancelSessionEntry -> sessionEntry.cancel()
+            FieldAppBackAction.NotHandled -> Unit
+        }
+    }
+
+    when (screen) {
+        is FieldAppScreen.Preparing -> SessionEntryPreparingScreen(screen.step, screen.transport, onCancel = sessionEntry::cancel)
+        is FieldAppScreen.Failed -> SessionEntryFailedScreen(
+            reason = screen.reason,
+            onRetry = lastRequest?.takeIf { screen.reason.retryingSameRequestCanHelp }?.let { request -> { startRequest(request) } },
+            onBack = sessionEntry::cancel,
+        )
+        FieldAppScreen.Live -> FieldServicesLive(services, inputs, entryState.liveInviteCard(advertisedPhoneName = settings.device.phoneName))
+        FieldAppScreen.ChirpLabRun -> FieldDeveloperToolsDestination(inputs, FieldScreen.CHIRP_LAB, onBack = null)
+        is FieldAppScreen.Route -> when (screen.route) {
+            FieldAppRoute.START -> FieldStartDestination(services, inputs.configuration, push, startRequest)
+            FieldAppRoute.JOIN -> {
+                val discovered by sessionEntry.discoveredSessions.collectAsState()
+                JoinScreen(joinSessionRows(discovered), onJoin = { startRequest(SessionEntryRequest.Join(it)) }, onBack = pop, configuration = inputs.configuration)
+            }
+            FieldAppRoute.HOST -> {
+                val readiness by sessionEntry.hostingReadiness.collectAsState()
+                HostScreen(hostChoiceCards(readiness), onHost = { startRequest(SessionEntryRequest.Host(it)) }, onBack = pop)
+            }
+            FieldAppRoute.SETTINGS -> FieldSettingsDestination(
+                services,
+                onBack = pop,
+                onOpenChirpLab = { push(FieldAppRoute.DEVELOPER_CHIRP_LAB) },
+                onOpenSyncStatus = { push(FieldAppRoute.DEVELOPER_SYNC_STATUS) },
+            )
+            FieldAppRoute.DEVELOPER_CHIRP_LAB -> FieldDeveloperToolsDestination(inputs, FieldScreen.CHIRP_LAB, onBack = pop)
+            FieldAppRoute.DEVELOPER_SYNC_STATUS -> FieldDeveloperToolsDestination(inputs, FieldScreen.SESSION, onBack = pop)
+        }
+    }
+}
+
+@Composable
+private fun FieldStartDestination(
+    services: FieldAppServices,
+    configuration: StartFlowConfiguration,
+    push: (FieldAppRoute) -> Unit,
+    startRequest: (SessionEntryRequest) -> Unit,
+) {
+    val settings by services.settingsStore.settings.collectAsState()
+    val modelMembers by services.modelStore.members.collectAsState()
+    val chainJson = settings.session.classifierChainJson
+    val chain = remember(chainJson, services.classifierChainEditor) { services.classifierChainEditor.parseMembers(chainJson) }
+    StartScreen(
+        banner = selectStartBanner(chain, modelMembers, configuration),
+        callbacks = StartScreenCallbacks(
+            onOpenJoin = { push(FieldAppRoute.JOIN) },
+            onOpenHost = { push(FieldAppRoute.HOST) },
+            onListenSolo = { startRequest(SessionEntryRequest.Solo) },
+            onOpenSettings = { push(FieldAppRoute.SETTINGS) },
+            onBannerAction = { action ->
+                when (action) {
+                    is StartBannerAction.DownloadModel -> services.modelStore.startDownload(action.memberId)
+                    StartBannerAction.OpenSettings -> push(FieldAppRoute.SETTINGS)
+                }
+            },
+        ),
+    )
+}
+
+/** Live, with Stop ending the session entry too (cancel is idempotent; the service stop covers script launches). */
+@Composable
+private fun FieldServicesLive(services: FieldAppServices, inputs: FieldServicesAppInputs, inviteCard: LiveInviteCardState?) {
+    val sessionEntry = services.sessionEntry
+    val liveActions = remember(inputs.actions, sessionEntry) {
+        inputs.actions.withStopService {
+            sessionEntry.cancel()
+            inputs.actions.onStopService()
+        }
+    }
+    Surface(modifier = Modifier.fillMaxSize().testTag(StartFlowTestTags.LIVE_CONTAINER)) {
+        Column(
+            modifier = Modifier.fieldScreenInsetsPadding().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium),
+        ) {
+            LiveScreen(
+                serviceStatus = inputs.serviceStatus,
+                configuration = inputs.liveViewConfiguration,
+                actions = liveActions,
+                inviteCard = inviteCard,
+                onRequestNewJoinCode = sessionEntry::reissueJoinCode,
+            )
+        }
+    }
+}
