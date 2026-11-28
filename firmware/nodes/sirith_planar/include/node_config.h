@@ -38,7 +38,10 @@ enum class AudioInputMode : uint8_t {
 #endif
 
 // --- GPS UART baud rate ---
-// Bare u-blox M10Q default is 38400; 9600 for the SparkFun carrier board.
+// First rate tried at boot: bare u-blox M10Q default is 38400; 9600 for the
+// SparkFun carrier board. Until valid NMEA arrives NmeaGpsSource cycles
+// [this, 38400, 9600, 115200] every kGpsBaudScanIntervalMs
+// (mmpr/GpsBaudScanSchedule.h), so a mismatch only delays lock.
 static constexpr uint32_t kGpsUartBaud = 38400;
 
 // ============================================================================
