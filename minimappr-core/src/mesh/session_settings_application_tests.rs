@@ -138,3 +138,24 @@ fn an_unknown_waveform_code_is_not_adopted() {
     assert!(node.session_settings.is_none());
     assert_eq!(node.config.scheduler, MeshConfig::default().scheduler);
 }
+
+#[test]
+fn a_successor_host_schedules_the_session_chirp_not_its_own_config() {
+    let mut host = host_with_periodic_schedule();
+    let mut changed: SessionSettings = host.session_settings.clone().unwrap();
+    changed.chirp.periodic_round_interval_ms = 20_000;
+    host.publish_session_settings(changed).unwrap();
+    let mirror = host.event_log.entries().to_vec();
+    let takeover = super::host_state_machine::HostTakeover {
+        host_node_id: JOINER,
+        mirror_entries: &mirror,
+        host_term: 2,
+        reason: crate::protocol::wire_codes::SessionChangeReasonCode::HostSilent,
+        preference: SessionTransportPreference::LocalOnly,
+        cell: CellLinkQuality::NoSignal,
+    };
+    // The successor's own config is the silent default schedule.
+    let (successor, _) = FieldHostStateMachine::take_over(takeover, MeshConfig::default(), 100);
+    assert_eq!(successor.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(2));
+    assert_eq!(successor.config.scheduler, host.config.scheduler);
+}

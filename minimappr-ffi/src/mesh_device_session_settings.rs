@@ -241,6 +241,13 @@ impl DeviceState {
         }
         if self.adopt_session_settings(&mirrored).is_err() {
             self.session_settings.refused_epoch = Some(mirrored.settings_epoch);
+            // The core node already put the refused record's schedule into
+            // its scheduler; put back the one this device's detector and
+            // listener geometry were built for, so they stay in step.
+            let running_scheduler = self.config.scheduler.clone();
+            if let Some(node) = self.node.as_mut() {
+                node.config.scheduler = running_scheduler;
+            }
             return;
         }
         actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionSettingsApplied });
@@ -291,5 +298,59 @@ impl FieldMeshDevice {
         state.session_settings.local_tuning = tuning;
         state.adopt_session_settings(&published)?;
         state.field_session_settings().ok_or_else(|| FieldFfiError::InvalidArgument { detail: "published settings unreadable".into() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use minimappr_core::protocol::wire_codes::ChirpWaveformKindCode;
+
+    use super::*;
+    use crate::mesh_device::FieldDeviceSetup;
+    use crate::mesh_tuning::default_field_mesh_tuning;
+
+    const HOST_NODE_ID: u32 = 7;
+    const SECOND_NS: i64 = 1_000_000_000;
+
+    fn host_device() -> FieldMeshDevice {
+        let setup = FieldDeviceSetup {
+            node_id: HOST_NODE_ID,
+            session_id: vec![0x5A; 16],
+            role: FieldDeviceRole::Host,
+            platform_name: "synthetic".into(),
+            app_version: "test".into(),
+            can_classify: false,
+            can_emit_chirps: true,
+            stage1_mode: FieldStage1Mode::Birds,
+            rolling_buffer_seconds: 20,
+            display_name: None,
+            transport: None,
+            available_classifier_model_ids: vec![3],
+        };
+        FieldMeshDevice::new(setup, default_field_mesh_tuning(), SECOND_NS, None).expect("host device")
+    }
+
+    #[test]
+    fn a_refused_record_leaves_the_node_on_the_schedule_the_device_runs() {
+        let device = host_device();
+        let running_scheduler = device.lock().config.scheduler.clone();
+        {
+            let mut state = device.lock();
+            let host = state.host.as_mut().expect("host");
+            let mut refused = host.session_settings.clone().expect("epoch 1");
+            // Core-valid but unplayable on a phone, with a different slot.
+            refused.chirp.waveform_kind = ChirpWaveformKindCode::SessionCodedUpDown;
+            refused.chirp.slot_duration_ms += 50;
+            host.publish_session_settings(refused).expect("core accepts the record");
+        }
+        for step in 1..=5 {
+            device.tick(SECOND_NS + step * SECOND_NS);
+        }
+        let state = device.lock();
+        let node = state.node.as_ref().expect("host node");
+        assert_eq!(node.session_settings.as_ref().map(|settings| settings.settings_epoch), Some(2), "the node mirrored epoch 2");
+        assert_eq!(state.session_settings.refused_epoch, Some(2));
+        assert_eq!(state.session_settings.adopted.as_ref().map(|settings| settings.settings_epoch), Some(1));
+        assert_eq!(node.config.scheduler, running_scheduler);
     }
 }

@@ -24,7 +24,7 @@ use super::host_restoration::restore_from_mirror;
 use super::host_sync_pipeline::{HostSyncPipeline, SyncRecord};
 use super::host_transport_policy::{CellLinkQuality, HostTransportPolicy, SessionTransportPreference, TransportDecision};
 use super::local_tangent_plane::LocalTangentPlane;
-use super::session_settings_application::latest_session_settings_in_log;
+use super::session_settings_application::{apply_session_chirp_settings, latest_session_settings_in_log};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 use crate::protocol::mesh_messages::EventLogEntry;
 use crate::protocol::session_settings_messages::SessionSettings;
@@ -132,6 +132,11 @@ impl FieldHostStateMachine {
         let transport = HostTransportPolicy::inherit(preference, cell, inherited);
         let mut host = Self::with_parts(host_node_id, host_term.max(restored.highest_host_term + 1), config, transport);
         host.session_settings = latest_session_settings_in_log(mirror_entries);
+        // The successor schedules the session's chirp, not its own config's
+        // (a record its build cannot read leaves the config as given).
+        if let Some(settings) = &host.session_settings {
+            let _ = apply_session_chirp_settings(&mut host.config.scheduler, &settings.chirp);
+        }
         host.event_log = restored.event_log;
         host.membership = restored.membership;
         // Same ENU origin as the dead host, so restored entities, published
