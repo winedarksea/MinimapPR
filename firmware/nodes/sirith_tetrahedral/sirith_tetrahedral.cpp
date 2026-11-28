@@ -103,6 +103,10 @@ void pollActivityLed() {
 mmpr::Vec3 gTetraSensorOffsetsOrdered[kTetraMicCount] = {};
 uint8_t gActiveBaseRotationSteps = static_cast<uint8_t>(nodecfg::kBasePlaneRotationSteps % 3u);
 uint32_t gAppliedOrientationRevision = 0;
+// Rotation last applied to gTetraSensorOffsetsOrdered (MMB3 0x0080
+// baked_heading_deg), so the server can de-rotate before an orientation override.
+bool gHasBakedWorldHeading = false;
+float gBakedWorldHeadingDeg = 0.0f;
 
 mmpr::I2cBus gI2c;
 mmpr::Lis2mdlMagnetometer gMagnetometer(gI2c, mmpr::Lis2mdlMagConfig{
@@ -169,6 +173,8 @@ void buildOrderedOffsetsFromSlotMap(float measuredWorldHeadingDeg) {
   const float mountingCorrectionDeg =
       120.0f * static_cast<float>(nodecfg::kBasePlaneRotationSteps % 3u);
   const float appliedWorldHeadingDeg = measuredWorldHeadingDeg + mountingCorrectionDeg;
+  gHasBakedWorldHeading = true;
+  gBakedWorldHeadingDeg = appliedWorldHeadingDeg;
   for (uint8_t channel = 0; channel < kTetraMicCount; ++channel) {
     uint8_t slot = nodecfg::kOutputChannelToSlot[channel];
     if (slot >= kTetraMicCount) {
@@ -397,6 +403,17 @@ mmpr::NodeControlServer gControlServer(
   &gBleScanner.stats(),
   &gBleReportPublisher.stats(),
   &gGpsRuntimeStats);
+
+// Feeds MMB3 section 0x0080. Point (mono-I2S) mode bakes no heading; a build
+// without GPS or baked heading reports nothing and keeps legacy frame bytes.
+void reportPositionFixToRunner() {
+  if (!nodecfg::kEnableGpsUart && !gHasBakedWorldHeading) {
+    return;
+  }
+  const mmpr::GpsPositionFix gpsFix = gGpsSource.positionFix();
+  gRunner.setReportedPositionFix(mmpr::makeWirePositionFix(
+      nodecfg::kEnableGpsUart ? &gpsFix : nullptr, gHasBakedWorldHeading, gBakedWorldHeadingDeg));
+}
 
 void pollTimingSourcesDuringNetworkWait(void*) {
   if (nodecfg::kEnableGpsUart) {
@@ -669,6 +686,7 @@ int main() {
       gGpsRuntimeStats = gGpsSource.stats();
       gGpsRuntimeStats.clockQuality = gClock.timeQuality();
     }
+    reportPositionFixToRunner();
 
     if (nodecfg::kEnableNtpSync) {
       gNtpClient.poll();

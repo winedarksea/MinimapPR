@@ -64,3 +64,19 @@ if (NOT MSVC)
   target_compile_options(test_gps_baud_scan_schedule PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME gps_baud_scan_schedule COMMAND test_gps_baud_scan_schedule)
+
+# MMB3 sections 0x0040/0x0080: re-encodes the shared parity fixture at the repo
+# root. Regenerate after an intended wire change with
+#   test_node_protocol_sections --write <repo>/tests/fixtures/mmb3_frame_section_parity_cases.json
+set(MMPR_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../..)
+add_executable(test_node_protocol_sections
+        test_node_protocol_sections.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeProtocol.cpp
+        ${MMPR_RUNTIME_DIR}/src/Base64.cpp)
+target_include_directories(test_node_protocol_sections PRIVATE ${MMPR_RUNTIME_DIR}/include)
+target_compile_definitions(test_node_protocol_sections PRIVATE
+        MMPR_SECTION_PARITY_FIXTURE="${MMPR_REPO_ROOT}/tests/fixtures/mmb3_frame_section_parity_cases.json")
+if (NOT MSVC)
+  target_compile_options(test_node_protocol_sections PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME node_protocol_sections COMMAND test_node_protocol_sections)

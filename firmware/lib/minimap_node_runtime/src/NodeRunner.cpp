@@ -4,7 +4,6 @@
 #include <inttypes.h>
 #include <new>
 #include <algorithm>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -21,29 +20,6 @@ constexpr size_t kDefaultPublishBatchFrames = 4;
 constexpr size_t kDefaultPublishBatchByteBudget = 20480;
 constexpr uint32_t kQueueDepthBypassThreshold = 32;
 constexpr uint32_t kSlowTelemetryRefreshMs = 15000;
-
-// The MMB3 serializer learns the wire format from AudioFrame::audioSampleFormat
-// (added with the section-0x0040 emitter). Until that field exists the payload
-// is sized as pcm16 and carries no format section, so only the legacy format can
-// be published; begin() refuses anything else instead of sending mislabelled
-// audio. Detected at compile time so this file needs no edit when it lands.
-template <typename Frame, typename = void>
-struct AudioFrameCarriesWireSampleFormat : std::false_type {};
-template <typename Frame>
-struct AudioFrameCarriesWireSampleFormat<
-    Frame,
-    std::void_t<decltype(std::declval<Frame&>().audioSampleFormat = WireAudioSampleFormat{})>>
-    : std::true_type {};
-
-template <typename Frame>
-void assignWireSampleFormatIfCarried(Frame& frame, const WireAudioSampleFormat& format) {
-  if constexpr (AudioFrameCarriesWireSampleFormat<Frame>::value) {
-    frame.audioSampleFormat = format;
-  } else {
-    (void)frame;
-    (void)format;
-  }
-}
 
 uint64_t nextUtcSecondBoundary(uint64_t utcNs) {
   return ((utcNs / kNsPerSecond) + 1ULL) * kNsPerSecond;
@@ -105,10 +81,6 @@ bool NodeRunner::begin(bool syncNtp, const char* ntpServer, long gmtOffsetSecond
         static_cast<unsigned>(wireSampleFormat_.bitsPerSample),
         static_cast<unsigned>(wireSampleFormat_.gainShiftBits),
         static_cast<unsigned>(wireSampleFormat_.flags));
-    return false;
-  }
-  if (!wireSampleFormat_.isLegacy() && !AudioFrameCarriesWireSampleFormat<AudioFrame>::value) {
-    std::printf("[node] wire format needs the MMB3 audio_sample_format section (not built in)\n");
     return false;
   }
   if (!audioSource_.begin()) {
@@ -386,7 +358,10 @@ AudioFrame NodeRunner::buildFrameForPacket(const QueuedAudioPacket& packet, uint
   frame.tempCompApplied = timingDiagnostics.tempCompApplied;
   frame.tempSlopePpmPerC = static_cast<float>(timingDiagnostics.tempSlopePpmPerC);
   frame.tempResidRmsPpm = static_cast<float>(timingDiagnostics.tempResidRmsPpm);
-  assignWireSampleFormatIfCarried(frame, wireSampleFormat_);
+  // The serializer sizes the audio payload and emits section 0x0040 from this.
+  frame.audioSampleFormat = wireSampleFormat_;
+  frame.hasPositionFixSection = hasReportedPositionFix_;
+  frame.positionFix = reportedPositionFix_;
   stats_.lastPacketAgeUs = packetAgeNs / 1000ULL;
   return frame;
 }

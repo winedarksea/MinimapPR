@@ -1,0 +1,172 @@
+{
+  "schema": "mmb3_frame_section_parity_cases/v1",
+  "generated_by": "firmware/nodes/sirith_tetrahedral/tests/host/test_node_protocol_sections.cpp --write (do not hand-edit)",
+  "decode_rule": "sample = int / 2^(bits_per_sample-1) / 2^gain_shift_bits; no 0x0040 section = pcm16, shift 0, no dither",
+  "section_0x0040_audio_sample_format": "4 bytes: u8 bits_per_sample (16|24), u8 gain_shift_bits, u8 flags (bit0 TPDF dither), u8 reserved=0",
+  "section_0x0080_position_fix": "36 bytes LE: u16 flags, f64 latitude_deg, f64 longitude_deg, f32 altitude_msl_m, f32 hdop, f32 horizontal_accuracy_m, u8 satellites_used, u8 gga_fix_quality, f32 baked_heading_deg; flags 0x01 fix(lat/lon) 0x02 altitude 0x04 hdop 0x08 horizontal_accuracy 0x10 satellites_used 0x20 gga_fix_quality 0x40 baked_heading; fields with a clear flag are 0 and decode to null; first frame of a batch only",
+  "cases": [
+    {
+      "name": "legacy_pcm16_no_sections",
+      "description": "Mode 0 legacy pcm16: no 0x0040/0x0080, byte-identical to pre-section firmware.",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000040017000000200000002800000000000000c3000000007856341200000100ffffff7f0080d2042efb0040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 4,
+          "audio_sample_format": null,
+          "position_fix": null,
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 3.0517578125e-05, -3.0517578125e-05, 0.999969482421875, -1, 0.03765869140625, -0.03765869140625, 0.5]
+        }
+      ]
+    },
+    {
+      "name": "mode1_pcm16_shift4_dither",
+      "description": "Mode 1: pcm16 after a 4-bit gain shift with TPDF dither (0x0040 only).",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000440017000000200000002800000000000000c3000000007856341204001004010000000100ffffff7f0080d2042efb0040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 68,
+          "audio_sample_format": {"bits_per_sample": 16, "gain_shift_bits": 4, "flags": 1, "tpdf_dither": true},
+          "position_fix": null,
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 1.9073486328125e-06, -1.9073486328125e-06, 0.062498092651367188, -0.0625, 0.002353668212890625, -0.002353668212890625, 0.03125]
+        }
+      ]
+    },
+    {
+      "name": "mode2_pcm24_shift0",
+      "description": "Mode 2: packed pcm24le, no shift (0x0040 only; audio is 3 bytes/sample).",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000440017000000200000002800000000000000c30000000078563412040018000000000000010000ffffffffff7f00008040e201c01dfe000040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 68,
+          "audio_sample_format": {"bits_per_sample": 24, "gain_shift_bits": 0, "flags": 0, "tpdf_dither": false},
+          "position_fix": null,
+          "sample_ints": [0, 1, -1, 8388607, -8388608, 123456, -123456, 4194304],
+          "expected_samples": [0, 1.1920928955078125e-07, -1.1920928955078125e-07, 0.99999988079071045, -1, 0.01471710205078125, -0.01471710205078125, 0.5]
+        }
+      ]
+    },
+    {
+      "name": "mode2_pcm24_shift3",
+      "description": "Mode 2 with a 3-bit gain shift: decode divides by 2^23 then 2^3.",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000440017000000200000002800000000000000c30000000078563412040018030000000000010000ffffffffff7f00008040e201c01dfe000040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 68,
+          "audio_sample_format": {"bits_per_sample": 24, "gain_shift_bits": 3, "flags": 0, "tpdf_dither": false},
+          "position_fix": null,
+          "sample_ints": [0, 1, -1, 8388607, -8388608, 123456, -123456, 4194304],
+          "expected_samples": [0, 1.4901161193847656e-08, -1.4901161193847656e-08, 0.12499998509883881, -0.125, 0.0018396377563476562, -0.0018396377563476562, 0.0625]
+        }
+      ]
+    },
+    {
+      "name": "position_fix_gps_and_baked_heading",
+      "description": "Legacy audio + 0x0080 as a tetra with GPS fix and compass-baked heading emits (no h_acc).",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000840017000000200000002800000000000000c300000000785634122400770043bad3f26ccf4740ea312b225b965ec0000061420000603f000000000b020000f14200000100ffffff7f0080d2042efb0040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 132,
+          "audio_sample_format": null,
+          "position_fix": {"flags": 119, "latitude_deg": 47.620512345678911, "longitude_deg": -122.3493123456789, "altitude_msl_m": 56.25, "hdop": 0.875, "horizontal_accuracy_m": null, "satellites_used": 11, "gga_fix_quality": 2, "baked_heading_deg": 120.5},
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 3.0517578125e-05, -3.0517578125e-05, 0.999969482421875, -1, 0.03765869140625, -0.03765869140625, 0.5]
+        }
+      ]
+    },
+    {
+      "name": "position_fix_all_flags",
+      "description": "Every 0x0080 flag set, including horizontal accuracy (GST/UBX receivers).",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000840017000000200000002800000000000000c3000000007856341224007f0043bad3f26ccf4740ea312b225b965ec0000061420000603f0000e03f0b020000f14200000100ffffff7f0080d2042efb0040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 132,
+          "audio_sample_format": null,
+          "position_fix": {"flags": 127, "latitude_deg": 47.620512345678911, "longitude_deg": -122.3493123456789, "altitude_msl_m": 56.25, "hdop": 0.875, "horizontal_accuracy_m": 1.75, "satellites_used": 11, "gga_fix_quality": 2, "baked_heading_deg": 120.5},
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 3.0517578125e-05, -3.0517578125e-05, 0.999969482421875, -1, 0.03765869140625, -0.03765869140625, 0.5]
+        }
+      ]
+    },
+    {
+      "name": "position_fix_no_fix_gga_only",
+      "description": "GPS present but no fix: lat/lon/alt absent (unplaced), GGA HDOP/sats/quality present.",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000840017000000200000002800000000000000c300000000785634122400340000000000000000000000000000000000000000000000cc410000000002000000000000000100ffffff7f0080d2042efb0040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 132,
+          "audio_sample_format": null,
+          "position_fix": {"flags": 52, "latitude_deg": null, "longitude_deg": null, "altitude_msl_m": null, "hdop": 25.5, "horizontal_accuracy_m": null, "satellites_used": 2, "gga_fix_quality": 0, "baked_heading_deg": null},
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 3.0517578125e-05, -3.0517578125e-05, 0.999969482421875, -1, 0.03765869140625, -0.03765869140625, 0.5]
+        }
+      ]
+    },
+    {
+      "name": "position_fix_heading_only",
+      "description": "No GPS receiver; only the baked heading is reported.",
+      "payload_hex": "4d4d4233030101000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000840017000000200000002800000000000000c30000000078563412240040000000000000000000000000000000000000000000000000000000000000000000704300000100ffffff7f0080d2042efb0040",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 132,
+          "audio_sample_format": null,
+          "position_fix": {"flags": 64, "latitude_deg": null, "longitude_deg": null, "altitude_msl_m": null, "hdop": null, "horizontal_accuracy_m": null, "satellites_used": null, "gga_fix_quality": null, "baked_heading_deg": 240},
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 3.0517578125e-05, -3.0517578125e-05, 0.999969482421875, -1, 0.03765869140625, -0.03765869140625, 0.5]
+        }
+      ]
+    },
+    {
+      "name": "both_sections_two_frame_batch",
+      "description": "Mode 1 shift 2 batch of two frames with diagnostics sections: 0x0040 on both frames, 0x0080 on the first frame only, sections in ascending bit order.",
+      "payload_hex": "4d4d4233030102000c666978747572652d6e6f64650101647b3e42d7b2f4c20000604202cdcc4c3d0000000000000000cdcc4cbd00000000000000000105617564696f0c686f73742d666978747572650a666978747572652d6677066c6f636b6564036770730700000000007ca196027c1885457da196027c180077010000000000047701000000000080bb00000200f40100000000000000007ca196027c1880849aa196027c180004000000d7007a00012a0000000000000083ffffffffffffff000000000000f83f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f00070000ac410000003f05736874343517000000200000002800000000000000c3000000007856341219000200000000000000000000803e0000000000000000000000000400100201002400770043bad3f26ccf4740ea312b225b965ec0000061420000603f000000000b020000f14200000100ffffff7f0080d2042efb004085457da196027c180a8b7ea196027c180477010000000000087701000000000080bb00000200f50100000000000085457da196027c1805ca9ba196027c180004000000440017000000200000002800000000000000c30000000078563412040010020100feff020064009cffff1f00e03075d08a",
+      "frames": [
+        {
+          "sequence": 500,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 215,
+          "audio_sample_format": {"bits_per_sample": 16, "gain_shift_bits": 2, "flags": 1, "tpdf_dither": true},
+          "position_fix": {"flags": 119, "latitude_deg": 47.620512345678911, "longitude_deg": -122.3493123456789, "altitude_msl_m": 56.25, "hdop": 0.875, "horizontal_accuracy_m": null, "satellites_used": 11, "gga_fix_quality": 2, "baked_heading_deg": 120.5},
+          "sample_ints": [0, 1, -1, 32767, -32768, 1234, -1234, 16384],
+          "expected_samples": [0, 7.62939453125e-06, -7.62939453125e-06, 0.24999237060546875, -0.25, 0.0094146728515625, -0.0094146728515625, 0.125]
+        },
+        {
+          "sequence": 501,
+          "channels": 2,
+          "samples_per_channel": 4,
+          "section_flags": 68,
+          "audio_sample_format": {"bits_per_sample": 16, "gain_shift_bits": 2, "flags": 1, "tpdf_dither": true},
+          "position_fix": null,
+          "sample_ints": [-2, 2, 100, -100, 8191, -8192, 30000, -30000],
+          "expected_samples": [-1.52587890625e-05, 1.52587890625e-05, 0.000762939453125, -0.000762939453125, 0.06249237060546875, -0.0625, 0.2288818359375, -0.2288818359375]
+        }
+      ]
+    }
+  ]
+}

@@ -3,9 +3,9 @@
 //
 //   legacy  published bytes are the source's int16 samples, little-endian,
 //           exactly as before the wire-format change
-//   pcm24   refused until AudioFrame carries audioSampleFormat (the MMB3
-//           section-0x0040 emitter); once it does, 3-byte pcm24le packing
+//   pcm24   3-byte pcm24le packing, frames labelled with the format
 //   mode 1  refused by a pcm16-native source (nothing to shift/dither)
+//   fix     setReportedPositionFix() reaches every published frame
 
 #include "mmpr/IUplinkTransport.h"
 #include "mmpr/NodeClock.h"
@@ -16,7 +16,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -94,6 +93,9 @@ class CapturingTransport final : public mmpr::IUplinkTransport {
     for (const mmpr::AudioFrame& frame : frames) {
       const uint8_t* bytes = reinterpret_cast<const uint8_t*>(frame.interleavedSamples);
       samplesPerChannel.push_back(frame.samplesPerChannel);
+      formats.push_back(frame.audioSampleFormat);
+      hasPositionFix.push_back(frame.hasPositionFixSection);
+      positionFixes.push_back(frame.positionFix);
       startSampleIndex.push_back(frame.startSampleIndex);
       publishedBytes.emplace_back(bytes, bytes + (frame.samplesPerChannel * frame.channels * bytesPerSample_));
     }
@@ -110,6 +112,9 @@ class CapturingTransport final : public mmpr::IUplinkTransport {
   std::vector<std::vector<uint8_t>> publishedBytes;
   std::vector<size_t> samplesPerChannel;
   std::vector<uint64_t> startSampleIndex;
+  std::vector<mmpr::WireAudioSampleFormat> formats;
+  std::vector<bool> hasPositionFix;
+  std::vector<mmpr::WirePositionFix> positionFixes;
 
  private:
   size_t bytesPerSample_;
@@ -121,20 +126,17 @@ const mmpr::NodeDescriptor kDescriptor = {
     "host-node", mmpr::NodeType::kSirithTetra, false, mmpr::makeGeoPoint(0, 0, 0), kOffsets, kChannels,
     nullptr, 0, "host", "test", "", "", 0};
 
-// Same probe as NodeRunner.cpp: does AudioFrame carry the wire format yet?
-template <typename Frame, typename = void>
-struct FrameCarriesFormat : std::false_type {};
-template <typename Frame>
-struct FrameCarriesFormat<Frame, std::void_t<decltype(std::declval<Frame&>().audioSampleFormat)>>
-    : std::true_type {};
-
 struct RunResult {
   bool started = false;
   CapturingTransport transport;
   explicit RunResult(size_t bytesPerSample) : transport(bytesPerSample) {}
 };
 
-void runRunner(const mmpr::WireAudioSampleFormat& format, uint32_t frames, RunResult& result) {
+void runRunner(
+    const mmpr::WireAudioSampleFormat& format,
+    uint32_t frames,
+    RunResult& result,
+    const mmpr::WirePositionFix* positionFix = nullptr) {
   PatternSource source;
   mmpr::NodeClock clock;
   mmpr::NodeRunner runner(
@@ -144,6 +146,9 @@ void runRunner(const mmpr::WireAudioSampleFormat& format, uint32_t frames, RunRe
       /*publishBatchFrames=*/1, /*publishBatchByteBudget=*/0, /*usePublishBatchByteBudget=*/false,
       /*queueSlots=*/8, /*publishBatchMaxRetries=*/1, /*enableClockHoldoverMaintenance=*/false,
       format);
+  if (positionFix != nullptr) {
+    runner.setReportedPositionFix(*positionFix);
+  }
   result.started = runner.begin(/*syncNtp=*/false);
   check(runner.wireSampleFormat() == format, "runner exposes its wire format");
   if (!result.started) {
@@ -180,10 +185,6 @@ void testLegacyBytesUnchanged() {
 void testPcm24() {
   RunResult result(3);
   runRunner(mmpr::makeWireAudioSampleFormat(mmpr::WireSampleMode::kPcm24Packed, 0), 6, result);
-  if constexpr (!FrameCarriesFormat<mmpr::AudioFrame>::value) {
-    check(!result.started, "pcm24 refused until AudioFrame carries audioSampleFormat");
-    return;
-  }
   check(result.started, "pcm24 runner starts");
   bool exact = !result.transport.publishedBytes.empty();
   for (size_t f = 0; f < result.transport.publishedBytes.size(); ++f) {
@@ -198,6 +199,44 @@ void testPcm24() {
     }
   }
   check(exact, "pcm24 published bytes are widened pcm24le");
+  bool labelled = !result.transport.formats.empty();
+  for (const mmpr::WireAudioSampleFormat& format : result.transport.formats) {
+    labelled &= format.bitsPerSample == 24;
+  }
+  check(labelled, "pcm24 frames carry audioSampleFormat bits=24");
+}
+
+void testLegacyFramesCarryNoPositionFixUntilReported() {
+  RunResult result(2);
+  runRunner(mmpr::kLegacyWireAudioSampleFormat, 2, result);
+  bool none = !result.transport.hasPositionFix.empty();
+  for (bool has : result.transport.hasPositionFix) {
+    none &= !has;
+  }
+  check(none, "no position fix section before setReportedPositionFix");
+  for (const mmpr::WireAudioSampleFormat& format : result.transport.formats) {
+    check(format.isLegacy(), "legacy frames labelled legacy");
+  }
+}
+
+void testReportedPositionFixReachesFrames() {
+  mmpr::GpsPositionFix gps;
+  gps.hasFix = true;
+  gps.latitudeDeg = 47.6205123456789;
+  gps.longitudeDeg = -122.3493123456789;
+  gps.hasSatellitesUsed = true;
+  gps.satellitesUsed = 9;
+  const mmpr::WirePositionFix fix = mmpr::makeWirePositionFix(&gps, true, 120.0f);
+  RunResult result(2);
+  runRunner(mmpr::kLegacyWireAudioSampleFormat, 2, result, &fix);
+  bool carried = !result.transport.hasPositionFix.empty();
+  for (size_t i = 0; i < result.transport.hasPositionFix.size(); ++i) {
+    const mmpr::WirePositionFix& got = result.transport.positionFixes[i];
+    carried &= result.transport.hasPositionFix[i] && got.flags == fix.flags &&
+               got.latitudeDeg == fix.latitudeDeg && got.longitudeDeg == fix.longitudeDeg &&
+               got.bakedHeadingDeg == 120.0f && got.satellitesUsed == 9;
+  }
+  check(carried, "reported position fix reaches every frame");
 }
 
 void testMode1RefusedByPcm16Source() {
@@ -213,6 +252,8 @@ int main() {
   testLegacyBytesUnchanged();
   testPcm24();
   testMode1RefusedByPcm16Source();
+  testLegacyFramesCarryNoPositionFixUntilReported();
+  testReportedPositionFixReachesFrames();
   if (failures == 0) {
     std::printf("test_node_runner_wire_bytes: all checks passed\n");
   }
