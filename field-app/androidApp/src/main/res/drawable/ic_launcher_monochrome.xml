@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon (Android 13+) layer: same glyph, single colour; the launcher tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54,37 L70.45,65.5 L37.55,65.5Z" android:strokeColor="#FFFFFF" android:strokeAlpha="1" android:strokeWidth="2.5" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M47,56a7,7 0,1 0,14,0a7,7 0,1 0,-14,0z" android:strokeColor="#FFFFFF" android:strokeWidth="2" android:fillColor="#00000000" />
+    <path android:pathData="M51,56a3,3 0,1 0,6,0a3,3 0,1 0,-6,0z" android:fillColor="#FFFFFF" />
+    <path android:pathData="M51.5,30h5a2,2 0,0 1,2,2v10a2,2 0,0 1,-2,2h-5a2,2 0,0 1,-2,-2v-10a2,2 0,0 1,2,-2zM67.95,58.5h5a2,2 0,0 1,2,2v10a2,2 0,0 1,-2,2h-5a2,2 0,0 1,-2,-2v-10a2,2 0,0 1,2,-2zM35.05,58.5h5a2,2 0,0 1,2,2v10a2,2 0,0 1,-2,2h-5a2,2 0,0 1,-2,-2v-10a2,2 0,0 1,2,-2zM52.75,32h2.5a0.75,0.75 0,0 1,0.75,0.75v0a0.75,0.75 0,0 1,-0.75,0.75h-2.5a0.75,0.75 0,0 1,-0.75,-0.75v-0a0.75,0.75 0,0 1,0.75,-0.75zM69.2,60.5h2.5a0.75,0.75 0,0 1,0.75,0.75v0a0.75,0.75 0,0 1,-0.75,0.75h-2.5a0.75,0.75 0,0 1,-0.75,-0.75v-0a0.75,0.75 0,0 1,0.75,-0.75zM36.3,60.5h2.5a0.75,0.75 0,0 1,0.75,0.75v0a0.75,0.75 0,0 1,-0.75,0.75h-2.5a0.75,0.75 0,0 1,-0.75,-0.75v-0a0.75,0.75 0,0 1,0.75,-0.75z" android:fillColor="#FFFFFF" android:fillType="evenOdd" />
+</vector>

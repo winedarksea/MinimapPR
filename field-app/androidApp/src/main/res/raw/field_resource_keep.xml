@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resource shrinking (release) drops resources no code references yet.
+     ic_stat_field_listening is wired into FieldCaptureNotification.kt by a
+     later phase; keep it explicitly so the release APK carries it meanwhile. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_field_listening" />

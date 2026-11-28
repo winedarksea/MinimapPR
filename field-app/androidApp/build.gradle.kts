@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.compose.compiler)
+}
+
+// Release signing comes from field-app/keystore.properties (gitignored; keys:
+// storeFile, storePassword, keyAlias, keyPassword; storeFile relative to
+// field-app/). Without that file assembleRelease still builds, unsigned:
+// sign it later with apksigner, or add the file.
+val releaseKeystorePropertiesFile = rootProject.file("keystore.properties")
+val releaseKeystoreProperties: Properties? = releaseKeystorePropertiesFile.takeIf { it.isFile }?.let { file ->
+    Properties().apply { file.inputStream().use(::load) }
 }
 
 android {
@@ -22,11 +33,29 @@ android {
             .getOrElse("arm64-v8a,x86_64").split(",").map(String::trim).filter(String::isNotEmpty)
     }
 
-    buildTypes {
-        release {
-            isMinifyEnabled = false
+    signingConfigs {
+        releaseKeystoreProperties?.let { properties ->
+            create("release") {
+                storeFile = rootProject.file(properties.getProperty("storeFile"))
+                storePassword = properties.getProperty("storePassword")
+                keyAlias = properties.getProperty("keyAlias")
+                keyPassword = properties.getProperty("keyPassword")
+            }
         }
     }
+    buildTypes {
+        release {
+            // R8 shrink/optimize + resource shrinking. JNA/UniFFI/ONNX Runtime
+            // reach Kotlin/Java by reflection and JNI: see proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+    // Bundled models (.onnx assets) stay stored, not deflated: ONNX Runtime
+    // can then map them from the APK without an inflate copy.
+    androidResources { noCompress += "onnx" }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -42,7 +71,24 @@ android {
     // for the on-device BirdNET test; never in the app APK.
     sourceSets.getByName("androidTest").assets.srcDir("../../tests/fixtures/field_audio")
     packaging {
-        resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/INDEX.LIST", "/META-INF/io.netty.versions.properties") }
+        // Ktor/kotlinx/Netty jars ship licence, Maven and Kotlin-module
+        // metadata that nothing reads at runtime on Android.
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/INDEX.LIST",
+                "/META-INF/io.netty.versions.properties",
+                "/META-INF/DEPENDENCIES",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*",
+                "/META-INF/*.kotlin_module",
+                "/META-INF/versions/9/previous-compilation-data.bin",
+                "/META-INF/maven/**",
+                "/META-INF/native-image/**",
+                "/META-INF/*.version",
+                "DebugProbesKt.bin",
+            )
+        }
     }
 }
 
