@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme. Compose draws everything; this only sets the window
+         background, transparent edge-to-edge bars and the Android 12+ system
+         splash (minSdk 31, so the platform windowSplashScreen* attributes are
+         used directly instead of the androidx core-splashscreen library). -->
+    <style name="Theme.MinimapprField" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/field_window_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowSplashScreenBackground">@color/field_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/field_launcher_background</item>
+    </style>
+</resources>

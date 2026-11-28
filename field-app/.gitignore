@@ -8,3 +8,7 @@ local.properties
 captures/
 **/target/
 iosApp/build/
+# Release signing (androidApp/build.gradle.kts reads keystore.properties).
+keystore.properties
+*.jks
+*.keystore

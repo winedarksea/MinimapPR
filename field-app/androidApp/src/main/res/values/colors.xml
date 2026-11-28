@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mirrors FieldColorSchemes.kt (shared Compose theme) so the window and
+     splash match the first Compose frame: no flash between them. -->
+<resources>
+    <color name="field_launcher_background">#FF2F6A3B</color>
+    <color name="field_launcher_source">#FFF2BF48</color>
+    <color name="field_window_background">#FFF8FAF2</color>
+    <color name="field_splash_background">#FFF8FAF2</color>
+</resources>
