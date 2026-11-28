@@ -49,6 +49,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from minimappr.core.bearing_fusion_timing import (
+    NANOSECONDS_PER_SECOND,
+    BearingFusionTimingConfig,
+    effective_sound_speed_mps,
+    pairwise_corroboration_window_seconds,
+    site_maximum_propagation_delay_seconds,
+)
 from minimappr.core.localization_uncertainty import _stabilize_covariance
 
 EPSILON = 1e-9
@@ -89,6 +96,8 @@ class BearingFusionResult:
     range_m: float
     confidence: float
     reason: str = "fused"
+    # Set by the emission-aligned wrapper: the time the fused position refers to.
+    reference_emission_time_ns: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,17 +394,43 @@ def fuse_bearings(
 
 
 class BearingFusionStore:
-    """Bounded, TTL-pruned, asyncio-locked store of recent single-node cones."""
+    """Bounded, TTL-pruned, asyncio-locked store of recent single-node cones.
 
-    def __init__(self, *, max_entries: int = 256, ttl_seconds: float = 4.0) -> None:
+    Corroboration is propagation-aware (``bearing_fusion_timing``): a pair of
+    nodes may corroborate within the solve window plus their ``baseline / c``
+    plus a margin, and each cone is retained for the caller's TTL plus the
+    site's largest inter-node propagation delay, so km-spaced nodes can pair.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = 256,
+        ttl_seconds: float = 4.0,
+        timing_config: BearingFusionTimingConfig | None = None,
+    ) -> None:
         self._max_entries = max(1, int(max_entries))
         self._ttl_ns = int(max(ttl_seconds, 0.1) * 1e9)
+        self._timing_config = timing_config if timing_config is not None else BearingFusionTimingConfig()
         self._observations: list[BearingObservation] = []
+        # Latest known array centre per node: sizes the propagation retention.
+        self._node_origins_m: dict[str, np.ndarray] = {}
         self._lock = asyncio.Lock()
 
-    async def register(self, observation: BearingObservation, *, now_ns: int) -> None:
+    @property
+    def timing_config(self) -> BearingFusionTimingConfig:
+        return self._timing_config
+
+    async def register(
+        self, observation: BearingObservation, *, now_ns: int, sound_speed_mps: float | None = None
+    ) -> None:
         async with self._lock:
-            self._prune_locked(now_ns)
+            self._node_origins_m.pop(observation.node_id, None)
+            self._node_origins_m[observation.node_id] = np.asarray(observation.origin_m, dtype=np.float64)
+            if len(self._node_origins_m) > self._max_entries:
+                # Oldest-registered node first (dict keeps insertion order).
+                del self._node_origins_m[next(iter(self._node_origins_m))]
+            self._prune_locked(now_ns, sound_speed_mps)
             # One cone per (node, event): an event solve and the render covering
             # it register the same cone, which must not corroborate itself twice.
             self._observations = [
@@ -415,17 +450,28 @@ class BearingFusionStore:
         *,
         now_ns: int,
         window_seconds: float,
+        sound_speed_mps: float | None = None,
     ) -> list[BearingObservation]:
-        """Return other-node observations within the event-time window (self excluded)."""
+        """Other-node observations whose event time is within the pairwise window (self excluded).
 
-        window_ns = int(max(window_seconds, 0.0) * 1e9)
+        The pairwise window is ``window_seconds`` + ``baseline / c`` + margin.
+        """
+
+        speed_mps = effective_sound_speed_mps(sound_speed_mps, self._timing_config)
         async with self._lock:
-            self._prune_locked(now_ns)
+            self._prune_locked(now_ns, sound_speed_mps)
             matches: list[BearingObservation] = []
             for obs in self._observations:
                 if obs.node_id == observation.node_id:
                     continue
-                if abs(obs.event_time_ns - observation.event_time_ns) <= window_ns:
+                pair_window_s = pairwise_corroboration_window_seconds(
+                    obs.origin_m,
+                    observation.origin_m,
+                    base_window_seconds=window_seconds,
+                    sound_speed_mps=speed_mps,
+                    config=self._timing_config,
+                )
+                if abs(obs.event_time_ns - observation.event_time_ns) <= int(pair_window_s * 1e9):
                     matches.append(obs)
             return matches
 
@@ -433,5 +479,17 @@ class BearingFusionStore:
         async with self._lock:
             return len(self._observations)
 
-    def _prune_locked(self, now_ns: int) -> None:
-        self._observations = [obs for obs in self._observations if obs.expiry_ns > now_ns]
+    def _prune_locked(self, now_ns: int, sound_speed_mps: float | None) -> None:
+        # The caller's expiry covers processing latency and the solve window; the
+        # slowest possible corroborator additionally lags by the site's propagation delay.
+        propagation_extension_ns = int(
+            site_maximum_propagation_delay_seconds(
+                self._node_origins_m.values(),
+                sound_speed_mps=effective_sound_speed_mps(sound_speed_mps, self._timing_config),
+                config=self._timing_config,
+            )
+            * NANOSECONDS_PER_SECOND
+        )
+        self._observations = [
+            obs for obs in self._observations if obs.expiry_ns + propagation_extension_ns > now_ns
+        ]
