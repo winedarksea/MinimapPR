@@ -106,6 +106,11 @@ impl OutboundScheduler {
         Ok(())
     }
 
+    /// Removes queued control frames of one relay frame kind.
+    pub fn discard_control_frames_of_kind(&mut self, relay_frame_kind: RelayFrameKind) {
+        self.control_frames.retain(|frame| frame.relay_frame_kind != relay_frame_kind);
+    }
+
     /// Queues every chunk of one clip, to be abandoned at `abandon_at_milliseconds`.
     pub fn enqueue_clip(
         &mut self,

@@ -146,7 +146,10 @@ impl RelayLinkState {
                 events.push(FieldRelayLinkEvent::PeerJoined { peer_id });
                 if role == RelayRole::Host && !is_host {
                     self.host_present = true;
-                    events.extend(self.maybe_start_joiner_exchange(false));
+                    // The host (re)joined: flights of an in-flight attempt
+                    // may have been refused while it was away, and nothing
+                    // else would ever restart it. A restart costs no guess.
+                    events.extend(self.maybe_start_joiner_exchange(true));
                 }
             }
             RelayClientEvent::PeerLeft { peer_id } => {

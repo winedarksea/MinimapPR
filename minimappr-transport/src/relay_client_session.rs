@@ -273,6 +273,12 @@ impl RelayClientSession {
         Ok(())
     }
 
+    /// Drops every queued, not yet written join-code flight (a joiner
+    /// restarting its attempt; the host's replies are per attempt id).
+    pub fn discard_queued_key_exchange_flights(&mut self) {
+        self.scheduler.discard_control_frames_of_kind(RelayFrameKind::JoinCodeKeyExchange);
+    }
+
     /// Chunks a `ClipPayload`/`TapToHearPayload` below control traffic; it is
     /// abandoned if not fully sent within `abandon_after_milliseconds`
     /// (`None`: the config default; pass `ClipRequest::abandon_after_milliseconds`).

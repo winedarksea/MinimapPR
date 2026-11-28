@@ -213,3 +213,18 @@ fn queue_caps_push_back_instead_of_growing() {
         Err(OutboundQueueError::ClipQueueByteBudgetExceeded)
     );
 }
+
+#[test]
+fn discarding_one_control_kind_keeps_the_others_in_order() {
+    let mut scheduler = OutboundScheduler::new(&RelayTransportConfig::default());
+    let key_exchange_frame = QueuedControlFrame { relay_frame_kind: RelayFrameKind::JoinCodeKeyExchange, ..control_frame(9) };
+    scheduler.enqueue_control(control_frame(1)).unwrap();
+    scheduler.enqueue_control(key_exchange_frame).unwrap();
+    scheduler.enqueue_control(control_frame(2)).unwrap();
+    scheduler.discard_control_frames_of_kind(RelayFrameKind::JoinCodeKeyExchange);
+    assert_eq!(scheduler.queued_control_frame_count(), 2);
+    for expected_query_id in [1, 2] {
+        let Some(ScheduledOutbound::Control(frame)) = scheduler.next_outbound(0) else { panic!("control frame") };
+        assert_eq!(frame, control_frame(expected_query_id));
+    }
+}

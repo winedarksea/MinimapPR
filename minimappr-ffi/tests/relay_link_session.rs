@@ -277,3 +277,23 @@ fn a_dropped_socket_resumes_with_the_key_and_the_host_can_drop_too() {
     ]));
     assert_eq!(relay.link(FIRST_JOINER_NODE_ID).status().authentication_failures, 0);
 }
+
+#[test]
+fn a_joiner_exchange_lost_to_a_host_drop_restarts_when_the_host_returns() {
+    let mut relay = InMemoryRelay::new(BENCH_RELAY_LIMITS);
+    let host = host_link();
+    let code = host.host_install_join_code(LOOKUP_CODE.into(), CODE_EXPIRES_AT_UNIX_MS).unwrap().display_text;
+    relay.attach(RelayRole::Host, host);
+    relay.attach(RelayRole::Node, joiner_link(FIRST_JOINER_NODE_ID, &code));
+    assert!(relay.take_events(FIRST_JOINER_NODE_ID).contains(&FieldRelayLinkEvent::JoinCodeExchangeStarted));
+    // The host's socket dies before the joiner's first flight reaches the
+    // relay, which refuses it (no host connected): the attempt is lost.
+    relay.disconnect(HOST_NODE_ID, 50);
+    relay.pump(50);
+    relay.connect(HOST_NODE_ID).expect("host resumes");
+    relay.pump(60);
+    let joiner_events = relay.take_events(FIRST_JOINER_NODE_ID);
+    assert!(joiner_events.contains(&FieldRelayLinkEvent::JoinCodeAccepted), "{joiner_events:?}");
+    assert!(joiner_events.contains(&FieldRelayLinkEvent::LinkReadyChanged { ready: true }), "{joiner_events:?}");
+    assert_eq!(relay.link(HOST_NODE_ID).status().join_code_failed_attempts, 0, "a restart costs no guess");
+}

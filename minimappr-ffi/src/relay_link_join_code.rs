@@ -84,8 +84,9 @@ impl RelayLinkJoinCodeRole {
     }
 
     /// Joiner: starts an attempt when none is running and the host is
-    /// reachable. A reconnect restarts an in-flight attempt (its flights may
-    /// have died with the socket); only a wrong confirmation costs a guess.
+    /// reachable. A reconnect or the host (re)joining restarts an in-flight
+    /// attempt (its flights may have died with a socket); only a wrong
+    /// confirmation costs a guess.
     pub fn joiner_start_exchange(
         &mut self,
         session: &mut RelayClientSession,
@@ -102,6 +103,10 @@ impl RelayLinkJoinCodeRole {
         if !startable {
             return Vec::new();
         }
+        // Flights of the attempt being replaced may still sit unwritten in
+        // the queue (control frames outlive a socket); sent after the new
+        // attempt's first flight they would cost the joiner a second guess.
+        session.discard_queued_key_exchange_flights();
         let (exchange, first_flight) = JoinerRelayKeyExchange::start(join_code.secret_password_bytes(), session_id, &mut OsRng);
         if session.send_key_exchange_flight(host_peer_id, first_flight).is_err() {
             *phase = JoinerExchangePhase::NotStarted;
