@@ -39,11 +39,9 @@ import kotlin.time.TimeSource
  * class only moves frames and turns link events into listener calls and
  * [state] / [linkEvents].
  *
- * Shape: it implements the same [FieldLanTransport] method set the LAN
- * transports do, so `FieldSessionController` can take it unchanged; I1's
- * rename to `FieldSessionTransport` is mechanical (the bulk-aware [send]
- * overload below becomes the interface method). Envelopes reach the device
- * through [FieldLanTransportListener] rather than a Flow: the controller
+ * Shape: a [FieldSessionTransport] like the LAN transports, so
+ * `FieldSessionController` drives either one. Envelopes reach the device
+ * through [FieldSessionTransportListener] rather than a Flow: the controller
  * consumes them synchronously and a Flow would need a drop policy for
  * protocol traffic.
  *
@@ -65,7 +63,7 @@ class KtorRelaySessionTransport(
     private val scope: CoroutineScope,
     private val configuration: RelayTransportConfiguration = RelayTransportConfiguration(),
     private val diagnosticLog: (String) -> Unit = {},
-) : FieldLanTransport {
+) : FieldSessionTransport {
     private val clockOrigin = TimeSource.Monotonic.markNow()
     private val isHost = link.status().isHost
     private val mutableState = MutableStateFlow(RelayTransportState(isHost = isHost))
@@ -77,7 +75,7 @@ class KtorRelaySessionTransport(
     private val envelopesRejectedByLink = atomic(0L)
     private val envelopesReceivedWithoutListener = atomic(0L)
     private val reconnectAttempts = atomic(0L)
-    @Volatile private var listener: FieldLanTransportListener? = null
+    @Volatile private var listener: FieldSessionTransportListener? = null
     @Volatile private var closed = false
     private var connectionJob: Job? = null
     private var client: HttpClient? = null
@@ -92,6 +90,9 @@ class KtorRelaySessionTransport(
     val linkEvents: SharedFlow<FieldRelayLinkEvent> = mutableLinkEvents.asSharedFlow()
 
     override val endpointDescription: String get() = "relay $baseUrl session $relaySessionName"
+
+    /** Cloud sessions are joined by code only, never advertised on the local network. */
+    override val advertisesLocally: Boolean get() = false
 
     /** Opens the socket loop without a listener (joiner admission first). Idempotent. */
     @Synchronized
@@ -113,7 +114,7 @@ class KtorRelaySessionTransport(
         }
     }
 
-    override fun start(listener: FieldLanTransportListener) {
+    override fun start(listener: FieldSessionTransportListener) {
         this.listener = listener
         if (mutableState.value.linkReady) notifyLinkState(listener, true)
         connect()
@@ -144,10 +145,8 @@ class KtorRelaySessionTransport(
         wakeTransmitter.trySend(Unit)
     }
 
-    override fun send(recipientNodeId: UInt?, envelope: ByteArray) = send(recipientNodeId, envelope, isBulkTraffic = false)
-
     /** `FieldDeviceAction.SendEnvelope` with its bulk flag: bulk (clips) is chunked below control traffic. */
-    fun send(recipientNodeId: UInt?, envelope: ByteArray, isBulkTraffic: Boolean) {
+    override fun send(recipientNodeId: UInt?, envelope: ByteArray, isBulkTraffic: Boolean) {
         if (closed) return
         try {
             link.queueEnvelope(recipientNodeId, envelope, isBulkTraffic, nowMilliseconds())
@@ -281,7 +280,7 @@ class KtorRelaySessionTransport(
         }
     }
 
-    private fun notifyLinkState(target: FieldLanTransportListener, linkUp: Boolean) {
+    private fun notifyLinkState(target: FieldSessionTransportListener, linkUp: Boolean) {
         try {
             target.onLinkStateChanged(linkUp)
         } catch (failure: RuntimeException) {

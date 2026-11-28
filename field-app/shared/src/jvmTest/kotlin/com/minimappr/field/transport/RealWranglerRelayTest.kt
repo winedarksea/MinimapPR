@@ -27,7 +27,7 @@ class RealWranglerRelayTest {
 
             val joiner = harness.joinWithCode(code)
             val payload = byteArrayOf(5, 6, 7)
-            joiner.transport.send(null, fieldFrameLanEnvelope(joiner.nodeId, harness.hostIdentity.nodeId, 1, payload))
+            joiner.transport.send(null, fieldFrameLanEnvelope(joiner.nodeId, harness.hostIdentity.nodeId, 1, payload), isBulkTraffic = false)
             awaitCondition("host gets the joiner's envelope via the Worker") { harness.hostListener.receivedPayloads().contains(payload.toList()) }
             assertTrue(harness.host.joinCodes.display.value!!.failedAttempts >= 1)
             harness.host.retireJoinCodeAndClose()

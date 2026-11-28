@@ -43,7 +43,7 @@ class KtorHostWebSocketServer(
     private val bindAddress: String = ANY_ADDRESS,
     private val requestedPort: Int = configuration.hostListenPort,
     private val diagnosticLog: (String) -> Unit = {},
-) : FieldLanTransport {
+) : FieldSessionTransport {
     private val connections = ConcurrentHashMap<Long, JoinerConnection>()
     private val nextConnectionId = atomic(0L)
     private val envelopesSent = atomic(0L)
@@ -51,7 +51,7 @@ class KtorHostWebSocketServer(
     private val droppedQueueFull = atomic(0L)
     private val droppedUnknownRecipient = atomic(0L)
     @Volatile private var lastError: String? = null
-    @Volatile private var listener: FieldLanTransportListener? = null
+    @Volatile private var listener: FieldSessionTransportListener? = null
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
 
     /** Port actually bound (differs from the request when it was 0). */
@@ -60,7 +60,9 @@ class KtorHostWebSocketServer(
 
     override val endpointDescription: String get() = "ws://$bindAddress:$boundPort${configuration.webSocketPath}"
 
-    override fun start(listener: FieldLanTransportListener) {
+    override val advertisesLocally: Boolean get() = true
+
+    override fun start(listener: FieldSessionTransportListener) {
         this.listener = listener
         val embedded = embeddedServer(CIO, port = requestedPort, host = bindAddress) {
             install(WebSockets) {
@@ -126,7 +128,8 @@ class KtorHostWebSocketServer(
         if (connection.outbound.trySend(envelope).isFailure) droppedQueueFull.incrementAndGet()
     }
 
-    override fun send(recipientNodeId: UInt?, envelope: ByteArray) {
+    /** LAN frames are not chunked or prioritised, so the bulk flag changes nothing here. */
+    override fun send(recipientNodeId: UInt?, envelope: ByteArray, isBulkTraffic: Boolean) {
         if (recipientNodeId == null) {
             connections.values.forEach { enqueue(it, envelope) }
             return

@@ -8,6 +8,9 @@ import com.minimappr.field.chirplab.ChirpLabController
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.AndroidFieldSessionRunner
 import com.minimappr.field.session.SessionLaunchParameters
+import com.minimappr.field.session.entry.SessionEntryPreparationStep
+import com.minimappr.field.session.entry.SESSION_ENTRY_DUMPSYS_PREFIX
+import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.toSessionPictureJson
 import com.minimappr.field.session.toSnakeCaseJson
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +23,8 @@ object FieldDumpPrefixes {
     const val SYNC_STATUS = "SYNC_STATUS"
     /** Phase C scorer contract: `scripts/field_app/session_picture_parsing.py`. */
     const val SESSION_PICTURE = "SESSION_PICTURE"
+    /** T1 contract (`scripts/field_app/session_entry_status.py`); printed on every dump, before any controller exists. */
+    const val SESSION_ENTRY = SESSION_ENTRY_DUMPSYS_PREFIX
 }
 
 /** Root for run bundles: `getExternalFilesDir("chirp_lab")` (adb-pullable, app-private). */
@@ -55,35 +60,57 @@ class ChirpLabServiceRun(private val controller: ChirpLabController) : FieldServ
     override fun mark(label: String) = controller.mark(label)
 }
 
-/** SESSION and CAPTURE (solo) modes. */
+/**
+ * SESSION and CAPTURE (solo) modes. The runner is built in [start], once the
+ * process's model store is open; its entry state goes to
+ * [FieldSessionEntryBoard] from the first step (the host's join code must be
+ * in dumpsys before any joiner starts).
+ */
 class SessionServiceRun(
-    context: Context,
-    configuration: FieldAppConfiguration,
-    parameters: SessionLaunchParameters,
-    appVersion: String,
+    private val context: Context,
+    private val configuration: FieldAppConfiguration,
+    private val parameters: SessionLaunchParameters,
+    private val appVersion: String,
 ) : FieldServiceRun {
-    private val runner = AndroidFieldSessionRunner(context, configuration, parameters, appVersion, chirpLabRootDirectory(context))
+    @Volatile private var runner: AndroidFieldSessionRunner? = null
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun start(scope: CoroutineScope) {
+        FieldSessionEntryBoard.publish(
+            SessionEntryState.Preparing(SessionEntryPreparationStep.CHECKING_NETWORK, parameters.effectiveTransport),
+        )
+        val stores = FieldProcessStoreHolder.stores(context, configuration)
+        val sessionRunner = AndroidFieldSessionRunner(
+            context, configuration, parameters, appVersion, chirpLabRootDirectory(context), stores.modelStore,
+        )
+        runner = sessionRunner
+        FieldSessionEntryBoard.joinCodeReissuer = sessionRunner::reissueJoinCode
+        scope.launch { sessionRunner.entryState.collect(FieldSessionEntryBoard::publish) }
         scope.launch {
-            runner.controller.collect { controller ->
+            sessionRunner.controller.collect { controller ->
                 controller?.status?.collect { session ->
                     FieldServiceStatusBoard.update {
-                        it.copy(session = session, captureSourceName = runner.captureSourceName, classifier = runner.classifierStatus?.value)
+                        it.copy(session = session, captureSourceName = sessionRunner.captureSourceName, classifier = sessionRunner.classifierStatus?.value)
                     }
                 }
             }
         }
         scope.launch {
-            runner.speciesNames.collect { names -> FieldServiceStatusBoard.update { it.copy(speciesNames = names) } }
+            sessionRunner.speciesNames.collect { names -> FieldServiceStatusBoard.update { it.copy(speciesNames = names) } }
         }
-        runner.start(scope)
+        sessionRunner.start(scope)
     }
 
-    override fun stop() = runner.stop()
+    override fun stop() {
+        FieldSessionEntryBoard.joinCodeReissuer = null
+        val sessionRunner = runner ?: return FieldSessionEntryBoard.publish(SessionEntryState.Idle)
+        sessionRunner.stop()
+        // The collector is cancelled with the run's scope; the final state (Idle or Failed) is published here.
+        FieldSessionEntryBoard.publish(sessionRunner.entryState.value)
+    }
 
     override fun dumpLines(): List<String> {
+        val runner = runner ?: return emptyList()
         val controller = runner.controller.value ?: return emptyList()
         val session = controller.status.value
         val sync = runCatching { controller.device.syncStatus() }.getOrNull() ?: return emptyList()

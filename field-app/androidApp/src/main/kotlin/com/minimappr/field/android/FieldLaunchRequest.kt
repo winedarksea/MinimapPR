@@ -8,8 +8,13 @@ import com.minimappr.field.chirplab.ChirpLabRunParameters
 import com.minimappr.field.chirplab.ChirpLabWireNames
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
 import com.minimappr.field.node.FieldServiceMode
+import com.minimappr.field.session.LaunchExtraValues
+import com.minimappr.field.session.SessionLaunchExtraKeys
 import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
+import com.minimappr.field.session.number
+import com.minimappr.field.session.parseSessionLaunchParameters
+import com.minimappr.field.session.toLaunchExtraMap
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -17,7 +22,9 @@ import java.util.Locale
 /**
  * Launch-intent extras: the contract the laptop scripts use with
  * `adb shell am start ... --es mode chirp_lab|session ...`. Missing extras
- * take defaults; an intent without `mode` opens the normal UI.
+ * take defaults; an intent without `mode` opens the normal UI. Session and
+ * capture (solo) modes read the keys in [SessionLaunchExtraKeys] (shared, so
+ * the parser is JVM-tested); the session constants here alias them.
  */
 object FieldLaunchExtras {
     const val MODE = "mode"
@@ -34,18 +41,23 @@ object FieldLaunchExtras {
     const val SOURCE = "source"
     const val LEVEL_DBFS = "level_dbfs"
     const val LEAD_MS = "lead_ms"
-    const val SESSION_ROLE = "session_role"
-    const val HOST_ADDRESS = "host_address"
-    const val SESSION_ID = "session_id"
-    const val TEMPERATURE_C = "temperature_c"
-    const val PERIODIC_MS = "periodic_ms"
-    const val SHADOW_WAV = "shadow_wav"
+    const val SESSION_ROLE = SessionLaunchExtraKeys.SESSION_ROLE
+    const val HOST_ADDRESS = SessionLaunchExtraKeys.HOST_ADDRESS
+    const val SESSION_ID = SessionLaunchExtraKeys.SESSION_ID
+    const val TEMPERATURE_C = SessionLaunchExtraKeys.TEMPERATURE_C
+    const val PERIODIC_MS = SessionLaunchExtraKeys.PERIODIC_MS
+    const val SHADOW_WAV = SessionLaunchExtraKeys.SHADOW_WAV
+    const val TRANSPORT = SessionLaunchExtraKeys.TRANSPORT
+    const val RELAY_URL = SessionLaunchExtraKeys.RELAY_URL
+    const val JOIN_CODE = SessionLaunchExtraKeys.JOIN_CODE
+    const val MODELS = SessionLaunchExtraKeys.MODELS
 }
 
 sealed interface FieldLaunchRequest {
     val mode: FieldServiceMode
 
-    data object Capture : FieldLaunchRequest {
+    /** Solo listening: a one-phone host ([SessionLaunchRole.SOLO_CAPTURE]). */
+    data class Capture(val parameters: SessionLaunchParameters) : FieldLaunchRequest {
         override val mode = FieldServiceMode.CAPTURE
     }
 
@@ -63,28 +75,17 @@ private const val RUN_ID_TIMESTAMP_PATTERN = "yyyyMMdd-HHmmss"
 fun defaultRunId(prefix: String): String =
     "$prefix-${SimpleDateFormat(RUN_ID_TIMESTAMP_PATTERN, Locale.US).format(Date())}"
 
-/** Reads a numeric extra whether adb sent it as --ei, --el, --ef, --ed or --es. */
+/** Raw values whatever kind adb sent them as (--ei/--el/--ef/--ed/--es/--ez). */
 @Suppress("DEPRECATION") // typed getters would reject the other adb extra kinds
-private fun Bundle.number(key: String): Double? = when (val value = get(key)) {
-    // --ef 0.05 arrives as a Float; via its decimal string it stays 0.05, not 0.0500000007.
-    is Float -> value.toString().toDouble()
-    is Number -> value.toDouble()
-    is String -> value.toDoubleOrNull()
-    else -> null
-}
+private fun Bundle.launchExtraValues() = LaunchExtraValues { key -> get(key) }
 
-@Suppress("DEPRECATION")
-private fun Bundle.flag(key: String): Boolean? = when (val value = get(key)) {
-    is Boolean -> value
-    is String -> value.toBooleanStrictOrNull()
-    else -> null
-}
+private fun Bundle.number(key: String): Double? = launchExtraValues().number(key)
 
 /** Null when the bundle has no (known) mode: show the normal UI only. */
 fun parseFieldLaunchRequest(extras: Bundle?, configuration: FieldAppConfiguration): FieldLaunchRequest? {
     if (extras == null) return null
     return when (FieldServiceMode.fromWireName(extras.getString(FieldLaunchExtras.MODE))) {
-        FieldServiceMode.CAPTURE -> FieldLaunchRequest.Capture
+        FieldServiceMode.CAPTURE -> FieldLaunchRequest.Capture(parseSolo(extras, configuration))
         FieldServiceMode.CHIRP_LAB -> FieldLaunchRequest.ChirpLab(parseChirpLab(extras, configuration))
         FieldServiceMode.SESSION -> FieldLaunchRequest.Session(parseSession(extras, configuration))
         null -> null
@@ -111,25 +112,29 @@ private fun parseChirpLab(extras: Bundle, configuration: FieldAppConfiguration):
     )
 }
 
-private fun parseSession(extras: Bundle, configuration: FieldAppConfiguration): SessionLaunchParameters {
-    val role = SessionLaunchRole.fromWireName(extras.getString(FieldLaunchExtras.SESSION_ROLE)) ?: SessionLaunchRole.HOST
-    return SessionLaunchParameters(
-        role = role,
-        hostAddress = extras.getString(FieldLaunchExtras.HOST_ADDRESS)?.takeIf { it.isNotBlank() },
-        expectedSessionIdHex = extras.getString(FieldLaunchExtras.SESSION_ID),
-        airTemperatureC = extras.number(FieldLaunchExtras.TEMPERATURE_C) ?: configuration.session.defaultAirTemperatureC,
-        periodicRoundIntervalMilliseconds = extras.number(FieldLaunchExtras.PERIODIC_MS)?.toInt(),
-        scheduleLeadTimeMilliseconds = extras.number(FieldLaunchExtras.LEAD_MS)?.toInt(),
-        shadowRecording = extras.flag(FieldLaunchExtras.SHADOW_WAV) ?: false,
-        runId = extras.getString(FieldLaunchExtras.RUN_ID) ?: defaultRunId("session-${role.wireName}"),
-    )
-}
+private fun parseSession(extras: Bundle, configuration: FieldAppConfiguration): SessionLaunchParameters =
+    parseSessionLaunchParameters(
+        extras.launchExtraValues(), SessionLaunchRole.HOST, configuration.session.defaultAirTemperatureC,
+    ) { role -> defaultRunId("session-${role.wireName}") }
+
+/** Capture mode is always solo, whatever `session_role` says; the other session keys apply. */
+private fun parseSolo(extras: Bundle, configuration: FieldAppConfiguration): SessionLaunchParameters =
+    parseSessionLaunchParameters(
+        extras.launchExtraValues(), SessionLaunchRole.SOLO_CAPTURE, configuration.session.defaultAirTemperatureC,
+    ) { defaultRunId("capture") }.copy(role = SessionLaunchRole.SOLO_CAPTURE)
+
+/** Capture defaults for a UI start with no settings applied (debug panel). */
+fun defaultSoloLaunchParameters(configuration: FieldAppConfiguration): SessionLaunchParameters = SessionLaunchParameters(
+    role = SessionLaunchRole.SOLO_CAPTURE,
+    airTemperatureC = configuration.session.defaultAirTemperatureC,
+    runId = defaultRunId("capture"),
+)
 
 /** Inverse of the parser for UI-started runs, so the service has one input path. */
 fun FieldLaunchRequest.toExtras(): Bundle = Bundle().apply {
     putString(FieldLaunchExtras.MODE, mode.wireName)
     when (val request = this@toExtras) {
-        FieldLaunchRequest.Capture -> Unit
+        is FieldLaunchRequest.Capture -> putSessionExtras(request.parameters)
         is FieldLaunchRequest.ChirpLab -> request.parameters.let { parameters ->
             putString(FieldLaunchExtras.ROLE, parameters.role.wireName)
             putString(FieldLaunchExtras.RUN_ID, parameters.runId)
@@ -146,15 +151,19 @@ fun FieldLaunchRequest.toExtras(): Bundle = Bundle().apply {
                 putString(FieldLaunchExtras.CHANNEL_CYCLE, ChirpLabWireNames.channelCycleName(parameters.channelCycle))
             }
         }
-        is FieldLaunchRequest.Session -> request.parameters.let { parameters ->
-            putString(FieldLaunchExtras.SESSION_ROLE, parameters.role.wireName)
-            parameters.hostAddress?.let { putString(FieldLaunchExtras.HOST_ADDRESS, it) }
-            parameters.expectedSessionIdHex?.let { putString(FieldLaunchExtras.SESSION_ID, it) }
-            putDouble(FieldLaunchExtras.TEMPERATURE_C, parameters.airTemperatureC)
-            parameters.periodicRoundIntervalMilliseconds?.let { putInt(FieldLaunchExtras.PERIODIC_MS, it) }
-            parameters.scheduleLeadTimeMilliseconds?.let { putInt(FieldLaunchExtras.LEAD_MS, it) }
-            putBoolean(FieldLaunchExtras.SHADOW_WAV, parameters.shadowRecording)
-            putString(FieldLaunchExtras.RUN_ID, parameters.runId)
+        is FieldLaunchRequest.Session -> putSessionExtras(request.parameters)
+    }
+}
+
+private fun Bundle.putSessionExtras(parameters: SessionLaunchParameters) {
+    parameters.toLaunchExtraMap().forEach { (key, value) ->
+        when (value) {
+            is String -> putString(key, value)
+            is Double -> putDouble(key, value)
+            is Int -> putInt(key, value)
+            is Long -> putLong(key, value)
+            is Boolean -> putBoolean(key, value)
+            else -> error("launch extra $key has unsupported type ${value::class}")
         }
     }
 }

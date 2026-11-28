@@ -28,7 +28,7 @@ fun parseHostAndPort(hostAndPort: String, defaultPort: Int): Pair<String, Int>? 
 /**
  * Joiner side of the star: one WebSocket to the host, reconnecting after
  * [FieldSessionConfiguration.joinerReconnectDelayMilliseconds]. The device
- * learns link state through [FieldLanTransportListener.onLinkStateChanged],
+ * learns link state through [FieldSessionTransportListener.onLinkStateChanged],
  * which drives its Hello / clock-probe sequence.
  *
  * `httpClientFactory` picks the engine: OkHttp on Android (it accepts a
@@ -43,7 +43,7 @@ class KtorJoinerWebSocketClient(
     private val httpClientFactory: () -> HttpClient,
     private val scope: CoroutineScope,
     private val diagnosticLog: (String) -> Unit = {},
-) : FieldLanTransport {
+) : FieldSessionTransport {
     @Volatile private var outbound: Channel<ByteArray>? = null
     private var connectionJob: Job? = null
     private var client: HttpClient? = null
@@ -56,7 +56,9 @@ class KtorJoinerWebSocketClient(
 
     override val endpointDescription: String get() = "ws://$hostName:$hostPort${configuration.webSocketPath}"
 
-    override fun start(listener: FieldLanTransportListener) {
+    override val advertisesLocally: Boolean get() = false
+
+    override fun start(listener: FieldSessionTransportListener) {
         val httpClient = httpClientFactory()
         client = httpClient
         connectionJob = scope.launch(Dispatchers.IO) {
@@ -100,7 +102,7 @@ class KtorJoinerWebSocketClient(
         }
     }
 
-    private fun notifyLink(listener: FieldLanTransportListener, linkUp: Boolean) {
+    private fun notifyLink(listener: FieldSessionTransportListener, linkUp: Boolean) {
         try {
             listener.onLinkStateChanged(linkUp)
         } catch (failure: RuntimeException) {
@@ -108,7 +110,7 @@ class KtorJoinerWebSocketClient(
         }
     }
 
-    private fun deliver(listener: FieldLanTransportListener, envelope: ByteArray) {
+    private fun deliver(listener: FieldSessionTransportListener, envelope: ByteArray) {
         try {
             listener.onEnvelopeReceived(envelope)
         } catch (failure: RuntimeException) {
@@ -116,7 +118,8 @@ class KtorJoinerWebSocketClient(
         }
     }
 
-    override fun send(recipientNodeId: UInt?, envelope: ByteArray) {
+    /** LAN frames are not chunked or prioritised, so the bulk flag changes nothing here. */
+    override fun send(recipientNodeId: UInt?, envelope: ByteArray, isBulkTraffic: Boolean) {
         val queue = outbound
         if (queue == null) {
             droppedWhileDisconnected.incrementAndGet()

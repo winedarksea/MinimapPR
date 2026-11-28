@@ -38,13 +38,13 @@ class KtorRelaySessionTransportTest {
         assertEquals(listOf(true), first.listener.linkStates.toList(), "joiner link comes up once, after admission")
 
         val broadcast = byteArrayOf(1, 2, 3)
-        host.transport.send(null, fieldFrameLanEnvelope(harness.hostIdentity.nodeId, null, 1, broadcast))
+        host.transport.send(null, fieldFrameLanEnvelope(harness.hostIdentity.nodeId, null, 1, broadcast), isBulkTraffic = false)
         awaitCondition("both joiners get the host broadcast") {
             listOf(first, second).all { joiner -> joiner.listener.receivedPayloads().contains(broadcast.toList()) }
         }
 
         val toHost = byteArrayOf(9, 8, 7)
-        first.transport.send(null, fieldFrameLanEnvelope(first.nodeId, harness.hostIdentity.nodeId, 1, toHost))
+        first.transport.send(null, fieldFrameLanEnvelope(first.nodeId, harness.hostIdentity.nodeId, 1, toHost), isBulkTraffic = false)
         val clip = Random(seed = 7).nextBytes(BULK_ENVELOPE_PAYLOAD_BYTES)
         second.transport.send(null, fieldFrameLanEnvelope(second.nodeId, harness.hostIdentity.nodeId, 1, clip), isBulkTraffic = true)
         awaitCondition("host gets the control envelope and the reassembled clip") {
@@ -109,7 +109,7 @@ class KtorRelaySessionTransportTest {
         assertEquals(RelayJoinerAdmission.ACCEPTED, joiner.transport.state.value.joinerAdmission)
 
         val afterResume = byteArrayOf(4, 4, 4)
-        joiner.transport.send(null, fieldFrameLanEnvelope(joiner.nodeId, harness.hostIdentity.nodeId, 2, afterResume))
+        joiner.transport.send(null, fieldFrameLanEnvelope(joiner.nodeId, harness.hostIdentity.nodeId, 2, afterResume), isBulkTraffic = false)
         awaitCondition("host gets an envelope sent after the resume") { harness.hostListener.receivedPayloads().contains(afterResume.toList()) }
     }
 

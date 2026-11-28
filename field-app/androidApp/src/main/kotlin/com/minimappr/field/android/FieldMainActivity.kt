@@ -22,11 +22,17 @@ import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.AndroidPhoneNamePreferences
 import com.minimappr.field.session.DiscoveredFieldHost
-import com.minimappr.field.session.SessionLaunchParameters
 import com.minimappr.field.session.SessionLaunchRole
+import com.minimappr.field.session.entry.SessionEntryFailure
+import com.minimappr.field.session.entry.SessionEntryPermission
+import com.minimappr.field.session.entry.SessionEntryState
+import com.minimappr.field.session.sessionLaunchParametersFromSettings
+import com.minimappr.field.settings.updateDevicePreferences
 import com.minimappr.field.ui.FieldApp
 import com.minimappr.field.ui.FieldAppActions
+import com.minimappr.field.ui.FieldAppServices
 import com.minimappr.field.ui.FieldReadiness
+import com.minimappr.field.ui.settings.RustClassifierChainEditor
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -46,6 +52,11 @@ private const val SCREEN_WAKE_HOLD_MILLISECONDS = 3_000L
  * contract) to the foreground service, which must start while we are
  * visible. Also runs an NSD browser for the Home host list and polls the
  * Home readiness card while visible.
+ *
+ * Process services: the settings and model stores are opened once per
+ * process ([FieldProcessStoreHolder]); the content is set once they are, so
+ * every UI-started run is built from the saved settings. Script launches
+ * (extras) never wait for them and never read them.
  */
 class FieldMainActivity : ComponentActivity() {
     private val appConfiguration = FieldAppConfiguration()
@@ -54,6 +65,10 @@ class FieldMainActivity : ComponentActivity() {
     private val readinessProbe by lazy { FieldReadinessProbe(this, appConfiguration) }
     private val phoneNamePreferences by lazy { AndroidPhoneNamePreferences(this, appConfiguration.identity) }
     private val phoneName = MutableStateFlow("")
+    private var processStores: FieldProcessStores? = null
+
+    /** Built once the stores open; handed to the shared UI ([FieldAppServices] contract). */
+    private var appServices: FieldAppServices? = null
     private val localNetworkPermission: String? =
         if (Build.VERSION.SDK_INT >= FIRST_SDK_WITH_LOCAL_NETWORK_PERMISSION) ACCESS_LOCAL_NETWORK_PERMISSION else null
     private var hostBrowser: AndroidNsdHostBrowser? = null
@@ -76,28 +91,39 @@ class FieldMainActivity : ComponentActivity() {
             pendingLaunch = null
             val recordAudioGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             if (recordAudioGranted && launch != null) startService(launch)
+            if (!recordAudioGranted && launch != null && launch !is FieldLaunchRequest.ChirpLab) {
+                FieldSessionEntryBoard.publish(
+                    SessionEntryState.Failed(SessionEntryFailure.PermissionDenied(SessionEntryPermission.MICROPHONE), launch.sessionTransport()),
+                )
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The Compose UI is always the light Material scheme, but the window
-        // theme is dark, so forced edge-to-edge (Android 15+) drew white
-        // status-bar icons on a light background. Dark icons, transparent bars.
+        // Transparent bars whose icon colour follows the system dark mode,
+        // as the window theme (Theme.MinimapprField) and the UI theme do.
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         // Loading the Rust library here surfaces a missing/mismatched .so at
         // launch instead of at the first capture block.
         val ffiSurfaceVersion = fieldFfiSurfaceVersion().toLong()
-        phoneName.value = phoneNamePreferences.load()
-        hostBrowser = AndroidNsdHostBrowser(this, appConfiguration.session) { hosts -> discoveredHosts.value = hosts }.also { it.start() }
-        setContent {
-            val serviceStatus by FieldServiceStatusBoard.status.collectAsState()
-            val hosts by discoveredHosts.collectAsState()
-            val readinessState by readiness.collectAsState()
-            val phoneNameState by phoneName.collectAsState()
-            FieldApp(serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView, phoneNameState)
+        val nsdBrowser = AndroidNsdHostBrowser(this, appConfiguration.session) { hosts -> discoveredHosts.value = hosts }.also { it.start() }
+        hostBrowser = nsdBrowser
+        lifecycleScope.launch {
+            val stores = FieldProcessStoreHolder.stores(this@FieldMainActivity, appConfiguration)
+            processStores = stores
+            launch { stores.settingsStore.settings.collect { phoneName.value = it.device.phoneName } }
+            // Integration: FieldApp(..., services = checkNotNull(appServices)) once U4's parameter lands.
+            appServices = buildAppServices(stores, nsdBrowser)
+            setContent {
+                val serviceStatus by FieldServiceStatusBoard.status.collectAsState()
+                val hosts by discoveredHosts.collectAsState()
+                val readinessState by readiness.collectAsState()
+                val phoneNameState by phoneName.collectAsState()
+                FieldApp(serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView, phoneNameState)
+            }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -146,8 +172,22 @@ class FieldMainActivity : ComponentActivity() {
         startWhenPermitted(request)
     }
 
+    private fun buildAppServices(stores: FieldProcessStores, nsdBrowser: AndroidNsdHostBrowser) = FieldAppServices(
+        sessionEntry = AndroidSessionEntryCoordinator(
+            this, appConfiguration, stores.settingsStore, nsdBrowser.discoveredSessions,
+            launchSession = ::startWhenPermitted,
+            stopSession = { FieldCaptureForegroundService.stop(this) },
+            scope = lifecycleScope,
+        ),
+        settingsStore = stores.settingsStore,
+        modelStore = stores.modelStore,
+        settingsValidator = stores.settingsValidator,
+        classifierChainEditor = RustClassifierChainEditor,
+        appVersionText = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+    )
+
     private fun uiActions() = FieldAppActions(
-        onStartCapture = { startWhenPermitted(FieldLaunchRequest.Capture) },
+        onStartCapture = { startWhenPermitted(FieldLaunchRequest.Capture(settingsLaunchParameters(SessionLaunchRole.SOLO_CAPTURE, defaultRunId("capture")))) },
         onStopService = { FieldCaptureForegroundService.stop(this) },
         onStartChirpLab = { role ->
             val parameters = ChirpLabRunParameters.defaults(appConfiguration.chirpLab, defaultRunId("chirp-${role.wireName}"), role)
@@ -158,23 +198,32 @@ class FieldMainActivity : ComponentActivity() {
             startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, "${host.hostAddress}:${host.port}", host.sessionIdHex))
         },
         onJoinTypedAddress = { address -> startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, address.trim(), null)) },
-        onPhoneNameChanged = { edited -> phoneName.value = phoneNamePreferences.save(edited) },
+        onPhoneNameChanged = { edited -> savePhoneName(edited) },
         onRequestPermissions = {
             val missing = requiredRuntimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
             if (missing.isNotEmpty()) permissionRequest.launch(missing.toTypedArray())
         },
     )
 
+    /** Home's name field: the settings store (what UI launches send) and the legacy preference (scripted runs). */
+    private fun savePhoneName(edited: String) {
+        val saved = phoneNamePreferences.save(edited)
+        phoneName.value = saved
+        val stores = processStores ?: return
+        lifecycleScope.launch { stores.settingsStore.updateDevicePreferences { it.copy(phoneName = saved) } }
+    }
+
     private fun sessionRequest(role: SessionLaunchRole, hostAddress: String? = null, sessionIdHex: String? = null) =
         FieldLaunchRequest.Session(
-            SessionLaunchParameters(
-                role = role,
+            settingsLaunchParameters(role, defaultRunId("session-${role.wireName}")).copy(
                 hostAddress = hostAddress,
                 expectedSessionIdHex = sessionIdHex,
-                airTemperatureC = appConfiguration.session.defaultAirTemperatureC,
-                runId = defaultRunId("session-${role.wireName}"),
-            )
+            ),
         )
+
+    /** Content is set only after the stores open, so every UI action finds them. */
+    private fun settingsLaunchParameters(role: SessionLaunchRole, runId: String) =
+        sessionLaunchParametersFromSettings(checkNotNull(processStores).settingsStore.settings.value, role, runId)
 
     private fun startWhenPermitted(request: FieldLaunchRequest) {
         val missing = requiredRuntimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
@@ -205,4 +254,10 @@ class FieldMainActivity : ComponentActivity() {
         hostBrowser = null
         super.onDestroy()
     }
+}
+
+private fun FieldLaunchRequest.sessionTransport() = when (this) {
+    is FieldLaunchRequest.Session -> parameters.effectiveTransport
+    is FieldLaunchRequest.Capture -> parameters.effectiveTransport
+    is FieldLaunchRequest.ChirpLab -> null
 }

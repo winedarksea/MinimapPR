@@ -2,6 +2,7 @@ package com.minimappr.field.android
 
 import android.Manifest
 import android.os.SystemClock
+import com.minimappr.field.FieldAppConfiguration
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,7 +47,7 @@ class FieldAppSmokeTest {
     fun appLaunchesServiceStartsAndFfiAnswers() {
         assertEquals(expectedFfiSurfaceVersion, fieldFfiSurfaceVersion())
         ActivityScenario.launch(FieldMainActivity::class.java).use { scenario ->
-            scenario.onActivity { activity -> FieldCaptureForegroundService.start(activity, FieldLaunchRequest.Capture.toExtras()) }
+            scenario.onActivity { activity -> FieldCaptureForegroundService.start(activity, FieldLaunchRequest.Capture(defaultSoloLaunchParameters(FieldAppConfiguration())).toExtras()) }
             val running = awaitStatus {
                 it.serviceState == FieldCaptureServiceState.RUNNING && (it.session?.capturedSampleCount ?: 0) > 0 && it.session?.picture != null
             }

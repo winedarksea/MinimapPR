@@ -5,7 +5,7 @@ import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /** Records what a relay transport hands its device. */
-class RecordingTransportListener : FieldLanTransportListener {
+class RecordingTransportListener : FieldSessionTransportListener {
     val envelopes = ConcurrentLinkedQueue<ByteArray>()
     val linkStates = ConcurrentLinkedQueue<Boolean>()
 

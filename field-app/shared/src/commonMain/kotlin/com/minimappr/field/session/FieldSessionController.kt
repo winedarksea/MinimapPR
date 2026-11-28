@@ -13,7 +13,9 @@ import com.minimappr.field.ffi.FieldDeviceSetup
 import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldMeshDevice
 import com.minimappr.field.ffi.FieldMeshTuning
+import com.minimappr.field.ffi.FieldSessionClassifierMember
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldStage1Event
 import com.minimappr.field.ffi.FieldSyncStatus
@@ -21,9 +23,9 @@ import com.minimappr.field.playback.ChirpPlaybackPort
 import com.minimappr.field.recording.DiscardingFieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventTypes
-import com.minimappr.field.transport.FieldLanTransport
 import com.minimappr.field.transport.FieldLanTransportCounters
-import com.minimappr.field.transport.FieldLanTransportListener
+import com.minimappr.field.transport.FieldSessionTransport
+import com.minimappr.field.transport.FieldSessionTransportListener
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -53,6 +55,8 @@ data class FieldSessionStatus(
     val classification: FieldSessionClassificationCounters = FieldSessionClassificationCounters(),
     /** Latest polled `session_picture()`; null until the first poll. */
     val picture: FieldSessionPicture? = null,
+    /** Session-wide settings this phone runs (`session_settings()`): the host's on a joiner; null before they arrive. */
+    val sessionSettings: FieldSessionSettings? = null,
 )
 
 /** Classification seam counters, since the controller started. */
@@ -70,8 +74,8 @@ private const val NOTICE_HISTORY_LENGTH = 8
 private const val PEER_RUNS_DIFFERENT_APP_BUILD_TEXT = "Other phone runs a different app build: install the same build on every phone"
 
 /**
- * Owns one [FieldMeshDevice] and wires it to capture (pushed in), a LAN
- * transport, a chirp speaker and a ~20 ms tick loop. Platform-neutral: the
+ * Owns one [FieldMeshDevice] and wires it to capture (pushed in), a session
+ * transport (LAN or relay), a chirp speaker and a ~20 ms tick loop. Platform-neutral: the
  * Android service and the JVM loopback test drive the same class.
  *
  * Time: every device call takes [monotonicNanoTime] (System.nanoTime, the
@@ -86,14 +90,16 @@ class FieldSessionController(
     deviceSetup: FieldDeviceSetup,
     tuning: FieldMeshTuning,
     private val sessionConfiguration: FieldSessionConfiguration,
-    private val transport: FieldLanTransport?,
+    private val transport: FieldSessionTransport?,
     private val playback: ChirpPlaybackPort?,
     private val monotonicNanoTime: () -> Long,
     private val eventLog: FieldRunEventLog = DiscardingFieldRunEventLog,
     /** Null: no classifier on this phone (Stage-1 only; windows are counted, not classified). */
     private val classificationSink: FieldClassificationWindowSink? = null,
+    /** Host (and solo) only: the enabled chain members it publishes as session settings; joiners pass null. */
+    sessionClassifierMembers: List<FieldSessionClassifierMember>? = null,
 ) : CaptureBlockSink, AutoCloseable {
-    val device = FieldMeshDevice(deviceSetup, tuning, monotonicNanoTime())
+    val device = FieldMeshDevice(deviceSetup, tuning, monotonicNanoTime(), sessionClassifierMembers)
     private val mutableStatus = MutableStateFlow(FieldSessionStatus(isHost = deviceSetup.role == com.minimappr.field.ffi.FieldDeviceRole.HOST))
     val status: StateFlow<FieldSessionStatus> = mutableStatus.asStateFlow()
     private val emissionsScheduled = atomic(0L)
@@ -108,7 +114,7 @@ class FieldSessionController(
     private var lastLoggedRoundId: UInt? = null
     private val jobs = mutableListOf<Job>()
 
-    private val transportListener = object : FieldLanTransportListener {
+    private val transportListener = object : FieldSessionTransportListener {
         override fun onEnvelopeReceived(envelope: ByteArray) {
             if (closed.value) return
             val actions = runCatching { device.receiveEnvelope(monotonicNanoTime(), envelope) }
@@ -236,7 +242,7 @@ class FieldSessionController(
     private fun dispatch(actions: List<FieldDeviceAction>) {
         for (action in actions) {
             when (action) {
-                is FieldDeviceAction.SendEnvelope -> transport?.send(action.recipientNodeId, action.envelope)
+                is FieldDeviceAction.SendEnvelope -> transport?.send(action.recipientNodeId, action.envelope, action.isBulkTraffic)
                 is FieldDeviceAction.EmitChirp -> emitChirp(action)
                 is FieldDeviceAction.UserNotice -> recordDeviceNotice(action.notice)
                 is FieldDeviceAction.HostRoleChanged -> mutableStatus.update { it.copy(isHost = action.isHost) }
@@ -284,6 +290,7 @@ class FieldSessionController(
         mutableStatus.update { current ->
             current.copy(
                 sync = sync,
+                sessionSettings = device.sessionSettings(),
                 transport = transport?.counters() ?: FieldLanTransportCounters(),
                 capturedSampleCount = device.nextDeviceSampleIndex().toLong(),
                 stage1TriggersOpened = stage1TriggersOpened.value,

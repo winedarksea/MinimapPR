@@ -6,10 +6,12 @@ import android.util.Log
 import androidx.annotation.RequiresPermission
 import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.audio.AndroidDuplexAudioRig
+import com.minimappr.field.audio.DuplexAudioStartException
 import com.minimappr.field.capture.CaptureBlockSink
 import com.minimappr.field.capture.FanOutCaptureBlockSink
+import com.minimappr.field.capture.toForcedAudioSource
 import com.minimappr.field.chirplab.AndroidDeviceConditionMonitor
-import com.minimappr.field.chirplab.AndroidDeviceSurvey
+import com.minimappr.field.chirplab.ChirpLabCaptureSource
 import com.minimappr.field.chirplab.ChirpLabWireNames
 import com.minimappr.field.chirplab.fieldPlatformName
 import com.minimappr.field.classify.BirdnetV3OnnxClassifier
@@ -19,27 +21,34 @@ import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.loadBirdnetV3NameLookup
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
+import com.minimappr.field.models.FileBackedFieldModelStore
 import com.minimappr.field.recording.DiscardingFieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventLog
 import com.minimappr.field.recording.FieldRunRecording
-import com.minimappr.field.transport.FieldLanTransport
+import com.minimappr.field.session.entry.SessionEntryFailure
+import com.minimappr.field.session.entry.SessionEntryPreparationStep
+import com.minimappr.field.session.entry.SessionEntryState
+import com.minimappr.field.session.entry.SessionTransportKind
 import com.minimappr.field.transport.KtorHostWebSocketServer
-import com.minimappr.field.transport.KtorJoinerWebSocketClient
 import com.minimappr.field.transport.createAndroidWebSocketHttpClient
-import com.minimappr.field.transport.parseHostAndPort
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import com.minimappr.field.ffi.FieldSessionTransport as FfiFieldSessionTransport
 
 private const val LOG_TAG = "FieldSessionRunner"
 private const val NSD_SERVICE_NAME_PREFIX = "minimappr-"
-private const val MODEL_DEFAULT_CHANNEL_LABEL = "model_default"
 
 /** Core headroom scale: 1 = cool, 0 = throttling imminent (`ThermalConfig`). */
 private const val CORE_HEADROOM_COOL = 1f
@@ -53,18 +62,24 @@ internal fun coreHeadroomFromAndroidThermalHeadroom(androidHeadroom: Float): Flo
     (CORE_HEADROOM_COOL - androidHeadroom).coerceIn(0f, CORE_HEADROOM_COOL)
 
 /**
- * Android wiring for one LAN session (or the solo CAPTURE node): identity,
- * NSD, Ktor transport, duplex audio rig and the platform-neutral
- * [FieldSessionController]. Start order matters: the controller (and its
+ * Android wiring for one session (LAN or relay) or the solo CAPTURE node:
+ * transport + identity ([FieldSessionTransportOpener]), NSD, duplex audio
+ * rig and the platform-neutral [FieldSessionController].
+ *
+ * Start order matters: every network step that can fail (relay register,
+ * join-code exchange) runs before audio, so a wrong code fails cleanly with
+ * a typed [SessionEntryFailure] in [entryState]. The controller (and its
  * transport) exist before capture starts, so no block reaches a missing
  * device; the duplex start then gives the device capture anchors and the
  * playback engine its first timestamp before any EmitChirp can arrive.
  *
+ * Inputs come only from [parameters] (never the settings store), so a
+ * scripted run keeps FFI defaults unless its extras say otherwise.
+ *
  * Classification: when the BirdNET files are present this phone declares
  * `can_classify` (joining the host's duty rota) and runs a
  * [FieldSessionClassifierBridge]; the model loads lazily on the first
- * on-duty window and is released at stop. Solo (CAPTURE) classifies the
- * same way: it is a one-phone host, always on duty.
+ * on-duty window and is released at stop.
  */
 class AndroidFieldSessionRunner(
     private val context: Context,
@@ -72,10 +87,19 @@ class AndroidFieldSessionRunner(
     val parameters: SessionLaunchParameters,
     private val appVersion: String,
     private val chirpLabRootDirectory: File?,
+    /** For `available_classifier_model_ids`: refreshed at start so an adb push is seen. */
+    private val modelStore: FileBackedFieldModelStore,
 ) {
     private val sessionConfiguration = configuration.session
     private val mutableController = MutableStateFlow<FieldSessionController?>(null)
     val controller: StateFlow<FieldSessionController?> = mutableController.asStateFlow()
+    private val mutableEntryState = MutableStateFlow<SessionEntryState>(
+        SessionEntryState.Preparing(SessionEntryPreparationStep.CHECKING_NETWORK, parameters.effectiveTransport),
+    )
+
+    /** Session entry for the Start flow and the `SESSION_ENTRY` dumpsys line; set before any controller exists. */
+    val entryState: StateFlow<SessionEntryState> = mutableEntryState.asStateFlow()
+    @Volatile private var opened: OpenedSessionTransport? = null
     private var rig: AndroidDuplexAudioRig? = null
     private var recording: FieldRunRecording? = null
     private var advertiser: AndroidNsdHostAdvertiser? = null
@@ -94,9 +118,37 @@ class AndroidFieldSessionRunner(
     val captureSourceName: String? get() = rig?.capture?.activeAudioSourceName
     val playbackPerformanceMode: String? get() = rig?.playback?.performanceModeName
 
+    /** Throws after recording a [SessionEntryState.Failed]; the service shows it and stops. */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     suspend fun start(scope: CoroutineScope) {
-        val (identity, transport) = identityAndTransport(scope)
+        try {
+            startSession(scope)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            val reason = if (failure is DuplexAudioStartException) SessionEntryFailure.AudioStartFailed(failure.message) else failure.toSessionEntryFailure()
+            mutableEntryState.value = SessionEntryState.Failed(reason, parameters.effectiveTransport)
+            throw failure
+        }
+    }
+
+    /** Host over the relay: "new code". Throws when the relay is unreachable (the old code stays valid). */
+    suspend fun reissueJoinCode() {
+        val hosted = checkNotNull(opened?.relayHost) { "only a relay host has a join code" }
+        hosted.joinCodes.reissue()
+    }
+
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    private suspend fun startSession(scope: CoroutineScope) {
+        val chainJson = parameters.effectiveClassifierChainJson()
+        val transportOpener = FieldSessionTransportOpener(
+            sessionConfiguration, { createAndroidWebSocketHttpClient(sessionConfiguration) }, scope, ::discoverFirstLanHost,
+            onPreparationStep = { step, transport -> mutableEntryState.value = SessionEntryState.Preparing(step, transport) },
+            diagnosticLog = { Log.i(LOG_TAG, it) },
+        )
+        val openedTransport = transportOpener.open(parameters).also { opened = it }
+        val identity = openedTransport.identity
+        mutableEntryState.value = SessionEntryState.Preparing(SessionEntryPreparationStep.STARTING_AUDIO, parameters.effectiveTransport)
         val tuning = parameters.meshTuning()
         val runRecording = if (parameters.shadowRecording && chirpLabRootDirectory != null) {
             FieldRunRecording(File(chirpLabRootDirectory, parameters.runId), configuration.capture.captureSampleRateHz, configuration.chirpLab, scope)
@@ -107,10 +159,10 @@ class AndroidFieldSessionRunner(
         val eventLog: FieldRunEventLog = runRecording ?: DiscardingFieldRunEventLog
         lateinit var sessionController: FieldSessionController
         val deviceSink = CaptureBlockSink { block -> sessionController.onCaptureBlock(block) }
-        val sinks = listOfNotNull(deviceSink, runRecording)
         val isSolo = parameters.role == SessionLaunchRole.SOLO_CAPTURE
         val duplexRig = AndroidDuplexAudioRig(
-            context, configuration, FanOutCaptureBlockSink(sinks), eventLog, forcedAudioSource = null,
+            context, configuration, FanOutCaptureBlockSink(listOfNotNull(deviceSink, runRecording)), eventLog,
+            forcedAudioSource = ChirpLabCaptureSource.fromWireName(parameters.captureSourceWireName)?.toForcedAudioSource(),
             emissionChannelLabel = tuning.chirpOutputChannel?.let(ChirpLabWireNames::channelName) ?: MODEL_DEFAULT_CHANNEL_LABEL,
             emissionLevelDbfs = tuning.chirpPeakDbfs,
             onCaptureTimestamp = { sample -> sessionController.onCaptureTimestamp(sample.anchor.framePosition, sample.anchor.nanoTime) },
@@ -133,13 +185,23 @@ class AndroidFieldSessionRunner(
             val labelsFile = File(BirdnetV3OnnxClassifier.modelDirectory(context, configuration.classifier), configuration.classifier.labelsFileName)
             loadBirdnetV3NameLookup(labelsFile)?.let { mutableSpeciesNames.value = it }
         }
+        val availableModelIds = withContext(Dispatchers.IO) {
+            modelStore.refresh()
+            availableClassifierModelIds(modelStore.members.value, chainJson)
+        }
         val setup = identity.deviceSetup(
             fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
-            displayName = AndroidPhoneNamePreferences(context, configuration.identity).load(),
+            displayName = effectiveDisplayName(),
+        ).copy(
+            transport = if (parameters.effectiveTransport == SessionTransportKind.CLOUD_RELAY) FfiFieldSessionTransport.CLOUD_RELAY else null,
+            availableClassifierModelIds = availableModelIds,
         )
+        // Hosts (and solo, a one-phone host) publish their chain; joiners follow the host's.
+        val publishesSessionMembers = parameters.role != SessionLaunchRole.JOIN
         sessionController = FieldSessionController(
-            setup, tuning, sessionConfiguration, transport, if (isSolo) null else duplexRig.playback, System::nanoTime, eventLog,
+            setup, tuning, sessionConfiguration, openedTransport.transport, if (isSolo) null else duplexRig.playback, System::nanoTime, eventLog,
             classificationSink = bridge,
+            sessionClassifierMembers = if (publishesSessionMembers) hostSessionClassifierMembers(chainJson) else null,
         )
         // Worker before capture: the first on-duty window must find it accepting.
         bridge?.start()
@@ -147,65 +209,55 @@ class AndroidFieldSessionRunner(
         sessionController.start(scope)
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
-        if (identity.role == com.minimappr.field.ffi.FieldDeviceRole.HOST && transport is KtorHostWebSocketServer) {
-            advertiser = AndroidNsdHostAdvertiser(context, sessionConfiguration).also {
-                it.register("$NSD_SERVICE_NAME_PREFIX${fieldPlatformName()}", transport.boundPort, identity.nodeId, identity.sessionIdHex)
-            }
-        }
+        followEntryState(scope, sessionController)
+        val transport = openedTransport.transport
+        if (transport is KtorHostWebSocketServer && transport.advertisesLocally) advertise(identity, transport)
         conditionMonitor = AndroidDeviceConditionMonitor(
             context, configuration.chirpLab, eventLog, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
             onThermalHeadroom = { androidHeadroom -> sessionController.onThermalHeadroom(coreHeadroomFromAndroidThermalHeadroom(androidHeadroom)) },
             onAttitude = sessionController::onAttitude,
         ).also { it.start(scope) }
-        runRecording?.writeSessionJson(
-            AndroidDeviceSurvey(context).sessionJson(
-                runId = parameters.runId,
-                role = parameters.role.wireName,
-                mode = "session",
-                schedule = {
-                    put("period_ms", tuning.periodicRoundIntervalMs.toLong())
-                    put("lead_ms", tuning.scheduleLeadTimeMs.toLong())
-                    put("slot_ms", tuning.slotDurationMs.toLong())
-                    putObject("waveform") {
-                        put("kind", ChirpLabWireNames.waveformKindName(tuning.waveform.kind))
-                        put("band_low_hz", tuning.waveform.bandLowHz)
-                        put("band_high_hz", tuning.waveform.bandHighHz)
-                        put("duration_s", tuning.waveform.durationS)
-                    }
-                    put("channel", tuning.chirpOutputChannel?.let(ChirpLabWireNames::channelName) ?: MODEL_DEFAULT_CHANNEL_LABEL)
-                    put("level_dbfs", tuning.chirpPeakDbfs)
-                    put("air_temperature_c", tuning.airTemperatureC)
-                    put("node_id", identity.nodeId.toLong())
-                },
-                paths = duplexRig.audioPathFacts("default"),
-                activeMicrophones = duplexRig.activeMicrophones(),
-                startedNanoTime = duplexRig.startedNanoTime,
-                startedWallClockMilliseconds = duplexRig.startedWallClockMilliseconds,
-            )
-        )
+        runRecording?.writeSessionSurvey(context, parameters, tuning, identity, duplexRig)
     }
 
-    private suspend fun identityAndTransport(scope: CoroutineScope): Pair<FieldSessionIdentity, FieldLanTransport?> =
-        when (parameters.role) {
-            SessionLaunchRole.SOLO_CAPTURE -> FieldSessionIdentity.newHost() to null
-            SessionLaunchRole.HOST -> {
-                val identity = FieldSessionIdentity.newHost()
-                identity to KtorHostWebSocketServer(identity.nodeId, sessionConfiguration, diagnosticLog = { Log.i(LOG_TAG, it) })
-            }
-            SessionLaunchRole.JOIN -> {
-                val (address, sessionIdHex) = parameters.hostAddress?.let { it to parameters.expectedSessionIdHex } ?: discoverFirstHost()
-                val (hostName, port) = parseHostAndPort(address, sessionConfiguration.hostListenPort)
-                    ?: throw IllegalArgumentException("host address '$address' is not ip:port")
-                val identity = FieldSessionIdentity.newJoiner(parseSessionIdHex(sessionIdHex))
-                identity to KtorJoinerWebSocketClient(
-                    hostName, port, sessionConfiguration, { createAndroidWebSocketHttpClient(sessionConfiguration) }, scope,
-                    diagnosticLog = { Log.i(LOG_TAG, it) },
-                )
+    /** Launch extra / UI name; a scripted run without one keeps the legacy saved name, as before settings. */
+    private fun effectiveDisplayName(): String =
+        parameters.displayName ?: AndroidPhoneNamePreferences(context, configuration.identity).load()
+
+    /** Entry state (and the advertised member count) from the live session from here on. */
+    private fun followEntryState(scope: CoroutineScope, sessionController: FieldSessionController) {
+        val transportKind = parameters.effectiveTransport ?: SessionTransportKind.LOCAL_WIFI
+        val relayHost = opened?.relayHost
+        val relayFacts = if (relayHost == null) {
+            flowOf(null)
+        } else {
+            combine(relayHost.joinCodes.display, relayHost.transport.state) { _, relayState -> relayHostEntryFacts(relayHost, relayState) }
+        }
+        val listenPort = (opened?.transport as? KtorHostWebSocketServer)?.boundPort ?: sessionConfiguration.hostListenPort
+        scope.launch {
+            combine(sessionController.status, relayFacts) { status, facts ->
+                runningSessionEntryState(parameters.role, transportKind, status, lanJoinAddresses(listenPort), facts)
+            }.collect { state ->
+                if (mutableEntryState.value is SessionEntryState.Failed) return@collect
+                mutableEntryState.value = state
+                if (state is SessionEntryState.HostingWifi) advertiser?.updateMemberCount(state.memberCount)
             }
         }
+    }
 
-    /** Join without an address: the first NSD host found, insisting on its session id. */
-    private suspend fun discoverFirstHost(): Pair<String, String?> {
+    /** LAN host only: relay sessions are never advertised (joined by code). */
+    private fun advertise(identity: FieldSessionIdentity, server: KtorHostWebSocketServer) {
+        val memberCount = (mutableEntryState.value as? SessionEntryState.HostingWifi)?.memberCount ?: 1
+        advertiser = AndroidNsdHostAdvertiser(context, sessionConfiguration).also {
+            it.register(
+                "$NSD_SERVICE_NAME_PREFIX${fieldPlatformName()}", server.boundPort, identity.nodeId, identity.sessionIdHex,
+                hostDisplayName = effectiveDisplayName(), appVersion = appVersion, memberCount = memberCount,
+            )
+        }
+    }
+
+    /** LAN join without an address: the first NSD host found, insisting on its session id. */
+    private suspend fun discoverFirstLanHost(): DiscoveredLanHostAddress {
         val found = CompletableDeferred<DiscoveredFieldHost>()
         val nsdBrowser = AndroidNsdHostBrowser(context, sessionConfiguration) { hosts -> hosts.firstOrNull()?.let(found::complete) }
         browser = nsdBrowser
@@ -213,12 +265,12 @@ class AndroidFieldSessionRunner(
         val host = withTimeoutOrNull(sessionConfiguration.nsdAutoJoinTimeoutMilliseconds) { found.await() }
         nsdBrowser.stop()
         browser = null
-        host ?: throw IllegalStateException("no Field host found by NSD within ${sessionConfiguration.nsdAutoJoinTimeoutMilliseconds} ms")
+        host ?: throw SessionEntryFailedException(SessionEntryFailure.NoHostFound)
         Log.i(LOG_TAG, "joining NSD host ${host.serviceName} at ${host.hostAddress}:${host.port}")
-        return "${host.hostAddress}:${host.port}" to host.sessionIdHex
+        return DiscoveredLanHostAddress("${host.hostAddress}:${host.port}", host.sessionIdHex)
     }
 
-    /** Idempotent. Audio first (playback outcomes still reach the device), then device and files. */
+    /** Idempotent. Audio first (playback outcomes still reach the device), then device, transport and files. */
     fun stop() {
         browser?.stop()
         browser = null
@@ -231,8 +283,30 @@ class AndroidFieldSessionRunner(
         // After capture stops (no new windows); joins the in-flight inference
         // (bounded) and the worker thread releases the model.
         classifierBridge?.stop()
-        mutableController.value?.close()
+        // The controller owns the transport once built; before that the opener's result does.
+        val runningController = mutableController.value
+        runningController?.close()
+        val openedTransport = opened
+        opened = null
+        when {
+            openedTransport?.relayHost != null -> retireRelayJoinCodeAndClose(openedTransport)
+            runningController == null -> openedTransport?.close()
+        }
         recording?.close()
         recording = null
+        if (mutableEntryState.value !is SessionEntryState.Failed) mutableEntryState.value = SessionEntryState.Idle
+    }
+
+    /**
+     * Revokes the relay host's join code at the Worker so it cannot be
+     * resolved after the session ends, then closes its HTTP client. Off the
+     * caller's thread: stop() runs on the main thread and must not block on
+     * HTTP; the API client's own timeout bounds it.
+     */
+    private fun retireRelayJoinCodeAndClose(openedTransport: OpenedSessionTransport) {
+        val hosted = checkNotNull(openedTransport.relayHost)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { hosted.retireJoinCodeAndClose() }.onFailure { Log.w(LOG_TAG, "join code retire failed: $it") }
+        }
     }
 }

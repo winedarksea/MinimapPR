@@ -22,7 +22,10 @@ import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.SessionLaunchParameters
-import com.minimappr.field.session.SessionLaunchRole
+import com.minimappr.field.session.entry.SessionEntryFailure
+import com.minimappr.field.session.entry.SessionEntryPermission
+import com.minimappr.field.session.entry.SessionEntryState
+import com.minimappr.field.session.entry.toSessionEntryDumpsysLine
 import com.minimappr.field.ui.notificationSpecies
 import com.minimappr.field.ui.rendersSameAs
 import com.minimappr.field.ui.withAgeText
@@ -60,7 +63,8 @@ private const val MILLISECONDS_PER_SECOND = 1_000L
  * Wi-Fi locks against power-save latency spikes.
  *
  * `dumpsys activity service .../.FieldCaptureForegroundService` prints
- * `CHIRP_LAB_STATUS {json}` / `SYNC_STATUS {json}` for the laptop scripts.
+ * `FIELD_SERVICE`, `SESSION_ENTRY` and `CHIRP_LAB_STATUS` / `SYNC_STATUS` /
+ * `SESSION_PICTURE` lines for the laptop scripts.
  */
 class FieldCaptureForegroundService : Service() {
     private val appConfiguration = FieldAppConfiguration()
@@ -82,12 +86,18 @@ class FieldCaptureForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val request = parseFieldLaunchRequest(intent?.extras, appConfiguration) ?: FieldLaunchRequest.Capture
+        val request = parseFieldLaunchRequest(intent?.extras, appConfiguration)
+            ?: FieldLaunchRequest.Capture(defaultSoloLaunchParameters(appConfiguration))
         if (activeRun != null) stopActiveRun()
         FieldServiceStatusBoard.update {
             it.copy(serviceState = FieldCaptureServiceState.STARTING, mode = request.mode, failureReason = null, chirpLab = null, session = null)
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            request.sessionParametersOrNull()?.let { parameters ->
+                FieldSessionEntryBoard.publish(
+                    SessionEntryState.Failed(SessionEntryFailure.PermissionDenied(SessionEntryPermission.MICROPHONE), parameters.effectiveTransport),
+                )
+            }
             failAndStop("RECORD_AUDIO not granted")
             return START_NOT_STICKY
         }
@@ -112,15 +122,13 @@ class FieldCaptureForegroundService : Service() {
         is FieldLaunchRequest.ChirpLab ->
             ChirpLabServiceRun(ChirpLabController(this, appConfiguration, request.parameters, chirpLabRootDirectory(this)))
         is FieldLaunchRequest.Session -> SessionServiceRun(this, appConfiguration, request.parameters, BuildConfig.VERSION_NAME)
-        FieldLaunchRequest.Capture -> SessionServiceRun(
-            this, appConfiguration,
-            SessionLaunchParameters(
-                role = SessionLaunchRole.SOLO_CAPTURE,
-                airTemperatureC = appConfiguration.session.defaultAirTemperatureC,
-                runId = defaultRunId("capture"),
-            ),
-            BuildConfig.VERSION_NAME,
-        )
+        is FieldLaunchRequest.Capture -> SessionServiceRun(this, appConfiguration, request.parameters, BuildConfig.VERSION_NAME)
+    }
+
+    private fun FieldLaunchRequest.sessionParametersOrNull(): SessionLaunchParameters? = when (this) {
+        is FieldLaunchRequest.Session -> parameters
+        is FieldLaunchRequest.Capture -> parameters
+        is FieldLaunchRequest.ChirpLab -> null
     }
 
     private fun startRun(request: FieldLaunchRequest) {
@@ -235,6 +243,8 @@ class FieldCaptureForegroundService : Service() {
     override fun dump(fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
         val status = FieldServiceStatusBoard.status.value
         writer.println("FIELD_SERVICE {\"state\":\"${status.serviceState}\",\"mode\":\"${status.mode?.wireName}\"}")
+        // Every dump, run or not: a relay host's join code is needed before its controller exists.
+        writer.println(FieldSessionEntryBoard.state.value.toSessionEntryDumpsysLine())
         activeRun?.dumpLines()?.forEach(writer::println)
         if (activeRun == null) status.chirpLab?.let { writer.println("${FieldDumpPrefixes.CHIRP_LAB_STATUS} ${it.toJson()}") }
     }

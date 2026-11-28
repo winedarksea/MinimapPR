@@ -9,9 +9,8 @@ import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.classify.BirdnetV3OnnxClassifier
 import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.classify.wireName
+import com.minimappr.field.session.lanJoinAddresses
 import com.minimappr.field.ui.FieldReadiness
-import java.net.Inet4Address
-import java.net.NetworkInterface
 
 /**
  * Builds the Home readiness card. Cheap enough to poll every couple of
@@ -29,7 +28,7 @@ class FieldReadinessProbe(private val context: Context, private val configuratio
             classifierModelPresent = availability !is FieldClassifierAvailability.ModelMissing,
             classifierModelDirectory = BirdnetV3OnnxClassifier.modelDirectory(context, configuration.classifier).absolutePath,
             wifiConnected = wifiConnected(),
-            joinAddresses = lanIpv4Addresses().map { "$it:${configuration.session.hostListenPort}" },
+            joinAddresses = lanJoinAddresses(configuration.session.hostListenPort),
         )
     }
 
@@ -40,19 +39,4 @@ class FieldReadinessProbe(private val context: Context, private val configuratio
         val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
         return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
-
-    /**
-     * Site-local IPv4 on any up, non-loopback interface: covers a Wi-Fi
-     * client and this phone's own hotspot (where the active network is
-     * cellular but the other phone joins our AP address).
-     */
-    private fun lanIpv4Addresses(): List<String> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
-            .flatMap { networkInterface -> networkInterface.inetAddresses.toList() }
-            .filterIsInstance<Inet4Address>()
-            .filter { it.isSiteLocalAddress }
-            .mapNotNull { it.hostAddress }
-            .distinct()
-    }.getOrDefault(emptyList())
 }

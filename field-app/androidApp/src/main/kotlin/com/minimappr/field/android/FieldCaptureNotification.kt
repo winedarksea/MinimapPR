@@ -49,7 +49,7 @@ internal object FieldCaptureNotification {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(context, CAPTURE_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_field_listening)
             .setContentTitle(newestBird?.title ?: context.getString(R.string.field_capture_notification_title))
             .setContentText(newestBird?.text ?: context.getString(R.string.field_capture_notification_text))
             .setOnlyAlertOnce(true)
