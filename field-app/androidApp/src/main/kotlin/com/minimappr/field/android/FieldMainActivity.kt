@@ -1,5 +1,6 @@
 package com.minimappr.field.android
 
+import androidx.activity.compose.BackHandler
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -115,14 +116,17 @@ class FieldMainActivity : ComponentActivity() {
             val stores = FieldProcessStoreHolder.stores(this@FieldMainActivity, appConfiguration)
             processStores = stores
             launch { stores.settingsStore.settings.collect { phoneName.value = it.device.phoneName } }
-            // Integration: FieldApp(..., services = checkNotNull(appServices)) once U4's parameter lands.
             appServices = buildAppServices(stores, nsdBrowser)
             setContent {
                 val serviceStatus by FieldServiceStatusBoard.status.collectAsState()
                 val hosts by discoveredHosts.collectAsState()
                 val readinessState by readiness.collectAsState()
                 val phoneNameState by phoneName.collectAsState()
-                FieldApp(serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView, phoneNameState)
+                FieldApp(
+                    serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView, phoneNameState,
+                    services = checkNotNull(appServices),
+                    platformBackHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
+                )
             }
         }
         lifecycleScope.launch {
