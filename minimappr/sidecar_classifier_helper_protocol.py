@@ -12,8 +12,11 @@ response ``{request_id, label, label_confidence, scores, features}`` or
 Negotiation is per request: v2 keys count only with ``protocol_version >= 2``;
 the helper answers with the v2 fields only to such a request, at
 ``min(requested, CLASSIFIER_HELPER_SUPPORTED_PROTOCOL_VERSION)``, so a v1
-sidecar sees exactly the v1 response. Plan package 1D implements pooling and
-segment rows; until then the helper truthfully reports ``mean`` and no rows.
+sidecar sees exactly the v1 response. The helper
+(``sidecar_classifier_helper.classify_helper_request``) runs a v2 request
+under its pooling scope (``classifiers/score_pooling.py``) and returns the
+composite's merged, time-ordered member rows; ``score_pooling_applied`` is the
+winning member's pooling (``mean`` when it could not pool).
 """
 
 from __future__ import annotations

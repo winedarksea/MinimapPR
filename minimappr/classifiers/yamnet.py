@@ -17,6 +17,15 @@ from minimappr.audio_processing.levels import apply_bounded_rms_gain, apply_leve
 from minimappr.audio_processing.profiles import (
     AudioProcessingProfile,
 )
+from minimappr.classifiers.score_pooling import (
+    DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
+    SCORE_POOLING_APPLIED_FEATURE_KEY,
+    SEGMENT_ROWS_FEATURE_KEY,
+    current_classifier_score_pooling_request,
+    frame_segment_rows,
+    pool_frame_scores,
+    segment_rows_to_wire,
+)
 from minimappr.classifiers.yamnet_model import (
     load_bundled_yamnet_model,
     yamnet_model_asset_directory,
@@ -28,6 +37,12 @@ logger = logging.getLogger(__name__)
 _YAMNET_TARGET_RMS = 0.10
 _YAMNET_MAX_INPUT_GAIN = 64.0
 _EPSILON = 1e-12
+_YAMNET_SAMPLE_RATE_HZ = 16_000
+_YAMNET_SCORES_MAP_TOP_K = 5
+# Model geometry (fixed by the published YAMNet graph, not tunables): each
+# score frame covers a 0.96 s patch, patches start every 0.48 s.
+YAMNET_FRAME_WINDOW_SECONDS = 0.96
+YAMNET_FRAME_HOP_SECONDS = 0.48
 
 # Bumped whenever `_prepare_waveform_for_yamnet` changes so embedding caches and
 # model metadata can invalidate on preprocessing drift (train/serve consistency).
@@ -124,8 +139,8 @@ class YAMNetClassifier(AudioClassifier):
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         waveform = samples.astype(np.float32)
-        if sample_rate_hz != 16000:
-            waveform = resample_poly(waveform, up=16000, down=sample_rate_hz).astype(np.float32)
+        if sample_rate_hz != _YAMNET_SAMPLE_RATE_HZ:
+            waveform = resample_poly(waveform, up=_YAMNET_SAMPLE_RATE_HZ, down=sample_rate_hz).astype(np.float32)
         waveform = _prepare_waveform_for_yamnet(
             waveform,
             target_rms=self._target_rms,
@@ -134,18 +149,36 @@ class YAMNetClassifier(AudioClassifier):
         )
 
         scores, embeddings, _ = self._model(waveform)
-        mean_scores = np.mean(scores.numpy(), axis=0)
-        top_idx = int(np.argmax(mean_scores))
-        top_conf = float(mean_scores[top_idx])
+        frame_scores = scores.numpy()
+        pooling_request = current_classifier_score_pooling_request()
+        # Mean (the default) dilutes a 30 ms gunshot across a long render;
+        # max_over_frames keeps each class's best frame.
+        pooled_scores = pool_frame_scores(frame_scores, pooling_request.pooling)
+        top_idx = int(np.argmax(pooled_scores))
+        top_conf = float(pooled_scores[top_idx])
 
         label = self._class_name(top_idx)
         if top_conf < self._min_confidence:
             label = "unknown"
 
-        top_k = np.argsort(mean_scores)[-5:][::-1]
-        scores_map = {self._class_name(int(index)): float(mean_scores[int(index)]) for index in top_k}
+        top_k = np.argsort(pooled_scores)[-_YAMNET_SCORES_MAP_TOP_K:][::-1]
+        scores_map = {self._class_name(int(index)): float(pooled_scores[int(index)]) for index in top_k}
 
         features: dict = {"model": "yamnet"}
+        if pooling_request != DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST:
+            features[SCORE_POOLING_APPLIED_FEATURE_KEY] = pooling_request.pooling.value
+        if pooling_request.segment_rows_requested:
+            features[SEGMENT_ROWS_FEATURE_KEY] = segment_rows_to_wire(
+                frame_segment_rows(
+                    frame_scores,
+                    class_names=[self._class_name(index) for index in range(frame_scores.shape[1])],
+                    frame_hop_seconds=YAMNET_FRAME_HOP_SECONDS,
+                    frame_window_seconds=YAMNET_FRAME_WINDOW_SECONDS,
+                    clip_duration_seconds=waveform.size / _YAMNET_SAMPLE_RATE_HZ,
+                    min_confidence=self._min_confidence,
+                    top_k=_YAMNET_SCORES_MAP_TOP_K,
+                )
+            )
         if self._keep_embeddings:
             embedding_frames = embeddings.numpy().astype(np.float32)
             features["embedding"] = np.mean(embedding_frames, axis=0).astype(np.float32)
