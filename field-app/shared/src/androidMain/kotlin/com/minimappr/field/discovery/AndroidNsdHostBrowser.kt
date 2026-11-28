@@ -7,6 +7,10 @@ import android.os.Build
 import android.util.Log
 import com.minimappr.field.FieldSessionConfiguration
 import com.minimappr.field.session.DiscoveredFieldHost
+import com.minimappr.field.session.entry.DiscoveredSession
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -21,12 +25,20 @@ private const val API_LEVEL_SERVICE_INFO_CALLBACK = 34
  * one-at-a-time limit); older releases (the A03s, API 33) use
  * `resolveService`, which fails with FAILURE_ALREADY_ACTIVE if two resolves
  * overlap, so those are queued and run one by one.
+ *
+ * Output: raw hosts through `onHostsChanged` and Join list rows (with
+ * build compatibility) on [discoveredSessions]. API 34+ also delivers TXT
+ * updates (member count) through the info callback.
  */
 class AndroidNsdHostBrowser(
     context: Context,
     private val configuration: FieldSessionConfiguration,
-    private val onHostsChanged: (List<DiscoveredFieldHost>) -> Unit,
+    private val localWireProtocolVersion: FieldWireProtocolVersion = localFieldWireProtocolVersion(),
+    private val onHostsChanged: (List<DiscoveredFieldHost>) -> Unit = {},
 ) {
+    private val mutableDiscoveredSessions = MutableStateFlow<List<DiscoveredSession>>(emptyList())
+    val discoveredSessions: StateFlow<List<DiscoveredSession>> = mutableDiscoveredSessions.asStateFlow()
+
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val mainExecutor = context.mainExecutor
     private val hostsByServiceName = ConcurrentHashMap<String, DiscoveredFieldHost>()
@@ -100,20 +112,20 @@ class AndroidNsdHostBrowser(
     private fun recordResolved(serviceInfo: NsdServiceInfo, addresses: List<InetAddress>) {
         // The LAN session is IPv4 in practice; link-local IPv6 needs a scope id.
         val address = addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull() ?: return
-        val attributes = serviceInfo.attributes
-        fun text(key: String) = attributes[key]?.let { String(it, Charsets.UTF_8) }
-        hostsByServiceName[serviceInfo.serviceName] = DiscoveredFieldHost(
+        hostsByServiceName[serviceInfo.serviceName] = DiscoveredFieldHost.fromTxtRecord(
             serviceName = serviceInfo.serviceName,
             hostAddress = address.hostAddress ?: return,
             port = serviceInfo.port,
-            sessionIdHex = text(FieldNsdTxtKeys.SESSION_ID),
-            hostNodeId = text(FieldNsdTxtKeys.HOST_NODE_ID)?.toUIntOrNull(),
-            protocolVersion = text(FieldNsdTxtKeys.PROTOCOL_VERSION),
+            record = FieldNsdTxtRecord.fromAttributes(serviceInfo.attributes),
         )
         publish()
     }
 
-    private fun publish() = onHostsChanged(hostsByServiceName.values.sortedBy { it.serviceName })
+    private fun publish() {
+        val hosts = hostsByServiceName.values.sortedBy { it.serviceName }
+        mutableDiscoveredSessions.value = discoveredSessionsFrom(hosts, localWireProtocolVersion)
+        onHostsChanged(hosts)
+    }
 
     fun stop() {
         discoveryListener?.let { runCatching { nsdManager.stopServiceDiscovery(it) } }
@@ -121,5 +133,6 @@ class AndroidNsdHostBrowser(
         serviceInfoCallbacks.values.forEach { runCatching { nsdManager.unregisterServiceInfoCallback(it) } }
         serviceInfoCallbacks.clear()
         hostsByServiceName.clear()
+        mutableDiscoveredSessions.value = emptyList()
     }
 }

@@ -1,0 +1,107 @@
+package com.minimappr.field.session.entry
+
+/** A runtime permission a session choice needs. */
+enum class SessionEntryPermission(val wireName: String) {
+    MICROPHONE("microphone"),
+    NOTIFICATIONS("notifications"),
+    LOCAL_NETWORK("local_network"),
+    NEARBY_WIFI_DEVICES("nearby_wifi_devices"),
+}
+
+/**
+ * Why entering a session failed. `wireName` is the SESSION_ENTRY
+ * `failure_reason`; `userFacingExplanation` is the sentence the Start flow
+ * shows (what happened and what to do).
+ */
+sealed interface SessionEntryFailure {
+    val wireName: String
+    val userFacingExplanation: String
+
+    /** The relay resolved the code but the secret digits were wrong. `remainingAttempts` is null when the relay does not say. */
+    data class WrongJoinCode(val remainingAttempts: Int?) : SessionEntryFailure {
+        override val wireName get() = "wrong_join_code"
+        override val userFacingExplanation get() =
+            "That code didn't match. Check it with the host and try again." +
+                (remainingAttempts?.let { " $it tries left." } ?: "")
+    }
+
+    data object JoinCodeMalformed : SessionEntryFailure {
+        override val wireName = "join_code_malformed"
+        override val userFacingExplanation = "A code is four letters, a dash and six digits, like K7QX-731904."
+    }
+
+    /** The relay no longer knows the code (expired, replaced or never issued; the relay cannot tell these apart). */
+    data object JoinCodeExpired : SessionEntryFailure {
+        override val wireName = "join_code_expired"
+        override val userFacingExplanation = "This code has expired. Ask the host for a new code."
+    }
+
+    /** Too many wrong attempts against this code; the host must issue a new one. */
+    data object JoinCodeExhausted : SessionEntryFailure {
+        override val wireName = "join_code_exhausted"
+        override val userFacingExplanation = "Too many wrong tries for this code. Ask the host to tap New code."
+    }
+
+    data object RelayNotConfigured : SessionEntryFailure {
+        override val wireName = "relay_not_configured"
+        override val userFacingExplanation = "No relay address is set. Add one in Settings to use cellular sessions."
+    }
+
+    data class RelayUnreachable(val detail: String?) : SessionEntryFailure {
+        override val wireName get() = "relay_unreachable"
+        override val userFacingExplanation get() = "Couldn't reach the session relay. Check your mobile data and try again."
+    }
+
+    data object NoInternetConnection : SessionEntryFailure {
+        override val wireName = "no_internet_connection"
+        override val userFacingExplanation = "This phone has no internet connection. Turn on mobile data or join a Wi-Fi network."
+    }
+
+    data object NoWifiNetwork : SessionEntryFailure {
+        override val wireName = "no_wifi_network"
+        override val userFacingExplanation = "Join a Wi-Fi network or turn on a hotspot first."
+    }
+
+    /** Join without an address: no host answered NSD in time. */
+    data object NoHostFound : SessionEntryFailure {
+        override val wireName = "no_host_found"
+        override val userFacingExplanation = "No session found on this Wi-Fi. Make sure the host has started one on the same network."
+    }
+
+    data class HostUnreachable(val detail: String?) : SessionEntryFailure {
+        override val wireName get() = "host_unreachable"
+        override val userFacingExplanation get() = "Couldn't connect to the host. Check you're both on the same Wi-Fi or hotspot."
+    }
+
+    /** The host runs another wire protocol and refuses the join. */
+    data object NeedsAppUpdate : SessionEntryFailure {
+        override val wireName = "needs_app_update"
+        override val userFacingExplanation = "The host is running a different version of the app. Update both phones to the same version."
+    }
+
+    data object HostEndedSession : SessionEntryFailure {
+        override val wireName = "host_ended_session"
+        override val userFacingExplanation = "The host ended the session."
+    }
+
+    data class PermissionDenied(val permission: SessionEntryPermission) : SessionEntryFailure {
+        override val wireName get() = "permission_denied"
+        override val userFacingExplanation get() = when (permission) {
+            SessionEntryPermission.MICROPHONE -> "The microphone permission is needed to listen. Allow it in system settings."
+            SessionEntryPermission.NOTIFICATIONS -> "The notification permission is needed to keep listening in the background."
+            SessionEntryPermission.LOCAL_NETWORK, SessionEntryPermission.NEARBY_WIFI_DEVICES ->
+                "The local network permission is needed to find and reach other phones on this Wi-Fi."
+        }
+    }
+
+    data class AudioStartFailed(val detail: String?) : SessionEntryFailure {
+        override val wireName get() = "audio_start_failed"
+        override val userFacingExplanation get() = "The microphone or speaker couldn't start. Close other apps using audio and try again."
+    }
+
+    /** Anything not classified above; `detail` carries the exception text for logs and bench output. */
+    data class Unexpected(val detail: String) : SessionEntryFailure {
+        override val wireName get() = "unexpected"
+        override val userFacingExplanation get() = "Something went wrong starting the session: $detail"
+    }
+}
