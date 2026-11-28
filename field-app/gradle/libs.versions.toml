@@ -22,6 +22,12 @@ ktor = "3.3.3"
 # On-phone BirdNET+ V3 (FP16 pruned, opset 18). Full AAR; the APK carries
 # only the ABIs in fieldapp.android.abis (arm64-v8a by default).
 onnxruntime-android = "1.31.1"
+# KMP Preferences DataStore (core artifact only: no Android-only wrapper), for
+# FieldUserSettings. 1.1.x is the first line with jvm + android + ios targets.
+androidx-datastore = "1.1.7"
+# Compose UI test for androidApp instrumentation; matches the androidx Compose
+# UI version Compose Multiplatform 1.9.0 resolves to.
+androidx-compose-ui-test = "1.9.0"
 
 android-compileSdk = "36"
 android-targetSdk = "36"
@@ -48,6 +54,9 @@ ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-websockets = { module = "io.ktor:ktor-client-websockets", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
+androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "androidx-datastore" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4", version.ref = "androidx-compose-ui-test" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "androidx-compose-ui-test" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime-android" }
 
 [plugins]
