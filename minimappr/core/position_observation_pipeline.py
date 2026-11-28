@@ -58,6 +58,7 @@ from minimappr.core.tracking_position_observation_methods import (
 
 if TYPE_CHECKING:
     from minimappr.core.fusion_stage_carriers import LocalizedCandidate
+    from minimappr.core.live_track_publisher import LiveTrackPublisher
     from minimappr.models import TrackState
 
 logger = logging.getLogger(__name__)
@@ -124,8 +125,11 @@ class PositionObservationPipeline:
         config: PositionObservationConfig,
         tracker_provider: Callable[[], Any],
         metrics_provider: Callable[[], Any],
+        live_track_publisher: "LiveTrackPublisher | None" = None,
     ) -> None:
         self._config = config
+        # Plan 3A: told about every track this pipeline moves, labels or retracts (live channel only).
+        self._live_track_publisher = live_track_publisher
         # Read per call: tests and runtime rebinding may replace the tracker.
         self._tracker_provider = tracker_provider
         self._metrics_provider = metrics_provider
@@ -220,6 +224,8 @@ class PositionObservationPipeline:
         """Stop the drain task and every held-fix deadline (shutdown)."""
         if self._drain_task is not None and not self._drain_task.done():
             self._drain_task.cancel()
+        if self._live_track_publisher is not None:
+            self._live_track_publisher.close()
         for entry in self._ledger.values():
             entry.cancel_held_deadline()
         self._held_release_queue.clear()
@@ -274,6 +280,20 @@ class PositionObservationPipeline:
         entry.track_id = outcome.track_id
         entry.started_track = outcome.started_track
         metrics.position_observations_applied += 1
+        self._publish_live_track(outcome.track_id)
+
+    def _publish_live_track(self, track_id: str | None) -> None:
+        # An injected tracker without the two-step API has no hidden/observed-track view to publish from.
+        if self._live_track_publisher is not None and self._tracker_has_two_step_api():
+            self._live_track_publisher.publish_track(track_id)
+
+    async def _retract_untouched_provisional_track(self, tracker: Any, track_id: str | None) -> bool:
+        if not await tracker.retract_untouched_provisional_track(track_id):
+            return False
+        self._metrics_provider().position_observation_provisional_tracks_retracted += 1
+        if self._live_track_publisher is not None:
+            self._live_track_publisher.track_retracted(track_id)
+        return True
 
     def _may_start_track(self, observation: PositionObservation) -> bool:
         return (
@@ -368,8 +388,7 @@ class PositionObservationPipeline:
                 return
             if entry.state is not SolveLedgerState.APPLIED or not entry.started_track:
                 return
-            if await tracker.retract_untouched_provisional_track(entry.track_id):
-                self._metrics_provider().position_observation_provisional_tracks_retracted += 1
+            await self._retract_untouched_provisional_track(tracker, entry.track_id)
             entry.started_track = False
 
     async def track_for_classified_solve(
@@ -385,6 +404,15 @@ class PositionObservationPipeline:
         category is not tracked (tracking mode ``none``), or when the fix was
         dropped (an abstention on a held fix) or its provisional track retracted.
         """
+        track = await self._resolve_track_for_classified_solve(solve_id, classified_update_kwargs)
+        if track is not None:
+            # The label may have revealed or re-labelled it: publish without waiting for the next fix.
+            self._publish_live_track(track.id)
+        return track
+
+    async def _resolve_track_for_classified_solve(
+        self, solve_id: str | None, classified_update_kwargs: dict[str, Any]
+    ) -> "TrackState | None":
         tracker = self._tracker_provider()
         entry = self._ledger.get(solve_id) if solve_id is not None else None
         if not isinstance(tracker, TrackManagerPositionObservationMethods):
@@ -436,8 +464,7 @@ class PositionObservationPipeline:
                 return await tracker.attach_classification_to_observed_track(
                     observed_track_id=entry.track_id, classified_update_kwargs=classified_update_kwargs
                 )
-            if entry.started_track and await tracker.retract_untouched_provisional_track(entry.track_id):
-                metrics.position_observation_provisional_tracks_retracted += 1
+            if entry.started_track and await self._retract_untouched_provisional_track(tracker, entry.track_id):
                 return None
             return await tracker.refresh_observed_track_recency(
                 observed_track_id=entry.track_id, sensor_count=sensor_count
