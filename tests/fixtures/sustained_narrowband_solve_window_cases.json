@@ -1,0 +1,89 @@
+{
+  "description": "Sustained narrowband solve window (plan 2C): call span + family policy + layout timing -> where the solve reads. Read by minimappr-ingest-sidecar dsp_sustained_narrowband_family_tests.rs and tests/test_ingest_detector_families.py.",
+  "cases": [
+    {
+      "name": "node_local_call",
+      "span_start_ns": 3000000000,
+      "span_end_ns": 5500000000,
+      "policy_overrides": {},
+      "event_span_seconds": 0.08,
+      "node_local_window_seconds": 0.08,
+      "max_buffer_seconds": 30.0,
+      "expect": {
+        "center_time_ns": 4250000000,
+        "window_seconds": 2.5
+      }
+    },
+    {
+      "name": "cross_node_padding",
+      "span_start_ns": 3000000000,
+      "span_end_ns": 5500000000,
+      "policy_overrides": {},
+      "event_span_seconds": 0.68,
+      "node_local_window_seconds": 0.08,
+      "max_buffer_seconds": 30.0,
+      "expect": {
+        "center_time_ns": 4250000000,
+        "window_seconds": 3.1
+      }
+    },
+    {
+      "name": "call_longer_than_max_span_keeps_its_newest_part",
+      "span_start_ns": 0,
+      "span_end_ns": 10000000000,
+      "policy_overrides": {},
+      "event_span_seconds": 0.08,
+      "node_local_window_seconds": 0.08,
+      "max_buffer_seconds": 30.0,
+      "expect": {
+        "center_time_ns": 8000000000,
+        "window_seconds": 4.0
+      }
+    },
+    {
+      "name": "buffer_bounds_the_window",
+      "span_start_ns": 0,
+      "span_end_ns": 10000000000,
+      "policy_overrides": {},
+      "event_span_seconds": 1.08,
+      "node_local_window_seconds": 0.08,
+      "max_buffer_seconds": 3.0,
+      "expect": {
+        "center_time_ns": 8000000000,
+        "window_seconds": 3.0
+      }
+    },
+    {
+      "name": "fixed_window_policy_centres_on_the_call",
+      "span_start_ns": 3000000000,
+      "span_end_ns": 5000000000,
+      "policy_overrides": {
+        "solve_span_policy": "fixed_window",
+        "solve_window_seconds": 0.5,
+        "max_solve_span_seconds": null
+      },
+      "event_span_seconds": 0.28,
+      "node_local_window_seconds": 0.08,
+      "max_buffer_seconds": 30.0,
+      "expect": {
+        "center_time_ns": 4000000000,
+        "window_seconds": 0.7
+      }
+    },
+    {
+      "name": "odd_nanosecond_span",
+      "span_start_ns": 1000000001,
+      "span_end_ns": 2000000004,
+      "policy_overrides": {
+        "max_solve_span_seconds": 0.5
+      },
+      "event_span_seconds": 0.08,
+      "node_local_window_seconds": 0.08,
+      "max_buffer_seconds": 30.0,
+      "expect": {
+        "center_time_ns": 1750000004,
+        "window_seconds": 0.5
+      }
+    }
+  ]
+}
