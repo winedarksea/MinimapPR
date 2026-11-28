@@ -19,7 +19,8 @@ raises with a migration message if either is still present/set).
 
 - **`classifiers`**: named backend instances (`yamnet`, `birdnet`, `drone_head`, `stt`).
 - **`contexts`**: which classifiers run, always, for a given audio context
-  (`detection_trigger`, `localized_render`, `omni_continuous`). Every member in
+  (`detection_trigger`, `localized_render`, `omni_continuous`; Field Mode
+  phones add `field_phone`, see [classifier_routing_field_phone.md](classifier_routing_field_phone.md)). Every member in
   `run` executes on that context's audio — this is how BirdNET runs "always on",
   not chained behind YAMNet.
 
