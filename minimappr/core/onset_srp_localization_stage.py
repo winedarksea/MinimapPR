@@ -8,7 +8,11 @@ Replaces the legacy single 80 ms window solve for a trigger with:
 * `localize_onset_clusters` on a worker thread (off the event loop);
 * one LocalizedCandidate per accepted cluster, whose classification window
   starts at that cluster's own onset on its nearest node (the legacy trailing
-  window ends at the trigger and held almost none of a short call);
+  window ends at the trigger and held almost none of a short call); with
+  `classifier_event_clip_enabled` that window is a per-event clip of the
+  detector family's length and the reported siblings are bounded by
+  `report_window_sibling_cluster_policy` (plan 1G, see
+  `onset_cluster_classifier_clip`);
 * a short memory of consumed onsets so overlapping spans from later triggers do
   not surface the same note twice.
 
@@ -30,6 +34,12 @@ from minimappr.core.localization import speed_of_sound_mps
 from minimappr.core.onset_cluster_attribution import ClusterAttributionContext, is_band_distinct_persistence_hold
 from minimappr.core.onset_cluster_echo_checks import SAME_BAND_MIN_OVERLAP_FRACTION
 from minimappr.core.onset_classification_node import classification_capable_cluster
+from minimappr.core.onset_cluster_classifier_clip import (
+    CLASSIFIER_CLIP_KIND_FEATURE_KEY,
+    ClassifierClipKind,
+    OnsetClusterClassifierClipPlan,
+    onset_cluster_classifier_clip_plan_from_settings,
+)
 from minimappr.core.onset_srp_clustering import localize_onset_clusters
 from minimappr.core.onset_srp_grid import spatial_cluster_radius_m
 from minimappr.core.range_projection import RANGE_ASYMPTOTIC
@@ -39,6 +49,14 @@ from minimappr.core.onset_srp_types import (
     CLUSTER_STATUS_TENTATIVE,
     LocalizedOnsetCluster,
     OnsetClusteringResult,
+)
+from minimappr.core.report_window_sibling_cluster_policy import (
+    SIBLING_REPORT_WINDOW_FEATURE_KEY,
+    SILENT_DROP_REASON_SIBLING_REPORT_CAP,
+    ReportWindowSiblingClusterPolicyConfig,
+    SiblingClusterCandidate,
+    select_reported_sibling_clusters,
+    sibling_report_window_for_event_clip,
 )
 from minimappr.core.sensor_span_coverage_wait import await_sensor_span_coverage
 from minimappr.models import LocalizationResult
@@ -57,9 +75,13 @@ SPAN_WAIT_STAGE_TIMEOUT_FRACTION = 0.5
 
 class OnsetSrpLocalizationStage:
     def __init__(
-        self, config: OnsetSrpClusteringConfig, attribution_config: OnsetClusterAttributionConfig | None = None
+        self,
+        config: OnsetSrpClusteringConfig,
+        attribution_config: OnsetClusterAttributionConfig | None = None,
+        sibling_report_policy_config: ReportWindowSiblingClusterPolicyConfig | None = None,
     ) -> None:
         self.config = config
+        self.sibling_report_policy_config = sibling_report_policy_config or ReportWindowSiblingClusterPolicyConfig()
         # Field Mode W3-attribution: None or disabled keeps the W2 behaviour exactly.
         self.attribution_config = attribution_config if attribution_config and attribution_config.enabled else None
         self._consumed_onset_ns_by_node: dict[str, deque[int]] = {}
@@ -178,13 +200,30 @@ class OnsetSrpLocalizationStage:
             "wind_dir_deg": conditions.wind_dir_deg,
             "metadata": dict(conditions.metadata or {}),
         }
+        clip_plan = onset_cluster_classifier_clip_plan_from_settings(
+            fusion.settings,
+            survey_window_seconds=fusion.localization_config.classification_window_seconds,
+            survey_pre_roll_seconds=self.config.frame_pre_roll_seconds,
+        )
         accepted = [(i, c) for i, c in enumerate(result.clusters) if c.status == CLUSTER_STATUS_ACCEPTED]
-        accepted += self._band_distinct_tentative_clusters(result, accepted, metrics)
+        promoted = self._band_distinct_tentative_clusters(result, accepted, metrics)
+        accepted += promoted
+        if clip_plan.kind is ClassifierClipKind.EVENT:
+            accepted = self._reported_siblings(fusion, candidate.id, accepted, {index for index, _ in promoted})
         min_classification_sensors = fusion.localization_config.beamformed_classification_min_sensor_count
         window_clusters = list(result.clusters)
-        for index, (window_cluster_index, cluster) in enumerate(accepted):
-            cluster = classification_capable_cluster(cluster, node_ids, sensor_positions, min_classification_sensors)
+        # Only loudest_node_id changes here, so mapping every sibling first is equivalent.
+        accepted = [
+            (index, classification_capable_cluster(cluster, node_ids, sensor_positions, min_classification_sensors))
+            for index, cluster in accepted
+        ]
+        for window_cluster_index, cluster in accepted:
             window_clusters[window_cluster_index] = cluster
+        if clip_plan.kind is ClassifierClipKind.EVENT:
+            await self._await_event_clip_audio(
+                fusion, accepted, node_ids, candidate.sample_rate_hz, start_ns, end_ns, clip_plan
+            )
+        for index, (window_cluster_index, cluster) in enumerate(accepted):
             product = await self._product_for_cluster(
                 fusion,
                 candidate=candidate,
@@ -195,11 +234,12 @@ class OnsetSrpLocalizationStage:
                 node_ids=node_ids,
                 sensor_positions=sensor_positions,
                 environment_summary=environment_summary,
+                clip_plan=clip_plan,
             )
             if product is not None:
                 self._attach_attribution_context(
                     product, candidate.id, window_clusters, window_cluster_index, np.mean(points, axis=0),
-                    start_ns, end_ns, fusion.localization_config.classification_window_seconds,
+                    start_ns, end_ns, clip_plan,
                 )
                 products.append(product)
         self._attach_sibling_count(products)
@@ -213,6 +253,51 @@ class OnsetSrpLocalizationStage:
             product.onset_attribution_context = dataclasses.replace(
                 product.onset_attribution_context, sibling_product_count=len(siblings)
             )
+
+    def _reported_siblings(
+        self, fusion: FusionNode, candidate_id: str, accepted, promoted_indices: set[int]
+    ) -> list[tuple[int, LocalizedOnsetCluster]]:
+        """Plan 1G: the per-analysis-window sibling bound that replaces the report-window cap."""
+        selection = select_reported_sibling_clusters(
+            [
+                SiblingClusterCandidate(
+                    window_cluster_index=index,
+                    promoted_tentative=index in promoted_indices,
+                    confidence=float(cluster.confidence),
+                )
+                for index, cluster in accepted
+            ],
+            self.sibling_report_policy_config,
+        )
+        for _ in selection.withheld_window_cluster_indices:
+            fusion._record_silent_drop(
+                stage="localization", reason=SILENT_DROP_REASON_SIBLING_REPORT_CAP, candidate_id=candidate_id
+            )
+        reported = set(selection.reported_window_cluster_indices)
+        return [(index, cluster) for index, cluster in accepted if index in reported]
+
+    async def _await_event_clip_audio(
+        self, fusion: FusionNode, clusters, node_ids, sample_rate_hz: int, span_start_ns: int, span_end_ns: int,
+        clip_plan: OnsetClusterClassifierClipPlan,
+    ) -> None:
+        """Event clips may run past the analysis span: wait (stall-budgeted) for that audio.
+
+        A node that never covers its clip drops only that product
+        (`onset_classification_window_missing`); clips are never shortened.
+        """
+        if not clusters:
+            return
+        bounds = [
+            clip_plan.window_bounds_ns(self._cluster_onset_ns(cluster, span_start_ns, sample_rate_hz), span_end_ns)
+            for _, cluster in clusters
+        ]
+        classifying_nodes = {cluster.loudest_node_id for _, cluster in clusters}
+        sensors = sorted(sid for sid, node in node_ids.items() if node in classifying_nodes)
+        await self._await_span(fusion, sensors, min(b[0] for b in bounds), max(b[1] for b in bounds))
+
+    @staticmethod
+    def _cluster_onset_ns(cluster: LocalizedOnsetCluster, span_start_ns: int, sample_rate_hz: int) -> int:
+        return span_start_ns + int(min(cluster.onset_samples) * NANOSECONDS_PER_SECOND / sample_rate_hz)
 
     def _band_distinct_tentative_clusters(self, result, accepted, metrics) -> list[tuple[int, LocalizedOnsetCluster]]:
         """Field Mode W3-attribution: persistence-held single-array clusters that cannot be an echo."""
@@ -233,10 +318,6 @@ class OnsetSrpLocalizationStage:
         metrics.onset_attribution_promoted_tentative_count += len(promoted)
         return promoted
 
-    def _classification_end_ns(self, onset_ns: int, span_end_ns: int, classification_seconds: float) -> int:
-        pre_roll_ns = int(self.config.frame_pre_roll_seconds * NANOSECONDS_PER_SECOND)
-        return min(onset_ns - pre_roll_ns + int(classification_seconds * NANOSECONDS_PER_SECOND), span_end_ns)
-
     def _colocated(self, cluster_a, cluster_b, centroid_m) -> bool:
         """Within one clustering radius: spatially the same source (a split or a duplicate),
         so masking one would also erase the other; never treated as an interferer."""
@@ -248,7 +329,7 @@ class OnsetSrpLocalizationStage:
 
     def _attach_attribution_context(
         self, product, window_id, clusters, window_cluster_index, centroid_m, span_start_ns, span_end_ns,
-        classification_seconds,
+        clip_plan: OnsetClusterClassifierClipPlan,
     ) -> None:
         """Field Mode W3-attribution: what the classifier worker needs to attribute labels."""
         cluster = clusters[window_cluster_index]
@@ -265,7 +346,7 @@ class OnsetSrpLocalizationStage:
         }
         sample_rate_hz = product.candidate.sample_rate_hz
         classification_signal_samples = next(iter(product.classification_selected_windows.values())).size
-        end_ns = self._classification_end_ns(product.candidate.event_time_ns, span_end_ns, classification_seconds)
+        _, end_ns = clip_plan.window_bounds_ns(product.candidate.event_time_ns, span_end_ns)
         end_sample = int(round((end_ns - span_start_ns) * sample_rate_hz / NANOSECONDS_PER_SECOND))
         product.onset_attribution_context = ClusterAttributionContext(
             window_id=window_id,
@@ -295,16 +376,16 @@ class OnsetSrpLocalizationStage:
         node_ids: dict[str, str],
         sensor_positions: dict[str, np.ndarray],
         environment_summary: dict[str, Any],
+        clip_plan: OnsetClusterClassifierClipPlan,
     ) -> LocalizedCandidate | None:
         sample_rate_hz = candidate.sample_rate_hz
-        onset_ns = span_start_ns + int(min(cluster.onset_samples) * NANOSECONDS_PER_SECOND / sample_rate_hz)
+        onset_ns = self._cluster_onset_ns(cluster, span_start_ns, sample_rate_hz)
         node_sensors = sorted(sid for sid, node in node_ids.items() if node == cluster.loudest_node_id)
-        classification_seconds = fusion.localization_config.classification_window_seconds
-        classification_end_ns = self._classification_end_ns(onset_ns, span_end_ns, classification_seconds)
+        clip_start_ns, clip_end_ns = clip_plan.window_bounds_ns(onset_ns, span_end_ns)
         windows = await fusion.buffer.get_synchronized_window_ending_at(
             sensor_ids=node_sensors,
-            end_time_ns=classification_end_ns,
-            window_seconds=classification_seconds,
+            end_time_ns=clip_end_ns,
+            window_seconds=clip_plan.clip_seconds,
             sample_rate_hz=sample_rate_hz,
         )
         if not windows:
@@ -370,5 +451,10 @@ class OnsetSrpLocalizationStage:
             "onset_cluster_refined_by_least_squares": cluster.refined_by_least_squares,
             "onset_cluster_envelope_fraction": cluster.used_envelope_fraction,
             "onset_cluster_collinear_mirror_ambiguous": mirror_ambiguous,
+            CLASSIFIER_CLIP_KIND_FEATURE_KEY: clip_plan.kind.value,
         }
+        if clip_plan.kind is ClassifierClipKind.EVENT:
+            product.extra_classification_features[SIBLING_REPORT_WINDOW_FEATURE_KEY] = (
+                sibling_report_window_for_event_clip(clip_start_ns, clip_end_ns).as_feature()
+            )
         return product
