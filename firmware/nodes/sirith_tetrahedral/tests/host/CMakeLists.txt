@@ -48,3 +48,19 @@ if (NOT MSVC)
   target_compile_options(test_node_runner_wire_bytes PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME node_runner_wire_bytes COMMAND test_node_runner_wire_bytes)
+
+add_executable(test_nmea_sentence_parse
+  test_nmea_sentence_parse.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/src/NmeaSentenceParse.cpp)
+target_include_directories(test_nmea_sentence_parse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/include)
+if (NOT MSVC)
+  target_compile_options(test_nmea_sentence_parse PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME nmea_sentence_parse COMMAND test_nmea_sentence_parse)
+
+add_executable(test_gps_baud_scan_schedule test_gps_baud_scan_schedule.cpp)
+target_include_directories(test_gps_baud_scan_schedule PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/include)
+if (NOT MSVC)
+  target_compile_options(test_gps_baud_scan_schedule PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME gps_baud_scan_schedule COMMAND test_gps_baud_scan_schedule)

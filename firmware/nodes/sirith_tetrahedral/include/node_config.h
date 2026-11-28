@@ -41,8 +41,11 @@ static constexpr const char* kWifiSsid = MMPR_WIFI_SSID;
 static constexpr const char* kWifiPassword = MMPR_WIFI_PASSWORD;
 
 // --- GPS UART baud rate ---
-// 9600 for the SparkFun GPS carrier board, 38400 for a bare ublox NEO-M10Q.
-// A mismatch here is a common cause of GPS_MISSING status.
+// First rate tried at boot: 38400 for a bare u-blox M10Q, 9600 for the
+// SparkFun carrier board. A mismatch no longer leaves GPS missing: until valid
+// NMEA arrives, NmeaGpsSource cycles [this, 38400, 9600, 115200] every
+// kGpsBaudScanIntervalMs (mmpr/GpsBaudScanSchedule.h). Matching it only saves
+// a few seconds of lock time.
 static constexpr uint32_t kGpsUartBaud = 38400;
 
 // ============================================================================

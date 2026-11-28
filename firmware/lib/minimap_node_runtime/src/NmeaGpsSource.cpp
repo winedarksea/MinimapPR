@@ -1,9 +1,6 @@
 #include "mmpr/NmeaGpsSource.h"
 
-#include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 
 #include "hardware/gpio.h"
 #include "pico/time.h"
@@ -20,24 +17,12 @@ constexpr const char* kGpsPositionSourceUart = "gps_nmea_uart";
 
 constexpr uint64_t kUsPerMs = 1000ULL;
 constexpr uint64_t kNsPerSecond = 1000000000ULL;
-constexpr uint64_t kNsPerMillisecond = 1000000ULL;
 constexpr uint64_t kPpsFallbackTimeoutUs = 3000000ULL;
 // UART-delivered NMEA time-of-day trails the actual UTC instant because the
 // sentence has to be serialized on-wire before we parse it. Use a fixed
 // correction in no-PPS mode so the fallback discipline does not carry a
 // systematic ~100-200 ms late bias. PPS remains the high-precision path.
 constexpr uint64_t kNmeaSerialLatencyUs = 150000ULL;
-constexpr uint32_t kBaudScanCandidates[] = {38400, 9600, 115200};
-
-int64_t daysFromCivil(int year, unsigned month, unsigned day) {
-  year -= month <= 2;
-  const int era = (year >= 0 ? year : year - 399) / 400;
-  const unsigned yearOfEra = static_cast<unsigned>(year - era * 400);
-  const unsigned dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-  const unsigned dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
-  return era * 146097 + static_cast<int>(dayOfEra) - 719468;
-}
-
 }  // namespace
 
 NmeaGpsSource::NmeaGpsSource(const NmeaGpsSourceConfig& config)
@@ -95,13 +80,13 @@ bool NmeaGpsSource::begin() {
   haveGsaFixType_ = false;
   activeFixDimension_ = 0;
   gsaFixType_ = 0;
-  baudScanIndex_ = 0;
-  lastBaudScanUs_ = time_us_64();
+  baudScanState_ = {};
+  baudScanState_.lastScanUs = time_us_64();
   uartBytesReceived_ = 0;
   validSentences_ = 0;
   invalidChecksumSentences_ = 0;
   unsupportedSentences_ = 0;
-  activeGeoPosition_ = config_.fallbackGeoPosition;
+  resetActivePositionToFallback(true);
   lineLength_ = 0;
   lastSentenceUs_ = 0;
   lastFixUs_ = 0;
@@ -160,25 +145,39 @@ void NmeaGpsSource::switchBaudRate(uint32_t baudRate) {
 }
 
 void NmeaGpsSource::maybeScanBaudRate() {
-  if (config_.baudScanIntervalMs == 0 || healthy_ || hasFix_) {
-    return;
+  GpsBaudScanInput input;
+  input.configuredBaudRate = config_.baudRate;
+  input.currentBaudRate = currentBaudRate_;
+  input.scanIntervalMs = config_.baudScanIntervalMs;
+  input.nmeaStreamHealthy = healthy_;
+  input.hasFix = hasFix_;
+  input.nowUs = time_us_64();
+  const uint32_t nextBaudRate = nextGpsBaudScanRate(input, baudScanState_);
+  if (nextBaudRate != 0) {
+    switchBaudRate(nextBaudRate);
   }
-  const uint64_t nowUs = time_us_64();
-  const uint64_t intervalUs = static_cast<uint64_t>(config_.baudScanIntervalMs) * kUsPerMs;
-  if (lastBaudScanUs_ > 0 && nowUs >= lastBaudScanUs_ && (nowUs - lastBaudScanUs_) < intervalUs) {
-    return;
-  }
-  lastBaudScanUs_ = nowUs;
+}
 
-  constexpr size_t candidateCount = sizeof(kBaudScanCandidates) / sizeof(kBaudScanCandidates[0]);
-  for (size_t attempt = 0; attempt < candidateCount + 1; ++attempt) {
-    const uint32_t candidate =
-        (baudScanIndex_ == 0) ? config_.baudRate : kBaudScanCandidates[(baudScanIndex_ - 1u) % candidateCount];
-    baudScanIndex_ = (baudScanIndex_ + 1u) % (candidateCount + 1u);
-    if (candidate != currentBaudRate_) {
-      switchBaudRate(candidate);
-      return;
-    }
+void NmeaGpsSource::recordGgaQuality(const ParsedNmeaSentence& parsed) {
+  activePositionFix_.hasHorizontalDilution = parsed.hasHorizontalDilution;
+  activePositionFix_.horizontalDilutionOfPrecision = parsed.horizontalDilutionOfPrecision;
+  activePositionFix_.hasSatellitesUsed = parsed.hasSatellitesUsed;
+  activePositionFix_.satellitesUsed = parsed.satellitesUsed;
+  activePositionFix_.hasGgaFixQuality = parsed.hasGgaFixQuality;
+  activePositionFix_.ggaFixQuality = parsed.ggaFixQuality;
+}
+
+void NmeaGpsSource::resetActivePositionToFallback(bool clearGgaQuality) {
+  activeGeoPosition_ = config_.fallbackGeoPosition;
+  const GpsPositionFix previousFix = activePositionFix_;
+  activePositionFix_ = {};
+  if (!clearGgaQuality) {
+    activePositionFix_.hasHorizontalDilution = previousFix.hasHorizontalDilution;
+    activePositionFix_.horizontalDilutionOfPrecision = previousFix.horizontalDilutionOfPrecision;
+    activePositionFix_.hasSatellitesUsed = previousFix.hasSatellitesUsed;
+    activePositionFix_.satellitesUsed = previousFix.satellitesUsed;
+    activePositionFix_.hasGgaFixQuality = previousFix.hasGgaFixQuality;
+    activePositionFix_.ggaFixQuality = previousFix.ggaFixQuality;
   }
 }
 
@@ -243,7 +242,7 @@ void NmeaGpsSource::poll(NodeDescriptor& descriptor, NodeClock* clock) {
     activeFixDimension_ = 0;
     haveGsaFixType_ = false;
     gsaFixType_ = 0;
-    activeGeoPosition_ = config_.fallbackGeoPosition;
+    resetActivePositionToFallback(true);
   } else if (hasFix_ && fixAgeUs > (static_cast<uint64_t>(config_.staleFixTimeoutMs) * kUsPerMs)) {
     hasFix_ = false;
     hasAltitude_ = false;
@@ -253,7 +252,9 @@ void NmeaGpsSource::poll(NodeDescriptor& descriptor, NodeClock* clock) {
     activeFixDimension_ = 0;
     haveGsaFixType_ = false;
     gsaFixType_ = 0;
-    activeGeoPosition_ = config_.fallbackGeoPosition;
+    // Sentences are still flowing, so the last GGA's satellites/HDOP remain
+    // a truthful description of the receiver.
+    resetActivePositionToFallback(false);
   }
 
   if (haveSeenSentences_ && !loggedFirstSentence_) {
@@ -363,7 +364,7 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
     return;
   }
 
-  if (!validateChecksum(line)) {
+  if (!validateNmeaChecksum(line)) {
     ++invalidChecksumSentences_;
     if (!loggedInvalidNmeaChecksum_) {
       loggedInvalidNmeaChecksum_ = true;
@@ -372,8 +373,8 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
     return;
   }
 
-  ParsedSentence parsed = {};
-  if (!parseSentence(line, parsed)) {
+  ParsedNmeaSentence parsed = {};
+  if (!parseNmeaSentence(line, parsed)) {
     ++unsupportedSentences_;
     if (!loggedUnsupportedNmeaSentence_) {
       loggedUnsupportedNmeaSentence_ = true;
@@ -406,16 +407,28 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
       gsaFixType_ = 0;
     }
   }
+  // Every GGA replaces the quality fields, so an emptied field clears instead
+  // of leaving the previous sentence's value behind.
+  if (parsed.isGgaSentence) {
+    recordGgaQuality(parsed);
+  }
   if (parsed.hasFix && parsed.hasLocation) {
     hasFix_ = true;
-    activeGeoPosition_.lat = parsed.latitudeDeg;
-    activeGeoPosition_.lon = parsed.longitudeDeg;
+    activePositionFix_.hasFix = true;
+    activePositionFix_.latitudeDeg = parsed.latitudeDeg;
+    activePositionFix_.longitudeDeg = parsed.longitudeDeg;
+    // Legacy f32 header field: precision loss is accepted there; the 0x0080
+    // section carries the double.
+    activeGeoPosition_.lat = static_cast<float>(parsed.latitudeDeg);
+    activeGeoPosition_.lon = static_cast<float>(parsed.longitudeDeg);
     if (parsed.hasAltitude) {
-      activeGeoPosition_.altM = parsed.altitudeM;
+      activeGeoPosition_.altM = parsed.altitudeMslM;
+      activePositionFix_.altitudeMslM = parsed.altitudeMslM;
       hasAltitude_ = true;
     } else if (!hasAltitude_) {
       activeGeoPosition_.altM = config_.fallbackGeoPosition.altM;
     }
+    activePositionFix_.hasAltitude = hasAltitude_;
     // Prefer GSA's authoritative 2D/3D report; otherwise infer from whether we
     // currently hold a real altitude. Never report a 3D fix while altitude is
     // still the static fallback, since downstream uses it as a z-baseline.
@@ -425,6 +438,8 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
     }
     activeFixDimension_ = dimension;
     lastFixUs_ = lastSentenceUs_;
+    activePositionFix_.fixDimension = dimension;
+    activePositionFix_.fixMonotonicUs = lastFixUs_;
   } else if (parsed.hasFixDimension && !parsed.hasFix) {
     hasFix_ = false;
     activeFixDimension_ = 0;
@@ -434,7 +449,7 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
     haveUtcForNextPps_ = false;
     haveAlignedPpsEpoch_ = false;
     ppsUtcLabelValidAfterMonotonicUs_ = 0;
-    activeGeoPosition_ = config_.fallbackGeoPosition;
+    resetActivePositionToFallback(false);
   }
 
   // Only arm PPS once the receiver reports an active fix. Modules commonly
@@ -455,7 +470,7 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
         lastPpsEdgeUs_ > 0 &&
         lastSentenceUs_ >= lastPpsEdgeUs_ &&
         (lastSentenceUs_ - lastPpsEdgeUs_) <= kPpsFallbackTimeoutUs;
-    const uint64_t parsedUtcNs = unixEpochNs(
+    const uint64_t parsedUtcNs = nmeaUtcToUnixEpochNs(
         parsed.year,
         parsed.month,
         parsed.day,
@@ -489,391 +504,6 @@ void NmeaGpsSource::consumeLine(const char* line, NodeClock* clock) {
       clock->applyNmeaUtcObservation(parsedUtcNs, sentenceMonotonicUs);
     }
   }
-}
-
-bool NmeaGpsSource::parseSentence(const char* line, ParsedSentence& outSentence) const {
-  if (line == nullptr || line[0] != '$' || !validateChecksum(line)) {
-    return false;
-  }
-
-  char body[96] = {};
-  size_t bodyLength = 0;
-  for (const char* cursor = line + 1; *cursor != '\0' && *cursor != '*'; ++cursor) {
-    if (bodyLength + 1 >= sizeof(body)) {
-      return false;
-    }
-    body[bodyLength++] = *cursor;
-  }
-  body[bodyLength] = '\0';
-
-  if (sentenceTypeMatches(body, "GGA")) {
-    return parseGgaSentence(body, outSentence);
-  }
-  if (sentenceTypeMatches(body, "RMC")) {
-    return parseRmcSentence(body, outSentence);
-  }
-  if (sentenceTypeMatches(body, "GLL")) {
-    return parseGllSentence(body, outSentence);
-  }
-  if (sentenceTypeMatches(body, "GSA")) {
-    return parseGsaSentence(body, outSentence);
-  }
-  if (sentenceTypeMatches(body, "ZDA")) {
-    return parseZdaSentence(body, outSentence);
-  }
-  return false;
-}
-
-bool NmeaGpsSource::parseGgaSentence(char* body, ParsedSentence& outSentence) const {
-  TokenizedSentence tokens;
-  tokenizeBody(body, tokens);
-
-  const char* latitudeField = fieldAt(tokens, 2);
-  const char* latitudeHemisphere = fieldAt(tokens, 3);
-  const char* longitudeField = fieldAt(tokens, 4);
-  const char* longitudeHemisphere = fieldAt(tokens, 5);
-  const char* fixQualityField = fieldAt(tokens, 6);
-  const char* altitudeField = fieldAt(tokens, 9);
-
-  int fixQuality = 0;
-  if (!parseIntField(fixQualityField, fixQuality) || fixQuality <= 0) {
-    outSentence.hasFixDimension = true;
-    outSentence.fixDimension = 0;
-    return true;
-  }
-
-  if (!parseLatitudeField(latitudeField, latitudeHemisphere, outSentence.latitudeDeg) ||
-      !parseLongitudeField(longitudeField, longitudeHemisphere, outSentence.longitudeDeg)) {
-    return false;
-  }
-
-  outSentence.hasFix = true;
-  outSentence.hasLocation = true;
-  // GGA's fix-quality field (1 = GPS, 2 = DGPS, 4/5 = RTK, ...) does not encode
-  // 2D vs 3D; that comes from GSA or, failing that, altitude availability. Only
-  // the presence of a valid altitude below distinguishes the dimension here.
-  float altitudeM = 0.0f;
-  if (parseFloatField(altitudeField, altitudeM)) {
-    outSentence.hasAltitude = true;
-    outSentence.altitudeM = altitudeM;
-  }
-
-  return true;
-}
-
-bool NmeaGpsSource::parseRmcSentence(char* body, ParsedSentence& outSentence) const {
-  TokenizedSentence tokens;
-  tokenizeBody(body, tokens);
-
-  const char* timeField = fieldAt(tokens, 1);
-  const char* statusField = fieldAt(tokens, 2);
-  const char* latitudeField = fieldAt(tokens, 3);
-  const char* latitudeHemisphere = fieldAt(tokens, 4);
-  const char* longitudeField = fieldAt(tokens, 5);
-  const char* longitudeHemisphere = fieldAt(tokens, 6);
-  const char* dateField = fieldAt(tokens, 9);
-
-  const bool active = (statusField != nullptr && statusField[0] == 'A');
-  outSentence.hasFixDimension = true;
-  outSentence.fixDimension = active ? 2 : 0;
-
-  if (active &&
-      parseLatitudeField(latitudeField, latitudeHemisphere, outSentence.latitudeDeg) &&
-      parseLongitudeField(longitudeField, longitudeHemisphere, outSentence.longitudeDeg)) {
-    outSentence.hasFix = true;
-    outSentence.hasLocation = true;
-    // RMC's mode field (A/D/R/F) reports fix quality, not dimensionality, and
-    // RMC carries no altitude. Leave the 2D/3D decision to GSA/GGA so we never
-    // label a 3D fix that has no altitude behind it.
-  }
-
-  if (parseUtcTimeField(
-          timeField,
-          outSentence.hour,
-          outSentence.minute,
-          outSentence.second,
-          outSentence.millisecond) &&
-      parseRmcDateField(dateField, outSentence.year, outSentence.month, outSentence.day)) {
-    outSentence.hasUtcDateTime = true;
-  }
-
-  return true;
-}
-
-bool NmeaGpsSource::parseGllSentence(char* body, ParsedSentence& outSentence) const {
-  TokenizedSentence tokens;
-  tokenizeBody(body, tokens);
-
-  const char* latitudeField = fieldAt(tokens, 1);
-  const char* latitudeHemisphere = fieldAt(tokens, 2);
-  const char* longitudeField = fieldAt(tokens, 3);
-  const char* longitudeHemisphere = fieldAt(tokens, 4);
-  const char* statusField = fieldAt(tokens, 6);
-
-  const bool active = (statusField != nullptr && statusField[0] == 'A');
-  outSentence.hasFixDimension = true;
-  outSentence.fixDimension = active ? 2 : 0;
-  if (!active) {
-    return true;
-  }
-
-  if (!parseLatitudeField(latitudeField, latitudeHemisphere, outSentence.latitudeDeg) ||
-      !parseLongitudeField(longitudeField, longitudeHemisphere, outSentence.longitudeDeg)) {
-    return false;
-  }
-
-  outSentence.hasFix = true;
-  outSentence.hasLocation = true;
-  return true;
-}
-
-bool NmeaGpsSource::parseGsaSentence(char* body, ParsedSentence& outSentence) const {
-  TokenizedSentence tokens;
-  tokenizeBody(body, tokens);
-
-  // Field 2 is the fix type: 1 = no fix, 2 = 2D, 3 = 3D. GSA carries no
-  // location, so it only annotates the dimension of a fix reported elsewhere.
-  const char* fixTypeField = fieldAt(tokens, 2);
-  int fixType = 0;
-  if (!parseIntField(fixTypeField, fixType) || fixType < 1 || fixType > 3) {
-    return false;
-  }
-
-  outSentence.hasGsaFixType = true;
-  outSentence.gsaFixType = static_cast<uint8_t>(fixType);
-  return true;
-}
-
-bool NmeaGpsSource::parseZdaSentence(char* body, ParsedSentence& outSentence) const {
-  TokenizedSentence tokens;
-  tokenizeBody(body, tokens);
-
-  const char* timeField = fieldAt(tokens, 1);
-  const char* dayField = fieldAt(tokens, 2);
-  const char* monthField = fieldAt(tokens, 3);
-  const char* yearField = fieldAt(tokens, 4);
-
-  int day = 0;
-  int month = 0;
-  int year = 0;
-  if (!parseUtcTimeField(
-          timeField,
-          outSentence.hour,
-          outSentence.minute,
-          outSentence.second,
-          outSentence.millisecond) ||
-      !parseIntField(dayField, day) ||
-      !parseIntField(monthField, month) ||
-      !parseIntField(yearField, year)) {
-    return false;
-  }
-
-  outSentence.hasUtcDateTime = true;
-  outSentence.day = static_cast<uint8_t>(day);
-  outSentence.month = static_cast<uint8_t>(month);
-  outSentence.year = static_cast<uint16_t>(year);
-  return true;
-}
-
-bool NmeaGpsSource::validateChecksum(const char* line) {
-  const char* checksumDelimiter = std::strchr(line, '*');
-  if (checksumDelimiter == nullptr || checksumDelimiter[1] == '\0' || checksumDelimiter[2] == '\0') {
-    return false;
-  }
-
-  uint8_t checksum = 0;
-  for (const char* cursor = line + 1; cursor < checksumDelimiter; ++cursor) {
-    checksum ^= static_cast<uint8_t>(*cursor);
-  }
-
-  char expected[3] = {checksumDelimiter[1], checksumDelimiter[2], '\0'};
-  char* end = nullptr;
-  const long parsed = std::strtol(expected, &end, 16);
-  return end != nullptr && *end == '\0' && parsed == checksum;
-}
-
-bool NmeaGpsSource::sentenceTypeMatches(const char* body, const char* sentenceType) {
-  if (body == nullptr || sentenceType == nullptr) {
-    return false;
-  }
-
-  const char* firstComma = std::strchr(body, ',');
-  const size_t headerLength = (firstComma != nullptr) ? static_cast<size_t>(firstComma - body) : std::strlen(body);
-  const size_t typeLength = std::strlen(sentenceType);
-  return headerLength >= typeLength &&
-      std::strncmp(body + headerLength - typeLength, sentenceType, typeLength) == 0;
-}
-
-bool NmeaGpsSource::parseLatitudeField(const char* field, const char* hemisphere, float& latitudeDeg) {
-  if (!parseNmeaCoordinate(field, 2, latitudeDeg)) {
-    return false;
-  }
-  if (hemisphere != nullptr && hemisphere[0] == 'S') {
-    latitudeDeg = -latitudeDeg;
-  }
-  return true;
-}
-
-bool NmeaGpsSource::parseLongitudeField(const char* field, const char* hemisphere, float& longitudeDeg) {
-  if (!parseNmeaCoordinate(field, 3, longitudeDeg)) {
-    return false;
-  }
-  if (hemisphere != nullptr && hemisphere[0] == 'W') {
-    longitudeDeg = -longitudeDeg;
-  }
-  return true;
-}
-
-bool NmeaGpsSource::parseNmeaCoordinate(const char* field, int degreeDigits, float& coordinateDeg) {
-  if (isFieldEmpty(field) || static_cast<int>(std::strlen(field)) <= degreeDigits) {
-    return false;
-  }
-
-  char degreesBuffer[4] = {};
-  std::memcpy(degreesBuffer, field, static_cast<size_t>(degreeDigits));
-  char* end = nullptr;
-  const long degrees = std::strtol(degreesBuffer, &end, 10);
-  if (end == nullptr || *end != '\0') {
-    return false;
-  }
-
-  const float minutes = std::strtof(field + degreeDigits, &end);
-  if (end == nullptr || *end != '\0') {
-    return false;
-  }
-
-  coordinateDeg = static_cast<float>(degrees) + (minutes / 60.0f);
-  return true;
-}
-
-bool NmeaGpsSource::parseFloatField(const char* field, float& value) {
-  if (isFieldEmpty(field)) {
-    return false;
-  }
-  char* end = nullptr;
-  value = std::strtof(field, &end);
-  return end != nullptr && *end == '\0' && !std::isnan(value);
-}
-
-bool NmeaGpsSource::parseIntField(const char* field, int& value) {
-  if (isFieldEmpty(field)) {
-    return false;
-  }
-  char* end = nullptr;
-  const long parsed = std::strtol(field, &end, 10);
-  if (end == nullptr || *end != '\0') {
-    return false;
-  }
-  value = static_cast<int>(parsed);
-  return true;
-}
-
-bool NmeaGpsSource::parseUtcTimeField(
-    const char* field,
-    uint8_t& hour,
-    uint8_t& minute,
-    uint8_t& second,
-    uint16_t& millisecond) {
-  if (isFieldEmpty(field) || std::strlen(field) < 6) {
-    return false;
-  }
-
-  char buffer[16] = {};
-  std::snprintf(buffer, sizeof(buffer), "%s", field);
-  char* fraction = std::strchr(buffer, '.');
-  if (fraction != nullptr) {
-    *fraction++ = '\0';
-  }
-
-  if (std::strlen(buffer) < 6) {
-    return false;
-  }
-
-  const int parsedHour = (buffer[0] - '0') * 10 + (buffer[1] - '0');
-  const int parsedMinute = (buffer[2] - '0') * 10 + (buffer[3] - '0');
-  const int parsedSecond = (buffer[4] - '0') * 10 + (buffer[5] - '0');
-  if (parsedHour < 0 || parsedHour > 23 || parsedMinute < 0 || parsedMinute > 59 ||
-      parsedSecond < 0 || parsedSecond > 60) {
-    return false;
-  }
-
-  hour = static_cast<uint8_t>(parsedHour);
-  minute = static_cast<uint8_t>(parsedMinute);
-  second = static_cast<uint8_t>(parsedSecond);
-  millisecond = 0;
-
-  if (fraction != nullptr && *fraction != '\0') {
-    int scale = 100;
-    while (*fraction != '\0' && scale > 0) {
-      if (*fraction < '0' || *fraction > '9') {
-        return false;
-      }
-      millisecond = static_cast<uint16_t>(millisecond + ((*fraction - '0') * scale));
-      scale /= 10;
-      ++fraction;
-    }
-  }
-
-  return true;
-}
-
-bool NmeaGpsSource::parseRmcDateField(const char* field, uint16_t& year, uint8_t& month, uint8_t& day) {
-  if (isFieldEmpty(field) || std::strlen(field) != 6) {
-    return false;
-  }
-
-  const int parsedDay = (field[0] - '0') * 10 + (field[1] - '0');
-  const int parsedMonth = (field[2] - '0') * 10 + (field[3] - '0');
-  const int parsedYear = (field[4] - '0') * 10 + (field[5] - '0');
-  if (parsedDay <= 0 || parsedDay > 31 || parsedMonth <= 0 || parsedMonth > 12) {
-    return false;
-  }
-
-  day = static_cast<uint8_t>(parsedDay);
-  month = static_cast<uint8_t>(parsedMonth);
-  year = static_cast<uint16_t>((parsedYear >= 80) ? (1900 + parsedYear) : (2000 + parsedYear));
-  return true;
-}
-
-bool NmeaGpsSource::isFieldEmpty(const char* field) {
-  return field == nullptr || field[0] == '\0';
-}
-
-void NmeaGpsSource::tokenizeBody(char* body, TokenizedSentence& outTokens) {
-  outTokens.fieldCount = 0;
-  if (body == nullptr) {
-    return;
-  }
-  outTokens.fields[outTokens.fieldCount++] = body;
-  for (char* cursor = body; *cursor != '\0'; ++cursor) {
-    if (*cursor == ',') {
-      *cursor = '\0';
-      if (outTokens.fieldCount >= TokenizedSentence::kMaxFields) {
-        return;
-      }
-      outTokens.fields[outTokens.fieldCount++] = cursor + 1;
-    }
-  }
-}
-
-const char* NmeaGpsSource::fieldAt(const TokenizedSentence& tokens, size_t fieldIndex) {
-  return (fieldIndex < tokens.fieldCount) ? tokens.fields[fieldIndex] : nullptr;
-}
-
-uint64_t NmeaGpsSource::unixEpochNs(
-    uint16_t year,
-    uint8_t month,
-    uint8_t day,
-    uint8_t hour,
-    uint8_t minute,
-    uint8_t second,
-    uint16_t millisecond) {
-  const int64_t days = daysFromCivil(year, month, day);
-  const uint64_t seconds = static_cast<uint64_t>(days) * 86400ULL +
-      static_cast<uint64_t>(hour) * 3600ULL +
-      static_cast<uint64_t>(minute) * 60ULL +
-      static_cast<uint64_t>(second);
-  return seconds * kNsPerSecond + static_cast<uint64_t>(millisecond) * kNsPerMillisecond;
 }
 
 }  // namespace mmpr
