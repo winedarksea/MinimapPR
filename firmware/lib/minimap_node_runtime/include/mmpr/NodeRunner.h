@@ -10,6 +10,7 @@
 #include "mmpr/NodeClock.h"
 #include "mmpr/PcmSample.h"
 #include "mmpr/Types.h"
+#include "mmpr/WirePositionFix.h"
 
 namespace mmpr {
 
@@ -88,6 +89,13 @@ class NodeRunner {
   // The build's wire sample format (bits, gain shift, dither flag): what every
   // published frame's audio bytes are, and what section 0x0040 must declare.
   const WireAudioSampleFormat& wireSampleFormat() const { return wireSampleFormat_; }
+  // Latest GPS fix / baked heading for MMB3 section 0x0080. The node main pushes
+  // it after polling its GPS (the runner owns no GPS). Until the first call no
+  // section is emitted, so nodes without a position source keep legacy bytes.
+  void setReportedPositionFix(const WirePositionFix& fix) {
+    reportedPositionFix_ = fix;
+    hasReportedPositionFix_ = true;
+  }
   bool shouldDeferAuxiliaryTransport(
       uint32_t nowMs,
       uint32_t queueHighWaterPackets,
@@ -145,6 +153,8 @@ class NodeRunner {
   int32_t* frameBuffer24_ = nullptr;
   size_t frameBufferSamples_ = 0;
   WireAudioSampleFormat wireSampleFormat_ = kLegacyWireAudioSampleFormat;
+  bool hasReportedPositionFix_ = false;
+  WirePositionFix reportedPositionFix_ = {};
   size_t wireBytesPerSampleFrame_ = 0;  // bytes per sample x channels
   std::vector<uint8_t> packetWireBytes_;
   bool packetOpen_ = false;

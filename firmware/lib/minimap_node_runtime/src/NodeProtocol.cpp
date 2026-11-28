@@ -11,6 +11,20 @@
 namespace mmpr {
 namespace {
 
+// MMB3 v3 frame section bits. Sections follow the u16 flags word in ascending
+// bit order, each as u16 length + payload.
+constexpr uint16_t kSectionTimingDiagnostics = 0x0001u;
+constexpr uint16_t kSectionEnvironment = 0x0002u;
+constexpr uint16_t kSectionTransportHealth = 0x0004u;
+constexpr uint16_t kSectionClockHoldover = 0x0010u;
+constexpr uint16_t kSectionAudioSampleFormat = 0x0040u;
+constexpr uint16_t kSectionPositionFix = 0x0080u;
+
+size_t frameAudioBytes(const AudioFrame& frame) {
+  return frame.samplesPerChannel * static_cast<size_t>(frame.channels) *
+         frame.audioSampleFormat.bytesPerSample();
+}
+
 void appendEscapedString(std::string& out, const char* text) {
   if (text == nullptr) {
     return;
@@ -213,9 +227,11 @@ bool appendBinaryNode(std::string& out, const NodeDescriptor& node) {
 bool appendBinaryFrameHeader(
     std::string& out,
     const AudioFrame& frame,
-    const EnvironmentalSample* environment) {
+    const EnvironmentalSample* environment,
+    bool emitPositionFixSection) {
   if (frame.interleavedSamples == nullptr || frame.channels == 0 ||
-      frame.samplesPerChannel == 0 || frame.samplesPerChannel > UINT32_MAX) {
+      frame.samplesPerChannel == 0 || frame.samplesPerChannel > UINT32_MAX ||
+      !isValidWireAudioSampleFormat(frame.audioSampleFormat)) {
     return false;
   }
 
@@ -234,7 +250,7 @@ bool appendBinaryFrameHeader(
 
   uint16_t sectionFlags = 0;
   if (frame.hasTimingDiagnostics) {
-    sectionFlags |= 0x0001u;
+    sectionFlags |= kSectionTimingDiagnostics;
   }
   uint8_t environmentFlags = 0;
   if (environment != nullptr) {
@@ -243,15 +259,22 @@ bool appendBinaryFrameHeader(
     environmentFlags |= environment->temperatureSource != nullptr ? 0x04 : 0;
   }
   if (environmentFlags != 0) {
-    sectionFlags |= 0x0002u;
+    sectionFlags |= kSectionEnvironment;
   }
-  sectionFlags |= 0x0004u;
+  sectionFlags |= kSectionTransportHealth;
   if (frame.hasClockHoldoverDiagnostics) {
-    sectionFlags |= 0x0010u;
+    sectionFlags |= kSectionClockHoldover;
+  }
+  // Absent for the legacy pcm16 format so legacy frames stay byte-identical.
+  if (!frame.audioSampleFormat.isLegacy()) {
+    sectionFlags |= kSectionAudioSampleFormat;
+  }
+  if (emitPositionFixSection && frame.hasPositionFixSection) {
+    sectionFlags |= kSectionPositionFix;
   }
   appendLeU16(out, sectionFlags);
 
-  if ((sectionFlags & 0x0001u) != 0) {
+  if ((sectionFlags & kSectionTimingDiagnostics) != 0) {
     std::string section;
     appendLeU8(section, frame.timingHasGpsAnchor ? 1 : 0);
     appendLeU32(section, frame.ppsEdgeCount);
@@ -277,7 +300,7 @@ bool appendBinaryFrameHeader(
     out += section;
   }
 
-  if ((sectionFlags & 0x0002u) != 0) {
+  if ((sectionFlags & kSectionEnvironment) != 0) {
     std::string section;
     appendLeU8(section, environmentFlags);
     if ((environmentFlags & 0x01) != 0) {
@@ -293,7 +316,7 @@ bool appendBinaryFrameHeader(
     out += section;
   }
 
-  if ((sectionFlags & 0x0004u) != 0) {
+  if ((sectionFlags & kSectionTransportHealth) != 0) {
     std::string section;
     appendLeU16(section, static_cast<uint16_t>(std::min<uint32_t>(frame.ringFramesHighWater, UINT16_MAX)));
     appendLeU16(section, static_cast<uint16_t>(std::min<uint32_t>(frame.ringFramesCapacity, UINT16_MAX)));
@@ -309,7 +332,7 @@ bool appendBinaryFrameHeader(
     out += section;
   }
 
-  if ((sectionFlags & 0x0010u) != 0) {
+  if ((sectionFlags & kSectionClockHoldover) != 0) {
     // Clock holdover diagnostics — 25 bytes, matching the server decoder.
     std::string section;
     uint8_t holdoverFlags = 0;
@@ -326,6 +349,20 @@ bool appendBinaryFrameHeader(
     appendLeF32(section, frame.tempResidRmsPpm);
     appendLeU16(out, static_cast<uint16_t>(section.size()));
     out += section;
+  }
+
+  if ((sectionFlags & kSectionAudioSampleFormat) != 0) {
+    uint8_t section[kAudioSampleFormatSectionBytes];
+    encodeAudioSampleFormatSection(frame.audioSampleFormat, section);
+    appendLeU16(out, static_cast<uint16_t>(sizeof(section)));
+    out.append(reinterpret_cast<const char*>(section), sizeof(section));
+  }
+
+  if ((sectionFlags & kSectionPositionFix) != 0) {
+    uint8_t section[kPositionFixSectionBytes];
+    encodePositionFixSection(frame.positionFix, section);
+    appendLeU16(out, static_cast<uint16_t>(sizeof(section)));
+    out.append(reinterpret_cast<const char*>(section), sizeof(section));
   }
   return true;
 }
@@ -494,7 +531,7 @@ bool buildFramePayloadParts(
     return false;
   }
 
-  const size_t bytes = frame.samplesPerChannel * static_cast<size_t>(frame.channels) * sizeof(int16_t);
+  const size_t bytes = frameAudioBytes(frame);
   const size_t encodedBytes = 4 * ((bytes + 2) / 3);
 
   outParts.prefix.clear();
@@ -530,7 +567,8 @@ bool buildFramePayloadParts(
   outPayload += ",\"channels\":";
   outPayload += std::to_string(static_cast<unsigned>(frame.channels));
 
-  outPayload += ",\"encoding\":\"pcm16le\"";
+  outPayload += frame.audioSampleFormat.bitsPerSample == 24 ? ",\"encoding\":\"pcm24le\""
+                                                            : ",\"encoding\":\"pcm16le\"";
 
   outPayload += ",\"samples_per_channel\":";
   appendUint64(outPayload, static_cast<uint64_t>(frame.samplesPerChannel));
@@ -749,8 +787,7 @@ bool buildBinaryStoreForwardPayloadParts(
     IngestPayloadParts& part = outParts[i];
     part.prefix.clear();
     part.suffix.clear();
-    part.rawAudioBytes =
-        frames[i].samplesPerChannel * static_cast<size_t>(frames[i].channels) * sizeof(int16_t);
+    part.rawAudioBytes = frameAudioBytes(frames[i]);
     part.encodedAudioBytes = part.rawAudioBytes;
 
     if (i == 0) {
@@ -766,7 +803,8 @@ bool buildBinaryStoreForwardPayloadParts(
     } else {
       part.prefix.reserve(128);
     }
-    if (!appendBinaryFrameHeader(part.prefix, frames[i], environment)) {
+    // position_fix rides on the batch's first frame only: one fix per POST.
+    if (!appendBinaryFrameHeader(part.prefix, frames[i], environment, /*emitPositionFixSection=*/i == 0)) {
       outParts.clear();
       return false;
     }
