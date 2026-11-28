@@ -55,6 +55,7 @@ pub fn mount(state: &AppState) {
                     let status = t.status.as_deref().unwrap_or("active");
                     let last_update_ns = t.last_update_ns.unwrap_or(i64::MIN) as f64;
                     let track_kind = t.track_kind.as_deref().unwrap_or("acoustic");
+                    let label_category = t.label_category.as_deref().unwrap_or("");
                     set_track_marker(
                         &t.track_id,
                         geo.lat,
@@ -64,6 +65,8 @@ pub fn mount(state: &AppState) {
                         status,
                         last_update_ns,
                         track_kind,
+                        label_category,
+                        t.provisional,
                     );
                     if let Some((dlat, dlon)) = t
                         .velocity_mps
@@ -77,6 +80,7 @@ pub fn mount(state: &AppState) {
                             dlat,
                             dlon,
                             status,
+                            t.provisional,
                         );
                     }
                 }
