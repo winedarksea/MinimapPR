@@ -61,6 +61,7 @@ fn member(node: NodeId, join_order: u32) -> FieldMessage {
         node_descriptor: phone(),
         self_path_length_m: 0.0,
         display_name: None,
+        available_classifier_model_ids: Vec::new(),
     })
 }
 

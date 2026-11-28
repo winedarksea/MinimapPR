@@ -29,6 +29,8 @@ pub struct MemberRecord {
     pub last_overrun_count: u32,
     /// Device sample of the latest reported capture gap.
     pub last_capture_gap_device_sample: Option<u64>,
+    /// Minor 4: classifier models the member can run.
+    pub available_classifier_model_ids: Vec<u16>,
 }
 
 /// A PWA can never host (plan §Host handover).
@@ -55,6 +57,7 @@ impl SessionMembership {
         node_id: NodeId,
         descriptor: NodeDescriptor,
         display_name: Option<String>,
+        available_classifier_model_ids: Vec<u16>,
         self_path_length_m: f64,
     ) -> Option<SessionMemberRecord> {
         if self.members.contains_key(&node_id) {
@@ -68,6 +71,7 @@ impl SessionMembership {
             node_descriptor: descriptor,
             self_path_length_m: self_path_length_m as f32,
             display_name,
+            available_classifier_model_ids,
         };
         self.restore(&record);
         Some(record)
@@ -90,6 +94,7 @@ impl SessionMembership {
             latest_gnss_fix: None,
             last_overrun_count: 0,
             last_capture_gap_device_sample: None,
+            available_classifier_model_ids: record.available_classifier_model_ids.clone(),
         });
     }
 

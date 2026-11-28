@@ -88,8 +88,9 @@ fn device(node_id: u32, role: FieldDeviceRole) -> FieldMeshDevice {
         rolling_buffer_seconds: 20,
         display_name: Some(format!("Phone {node_id}")),
         transport: Some(FieldSessionTransport::CloudRelay),
+        available_classifier_model_ids: vec![3],
     };
-    FieldMeshDevice::new(setup, default_field_mesh_tuning(), 0).expect("device")
+    FieldMeshDevice::new(setup, default_field_mesh_tuning(), 0, None).expect("device")
 }
 
 /// Device actions to the relay link; chirps are reported unplayed (no audio here).

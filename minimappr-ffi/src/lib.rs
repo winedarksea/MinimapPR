@@ -16,6 +16,9 @@
 //! - [`relay_link`] / [`relay_http_bodies`]: the cloud relay as a sealed
 //!   tunnel for the same envelopes, SPAKE2 join codes and the relay's HTTP
 //!   bodies (v6); [`mesh_device_setup`] picks the transport.
+//! - [`mesh_device_session_settings`] / [`classifier_chain_ffi`] /
+//!   [`mesh_tuning_limits`]: host-chosen session settings on the wire, the
+//!   phone classifier chain and tuning validation (v6).
 //!
 //! Field messages cross the boundary only as encoded frames (`Vec<u8>`), so
 //! the message enum never has to be mirrored in UniFFI types.
@@ -28,11 +31,15 @@ pub mod capture_clock_anchor;
 pub mod chirp_round_listener;
 pub mod lan_envelope;
 pub mod mesh_device;
+pub mod classifier_chain_ffi;
 pub mod mesh_device_classification;
+mod mesh_device_chirp_runtime;
+pub mod mesh_device_session_settings;
 pub mod mesh_device_setup;
 mod mesh_device_lan;
 mod mesh_device_routing;
 pub mod mesh_tuning;
+pub mod mesh_tuning_limits;
 pub mod sync_status;
 pub mod node_rolling_audio_buffer;
 pub mod pcm16_bytes;
@@ -55,7 +62,11 @@ pub use error::FieldFfiError;
 ///    `FieldDeviceSetup.display_name`, `FieldPictureNode.display_name`,
 ///    `FieldDeviceNotice::ThermalRecovered`.
 /// 6: `FieldRelayLink` + relay HTTP bodies, `FieldSessionTransport` on
-///    `FieldDeviceSetup.transport`, `FieldFfiError::RelayLink`.
+///    `FieldDeviceSetup.transport`, `FieldFfiError::RelayLink`; session
+///    settings (protocol minor 4): `session_classifier_members` constructor
+///    argument, `session_settings()`, model-aware classification windows and
+///    reports, tuning limits/validation, classifier chain functions, entity
+///    position uncertainty (all additive within 6).
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 6;
 
 /// Lets the shell verify the native library loaded and matches its bindings.

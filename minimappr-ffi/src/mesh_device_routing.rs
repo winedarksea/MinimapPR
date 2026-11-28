@@ -125,12 +125,19 @@ impl DeviceState {
     }
 
     fn apply_node_actions(&mut self, node_actions: Vec<NodeAction>, queue: &mut VecDeque<LoopbackDelivery>, actions: &mut Vec<FieldDeviceAction>) {
+        // A newer mirrored SessionSettings changes the chirp these act on.
+        self.adopt_mirrored_session_settings(actions);
         // EmitChirp comes before its round's ListenForChirpRound: tie them up after.
         let mut emissions = Vec::new();
         for action in node_actions {
             match action {
                 NodeAction::Send(outbound) => self.route_from_node(outbound, queue, actions),
                 NodeAction::EmitChirp { round_id, emit_at_ms, .. } => emissions.push((round_id, emit_at_ms)),
+                // Never range with this phone's own chirp: without a pending
+                // round its emission is not requested either.
+                NodeAction::ListenForChirpRound { .. } if !self.session_settings.ranging_allowed() => {
+                    self.session_settings.rounds_skipped_before_settings += 1;
+                }
                 NodeAction::ListenForChirpRound { round_id, listen_until_ms, slots, .. } => {
                     self.listener.pending.insert(
                         round_id,

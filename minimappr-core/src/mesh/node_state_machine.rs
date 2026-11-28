@@ -168,6 +168,10 @@ pub struct FieldNodeStateMachine {
     pub mic_only: bool,
     /// User-set phone name sent at join (display only, not a config key).
     pub display_name: Option<String>,
+    /// Minor 4: classifier models this phone can run, sent at join.
+    pub available_classifier_model_ids: Vec<u16>,
+    /// Newest mirrored `SessionSettings`, already applied to `config.scheduler`.
+    pub session_settings: Option<crate::protocol::session_settings_messages::SessionSettings>,
     pub listen_only: bool,
     pub(super) muted_notified: bool,
     thermal_headroom: f32,
@@ -193,6 +197,8 @@ impl FieldNodeStateMachine {
             node_id,
             mic_only: !descriptor.can_classify,
             display_name: None,
+            available_classifier_model_ids: Vec::new(),
+            session_settings: None,
             listen_only: !descriptor.can_emit_chirps,
             descriptor,
             session_id,
@@ -406,6 +412,7 @@ impl FieldNodeStateMachine {
                     requested_role: SessionRole::Joiner,
                     node_descriptor: self.descriptor.clone(),
                     display_name: self.display_name.clone(),
+                    available_classifier_model_ids: self.available_classifier_model_ids.clone(),
                 })));
             }
             return actions;

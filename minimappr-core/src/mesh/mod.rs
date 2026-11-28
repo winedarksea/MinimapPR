@@ -66,6 +66,9 @@ mod node_split_brain_tests;
 pub mod readiness_selection;
 pub mod round_diagnostics;
 pub mod session_clock_alignment;
+pub mod session_settings_application;
+#[cfg(test)]
+mod session_settings_application_tests;
 pub mod speaker_geometry;
 pub mod srp_seed_refiner;
 

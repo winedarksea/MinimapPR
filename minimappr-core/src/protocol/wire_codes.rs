@@ -182,6 +182,33 @@ wire_code_enum! {
     }
 }
 
+wire_code_enum! {
+    /// Minor 4: ranging chirp waveform in `SessionChirpSettings`.
+    ChirpWaveformKindCode {
+        UpDownHyperbolic = 1,
+        HyperbolicFm = 2,
+        LinearFm = 3,
+        /// Hopped sub-band up/down halves (`chirp_codes`); simulator only.
+        SessionCodedUpDown = 4,
+    }
+}
+
+wire_code_enum! {
+    /// Minor 4: when the host schedules chirp rounds.
+    ChirpScheduleModeCode {
+        SilentUntilNeeded = 1,
+        Periodic = 2,
+    }
+}
+
+wire_code_enum! {
+    /// Minor 4: which Stage-1 trigger every phone runs.
+    Stage1ModeCode {
+        Birds = 1,
+        Drone = 2,
+    }
+}
+
 /// One classifier score.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpeciesScore {

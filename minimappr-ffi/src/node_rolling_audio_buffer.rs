@@ -37,6 +37,12 @@ impl NodeRollingAudioBuffer {
         }
     }
 
+    /// A fresh Stage-1 detector in `mode` (the session's settings changed
+    /// it); buffered audio is kept.
+    pub fn restart_stage1(&mut self, mode: Stage1DetectionMode) {
+        self.stage1_detector = Stage1Detector::new(Stage1Configuration::for_mode(mode));
+    }
+
     /// Device index one past the newest buffered sample (0 before capture).
     pub fn next_device_sample_index(&self) -> u64 {
         self.first_buffered_device_sample_index + self.samples.len() as u64

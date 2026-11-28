@@ -13,11 +13,11 @@ use crate::pcm16_bytes::pcm16_little_endian_bytes;
 pub const CHIRP_SAMPLE_RATE_HZ: f64 = 48_000.0;
 /// Chirps shorter than 5 ms have too little time-bandwidth for a clean pick;
 /// longer than 200 ms no longer fit a 250 ms slot with any flight time.
-const MINIMUM_CHIRP_DURATION_S: f64 = 0.005;
-const MAXIMUM_CHIRP_DURATION_S: f64 = 0.2;
-const NYQUIST_HZ: f64 = CHIRP_SAMPLE_RATE_HZ / 2.0;
+pub const MINIMUM_CHIRP_DURATION_S: f64 = 0.005;
+pub const MAXIMUM_CHIRP_DURATION_S: f64 = 0.2;
+pub const NYQUIST_HZ: f64 = CHIRP_SAMPLE_RATE_HZ / 2.0;
 /// Peaks above full scale clip in the PCM16 conversion.
-const MAXIMUM_PEAK_DBFS: f64 = 0.0;
+pub const MAXIMUM_PEAK_DBFS: f64 = 0.0;
 const PCM16_FULL_SCALE: f64 = i16::MAX as f64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

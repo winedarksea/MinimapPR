@@ -55,6 +55,11 @@ pub struct FieldDeviceSetup {
     /// compiling unchanged (v6).
     #[uniffi(default = None)]
     pub transport: Option<FieldSessionTransport>,
+    /// Classifier models installed and runnable here (wire ids: 3 BirdNET,
+    /// 4 YAMNet, 5 drone head). Sent at join and logged in the member
+    /// record; session members missing here raise `SessionModelMissing`.
+    #[uniffi(default = [])]
+    pub available_classifier_model_ids: Vec<u16>,
 }
 
 impl FieldDeviceSetup {
@@ -82,6 +87,13 @@ pub enum FieldDeviceNotice {
     PeerRunsDifferentAppBuild,
     SessionClockLocked,
     JoinedSession,
+    /// The host's session settings (chirp, Stage-1, classifier members) are
+    /// now what this phone runs (`FieldMeshDevice::session_settings`).
+    SessionSettingsApplied,
+    /// A session classifier model is not installed here: this phone keeps
+    /// classifying with the models it has
+    /// (`FieldSessionSettings.locally_missing_classifier_model_ids`).
+    SessionModelMissing,
 }
 
 impl From<NodeUserNotice> for FieldDeviceNotice {

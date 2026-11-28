@@ -12,6 +12,7 @@ use super::clock_mapping::NodeClockMapping;
 use super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::event_log::decode_entry;
 use super::host_membership::descriptor_is_host_eligible;
+use super::session_settings_application::{apply_session_chirp_settings, supersedes};
 use super::node_state_machine::{FieldNodeStateMachine, NodeAction, NodeAudioWindowSource, NodeUserNotice, ScheduledChirpSlot};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
@@ -49,6 +50,13 @@ impl FieldNodeStateMachine {
                 let replaces_mine = self.rota.as_ref().is_some_and(|current| current.island_id == rota.island_id);
                 if mine || replaces_mine {
                     self.rota = Some(rota);
+                }
+            }
+            // A record this build cannot apply (unknown code) is not
+            // adopted, so the device shell keeps refusing to range on it.
+            FieldMessage::SessionSettings(settings) if supersedes(&settings, self.session_settings.as_ref()) => {
+                if apply_session_chirp_settings(&mut self.config.scheduler, &settings.chirp).is_ok() {
+                    self.session_settings = Some(settings);
                 }
             }
             FieldMessage::SessionMemberRecord(record) => {

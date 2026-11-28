@@ -1,21 +1,16 @@
 //! Session tuning the shell sets at start: chirp schedule, band, waveform,
-//! lead time and air temperature, mapped onto the core `MeshConfig`. Both
-//! phones must use the same tuning (the schedule carries only the band).
+//! lead time and air temperature, mapped onto the core `MeshConfig`. A
+//! joiner's own chirp values are replaced by the host's (kind 36
+//! `SessionSettings`, `mesh_device_session_settings`); output channel and
+//! peak level stay per phone. Limits and validation: `mesh_tuning_limits`.
 
 use minimappr_core::mesh::config::{ChirpScheduleMode, MeshConfig};
+use minimappr_core::mesh::session_settings_application::speed_of_sound_for_air_temperature;
 use minimappr_core::sync::chirp_waveform::ChirpWaveformKind;
 
 use crate::chirp_waveforms::{validate_waveform_spec, FieldChirpWaveformKind, FieldChirpWaveformSpec, FieldStereoChannel};
 use crate::error::FieldFfiError;
-
-/// Speed of sound in dry air at 0 °C and the ideal-gas temperature law
-/// c = c0 · sqrt(1 + T/273.15); humidity adds < 0.4 % and is ignored.
-const SOUND_SPEED_AT_ZERO_CELSIUS_MPS: f64 = 331.3;
-const ZERO_CELSIUS_IN_KELVIN: f64 = 273.15;
-const MINIMUM_AIR_TEMPERATURE_C: f64 = -40.0;
-const MAXIMUM_AIR_TEMPERATURE_C: f64 = 60.0;
-/// Below this a round cannot finish before the next schedule is due.
-const MINIMUM_PERIODIC_INTERVAL_MS: u64 = 2_000;
+use crate::mesh_tuning_limits::{mesh_tuning_violations, FieldMeshTuningLimits};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FieldChirpScheduleMode {
@@ -38,11 +33,12 @@ pub struct FieldMeshTuning {
     pub chirp_peak_dbfs: f64,
 }
 
+/// The ideal-gas law shared with the core (`session_settings_application`).
 pub fn speed_of_sound_mps(air_temperature_c: f64) -> f64 {
-    SOUND_SPEED_AT_ZERO_CELSIUS_MPS * (1.0 + air_temperature_c / ZERO_CELSIUS_IN_KELVIN).sqrt()
+    speed_of_sound_for_air_temperature(air_temperature_c)
 }
 
-fn core_waveform_kind(kind: FieldChirpWaveformKind) -> ChirpWaveformKind {
+pub(crate) fn core_waveform_kind(kind: FieldChirpWaveformKind) -> ChirpWaveformKind {
     match kind {
         FieldChirpWaveformKind::UpDownHyperbolic => ChirpWaveformKind::UpDownHyperbolic,
         FieldChirpWaveformKind::HyperbolicFm => ChirpWaveformKind::HyperbolicFm,
@@ -51,26 +47,14 @@ fn core_waveform_kind(kind: FieldChirpWaveformKind) -> ChirpWaveformKind {
 }
 
 impl FieldMeshTuning {
+    /// The first `validate_field_mesh_tuning` violation (and the waveform
+    /// checks the playback buffer needs) as an error.
     pub fn validate(&self) -> Result<(), FieldFfiError> {
         validate_waveform_spec(&self.waveform)?;
-        let invalid = |detail: String| Err(FieldFfiError::InvalidArgument { detail });
-        if !(MINIMUM_AIR_TEMPERATURE_C..=MAXIMUM_AIR_TEMPERATURE_C).contains(&self.air_temperature_c) {
-            return invalid(format!("air temperature {} °C out of range", self.air_temperature_c));
+        match mesh_tuning_violations(self, &FieldMeshTuningLimits::default()).into_iter().next() {
+            Some(violation) => Err(FieldFfiError::InvalidArgument { detail: violation.detail }),
+            None => Ok(()),
         }
-        let chirp_ms = (self.waveform.duration_s * 1_000.0).ceil() as u64;
-        if self.slot_duration_ms <= chirp_ms + 2 * self.coarse_schedule_uncertainty_ms {
-            return invalid(format!(
-                "slot {} ms leaves no flight time after a {chirp_ms} ms chirp and ±{} ms uncertainty",
-                self.slot_duration_ms, self.coarse_schedule_uncertainty_ms
-            ));
-        }
-        if self.schedule_mode == FieldChirpScheduleMode::Periodic && self.periodic_round_interval_ms < MINIMUM_PERIODIC_INTERVAL_MS {
-            return invalid(format!("periodic interval below {MINIMUM_PERIODIC_INTERVAL_MS} ms"));
-        }
-        if !self.chirp_peak_dbfs.is_finite() || self.chirp_peak_dbfs > 0.0 {
-            return invalid(format!("chirp peak {} dBFS must be <= 0", self.chirp_peak_dbfs));
-        }
-        Ok(())
     }
 
     pub fn speed_of_sound_mps(&self) -> f64 {
@@ -138,7 +122,7 @@ mod tests {
     #[test]
     fn sound_speed_follows_temperature() {
         assert!((speed_of_sound_mps(20.0) - 343.2).abs() < 0.2);
-        assert!((speed_of_sound_mps(0.0) - SOUND_SPEED_AT_ZERO_CELSIUS_MPS).abs() < 1e-9);
+        assert!((speed_of_sound_mps(0.0) - 331.3).abs() < 1e-9);
     }
 
     #[test]

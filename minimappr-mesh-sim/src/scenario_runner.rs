@@ -9,6 +9,7 @@ use std::collections::BinaryHeap;
 use minimappr_core::mesh::host_state_machine::FieldHostStateMachine;
 use minimappr_core::mesh::local_tangent_plane::LocalTangentPlane;
 use minimappr_core::mesh::node_state_machine::FieldNodeStateMachine;
+use minimappr_core::mesh::session_settings_application::HostSessionOpening;
 use minimappr_core::protocol::{FieldMessage, NodeId, SessionId};
 
 use crate::acoustic_world::AcousticWorld;
@@ -140,15 +141,10 @@ impl ScenarioRun {
 
     fn schedule_initial_events(&mut self) {
         let host_device = self.spec.initial_host_device;
-        let (host, actions) = FieldHostStateMachine::new_session(
-            NodeId(host_device as u32),
-            self.spec.devices[host_device].node_descriptor(),
-            None,
-            self.spec.mesh.clone(),
-            self.spec.transport_preference,
-            self.spec.initial_cell,
-            0,
-        );
+        let opening = HostSessionOpening::for_mesh_config(NodeId(host_device as u32), self.spec.devices[host_device].node_descriptor(), &self.spec.mesh)
+            .expect("scenario scheduler fits the session settings wire record");
+        let (host, actions) = FieldHostStateMachine::new_session(opening, self.spec.mesh.clone(), self.spec.transport_preference, self.spec.initial_cell, 0)
+            .expect("scenario session settings apply");
         self.devices[host_device].host = Some(host);
         self.metrics.host_tenures.push(HostTenure { device: host_device, host_term: 1, started_s: 0.0 });
         self.apply_host_actions(host_device, actions);

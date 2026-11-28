@@ -120,6 +120,7 @@ mod host_side {
     use crate::mesh::call_pipeline_types::{CallFix, CallLocalizationRequest, ClipSetLocalizer};
     use crate::mesh::host_state_machine::{FieldHostStateMachine, HostInput};
     use crate::mesh::host_transport_policy::{CellLinkQuality, SessionTransportPreference};
+    use crate::mesh::session_settings_application::HostSessionOpening;
     use crate::protocol::mesh_messages::NodeStatusChange;
     use crate::protocol::session_messages::JoinRequest;
     use crate::protocol::wire_codes::{NodeStatusChangeCode, SessionId, SessionRole};
@@ -146,14 +147,17 @@ mod host_side {
     #[test]
     fn host_logs_display_names_and_clears_mic_only_on_thermal_recovered() {
         let (mut host, _) = FieldHostStateMachine::new_session(
-            HOST, phone(), Some("Host phone".into()), MeshConfig::default(), SessionTransportPreference::LocalOnly, CellLinkQuality::NoSignal, 0,
-        );
+            HostSessionOpening { host_display_name: Some("Host phone".into()), ..HostSessionOpening::for_mesh_config(HOST, phone(), &MeshConfig::default()).unwrap() },
+            MeshConfig::default(), SessionTransportPreference::LocalOnly, CellLinkQuality::NoSignal, 0,
+        )
+        .unwrap();
         let join = FieldMessage::JoinRequest(JoinRequest {
             session_id: SessionId([0; 16]),
             join_token: [0; 16],
             requested_role: SessionRole::Joiner,
             node_descriptor: phone(),
             display_name: Some("Jo's phone".into()),
+            available_classifier_model_ids: vec![3],
         });
         host.handle(500, HostInput::MessageReceived { from: SELF, message: join }, &UnusedLocalizer);
         let logged_names: Vec<_> = host

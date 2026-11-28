@@ -44,7 +44,7 @@ impl FieldHostStateMachine {
         match message {
             FieldMessage::JoinRequest(request) => {
                 let self_path = self.self_path_length_for(&request.node_descriptor);
-                if let Some(record) = self.membership.admit(from, request.node_descriptor, request.display_name, self_path) {
+                if let Some(record) = self.membership.admit(from, request.node_descriptor, request.display_name, request.available_classifier_model_ids, self_path) {
                     self.append(&FieldMessage::SessionMemberRecord(record));
                 }
                 self.membership.note_heard(from, now_ms);

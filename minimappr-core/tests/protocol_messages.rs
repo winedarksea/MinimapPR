@@ -3,6 +3,7 @@
 use minimappr_core::protocol::detection_messages::*;
 use minimappr_core::protocol::mesh_messages::*;
 use minimappr_core::protocol::session_messages::*;
+use minimappr_core::protocol::session_settings_messages::*;
 use minimappr_core::protocol::wire_codes::*;
 use minimappr_core::protocol::{
     decode_field_message_frame, decode_wire_header, peer_runs_same_protocol_minor, DecodedFrame,
@@ -69,6 +70,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             requested_role: SessionRole::Joiner,
             node_descriptor: descriptor.clone(),
             display_name: Some("Marsh phone".into()),
+            available_classifier_model_ids: vec![3, 4],
         }),
         FieldMessage::JoinAccepted(JoinAccepted {
             session_id: SESSION,
@@ -315,6 +317,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             node_descriptor: descriptor.clone(),
             self_path_length_m: 0.02,
             display_name: Some("Marsh phone".into()),
+            available_classifier_model_ids: vec![3, 4],
         }),
         FieldMessage::NodeStatusChange(NodeStatusChange {
             node_id: NodeId(3),
@@ -361,6 +364,25 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             bird_entity_id: Some(3),
             call_onset_reference_time_ns: Some(31_250_000_000),
             first_detected_onset_offset_s: Some(0.26),
+        }),
+        FieldMessage::SessionSettings(SessionSettings {
+            settings_epoch: 2,
+            chirp: SessionChirpSettings {
+                waveform_kind: ChirpWaveformKindCode::UpDownHyperbolic,
+                band: FrequencyBandHz { low_hz: 12_000.0, high_hz: 18_000.0 },
+                duration_ms: 50,
+                slot_duration_ms: 250,
+                coarse_schedule_uncertainty_ms: 40,
+                schedule_mode: ChirpScheduleModeCode::Periodic,
+                periodic_round_interval_ms: 10_000,
+                schedule_lead_time_ms: 1_000,
+                air_temperature_c: 18.5,
+            },
+            stage1_mode: Stage1ModeCode::Drone,
+            classifier_members: vec![
+                SessionClassifierMember { classifier_model_id: 3, min_confidence: 0.25, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None },
+                SessionClassifierMember { classifier_model_id: 5, min_confidence: 0.5, min_frame_fraction: Some(0.2), ambient_margin: Some(0.1), min_mean_confidence: None },
+            ],
         }),
         FieldMessage::CallMembership(CallMembership {
             call_id: 12,

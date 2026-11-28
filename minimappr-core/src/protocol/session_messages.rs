@@ -43,6 +43,10 @@ pub struct JoinRequest {
     /// last field of `SessionMemberRecord`, so it cannot grow there.
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Appended in protocol minor 4: classifier models this phone can run
+    /// (wire model ids, `classifier_chain::classifier_model_registry`).
+    #[serde(default)]
+    pub available_classifier_model_ids: Vec<u16>,
 }
 
 /// Host -> joiner: node id, chirp slot and where the event log stands.

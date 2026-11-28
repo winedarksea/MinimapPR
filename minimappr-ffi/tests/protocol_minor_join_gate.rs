@@ -55,11 +55,12 @@ fn join_request() -> FieldMessage {
             has_pps_clock: false,
         },
         display_name: None,
+        available_classifier_model_ids: vec![3],
     })
 }
 
 fn device(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16]) -> FieldMeshDevice {
-    let device = FieldMeshDevice::new(setup(node_id, role, session_id, false), tuning(), 0).expect("device");
+    let device = FieldMeshDevice::new(setup(node_id, role, session_id, false), tuning(), 0, None).expect("device");
     device.set_transport_link_up(0, true);
     device
 }

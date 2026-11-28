@@ -35,6 +35,7 @@ pub fn setup(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], can_clas
         rolling_buffer_seconds: 20,
         display_name: Some(display_name_for(node_id)),
         transport: None,
+        available_classifier_model_ids: vec![3],
     }
 }
 
@@ -45,7 +46,7 @@ pub fn display_name_for(node_id: u32) -> String {
 
 pub fn phone(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], offset_ns: i64, ppm: f64, capture_start_s: f64, can_classify: bool) -> PhoneWorld {
     PhoneWorld {
-        device: FieldMeshDevice::new(setup(node_id, role, session_id, can_classify), tuning(), offset_ns).expect("device"),
+        device: FieldMeshDevice::new(setup(node_id, role, session_id, can_classify), tuning(), offset_ns, None).expect("device"),
         monotonic_offset_ns: offset_ns,
         capture_start_true_s: capture_start_s,
         audio_rate_ppm: ppm,
@@ -55,6 +56,7 @@ pub fn phone(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], offset_n
         stage1_events: Vec::new(),
         fake_classification: None,
         classified_window_sample_counts: Vec::new(),
+        notices: Vec::new(),
     }
 }
 

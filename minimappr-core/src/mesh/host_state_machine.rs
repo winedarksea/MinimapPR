@@ -2,7 +2,8 @@
 //! its replication, chirp rounds and islands, the call pipeline, entity
 //! updates, the classification rota and thermal relief (handover online,
 //! shedding on the hotspot). Message handling lives in
-//! [`super::host_message_handling`].
+//! [`super::host_message_handling`]; `new_session` and settings publication
+//! in [`super::session_settings_application`].
 
 use std::collections::BTreeMap;
 
@@ -23,8 +24,10 @@ use super::host_restoration::restore_from_mirror;
 use super::host_sync_pipeline::{HostSyncPipeline, SyncRecord};
 use super::host_transport_policy::{CellLinkQuality, HostTransportPolicy, SessionTransportPreference, TransportDecision};
 use super::local_tangent_plane::LocalTangentPlane;
+use super::session_settings_application::latest_session_settings_in_log;
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 use crate::protocol::mesh_messages::EventLogEntry;
+use crate::protocol::session_settings_messages::SessionSettings;
 
 /// A successor's call and bird entity ids start at `term << 32`.
 const CALL_ID_TERM_SHIFT_BITS: u32 = 32;
@@ -84,10 +87,12 @@ pub struct FieldHostStateMachine {
     published_rotas: BTreeMap<u32, ClassificationRota>,
     pub catch_up_requests_served: u64,
     own_thermal_headroom: f32,
+    /// Newest published `SessionSettings` (`session_settings_application`).
+    pub session_settings: Option<SessionSettings>,
 }
 
 impl FieldHostStateMachine {
-    fn with_parts(host_node_id: NodeId, host_term: u32, config: MeshConfig, transport: HostTransportPolicy) -> Self {
+    pub(super) fn with_parts(host_node_id: NodeId, host_term: u32, config: MeshConfig, transport: HostTransportPolicy) -> Self {
         Self {
             host_node_id,
             host_term,
@@ -107,6 +112,7 @@ impl FieldHostStateMachine {
             published_rotas: BTreeMap::new(),
             catch_up_requests_served: 0,
             own_thermal_headroom: 1.0,
+            session_settings: None,
         }
     }
 
@@ -118,28 +124,6 @@ impl FieldHostStateMachine {
             .unwrap_or(sync.default_self_path_length_m)
     }
 
-    /// Start a session on this device.
-    pub fn new_session(
-        host_node_id: NodeId,
-        host_descriptor: NodeDescriptor,
-        host_display_name: Option<String>,
-        config: MeshConfig,
-        preference: SessionTransportPreference,
-        cell: CellLinkQuality,
-        now_ms: MeshMilliseconds,
-    ) -> (Self, Vec<HostAction>) {
-        let (transport, decision) = HostTransportPolicy::new(preference, cell);
-        let mut host = Self::with_parts(host_node_id, 1, config, transport);
-        let self_path = host.self_path_length_for(&host_descriptor);
-        if let Some(record) = host.membership.admit(host_node_id, host_descriptor, host_display_name, self_path) {
-            host.append(&FieldMessage::SessionMemberRecord(record));
-        }
-        host.membership.note_heard(host_node_id, now_ms);
-        let mut actions = vec![HostAction::SwitchTransport(decision)];
-        actions.extend(host.announce_transport(decision, now_ms));
-        (host, actions)
-    }
-
     /// Take over from a mirror (handover or host death).
     pub fn take_over(takeover: HostTakeover<'_>, config: MeshConfig, now_ms: MeshMilliseconds) -> (Self, Vec<HostAction>) {
         let HostTakeover { host_node_id, mirror_entries, host_term, reason, preference, cell } = takeover;
@@ -147,6 +131,7 @@ impl FieldHostStateMachine {
         let inherited = restored.active_transport.unwrap_or(SessionTransportCode::CloudRelay);
         let transport = HostTransportPolicy::inherit(preference, cell, inherited);
         let mut host = Self::with_parts(host_node_id, host_term.max(restored.highest_host_term + 1), config, transport);
+        host.session_settings = latest_session_settings_in_log(mirror_entries);
         host.event_log = restored.event_log;
         host.membership = restored.membership;
         // Same ENU origin as the dead host, so restored entities, published

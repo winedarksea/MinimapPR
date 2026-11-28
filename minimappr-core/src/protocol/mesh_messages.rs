@@ -80,6 +80,10 @@ pub struct SessionMemberRecord {
     /// ignores it, so every phone must run this minor (`field_message`).
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Appended in protocol minor 4: the member's
+    /// `JoinRequest.available_classifier_model_ids`.
+    #[serde(default)]
+    pub available_classifier_model_ids: Vec<u16>,
 }
 
 /// Node -> host (and logged): audio route, gap, mute or thermal change.

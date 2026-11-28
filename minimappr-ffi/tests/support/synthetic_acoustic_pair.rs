@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 
 use minimappr_core::sync::chirp_waveform::{generate_up_down_chirp, ChirpBand, SweepLaw};
-use minimappr_ffi::mesh_device::{FieldDeviceAction, FieldMeshDevice};
+use minimappr_ffi::mesh_device::{FieldDeviceAction, FieldDeviceNotice, FieldMeshDevice};
 use minimappr_ffi::mesh_device_classification::{FieldClassificationWindow, FieldSpeciesScore};
 use minimappr_ffi::stage1_detector::FieldStage1Event;
 
@@ -33,6 +33,8 @@ pub struct PhoneWorld {
     /// Fake classifier: on-duty windows are fetched and reported with this.
     pub fake_classification: Option<FieldSpeciesScore>,
     pub classified_window_sample_counts: Vec<usize>,
+    /// Every user notice the device raised, in order.
+    pub notices: Vec<FieldDeviceNotice>,
 }
 
 /// A bird call: notes of a 2.5 → 4.5 kHz sweep at a point in the phones'
@@ -161,7 +163,8 @@ impl PairWorld {
                     let true_start_ns = emit_at_local_ns - world.monotonic_offset_ns + self.playback_error_ns;
                     self.emissions.push(Emission { emitter: phone, true_start_s: true_start_ns as f64 / NS_PER_S });
                 }
-                FieldDeviceAction::UserNotice { .. } | FieldDeviceAction::HostRoleChanged { .. } => {}
+                FieldDeviceAction::UserNotice { notice } => self.phones[phone].notices.push(notice),
+                FieldDeviceAction::HostRoleChanged { .. } => {}
             }
         }
     }
@@ -236,7 +239,7 @@ impl PairWorld {
                 anchor_onset_device_sample_index,
                 onset_device_sample_indices: onset_device_sample_indices.clone(),
             };
-            if let Ok(actions) = world.device.report_classification(local_now_ns, window, vec![score]) {
+            if let Ok(actions) = world.device.report_classification(local_now_ns, window, vec![score], 3) {
                 self.handle_actions(phone, actions);
             }
         }

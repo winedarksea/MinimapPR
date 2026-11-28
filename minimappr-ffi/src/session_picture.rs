@@ -32,9 +32,13 @@ use crate::mesh_device_classification::FieldSpeciesScore;
 
 pub use calls::FieldPictureCall;
 use calls::{picture_calls, PictureCallAggregate, PictureDetectionEntry};
+pub use entities::FieldPictureEntity;
+use entities::horizontal_position_uncertainty_m;
 
 #[path = "session_picture_calls.rs"]
 mod calls;
+#[path = "session_picture_entities.rs"]
+mod entities;
 
 /// Reference-clock ns as logged → seconds.
 const NANOSECONDS_PER_SECOND: f64 = 1e9;
@@ -77,25 +81,9 @@ pub struct FieldPictureNode {
     /// default, so existing Kotlin constructors keep compiling.
     #[uniffi(default = None)]
     pub display_name: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct FieldPictureEntity {
-    pub bird_entity_id: u64,
-    pub state: FieldEntityState,
-    pub island_id: u32,
-    pub east_m: Option<f64>,
-    pub north_m: Option<f64>,
-    pub up_m: Option<f64>,
-    /// Bearing fan (ENU azimuth from north, clockwise) when DirectionKnown.
-    pub bearing_from_node_id: Option<u32>,
-    pub bearing_azimuth_rad: Option<f64>,
-    pub bearing_sigma_rad: Option<f64>,
-    /// Species belief, highest first (label = BirdNET V3 CSV row).
-    pub species: Vec<FieldSpeciesScore>,
-    pub last_heard_reference_s: f64,
-    pub last_heard_session_time_ns: Option<i64>,
-    pub event_log_sequence: u64,
+    /// v6: classifier models the member can run (its join record).
+    #[uniffi(default = [])]
+    pub available_classifier_model_ids: Vec<u16>,
 }
 
 /// A point of the near-field hyperbola in the couple frame: origin at the
@@ -385,6 +373,7 @@ impl DeviceState {
                         f64::from(position.position_standard_deviation_m[0]).hypot(f64::from(position.position_standard_deviation_m[1]))
                     }),
                     display_name: member.display_name.clone(),
+                    available_classifier_model_ids: member.available_classifier_model_ids.clone(),
                 }
             })
             .collect();
@@ -415,6 +404,7 @@ impl DeviceState {
                     last_heard_reference_s,
                     last_heard_session_time_ns: clocks.session_ns_of_logged_reference_s(last_heard_reference_s, update.island_id, *logged_epoch),
                     event_log_sequence: update.event_log_sequence,
+                    horizontal_position_uncertainty_m: horizontal_position_uncertainty_m(update),
                 })
             })
             .collect();

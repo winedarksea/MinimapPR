@@ -33,6 +33,7 @@ use super::mesh_messages::{
     ChirpDirectionReport, ClassificationRota, EventLogAppend, EventLogCatchUpRequest,
     HostAnnouncement, HostHandover, NodeStatusChange, SessionMemberRecord, TransportNotice,
 };
+use super::session_settings_messages::SessionSettings;
 use super::session_messages::{
     ChirpArrivalReport, ChirpSchedule, ClockModel, GroupStatus, Heartbeat, IslandMembership,
     JoinAccepted, JoinCodeKeyExchange, JoinRequest, LayoutModel, PeopleNearbySummary,
@@ -45,7 +46,10 @@ pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 ///    onset + first-onset offset appended; kind 35 `CallMembership` (logged);
 ///    `JoinRequest.display_name` and `SessionMemberRecord.display_name`
 ///    appended; `NodeStatusChangeCode::ThermalRecovered` (8).
-pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 3;
+/// 4: kind 36 `SessionSettings` (logged; entry 1 of every session log);
+///    `JoinRequest.available_classifier_model_ids` and
+///    `SessionMemberRecord.available_classifier_model_ids` appended.
+pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 4;
 /// Kind id of `JoinRequest` (the `field_messages!` table below), named so a
 /// receiver can refuse a join by its header alone.
 pub const JOIN_REQUEST_MESSAGE_KIND_ID: u16 = 1;
@@ -179,6 +183,8 @@ field_messages! {
     34 => CoupleBearing(CoupleBearingRecord),
     // Field app round 2 A: which call each accepted detection joined.
     35 => CallMembership(CallMembership),
+    // Field app usable R2: host-chosen chirp, Stage-1 and classifier settings.
+    36 => SessionSettings(SessionSettings),
 }
 
 impl FieldMessage {

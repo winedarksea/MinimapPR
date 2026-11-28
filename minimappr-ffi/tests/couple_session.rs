@@ -89,7 +89,7 @@ fn pwa_window_starts(capture: &[i16]) -> Vec<u64> {
 #[test]
 fn classification_windows_match_the_pwa_scheduler_and_resample_to_birdnet_input() {
     let capture = bursty_capture(24);
-    let device = FieldMeshDevice::new(setup(HOST_NODE_ID, FieldDeviceRole::Host, SESSION_ID, true), tuning(), 0).expect("device");
+    let device = FieldMeshDevice::new(setup(HOST_NODE_ID, FieldDeviceRole::Host, SESSION_ID, true), tuning(), 0, None).expect("device");
     let mut ffi_windows = Vec::new();
     for (chunk_index, chunk) in capture.chunks(BLOCK_SAMPLES).enumerate() {
         let bytes: Vec<u8> = chunk.iter().flat_map(|sample| sample.to_le_bytes()).collect();
@@ -263,7 +263,7 @@ fn couple_bearing_sigma_is_honest_toward_either_phone_across_noise_seeds() {
 fn a_joiner_before_clock_lock_refuses_classification_reports() {
     use minimappr_ffi::error::FieldFfiError;
     use minimappr_ffi::mesh_device_classification::FieldClassificationWindow;
-    let joiner = FieldMeshDevice::new(setup(JOINER_NODE_ID, FieldDeviceRole::Joiner, [0; 16], true), tuning(), 0).expect("device");
+    let joiner = FieldMeshDevice::new(setup(JOINER_NODE_ID, FieldDeviceRole::Joiner, [0; 16], true), tuning(), 0, None).expect("device");
     let window = FieldClassificationWindow {
         first_device_sample_index: 0,
         sample_count: 144_000,
@@ -273,9 +273,9 @@ fn a_joiner_before_clock_lock_refuses_classification_reports() {
         anchor_onset_device_sample_index: Some(24_000),
         onset_device_sample_indices: vec![24_000],
     };
-    let result = joiner.report_classification(0, window.clone(), vec![FieldSpeciesScore { label_id: ROBIN_LABEL_ID, score: ROBIN_SCORE }]);
+    let result = joiner.report_classification(0, window.clone(), vec![FieldSpeciesScore { label_id: ROBIN_LABEL_ID, score: ROBIN_SCORE }], 3);
     assert!(matches!(result, Err(FieldFfiError::NotInSession { .. })), "{result:?}");
-    let empty = joiner.report_classification(0, window, Vec::new());
+    let empty = joiner.report_classification(0, window, Vec::new(), 3);
     assert!(matches!(empty, Err(FieldFfiError::InvalidArgument { .. })));
     assert!(joiner.session_picture(0).couple_bearings.is_empty());
 }

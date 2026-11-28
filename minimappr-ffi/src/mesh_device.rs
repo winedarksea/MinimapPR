@@ -16,13 +16,15 @@
 //! host ↔ own-node loopback: `mesh_device_routing`.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use minimappr_core::mesh::config::MeshConfig;
 use minimappr_core::mesh::host_state_machine::{FieldHostStateMachine, HostInput};
 use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, FieldNodeStateMachine, NodeInput};
-use minimappr_core::mesh::onset_clip_set_localizer::{OnsetClipLocalizerConfig, OnsetClipSetLocalizer};
+use minimappr_core::mesh::onset_clip_set_localizer::OnsetClipSetLocalizer;
 use minimappr_core::mesh::session_clock_alignment::{SessionClockAlignment, SessionClockAlignmentConfig};
+use minimappr_core::mesh::session_settings_application::HostSessionOpening;
+use minimappr_core::stage1::Stage1DetectionMode;
 use minimappr_core::protocol::session_messages::{DeviceAttitude, NodeDescriptor};
 use minimappr_core::protocol::wire_codes::NodeKind;
 use minimappr_core::protocol::{NodeId, SessionId};
@@ -30,7 +32,9 @@ use minimappr_core::protocol::{NodeId, SessionId};
 use crate::capture_clock_anchor::CaptureClockAnchor;
 use crate::chirp_detector::FieldChirpDetector;
 use crate::chirp_round_listener::{run_searches, ChirpRoundListener, EmissionOutcome, ListenerClocks, ListenerGeometry, PlannedRound};
-use crate::chirp_waveforms::{chirp_waveform_from_spec, stereo_pcm16_from_waveform, FieldStereoChannel};
+use crate::classifier_chain_ffi::default_session_classifier_members;
+use crate::mesh_device_chirp_runtime::ChirpRuntime;
+use crate::mesh_device_session_settings::{session_settings_for_host, tuning_with_session_chirp, DeviceSessionSettings, FieldSessionClassifierMember};
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{LanEnvelope, LanPayload, SESSION_ID_LENGTH_BYTES};
 use crate::mesh_tuning::FieldMeshTuning;
@@ -44,9 +48,6 @@ const PHONE_CAPTURE_SAMPLE_RATE_HZ: u32 = 48_000;
 const PHONE_MICROPHONE_COUNT: u8 = 1;
 /// See `mesh_node` history: caps a bad setup value before Rust allocates.
 const MAXIMUM_ROLLING_BUFFER_SECONDS: u32 = 120;
-/// Rounds still waiting this long after their listen window are reported
-/// with what is known (capture lagging, playback outcome lost).
-const ROUND_ABANDON_AFTER_LISTEN_MS: u64 = 3_000;
 const NANOSECONDS_PER_MILLISECOND: i64 = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -92,6 +93,10 @@ pub(crate) struct DeviceState {
     pub listener: ChirpRoundListener,
     pub geometry: ListenerGeometry,
     pub chirp_playback_pcm: Vec<u8>,
+    /// Shared so detection runs outside the state lock (`finish_ready_rounds`).
+    pub detector: Arc<FieldChirpDetector>,
+    pub stage1_mode: Stage1DetectionMode,
+    pub session_settings: DeviceSessionSettings,
     pub link_up: bool,
     pub admitted_peers: BTreeSet<u32>,
     /// Peers already reported as running another protocol minor (one
@@ -137,6 +142,7 @@ impl DeviceState {
         };
         let mut node = FieldNodeStateMachine::new(self.node_id, self.descriptor.clone(), SessionId(session_id), host, self.config.clone(), session_ms);
         node.display_name = self.display_name.clone();
+        node.available_classifier_model_ids = self.session_settings.available_classifier_model_ids.clone();
         node.link.set_link_up(self.link_up, session_ms);
         self.node = Some(node);
         actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionClockLocked });
@@ -178,8 +184,6 @@ impl DeviceState {
 #[derive(uniffi::Object)]
 pub struct FieldMeshDevice {
     state: Mutex<DeviceState>,
-    /// Immutable: detection runs on it outside the state lock.
-    detector: FieldChirpDetector,
 }
 
 impl FieldMeshDevice {
@@ -196,13 +200,13 @@ impl FieldMeshDevice {
     /// Steps that may produce chirp rounds: plan under the lock, detect
     /// outside it, report under it again.
     fn finish_ready_rounds(&self, local_ns: i64, mut actions: Vec<FieldDeviceAction>) -> Vec<FieldDeviceAction> {
-        let (planned, self_path_length_m) = {
+        let (planned, self_path_length_m, detector) = {
             let mut state = self.lock();
             let path = state.geometry.self_path_length_m;
-            (state.take_ready_rounds(local_ns), path)
+            (state.take_ready_rounds(local_ns), path, Arc::clone(&state.detector))
         };
         for round in planned {
-            let results = run_searches(&round.jobs, &self.detector, self_path_length_m);
+            let results = run_searches(&round.jobs, &detector, self_path_length_m);
             actions.extend(self.lock().report_round(local_ns, round, results));
         }
         actions
@@ -211,35 +215,51 @@ impl FieldMeshDevice {
 
 #[uniffi::export]
 impl FieldMeshDevice {
-    #[uniffi::constructor]
-    pub fn new(setup: FieldDeviceSetup, tuning: FieldMeshTuning, local_now_ns: i64) -> Result<Self, FieldFfiError> {
+    /// `session_classifier_members` (host only): the enabled classifier
+    /// members the session runs, e.g. `field_phone_chain_session_members`;
+    /// `None` = the default phone chain's. A joiner adopts the host's.
+    #[uniffi::constructor(default(session_classifier_members = None))]
+    pub fn new(
+        setup: FieldDeviceSetup,
+        tuning: FieldMeshTuning,
+        local_now_ns: i64,
+        session_classifier_members: Option<Vec<FieldSessionClassifierMember>>,
+    ) -> Result<Self, FieldFfiError> {
         let session_id = Self::parse_session_id(&setup.session_id)?;
         let has_session_id = session_id != [0; SESSION_ID_LENGTH_BYTES];
-        if setup.role == FieldDeviceRole::Host && !has_session_id {
+        let is_host = setup.role == FieldDeviceRole::Host;
+        if is_host && !has_session_id {
             return Err(FieldFfiError::InvalidArgument { detail: "a host needs a non-zero session id".into() });
+        }
+        if !is_host && session_classifier_members.is_some() {
+            return Err(FieldFfiError::InvalidArgument { detail: "only the host chooses session classifier members".into() });
         }
         if setup.rolling_buffer_seconds == 0 || setup.rolling_buffer_seconds > MAXIMUM_ROLLING_BUFFER_SECONDS {
             return Err(FieldFfiError::InvalidArgument {
                 detail: format!("rolling buffer must be 1..={MAXIMUM_ROLLING_BUFFER_SECONDS} s, got {}", setup.rolling_buffer_seconds),
             });
         }
-        let config = tuning.mesh_config()?;
-        let waveform = chirp_waveform_from_spec(&tuning.waveform)?;
-        let channel = tuning.chirp_output_channel.unwrap_or_else(|| {
-            match config.island_sync.chirp_output_channel_by_platform.get(&setup.platform_name).copied().unwrap_or(config.island_sync.default_chirp_output_channel) {
-                minimappr_core::sync::chirp_waveform::StereoOutputChannel::Left => FieldStereoChannel::Left,
-                minimappr_core::sync::chirp_waveform::StereoOutputChannel::Right => FieldStereoChannel::Right,
+        // A host runs exactly what it publishes (whole-ms chirp duration);
+        // a joiner runs its own tuning only until it adopts the host's.
+        let host_settings = match is_host {
+            true => {
+                let members = session_classifier_members.unwrap_or_else(default_session_classifier_members);
+                Some(session_settings_for_host(&tuning, setup.stage1_mode, &members)?)
             }
-        });
-        let chirp_playback_pcm = stereo_pcm16_from_waveform(&waveform, channel, tuning.chirp_peak_dbfs)?;
-        let detector = FieldChirpDetector::from_spec(&tuning.waveform, tuning.speed_of_sound_mps())?;
-        let is_host = setup.role == FieldDeviceRole::Host;
+            false => None,
+        };
+        let running_tuning = match &host_settings {
+            Some(settings) => tuning_with_session_chirp(&tuning, &settings.chirp)?,
+            None => tuning.clone(),
+        };
+        let runtime = ChirpRuntime::build(&running_tuning, &setup.platform_name)?;
         let session_transport = setup.session_transport();
-        let display_name = setup.display_name.map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+        let display_name = setup.display_name.clone().map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+        let available_classifier_model_ids = setup.available_classifier_model_ids.clone();
         let descriptor = NodeDescriptor {
             node_kind: NodeKind::Phone,
             platform_name: setup.platform_name.clone(),
-            app_version: setup.app_version,
+            app_version: setup.app_version.clone(),
             capture_sample_rate_hz: PHONE_CAPTURE_SAMPLE_RATE_HZ,
             microphone_count: PHONE_MICROPHONE_COUNT,
             microphone_positions_body_frame_m: Vec::new(),
@@ -248,42 +268,29 @@ impl FieldMeshDevice {
             can_emit_chirps: setup.can_emit_chirps,
             has_pps_clock: false,
         };
-        let self_path_length_m = config
-            .island_sync
-            .self_path_length_by_platform_m
-            .get(&setup.platform_name)
-            .copied()
-            .unwrap_or(config.island_sync.default_self_path_length_m);
-        let geometry = ListenerGeometry {
-            slot_duration_ms: config.scheduler.slot_duration_ms,
-            coarse_schedule_uncertainty_ms: config.scheduler.coarse_schedule_uncertainty_ms,
-            chirp_sample_count: waveform.samples.len(),
-            self_path_length_m,
-            abandon_after_listen_ms: ROUND_ABANDON_AFTER_LISTEN_MS,
-        };
         let node_id = NodeId(setup.node_id);
-        let localizer = OnsetClipSetLocalizer::new(
-            OnsetClipLocalizerConfig { sound_speed_mps: config.island_sync.sound_speed_mps, ..OnsetClipLocalizerConfig::default() }
-                .below_chirp_band(config.scheduler.chirp_band_hz),
-        );
         let local_ms = (local_now_ns.max(0) / NANOSECONDS_PER_MILLISECOND) as u64;
         let (transport_preference, cell_link_quality) = session_transport.host_transport_policy_inputs();
-        let (host, node, host_actions) = if is_host {
-            let (host, host_actions) = FieldHostStateMachine::new_session(
-                node_id,
-                descriptor.clone(),
-                display_name.clone(),
-                config.clone(),
-                transport_preference,
-                cell_link_quality,
-                local_ms,
-            );
-            let mut node = FieldNodeStateMachine::new(node_id, descriptor.clone(), SessionId(session_id), node_id, config.clone(), local_ms);
-            node.display_name = display_name.clone();
-            node.link.set_link_up(true, local_ms);
-            (Some(host), Some(node), host_actions)
-        } else {
-            (None, None, Vec::new())
+        let mut session_settings = DeviceSessionSettings::new(tuning, available_classifier_model_ids.clone());
+        let (host, node, host_actions) = match host_settings {
+            Some(settings) => {
+                let opening = HostSessionOpening {
+                    host_node_id: node_id,
+                    host_descriptor: descriptor.clone(),
+                    host_display_name: display_name.clone(),
+                    host_available_classifier_model_ids: available_classifier_model_ids.clone(),
+                    session_settings: settings,
+                };
+                let (host, host_actions) = FieldHostStateMachine::new_session(opening, runtime.config.clone(), transport_preference, cell_link_quality, local_ms)
+                    .map_err(|error| FieldFfiError::InvalidArgument { detail: error.to_string() })?;
+                session_settings.adopted = host.session_settings.clone();
+                let mut node = FieldNodeStateMachine::new(node_id, descriptor.clone(), SessionId(session_id), node_id, runtime.config.clone(), local_ms);
+                node.display_name = display_name.clone();
+                node.available_classifier_model_ids = available_classifier_model_ids;
+                node.link.set_link_up(true, local_ms);
+                (Some(host), Some(node), host_actions)
+            }
+            None => (None, None, Vec::new()),
         };
         let mut state = DeviceState {
             node_id,
@@ -295,16 +302,19 @@ impl FieldMeshDevice {
             node,
             host,
             host_node_id: is_host.then_some(node_id),
-            localizer,
+            localizer: runtime.localizer,
             alignment: if is_host { SessionClockAlignment::identity() } else { SessionClockAlignment::new(SessionClockAlignmentConfig::default()) },
             capture_anchor: CaptureClockAnchor::default(),
             buffer: NodeRollingAudioBuffer::new(
                 setup.rolling_buffer_seconds as usize * PHONE_CAPTURE_SAMPLE_RATE_HZ as usize,
                 setup.stage1_mode.into(),
             ),
+            stage1_mode: setup.stage1_mode.into(),
             listener: ChirpRoundListener::default(),
-            geometry,
-            chirp_playback_pcm,
+            geometry: runtime.geometry,
+            chirp_playback_pcm: runtime.chirp_playback_pcm,
+            detector: runtime.detector,
+            session_settings,
             link_up: is_host,
             admitted_peers: BTreeSet::new(),
             other_protocol_minor_peers: BTreeSet::new(),
@@ -319,12 +329,12 @@ impl FieldMeshDevice {
             counters: DeviceCounters::default(),
             classification: crate::mesh_device_classification::DeviceClassification::new(PHONE_CAPTURE_SAMPLE_RATE_HZ),
             picture: crate::session_picture::SessionPictureBuilder::default(),
-            config,
+            config: runtime.config,
         };
         // The host's opening announcements reach only its own node now;
         // joiners get the next periodic one.
         let _ = state.apply_actions(local_ms, Vec::new(), host_actions);
-        Ok(Self { state: Mutex::new(state), detector })
+        Ok(Self { state: Mutex::new(state) })
     }
 
     pub fn push_capture_block(&self, first_device_sample_index: u64, pcm16_little_endian_bytes: Vec<u8>) -> Result<Vec<FieldStage1Event>, FieldFfiError> {
