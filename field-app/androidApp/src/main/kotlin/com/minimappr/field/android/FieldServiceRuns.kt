@@ -15,6 +15,7 @@ import com.minimappr.field.session.toSessionPictureJson
 import com.minimappr.field.session.toSnakeCaseJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 import java.io.File
 
 /** dumpsys line prefixes: the laptop scripts grep for these. */
@@ -74,6 +75,10 @@ class SessionServiceRun(
 ) : FieldServiceRun {
     @Volatile private var runner: AndroidFieldSessionRunner? = null
 
+    /** Guards [runner] / [stopped]: stop() (main thread) may land while start() is still awaiting the stores. */
+    private val attachLock = Any()
+    private var stopped = false
+
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     override suspend fun start(scope: CoroutineScope) {
         FieldSessionEntryBoard.publish(
@@ -83,8 +88,16 @@ class SessionServiceRun(
         val sessionRunner = AndroidFieldSessionRunner(
             context, configuration, parameters, appVersion, chirpLabRootDirectory(context), stores.modelStore,
         )
-        runner = sessionRunner
-        FieldSessionEntryBoard.joinCodeReissuer = sessionRunner::reissueJoinCode
+        // A stop that came first already published Idle; attaching now would start a run nobody stops
+        // and leave a stale "new code" handler behind.
+        val attached = synchronized(attachLock) {
+            if (stopped) return@synchronized false
+            runner = sessionRunner
+            FieldSessionEntryBoard.joinCodeReissuer = sessionRunner::reissueJoinCode
+            true
+        }
+        // A cancellation (not a return), so the service never marks this stopped run RUNNING.
+        if (!attached) throw CancellationException("session run stopped before it started")
         scope.launch { sessionRunner.entryState.collect(FieldSessionEntryBoard::publish) }
         scope.launch {
             sessionRunner.controller.collect { controller ->
@@ -102,8 +115,11 @@ class SessionServiceRun(
     }
 
     override fun stop() {
-        FieldSessionEntryBoard.joinCodeReissuer = null
-        val sessionRunner = runner ?: return FieldSessionEntryBoard.publish(SessionEntryState.Idle)
+        val sessionRunner = synchronized(attachLock) {
+            stopped = true
+            FieldSessionEntryBoard.joinCodeReissuer = null
+            runner
+        } ?: return FieldSessionEntryBoard.publish(SessionEntryState.Idle)
         sessionRunner.stop()
         // The collector is cancelled with the run's scope; the final state (Idle or Failed) is published here.
         FieldSessionEntryBoard.publish(sessionRunner.entryState.value)

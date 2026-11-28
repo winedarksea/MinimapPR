@@ -40,6 +40,9 @@ private const val ACCESS_LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_L
 private const val FIRST_SDK_WITH_LOCAL_NETWORK_PERMISSION = 37
 private const val SCREEN_WAKE_LOCK_TAG = "minimappr:launch-wake"
 private const val SCREEN_WAKE_HOLD_MILLISECONDS = 3_000L
+/** Saved-state keys for launches still waiting on a permission answer or window focus. */
+private const val SAVED_PENDING_LAUNCH_EXTRAS_KEY = "field_pending_launch_extras"
+private const val SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY = "field_launch_awaiting_focus_extras"
 
 /**
  * Hosts the shared Compose UI, asks for runtime permissions, and forwards
@@ -109,7 +112,20 @@ class FieldMainActivity : ComponentActivity() {
                 )
             }
         }
-        if (savedInstanceState == null) handleLaunchIntent(intent)
+        if (savedInstanceState == null) {
+            handleLaunchIntent(intent)
+        } else {
+            // A rotation while the permission dialog is up must not drop the launch: the result
+            // arrives at this new instance, and the Start flow would otherwise sit in Preparing.
+            pendingLaunch = savedInstanceState.getBundle(SAVED_PENDING_LAUNCH_EXTRAS_KEY)?.let { parseFieldLaunchRequest(it, appConfiguration) }
+            launchAwaitingFocus = savedInstanceState.getBundle(SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY)?.let { parseFieldLaunchRequest(it, appConfiguration) }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingLaunch?.let { outState.putBundle(SAVED_PENDING_LAUNCH_EXTRAS_KEY, it.toExtras()) }
+        launchAwaitingFocus?.let { outState.putBundle(SAVED_LAUNCH_AWAITING_FOCUS_EXTRAS_KEY, it.toExtras()) }
     }
 
     override fun onNewIntent(intent: Intent) {
