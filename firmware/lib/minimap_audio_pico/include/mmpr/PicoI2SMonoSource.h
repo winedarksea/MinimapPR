@@ -31,6 +31,11 @@ struct PicoI2SMonoConfig {
   bool enableWordDiagnostics = false;
   uint32_t ringFrames = 16;
   bool useSafeDriveStrength = true;
+
+  // Wire sample format this source encodes (node_config.h wire mode).
+  WireAudioSampleFormat wireSampleFormat = kLegacyWireAudioSampleFormat;
+  // Distinct from the TDM default so the two capture paths never share dither.
+  uint32_t ditherSeed = kDefaultTpdfDitherSeed ^ 0x9E3779B9u;
 };
 
 // RP2040/RP2350 master I2S receiver that extracts one mono channel from a
@@ -59,6 +64,11 @@ class PicoI2SMonoSource final : public IAudioSource {
   bool snapshotProducerState(
       AudioProducerSnapshot& producerSnapshot,
       bool callerAlreadyInIrqContext = false) const override;
+  bool supportsWireSampleFormat(const WireAudioSampleFormat& format) const override;
+  bool readFrame24(
+      int32_t* interleavedOut,
+      size_t samplesPerChannel,
+      AudioCaptureTimestamp* captureTimestamp = nullptr) override;
 
  private:
   // Keep >1 s of capture slack in mono mode so short Wi-Fi stalls do not
@@ -72,10 +82,12 @@ class PicoI2SMonoSource final : public IAudioSource {
   void deinitPioStateMachine();
   void onDmaIrq();
   static void sDmaIrq();
-  int16_t toPcm16(int32_t raw) const;
+  // Blocks until a DMA frame completes, reserves it, fills captureTimestamp.
+  const uint32_t* acquireCompletedFrame(AudioCaptureTimestamp* captureTimestamp);
 
   PicoI2SMonoPins pins_;
   PicoI2SMonoConfig config_;
+  TpdfDitherState ditherState_;
 
   bool initialized_ = false;
   uint64_t frameDurationUs_ = 0;

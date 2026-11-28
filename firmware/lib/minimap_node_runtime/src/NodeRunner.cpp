@@ -4,6 +4,8 @@
 #include <inttypes.h>
 #include <new>
 #include <algorithm>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "mmpr/AudioTransportQos.h"
@@ -19,6 +21,29 @@ constexpr size_t kDefaultPublishBatchFrames = 4;
 constexpr size_t kDefaultPublishBatchByteBudget = 20480;
 constexpr uint32_t kQueueDepthBypassThreshold = 32;
 constexpr uint32_t kSlowTelemetryRefreshMs = 15000;
+
+// The MMB3 serializer learns the wire format from AudioFrame::audioSampleFormat
+// (added with the section-0x0040 emitter). Until that field exists the payload
+// is sized as pcm16 and carries no format section, so only the legacy format can
+// be published; begin() refuses anything else instead of sending mislabelled
+// audio. Detected at compile time so this file needs no edit when it lands.
+template <typename Frame, typename = void>
+struct AudioFrameCarriesWireSampleFormat : std::false_type {};
+template <typename Frame>
+struct AudioFrameCarriesWireSampleFormat<
+    Frame,
+    std::void_t<decltype(std::declval<Frame&>().audioSampleFormat = WireAudioSampleFormat{})>>
+    : std::true_type {};
+
+template <typename Frame>
+void assignWireSampleFormatIfCarried(Frame& frame, const WireAudioSampleFormat& format) {
+  if constexpr (AudioFrameCarriesWireSampleFormat<Frame>::value) {
+    frame.audioSampleFormat = format;
+  } else {
+    (void)frame;
+    (void)format;
+  }
+}
 
 uint64_t nextUtcSecondBoundary(uint64_t utcNs) {
   return ((utcNs / kNsPerSecond) + 1ULL) * kNsPerSecond;
@@ -53,7 +78,8 @@ NodeRunner::NodeRunner(
     bool usePublishBatchByteBudget,
     size_t queueSlots,
     uint32_t publishBatchMaxRetries,
-    bool enableClockHoldoverMaintenance)
+    bool enableClockHoldoverMaintenance,
+    const WireAudioSampleFormat& wireSampleFormat)
     : descriptor_(descriptor),
       audioSource_(audioSource),
       publisher_(publisher),
@@ -67,18 +93,38 @@ NodeRunner::NodeRunner(
   usePublishBatchByteBudget_ = usePublishBatchByteBudget;
   publishBatchMaxRetries_ = publishBatchMaxRetries;
   enableClockHoldoverMaintenance_ = enableClockHoldoverMaintenance;
+  wireSampleFormat_ = wireSampleFormat;
   stats_.queueSlotsCapacity = static_cast<uint32_t>(queueSlots > 0 ? queueSlots : kDefaultQueuedPacketSlots);
 }
 
 bool NodeRunner::begin(bool syncNtp, const char* ntpServer, long gmtOffsetSeconds, int daylightOffsetSeconds) {
+  if (!isValidWireAudioSampleFormat(wireSampleFormat_) ||
+      !audioSource_.supportsWireSampleFormat(wireSampleFormat_)) {
+    std::printf(
+        "[node] audio source cannot deliver wire format bits=%u shift=%u flags=0x%02x\n",
+        static_cast<unsigned>(wireSampleFormat_.bitsPerSample),
+        static_cast<unsigned>(wireSampleFormat_.gainShiftBits),
+        static_cast<unsigned>(wireSampleFormat_.flags));
+    return false;
+  }
+  if (!wireSampleFormat_.isLegacy() && !AudioFrameCarriesWireSampleFormat<AudioFrame>::value) {
+    std::printf("[node] wire format needs the MMB3 audio_sample_format section (not built in)\n");
+    return false;
+  }
   if (!audioSource_.begin()) {
     std::printf("[node] audio source init failed\n");
     return false;
   }
 
+  wireBytesPerSampleFrame_ = wireSampleFormat_.bytesPerSample() * static_cast<size_t>(audioSource_.channels());
+
   frameBufferSamples_ = audioSource_.frameSamples() * static_cast<size_t>(audioSource_.channels());
-  frameBuffer_ = new (std::nothrow) int16_t[frameBufferSamples_];
-  if (frameBuffer_ == nullptr) {
+  if (wireSampleFormat_.bitsPerSample == 24) {
+    frameBuffer24_ = new (std::nothrow) int32_t[frameBufferSamples_];
+  } else {
+    frameBuffer_ = new (std::nothrow) int16_t[frameBufferSamples_];
+  }
+  if (!frameBufferReady()) {
     std::printf("[node] unable to allocate frame buffer\n");
     return false;
   }
@@ -108,21 +154,20 @@ bool NodeRunner::begin(bool syncNtp, const char* ntpServer, long gmtOffsetSecond
   // bad_alloc (terminate, then watchdog reset) or fragments the heap so the
   // first publish allocation fails. Cap at maxPacketSamplesPerChannel_ when
   // configured; fall back to a 1-second reserve only if no cap was provided.
-  packetInterleavedSamples_.clear();
+  packetWireBytes_.clear();
   {
     const size_t maxSamplesPerChannel =
         (maxPacketSamplesPerChannel_ > 0) ? maxPacketSamplesPerChannel_
                                           : audioSource_.sampleRateHz();
-    packetInterleavedSamples_.reserve(
-        maxSamplesPerChannel * static_cast<size_t>(audioSource_.channels()));
+    // Packets hold wire bytes, so a pcm24 build spends 1.5x the RAM per slot;
+    // node_config.h derives fewer queue slots (shorter queue in ms) to match.
+    const size_t packetBytes = maxSamplesPerChannel * wireBytesPerSampleFrame_;
+    packetWireBytes_.reserve(packetBytes);
     const size_t queueSlots = std::max<size_t>(1, stats_.queueSlotsCapacity);
     queuedPackets_.resize(queueSlots);
     for (QueuedAudioPacket& packet : queuedPackets_) {
-      packet.interleavedSamples.reserve(
-          maxSamplesPerChannel * static_cast<size_t>(audioSource_.channels()));
+      packet.wireSampleBytes.reserve(packetBytes);
     }
-    const size_t packetBytes =
-        maxSamplesPerChannel * static_cast<size_t>(audioSource_.channels()) * sizeof(int16_t);
     const size_t maxActivePacketsByBudget = packetBytes > 0
         ? std::max<size_t>(1, publishBatchByteBudget_ / packetBytes)
         : publishBatchFrames_;
@@ -131,8 +176,7 @@ bool NodeRunner::begin(bool syncNtp, const char* ntpServer, long gmtOffsetSecond
         : publishBatchFrames_;
     activePublishPackets_.resize(std::min(queueSlots, std::max<size_t>(1, activePacketSlots)));
     for (QueuedAudioPacket& packet : activePublishPackets_) {
-      packet.interleavedSamples.reserve(
-          maxSamplesPerChannel * static_cast<size_t>(audioSource_.channels()));
+      packet.wireSampleBytes.reserve(packetBytes);
     }
     publishFrameScratch_.reserve(activePublishPackets_.size());
     publishEnvironmentScratch_.reserve(activePublishPackets_.size());
@@ -144,11 +188,15 @@ bool NodeRunner::begin(bool syncNtp, const char* ntpServer, long gmtOffsetSecond
   stats_.ringFramesHighWater = audioSource_.ringFramesHighWater();
 
   std::printf(
-      "[node] started id=%s channels=%u sample_rate=%lu frame_samples=%u endpoint=%s\n",
+      "[node] started id=%s channels=%u sample_rate=%lu frame_samples=%u wire_bits=%u gain_shift=%u "
+      "dither=%u endpoint=%s\n",
       descriptor_.id,
       static_cast<unsigned>(audioSource_.channels()),
       static_cast<unsigned long>(audioSource_.sampleRateHz()),
       static_cast<unsigned>(audioSource_.frameSamples()),
+      static_cast<unsigned>(wireSampleFormat_.bitsPerSample),
+      static_cast<unsigned>(wireSampleFormat_.gainShiftBits),
+      wireSampleFormat_.tpdfDither() ? 1u : 0u,
       publisher_.endpointUrl().c_str());
 
   return true;
@@ -157,9 +205,9 @@ bool NodeRunner::begin(bool syncNtp, const char* ntpServer, long gmtOffsetSecond
 bool NodeRunner::enqueueCurrentPacket(
     uint64_t packetEndSampleIndex,
     const EnvironmentalSample* environmentalSample) {
-  if (!packetOpen_ || packetInterleavedSamples_.empty() || packetEndSampleIndex <= packetStartSampleIndex_) {
+  if (!packetOpen_ || packetWireBytes_.empty() || packetEndSampleIndex <= packetStartSampleIndex_) {
     packetOpen_ = false;
-    packetInterleavedSamples_.clear();
+    packetWireBytes_.clear();
     packetTargetEndSampleIndex_ = 0;
     packetStartMonotonicUs_ = 0;
     return false;
@@ -167,7 +215,7 @@ bool NodeRunner::enqueueCurrentPacket(
 
   if (queuedPackets_.empty()) {
     packetOpen_ = false;
-    packetInterleavedSamples_.clear();
+    packetWireBytes_.clear();
     packetTargetEndSampleIndex_ = 0;
     packetStartMonotonicUs_ = 0;
     return false;
@@ -177,7 +225,7 @@ bool NodeRunner::enqueueCurrentPacket(
   }
   const size_t writeIndex = (queueHead_ + queueDepth_) % queuedPackets_.size();
   QueuedAudioPacket& packet = queuedPackets_[writeIndex];
-  packet.interleavedSamples.assign(packetInterleavedSamples_.begin(), packetInterleavedSamples_.end());
+  packet.wireSampleBytes.assign(packetWireBytes_.begin(), packetWireBytes_.end());
   packet.startSampleIndex = packetStartSampleIndex_;
   packet.endSampleIndex = packetEndSampleIndex;
   packet.startMonotonicUs = packetStartMonotonicUs_;
@@ -195,7 +243,7 @@ bool NodeRunner::enqueueCurrentPacket(
   }
 
   packetOpen_ = false;
-  packetInterleavedSamples_.clear();
+  packetWireBytes_.clear();
   packetTargetEndSampleIndex_ = 0;
   packetStartMonotonicUs_ = 0;
   return true;
@@ -216,7 +264,7 @@ bool NodeRunner::popQueuedPacket(QueuedAudioPacket& packet) {
     return false;
   }
   packet = queuedPackets_[queueHead_];
-  queuedPackets_[queueHead_].interleavedSamples.clear();
+  queuedPackets_[queueHead_].wireSampleBytes.clear();
   queuedPackets_[queueHead_].hasEnvironmentalSample = false;
   queueHead_ = (queueHead_ + 1u) % queuedPackets_.size();
   --queueDepth_;
@@ -295,8 +343,10 @@ AudioFrame NodeRunner::buildFrameForPacket(const QueuedAudioPacket& packet, uint
       timingDiagnostics.dmaRingSlotIndex,
       timingDiagnostics.ppsPhaseErrorNs,
       timingDiagnostics.estimatedPpm,
-      packet.interleavedSamples.data(),
-      packet.interleavedSamples.size() / static_cast<size_t>(audioSource_.channels()),
+      // Wire-encoded bytes (pcm16le or pcm24le); the serializer only ever reads
+      // this as raw bytes, never as int16 values.
+      reinterpret_cast<const int16_t*>(packet.wireSampleBytes.data()),
+      wireSamplesPerChannel(packet.wireSampleBytes),
       stats_.framesCaptured,
       stats_.framesDropped,
       stats_.packetContinuityViolations,
@@ -336,6 +386,7 @@ AudioFrame NodeRunner::buildFrameForPacket(const QueuedAudioPacket& packet, uint
   frame.tempCompApplied = timingDiagnostics.tempCompApplied;
   frame.tempSlopePpmPerC = static_cast<float>(timingDiagnostics.tempSlopePpmPerC);
   frame.tempResidRmsPpm = static_cast<float>(timingDiagnostics.tempResidRmsPpm);
+  assignWireSampleFormatIfCarried(frame, wireSampleFormat_);
   stats_.lastPacketAgeUs = packetAgeNs / 1000ULL;
   return frame;
 }
@@ -356,7 +407,7 @@ bool NodeRunner::fillActivePublishBatch() {
     if (!popQueuedPacket(packet)) {
       break;
     }
-    const size_t packetBytes = packet.interleavedSamples.size() * sizeof(int16_t);
+    const size_t packetBytes = packet.wireSampleBytes.size();
     if (usePublishBatchByteBudget_ && activePublishBatchSize_ > 0 &&
         accumulatedAudioBytes + packetBytes > publishBatchByteBudget_) {
       const size_t writeIndex = (queueHead_ + queuedPackets_.size() - 1u) % queuedPackets_.size();
@@ -377,7 +428,7 @@ bool NodeRunner::fillActivePublishBatch() {
 
 void NodeRunner::clearActivePublishBatch() {
   for (size_t i = 0; i < activePublishBatchSize_ && i < activePublishPackets_.size(); ++i) {
-    activePublishPackets_[i].interleavedSamples.clear();
+    activePublishPackets_[i].wireSampleBytes.clear();
     activePublishPackets_[i].hasEnvironmentalSample = false;
   }
   activePublishBatchSize_ = 0;
@@ -607,6 +658,19 @@ void NodeRunner::startNextPublishIfPossible() {
   stats_.ringFramesHighWater = audioSource_.ringFramesHighWater();
 }
 
+size_t NodeRunner::wireSamplesPerChannel(const std::vector<uint8_t>& wireBytes) const {
+  return wireBytesPerSampleFrame_ > 0 ? wireBytes.size() / wireBytesPerSampleFrame_ : 0;
+}
+
+void NodeRunner::appendFrameChunkAsWireBytes(size_t firstInterleavedSample, size_t interleavedSampleCount) {
+  if (frameBuffer24_ != nullptr) {
+    appendInterleavedSigned24AsPcm24le(
+        packetWireBytes_, frameBuffer24_ + firstInterleavedSample, interleavedSampleCount);
+  } else {
+    appendInterleavedPcm16AsWireBytes(packetWireBytes_, frameBuffer_ + firstInterleavedSample, interleavedSampleCount);
+  }
+}
+
 void NodeRunner::processCapturedFrame(
     const AudioCaptureTimestamp& captureTimestamp,
     const EnvironmentalSample* environmentalPtr) {
@@ -619,13 +683,12 @@ void NodeRunner::processCapturedFrame(
         captureTimestamp.startSampleIndex,
         static_cast<unsigned>(captureTimestamp.droppedBlocksBeforeCapture));
 
-    if (packetOpen_ && !packetInterleavedSamples_.empty()) {
-      const uint64_t packetEndSampleIndex =
-          packetStartSampleIndex_ + (packetInterleavedSamples_.size() / static_cast<size_t>(channels));
+    if (packetOpen_ && !packetWireBytes_.empty()) {
+      const uint64_t packetEndSampleIndex = packetStartSampleIndex_ + wireSamplesPerChannel(packetWireBytes_);
       enqueueCurrentPacket(packetEndSampleIndex, environmentalPtr);
     } else {
       packetOpen_ = false;
-      packetInterleavedSamples_.clear();
+      packetWireBytes_.clear();
       packetTargetEndSampleIndex_ = 0;
       packetStartMonotonicUs_ = 0;
     }
@@ -657,7 +720,7 @@ void NodeRunner::processCapturedFrame(
         packetTargetEndSampleIndex_ =
             packetStartSampleIndex_ + static_cast<uint64_t>(audioSource_.sampleRateHz());
       }
-      // Cap the packet length so packetInterleavedSamples_ never grows past
+      // Cap the packet length so packetWireBytes_ never grows past
       // the reservation made in begin(). UTC-second alignment is preserved on
       // the common path (most seconds will fit under the cap); when a target
       // would overflow, we publish an early-truncated packet and the next
@@ -669,7 +732,7 @@ void NodeRunner::processCapturedFrame(
           packetTargetEndSampleIndex_ = cappedEnd;
         }
       }
-      packetInterleavedSamples_.clear();
+      packetWireBytes_.clear();
     }
 
     uint64_t packetEndSampleIndex = packetTargetEndSampleIndex_;
@@ -681,15 +744,11 @@ void NodeRunner::processCapturedFrame(
     const size_t frameSamplesRemaining = audioSource_.frameSamples() - frameSampleOffset;
     const size_t chunkSamples =
         static_cast<size_t>(std::min<uint64_t>(chunkSamplesUntilBoundary, frameSamplesRemaining));
-    const int16_t* chunkStart = frameBuffer_ + (frameSampleOffset * static_cast<size_t>(channels));
-    packetInterleavedSamples_.insert(
-        packetInterleavedSamples_.end(),
-        chunkStart,
-        chunkStart + (chunkSamples * static_cast<size_t>(channels)));
+    appendFrameChunkAsWireBytes(
+        frameSampleOffset * static_cast<size_t>(channels), chunkSamples * static_cast<size_t>(channels));
     frameSampleOffset += chunkSamples;
 
-    if ((packetStartSampleIndex_ + (packetInterleavedSamples_.size() / static_cast<size_t>(channels))) >=
-        packetEndSampleIndex) {
+    if ((packetStartSampleIndex_ + wireSamplesPerChannel(packetWireBytes_)) >= packetEndSampleIndex) {
       enqueueCurrentPacket(packetEndSampleIndex, environmentalPtr);
       packetOpen_ = false;
       packetStartSampleIndex_ = packetEndSampleIndex;
@@ -700,15 +759,16 @@ void NodeRunner::processCapturedFrame(
 }
 
 void NodeRunner::drainAvailableAudioFrames() {
-  if (frameBuffer_ == nullptr) {
+  if (!frameBufferReady()) {
     return;
   }
 
   bool drainedAnyFrame = false;
   while (true) {
     AudioCaptureTimestamp captureTimestamp = {};
-    const bool frameOk =
-        audioSource_.readFrameNonblocking(frameBuffer_, audioSource_.frameSamples(), &captureTimestamp);
+    const bool frameOk = frameBuffer24_ != nullptr
+        ? audioSource_.readFrame24Nonblocking(frameBuffer24_, audioSource_.frameSamples(), &captureTimestamp)
+        : audioSource_.readFrameNonblocking(frameBuffer_, audioSource_.frameSamples(), &captureTimestamp);
     if (!frameOk) {
       break;
     }
@@ -737,7 +797,7 @@ void NodeRunner::drainAvailableAudioFrames() {
 }
 
 void NodeRunner::loopOnce() {
-  if (frameBuffer_ == nullptr) {
+  if (!frameBufferReady()) {
     return;
   }
 

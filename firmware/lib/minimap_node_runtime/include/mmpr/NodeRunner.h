@@ -8,6 +8,7 @@
 #include "mmpr/IAudioSource.h"
 #include "mmpr/IEnvironmentalSource.h"
 #include "mmpr/NodeClock.h"
+#include "mmpr/PcmSample.h"
 #include "mmpr/Types.h"
 
 namespace mmpr {
@@ -72,7 +73,8 @@ class NodeRunner {
       bool usePublishBatchByteBudget = false,
       size_t queueSlots = 0,
       uint32_t publishBatchMaxRetries = 1,
-      bool enableClockHoldoverMaintenance = true);
+      bool enableClockHoldoverMaintenance = true,
+      const WireAudioSampleFormat& wireSampleFormat = kLegacyWireAudioSampleFormat);
 
   bool begin(
       bool syncNtp,
@@ -83,6 +85,9 @@ class NodeRunner {
   void loopOnce();
 
   const RunnerStats& stats() const { return stats_; }
+  // The build's wire sample format (bits, gain shift, dither flag): what every
+  // published frame's audio bytes are, and what section 0x0040 must declare.
+  const WireAudioSampleFormat& wireSampleFormat() const { return wireSampleFormat_; }
   bool shouldDeferAuxiliaryTransport(
       uint32_t nowMs,
       uint32_t queueHighWaterPackets,
@@ -92,7 +97,8 @@ class NodeRunner {
 
  private:
   struct QueuedAudioPacket {
-    std::vector<int16_t> interleavedSamples;
+    // Interleaved samples already encoded for the wire (pcm16le or pcm24le).
+    std::vector<uint8_t> wireSampleBytes;
     uint64_t startSampleIndex = 0;
     uint64_t endSampleIndex = 0;
     uint64_t startMonotonicUs = 0;
@@ -122,6 +128,9 @@ class NodeRunner {
   uint32_t effectiveQueueDepth() const;
   uint32_t effectiveQueueCapacity() const;
   void refreshSlowTelemetry(uint32_t nowMs);
+  bool frameBufferReady() const { return frameBuffer_ != nullptr || frameBuffer24_ != nullptr; }
+  size_t wireSamplesPerChannel(const std::vector<uint8_t>& wireBytes) const;
+  void appendFrameChunkAsWireBytes(size_t firstInterleavedSample, size_t interleavedSampleCount);
 
   const NodeDescriptor& descriptor_;
   IAudioSource& audioSource_;
@@ -130,9 +139,14 @@ class NodeRunner {
   bool environmentalSourceReady_ = false;
   NodeClock& clock_;
 
+  // Exactly one frame buffer is allocated: pcm16 for 16-bit wire formats,
+  // signed 24 in int32 for pcm24.
   int16_t* frameBuffer_ = nullptr;
+  int32_t* frameBuffer24_ = nullptr;
   size_t frameBufferSamples_ = 0;
-  std::vector<int16_t> packetInterleavedSamples_;
+  WireAudioSampleFormat wireSampleFormat_ = kLegacyWireAudioSampleFormat;
+  size_t wireBytesPerSampleFrame_ = 0;  // bytes per sample x channels
+  std::vector<uint8_t> packetWireBytes_;
   bool packetOpen_ = false;
   uint64_t packetStartSampleIndex_ = 0;
   uint64_t packetStartMonotonicUs_ = 0;

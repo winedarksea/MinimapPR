@@ -297,6 +297,7 @@ mmpr::SirithPicoTdmConfig gTdmConfig = {
         nodecfg::kOutputChannelToSlot[3],
     },
     nodecfg::kUseSafeDriveStrength,
+    nodecfg::kWireAudioSampleFormat,
 };
 
 mmpr::PicoI2SMonoPins gI2sMonoPins = {
@@ -319,6 +320,7 @@ mmpr::PicoI2SMonoConfig gI2sMonoConfig = {
     nodecfg::kAudioI2sMonoEnableWordDiagnostics,
     nodecfg::kAudioRingFrames,
     nodecfg::kUseSafeDriveStrength,
+    nodecfg::kWireAudioSampleFormat,
 };
 
 mmpr::SirithPicoTdmSource gTdmAudioSource(gTdmPins, gTdmConfig);
@@ -368,7 +370,8 @@ mmpr::NodeRunner gRunner(
     nodecfg::kUsePublishBatchByteBudget,
     nodecfg::kAudioQueueSlots,
     nodecfg::kPublishBatchMaxRetries,
-    nodecfg::kEnableClockHoldoverMaintenance);
+    nodecfg::kEnableClockHoldoverMaintenance,
+    nodecfg::kWireAudioSampleFormat);
 
 mmpr::BleReportPublisher gBleReportPublisher(
     gBleHttpPublisher,
@@ -600,6 +603,11 @@ int main() {
   }
 
   mmpr::FailureSnapshot::updatePhase(mmpr::FatalLifecyclePhase::kRunnerStart);
+  std::printf(
+      "[sirith-pico] audio queue %u slots = %u ms at %u bytes/sample\n",
+      static_cast<unsigned>(nodecfg::kAudioQueueSlots),
+      static_cast<unsigned>(nodecfg::kAudioQueueDepthMs),
+      static_cast<unsigned>(nodecfg::kWireBytesPerSample));
   const bool started = gRunner.begin(
       nodecfg::kEnableNtpSync,
       nodecfg::kNtpServer,
