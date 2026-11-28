@@ -278,6 +278,7 @@ class PositionObservationPipeline:
     def _may_start_track(self, observation: PositionObservation) -> bool:
         return (
             observation.event_triggered
+            and observation.attempt_kind not in self._config.track_start_denied_attempt_kinds
             and self._config.unclassified_track_policy == POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
         )
 
