@@ -17,7 +17,10 @@ fn durations_and_band_edges_are_kept_at_16_khz() {
     assert_eq!(at_16k.hop_length_samples, 320);
     // 8192 * 16/48 = 2730.67 -> 2731 (half away from zero, as Python mirrors).
     assert_eq!(at_16k.analysis_window_samples, 2731);
-    assert_eq!(at_16k.history_lowest_band_edge_hz, base.history_lowest_band_edge_hz);
+    assert_eq!(
+        at_16k.history_lowest_band_edge_hz,
+        base.history_lowest_band_edge_hz
+    );
     // 6 kHz is below 0.95 * 8 kHz: kept.
     assert_eq!(at_16k.history_highest_band_edge_hz, 6_000.0);
     assert_eq!(at_16k.trigger_band_high_hz, 4_000.0);

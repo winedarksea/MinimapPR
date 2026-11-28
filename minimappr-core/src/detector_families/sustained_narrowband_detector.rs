@@ -27,106 +27,17 @@
 
 use std::collections::VecDeque;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::stage1::band_analyzer::{SubBandEnergyAnalyzer, SubBandLayout};
 use crate::stage1::noise_floor::{energy_ratio_db, GatedNoiseFloorTracker, NoiseFloorSmoothing};
-use crate::stage1::{Stage1Configuration, Stage1DetectionMode};
+use crate::stage1::Stage1Configuration;
 
-/// The rate the `*_at_base_rate` sample counts are stated at.
-pub const SUSTAINED_NARROWBAND_BASE_SAMPLE_RATE_HZ: u32 = 48_000;
-
-/// Tunables (defaults: see the Python mirror's field comments, which explain
-/// each value; the parity test asserts both defaults are equal).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SustainedNarrowbandDetectorConfiguration {
-    /// 20 ms hop, 85 ms window at 48 kHz: ~12 Hz bins concentrate a tone.
-    pub hop_samples_at_base_rate: usize,
-    pub analysis_window_samples_at_base_rate: usize,
-    /// 200 Hz-4 kHz: howl fundamentals and low harmonics, most FM tones.
-    pub band_count: usize,
-    pub lowest_band_edge_hz: f64,
-    pub highest_band_edge_hz: f64,
-    pub minimum_band_width_bins: usize,
-    /// 100 ms band-energy averaging against chi-square flicker.
-    pub band_energy_smoothing_frames: usize,
-    pub noise_floor_warmup_frames: u64,
-    pub noise_floor_warmup_smoothing: f64,
-    pub noise_floor_tracking_smoothing: f64,
-    /// Near-frozen rise above the gate: a call does not lift its own floor.
-    pub noise_floor_rise_while_active_smoothing: f64,
-    pub noise_floor_fall_smoothing: f64,
-    pub noise_floor_update_gate_db: f64,
-    /// Bands next to the peak skipped by the flank reference (a vibrato
-    /// tone spreads into its neighbour), then how many bands each side form it.
-    pub flank_guard_bands: usize,
-    pub flank_width_bands: usize,
-    pub frame_contrast_ceiling_db: f64,
-    /// CUSUM drift: noise contrast (max-over-bands flicker) drains evidence.
-    pub evidence_reference_contrast_db: f64,
-    pub open_evidence_db_seconds: f64,
-    pub minimum_call_seconds_to_open: f64,
-    /// A frame at or above this is part of the call: it starts the span,
-    /// extends it and holds it open (well above noise flicker).
-    pub call_contrast_db: f64,
-    pub close_release_seconds: f64,
-    pub max_open_seconds: f64,
-}
-
-impl Default for SustainedNarrowbandDetectorConfiguration {
-    fn default() -> Self {
-        Self {
-            hop_samples_at_base_rate: 960,
-            analysis_window_samples_at_base_rate: 4096,
-            band_count: 48,
-            lowest_band_edge_hz: 200.0,
-            highest_band_edge_hz: 4_000.0,
-            minimum_band_width_bins: 3,
-            band_energy_smoothing_frames: 5,
-            noise_floor_warmup_frames: 50,
-            noise_floor_warmup_smoothing: 0.1,
-            noise_floor_tracking_smoothing: 0.01,
-            noise_floor_rise_while_active_smoothing: 0.0005,
-            noise_floor_fall_smoothing: 0.05,
-            noise_floor_update_gate_db: 3.0,
-            flank_guard_bands: 1,
-            flank_width_bands: 3,
-            frame_contrast_ceiling_db: 15.0,
-            evidence_reference_contrast_db: 3.0,
-            open_evidence_db_seconds: 3.0,
-            minimum_call_seconds_to_open: 0.5,
-            call_contrast_db: 5.0,
-            close_release_seconds: 0.3,
-            max_open_seconds: 4.0,
-        }
-    }
-}
-
-impl SustainedNarrowbandDetectorConfiguration {
-    /// The Stage 1 band analyzer / floor configuration at `sample_rate_hz`.
-    pub fn stage1_configuration(&self, sample_rate_hz: u32) -> Result<Stage1Configuration, String> {
-        let base = Stage1Configuration {
-            input_sample_rate_hz: SUSTAINED_NARROWBAND_BASE_SAMPLE_RATE_HZ,
-            hop_length_samples: self.hop_samples_at_base_rate,
-            analysis_window_samples: self.analysis_window_samples_at_base_rate,
-            band_count: self.band_count,
-            history_lowest_band_edge_hz: self.lowest_band_edge_hz,
-            history_highest_band_edge_hz: self.highest_band_edge_hz,
-            minimum_band_width_bins: self.minimum_band_width_bins,
-            trigger_band_low_hz: self.lowest_band_edge_hz,
-            trigger_band_high_hz: self.highest_band_edge_hz,
-            noise_floor_warmup_frames: self.noise_floor_warmup_frames,
-            noise_floor_warmup_smoothing: self.noise_floor_warmup_smoothing,
-            noise_floor_tracking_smoothing: self.noise_floor_tracking_smoothing,
-            noise_floor_rise_while_active_smoothing: self.noise_floor_rise_while_active_smoothing,
-            noise_floor_fall_smoothing: self.noise_floor_fall_smoothing,
-            noise_floor_update_gate_db: self.noise_floor_update_gate_db,
-            ..Stage1Configuration::for_mode(Stage1DetectionMode::Drone)
-        };
-        base.at_sample_rate(sample_rate_hz)
-    }
-}
+#[path = "sustained_narrowband_detector_configuration.rs"]
+mod sustained_narrowband_detector_configuration;
+pub use sustained_narrowband_detector_configuration::{
+    SustainedNarrowbandDetectorConfiguration, SUSTAINED_NARROWBAND_BASE_SAMPLE_RATE_HZ,
+};
 
 /// Mean excess of the bands `guard + 1 ..= guard + width` away from the peak
 /// on either side (those that exist); `-inf` when there are none.
@@ -138,7 +49,12 @@ fn flank_mean_excess_db(
     let nearest_offset = configuration.flank_guard_bands + 1;
     let farthest_offset = configuration.flank_guard_bands + configuration.flank_width_bands;
     let flank: Vec<f64> = (nearest_offset..=farthest_offset)
-        .flat_map(|offset| [peak_band_index.checked_sub(offset), Some(peak_band_index + offset)])
+        .flat_map(|offset| {
+            [
+                peak_band_index.checked_sub(offset),
+                Some(peak_band_index + offset),
+            ]
+        })
         .flatten()
         .filter_map(|band_index| excess_db.get(band_index).copied())
         .collect();
@@ -238,7 +154,10 @@ impl SustainedNarrowbandDetector {
                 configuration.minimum_call_seconds_to_open,
                 hop_seconds,
             ) as u64,
-            close_release_frames: frames_for_seconds(configuration.close_release_seconds, hop_seconds),
+            close_release_frames: frames_for_seconds(
+                configuration.close_release_seconds,
+                hop_seconds,
+            ),
             analysis_buffers: Vec::new(),
             next_expected_sample_index: None,
             samples_since_last_frame: 0,
@@ -299,7 +218,11 @@ impl SustainedNarrowbandDetector {
         channels: &[C],
     ) -> Vec<SustainedNarrowbandEvent> {
         let mut events = Vec::new();
-        let sample_count = channels.iter().map(|channel| channel.as_ref().len()).min().unwrap_or(0);
+        let sample_count = channels
+            .iter()
+            .map(|channel| channel.as_ref().len())
+            .min()
+            .unwrap_or(0);
         if channels.is_empty() || sample_count == 0 {
             return events;
         }
@@ -313,10 +236,8 @@ impl SustainedNarrowbandDetector {
             _ => {}
         }
         if self.analysis_buffers.len() != channels.len() {
-            self.analysis_buffers = vec![
-                VecDeque::with_capacity(self.stage1.analysis_window_samples);
-                channels.len()
-            ];
+            self.analysis_buffers =
+                vec![VecDeque::with_capacity(self.stage1.analysis_window_samples); channels.len()];
             self.samples_since_last_frame = 0;
         }
         let window = self.stage1.analysis_window_samples;
@@ -341,19 +262,28 @@ impl SustainedNarrowbandDetector {
         events
     }
 
-    fn analyze_frame(&mut self, frame_end_sample_index: u64, events: &mut Vec<SustainedNarrowbandEvent>) {
+    fn analyze_frame(
+        &mut self,
+        frame_end_sample_index: u64,
+        events: &mut Vec<SustainedNarrowbandEvent>,
+    ) {
         let mut mean_band_energies = vec![0.0; self.stage1.band_count];
         for buffer in &self.analysis_buffers {
             self.scratch_frame.clear();
             self.scratch_frame.extend(buffer.iter().copied());
             self.analyzer
                 .band_energies(&self.scratch_frame, &mut self.scratch_band_energies);
-            for (mean, energy) in mean_band_energies.iter_mut().zip(&self.scratch_band_energies) {
+            for (mean, energy) in mean_band_energies
+                .iter_mut()
+                .zip(&self.scratch_band_energies)
+            {
                 *mean += energy;
             }
         }
         let channel_count = self.analysis_buffers.len() as f64;
-        mean_band_energies.iter_mut().for_each(|mean| *mean /= channel_count);
+        mean_band_energies
+            .iter_mut()
+            .for_each(|mean| *mean /= channel_count);
         let smoothing_frames = self.configuration.band_energy_smoothing_frames.max(1);
         if self.recent_band_energies.len() == smoothing_frames {
             self.recent_band_energies.pop_front();
@@ -392,13 +322,23 @@ impl SustainedNarrowbandDetector {
         // First maximum on ties, as numpy's argmax.
         let (peak_band_index, peak_excess_db) = excess_db.iter().copied().enumerate().fold(
             (0, f64::NEG_INFINITY),
-            |best, (index, excess)| if excess > best.1 { (index, excess) } else { best },
+            |best, (index, excess)| {
+                if excess > best.1 {
+                    (index, excess)
+                } else {
+                    best
+                }
+            },
         );
         let mut sorted_excess_db = excess_db.clone();
         sorted_excess_db.sort_by(f64::total_cmp);
         let median_excess_db = sorted_excess_db[sorted_excess_db.len() / 2];
         let reference_excess_db = median_excess_db
-            .max(flank_mean_excess_db(&excess_db, peak_band_index, configuration))
+            .max(flank_mean_excess_db(
+                &excess_db,
+                peak_band_index,
+                configuration,
+            ))
             .max(0.0);
         let contrast_db =
             (peak_excess_db - reference_excess_db).min(configuration.frame_contrast_ceiling_db);

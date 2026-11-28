@@ -27,8 +27,7 @@ use std::collections::HashMap;
 
 use super::*;
 use minimappr_core::detector_families::sustained_narrowband_detector::{
-    SustainedNarrowbandDetector, SustainedNarrowbandDetectorConfiguration,
-    SustainedNarrowbandEvent,
+    SustainedNarrowbandDetector, SustainedNarrowbandDetectorConfiguration, SustainedNarrowbandEvent,
 };
 use minimappr_core::detector_families::{DetectorFamilyPolicy, SolveSpanPolicy};
 use minimappr_core::localization_event_timing::DerivedEventTiming;
@@ -89,7 +88,8 @@ pub(crate) struct SustainedNarrowbandFamilyState {
 impl SustainedNarrowbandFamilyState {
     /// Drops every family entry under a purged rate gate key.
     pub(crate) fn forget_gate(&mut self, gate_key: &str) {
-        self.feeds.retain(|(family_gate_key, _), _| !family_gate_key.starts_with(gate_key));
+        self.feeds
+            .retain(|(family_gate_key, _), _| !family_gate_key.starts_with(gate_key));
         self.last_admitted_call_by_gate
             .retain(|family_gate_key, _| !family_gate_key.starts_with(gate_key));
         self.pending_call_by_gate
@@ -216,7 +216,10 @@ impl SustainedNarrowbandFamilyState {
         true
     }
 
-    pub(crate) fn take_pending_call(&mut self, family_gate_key: &str) -> Option<SustainedNarrowbandCall> {
+    pub(crate) fn take_pending_call(
+        &mut self,
+        family_gate_key: &str,
+    ) -> Option<SustainedNarrowbandCall> {
         self.pending_call_by_gate.remove(family_gate_key)
     }
 
@@ -236,7 +239,9 @@ pub(crate) fn sustained_narrowband_detector_configuration(
 ) -> SustainedNarrowbandDetectorConfiguration {
     let defaults = SustainedNarrowbandDetectorConfiguration::default();
     SustainedNarrowbandDetectorConfiguration {
-        max_open_seconds: policy.max_solve_span_seconds.unwrap_or(defaults.max_open_seconds),
+        max_open_seconds: policy
+            .max_solve_span_seconds
+            .unwrap_or(defaults.max_open_seconds),
         ..defaults
     }
 }
@@ -309,14 +314,17 @@ impl DspWorker {
         if node_channel_indices.is_empty() {
             return None;
         }
-        let family_gate_key = detector_family_gate_key(gate_key, DetectorFamily::SustainedNarrowband);
+        let family_gate_key =
+            detector_family_gate_key(gate_key, DetectorFamily::SustainedNarrowband);
         let policy = self
             .config
             .detector_families
             .policies
             .policy(DetectorFamily::SustainedNarrowband);
         let detector_configuration = sustained_narrowband_detector_configuration(policy);
-        let buffers = self.buffers.get(buffer_key_of_dispatch_gate_key(gate_key))?;
+        let buffers = self
+            .buffers
+            .get(buffer_key_of_dispatch_gate_key(gate_key))?;
         let audio_end_ns = audio_end_ns as i128;
         let read_channels = |seconds: f64| {
             node_channel_indices
@@ -346,7 +354,8 @@ impl DspWorker {
                 return None;
             }
         };
-        let family_cooldown_seconds = policy.effective_cooldown_seconds(self.config.trigger_cooldown_seconds);
+        let family_cooldown_seconds =
+            policy.effective_cooldown_seconds(self.config.trigger_cooldown_seconds);
         let mut admitted = false;
         for call in calls {
             let same_event_window = |last_node_id: &str| {
@@ -356,13 +365,18 @@ impl DspWorker {
                     family_cooldown_seconds,
                     evidence.sound_speed_mps,
                     last_node_id,
-                    |node_id| self.node_clock_quality.assessment(node_id).timing_uncertainty_seconds,
+                    |node_id| {
+                        self.node_clock_quality
+                            .assessment(node_id)
+                            .timing_uncertainty_seconds
+                    },
                 )
             };
-            if self
-                .sustained_narrowband_family
-                .admit_call(&family_gate_key, call, same_event_window)
-            {
+            if self.sustained_narrowband_family.admit_call(
+                &family_gate_key,
+                call,
+                same_event_window,
+            ) {
                 admitted = true;
             }
         }
@@ -380,8 +394,11 @@ impl DspWorker {
         layout: &SolveSensorLayout,
         sound_speed_mps: f32,
     ) -> Option<SustainedNarrowbandSolveWindow> {
-        let family_gate_key = detector_family_gate_key(gate_key, DetectorFamily::SustainedNarrowband);
-        let call = self.sustained_narrowband_family.take_pending_call(&family_gate_key)?;
+        let family_gate_key =
+            detector_family_gate_key(gate_key, DetectorFamily::SustainedNarrowband);
+        let call = self
+            .sustained_narrowband_family
+            .take_pending_call(&family_gate_key)?;
         let event_timing = derived_event_timing(layout, &self.config, sound_speed_mps);
         Some(sustained_narrowband_solve_window(
             &call,
@@ -406,8 +423,11 @@ impl DspWorker {
         window: SustainedNarrowbandSolveWindow,
     ) -> Option<Vec<usize>> {
         let buffers = self.buffers.get(&owned.buffer_key)?;
-        let mut channel_states =
-            localization_channel_states_centered(buffers, window.center_time_ns, window.window_seconds);
+        let mut channel_states = localization_channel_states_centered(
+            buffers,
+            window.center_time_ns,
+            window.window_seconds,
+        );
         owned
             .sensor_layout
             .clear_solve_excluded_channels(&mut channel_states);
@@ -423,7 +443,10 @@ impl DspWorker {
     #[allow(dead_code)]
     pub(super) fn sustained_narrowband_call_is_open(&self, gate_key: &str) -> bool {
         self.sustained_narrowband_family
-            .call_is_open(&detector_family_gate_key(gate_key, DetectorFamily::SustainedNarrowband))
+            .call_is_open(&detector_family_gate_key(
+                gate_key,
+                DetectorFamily::SustainedNarrowband,
+            ))
     }
 }
 

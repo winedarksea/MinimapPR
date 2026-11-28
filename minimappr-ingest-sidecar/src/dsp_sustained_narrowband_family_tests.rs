@@ -6,7 +6,8 @@ use minimappr_core::detector_families::builtin_detector_family_policy;
 const SAMPLE_RATE_HZ: u32 = 16_000;
 const FRAME_SAMPLES: usize = 320;
 const NOISE_RMS: f32 = 1.0e-3;
-const FAMILY_GATE_KEY: &str = "cluster::a@solve_sample_rate_hz=16000@detector_family=sustained_narrowband";
+const FAMILY_GATE_KEY: &str =
+    "cluster::a@solve_sample_rate_hz=16000@detector_family=sustained_narrowband";
 const NS_PER_SECOND: i128 = 1_000_000_000;
 
 /// Deterministic pseudo-noise (LCG): no rand dependency.
@@ -74,11 +75,14 @@ fn run_node(
                     sample_time_ns(frame_end_sample),
                     &configuration,
                     |requested_seconds| {
-                        let requested = (requested_seconds * f64::from(SAMPLE_RATE_HZ)).round() as usize;
+                        let requested =
+                            (requested_seconds * f64::from(SAMPLE_RATE_HZ)).round() as usize;
                         Some(
                             audio
                                 .iter()
-                                .map(|channel| channel[channel.len().saturating_sub(requested)..].to_vec())
+                                .map(|channel| {
+                                    channel[channel.len().saturating_sub(requested)..].to_vec()
+                                })
                                 .collect(),
                         )
                     },
@@ -113,7 +117,12 @@ fn a_feed_gap_restarts_the_detector_without_breaking_the_timeline() {
     assert!((3.8..=4.1).contains(&start_seconds), "{start_seconds}");
 }
 
-fn call(node_id: &str, start_seconds: f64, end_seconds: f64, capped: bool) -> SustainedNarrowbandCall {
+fn call(
+    node_id: &str,
+    start_seconds: f64,
+    end_seconds: f64,
+    capped: bool,
+) -> SustainedNarrowbandCall {
     SustainedNarrowbandCall {
         node_id: node_id.to_string(),
         start_ns: (start_seconds * 1e9) as i128,
@@ -130,7 +139,9 @@ fn the_same_call_closing_on_another_node_is_one_event() {
     let window = |_: &str| 0.8;
     assert!(state.admit_call(FAMILY_GATE_KEY, call("node-a", 3.0, 5.5, false), window));
     assert_eq!(
-        state.take_pending_call(FAMILY_GATE_KEY).map(|pending| pending.node_id),
+        state
+            .take_pending_call(FAMILY_GATE_KEY)
+            .map(|pending| pending.node_id),
         Some("node-a".to_string())
     );
     // node-b hears the same howl 0.3 s later (travel time).
@@ -222,5 +233,8 @@ fn solve_windows_match_the_shared_fixture() {
 fn the_detector_closes_at_the_policy_max_solve_span() {
     let mut policy = builtin_detector_family_policy(DetectorFamily::SustainedNarrowband);
     policy.max_solve_span_seconds = Some(2.5);
-    assert_eq!(sustained_narrowband_detector_configuration(&policy).max_open_seconds, 2.5);
+    assert_eq!(
+        sustained_narrowband_detector_configuration(&policy).max_open_seconds,
+        2.5
+    );
 }
