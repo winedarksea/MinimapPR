@@ -5,10 +5,12 @@
 //! Self picks: each emission's predicted capture sample (emission
 //! `target_ns` through the capture timestamp anchor) ± a few tens of ms.
 //! Remote picks: the first few matches use a wide window around the
-//! emitter's self pick mapped across phones by wall clock (NTP-level, or
-//! "both captures started together" without it), a quarter period wide so
-//! the listener's own chirps (half a period away) stay out. The median
-//! offset of those matches then narrows every later window. The two
+//! emitter's self pick mapped across phones by wall clock (or "both
+//! captures started together" without it), a quarter period wide so the
+//! listener's own chirps (half a period away) stay out. When those matches
+//! do not agree (phone wall clocks a second apart), a half-period search
+//! with the listener's own chirps masked votes for the offset instead. The
+//! agreed offset then narrows every later window. The two
 //! directions get separate medians: their flight times add with opposite
 //! signs, ~117 ms apart at 20 m.
 
@@ -156,6 +158,7 @@ pub fn cross_phone_sample_mapper(emitter: &PhoneBundle, listener: &PhoneBundle) 
 pub fn pick_remote_arrivals(
     listener: &PhoneBundle,
     emitter: &PhoneBundle,
+    listener_self_picks: &[SelfPick],
     emitter_self_picks: &[SelfPick],
     scanner: &ArrivalScanner,
     config: &AnalysisConfig,
@@ -164,29 +167,42 @@ pub fn pick_remote_arrivals(
     let period_s = emitter.session.schedule.period_ms.max(1) as f64 / MILLISECONDS_PER_SECOND;
     let wall_clocks = emitter.wall_clock_mapping().zip(listener.wall_clock_mapping());
     let map_across = cross_phone_sample_mapper(emitter, listener);
-    // With wall clocks the mapping is good to NTP accuracy, so a narrow
-    // window keeps the listener's own (much louder) chirps out even when
-    // the two schedules drifted close; without them the start skew is
+    // A narrow window around the wall-clock mapping keeps the listener's own
+    // (much louder) chirps out; without wall clocks the start skew is
     // unknown and only a quarter period is safe.
     let wide_half_window = if wall_clocks.is_some() { config.wall_clock_match_half_window_s } else { 0.25 * period_s } * fs;
     let flight_allowance = config.maximum_flight_s * fs;
     let audio = &listener.audio.samples;
+    let emitter_arrivals: Vec<ScannedArrival> = emitter_self_picks.iter().filter_map(|p| p.arrival).collect();
     // Offsets are taken against the mapped sample, not the raw one: the
     // mapping goes through each phone's segmented capture timeline, so a
     // silent drop on either phone (which moves the raw cross-phone sample
     // offset by the whole drop) leaves the mapped offset unchanged.
-    let mut offsets = Vec::new();
-    for pick in emitter_self_picks.iter().filter_map(|p| p.arrival) {
-        if offsets.len() >= config.coarse_match_count {
-            break;
-        }
-        let mapped = map_across(pick.sample_index);
-        let centre = mapped + 0.5 * flight_allowance;
-        if let Some(remote) = scanner.detect_near(audio, centre, wide_half_window + 0.5 * flight_allowance, ArrivalContext::RemoteEmitter) {
-            offsets.push(remote.sample_index - mapped);
-        }
-    }
-    let offset = median(&mut offsets);
+    let narrow_offsets: Vec<f64> = emitter_arrivals
+        .iter()
+        .take(config.coarse_match_count)
+        .filter_map(|pick| {
+            let mapped = map_across(pick.sample_index);
+            let centre = mapped + 0.5 * flight_allowance;
+            scanner
+                .detect_near(audio, centre, wide_half_window + 0.5 * flight_allowance, ArrivalContext::RemoteEmitter)
+                .map(|remote| remote.sample_index - mapped)
+        })
+        .collect();
+    let cluster_tolerance = config.coarse_offset_cluster_tolerance_s * fs;
+    let offset = largest_agreeing_cluster(&narrow_offsets, cluster_tolerance, config.minimum_agreeing_coarse_matches).or_else(|| {
+        let own_chirps: Vec<f64> = listener_self_picks.iter().filter_map(|p| p.arrival.map(|a| a.sample_index)).collect();
+        let masked_offsets: Vec<f64> = emitter_arrivals
+            .iter()
+            .take(config.coarse_match_count)
+            .filter_map(|pick| {
+                let mapped = map_across(pick.sample_index);
+                strongest_outside_own_chirps(scanner, audio, mapped, 0.5 * period_s * fs, &own_chirps, flight_allowance + scanner.waveform_length() as f64)
+                    .map(|remote| remote.sample_index - mapped)
+            })
+            .collect();
+        largest_agreeing_cluster(&masked_offsets, cluster_tolerance, config.minimum_agreeing_coarse_matches)
+    });
     let picks = emitter_self_picks
         .iter()
         .map(|pick| {
@@ -195,6 +211,66 @@ pub fn pick_remote_arrivals(
         })
         .collect();
     (picks, offset)
+}
+
+/// Median of the largest group of offsets lying within `tolerance` of each
+/// other, when that group has at least `minimum_members`. A wall-clock
+/// window that missed the real chirps returns scattered noise picks, which
+/// never agree; real remote picks agree to a few samples.
+fn largest_agreeing_cluster(offsets: &[f64], tolerance: f64, minimum_members: usize) -> Option<f64> {
+    let mut best: Vec<f64> = Vec::new();
+    for &anchor in offsets {
+        let members: Vec<f64> = offsets.iter().copied().filter(|offset| (offset - anchor).abs() <= tolerance).collect();
+        if members.len() > best.len() {
+            best = members;
+        }
+    }
+    if best.len() < minimum_members.max(1) {
+        return None;
+    }
+    median(&mut best)
+}
+
+/// Strongest remote-context arrival within `centre ± half_window`, skipping
+/// `guard` samples around each of the listener's own chirps (the remote
+/// schedule sits half a period from them, so a half-period window would
+/// otherwise always lock onto the louder own chirp).
+fn strongest_outside_own_chirps(
+    scanner: &ArrivalScanner,
+    audio: &[f32],
+    centre: f64,
+    half_window: f64,
+    own_chirps: &[f64],
+    guard: f64,
+) -> Option<ScannedArrival> {
+    let (window_start, window_end) = ((centre - half_window).max(0.0), centre + half_window);
+    let mut blocked: Vec<(f64, f64)> = own_chirps
+        .iter()
+        .filter(|&&own| own + guard > window_start && own - guard < window_end)
+        .map(|&own| (own - guard, own + guard))
+        .collect();
+    blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut free_spans = Vec::new();
+    let mut cursor = window_start;
+    for (block_start, block_end) in blocked {
+        if block_start > cursor {
+            free_spans.push((cursor, block_start));
+        }
+        cursor = cursor.max(block_end);
+    }
+    if window_end > cursor {
+        free_spans.push((cursor, window_end));
+    }
+    free_spans
+        .into_iter()
+        .filter(|(start, end)| end - start >= 1.0)
+        // A start must leave the whole chirp inside the span, so the own
+        // chirp's tail cannot leak into the correlation.
+        .filter_map(|(start, end)| {
+            let lag_count = (end - start - scanner.waveform_length() as f64).max(1.0) as usize;
+            scanner.detect_in_range(audio, start as usize, lag_count, ArrivalContext::RemoteEmitter)
+        })
+        .max_by(|a, b| a.snr_db.total_cmp(&b.snr_db))
 }
 
 /// Rounds (A_k, B_j, A_{k+1}) from both phones' picks.

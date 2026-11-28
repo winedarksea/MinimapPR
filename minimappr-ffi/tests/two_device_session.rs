@@ -30,6 +30,10 @@ fn host_and_joiner_join_range_and_align_clocks() {
     let peer = joiner_peer(&host);
     let range_m = peer.range_m.expect("range to the joiner");
     assert!((range_m - DISTANCE_M).abs() < 0.01, "range {range_m} m vs {DISTANCE_M} m: {host:?}");
+    let [pair] = host.ranged_pairs.as_slice() else { panic!("expected one ranged pair: {:?}", host.ranged_pairs) };
+    assert_eq!((pair.first_node_id, pair.second_node_id), (HOST_NODE_ID.min(JOINER_NODE_ID), HOST_NODE_ID.max(JOINER_NODE_ID)));
+    assert!((pair.distance_m - range_m).abs() < 1e-9, "pair table and peer row disagree: {pair:?} vs {range_m}");
+    assert!(joiner.ranged_pairs.is_empty(), "joiners run no rounds: {:?}", joiner.ranged_pairs);
     let reference_phone = if peer.reference_node_id == HOST_NODE_ID { 0 } else { 1 };
     let node_phone = 1 - reference_phone;
     let node_id = if node_phone == 1 { JOINER_NODE_ID } else { HOST_NODE_ID };

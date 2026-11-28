@@ -75,6 +75,58 @@ def command_prep(config: LabConfig, arguments: argparse.Namespace) -> int:
     dump_hardening(config, "prep", DATA_ROOT / "prep" / dt.datetime.now().strftime("%Y%m%d_%H%M%S"))
     return 0
 
+# Each phone counts its schedule from its own playback start, so the A/B
+# spacing is whatever the two app launches happened to be; 2026-11-27 a
+# Pixel 3a and an A03s landed 60 ms apart and each chirp hid the other's.
+# Phone wall clocks are a second apart too, so the check maps each phone's
+# emission times onto the laptop clock through a measured offset.
+PHASE_CHECK_EMISSIONS = 2
+PHASE_CHECK_TIMEOUT_S = 30.0
+PHASE_CHECK_ATTEMPTS = 4
+MINIMUM_SPACING_FRACTION_OF_PERIOD = 0.25
+CLOCK_OFFSET_SAMPLES = 5
+
+
+def phone_minus_laptop_clock_s(config: LabConfig, device: Device) -> float:
+    """Phone wall clock − laptop clock, from the lowest-RTT `date` sample."""
+    best: tuple[float, float] | None = None
+    for _ in range(CLOCK_OFFSET_SAMPLES):
+        sent = time.time()
+        phone_ns = int(shell(config, device, "date +%s%N").strip())
+        received = time.time()
+        sample = (phone_ns / 1e9 - (sent + received) / 2, received - sent)
+        if best is None or sample[1] < best[1]:
+            best = sample
+    return best[0]
+
+
+def emission_laptop_times_s(config: LabConfig, device: Device, run_id: str, clock_offset_s: float) -> list[float]:
+    """Played emissions' target times on the laptop clock (±RTT/2)."""
+    text = adb(config, device, "exec-out", "cat", f"{external_files_directory(config, run_id)}/events.jsonl", check=False)
+    events = [json.loads(line) for line in text.splitlines() if line.startswith("{")]
+    anchors = [event for event in events if event.get("type") == "capture_timestamp" and event.get("wall_ms")]
+    if not anchors:
+        return []
+    wall_minus_monotonic_s = anchors[-1]["wall_ms"] / 1e3 - anchors[-1]["t_ns"] / 1e9
+    return [event["target_ns"] / 1e9 + wall_minus_monotonic_s - clock_offset_s
+            for event in events if event.get("type") == "emission" and event.get("played")]
+
+
+def emission_spacing_fraction(config: LabConfig, run_id: str, period_s: float, offsets: dict[str, float]) -> float | None:
+    """B's emission phase minus A's, as a fraction of the period (0..1)."""
+    deadline = time.time() + PHASE_CHECK_TIMEOUT_S
+    while time.time() < deadline:
+        times = {role: emission_laptop_times_s(config, device, run_id, offsets[role]) for role, device in both_devices(config)}
+        if all(len(values) >= PHASE_CHECK_EMISSIONS for values in times.values()):
+            return ((times["B"][-1] - times["A"][-1]) / period_s) % 1.0
+        time.sleep(1.0)
+    return None
+
+
+def spacing_is_safe(fraction: float) -> bool:
+    distance_from_collision = min(fraction, 1.0 - fraction)
+    return distance_from_collision >= MINIMUM_SPACING_FRACTION_OF_PERIOD
+
 
 def command_start(config: LabConfig, arguments: argparse.Namespace) -> int:
     run_id = arguments.run_id or f"{dt.datetime.now():%Y%m%d_%H%M%S}_{arguments.label}"
@@ -113,8 +165,31 @@ def command_start(config: LabConfig, arguments: argparse.Namespace) -> int:
     for role, device in both_devices(config):
         output = start_activity(config, device, {**common, **per_role[role]})
         print(f"{role} {device.name}: {output.strip().splitlines()[-1] if output.strip() else 'started'}")
+    if not arguments.skip_phase_check:
+        offsets = {role: phone_minus_laptop_clock_s(config, device) for role, device in both_devices(config)}
+        print("clock offsets vs laptop: " + ", ".join(f"{role} {offsets[role]:+.3f} s" for role in offsets))
+        period_s = arguments.period_ms / 1000.0
+        device_b = config.device_for_role("B")
+        for attempt in range(PHASE_CHECK_ATTEMPTS):
+            fraction = emission_spacing_fraction(config, run_id, period_s, offsets)
+            if fraction is None:
+                print("phase check: no emissions logged in time (check the phones)", file=sys.stderr)
+                return 1
+            print(f"phase check: B chirps {fraction:.2f} of a period after A")
+            if spacing_is_safe(fraction):
+                break
+            # Restarting B moves its phase by its launch latency plus the wait;
+            # half a period of wait shifts a collision to roughly opposite.
+            print(f"phase check: A and B chirps collide; restarting B ({attempt + 1}/{PHASE_CHECK_ATTEMPTS})")
+            broadcast(config, device_b, "CHIRP_LAB_STOP")
+            time.sleep(2.0 + period_s / 2)
+            start_activity(config, device_b, {**common, **per_role["B"]})
+        else:
+            print("phase check: could not separate the two schedules", file=sys.stderr)
+            return 1
     DATA_ROOT.mkdir(parents=True, exist_ok=True)
-    CURRENT_RUN_FILE.write_text(json.dumps({"run_id": run_id, "label": arguments.label, "started_wall_s": started_wall, "settings": {**common, "per_role": per_role}}, indent=2))
+    role_devices = {role: config.roles[role] for role in ("A", "B")}
+    CURRENT_RUN_FILE.write_text(json.dumps({"run_id": run_id, "label": arguments.label, "started_wall_s": started_wall, "role_devices": role_devices, "settings": {**common, "per_role": per_role}}, indent=2))
     print(f"run {run_id} started")
     return 0
 
@@ -247,6 +322,8 @@ def command_analyse(config: LabConfig, arguments: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--wifi", action="store_true", help="use <ip>:5555 serials (after adb_wifi.sh)")
+    parser.add_argument("--device-a", help="devices.json name for role A (default: roles.A; later commands reuse the running run's choice)")
+    parser.add_argument("--device-b", help="devices.json name for role B (default: roles.B)")
     sub = parser.add_subparsers(dest="command", required=True)
     prep = sub.add_parser("prep")
     prep.add_argument("--volume", type=int, default=DEFAULT_MEDIA_VOLUME_INDEX)
@@ -259,6 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--duration-s", type=float, default=0.05)
     start.add_argument("--level-dbfs", type=float, default=-6.0)
     start.add_argument("--lead-ms", type=int, default=300)
+    start.add_argument("--skip-phase-check", action="store_true", help="don't verify the A/B chirps are spaced apart")
     for role in ("a", "b"):
         start.add_argument(f"--channel-{role}", choices=["left", "right", "both"], help="default: the phone's bottom-speaker channel from devices.json")
         start.add_argument(f"--channel-cycle-{role}", type=channel_cycle, metavar="CH,CH,...",
@@ -308,9 +386,25 @@ COMMANDS = {
 }
 
 
+def apply_role_devices(config: LabConfig, arguments: argparse.Namespace) -> None:
+    """`start --device-a/--device-b` picks the pair; mark/stop/pull reuse the
+    pair saved with the run in progress, so a three-phone bench can range
+    any two phones without editing devices.json."""
+    saved = {}
+    if arguments.command != "start" and CURRENT_RUN_FILE.exists():
+        saved = json.loads(CURRENT_RUN_FILE.read_text()).get("role_devices", {})
+    for role in ("A", "B"):
+        name = getattr(arguments, f"device_{role.lower()}") or saved.get(role)
+        if name:
+            if name not in config.devices:
+                raise SystemExit(f"unknown device {name!r}; devices.json has {sorted(config.devices)}")
+            config.roles[role] = name
+
+
 def main() -> int:
     arguments = build_parser().parse_args()
     config = load_lab_config(use_wifi=arguments.wifi)
+    apply_role_devices(config, arguments)
     return COMMANDS[arguments.command](config, arguments)
 
 

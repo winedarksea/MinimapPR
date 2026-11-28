@@ -176,8 +176,8 @@ pub fn analyse_run(run_directory: &Path, config: &AnalysisConfig) -> Result<RunR
     let self_paths = SelfPathLengths { a_m: a_self_path(None), b_m: b_self_path(None) };
     let (a_self, a_blind) = pick_self_arrivals(&a, &scanner, a_self_path, config);
     let (b_self, b_blind) = pick_self_arrivals(&b, &scanner, b_self_path, config);
-    let (a_remote, a_offset) = pick_remote_arrivals(&a, &b, &b_self, &scanner, config);
-    let (b_remote, b_offset) = pick_remote_arrivals(&b, &a, &a_self, &scanner, config);
+    let (a_remote, a_offset) = pick_remote_arrivals(&a, &b, &a_self, &b_self, &scanner, config);
+    let (b_remote, b_offset) = pick_remote_arrivals(&b, &a, &b_self, &a_self, &scanner, config);
     let a_picks = PhonePicks { self_picks: a_self, remote_picks: a_remote, blind_scanned: a_blind, remote_offset_samples: a_offset };
     let b_picks = PhonePicks { self_picks: b_self, remote_picks: b_remote, blind_scanned: b_blind, remote_offset_samples: b_offset };
     let paired = pair_rounds(&a_picks, &b_picks, config.sample_rate_hz);

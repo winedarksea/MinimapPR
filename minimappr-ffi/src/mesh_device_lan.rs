@@ -242,6 +242,7 @@ impl DeviceState {
             muted_node_ids: host.map_or_else(Vec::new, |host| host.sync.muted_nodes.iter().map(|node| node.0).collect()),
             last_local_round: self.last_local_round.clone(),
             peers: self.peer_board.snapshot(),
+            ranged_pairs: self.peer_board.pair_snapshot(),
             transport_unsealed: true,
         }
     }

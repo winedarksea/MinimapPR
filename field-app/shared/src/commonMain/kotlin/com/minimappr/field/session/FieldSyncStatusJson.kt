@@ -2,6 +2,7 @@ package com.minimappr.field.session
 
 import com.minimappr.field.ffi.FieldLocalRoundStatus
 import com.minimappr.field.ffi.FieldPeerSyncStatus
+import com.minimappr.field.ffi.FieldRangedPairStatus
 import com.minimappr.field.ffi.FieldSlotArrivalStatus
 import com.minimappr.field.ffi.FieldSyncStatus
 import com.minimappr.field.json.JsonObjectBuilder
@@ -39,8 +40,16 @@ fun FieldSyncStatus.toSnakeCaseJson(shellExtras: (JsonObjectBuilder.() -> Unit)?
     val round = lastLocalRound
     if (round == null) put("last_local_round", null as String?) else putObject("last_local_round") { localRound(round) }
     putObjects("peers", peers.map { peer -> { peerStatus(peer) } })
+    putObjects("ranged_pairs", rangedPairs.map { pair -> { rangedPair(pair) } })
     put("transport_unsealed", transportUnsealed)
     shellExtras?.let { putObject("shell", it) }
+}
+
+private fun JsonObjectBuilder.rangedPair(pair: FieldRangedPairStatus) {
+    put("first_node_id", pair.firstNodeId.toLong())
+    put("second_node_id", pair.secondNodeId.toLong())
+    put("distance_m", pair.distanceM)
+    put("last_round_id", pair.lastRoundId.toLong())
 }
 
 private fun JsonObjectBuilder.localRound(round: FieldLocalRoundStatus) {

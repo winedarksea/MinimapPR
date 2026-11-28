@@ -1,8 +1,10 @@
 //! Live sync status for the session screen and `dumpsys` JSON: role, join
 //! and session-clock state, round counters, this phone's last chirp round
 //! and, on the host, per-peer range and clock offset from the round
-//! diagnostics. Raw (uncorrected for speaker/mic offsets) until the
-//! correction is wired into the round solver.
+//! diagnostics, plus every ranged pair (with 3+ phones the peer rows only
+//! show the host's own legs; the other sides of the triangle live here).
+//! Raw (uncorrected for speaker/mic offsets) until the correction is wired
+//! into the round solver.
 
 use std::collections::BTreeMap;
 
@@ -58,6 +60,15 @@ pub struct FieldPeerSyncStatus {
     pub round_reference_time_s: f64,
 }
 
+/// Latest two-way range between any two phones in the host's rounds.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FieldRangedPairStatus {
+    pub first_node_id: u32,
+    pub second_node_id: u32,
+    pub distance_m: f64,
+    pub last_round_id: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FieldSyncStatus {
     pub role: FieldDeviceRole,
@@ -86,6 +97,8 @@ pub struct FieldSyncStatus {
     pub muted_node_ids: Vec<u32>,
     pub last_local_round: Option<FieldLocalRoundStatus>,
     pub peers: Vec<FieldPeerSyncStatus>,
+    /// Host only (joiners run no rounds): every pair ranged so far.
+    pub ranged_pairs: Vec<FieldRangedPairStatus>,
     /// Always true in this pass: the LAN transport is unsealed.
     pub transport_unsealed: bool,
 }
@@ -105,11 +118,19 @@ fn outcome_name_and_innovation(outcome: Option<ClockUpdateOutcome>) -> (String, 
 #[derive(Debug, Default)]
 pub struct PeerStatusBoard {
     peers: BTreeMap<u32, FieldPeerSyncStatus>,
+    pairs: BTreeMap<(u32, u32), FieldRangedPairStatus>,
 }
 
 impl PeerStatusBoard {
     pub fn absorb(&mut self, diagnostics: &[RoundDiagnostics], own_node: NodeId) {
         for round in diagnostics {
+            for pair in &round.ranged_pairs {
+                let (first, second) = (pair.first_node.0.min(pair.second_node.0), pair.first_node.0.max(pair.second_node.0));
+                self.pairs.insert(
+                    (first, second),
+                    FieldRangedPairStatus { first_node_id: first, second_node_id: second, distance_m: pair.distance_m, last_round_id: round.round_id },
+                );
+            }
             for peer in &round.peers {
                 let (last_filter_outcome, last_innovation_sigma) = outcome_name_and_innovation(peer.filter_outcome);
                 let range_m = round
@@ -142,5 +163,9 @@ impl PeerStatusBoard {
 
     pub fn snapshot(&self) -> Vec<FieldPeerSyncStatus> {
         self.peers.values().cloned().collect()
+    }
+
+    pub fn pair_snapshot(&self) -> Vec<FieldRangedPairStatus> {
+        self.pairs.values().cloned().collect()
     }
 }

@@ -21,11 +21,18 @@ pub struct AnalysisConfig {
     /// later ones use the median offset ± this.
     pub remote_refined_half_window_s: f64,
     pub coarse_match_count: usize,
-    /// First-match half window when both phones logged wall-clock time
-    /// (NTP-synced phones agree to tens of ms).
+    /// First-match half window when both phones logged wall-clock time.
+    /// Phone wall clocks are often a second or more apart (2026-11-27:
+    /// Pixel 7a +0.90 s, Pixel 3a −0.39 s against the laptop), so a miss
+    /// here falls back to the masked vote in round_pairing.rs.
     pub wall_clock_match_half_window_s: f64,
     /// Longest flight searched for (≈ 34 m at 343 m/s).
     pub maximum_flight_s: f64,
+    /// The coarse remote offset is trusted only when at least this many
+    /// first matches agree (within `coarse_offset_cluster_tolerance_s`);
+    /// otherwise the masked half-period vote replaces it.
+    pub minimum_agreeing_coarse_matches: usize,
+    pub coarse_offset_cluster_tolerance_s: f64,
     /// Blind scan (no timestamps): chirps with at least this SNR, spaced at
     /// least this far apart, are taken as arrivals.
     pub blind_scan_minimum_snr_db: f64,
@@ -87,6 +94,8 @@ impl Default for AnalysisConfig {
             coarse_match_count: 8,
             wall_clock_match_half_window_s: 0.4,
             maximum_flight_s: 0.1,
+            minimum_agreeing_coarse_matches: 3,
+            coarse_offset_cluster_tolerance_s: 0.010,
             blind_scan_minimum_snr_db: 20.0,
             blind_scan_chunk_s: 1.0,
             default_self_path_length_m: 0.02,

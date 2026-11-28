@@ -296,13 +296,31 @@ impl Default for IslandSyncConfig {
             // straight earpiece-to-mic line, so it absorbs a pick-timing
             // constant too. Not split by orientation: reversing the 7a
             // shadows its own mic and the picks fail.
-            self_path_length_by_platform_m: BTreeMap::from([("pixel_7a".to_string(), 0.095)]),
+            // Pixel 3a and SM-A037F: 2026-11-27 live three-phone session,
+            // bottoms toward the centre of a 0.50 m triangle (USB port to USB
+            // port), 22.8 °C, 36 rounds. With the 2 cm default the 3a–A03s
+            // pair (both bottom speakers, no speaker term) read 0.404 m and
+            // both pairs with the 7a read 5–7 cm short too. Solving the
+            // three pair sums cancels the 7a's own term, giving these
+            // effective values (±~1.5 cm from the tape and the 7a pairs'
+            // 2–3 cm jitter). The A03s value matches the sync-spike
+            // analyser's precursor-based suggestion (0.154–0.162 m): its
+            // strongest self peak trails a weaker first arrival.
+            self_path_length_by_platform_m: BTreeMap::from([
+                ("pixel_7a".to_string(), 0.095),
+                ("pixel_3a".to_string(), 0.074),
+                ("sm-a037f".to_string(), 0.158),
+            ]),
             default_self_path_length_m: 0.02,
             speaker_offset_body_frame_by_platform_m: BTreeMap::from([("pixel_7a".to_string(), [0.0, 0.145, 0.0])]),
             speaker_geometry: SpeakerGeometryConfig::default(),
             chirp_output_channel_by_platform: BTreeMap::from([
                 ("pixel_7a".to_string(), StereoOutputChannel::Right),
                 ("pixel_10_pro_xl".to_string(), StereoOutputChannel::Left),
+                // Pixel 3a: Right is the bottom speaker (2026-11-27 channel
+                // cycle: 88 mm nearer its own mic than Left, ~10 dB louder at
+                // the other phone). Same as the default; listed so it is known.
+                ("pixel_3a".to_string(), StereoOutputChannel::Right),
             ]),
             default_chirp_output_channel: StereoOutputChannel::Right,
             clock_graph: ClockGraphConfig::default(),

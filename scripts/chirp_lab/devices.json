@@ -8,8 +8,9 @@
   "devices": {
     "pixel7a": {"serial": "34081JEHN18099", "wifi_ip": "192.168.1.30", "platform_name": "pixel_7a", "chirp_channel": "right"},
     "sm_a037f": {"serial": "R9ZRC0JQ8ZR", "wifi_ip": "192.168.1.35", "platform_name": "sm-a037f", "chirp_channel": "right"},
-    "pixel10proxl": {"serial": "58090DLCQ0090Z", "wifi_ip": "192.168.1.32", "platform_name": "pixel_10_pro_xl", "chirp_channel": "left"}
+    "pixel10proxl": {"serial": "58090DLCQ0090Z", "wifi_ip": "192.168.1.32", "platform_name": "pixel_10_pro_xl", "chirp_channel": "left"},
+    "pixel3a": {"serial": "192.168.1.24:41945", "wifi_ip": "192.168.1.24", "platform_name": "pixel_3a", "chirp_channel": "right"}
   },
-  "roles": {"A": "pixel7a", "B": "pixel10proxl"},
+  "roles": {"A": "pixel7a", "B": "pixel3a"},
   "session_roles": {"host": "pixel7a", "join": "pixel10proxl"}
 }
