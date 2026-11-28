@@ -23,6 +23,11 @@ from minimappr.classifiers.composite_timed_labels import (
     time_ordered_segment_rows,
     timed_labels_from_segment_rows,
 )
+from minimappr.classifiers.composite_species_precedence import (
+    SPECIES_PRECEDENCE_FEATURE_KEY,
+    is_generic_bird_or_animal_label,
+    is_species_classifier_species_label,
+)
 from minimappr.classifiers.score_pooling import (
     SCORE_POOLING_APPLIED_FEATURE_KEY,
     SEGMENT_ROWS_FEATURE_KEY,
@@ -125,6 +130,8 @@ class CompositeClassifier(AudioClassifier):
         winner_result: ClassificationResult | None = None
         # (conf, label, member_id, result)
         priority_best: tuple[float, str, str, ClassificationResult] | None = None
+        # Best above-threshold species from a species classifier (BirdNET).
+        species_best: tuple[float, str, str, ClassificationResult] | None = None
         abstained: list[tuple[str, ClassificationResult]] = []
         segment_rows_per_member: list[list[dict[str, object]]] = []
 
@@ -162,6 +169,10 @@ class CompositeClassifier(AudioClassifier):
                 winner_label = result.label
                 winner_member = member.member_id
                 winner_result = result
+            if result.label not in _ABSTENTION_LABELS and is_species_classifier_species_label(result) and (
+                species_best is None or weighted_conf > species_best[0]
+            ):
+                species_best = (weighted_conf, result.label, member.member_id, result)
             if result.label in self._priority_labels and (
                 priority_best is None or float(result.confidence) > priority_best[0]
             ):
@@ -171,6 +182,11 @@ class CompositeClassifier(AudioClassifier):
             # A safety-critical label was detected: surface it regardless of a
             # higher-scoring non-priority member (see _priority_labels).
             winner_conf, winner_label, winner_member, winner_result = priority_best
+        elif species_best is not None and is_generic_bird_or_animal_label(winner_label):
+            # A named species beats a generic "Bird"/"Animal" label however
+            # confident (see composite_species_precedence).
+            feature_summary[SPECIES_PRECEDENCE_FEATURE_KEY] = winner_label
+            winner_conf, winner_label, winner_member, winner_result = species_best
         elif winner_label is None:
             # All-unknown ensemble. Prefer a sub-threshold label from a member
             # that ranks the whole sound space (see _ABSTENTION_RANKING_MODELS)

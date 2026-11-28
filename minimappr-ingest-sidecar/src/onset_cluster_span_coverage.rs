@@ -123,3 +123,7 @@ pub(crate) fn decide_onset_span_coverage(
     }
     OnsetSpanCoverageDecision::Wait
 }
+
+#[cfg(test)]
+#[path = "onset_cluster_span_coverage_tests.rs"]
+mod onset_cluster_span_coverage_tests;

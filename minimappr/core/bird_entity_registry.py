@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal
 
 from minimappr.core.bird_entity_absorption_geometry import concurrent_fix_conflict, remember_fix
+from minimappr.core.bird_entity_generic_labels import label_may_join_entity, top_label_of_belief
 from minimappr.core.bird_entity_model import (
     ENTITY_STATE_DIRECTION_KNOWN,
     ENTITY_STATE_HEARD_NEARBY,
@@ -133,8 +134,7 @@ class BirdEntityRegistry:
         it is the same bird). Otherwise: same species (top label, or a belief
         of at least ``absorption_min_species_belief``), last heard within the
         window, spatially consistent (covariance-gated for fixes), and not
-        contradicted by a concurrent fix of the entity; the lowest normalised
-        mismatch wins.
+        contradicted by a concurrent fix of the entity; the lowest normalised mismatch wins.
         """
         bound = self.entity_for_track(track_id)
         if bound is not None:
@@ -143,7 +143,8 @@ class BirdEntityRegistry:
         best_entity: BirdEntityRecord | None = None
         best_score = float("inf")
         for entity in self._entities.values():
-            if not entity.believes_label(label, self._config.absorption_min_species_belief):
+            if not label_may_join_entity(entity, label, min_species_belief=self._config.absorption_min_species_belief,
+                                         generic_label_absorption_enabled=self._config.generic_label_absorption_enabled):
                 continue
             if event_time_ns - entity.last_heard_ns > self._absorption_window_ns:
                 continue
@@ -444,12 +445,11 @@ class BirdEntityRegistry:
         elif entity.track_id is None:
             self._merge_detection_belief(entity, observation.label, observation.confidence)
 
-    @staticmethod
-    def _merge_detection_belief(entity: BirdEntityRecord, label: str, confidence: float) -> None:
-        # Without a tracker belief, keep each species' best score; the top is the max.
+    def _merge_detection_belief(self, entity: BirdEntityRecord, label: str, confidence: float) -> None:
+        # Without a tracker belief, keep each species' best score; the top is the max (species first).
         entity.species_belief[label] = max(entity.species_belief.get(label, 0.0), float(confidence))
-        top_label, top_probability = max(entity.species_belief.items(), key=lambda item: item[1])
-        entity.species_top_label, entity.species_top_probability = top_label, top_probability
+        entity.species_top_label, entity.species_top_probability = top_label_of_belief(
+            entity.species_belief, generic_label_absorption_enabled=self._config.generic_label_absorption_enabled)
 
     @staticmethod
     def _note_reporting_node(entity: BirdEntityRecord, node_id: str | None) -> None:

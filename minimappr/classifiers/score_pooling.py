@@ -82,7 +82,9 @@ def pool_frame_scores(frame_scores: np.ndarray, pooling: ClassifierScorePooling)
     ``PER_SEGMENT`` keeps the mean as its aggregate so the top-1 fields match
     the default; its per-frame detail lives in the segment rows instead.
     """
-    matrix = np.asarray(frame_scores, dtype=np.float64)
+    # The model's own dtype (float32 for YAMNet): the default mean must equal the
+    # pre-pooling `np.mean(scores, axis=0)` bit for bit, or threshold-edge labels flip.
+    matrix = np.asarray(frame_scores)
     if matrix.ndim != 2 or matrix.shape[0] == 0:
         raise ValueError(f"frame scores must be a non-empty [frames, classes] matrix, got shape {matrix.shape}")
     if pooling is ClassifierScorePooling.MAX_OVER_FRAMES:

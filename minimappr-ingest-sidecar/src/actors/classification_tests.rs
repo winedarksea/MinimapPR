@@ -187,7 +187,7 @@ async fn event_clips_are_classified_first_with_their_v2_request() {
         .unwrap()
         .unwrap();
     let state = Arc::new(RwLock::new(crate::dsp_worker::DspWorkerState::default()));
-    let publisher = DspEventPublisher::new(state, 64, 64, 50);
+    let publisher = DspEventPublisher::new(state.clone(), 64, 64, 50);
     let mut published = publisher.subscribe();
     let (tx, rx) = flume::bounded(TEST_CHANNEL_CAPACITY);
     // The first event clip switches the worker to priority order; the
@@ -200,6 +200,7 @@ async fn event_clips_are_classified_first_with_their_v2_request() {
         annotator,
         rx,
         dsp_event_publisher: Some(publisher),
+        state: state.clone(),
     }
     .run_loop()
     .await;
@@ -263,7 +264,7 @@ async fn helper_segment_rows_are_published_on_the_render_manifest() {
         .unwrap()
         .unwrap();
     let state = Arc::new(RwLock::new(crate::dsp_worker::DspWorkerState::default()));
-    let publisher = DspEventPublisher::new(state, 64, 64, 50);
+    let publisher = DspEventPublisher::new(state.clone(), 64, 64, 50);
     let mut published = publisher.subscribe();
     let (tx, rx) = flume::bounded(TEST_CHANNEL_CAPACITY);
     let survey_with_rows = ClassifierRenderClipFields {
@@ -285,6 +286,7 @@ async fn helper_segment_rows_are_published_on_the_render_manifest() {
         annotator,
         rx,
         dsp_event_publisher: Some(publisher),
+        state: state.clone(),
     }
     .run_loop()
     .await;

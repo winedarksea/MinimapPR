@@ -1,15 +1,12 @@
 //! Tests for `dsp_onset_cluster_window` (plan 1A): span policy, the Python
-//! span-wait mirror, the serial lane, and the worker path end to end on a
+//! serial lane (span-wait mirror: `onset_cluster_span_coverage_tests.rs`), and the worker path end to end on a
 //! two-tetra cluster buffer.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 
 use super::onset_cluster_buffer_lane::OnsetClusterBufferLane;
-use super::onset_cluster_span_coverage::{
-    ONSET_SPAN_STOP_ALL_COVERED, ONSET_SPAN_STOP_SPAN_OLDER_THAN_BUFFER, ONSET_SPAN_STOP_STALLED,
-    ONSET_SPAN_STOP_TOTAL_CAP,
-};
+use super::onset_cluster_span_coverage::{ONSET_SPAN_STOP_ALL_COVERED, ONSET_SPAN_STOP_STALLED};
 use super::*;
 use crate::derived_cache::{DerivedCache, DerivedCacheConfig};
 use crate::dsp_worker::dsp_worker_tests::{
@@ -21,7 +18,6 @@ use minimappr_core::onset_clustering::OnsetClusteringResult;
 use tokio::sync::RwLock;
 
 const NS: i128 = 1_000_000_000;
-const MS: u128 = 1_000_000;
 
 // ------------------------------------------------------------ span policy
 
@@ -48,109 +44,6 @@ fn span_mirrors_python_window_policy() {
 fn single_sensor_span_has_no_delay_margin() {
     let span = OnsetAnalysisSpan::for_trigger(0, 0.0, 1.0, &[[1.0, 2.0, 3.0]], 343.0);
     assert_eq!((span.span_start_ns, span.span_end_ns), (0, NS));
-}
-
-// ------------------------------------------------------- span coverage wait
-
-fn range(start_ns: i128, end_ns: i128) -> Option<ChannelTimeRange> {
-    Some(ChannelTimeRange { start_ns, end_ns })
-}
-
-const BUDGET: OnsetSpanWaitBudget = OnsetSpanWaitBudget {
-    stall_budget_ns: 3_000 * MS,
-    total_cap_ns: 15_000 * MS,
-};
-
-fn decide(
-    ranges: &[Option<ChannelTimeRange>],
-    tracker: &SpanActivityTracker,
-    waited: u128,
-    now: u128,
-) -> OnsetSpanCoverageDecision {
-    decide_onset_span_coverage(ranges, 0, NS, tracker, BUDGET, waited, now)
-}
-
-#[test]
-fn every_channel_covering_is_ready_at_once() {
-    let ranges = [range(-NS, NS), range(-NS, 2 * NS)];
-    let mut tracker = SpanActivityTracker::default();
-    tracker.observe(&ranges, 0);
-    assert_eq!(
-        decide(&ranges, &tracker, 0, 0),
-        OnsetSpanCoverageDecision::Ready {
-            covered_channel_positions: vec![0, 1],
-            stop_reason: ONSET_SPAN_STOP_ALL_COVERED
-        }
-    );
-}
-
-#[test]
-fn advancing_channel_is_waited_for_then_released_after_stall_budget() {
-    let mut tracker = SpanActivityTracker::default();
-    let lagging = [range(-NS, NS), range(-NS, NS / 2)];
-    tracker.observe(&lagging, 0);
-    // First seen counts as just advanced.
-    assert_eq!(
-        decide(&lagging, &tracker, 0, 0),
-        OnsetSpanCoverageDecision::Wait
-    );
-    tracker.observe(&lagging, 2_999 * MS);
-    assert_eq!(
-        decide(&lagging, &tracker, 2_999 * MS, 2_999 * MS),
-        OnsetSpanCoverageDecision::Wait
-    );
-    tracker.observe(&lagging, 3_000 * MS);
-    assert_eq!(
-        decide(&lagging, &tracker, 3_000 * MS, 3_000 * MS),
-        OnsetSpanCoverageDecision::Ready {
-            covered_channel_positions: vec![0],
-            stop_reason: ONSET_SPAN_STOP_STALLED
-        }
-    );
-}
-
-#[test]
-fn channel_starting_after_span_start_is_never_waited_for() {
-    let ranges = [range(-NS, NS), range(NS / 10, NS / 2), None];
-    let mut tracker = SpanActivityTracker::default();
-    tracker.observe(&ranges, 0);
-    assert_eq!(
-        decide(&ranges, &tracker, 0, 0),
-        OnsetSpanCoverageDecision::Ready {
-            covered_channel_positions: vec![0],
-            stop_reason: ONSET_SPAN_STOP_STALLED
-        }
-    );
-}
-
-#[test]
-fn total_cap_and_unreachable_deficit_release() {
-    let ranges = [range(-NS, NS), range(-NS, NS / 2)];
-    let mut tracker = SpanActivityTracker::default();
-    tracker.observe(&ranges, 0);
-    let ready_at_cap = decide(&ranges, &tracker, 15_000 * MS, 0);
-    assert!(
-        matches!(ready_at_cap, OnsetSpanCoverageDecision::Ready { stop_reason, .. } if stop_reason == ONSET_SPAN_STOP_TOTAL_CAP)
-    );
-    // Half a second of audio missing with only 0.4 s of cap left.
-    let hopeless = decide(&ranges, &tracker, 14_600 * MS, 0);
-    assert!(
-        matches!(hopeless, OnsetSpanCoverageDecision::Ready { stop_reason, .. } if stop_reason == ONSET_SPAN_STOP_STALLED)
-    );
-}
-
-#[test]
-fn span_older_than_every_buffer_is_released_empty() {
-    let ranges = [range(2 * NS, 3 * NS)];
-    let mut tracker = SpanActivityTracker::default();
-    tracker.observe(&ranges, 0);
-    assert_eq!(
-        decide(&ranges, &tracker, 0, 0),
-        OnsetSpanCoverageDecision::Ready {
-            covered_channel_positions: vec![],
-            stop_reason: ONSET_SPAN_STOP_SPAN_OLDER_THAN_BUFFER
-        }
-    );
 }
 
 // ------------------------------------------------------------- serial lane

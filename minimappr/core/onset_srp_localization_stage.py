@@ -40,6 +40,7 @@ from minimappr.core.onset_cluster_classifier_clip import (
     OnsetClusterClassifierClipPlan,
     onset_cluster_classifier_clip_plan_from_settings,
 )
+from minimappr.core.onset_survey_classification import build_onset_survey_product
 from minimappr.core.onset_srp_clustering import localize_onset_clusters
 from minimappr.core.onset_srp_grid import spatial_cluster_radius_m
 from minimappr.core.range_projection import RANGE_ASYMPTOTIC
@@ -243,6 +244,14 @@ class OnsetSrpLocalizationStage:
                 )
                 products.append(product)
         self._attach_sibling_count(products)
+        if clip_plan.kind is ClassifierClipKind.EVENT and products:
+            survey_kwargs = dict(candidate=candidate, span_start_ns=start_ns, span_end_ns=end_ns, node_ids=node_ids,
+                                 sensor_positions=sensor_positions, environment_summary=environment_summary)
+            survey = await build_onset_survey_product(
+                self, fusion, accepted, window_clusters, np.mean(points, axis=0), **survey_kwargs
+            )
+            if survey is not None:
+                products.append(survey)
         return products
 
     @staticmethod

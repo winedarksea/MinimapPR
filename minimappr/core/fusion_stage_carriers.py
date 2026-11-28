@@ -66,6 +66,9 @@ class LocalizedCandidate:
     deferred_classification: Callable[[], Awaitable[list["DetectionProduct"]]] | None = None
     # A Rust render carrying the sidecar's label: never chunk-suppressed, inline or on a worker.
     carries_authoritative_classification: bool = False
+    # Plan 1E/1G: a survey product beside event clips (onset_survey_classification);
+    # ranked last by the classification priority queue.
+    classification_low_priority_survey: bool = False
 
 
 @dataclass(slots=True)

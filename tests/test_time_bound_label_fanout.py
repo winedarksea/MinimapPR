@@ -143,3 +143,12 @@ def test_without_the_top_label_the_winning_members_bound_label_wins() -> None:
         TimeBoundLabel("wren", 0.7, 0.0, 3.0, member_id="birdnet"),
     ]
     assert classification_for_bound_labels(original, bound).label == "wren"
+
+
+def test_a_top_label_whose_member_emits_no_rows_is_still_kept() -> None:
+    """Review fix: a drone-head 'Drone' (no rows) must not be relabelled by YAMNet frame rows."""
+    rows = [{"label": "Vehicle", "confidence": 0.8, "start_s": 0.0, "end_s": 6.0, "member_id": "yamnet"}]
+    features = {CLASSIFIER_SEGMENT_ROWS_FEATURE_KEY: rows, "winner_member": "drone_head"}
+    classification = ClassificationResult(label="Drone", confidence=0.7, scores={"Drone": 0.7}, features=features)
+    result = python_direct_time_bound_classification(classification, _context(3000), min_secondary_confidence=0.4)
+    assert result.label == "Drone"

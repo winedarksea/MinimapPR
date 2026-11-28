@@ -30,12 +30,40 @@ use crate::{
     classifier_helper_protocol::ClassifierHelperRequestOptions,
     dsp_render_output::ClassifierRenderClipFields,
 };
-use minimappr_core::detector_families::ClassifierScorePooling;
+use minimappr_core::detector_families::{ClassifierScorePooling, DetectorFamilyPolicy};
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 
 fn seconds_to_ns(seconds: f64) -> i128 {
     (seconds * NANOSECONDS_PER_SECOND_F64).round() as i128
+}
+
+/// Where an event's clip lies: `pre_onset` before the onset, `clip_seconds`
+/// long, each from the family policy (`None` = the global
+/// `classifier_event_clip_*`). Python mirror: `OnsetClusterClassifierClipPlan`
+/// (shared fixture `tests/fixtures/event_classifier_clip_bounds_cases.json`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EventClassifierClipBounds {
+    pub(crate) clip_start_ns: i128,
+    pub(crate) clip_end_ns: i128,
+    pub(crate) clip_seconds: f64,
+}
+
+pub(crate) fn event_classifier_clip_bounds(
+    policy: &DetectorFamilyPolicy,
+    global_clip_seconds: f64,
+    global_pre_onset_seconds: f64,
+    onset_ns: i128,
+) -> EventClassifierClipBounds {
+    let clip_seconds = policy.effective_classifier_clip_seconds(global_clip_seconds);
+    let pre_onset_seconds =
+        policy.effective_classifier_clip_pre_onset_seconds(global_pre_onset_seconds);
+    let clip_start_ns = onset_ns - seconds_to_ns(pre_onset_seconds);
+    EventClassifierClipBounds {
+        clip_start_ns,
+        clip_end_ns: clip_start_ns + seconds_to_ns(clip_seconds),
+        clip_seconds,
+    }
 }
 
 /// A clip waiting for its tail audio.
@@ -84,6 +112,12 @@ fn event_onset_time_ns(payload: &ComputePayload) -> i128 {
 }
 
 impl ComputePayload {
+    /// An event clip repeats its event's already-published solve (shared SRP
+    /// evaluation), so it is not another localization attempt or result.
+    pub(crate) fn repeats_published_event_solve(&self) -> bool {
+        self.classifier_clip_kind == ClassifierClipKind::Event
+    }
+
     /// `classifier_render.{clip_kind, detector_family, clip_start_ns}` and
     /// the helper request options of this payload's render. The survey render
     /// keeps every field omitted and a v1 request, unless segment rows are
@@ -164,15 +198,18 @@ impl DspWorker {
             .detector_families
             .policies
             .policy(payload.detector_family);
-        let clip_seconds = policy.effective_classifier_clip_seconds(clip_config.clip_seconds);
-        let pre_onset_seconds =
-            policy.effective_classifier_clip_pre_onset_seconds(clip_config.pre_onset_seconds);
+        let onset_ns = event_onset_time_ns(payload);
+        let bounds = event_classifier_clip_bounds(
+            policy,
+            clip_config.clip_seconds,
+            clip_config.pre_onset_seconds,
+            onset_ns,
+        );
         let min_interval_ns = seconds_to_ns(clip_config.min_interval_seconds);
         let max_pending_clips = self
             .config
             .detector_families
             .localization_recent_event_solve_ledger_max_entries;
-        let onset_ns = event_onset_time_ns(payload);
         let gate = self
             .event_classifier_clips
             .gates_by_key
@@ -185,14 +222,13 @@ impl DspWorker {
             return;
         }
         gate.last_clipped_onset_ns = Some(onset_ns);
-        let clip_start_ns = onset_ns - seconds_to_ns(pre_onset_seconds);
         let mut template = localization_only_template(payload, payload.attempt_kind);
         template.classifier_clip_kind = ClassifierClipKind::Event;
         gate.pending_oldest_first.push_back(PendingEventClip {
             template,
             event_window_center_time_ns: payload.localization_window_center_time_ns,
-            clip_end_ns: clip_start_ns + seconds_to_ns(clip_seconds),
-            clip_seconds,
+            clip_end_ns: bounds.clip_end_ns,
+            clip_seconds: bounds.clip_seconds,
             event_active_channels: payload.active_channels.clone(),
         });
         // A clip binds to its solve through the ledger; one older than the
@@ -338,3 +374,7 @@ fn event_clip_audio_complete(
 #[cfg(test)]
 #[path = "dsp_event_classifier_clip_tests.rs"]
 mod dsp_event_classifier_clip_tests;
+
+#[cfg(test)]
+#[path = "dsp_event_classifier_clip_bounds_parity_tests.rs"]
+mod dsp_event_classifier_clip_bounds_parity_tests;

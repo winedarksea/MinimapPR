@@ -59,6 +59,13 @@ def test_mean_dilutes_an_impulse_and_max_over_frames_keeps_it() -> None:
     np.testing.assert_allclose(pool_frame_scores(IMPULSE_FRAME_SCORES, ClassifierScorePooling.PER_SEGMENT), mean_scores)
 
 
+def test_default_mean_is_bit_identical_to_the_pre_pooling_float32_mean() -> None:
+    frame_scores = np.random.default_rng(7).random((61, 521), dtype=np.float32)
+    pooled = pool_frame_scores(frame_scores, ClassifierScorePooling.MEAN)
+    assert pooled.dtype == np.float32
+    np.testing.assert_array_equal(pooled, np.mean(frame_scores, axis=0))
+
+
 def test_pooling_rejects_an_empty_matrix() -> None:
     with pytest.raises(ValueError, match="frames, classes"):
         pool_frame_scores(np.zeros((0, 3)), ClassifierScorePooling.MEAN)

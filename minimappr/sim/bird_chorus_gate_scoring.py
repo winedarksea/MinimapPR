@@ -15,14 +15,37 @@ Metrics:
   ``replay_entity_metrics.compute_entity_metrics``;
 * species precision / recall: over the distinct species labels surfaced
   (non-species labels such as "Silence" are counted, not scored as species);
-* survey-render species recall: the same recall from detections whose
-  classifier audio was the scheduled long render alone (``clip_kind =
-  survey``; omitted = survey per ``docs/localization_solve_contract.md``).
-  Wave 1 adds event clips; this metric must not fall below its baseline.
+* survey-render species recall (redefined in the Wave 1 review): species
+  recall over every label the scheduled long *survey* renders themselves
+  named, whether or not that label ended up on a surfaced detection. The
+  plan's intent is "the scheduled long survey render must not lose recall vs
+  baseline"; the Wave 0 definition (surfaced detections whose stored label
+  came from a survey clip) instead measured how often event clips *replaced*
+  survey labels, which falls to 0 by design once event clips label first.
+  Sources:
+  - sidecar: each ``classifier_render`` manifest whose ``clip_kind`` is
+    ``survey`` or absent (absent = survey per
+    ``docs/localization_solve_contract.md``): its ``birdnet.label`` and every
+    ``birdnet.segment_rows[].label``;
+  - every stored detection (surfaced or not) whose clip kind is survey
+    (sidecar: its manifest's; Python direct: ``feature_summary.classifier_clip_kind``
+    ``survey`` or absent): its label and its ``timed_labels`` labels. With
+    event clips on, Python direct keeps a low-priority survey product per
+    analysis window (``core/onset_survey_classification.py``) for exactly
+    this reason;
+  - Python direct's survey products, also read from
+    ``FusionMetrics.survey_classification_label_counts``: an entity absorbs a
+    survey detection of a bird already on the map, so it is often not stored.
+  The Wave 0 definition is still reported as
+  ``survey_labelled_detection_species_recall``. A Wave 0 baseline scored by
+  the old definition is never above the new one for the same run (every
+  surfaced survey-labelled row's label is a survey render label), so
+  comparing a new score against it is not lenient toward regressions in the
+  renders that were already scored.
 
 Sidecar detections take their clip kind from their manifest
 (``feature_summary.rust_manifest_id``); a detection whose manifest was not
-collected is counted as unresolved and left out of the survey metric.
+collected is counted as unresolved and left out of the survey metrics.
 Python direct detections carry ``feature_summary.classifier_clip_kind`` when
 a non-survey clip produced them.
 """
@@ -54,6 +77,8 @@ INDIVIDUAL_RECALL_METRIC = "localized_and_classified_individual_recall"
 LABEL_SWAP_METRIC = "label_swap_count"
 DUPLICATE_ENTITY_METRIC = "duplicate_entities"
 SURVEY_RENDER_RECALL_METRIC = "survey_render_species_recall"
+SURVEY_LABELLED_DETECTION_RECALL_METRIC = "survey_labelled_detection_species_recall"
+TIMED_LABELS_FEATURE_KEY = "timed_labels"
 DETECTION_CLIP_KIND_FEATURE_KEY = "classifier_clip_kind"
 RUST_MANIFEST_ID_FEATURE_KEY = "rust_manifest_id"
 SURVEY_CLIP_KIND = ClassifierClipKind.SURVEY.value
@@ -77,13 +102,22 @@ class ChorusReplayCapture:
     entity_ids_by_track: dict[str, str] = field(default_factory=dict)
     entity_positions_m: dict[str, list[float]] = field(default_factory=dict)
     clip_kind_by_manifest_id: dict[str, str] = field(default_factory=dict)
+    # Labels each survey-kind sidecar classifier_render named (top label + segment rows).
+    survey_labels_by_manifest_id: dict[str, list[str]] = field(default_factory=dict)
+    # Labels Python direct's survey classifications named (FusionMetrics
+    # survey_classification_label_counts), stored as a detection or not.
+    python_survey_classification_labels: list[str] = field(default_factory=list)
 
     def as_json(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
 
     @classmethod
     def from_json(cls, payload: Mapping[str, Any]) -> "ChorusReplayCapture":
-        return cls(**{item.name: copy.deepcopy(payload[item.name]) for item in dataclasses.fields(cls)})
+        # Captures recorded before the survey label fields existed re-score
+        # with no sidecar survey labels (their survey metric then counts stored rows only).
+        return cls(
+            **{item.name: copy.deepcopy(payload[item.name]) for item in dataclasses.fields(cls) if item.name in payload}
+        )
 
 
 def detections_on_bundle_clock(detections: Iterable[dict], packet_time_shift_ns: int) -> list[dict]:
@@ -125,6 +159,37 @@ def clip_kind_by_manifest_id(manifests: Iterable[Mapping[str, Any]]) -> dict[str
         render = manifest.get("classifier_render") or {}
         kinds[str(manifest["manifest_id"])] = str(render.get("clip_kind") or SURVEY_CLIP_KIND)
     return kinds
+
+
+def survey_labels_by_manifest_id(manifests: Iterable[Mapping[str, Any]]) -> dict[str, list[str]]:
+    """Survey-kind ``classifier_render`` manifest id -> every label it named
+    (``birdnet.label`` and ``birdnet.segment_rows[].label``; abstentions dropped)."""
+    labels_by_manifest: dict[str, list[str]] = {}
+    for manifest in manifests:
+        if manifest.get("manifest_type") != "classifier_render":
+            continue
+        render = manifest.get("classifier_render") or {}
+        if str(render.get("clip_kind") or SURVEY_CLIP_KIND) != SURVEY_CLIP_KIND:
+            continue
+        birdnet = manifest.get("birdnet") or {}
+        named = [birdnet.get("label"), *((row or {}).get("label") for row in birdnet.get("segment_rows") or ())]
+        labels_by_manifest[str(manifest["manifest_id"])] = [str(label) for label in named if label]
+    return labels_by_manifest
+
+
+def survey_classification_labels(capture: "ChorusReplayCapture") -> list[str]:
+    """Every label a survey-kind classification named (module docstring, survey-render recall)."""
+    labels = [label for named in capture.survey_labels_by_manifest_id.values() for label in named]
+    labels.extend(capture.python_survey_classification_labels)
+    for row in capture.rows:
+        if detection_clip_kind(row, capture.clip_kind_by_manifest_id) != SURVEY_CLIP_KIND:
+            continue
+        # A sidecar row's label may be a secondary score of its render, not a
+        # segment top label, so stored rows count too (surfaced or not).
+        features = row.get("feature_summary") or {}
+        labels.append(str(row.get("label")))
+        labels.extend(str(timed["label"]) for timed in features.get(TIMED_LABELS_FEATURE_KEY) or () if timed.get("label"))
+    return labels
 
 
 def detection_clip_kind(detection: Mapping[str, Any], kinds_by_manifest_id: Mapping[str, str]) -> str | None:
@@ -200,11 +265,17 @@ def score_bird_chorus_capture(bundle: CalibrationBundle, capture: ChorusReplayCa
     truth = scene_truth_species(bundle)
     metrics.update(species_precision_recall([str(row.get("label")) for row in surfaced], truth))
     kinds = [detection_clip_kind(row, capture.clip_kind_by_manifest_id) for row in surfaced]
-    survey_labels = [str(row.get("label")) for row, kind in zip(surfaced, kinds) if kind == SURVEY_CLIP_KIND]
+    survey_labelled_rows = [str(row.get("label")) for row, kind in zip(surfaced, kinds) if kind == SURVEY_CLIP_KIND]
+    metrics[SURVEY_LABELLED_DETECTION_RECALL_METRIC] = species_precision_recall(survey_labelled_rows, truth)[
+        "species_recall"
+    ]
+    metrics["survey_render_detection_count"] = len(survey_labelled_rows)
+    survey_labels = survey_classification_labels(capture)
     survey = species_precision_recall(survey_labels, truth)
     metrics[SURVEY_RENDER_RECALL_METRIC] = survey["species_recall"]
     metrics["survey_render_species_precision"] = survey["species_precision"]
-    metrics["survey_render_detection_count"] = len(survey_labels)
+    metrics["survey_render_label_count"] = len(survey_labels)
+    metrics["survey_render_manifest_count"] = len(capture.survey_labels_by_manifest_id)
     metrics["clip_kind_unresolved_detection_count"] = sum(1 for kind in kinds if kind is None)
     return metrics
 

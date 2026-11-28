@@ -49,6 +49,7 @@ from minimappr.sim.bird_chorus_gate_scoring import (
     SurveyRenderBaselineUnavailable,
     load_recorded_survey_render_baseline,
     score_bird_chorus_capture,
+    survey_labels_by_manifest_id,
 )
 from minimappr.sim.replay_app_session import HTTP_OK, fetch_stored_tracks
 from minimappr.sim.replay_sidecar import ReplayPacing
@@ -72,6 +73,8 @@ from minimappr.sim.use_case_replay_bridge import (
 
 BACKEND_CHOICE_BOTH = "both"
 ENTITIES_PATH = "/api/v1/entities"
+FUSION_STATUS_PATH = "/api/v1/fusion/status"
+SURVEY_LABEL_COUNTS_METRIC = "survey_classification_label_counts"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +116,8 @@ class OperatorViewRecorder(ReplayObserver):
 
     visible_track_ids: list[str] = field(default_factory=list)
     entities: list[dict] = field(default_factory=list)
+    # Python direct's survey classifications (FusionMetrics), label -> count.
+    survey_classification_label_counts: dict[str, int] = field(default_factory=dict)
 
     def on_replay_finished(self, client: Any) -> None:
         self.visible_track_ids = sorted(str(track["id"]) for track in fetch_stored_tracks(client, include_dropped=False))
@@ -120,6 +125,11 @@ class OperatorViewRecorder(ReplayObserver):
         if response.status_code != HTTP_OK:
             raise RuntimeError(f"GET {ENTITIES_PATH} answered {response.status_code}: {response.text}")
         self.entities = list(response.json().get("entities") or [])
+        status = client.get(FUSION_STATUS_PATH)
+        if status.status_code != HTTP_OK:
+            raise RuntimeError(f"GET {FUSION_STATUS_PATH} answered {status.status_code}: {status.text}")
+        metrics = status.json().get("metrics") or {}
+        self.survey_classification_label_counts = dict(metrics.get(SURVEY_LABEL_COUNTS_METRIC) or {})
 
 
 @dataclass
@@ -146,6 +156,8 @@ def capture_from_replay(result: BundleReplayResult, recorder: OperatorViewRecord
         entity_ids_by_track=entity_ids_by_track,
         entity_positions_m=entity_positions,
         clip_kind_by_manifest_id=clip_kind_by_manifest_id(result.manifests),
+        survey_labels_by_manifest_id=survey_labels_by_manifest_id(result.manifests),
+        python_survey_classification_labels=sorted(recorder.survey_classification_label_counts),
     )
 
 

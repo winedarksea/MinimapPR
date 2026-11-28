@@ -348,7 +348,7 @@ async fn run_srp_io(result: SrpComputeMathResult) {
             || localization
                 .resolved_algorithm
                 .starts_with("srp_phat_degraded");
-        if real_localization {
+        if real_localization && !payload.repeats_published_event_solve() {
             st.total_tdoa_results += 1;
         }
         if let Some(ref m) = published {

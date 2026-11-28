@@ -1,0 +1,89 @@
+{
+  "description": "Event classifier clip bounds (plan 1E/1G): start = onset - pre_onset, end = start + clip length; family policy value wins, null = global classifier_event_clip_*; seconds -> ns rounded to nearest. Read by minimappr-ingest-sidecar dsp_event_classifier_clip_bounds_parity_tests.rs and tests/test_event_clip_bounds_parity.py.",
+  "cases": [
+    {
+      "name": "global_defaults_when_family_null",
+      "family": "broadband",
+      "family_classifier_clip_seconds": null,
+      "family_classifier_clip_pre_onset_seconds": null,
+      "global_clip_seconds": 3.0,
+      "global_pre_onset_seconds": 0.5,
+      "onset_ns": 1700000000123456789,
+      "expected_clip_seconds": 3.0,
+      "expected_clip_start_ns": 1699999999623456789,
+      "expected_clip_end_ns": 1700000002623456789
+    },
+    {
+      "name": "family_clip_length_wins",
+      "family": "broadband",
+      "family_classifier_clip_seconds": 6.0,
+      "family_classifier_clip_pre_onset_seconds": null,
+      "global_clip_seconds": 3.0,
+      "global_pre_onset_seconds": 0.5,
+      "onset_ns": 1700000000000000000,
+      "expected_clip_seconds": 6.0,
+      "expected_clip_start_ns": 1699999999500000000,
+      "expected_clip_end_ns": 1700000005500000000
+    },
+    {
+      "name": "family_pre_onset_wins",
+      "family": "broadband",
+      "family_classifier_clip_seconds": null,
+      "family_classifier_clip_pre_onset_seconds": 0.25,
+      "global_clip_seconds": 3.0,
+      "global_pre_onset_seconds": 0.5,
+      "onset_ns": 1700000000000000000,
+      "expected_clip_seconds": 3.0,
+      "expected_clip_start_ns": 1699999999750000000,
+      "expected_clip_end_ns": 1700000002750000000
+    },
+    {
+      "name": "both_family_fields_win",
+      "family": "impulse",
+      "family_classifier_clip_seconds": 1.0,
+      "family_classifier_clip_pre_onset_seconds": 0.1,
+      "global_clip_seconds": 3.0,
+      "global_pre_onset_seconds": 0.5,
+      "onset_ns": 1700000005000000001,
+      "expected_clip_seconds": 1.0,
+      "expected_clip_start_ns": 1700000004900000001,
+      "expected_clip_end_ns": 1700000005900000001
+    },
+    {
+      "name": "pre_onset_not_exact_in_binary_rounds",
+      "family": "broadband",
+      "family_classifier_clip_seconds": null,
+      "family_classifier_clip_pre_onset_seconds": 0.3,
+      "global_clip_seconds": 3.0,
+      "global_pre_onset_seconds": 0.7,
+      "onset_ns": 1700000000000000000,
+      "expected_clip_seconds": 3.0,
+      "expected_clip_start_ns": 1699999999700000000,
+      "expected_clip_end_ns": 1700000002700000000
+    },
+    {
+      "name": "clip_length_not_exact_in_binary_rounds",
+      "family": "broadband",
+      "family_classifier_clip_seconds": 2.3,
+      "family_classifier_clip_pre_onset_seconds": 0.0,
+      "global_clip_seconds": 3.0,
+      "global_pre_onset_seconds": 0.5,
+      "onset_ns": 1700000000000000000,
+      "expected_clip_seconds": 2.3,
+      "expected_clip_start_ns": 1700000000000000000,
+      "expected_clip_end_ns": 1700000002300000000
+    },
+    {
+      "name": "zero_pre_onset_starts_at_onset",
+      "family": "broadband",
+      "family_classifier_clip_seconds": null,
+      "family_classifier_clip_pre_onset_seconds": null,
+      "global_clip_seconds": 4.5,
+      "global_pre_onset_seconds": 0.0,
+      "onset_ns": 42,
+      "expected_clip_seconds": 4.5,
+      "expected_clip_start_ns": 42,
+      "expected_clip_end_ns": 4500000042
+    }
+  ]
+}

@@ -241,7 +241,8 @@ async def test_survey_siblings_share_one_30_second_clip_with_flag_off(monkeypatc
 
 async def test_event_clip_siblings_each_get_their_own_family_length_clip(monkeypatch) -> None:
     settings = Settings(classifier_event_clip_enabled=True)
-    products, buffer, drops, span_start_ns = await _run_stage(monkeypatch, settings)
+    all_products, buffer, drops, span_start_ns = await _run_stage(monkeypatch, settings)
+    products = [p for p in all_products if not getattr(p, "classification_low_priority_survey", False)]
     assert len(products) == 2 and drops == []
     clip_ns = int(settings.classifier_event_clip_seconds * NS)
     pre_ns = int(settings.classifier_event_clip_pre_onset_seconds * NS)
@@ -263,7 +264,7 @@ async def test_sibling_policy_withholds_the_weaker_sibling_and_records_the_drop(
     policy = ReportWindowSiblingClusterPolicyConfig(max_reported_siblings_per_analysis_window=1)
     products, _, drops, _ = await _run_stage(monkeypatch, settings, policy)
     assert drops == [SILENT_DROP_REASON_SIBLING_REPORT_CAP]
-    assert [p.candidate.id for p in products] == ["cand:onset0"]
+    assert [p.candidate.id for p in products] == ["cand:onset0", "cand:survey"]
     # The stronger (node-b) sibling is the one reported.
     assert products[0].classification_selected_windows and all(
         sid.startswith("node-b") for sid in products[0].classification_selected_windows
@@ -274,3 +275,27 @@ async def test_sibling_policy_does_not_apply_without_event_clips(monkeypatch) ->
     policy = ReportWindowSiblingClusterPolicyConfig(max_reported_siblings_per_analysis_window=1)
     products, _, drops, _ = await _run_stage(monkeypatch, Settings(), policy)
     assert len(products) == 2 and drops == []
+
+
+async def test_event_clips_keep_one_low_priority_survey_product_per_window(monkeypatch) -> None:
+    """Plan 1E: the long render stays as a low-priority survey beside the event clips."""
+    settings = Settings(classifier_event_clip_enabled=True)
+    products, buffer, drops, span_start_ns = await _run_stage(monkeypatch, settings)
+    surveys = [p for p in products if getattr(p, "classification_low_priority_survey", False)]
+    assert len(surveys) == 1 and drops == []
+    survey = surveys[0]
+    assert survey is products[-1]
+    assert survey.candidate.id == "cand:survey"
+    assert survey.extra_classification_features[CLASSIFIER_CLIP_KIND_FEATURE_KEY] == "survey"
+    assert SIBLING_REPORT_WINDOW_FEATURE_KEY not in survey.extra_classification_features
+    # Placed at the stronger (node-b) cluster, over the legacy survey clip.
+    sensors, _, seconds = buffer.ending_at_requests[-1]
+    assert seconds == SURVEY_WINDOW_SECONDS and all(sid.startswith("node-b") for sid in sensors)
+
+
+async def test_every_analysis_window_keeps_its_survey_product(monkeypatch) -> None:
+    settings = Settings(classifier_event_clip_enabled=True)
+    first, _, _, _ = await _run_stage(monkeypatch, settings)
+    second, _, _, _ = await _run_stage(monkeypatch, settings)
+    for products in (first, second):
+        assert sum(1 for p in products if getattr(p, "classification_low_priority_survey", False)) == 1

@@ -20,6 +20,66 @@ one row per gate, scenario, backend, classifier and run label (a rerun with the
 same key replaces its row). `+dirty` after the sha means tracked files had
 uncommitted changes.
 
+## Bird chorus survey-render criterion (redefined in the Wave 1 review)
+
+The plan's bar is "the scheduled long survey render must not lose recall vs
+baseline". Wave 0 scored `survey_render_species_recall` over surfaced
+detections whose stored label came from a survey clip; once event clips label
+first that falls to 0 by design, whatever the survey renders heard. Since the
+Wave 1 review it scores every label the survey renders themselves named:
+
+- sidecar: each `classifier_render` manifest with `clip_kind` survey or absent
+  (its `birdnet.label` and `birdnet.segment_rows[].label`), plus every stored
+  row labelled from such a manifest;
+- Python direct: every stored detection with `classifier_clip_kind` survey or
+  absent (its label and `timed_labels`). With event clips on, Python direct keeps
+  a low-priority survey product per onset analysis window
+  (`minimappr/core/onset_survey_classification.py`), as the sidecar keeps its
+  scheduled render; that product's labels are also read from
+  `FusionMetrics.survey_classification_label_counts` (`/api/v1/fusion/status`),
+  since an entity row often absorbs it instead of storing it.
+
+The Wave 0 definition is still recorded as
+`survey_labelled_detection_species_recall`. The `wave0-baseline` rows below were
+scored with the Wave 0 definition, which is never above the new one for the same
+run, so they remain the threshold. Details: `minimappr/sim/bird_chorus_gate_scoring.py`.
+
+## Wave 1 review: bird chorus with all five Wave 1 flags on (2026-11-28)
+
+Release builds, real classifiers, `--run-label wave1-review-flags-on-final`
+(JSON only, not in the table below). Flip bar on `four_bird_real_audio`: recall
+>= 0.75, 0 swaps, 0 duplicates; survey recall >= `wave0-baseline` on every scene.
+
+| Scene | Backend | Indiv recall | Swaps | Dups | Survey recall (baseline) |
+|---|---|---|---|---|---|
+| four_bird_real_audio | rust_sidecar | 0.50 | 0 | 0 | 1.00 (0.50) |
+| four_bird_real_audio | python_direct | 0.75 | 0 | 1 | 1.00 (0.75) |
+| same_band_trill_pair | rust_sidecar | 0.50 | 0 | 1 | 0.50 (0.50) |
+| same_band_trill_pair | python_direct | 1.00 | 2 | 1 | 1.00 (0.50) |
+| countersinging_pair | rust_sidecar | 1.00 | 0 | 2 | 1.00 (1.00) |
+| countersinging_pair | python_direct | 1.00 | 0 | 0 | 1.00 (1.00) |
+| three_caller_overlap | rust_sidecar | 0.33 | 3 | 3 | 0.67 (0.33) |
+| three_caller_overlap | python_direct | 0.33 | 0 | 0 | 0.67 (0.33) |
+| six_caller_chorus | rust_sidecar | 0.33 | 0 | 3 | 0.33 (0.17) |
+| six_caller_chorus | python_direct | 0.17 | 1 | 0 | 0.67 (0.50) |
+
+Verdict: **FAIL on both backends** (the flags stay off). The survey criterion holds
+on every scene on both backends. Sidecar four-bird recall varies run to run
+(0.50 / 0.50 / 0.75 / 0.50 over four runs of the final code, 0–1 duplicates); the
+misses are a far bad fix (-1887 m) and BirdNET naming the white-throated
+sparrow "harris's sparrow" on the sidecar's render. The Python duplicate is a
+YAMNet-only "Whistling" row at a bird's position (BirdNET abstained on that
+clip). With a sidecar-style survey schedule (one per node per 28 s) Python
+direct scored four-bird 1.00 / 0 / 1 but six-caller survey 0.17 < 0.50; with one
+survey per analysis window (kept) it scores as above.
+
+The onset / S-gate scene tests also fail with all five flags forced on, at the
+Wave 1 tip as well as after the review (stub classifier):
+`onset_overlap_two_species` (attribution and SRP scene gates, server-track gate),
+`gate_flock_echo` (median error 4.9 m > 1.0) and `onset_faint_far_bird` (recall
+0.5). `classifier_event_clip_enabled` causes all but one; without it only the
+server-track `onset_overlap_two_species` median error (0.63 > 0.60 m) still fails.
+
 ## Results
 
 <!-- use-case-gate-results:start -->

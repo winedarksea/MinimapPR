@@ -168,6 +168,11 @@ def time_bound_labels_from_classification(
         for label in _labels_from_rows(rows, clip_duration_seconds)
         if label.label == classification.label or label.confidence >= min_secondary_confidence
     ]
+    if is_species_label(classification.label) and not any(label.label == classification.label for label in labels):
+        # The top label's member emitted no rows (drone head, BirdNET V3, a
+        # sub-threshold BirdNET segment): with no time evidence it spans the
+        # whole clip, like a row-less classification, so it is still kept.
+        labels.append(TimeBoundLabel(classification.label, float(classification.confidence), 0.0, clip_duration_seconds))
     return _merge_same_label_spans(labels)
 
 

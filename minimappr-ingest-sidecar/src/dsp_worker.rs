@@ -350,6 +350,7 @@ impl DspWorker {
             annotator,
             rx,
             dsp_event_publisher: self.dsp_event_publisher.clone(),
+            state: self.state.clone(),
         };
         (self, Some(worker))
     }
@@ -725,7 +726,7 @@ impl DspWorker {
             return;
         }
         let mut st = self.state.write().await;
-        if payload.run_srp {
+        if payload.run_srp && !payload.repeats_published_event_solve() {
             st.total_localization_attempts += 1;
         }
         if payload.run_classifier_render {

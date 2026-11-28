@@ -66,6 +66,7 @@ from minimappr.core.cluster_registry import ClusterRegistry
 from minimappr.core.birdnet_label_categories import correct_persisted_birdnet_species_label_categories
 from minimappr.core.onset_srp_localization_stage import LOCALIZATION_METHOD_NAME as ONSET_SRP_LOCALIZATION_METHOD
 from minimappr.core.onset_srp_localization_stage import OnsetSrpLocalizationStage
+from minimappr.core.onset_survey_classification import count_survey_classification_labels
 from minimappr.core.sensor_span_coverage_wait import SensorStreamActivityTracker, await_sensor_span_coverage
 from minimappr.core.onset_cluster_attribution_stage import OnsetClusterAttributor  # Field Mode W3-attribution
 from minimappr.core.onset_window_label_reconciliation import OnsetWindowLabelReconciler, WindowSibling
@@ -269,6 +270,8 @@ class FusionMetrics:
     localization_coverage_wait_max_ms: float = 0.0
     classification_drops_by_reason: dict[str, int] = field(default_factory=dict)
     rules_drops_by_reason: dict[str, int] = field(default_factory=dict)
+    # Plan 1E: labels the low-priority survey classifications named (onset_survey_classification).
+    survey_classification_label_counts: dict[str, int] = field(default_factory=dict)
     # Worker exception visibility: unexpected exceptions caught by each worker loop.
     # Keyed by exception class name so persistent bugs surface without drowning logs.
     localization_exceptions_by_type: dict[str, int] = field(default_factory=dict)
@@ -1251,7 +1254,9 @@ class FusionNode:
                         await register_python_ingest_call(self, product)
                         if self._classification_priority_enabled:
                             product.classification_significance = (
-                                await self._score_classification_significance(product)
+                                0.0
+                                if product.classification_low_priority_survey
+                                else await self._score_classification_significance(product)
                             )
                         enqueued = await self._enqueue_stage(self._classification_queue, product)
                     finally:
@@ -1916,6 +1921,8 @@ class FusionNode:
         )
         if localized is None:
             return None
+        if product.classification_low_priority_survey:
+            count_survey_classification_labels(self._metrics.survey_classification_label_counts, localized.classification)
         if self._onset_attributor is not None and product.onset_attribution_context is not None:
             # Plan 1F: keep only the labels whose segment span covers this cluster's onsets.
             time_bound = python_direct_time_bound_classification(

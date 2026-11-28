@@ -31,6 +31,7 @@ from minimappr.sim.bird_chorus_gate_scoring import (
     entity_maps_from_listing,
     SurveyRenderBaselineUnavailable,
     load_recorded_survey_render_baseline,
+    survey_labels_by_manifest_id,
     score_bird_chorus_capture,
     species_precision_recall,
 )
@@ -280,6 +281,53 @@ def test_score_capture_counts_recall_duplicates_and_survey_render_recall() -> No
     assert metrics["median_position_error_m"] is not None
     round_trip = ChorusReplayCapture.from_json(json.loads(json.dumps(capture.as_json())))
     assert score_bird_chorus_capture(bundle, round_trip)[SURVEY_RENDER_RECALL_METRIC] == pytest.approx(0.5)
+
+
+def test_survey_render_recall_scores_what_survey_renders_named_not_only_stored_labels() -> None:
+    """Wave 1 review redefinition: survey renders' own labels (manifest top label,
+    segment rows, survey-kind rows' timed labels) count even when an event clip
+    labelled the surfaced detection."""
+    manifests = [
+        {
+            "manifest_type": "classifier_render",
+            "manifest_id": "m-survey",
+            "classifier_render": {"clip_kind": "survey"},
+            "birdnet": {"label": "Bird", "segment_rows": [{"label": "blue jay"}, {"label": None}]},
+        },
+        {
+            "manifest_type": "classifier_render",
+            "manifest_id": "m-event",
+            "classifier_render": {"clip_kind": "event"},
+            "birdnet": {"label": "american robin"},
+        },
+    ]
+    assert survey_labels_by_manifest_id(manifests) == {"m-survey": ["Bird", "blue jay"]}
+    rows = [
+        _detection("d1", 3.0, "american robin", [6.2, 6.1, 2.0], track_id="trk-1",
+                   feature_summary={"rust_manifest_id": "m-event"}),
+        _detection("d2", 4.0, "blue jay", [14.0, 7.2, 2.0], track_id="trk-2",
+                   feature_summary={"rust_manifest_id": "m-event"}),
+    ]
+    capture = ChorusReplayCapture(
+        rows=rows,
+        visible_track_ids=["trk-1", "trk-2"],
+        clip_kind_by_manifest_id=clip_kind_by_manifest_id(manifests),
+        survey_labels_by_manifest_id=survey_labels_by_manifest_id(manifests),
+    )
+    metrics = score_bird_chorus_capture(_bundle(), capture)
+    assert metrics[SURVEY_RENDER_RECALL_METRIC] == pytest.approx(0.5)  # blue jay, from the survey render
+    assert metrics["survey_labelled_detection_species_recall"] == pytest.approx(0.0)
+    # Python direct: a survey-kind row's timed labels count, event rows do not.
+    python_rows = [
+        _detection("p1", 3.0, "american robin", [6.2, 6.1, 2.0], feature_summary={"classifier_clip_kind": "event"}),
+        _detection("p2", 3.5, "Bird", [6.2, 6.1, 2.0], feature_summary={
+            "classifier_clip_kind": "survey", "timed_labels": [{"label": "blue jay"}, {"label": "american robin"}]}),
+    ]
+    python_metrics = score_bird_chorus_capture(_bundle(), ChorusReplayCapture(rows=python_rows, visible_track_ids=[]))
+    assert python_metrics[SURVEY_RENDER_RECALL_METRIC] == pytest.approx(1.0)
+    # Old captures (no survey label map) still re-score.
+    legacy = {key: value for key, value in capture.as_json().items() if key != "survey_labels_by_manifest_id"}
+    assert ChorusReplayCapture.from_json(legacy).survey_labels_by_manifest_id == {}
 
 
 def test_swapped_label_on_an_overlapping_caller_counts_as_a_swap() -> None:

@@ -1,8 +1,10 @@
 use tracing::warn;
 
 use crate::{
-    classifier_helper::ManifestClassificationAnnotator, dsp_events::DspEventPublisher,
-    dsp_worker::ClassificationRequest, manifests::DspManifest,
+    classifier_helper::ManifestClassificationAnnotator,
+    dsp_events::DspEventPublisher,
+    dsp_worker::{ClassificationRequest, SharedDspState},
+    manifests::DspManifest,
 };
 
 #[path = "classification_priority_queue.rs"]
@@ -27,6 +29,9 @@ pub struct ClassificationWorker {
     /// Shared publisher to SSE consumers. When Some, annotated manifests are
     /// replayable and streamed after BirdNET runs. When None, manifests are discarded.
     pub dsp_event_publisher: Option<DspEventPublisher>,
+    /// A shed backlog request counts in `total_classification_drops`, like a
+    /// full channel at `try_send` did before the priority queue drained it.
+    pub state: SharedDspState,
 }
 
 impl ClassificationWorker {
@@ -45,8 +50,14 @@ impl ClassificationWorker {
                 }
                 let max_backlog_per_kind = self.rx.capacity().unwrap_or(usize::MAX);
                 for shed in queue.shed_backlog_beyond(max_backlog_per_kind) {
+                    let drops = {
+                        let mut st = self.state.write().await;
+                        st.total_classification_drops += 1;
+                        st.total_classification_drops
+                    };
                     warn!(
                         clip_kind = classification_request_clip_kind(&shed).as_str(),
+                        drops,
                         "ClassificationWorker backlog full; publishing the oldest render without labels"
                     );
                     self.publish(unlabelled_manifest(shed)).await;

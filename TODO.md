@@ -337,6 +337,22 @@ Contract: `docs/localization_solve_contract.md`; tracking: `docs/tracking.md`; c
 - [ ] **File size** — `fusion_node.py` is about 3,580 lines and `dsp_worker.rs` over 600.
 - [ ] **Bluefin deploy and live check** — needs approval.
 
+### Use-case plan (bird chorus, long range, drones) — open after Wave 1 review 2026-11-28
+
+Plan waves land on local main; gate scores in `docs/use_case_gate_results.md`. Wave 1 (birds) flags stay off unless the bird chorus gate passes.
+
+- [ ] **Two 15 s classification-window floors kept (plan 1E said remove)** — `MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS` in sidecar `main.rs` (hybrid branch) and `dsp_manifest_buffering.rs` (via `dsp_worker.rs`). Removing them makes the km point-network e2e (`tests/test_localization_km_range_e2e.py`) publish no event solve with a 3 s window. Event clips do not depend on them (clip length comes from the family policy). Find why the short buffer loses the km event solve, then remove both.
+- [ ] **Report-window discriminator only reaches the unique index** — `find_detection_for_reporting_window` (`storage/db.py`) still matches node + label + window only, so on the non-entity reporting path a second same-label onset cluster from one render is dropped as `report_window_duplicate` before the discriminator matters (birds route through entities, so the bird gate does not see it).
+- [ ] **Per-clip report windows vs omni dedupe** — with `classifier_event_clip_enabled`, localized rows use the clip as their report window while omni rows and `_site_wide_omni_suppression` use the floor-aligned bucket, so an omni report of the same bird never meets the localized row (non-entity labels).
+- [ ] **Wave 1 settings captured at FusionNode construction** — pooling request, sidecar attribution settings and the omni scanner's reference-mic flag do not follow a runtime PATCH, and the keys are not in the restart-required list.
+- [ ] **Sidecar onset-cluster manifests never persist on disk-backed ingest** — the window template sets `raw_payload = Some(empty)` (as deferred-localization templates do), so the disk branch in `dsp_compute_onset_clusters.rs` is dead.
+- [ ] **Event-clip rate limit spent at registration** — a clip later dropped (pending cap, ledger eviction, reorder, no coverage) still blocks the next event inside `classifier_event_clip_min_interval_seconds`.
+- [ ] **Wave 1 flip bar not met (2026-11-28)** — bird chorus four-bird with all five flags on: sidecar recall 0.50–0.75 run to run (far bad fix, "harris's sparrow" for the white-throated sparrow), Python 0.75 with 1 duplicate (YAMNet-only "Whistling" row at a bird). Survey criterion holds everywhere. Numbers: `docs/use_case_gate_results.md` "Wave 1 review".
+- [ ] **S-gate scenes fail with `classifier_event_clip_enabled`** — `onset_overlap_two_species` (two entities spanning both birds), `gate_flock_echo` (median error 4.9 m), `onset_faint_far_bird` (recall 0.5) on the stub classifier, already at the Wave 1 tip. Without event clips only the server-track `onset_overlap_two_species` median error (0.63 > 0.60 m) fails. Find why per-cluster clips (and their per-clip report windows) merge the overlap birds before flipping event clips.
+- [ ] **Sidecar onset-cluster provenance window** — `onset_cluster_manifest_fanout.rs` sets `window_center_time_ns` to the cluster onset while `window_seconds` is the whole analysis span; anything rebuilding the window as centre ± seconds/2 lands half a span early (the real span is in `onset_cluster.analysis_window_*_ns`).
+- [ ] **Onset forwarding validation fails sidecar launch with clustering off** — the table rejects some values `Settings` accepts (e.g. `frame_max_intra_node_weight_share = 0`) even with `localization_onset_clustering_enabled = false`; align the table with Settings or validate only when enabled (both languages + fixture).
+- [ ] **Unsteered reference-mic render crossover is a mirrored dataclass default** (0.5 of alias cutoff, 400 Hz / 0.15 width) on both sides, not the existing band-split crossover Settings.
+
 ## Release Criteria & Near-Term Work
 Core release requirements live in [AGENTS.md](AGENTS.md) ("Core Release Requirements"); items below are the open work not covered there.
 

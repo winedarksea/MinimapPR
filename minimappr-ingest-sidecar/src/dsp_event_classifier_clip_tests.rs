@@ -402,3 +402,16 @@ async fn computed_event_clip_renders_are_stamped_event() {
     );
     assert!(meta.classifier_clip.helper_options.is_some());
 }
+
+#[tokio::test]
+async fn event_clips_do_not_count_as_localization_attempts() {
+    let (_, without_clips) = dispatched_payloads(event_clip_config(false)).await;
+    let (dispatched, with_clips) = dispatched_payloads(event_clip_config(true)).await;
+    assert!(!event_clips(&dispatched).is_empty());
+    let attempts_without = without_clips.state.read().await.total_localization_attempts;
+    let attempts_with = with_clips.state.read().await.total_localization_attempts;
+    assert_eq!(
+        attempts_with, attempts_without,
+        "a clip repeats its event's published solve"
+    );
+}

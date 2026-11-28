@@ -51,9 +51,16 @@ class OnsetClusterClassifierClipPlan:
                 f"event clip pre-onset ({self.pre_onset_seconds} s) must be < clip length ({self.clip_seconds} s)"
             )
 
+    def _seconds_to_ns(self, seconds: float) -> int:
+        # Event clips round to the nearest ns like the sidecar's `seconds_to_ns`
+        # (shared fixture tests/fixtures/event_classifier_clip_bounds_cases.json);
+        # the survey clip keeps the legacy truncation so flag-off bounds are unchanged.
+        scaled = seconds * NANOSECONDS_PER_SECOND
+        return round(scaled) if self.kind is ClassifierClipKind.EVENT else int(scaled)
+
     @property
     def clip_nanoseconds(self) -> int:
-        return int(self.clip_seconds * NANOSECONDS_PER_SECOND)
+        return self._seconds_to_ns(self.clip_seconds)
 
     def window_bounds_ns(self, onset_ns: int, analysis_span_end_ns: int) -> tuple[int, int]:
         """`(start_ns, end_ns)` of the clip; `end - start` is always the clip length.
@@ -61,11 +68,21 @@ class OnsetClusterClassifierClipPlan:
         An event clip may end after the analysis span (the caller waits for that
         audio); the survey clip is capped at the span end as before.
         """
-        start_ns = onset_ns - int(self.pre_onset_seconds * NANOSECONDS_PER_SECOND)
+        start_ns = onset_ns - self._seconds_to_ns(self.pre_onset_seconds)
         end_ns = start_ns + self.clip_nanoseconds
         if self.kind is ClassifierClipKind.SURVEY:
             end_ns = min(end_ns, analysis_span_end_ns)
         return end_ns - self.clip_nanoseconds, end_ns
+
+
+def survey_classifier_clip_plan(
+    *, survey_window_seconds: float, survey_pre_roll_seconds: float
+) -> OnsetClusterClassifierClipPlan:
+    return OnsetClusterClassifierClipPlan(
+        kind=ClassifierClipKind.SURVEY,
+        clip_seconds=survey_window_seconds,
+        pre_onset_seconds=survey_pre_roll_seconds,
+    )
 
 
 def onset_cluster_classifier_clip_plan(
@@ -79,10 +96,8 @@ def onset_cluster_classifier_clip_plan(
     survey_pre_roll_seconds: float,
 ) -> OnsetClusterClassifierClipPlan:
     if not event_clip_enabled:
-        return OnsetClusterClassifierClipPlan(
-            kind=ClassifierClipKind.SURVEY,
-            clip_seconds=survey_window_seconds,
-            pre_onset_seconds=survey_pre_roll_seconds,
+        return survey_classifier_clip_plan(
+            survey_window_seconds=survey_window_seconds, survey_pre_roll_seconds=survey_pre_roll_seconds
         )
     if family_policy_set is None:
         raise ValueError("event classifier clips need the resolved detector family policies")
