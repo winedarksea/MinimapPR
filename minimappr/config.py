@@ -24,6 +24,7 @@ from minimappr.core.entity_reporting_config import (
 )
 # --- end Field Mode W3-entity ---
 from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
 from minimappr.core.position_observation_config import (
@@ -522,6 +523,21 @@ class TrackingConfig:
     tracking_perched_concurrent_perch_guard_enabled: bool = True
     tracking_perched_concurrent_activity_seconds: float = 30.0
     # --- end Field Mode S-fixes tracking ---
+    # --- use-case plan 0B --- fast-target tracking (meanings and defaults:
+    # core/fast_target_tracking_settings.py; behaviour lands in Wave 3D).
+    tracking_two_point_velocity_initialization_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED
+    )
+    tracking_aerial_category_enabled: bool = fast_target_tracking_defaults.DEFAULT_TRACKING_AERIAL_CATEGORY_ENABLED
+    track_stale_seconds_aerial: float = fast_target_tracking_defaults.DEFAULT_TRACK_STALE_SECONDS_AERIAL
+    kalman_process_noise_aerial: float = fast_target_tracking_defaults.DEFAULT_KALMAN_PROCESS_NOISE_AERIAL
+    tracking_speed_aware_association_gate_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED
+    )
+    tracking_speed_aware_association_gate_scale: float = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE
+    )
+    # --- end use-case plan 0B ---
 
     def stale_seconds_for(self, label_category: str) -> float:
         """Stale window for *label_category*, falling back to the base window."""
@@ -1924,6 +1940,26 @@ class Settings:
         detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES
     )
     # --- end use-case plan 0A ---
+    # --- use-case plan 0B: fast-target tracking + live track publishing ---
+    # Meanings and defaults: core/fast_target_tracking_settings.py (all off /
+    # today's behaviour). Tracking runs in Python on both ingest paths.
+    tracking_two_point_velocity_initialization_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED
+    )
+    tracking_aerial_category_enabled: bool = fast_target_tracking_defaults.DEFAULT_TRACKING_AERIAL_CATEGORY_ENABLED
+    track_stale_seconds_aerial: float = fast_target_tracking_defaults.DEFAULT_TRACK_STALE_SECONDS_AERIAL
+    kalman_process_noise_aerial: float = fast_target_tracking_defaults.DEFAULT_KALMAN_PROCESS_NOISE_AERIAL
+    tracking_speed_aware_association_gate_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED
+    )
+    tracking_speed_aware_association_gate_scale: float = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE
+    )
+    live_track_publishing_enabled: bool = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISHING_ENABLED
+    live_track_provisional_tracks_visible_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED
+    )
+    # --- end use-case plan 0B ---
 
     node_audio_overrides: dict = field(default_factory=dict)
 
@@ -2478,6 +2514,9 @@ class Settings:
         detector_family_errors = detector_family_defaults.detector_family_setting_errors(self)
         if detector_family_errors:
             raise ValueError("; ".join(detector_family_errors))
+        fast_target_tracking_errors = fast_target_tracking_defaults.fast_target_tracking_setting_errors(self)
+        if fast_target_tracking_errors:
+            raise ValueError("; ".join(fast_target_tracking_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -3702,6 +3741,40 @@ class Settings:
                 detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES,
             ),
             # --- end use-case plan 0A ---
+            # --- use-case plan 0B ---
+            tracking_two_point_velocity_initialization_enabled=_env_bool(
+                "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED,
+            ),
+            tracking_aerial_category_enabled=_env_bool(
+                "MINIMAPPR_TRACKING_AERIAL_CATEGORY_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_AERIAL_CATEGORY_ENABLED,
+            ),
+            track_stale_seconds_aerial=_env_float(
+                "MINIMAPPR_TRACK_STALE_SECONDS_AERIAL",
+                fast_target_tracking_defaults.DEFAULT_TRACK_STALE_SECONDS_AERIAL,
+            ),
+            kalman_process_noise_aerial=_env_float(
+                "MINIMAPPR_KALMAN_PROCESS_NOISE_AERIAL",
+                fast_target_tracking_defaults.DEFAULT_KALMAN_PROCESS_NOISE_AERIAL,
+            ),
+            tracking_speed_aware_association_gate_enabled=_env_bool(
+                "MINIMAPPR_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED,
+            ),
+            tracking_speed_aware_association_gate_scale=_env_float(
+                "MINIMAPPR_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE,
+            ),
+            live_track_publishing_enabled=_env_bool(
+                "MINIMAPPR_LIVE_TRACK_PUBLISHING_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISHING_ENABLED,
+            ),
+            live_track_provisional_tracks_visible_enabled=_env_bool(
+                "MINIMAPPR_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED,
+            ),
+            # --- end use-case plan 0B ---
         )
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
@@ -3867,6 +3940,7 @@ class Settings:
             tracking_perched_concurrent_perch_guard_enabled=self.tracking_perched_concurrent_perch_guard_enabled,
             tracking_perched_concurrent_activity_seconds=self.tracking_perched_concurrent_activity_seconds,
             # --- end Field Mode S-fixes tracking ---
+            **fast_target_tracking_defaults.fast_target_tracking_config_kwargs(self),  # use-case plan 0B
         )
 
     def ble_tracking_config(self) -> TrackingConfig:

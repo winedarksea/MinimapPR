@@ -430,6 +430,16 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "classifier_score_pooling": str,
     "localization_recent_event_solve_ledger_max_entries": int,
     # --- end use-case plan 0A ---
+    # --- use-case plan 0B (core/fast_target_tracking_settings.py) ---
+    "tracking_two_point_velocity_initialization_enabled": bool,
+    "tracking_aerial_category_enabled": bool,
+    "track_stale_seconds_aerial": float,
+    "kalman_process_noise_aerial": float,
+    "tracking_speed_aware_association_gate_enabled": bool,
+    "tracking_speed_aware_association_gate_scale": float,
+    "live_track_publishing_enabled": bool,
+    "live_track_provisional_tracks_visible_enabled": bool,
+    # --- end use-case plan 0B ---
 }
 
 

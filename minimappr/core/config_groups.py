@@ -377,6 +377,16 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "position_observation_solve_ledger_max_entries",
             "position_observation_solve_id_memory_max_entries",
             "position_observation_held_fix_max_wait_seconds",
+            # --- use-case plan 0B --- fast-target tracking + live track
+            # publishing (core/fast_target_tracking_settings.py)
+            "tracking_two_point_velocity_initialization_enabled",
+            "tracking_aerial_category_enabled",
+            "track_stale_seconds_aerial",
+            "kalman_process_noise_aerial",
+            "tracking_speed_aware_association_gate_enabled",
+            "tracking_speed_aware_association_gate_scale",
+            "live_track_publishing_enabled",
+            "live_track_provisional_tracks_visible_enabled",
         ),
     ),
     (

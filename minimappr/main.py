@@ -61,6 +61,11 @@ from minimappr.core.detector_family_settings import (
     detector_family_flat_config_entries,
     detector_family_patch_errors,
 )
+from minimappr.core.fast_target_tracking_settings import (
+    FAST_TARGET_TRACKING_SETTING_KEYS,
+    fast_target_tracking_flat_config_entries,
+    fast_target_tracking_patch_errors,
+)
 from minimappr.core.localization_overhaul_config import (
     LOCALIZATION_OVERHAUL_SETTING_KEYS,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -3449,6 +3454,7 @@ async def get_config(request: Request) -> dict:
         "fusion_offline_replay_mode": settings.fusion_offline_replay_mode,
         **localization_overhaul_flat_config_entries(settings),
         **detector_family_flat_config_entries(settings),
+        **fast_target_tracking_flat_config_entries(settings),
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -3633,6 +3639,8 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     # --- end Field Mode W2-tracker ---
     # Field Mode W3-entity: entity coordinator built at startup.
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key))
+    # Use-case plan 0B: TrackManager config and the live track publisher are built at startup.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FAST_TARGET_TRACKING_SETTING_KEYS)
     # Classification-priority knobs are read into FusionNode.__init__ (the queue
     # type itself is chosen there), so a live PATCH cannot reorder a queue that
     # already exists.
@@ -4149,6 +4157,7 @@ async def patch_config(request: Request) -> dict:
     errors.extend(entity_reporting_patch_errors(coerced, settings))  # Field Mode W3-entity
     errors.extend(_localization_overhaul_patch_errors(coerced, settings))
     errors.extend(detector_family_patch_errors(coerced, settings))
+    errors.extend(fast_target_tracking_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:

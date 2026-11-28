@@ -592,6 +592,7 @@ def build_pipeline_graph(
             *_field_mode_tracker_params(tc, settings),
             *_field_mode_entity_params(settings),  # Field Mode W3-entity
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_TRACKING_PARAM_SPECS),
+            *_settings_params(settings, _FAST_TARGET_TRACKING_PARAM_SPECS),  # use-case plan 0B
         ],
         status=_track_status(metrics, fusion_available),
         link="/settings/config#tracking",
@@ -758,6 +759,18 @@ _DETECTOR_FAMILY_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = 
     ("Event clip pre-onset", "classifier_event_clip_pre_onset_seconds", " s"),
     ("Event clip min interval", "classifier_event_clip_min_interval_seconds", " s"),
     ("Score pooling", "classifier_score_pooling", ""),
+)
+# --- use-case plan 0B --- fast-target tracking + live track publishing
+# (core/fast_target_tracking_settings.py)
+_FAST_TARGET_TRACKING_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Two-point velocity init", "tracking_two_point_velocity_initialization_enabled", ""),
+    ("Aerial category", "tracking_aerial_category_enabled", ""),
+    ("Stale (aerial)", "track_stale_seconds_aerial", " s"),
+    ("Process noise (aerial)", "kalman_process_noise_aerial", ""),
+    ("Speed-aware gate", "tracking_speed_aware_association_gate_enabled", ""),
+    ("Speed-aware gate scale", "tracking_speed_aware_association_gate_scale", ""),
+    ("Live track publishing", "live_track_publishing_enabled", ""),
+    ("Provisional tracks visible", "live_track_provisional_tracks_visible_enabled", ""),
 )
 
 
