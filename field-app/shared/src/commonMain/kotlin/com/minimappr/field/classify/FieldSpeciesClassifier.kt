@@ -11,6 +11,12 @@ data class ScoredSpecies(
     val commonName: String,
     val scientificName: String,
     val score: Float,
+    /**
+     * Model that produced it (3 BirdNET, 4 YAMNet, 5 drone head). [labelId]
+     * is a session label id in that model's label space; BirdNET ids are
+     * plain CSV rows (space 0). `report_classification` needs both to agree.
+     */
+    val classifierModelId: UShort = FieldClassifierModelIds.BIRDNET,
 )
 
 /**
@@ -28,6 +34,27 @@ sealed interface FieldClassifierAvailability {
 
     /** Files present but unusable (truncated, wrong format, out of memory). Sticky until release. */
     data class LoadFailed(val reason: String) : FieldClassifierAvailability
+
+    /** A chain stage (drone head) whose parent member (YAMNet) is not running on this phone. */
+    data class ParentMemberUnavailable(val parentMemberId: String) : FieldClassifierAvailability
+
+    /** The chain plan has no members (a joiner before it adopted the host's settings, or every member off). */
+    data object NoChainMembers : FieldClassifierAvailability
+}
+
+/**
+ * Lazy model lifecycle shared by every chain member. Calls come from the one
+ * classifier thread; [release] frees native memory and a later
+ * [ensureLoaded] loads again.
+ */
+interface FieldClassifierModelLifecycle {
+    /** File check plus the current load state (may hash a newly seen file once, via the model store). */
+    fun currentAvailability(): FieldClassifierAvailability
+
+    /** Loads the model if needed (slow the first time). Returns the resulting availability. */
+    fun ensureLoaded(): FieldClassifierAvailability
+
+    fun release()
 }
 
 /**
@@ -39,15 +66,9 @@ sealed interface FieldClassifierAvailability {
  * Implementations load lazily in [ensureLoaded] and free model memory in
  * [release]; a later [ensureLoaded] loads again.
  */
-interface FieldSpeciesClassifier {
+interface FieldSpeciesClassifier : FieldClassifierModelLifecycle {
     val inputSampleRateHz: Int
     val windowSampleCount: Int
-
-    /** Cheap: file-presence check plus the current load state. */
-    fun currentAvailability(): FieldClassifierAvailability
-
-    /** Loads the model if needed (slow the first time). Returns the resulting availability. */
-    fun ensureLoaded(): FieldClassifierAvailability
 
     /**
      * Highest-scoring [rankedSpeciesCount] classes, best first. Scores are
@@ -55,6 +76,4 @@ interface FieldSpeciesClassifier {
      * Throws [IllegalStateException] unless [ensureLoaded] returned Ready.
      */
     fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int): List<ScoredSpecies>
-
-    fun release()
 }
