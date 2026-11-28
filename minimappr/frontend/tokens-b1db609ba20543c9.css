@@ -89,6 +89,12 @@
   --mmp-sys-color-map-track:            #5fd6c4;
   --mmp-sys-color-map-track-coasting:   var(--mmp-sys-color-warn);
   --mmp-sys-color-map-track-dropped:    #6e7681;
+  /* Category-aware track colours (label_category); status colours win. */
+  --mmp-sys-color-map-track-aerial:     #ff6b9a;
+  --mmp-sys-color-map-track-vehicle:    #f2cc60;
+  --mmp-sys-color-map-track-wildlife:   #7ee787;
+  --mmp-sys-color-map-track-human:      #79c0ff;
+  --mmp-sys-color-map-track-security:   var(--mmp-sys-color-danger);
   --mmp-sys-color-map-detection:        #ff8d6a;
   --mmp-sys-color-map-bearing:          #9ca3af;
   --mmp-sys-color-map-omni:             #c084fc;
@@ -295,6 +301,11 @@
   --mmp-sys-color-map-track:            #006e65;
   --mmp-sys-color-map-track-coasting:   var(--mmp-sys-color-warn);
   --mmp-sys-color-map-track-dropped:    #8c959f;
+  --mmp-sys-color-map-track-aerial:     #bf1f5a;
+  --mmp-sys-color-map-track-vehicle:    #8a6100;
+  --mmp-sys-color-map-track-wildlife:   #1a7f37;
+  --mmp-sys-color-map-track-human:      #0550ae;
+  --mmp-sys-color-map-track-security:   var(--mmp-sys-color-danger);
   --mmp-sys-color-map-detection:        #b13812;
   --mmp-sys-color-map-bearing:          #6b7280;
   --mmp-sys-color-map-omni:             #7e22ce;
