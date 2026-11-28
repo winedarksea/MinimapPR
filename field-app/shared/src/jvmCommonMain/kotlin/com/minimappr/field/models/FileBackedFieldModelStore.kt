@@ -140,7 +140,12 @@ class FileBackedFieldModelStore(
             val stillPending = stateMutex.withLock {
                 pendingDownloads.forMember(memberId).forEach { pending -> applyProgressLocked(pending, downloader.progress(pending.downloadId)) }
                 publishLocked()
-                pendingDownloads.forMember(memberId).isNotEmpty()
+                val anyPending = pendingDownloads.forMember(memberId).isNotEmpty()
+                // Deregister under the state lock: a download enqueued after
+                // this check must find no live poller and start its own (the
+                // job stays isActive for a moment after this returns).
+                if (!anyPending) synchronized(pollJobsByMember) { pollJobsByMember.remove(memberId) }
+                anyPending
             }
             if (!stillPending) return
             delay(configuration.downloadProgressPollIntervalMilliseconds)

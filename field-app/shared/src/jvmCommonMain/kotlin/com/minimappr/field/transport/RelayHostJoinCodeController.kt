@@ -89,13 +89,21 @@ class RelayHostJoinCodeController(
         mutableDisplay.value = null
     }
 
+    /**
+     * Counts are re-read from the link rather than taken from the event: an
+     * event still buffered for a code that [reissue] has since replaced must
+     * not paint the old code's attempts or exhaustion onto the new one.
+     */
     private fun applyLinkEvent(event: FieldRelayLinkEvent) {
-        when (event) {
-            is FieldRelayLinkEvent.HostJoinAttemptFailed -> mutableDisplay.update {
-                it?.copy(failedAttempts = event.failedAttempts.toInt(), maximumFailedAttempts = event.maximumFailedAttempts.toInt())
+        val attemptCountChanged = event is FieldRelayLinkEvent.HostJoinAttemptFailed || event == FieldRelayLinkEvent.HostJoinCodeExhausted
+        if (!attemptCountChanged) return
+        val status = link.status()
+        mutableDisplay.update { shown ->
+            if (shown == null || shown.lookupCode != status.joinCodeLookup) {
+                shown
+            } else {
+                shown.copy(failedAttempts = status.joinCodeFailedAttempts.toInt(), exhausted = status.joinCodeExhausted)
             }
-            FieldRelayLinkEvent.HostJoinCodeExhausted -> mutableDisplay.update { it?.copy(exhausted = true) }
-            else -> Unit
         }
     }
 }
