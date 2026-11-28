@@ -22,8 +22,9 @@ import kotlinx.coroutines.sync.withLock
  *
  * Exhaustion and expiry are NOT reissued automatically: an automatic new
  * code would hand a guesser a fresh attempt budget forever. The host taps
- * "new code" ([reissue]), which revokes the old lookup at the Worker first
- * so no new phone can resolve it.
+ * "new code" ([reissue]), which issues and installs the new code first and
+ * then revokes the old lookup at the Worker, so a failed issue never leaves
+ * a revoked code on screen.
  */
 class RelayHostJoinCodeController(
     private val apiClient: RelayHttpApiClient,
@@ -59,13 +60,26 @@ class RelayHostJoinCodeController(
     }
 
     /**
-     * "New code": revoke the current lookup, issue another, install it.
-     * Throws [RelaySessionEntryException] when the relay cannot be reached;
-     * the old code then stays shown (and stays valid at the link).
+     * "New code": issue another lookup, install it, then revoke the old one.
+     * Throws [RelaySessionEntryException] when the relay cannot issue; the
+     * old code then stays shown and valid at both the Worker and the link.
+     * Issuing before revoking matters: revoke-first left a code on screen
+     * that the Worker no longer resolved whenever the issue then failed.
+     * A failed revoke is not an error: the new code is already the only one
+     * the link accepts, and the old lookup lapses at its expiry.
      */
     suspend fun reissue(): RelayHostJoinCodeDisplay = reissueMutex.withLock {
-        mutableDisplay.value?.let { apiClient.revokeJoinCode(it.lookupCode, hostToken) }
-        install(apiClient.issueJoinCode(relaySessionName, hostToken))
+        val previous = mutableDisplay.value
+        val issued = apiClient.issueJoinCode(relaySessionName, hostToken)
+        val shown = install(issued)
+        if (previous != null) {
+            try {
+                apiClient.revokeJoinCode(previous.lookupCode, hostToken)
+            } catch (revokeFailure: RelaySessionEntryException) {
+                // Old lookup lingers at the Worker until expiry; its secret no longer matches the link.
+            }
+        }
+        shown
     }
 
     /** Session end: stop listening and retire the code at the Worker (best effort is the caller's call). */

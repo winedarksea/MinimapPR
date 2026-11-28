@@ -67,6 +67,8 @@ class InProcessFakeRelayWorker(
     /** Sealed bodies starting with the unsealed LAN envelope version byte: must stay 0. */
     val sealedBodiesLookingUnsealed = AtomicLong()
     val framesRejected = AtomicLong()
+    /** When true, `POST /v1/sessions/{name}/join-codes` answers 503 (a relay outage during "new code"). */
+    val refuseJoinCodeIssue = java.util.concurrent.atomic.AtomicBoolean(false)
 
     var port: Int = 0
         private set
@@ -125,6 +127,7 @@ class InProcessFakeRelayWorker(
     private suspend fun issueJoinCode(call: ApplicationCall) {
         val session = sessions[call.parameters["name"]] ?: return respondError(call, HttpStatusCode.NotFound, "unknown relay session")
         if (bearer(call) != session.hostToken) return respondError(call, HttpStatusCode.Forbidden, "host token required")
+        if (refuseJoinCodeIssue.get()) return respondError(call, HttpStatusCode.ServiceUnavailable, "join code issue refused (test)")
         call.respondText(issuedJoinCodeJson(session.name), ContentType.Application.Json)
     }
 

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** The settings (K2) and model (K1) stores, one of each per process. */
 class FieldProcessStores(
@@ -37,9 +38,14 @@ object FieldProcessStoreHolder {
     @Volatile
     private var stores: FieldProcessStores? = null
 
+    /**
+     * Opening touches disk (external-files dirs, bookkeeping files, package
+     * info) and the Rust library, and the activity calls this from the main
+     * thread, so the open runs on the IO dispatcher.
+     */
     suspend fun stores(context: Context, configuration: FieldAppConfiguration): FieldProcessStores =
         stores ?: openMutex.withLock {
-            stores ?: open(context.applicationContext, configuration).also { stores = it }
+            stores ?: withContext(Dispatchers.IO) { open(context.applicationContext, configuration) }.also { stores = it }
         }
 
     private suspend fun open(applicationContext: Context, configuration: FieldAppConfiguration): FieldProcessStores {

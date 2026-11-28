@@ -96,6 +96,20 @@ class KtorRelaySessionTransportTest {
     }
 
     @Test
+    fun failedReissueKeepsTheShownCodeResolvableAndAdmitting() = runBlocking {
+        harness.openHost()
+        val firstCode = harness.currentJoinCode()
+
+        relay.refuseJoinCodeIssue.set(true)
+        assertFailsWith<RelaySessionEntryException> { harness.host.joinCodes.reissue() }
+        assertEquals(firstCode, harness.currentJoinCode(), "the old code stays on screen")
+        relay.refuseJoinCodeIssue.set(false)
+
+        val joiner = harness.joinWithCode(firstCode)
+        assertTrue(joiner.transport.state.value.linkReady, "the code still on screen still admits")
+    }
+
+    @Test
     fun droppedJoinerSocketResumesWithoutANewCodeExchange() = runBlocking {
         harness.openHost()
         val joiner = harness.joinWithCode(harness.currentJoinCode())
