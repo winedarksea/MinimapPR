@@ -17,7 +17,11 @@ from typing import Any, Callable
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier, ClassificationResult
-from minimappr.classifiers.score_pooling import ClassifierScorePoolingRequest, classifier_score_pooling_scope
+from minimappr.classifiers.score_pooling import (
+    ClassifierScorePoolingRequest,
+    classifier_score_pooling_scope,
+    current_product_score_pooling_override,
+)
 from minimappr.config import LocalizationConfig
 from minimappr.core.birdnet_label_categories import birdnet_vocabulary_category
 from minimappr.core.preprocessing import create_classification_preprocessor
@@ -478,13 +482,14 @@ class ClassificationOrchestrator:
         signal: np.ndarray,
         sample_rate_hz: int,
     ) -> ClassificationResult:
-        if self._score_pooling_request is None:
+        score_pooling_request = current_product_score_pooling_override() or self._score_pooling_request
+        if score_pooling_request is None:
             return await asyncio.wait_for(
                 asyncio.to_thread(self._classifier.classify, signal, sample_rate_hz),
                 timeout=self._stage_timeout_seconds,
             )
         # to_thread copies the context when it starts, so await inside the scope.
-        with classifier_score_pooling_scope(self._score_pooling_request):
+        with classifier_score_pooling_scope(score_pooling_request):
             return await asyncio.wait_for(
                 asyncio.to_thread(self._classifier.classify, signal, sample_rate_hz),
                 timeout=self._stage_timeout_seconds,

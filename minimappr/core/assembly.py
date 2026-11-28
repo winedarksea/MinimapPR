@@ -299,6 +299,8 @@ class DetectionAssembler:
         position_observations=None,
         # Storage batch context
         storage_batch_ctx,
+        # Plan 2F: partial constraints from multi-node bearing fusion (None: none ran).
+        bearing_partial_constraints: list | None = None,
     ) -> AssemblyResult:
         """Build a DetectionEvent, persist it, and return the result."""
         detection_geo = self._coordinate_frame.local_to_geo(localization_position_m)
@@ -375,6 +377,7 @@ class DetectionAssembler:
             environment=environment,
             solve_id=solve_id,
             position_observations=position_observations,
+            bearing_partial_constraints=bearing_partial_constraints,
         )
         track: TrackState | None = track_resolution.track
         if track is not None:

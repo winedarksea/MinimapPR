@@ -56,10 +56,14 @@ class _ScriptedFamily:
     candidates_by_frame_end: dict[int, DetectorFamilyCandidate] = field(default_factory=dict)
     seen_frames: list[IngestDetectorFamilyFrame] = field(default_factory=list)
     forgotten: list[str] = field(default_factory=list)
+    committed: list[DetectorFamilyCandidate] = field(default_factory=list)
 
     def observe_frame(self, frame):
         self.seen_frames.append(frame)
         return self.candidates_by_frame_end.get(frame.frame_end_time_ns)
+
+    def commit(self, candidate):
+        self.committed.append(candidate)
 
     def forget_node(self, node_id):
         self.forgotten.append(node_id)

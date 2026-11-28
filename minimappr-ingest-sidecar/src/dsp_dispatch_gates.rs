@@ -364,25 +364,61 @@ impl DspWorker {
         // Taken before a coverage deferral clears `run_srp`: the parked
         // template solves for this same trigger.
         let trigger_attempt_kind = timing_gates.solve_attempt_kind();
-        let event_center_time_ns = event_window_center_time_ns(
-            timing_gates.event_trigger,
-            node_frame,
-            buffered.end_ns,
-            buffered.localization_center_time_ns,
-            self.config.window_seconds,
-            self.deferred_localizations.is_enabled(),
-        );
+        // A sustained call solves over its open..close span (plan 2C); every
+        // other trigger's family sets the window length and where it sits
+        // around the onset (plan 2A; impulse: a tight onset-centred window).
+        let sustained_narrowband_window =
+            if timing_gates.event_trigger == Some(LocalizationTriggerSource::SustainedNarrowband) {
+                self.take_sustained_narrowband_solve_window(
+                    &gate_key,
+                    &owned.sensor_layout,
+                    owned.effective_sound_speed_mps,
+                )
+            } else {
+                None
+            };
         let mut buffered = buffered;
-        if event_center_time_ns != buffered.localization_center_time_ns {
-            // A solve not parked below reads the onset window now.
-            active_channels =
-                self.recenter_localization_window(&owned, &mut buffered, event_center_time_ns)?;
-        }
-        let event_timing = derived_event_timing(
-            &owned.sensor_layout,
-            &self.config,
-            owned.effective_sound_speed_mps,
-        );
+        let (event_timing, localization_window_seconds) =
+            if let Some(sustained_window) = sustained_narrowband_window {
+                active_channels = self.recenter_sustained_narrowband_window(
+                    &owned,
+                    &mut buffered,
+                    sustained_window,
+                )?;
+                let mut event_timing = derived_event_timing(
+                    &owned.sensor_layout,
+                    &self.config,
+                    owned.effective_sound_speed_mps,
+                );
+                // The window already holds the call plus the cross-node padding.
+                event_timing.event_span_seconds = sustained_window.window_seconds;
+                (event_timing, sustained_window.window_seconds)
+            } else {
+                let event_window = family_event_solve_window_placement(
+                    timing_gates.event_trigger,
+                    node_frame,
+                    buffered.end_ns,
+                    buffered.localization_center_time_ns,
+                    &self.config,
+                    self.deferred_localizations.is_enabled(),
+                );
+                if event_window.center_time_ns != buffered.localization_center_time_ns
+                    || event_window.window_seconds != self.config.window_seconds
+                {
+                    // A solve not parked below reads the onset window now.
+                    active_channels =
+                        self.place_localization_window(&owned, &mut buffered, event_window)?;
+                }
+                (
+                    derived_event_timing_for_node_local_window(
+                        &owned.sensor_layout,
+                        &self.config,
+                        owned.effective_sound_speed_mps,
+                        event_window.window_seconds,
+                    ),
+                    event_window.window_seconds,
+                )
+            };
         let coverage_deferral_span = self.coverage_deferral_span(
             &owned.buffer_key,
             buffered.localization_center_time_ns,
@@ -472,6 +508,18 @@ impl DspWorker {
                 buffered.audio_end_ns,
                 &owned.sensor_layout.reporting_node_id,
             );
+            if trigger == LocalizationTriggerSource::ContinuousSourceCadence {
+                // Plan 2D (exact cadence): a cadence solve also holds the
+                // broadband event trigger off for its cooldown, so the next
+                // fix of an open period is the cadence's, not a broadband
+                // re-trigger. Trade-off: only the first event fix of an open
+                // period can start a track (cadence fixes never do).
+                self.commit_localization_trigger(
+                    &gate_key,
+                    buffered.audio_end_ns,
+                    &owned.sensor_layout.reporting_node_id,
+                );
+            }
             if self.config.onset_clustering.enabled {
                 self.register_onset_cluster_trigger(
                     &gate_key,
@@ -516,7 +564,7 @@ impl DspWorker {
             classifier_render_start_ns,
             classifier_render_end_ns,
             localization_window_center_time_ns: buffered.localization_center_time_ns,
-            localization_window_seconds: self.config.window_seconds,
+            localization_window_seconds,
             node_noise_floor_rms,
             sensor_layout: owned.sensor_layout,
             node_clock_assessments,

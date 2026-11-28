@@ -24,6 +24,7 @@ from minimappr.core.entity_reporting_config import (
 )
 # --- end Field Mode W3-entity ---
 from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
@@ -1949,6 +1950,26 @@ class Settings:
         detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES
     )
     # --- end use-case plan 0A ---
+    # --- use-case Wave 2 integration (plans 2E/2F) ---
+    # Meanings and defaults: core/faint_continuous_detection_settings.py.
+    omni_scan_noise_floor_relative_enabled: bool = (
+        faint_continuous_defaults.DEFAULT_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED
+    )
+    omni_scan_relative_db: float = faint_continuous_defaults.DEFAULT_OMNI_SCAN_RELATIVE_DB
+    multi_node_bearing_propagation_margin_seconds: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS
+    )
+    multi_node_bearing_maximum_propagation_window_seconds: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS
+    )
+    multi_node_bearing_assumed_source_speed_std_mps: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_ASSUMED_SOURCE_SPEED_STD_MPS
+    )
+    multi_node_bearing_maximum_emission_spread_seconds: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_EMISSION_SPREAD_SECONDS
+    )
+    dsp_stream_inactivity_evict_seconds: int = faint_continuous_defaults.DEFAULT_DSP_STREAM_INACTIVITY_EVICT_SECONDS
+    # --- end use-case Wave 2 integration ---
     # --- use-case plan 0B: fast-target tracking + live track publishing ---
     # Meanings and defaults: core/fast_target_tracking_settings.py (all off /
     # today's behaviour). Tracking runs in Python on both ingest paths.
@@ -2523,6 +2544,9 @@ class Settings:
         detector_family_errors = detector_family_defaults.detector_family_setting_errors(self)
         if detector_family_errors:
             raise ValueError("; ".join(detector_family_errors))
+        faint_continuous_errors = faint_continuous_defaults.faint_continuous_detection_setting_errors(self)
+        if faint_continuous_errors:
+            raise ValueError("; ".join(faint_continuous_errors))
         fast_target_tracking_errors = fast_target_tracking_defaults.fast_target_tracking_setting_errors(self)
         if fast_target_tracking_errors:
             raise ValueError("; ".join(fast_target_tracking_errors))
@@ -3759,6 +3783,36 @@ class Settings:
                 detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES,
             ),
             # --- end use-case plan 0A ---
+            # --- use-case Wave 2 integration ---
+            omni_scan_noise_floor_relative_enabled=_env_bool(
+                "MINIMAPPR_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED",
+                faint_continuous_defaults.DEFAULT_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED,
+            ),
+            omni_scan_relative_db=_env_float(
+                "MINIMAPPR_OMNI_SCAN_RELATIVE_DB",
+                faint_continuous_defaults.DEFAULT_OMNI_SCAN_RELATIVE_DB,
+            ),
+            multi_node_bearing_propagation_margin_seconds=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS,
+            ),
+            multi_node_bearing_maximum_propagation_window_seconds=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS,
+            ),
+            multi_node_bearing_assumed_source_speed_std_mps=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_ASSUMED_SOURCE_SPEED_STD_MPS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_ASSUMED_SOURCE_SPEED_STD_MPS,
+            ),
+            multi_node_bearing_maximum_emission_spread_seconds=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_MAXIMUM_EMISSION_SPREAD_SECONDS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_EMISSION_SPREAD_SECONDS,
+            ),
+            dsp_stream_inactivity_evict_seconds=_env_int(
+                "MINIMAPPR_DSP_STREAM_INACTIVITY_EVICT_SECONDS",
+                faint_continuous_defaults.DEFAULT_DSP_STREAM_INACTIVITY_EVICT_SECONDS,
+            ),
+            # --- end use-case Wave 2 integration ---
             # --- use-case plan 0B ---
             tracking_two_point_velocity_initialization_enabled=_env_bool(
                 "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED",
@@ -4016,6 +4070,14 @@ class Settings:
     def detector_family_policy_set(self):
         """Every detector family's resolved policy (core/detector_family_config.py)."""
         return detector_family_defaults.detector_family_policy_set_from_settings(self)
+
+    def omni_scan_noise_floor_gate_config(self):
+        """Plan 2E omni-scan relative gate (core/omni_scan_noise_floor_gate.py)."""
+        return faint_continuous_defaults.omni_scan_noise_floor_gate_config_from_settings(self)
+
+    def bearing_fusion_timing_config(self):
+        """Plan 2F corroboration/emission timing (core/bearing_fusion_timing.py)."""
+        return faint_continuous_defaults.bearing_fusion_timing_config_from_settings(self)
 
     def onset_srp_clustering_config(self) -> OnsetSrpClusteringConfig:
         return OnsetSrpClusteringConfig(

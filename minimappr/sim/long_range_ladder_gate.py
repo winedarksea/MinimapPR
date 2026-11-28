@@ -44,6 +44,7 @@ from minimappr.sim.long_range_ladder_config import (
     SOURCE_KINDS_BY_NAME,
     LongRangeLadderGateConfig,
     quick_gate_config,
+    node_spacing_variant_config,
 )
 from minimappr.sim.long_range_ladder_metrics import cell_table, gate_criteria, ladder_summary_metrics
 from minimappr.sim.long_range_ladder_scenes import (
@@ -271,6 +272,12 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--results-root", type=Path, default=DEFAULT_RESULTS_ROOT)
     parser.add_argument("--document-path", type=Path, default=DEFAULT_RESULTS_DOCUMENT)
     parser.add_argument("--no-document", action="store_true", help="write the JSON result but no markdown row")
+    parser.add_argument(
+        "--node-triangle-side-m",
+        type=float,
+        default=None,
+        help="node triangle side (default 80 m); a km-spaced variant scores bearing-only fusion",
+    )
     return parser
 
 
@@ -294,6 +301,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[{GATE_NAME}] real classifiers unavailable: {reason}", file=sys.stderr)
         return 2
     config = quick_gate_config() if arguments.quick else LongRangeLadderGateConfig()
+    if arguments.node_triangle_side_m is not None:
+        config = node_spacing_variant_config(config, arguments.node_triangle_side_m)
     overrides = _parse_environment_assignments(arguments.set_env)
     with tempfile.TemporaryDirectory(prefix="long_range_ladder_") as temporary:
         work_directory = arguments.work_directory or Path(temporary)

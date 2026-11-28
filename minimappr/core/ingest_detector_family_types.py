@@ -15,11 +15,14 @@ returned trigger once its candidate is enqueued, as for broadband.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import numpy as np
 
 from minimappr.core.detector_family_config import DetectorFamily
+
+if TYPE_CHECKING:
+    from minimappr.core.ingest_relative_trigger import RelativeTriggerObservation
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +42,13 @@ class IngestDetectorFamilyFrame:
     # sustained family saw this frame (set by the dispatcher for the families
     # that run after it: plan 2D solves only while one is).
     sustained_narrowband_call_open: bool = False
+    # The relative trigger's view of this frame (None: no relative trigger),
+    # with the short-block sub-decision apart (plan 2A impulse opens on it).
+    relative_trigger_observation: "RelativeTriggerObservation | None" = None
+    # The broadband trigger's level condition, cooldown ignored (plan 2D open evidence).
+    broadband_level_open: bool = False
+    # The broadband trigger opened a solve on this frame (set by the dispatcher).
+    broadband_triggered: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +66,9 @@ class DetectorFamilyCandidate:
     # scorer reads it); None = the family policy's clip around event_time_ns.
     classifier_clip_start_ns: int | None = None
     classifier_clip_end_ns: int | None = None
+    # Family-specific evidence the family's own ``commit`` (and the solve) reads
+    # back, e.g. the impulse family's ``ImpulseFamilyOpening``.
+    family_evidence: object | None = None
 
 
 @runtime_checkable
@@ -66,6 +79,10 @@ class IngestDetectorFamily(Protocol):
 
     def observe_frame(self, frame: IngestDetectorFamilyFrame) -> DetectorFamilyCandidate | None:
         """Feed one frame; return a candidate when this frame opens a solve."""
+        ...
+
+    def commit(self, candidate: DetectorFamilyCandidate) -> None:
+        """The candidate's solve was enqueued (start any family-own cooldown)."""
         ...
 
     def forget_node(self, node_id: str) -> None:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+
 import asyncio
 import contextlib
 import time
@@ -3275,7 +3277,9 @@ async def test_phase4_bearing_fusion_disagreement_keeps_original_cone(tmp_path: 
         event_time_ns=event_ns + 100_000_000,
         sound_speed_mps=343.0,
     )
-    assert branch_b_out == branch_b_in
+    # Plan 2F: the rejected cone keeps its fix and carries a bearing constraint for binding.
+    assert branch_b_out.bearing_partial_constraints
+    assert dataclasses.replace(branch_b_out, bearing_partial_constraints=None) == branch_b_in
     assert fusion._metrics.localization_bearing_fusion_attempt_count == 1
     assert fusion._metrics.localization_bearing_fusion_disagreement_count == 1
     assert fusion._metrics.localization_bearing_fusion_fused_count == 0
@@ -3328,7 +3332,8 @@ async def test_phase4_bearing_fusion_dropping_the_probe_node_keeps_its_cone(tmp_
             event_time_ns=event_ns,
             sound_speed_mps=343.0,
         )
-        assert branch_c_out == branch_c_in
+        assert branch_c_out.bearing_partial_constraints
+        assert dataclasses.replace(branch_c_out, bearing_partial_constraints=None) == branch_c_in
         assert fusion._metrics.localization_bearing_fusion_fused_count == fused_before_probe
         assert fusion._metrics.localization_bearing_fusion_disagreement_count == 1
 

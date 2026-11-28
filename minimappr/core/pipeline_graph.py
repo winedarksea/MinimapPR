@@ -269,6 +269,7 @@ def build_pipeline_graph(
                 gate_params.append(_param("Omni min RMS", float(omni_min_rms)))
             if settings.omni_scan_clearest_channel_gate_enabled:
                 gate_params.append(_param("Omni gate channel", "clearest", "omni_scan_clearest_channel_gate_enabled"))
+            gate_params.extend(_settings_params(settings, _WAVE2_GATE_PARAM_SPECS))
             gate_params.extend(_settings_params(settings, _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS))
             gate_params.extend(_settings_params(settings, _DETECTOR_FAMILY_GATE_PARAM_SPECS))
             add_node(
@@ -424,6 +425,7 @@ def build_pipeline_graph(
             *_settings_params(settings, _EVENT_SPAN_GEOMETRY_PARAM_SPECS),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _DETECTOR_FAMILY_SOLVE_PARAM_SPECS),
+            *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
         ],
         status=_solve_status(metrics, fusion_available),
         link="/settings/config#localization",
@@ -755,6 +757,20 @@ _DETECTOR_FAMILY_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Sustained narrowband family", "localization_sustained_narrowband_family_enabled", ""),
     ("Continuous-source cadence", "localization_continuous_source_cadence_enabled", ""),
     ("Family policy overrides", "localization_detector_family_policies", ""),
+)
+# --- use-case Wave 2 integration --- omni relative gate (2E), node state reset
+_WAVE2_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Omni relative gate", "omni_scan_noise_floor_relative_enabled", ""),
+    ("Omni relative bar", "omni_scan_relative_db", " dB"),
+    ("Node trigger state reset", "dsp_stream_inactivity_evict_seconds", " s"),
+)
+# Bearing fusion timing (2F), shown on the localization stage.
+_WAVE2_LOCALIZATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Bearing fusion", "multi_node_bearing_fusion_enabled", ""),
+    ("Bearing propagation margin", "multi_node_bearing_propagation_margin_seconds", " s"),
+    ("Bearing max propagation window", "multi_node_bearing_maximum_propagation_window_seconds", " s"),
+    ("Bearing source speed std", "multi_node_bearing_assumed_source_speed_std_mps", " m/s"),
+    ("Bearing max emission spread", "multi_node_bearing_maximum_emission_spread_seconds", " s"),
 )
 _DETECTOR_FAMILY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Recent event solves kept", "localization_recent_event_solve_ledger_max_entries", ""),

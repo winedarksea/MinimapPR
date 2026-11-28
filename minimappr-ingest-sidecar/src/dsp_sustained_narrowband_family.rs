@@ -224,7 +224,6 @@ impl SustainedNarrowbandFamilyState {
     }
 
     /// A call is open on any node of this family gate key.
-    #[allow(dead_code)] // Read by plan 2D's continuous-source cadence.
     pub(crate) fn call_is_open(&self, family_gate_key: &str) -> bool {
         self.feeds
             .iter()
@@ -386,8 +385,7 @@ impl DspWorker {
     /// The solve window of the call that opened this frame's sustained solve
     /// (`None` when none is pending). Integrator call site:
     /// `dispatch_buffered_manifest`, when the event trigger is
-    /// `SustainedNarrowband` (see the 2C hot-file request).
-    #[allow(dead_code)]
+    /// `SustainedNarrowband`.
     pub(super) fn take_sustained_narrowband_solve_window(
         &mut self,
         gate_key: &str,
@@ -415,7 +413,6 @@ impl DspWorker {
     /// Moves the buffered localization window onto `window` (its length, not
     /// the node-local window) and returns the channels it covers; `None`
     /// when the buffer has gone.
-    #[allow(dead_code)]
     pub(super) fn recenter_sustained_narrowband_window(
         &self,
         owned: &OwnedManifestAudio,
@@ -439,8 +436,7 @@ impl DspWorker {
     }
 
     /// Whether a sustained call is open on any node of this rate gate key
-    /// (plan 2D's continuous-source cadence solves only while one is).
-    #[allow(dead_code)]
+    /// (OR'd into plan 2D's continuous-source cadence open evidence).
     pub(super) fn sustained_narrowband_call_is_open(&self, gate_key: &str) -> bool {
         self.sustained_narrowband_family
             .call_is_open(&detector_family_gate_key(

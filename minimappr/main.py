@@ -61,6 +61,12 @@ from minimappr.core.detector_family_settings import (
     detector_family_flat_config_entries,
     detector_family_patch_errors,
 )
+from minimappr.core.faint_continuous_detection_settings import (
+    FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
+    SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
+    faint_continuous_detection_flat_config_entries,
+    faint_continuous_detection_patch_errors,
+)
 from minimappr.core.fast_target_tracking_settings import (
     FAST_TARGET_TRACKING_SETTING_KEYS,
     fast_target_tracking_flat_config_entries,
@@ -3456,6 +3462,7 @@ async def get_config(request: Request) -> dict:
         "fusion_offline_replay_mode": settings.fusion_offline_replay_mode,
         **localization_overhaul_flat_config_entries(settings),
         **detector_family_flat_config_entries(settings),
+        **faint_continuous_detection_flat_config_entries(settings),
         **fast_target_tracking_flat_config_entries(settings),
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
@@ -3596,6 +3603,8 @@ _SIDECAR_RESTART_REQUIRED_KEYS = {
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS),
     # Use-case plan 0A: detector-family keys and the onset_* JSON env, read at spawn.
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in DETECTOR_FAMILY_SETTING_KEYS),
+    # Wave 2: the stale-stream purge window.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS),
     *(
         key
         for key in CONFIG_PATCH_ALLOWLIST
@@ -3645,6 +3654,15 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key))
     # Use-case plan 0B: TrackManager config and the live track publisher are built at startup.
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FAST_TARGET_TRACKING_SETTING_KEYS)
+    # Use-case Wave 2: the ingest relative trigger, family dispatcher, omni scanner
+    # and bearing-fusion store are built once in FusionNode.__init__ / start().
+    keys.update(
+        key
+        for key in CONFIG_PATCH_ALLOWLIST
+        if key.startswith(("trigger_noise_floor_", "trigger_short_block_", "omni_scan_"))
+        or key in DETECTOR_FAMILY_SETTING_KEYS
+        or key in FAINT_CONTINUOUS_DETECTION_SETTING_KEYS
+    )
     # Classification-priority knobs are read into FusionNode.__init__ (the queue
     # type itself is chosen there), so a live PATCH cannot reorder a queue that
     # already exists.
@@ -4161,6 +4179,7 @@ async def patch_config(request: Request) -> dict:
     errors.extend(entity_reporting_patch_errors(coerced, settings))  # Field Mode W3-entity
     errors.extend(_localization_overhaul_patch_errors(coerced, settings))
     errors.extend(detector_family_patch_errors(coerced, settings))
+    errors.extend(faint_continuous_detection_patch_errors(coerced, settings))
     errors.extend(fast_target_tracking_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()

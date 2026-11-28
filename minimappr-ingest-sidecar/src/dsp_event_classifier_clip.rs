@@ -41,7 +41,6 @@ use minimappr_core::detector_families::{ClassifierScorePooling, DetectorFamilyPo
 
 /// Whether payloads leaving for compute go through `event_classifier_clip_for`:
 /// event clips are on, or the impulse family is (its clips are its labels).
-#[allow(dead_code)] // Wired by the integrator in `prepare_dispatch` (2A hot-file request).
 pub(crate) fn event_classifier_clips_wanted(families: &DetectorFamilyLaunchConfig) -> bool {
     families.classifier_event_clip.enabled || families.policies.is_enabled(DetectorFamily::Impulse)
 }

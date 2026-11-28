@@ -153,5 +153,9 @@ class SustainedNarrowbandIngestFamily:
         feeds = self._feeds.values() if node_id is None else [self._feeds[node_id]] if node_id in self._feeds else []
         return any(feed.detector.is_open for feed in feeds)
 
+    def commit(self, candidate: DetectorFamilyCandidate) -> None:
+        """No family-own cooldown: the per-family same-event gate holds it."""
+        del candidate
+
     def forget_node(self, node_id: str) -> None:
         self._feeds.pop(node_id, None)

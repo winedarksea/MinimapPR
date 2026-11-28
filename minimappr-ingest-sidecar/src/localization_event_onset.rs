@@ -72,6 +72,9 @@ pub(crate) fn event_onset_offset_seconds(
 /// the coverage wait can collect the audio after it; otherwise the buffered
 /// placement (window ending at the trigger frame). The onset exists only when
 /// the frame stood above its node's noise floor (relative trigger enabled).
+/// Dispatch uses `family_event_solve_window_placement`; tests pin that its
+/// broadband case reproduces this placement.
+#[cfg(test)]
 pub(crate) fn event_window_center_time_ns(
     trigger: Option<LocalizationTriggerSource>,
     node_frame: NodeFrameTrigger,
@@ -109,7 +112,6 @@ pub(crate) struct EventSolveWindowPlacement {
 /// coverage wait off, the window keeps the buffered placement at the family's
 /// length (the newest audio is all that can be read). A tight window keeps a
 /// short transient from being diluted by noise in the solve.
-#[allow(dead_code)] // Wired by the integrator in `dispatch_buffered_manifest` (2A hot-file request).
 pub(crate) fn family_event_solve_window_placement(
     trigger: Option<LocalizationTriggerSource>,
     node_frame: NodeFrameTrigger,
@@ -147,26 +149,9 @@ pub(crate) fn family_event_solve_window_placement(
 }
 
 impl DspWorker {
-    /// Moves the buffered localization window to `center_time_ns` and returns
-    /// the channels it now covers; `None` when the buffer has gone.
-    pub(super) fn recenter_localization_window(
-        &self,
-        owned: &OwnedManifestAudio,
-        buffered: &mut BufferedManifestAudio,
-        center_time_ns: i128,
-    ) -> Option<Vec<usize>> {
-        self.place_localization_window(
-            owned,
-            buffered,
-            EventSolveWindowPlacement {
-                center_time_ns,
-                window_seconds: self.config.window_seconds,
-            },
-        )
-    }
-
-    /// `recenter_localization_window` at a detector family's window length
-    /// (`family_event_solve_window_placement`).
+    /// Moves the buffered localization window onto `placement` (a detector
+    /// family's window, `family_event_solve_window_placement`) and returns the
+    /// channels it now covers; `None` when the buffer has gone.
     pub(super) fn place_localization_window(
         &self,
         owned: &OwnedManifestAudio,

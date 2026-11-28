@@ -55,7 +55,6 @@ pub(crate) fn derived_event_timing(
 
 /// `derived_event_timing` for a detector family whose node-local solve window
 /// is `node_local_window_seconds` (plan 2A: the impulse family's 40 ms).
-#[allow(dead_code)] // Wired by the integrator in `dispatch_buffered_manifest` (2A hot-file request).
 pub(crate) fn derived_event_timing_for_node_local_window(
     layout: &SolveSensorLayout,
     config: &DspWorkerConfig,

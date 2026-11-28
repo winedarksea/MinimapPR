@@ -56,6 +56,10 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "omni_scan_window_seconds",
             "omni_scan_min_rms",
             "omni_scan_clearest_channel_gate_enabled",
+            # --- use-case Wave 2 (plan 2E) --- omni scan relative gate
+            "omni_scan_noise_floor_relative_enabled",
+            "omni_scan_relative_db",
+            "dsp_stream_inactivity_evict_seconds",
             # --- localization overhaul --- Rust sidecar trigger
             "localization_trigger_noise_floor_relative_enabled",
             "localization_trigger_noise_floor_relative_db",
@@ -106,6 +110,11 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "multi_node_bearing_max_condition",
             "multi_node_bearing_max_miss_sigma",
             "multi_node_bearing_min_lateral_std_m",
+            # --- use-case Wave 2 (plan 2F) --- propagation-scaled corroboration
+            "multi_node_bearing_propagation_margin_seconds",
+            "multi_node_bearing_maximum_propagation_window_seconds",
+            "multi_node_bearing_assumed_source_speed_std_mps",
+            "multi_node_bearing_maximum_emission_spread_seconds",
             "localization_cross_node_admission_enabled",
             "localization_cross_node_relative_energy_floor",
             # --- coverage race fix ---

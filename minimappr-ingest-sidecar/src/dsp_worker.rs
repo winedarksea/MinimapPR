@@ -639,7 +639,11 @@ impl DspWorker {
         }
         for key in &stale {
             self.last_classifier_render_ns_by_stream.remove(key);
-            self.last_localization_ns_by_stream.remove(key);
+            // Family cooldowns live under family suffixes of the rate gate key.
+            for family in DetectorFamily::ALL {
+                self.last_localization_ns_by_stream
+                    .remove(&detector_family_gate_key(key, family));
+            }
             self.localization_trigger.forget_stream(key);
             self.last_heartbeat_ns_by_stream.remove(key);
             // Family state lives under family suffixes of this rate gate key.
@@ -700,7 +704,7 @@ impl DspWorker {
     /// one), then attempts are counted. Returns what to dispatch now.
     async fn prepare_dispatch(&mut self, payload: ComputePayload) -> Vec<ComputePayload> {
         let mut ready = self.route_through_covered_event_solves(payload);
-        if self.config.detector_families.classifier_event_clip.enabled {
+        if event_classifier_clips_wanted(&self.config.detector_families) {
             let event_clips: Vec<ComputePayload> = ready
                 .iter()
                 .filter_map(|solve_payload| self.event_classifier_clip_for(solve_payload))
@@ -787,3 +791,6 @@ mod dsp_worker_localization_trigger_tests;
 #[cfg(test)]
 #[path = "dsp_worker_km_span_tests.rs"]
 mod dsp_worker_km_span_tests;
+#[cfg(test)]
+#[path = "dsp_worker_family_dispatch_tests.rs"]
+mod dsp_worker_family_dispatch_tests;

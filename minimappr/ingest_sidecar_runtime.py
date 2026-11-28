@@ -22,6 +22,7 @@ from typing import Awaitable, Callable
 
 from minimappr.config import IngestSidecarProcessConfig, IngestSidecarStartupConfig, Settings
 from minimappr.core.detector_family_settings import sidecar_detector_family_environment
+from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
 from minimappr.core.localization_overhaul_config import (
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -256,6 +257,8 @@ def build_ingest_sidecar_environment(
         # Use-case plan 0A: detector-family policies / enables, event clips,
         # score pooling, and the onset_* Settings as one JSON variable.
         **sidecar_detector_family_environment(settings),
+        # Wave 2: the stale-stream purge window, shared with Python ingest's trigger-state reset.
+        **sidecar_faint_continuous_detection_environment(settings),
         **onset_clustering_sidecar_environment(settings),
         # Attribution binds labels by classifier segment-row times, so the
         # sidecar asks its helper for rows on every render (plan 1F).

@@ -351,6 +351,8 @@ class FieldModeTrackExtensions:
                 position_m=np.asarray(track.position_m, dtype=np.float64),
                 last_seen_ns=track.last_seen_ns,
                 top_species_labels=self.track_top_species(track, top_k),
+                # Plan 2F: a moving track is predicted to the detection's emission time.
+                velocity_m_per_s=np.asarray(track.velocity_mps, dtype=np.float64),
             )
             for track in tracks
             if track.status != TrackStatus.DROPPED.value

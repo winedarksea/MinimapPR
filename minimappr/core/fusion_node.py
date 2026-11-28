@@ -30,6 +30,7 @@ import numpy as np
 
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.score_pooling import product_score_pooling_override
 from minimappr.classifiers.birdnet_two_threshold import detection_is_below_display_threshold
 from minimappr.config import Settings
 from minimappr.core.assembly import DetectionAssembler
@@ -39,8 +40,13 @@ from minimappr.core.multi_node_bearing_fusion import (
     BearingFusionResult,
     BearingFusionStore,
     BearingObservation,
-    fuse_bearings,
 )
+from minimappr.core.bearing_emission_alignment import fuse_bearings_emission_aligned
+from minimappr.core.bearing_fusion_partial_constraints import (
+    BearingFusionPartialConstraintConfig,
+    partial_constraints_from_bearing_fusion,
+)
+from minimappr.core.bearing_fusion_track_velocity import track_velocity_on_cone
 from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer
 from minimappr.core.beamforming import create_beamformer
 from minimappr.core.classification_chunking import ClassificationChunkingPolicy
@@ -72,6 +78,15 @@ from minimappr.core.onset_cluster_attribution_stage import OnsetClusterAttributo
 from minimappr.core.onset_window_label_reconciliation import OnsetWindowLabelReconciler, WindowSibling
 from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger  # Field Mode W3-attribution
 from minimappr.core.ingest_same_event_gate import same_event_gate_from_settings
+from minimappr.core.ingest_detector_family_adapters import build_python_ingest_detector_family_dispatcher
+from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
+from minimappr.core.python_ingest_detector_family_solve import (
+    candidate_is_continuous_source_cadence,
+    family_classification_features,
+    family_classification_score_pooling_request,
+    family_classifier_clip_span,
+    family_solve_window,
+)
 from minimappr.core.python_ingest_event_span import python_ingest_event_timing, required_coverage_deadline_seconds
 from minimappr.core.ingest import EnvironmentUpdater, IngestProcessor
 from minimappr.core.live_ingest_state import LiveIngestState
@@ -484,6 +499,9 @@ class FusionNode:
         self._live_ingest_state = LiveIngestState()
 
         # -- extracted subsystem components ------------------------------------
+        # One same-event gate for the broadband trigger and every family (plan 2C).
+        same_event_gate = same_event_gate_from_settings(settings)
+        impulse_family_enabled = bool(settings.localization_impulse_family_enabled)
         self._ingest_processor = IngestProcessor(
             localization_config=self.localization_config,
             fusion_config=self.fusion_config,
@@ -509,15 +527,23 @@ class FusionNode:
             node_position_kde_rejection_streak_reset=settings.node_position_kde_rejection_streak_reset,
             gps_2d_altitude_mode=getattr(settings, "gps_2d_altitude_mode", "site_origin"),
             # Field Mode W3-attribution: noise-floor-relative trigger (None = absolute gate only).
+            # The impulse family (plan 2A) needs its short-block sub-decision even
+            # with the broadband relative trigger off.
             relative_trigger=(
                 NoiseFloorRelativeTrigger(settings.relative_trigger_config())
-                if settings.trigger_noise_floor_relative_enabled
+                if settings.trigger_noise_floor_relative_enabled or impulse_family_enabled
                 else None
             ),
             relative_trigger_short_block_seconds=(
-                settings.trigger_short_block_seconds if settings.trigger_short_block_excess_enabled else None
+                settings.trigger_short_block_seconds
+                if settings.trigger_short_block_excess_enabled or impulse_family_enabled
+                else None
             ),
-            same_event_gate=same_event_gate_from_settings(settings),
+            relative_trigger_opens_broadband=bool(settings.trigger_noise_floor_relative_enabled),
+            short_block_opens_broadband=bool(settings.trigger_short_block_excess_enabled),
+            same_event_gate=same_event_gate,
+            detector_family_dispatcher=build_python_ingest_detector_family_dispatcher(settings, same_event_gate),
+            node_trigger_state_reset=NodeTriggerStateResetTracker(settings.dsp_stream_inactivity_evict_seconds),
         )
         self._classification_orchestrator = ClassificationOrchestrator(
             classifier=classifier,
@@ -637,6 +663,8 @@ class FusionNode:
         self._bearing_fusion_store = BearingFusionStore(
             max_entries=256,
             ttl_seconds=self.settings.multi_node_bearing_ttl_seconds,
+            # Plan 2F: corroboration window scaled by node spacing, emission alignment.
+            timing_config=self.settings.bearing_fusion_timing_config(),
         )
         self._realtime_tracker = PipelineRealtimeTracker(
             ("localization", "classification", "rules")
@@ -732,6 +760,7 @@ class FusionNode:
                 buffer=self.buffer,
                 sink=self.ingest_continuous_scan_result,
                 high_band_reference_mic_enabled=self.settings.classifier_render_high_band_reference_mic_enabled,
+                noise_floor_gate_config=self.settings.omni_scan_noise_floor_gate_config(),
             )
             await self._omni_scanner.start()
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup
@@ -1248,6 +1277,10 @@ class FusionNode:
                         reporting_modality="localized" if product.localization_branch is not None else "omni",
                         solve_origin=SOLVE_ORIGIN_PYTHON_INGEST,
                     )
+                    if candidate_is_continuous_source_cadence(product.candidate):
+                        # Plan 2D: a cadence fix updates tracks only (no helper load).
+                        await self._release_held_position_without_classification(product)
+                        continue
                     enqueued = False
                     try:
                         # P7: remembered before classification so an earlier point-network clip can see it.
@@ -1573,6 +1606,13 @@ class FusionNode:
             sensor_positions=sensor_positions,
             node_local_window_seconds=node_local_window_seconds,
         )
+        # A detector family's solve window (sustained: its call; impulse: a tight one).
+        candidate.event_time_ns, event_timing = family_solve_window(
+            candidate,
+            event_timing=event_timing,
+            node_local_window_seconds=node_local_window_seconds,
+            max_buffer_seconds=self.settings.max_sensor_buffer_seconds,
+        )
         window_seconds = event_timing.event_span_seconds
         timeout_s = required_coverage_deadline_seconds(
             self.localization_config.localization_buffer_wait_max_seconds, event_timing, node_local_window_seconds
@@ -1860,7 +1900,8 @@ class FusionNode:
             classification_audio_quality=classification_audio_quality,
             classification_audio_quality_source=classification_audio_quality_source,
             environment=environment_summary,
-            extra_classification_features=excluded_sensor_features,
+            extra_classification_features={**excluded_sensor_features, **family_classification_features(candidate)},
+            classification_score_pooling_request=family_classification_score_pooling_request(candidate),
         )
 
     # ------------------------------------------------------------------
@@ -1943,16 +1984,17 @@ class FusionNode:
 
     async def _classify_beamformed_render(self, product: LocalizedCandidate) -> ClassifiedResult | None:
         branch = product.localization_branch
-        localized = await self._classification_orchestrator.classify_beamformed_only(
-            sample_rate_hz=product.candidate.sample_rate_hz,
-            capability_tier=branch.capability_tier,
-            selected_sensor_ids=product.selected_sensor_ids,
-            selected_positions=product.selected_positions,
-            selected_windows=product.classification_selected_windows,
-            localization_position_m=branch.localization_position_m,
-            event_time_ns=product.candidate.event_time_ns,
-            alias_cutoff_hz=branch.alias_cutoff_hz,
-        )
+        with product_score_pooling_override(product.classification_score_pooling_request):
+            localized = await self._classification_orchestrator.classify_beamformed_only(
+                sample_rate_hz=product.candidate.sample_rate_hz,
+                capability_tier=branch.capability_tier,
+                selected_sensor_ids=product.selected_sensor_ids,
+                selected_positions=product.selected_positions,
+                selected_windows=product.classification_selected_windows,
+                localization_position_m=branch.localization_position_m,
+                event_time_ns=product.candidate.event_time_ns,
+                alias_cutoff_hz=branch.alias_cutoff_hz,
+            )
         if localized is not None:
             self._metrics.beamform_renders += 1
         return localized
@@ -2032,6 +2074,27 @@ class FusionNode:
         selected_sensor_ids: list[str],
         fallback_windows: dict[str, np.ndarray],
     ) -> dict[str, np.ndarray]:
+        clip_span = family_classifier_clip_span(candidate)
+        if clip_span is not None:
+            # Plan 2A: the family's event clip (it runs past the solve window).
+            await self._await_window_coverage(
+                sensor_ids=selected_sensor_ids,
+                center_time_ns=clip_span.center_time_ns,
+                window_seconds=clip_span.seconds,
+                timeout_s=self.localization_config.localization_buffer_wait_max_seconds + clip_span.seconds,
+                total_cap_seconds=self.localization_config.localization_buffer_wait_max_seconds + clip_span.seconds,
+            )
+            clip_windows = await self.buffer.get_synchronized_window(
+                sensor_ids=selected_sensor_ids,
+                center_time_ns=clip_span.center_time_ns,
+                window_seconds=clip_span.seconds,
+                sample_rate_hz=candidate.sample_rate_hz,
+            )
+            return {
+                sensor_id: clip_windows.get(sensor_id, fallback_windows.get(sensor_id))
+                for sensor_id in selected_sensor_ids
+                if sensor_id in clip_windows or sensor_id in fallback_windows
+            }
         if (
             self.localization_config.classification_window_seconds
             <= self.localization_config.localization_window_seconds
@@ -2312,26 +2375,37 @@ class FusionNode:
             expiry_ns=now_ns + ttl_ns,
             position_std_m=node_position_std_m,
         )
-        await self._bearing_fusion_store.register(observation, now_ns=now_ns)
+        await self._bearing_fusion_store.register(observation, now_ns=now_ns, sound_speed_mps=sound_speed_mps)
         corroborators = await self._bearing_fusion_store.corroborators(
             observation,
             now_ns=now_ns,
             window_seconds=self.settings.multi_node_bearing_window_seconds,
+            sound_speed_mps=sound_speed_mps,
         )
         if not corroborators:
-            return branch
+            # Plan 2F: a lone cone still pins the source laterally for track binding.
+            return self._with_bearing_partial_constraints(branch, observation, [observation], "insufficient_nodes")
 
         self._metrics.localization_bearing_fusion_attempt_count += 1
-        result = fuse_bearings(
+        # Plan 2F: cones aligned to this cone's emission time (a tracked source's
+        # velocity moves them; otherwise they widen by an assumed speed).
+        result = fuse_bearings_emission_aligned(
             [observation, *corroborators],
+            timing_config=self._bearing_fusion_store.timing_config,
+            sound_speed_mps=sound_speed_mps,
+            source_velocity_m_per_s=track_velocity_on_cone(
+                observation,
+                await self.tracker.snapshot(include_hidden=True),
+                max_miss_sigma=self.settings.multi_node_bearing_max_miss_sigma,
+            ),
+            window_seconds=self.settings.multi_node_bearing_window_seconds,
             min_separation_deg=self.settings.multi_node_bearing_min_separation_deg,
             max_condition=self.settings.multi_node_bearing_max_condition,
             max_range_m=self.localization_config.localization_max_range_m,
-            sound_speed_mps=sound_speed_mps or 343.0,
-            window_seconds=self.settings.multi_node_bearing_window_seconds,
             max_miss_sigma=self.settings.multi_node_bearing_max_miss_sigma,
             min_lateral_std_m=self.settings.multi_node_bearing_min_lateral_std_m,
         )
+        branch = self._with_bearing_partial_constraints(branch, observation, [observation, *corroborators], result)
         if not isinstance(result, BearingFusionResult):
             # Every rejection keeps this node's original cone unchanged.
             if result == "stale":
@@ -2345,7 +2419,8 @@ class FusionNode:
             # Outlier rejection dropped this node's cone: the fix belongs to the
             # other nodes' source, so this cone stays as it was.
             self._metrics.localization_bearing_fusion_disagreement_count += 1
-            return branch
+            # Its own cone (not the others' fix) is the constraint it carries.
+            return self._with_bearing_partial_constraints(branch, observation, [observation], "rays_disagree")
 
         fused_position = result.position_m
         fused_cov = self._clamp_localization_covariance(
@@ -2372,6 +2447,24 @@ class FusionNode:
                 0.95, max(float(branch.localization_confidence), result.confidence)
             ),
             localization_method="multi_node_bearing_triangulation",
+        )
+
+    @staticmethod
+    def _with_bearing_partial_constraints(
+        branch: LocalizationBranch,
+        observation: BearingObservation,
+        contributing_observations: list[BearingObservation],
+        fusion_outcome: BearingFusionResult | str,
+    ) -> LocalizationBranch:
+        """Keep what the bearing evidence still says when it is not a full fix (plan 2F)."""
+        return replace(
+            branch,
+            bearing_partial_constraints=partial_constraints_from_bearing_fusion(
+                reference_observation=observation,
+                contributing_observations=contributing_observations,
+                fusion_outcome=fusion_outcome,
+                config=BearingFusionPartialConstraintConfig(),
+            ),
         )
 
     def _record_range_projection_metrics(self, mode: str | None) -> None:
@@ -2768,6 +2861,11 @@ class FusionNode:
                 storage_batch_ctx=self._storage_batch,
                 solve_id=position_observation_solve_id(product),
                 position_observations=self._position_observations(),
+                bearing_partial_constraints=(
+                    product.localization_branch.bearing_partial_constraints
+                    if product.localization_branch is not None
+                    else None
+                ),
             )
         except aiosqlite.IntegrityError as exc:
             # A concurrent worker won the canonical insert for this reporting window.
@@ -3325,10 +3423,14 @@ class FusionNode:
             time_quality=result.time_quality,
             source_observation_ids=result.observation_ids or [],
             enqueued_ns=enqueued_ns,
+            attempt_kind=result.attempt_kind,
+            detector_family_opening=result.detector_family_opening,
         )
         if await self._enqueue_stage(self._localization_queue, candidate):
             if result.trigger is not None:
                 self._ingest_processor.confirm_trigger(result.trigger)
+            if result.detector_family_opening is not None:
+                self._ingest_processor.confirm_detector_family_opening(result.detector_family_opening)
             self._metrics.triggers_enqueued += 1
             self._metrics.last_trigger_enqueue_ns = enqueued_ns
             result.response.queued_event_id = candidate.id

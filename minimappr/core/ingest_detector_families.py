@@ -24,6 +24,7 @@ import dataclasses
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from minimappr.api.rust_localization_solve_contract import SolveAttemptKind
 from minimappr.core.detector_family_config import DetectorFamily, DetectorFamilyPolicy, DetectorFamilyPolicySet
 from minimappr.core.ingest_detector_family_types import (
     DetectorFamilyCandidate,
@@ -37,6 +38,13 @@ from minimappr.core.sustained_narrowband_ingest_family import (
     sustained_narrowband_detector_configuration,
     sustained_narrowband_solve_window,
 )
+
+# Same mapping as Rust `LocalizationTriggerSource::attempt_kind`.
+DETECTOR_FAMILY_ATTEMPT_KIND: dict[DetectorFamily, str] = {
+    DetectorFamily.IMPULSE: SolveAttemptKind.EVENT_TRIGGER_IMPULSE.value,
+    DetectorFamily.SUSTAINED_NARROWBAND: SolveAttemptKind.EVENT_TRIGGER_SUSTAINED_NARROWBAND.value,
+    DetectorFamily.CONTINUOUS_SOURCE: SolveAttemptKind.CONTINUOUS_SOURCE_CADENCE.value,
+}
 
 # The sidecar's order: `broadband.or(impulse).or(sustained).or(cadence)`.
 DETECTOR_FAMILY_PRECEDENCE: tuple[DetectorFamily, ...] = (
@@ -52,10 +60,12 @@ class DetectorFamilyRegistrationError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class DetectorFamilyTriggerOpening:
-    """A family solve to enqueue: commit ``trigger`` once it is enqueued."""
+    """A family solve to enqueue: commit ``trigger`` (and the family) once it
+    is enqueued. ``trigger`` is None for a continuous-source cadence solve,
+    which bypasses the same-event gate (plan 2D)."""
 
     candidate: DetectorFamilyCandidate
-    trigger: IngestTrigger
+    trigger: IngestTrigger | None
     policy: DetectorFamilyPolicy
 
     @property
@@ -65,6 +75,11 @@ class DetectorFamilyTriggerOpening:
     @property
     def may_start_track(self) -> bool:
         return self.policy.may_start_track
+
+    @property
+    def attempt_kind(self) -> str:
+        """The provenance attempt kind of this family's solve."""
+        return DETECTOR_FAMILY_ATTEMPT_KIND[self.candidate.detector_family]
 
     def solve_window(
         self, *, event_span_seconds: float, node_local_window_seconds: float, max_buffer_seconds: float
@@ -122,6 +137,7 @@ class IngestDetectorFamilyDispatcher:
         """Feeds the frame to every family; returns the first admitted
         opening unless broadband already triggered on this frame."""
         opening: DetectorFamilyTriggerOpening | None = None
+        frame = dataclasses.replace(frame, broadband_triggered=broadband_triggered)
         for family in self._families:
             candidate = family.observe_frame(frame)
             if family.detector_family is DetectorFamily.SUSTAINED_NARROWBAND and isinstance(
@@ -133,6 +149,13 @@ class IngestDetectorFamilyDispatcher:
             opening = self._admit(frame, candidate)
         return opening
 
+    def commit(self, opening: DetectorFamilyTriggerOpening) -> None:
+        """The opening's solve was enqueued: the family starts its own cooldown.
+        The same-event gate commit is the caller's (``opening.trigger``)."""
+        family = self.family(opening.detector_family)
+        if family is not None:
+            family.commit(opening.candidate)
+
     def forget_node(self, node_id: str) -> None:
         for family in self._families:
             family.forget_node(node_id)
@@ -140,6 +163,10 @@ class IngestDetectorFamilyDispatcher:
     def _admit(
         self, frame: IngestDetectorFamilyFrame, candidate: DetectorFamilyCandidate
     ) -> DetectorFamilyTriggerOpening | None:
+        policy = self._policy_set.policy(candidate.detector_family)
+        if candidate.detector_family is DetectorFamily.CONTINUOUS_SOURCE:
+            # The cadence bypasses the event cooldown by design (plan 2D).
+            return DetectorFamilyTriggerOpening(candidate=candidate, trigger=None, policy=policy)
         trigger = self._same_event_gate.trigger_for(
             event_time_ns=candidate.event_time_ns,
             node_id=frame.node_id,
@@ -152,9 +179,7 @@ class IngestDetectorFamilyDispatcher:
         )
         if self._same_event_gate.is_same_event_as_last(trigger):
             return None
-        return DetectorFamilyTriggerOpening(
-            candidate=candidate, trigger=trigger, policy=self._policy_set.policy(candidate.detector_family)
-        )
+        return DetectorFamilyTriggerOpening(candidate=candidate, trigger=trigger, policy=policy)
 
 
 def build_ingest_detector_family_dispatcher(
@@ -198,6 +223,7 @@ def solve_window_center_and_seconds(window: SustainedNarrowbandSolveWindow) -> t
 
 
 __all__ = [
+    "DETECTOR_FAMILY_ATTEMPT_KIND",
     "DETECTOR_FAMILY_PRECEDENCE",
     "DetectorFamilyCandidate",
     "DetectorFamilyRegistrationError",

@@ -193,3 +193,16 @@ def quick_gate_config(config: LongRangeLadderGateConfig | None = None) -> LongRa
         ),
         scenario_name="ladder_quick",
     )
+
+
+def node_spacing_variant_config(config: LongRangeLadderGateConfig, node_triangle_side_m: float) -> LongRangeLadderGateConfig:
+    """The same ladder on a wider node triangle (Wave 2: plan 2F's bearing-only
+    fusion needs km-spaced nodes to matter); a new scenario name, so its
+    results never mix with the 80 m ladder's."""
+    if not node_triangle_side_m > 0.0:
+        raise ValueError(f"node_triangle_side_m must be > 0, got {node_triangle_side_m}")
+    return replace(
+        config,
+        scene=replace(config.scene, node_triangle_side_m=float(node_triangle_side_m)),
+        scenario_name=f"{config.scenario_name}_triangle_{int(round(node_triangle_side_m))}m",
+    )

@@ -28,7 +28,14 @@ from minimappr.config import FusionConfig, LocalizationConfig
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.ingest_health import IngestHealthClassifier, runner_stats_from_timing_diagnostics
-from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger, peak_short_block_rms
+from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening, IngestDetectorFamilyDispatcher
+from minimappr.core.ingest_detector_family_types import IngestDetectorFamilyFrame
+from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
+from minimappr.core.ingest_relative_trigger import (
+    NoiseFloorRelativeTrigger,
+    broadband_relatively_loud,
+    peak_short_block_rms,
+)
 from minimappr.core.ingest_same_event_gate import IngestTrigger, SameEventTriggerGate, default_same_event_gate
 from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
 from minimappr.core.node_registry import NodeRegistry
@@ -95,6 +102,11 @@ class IngestResult:
     sequence_gap_count: int = 0
     # What ``confirm_trigger`` commits to the same-event gate once enqueued.
     trigger: IngestTrigger | None = None
+    # A detector family opened this solve (plans 2A/2C/2D); commit it with
+    # ``confirm_detector_family_opening`` once enqueued.
+    detector_family_opening: DetectorFamilyTriggerOpening | None = None
+    # Provenance attempt kind of a family solve (None: the broadband trigger).
+    attempt_kind: str | None = None
 
 
 class EnvironmentUpdater:
@@ -161,14 +173,31 @@ class IngestProcessor:
         relative_trigger: NoiseFloorRelativeTrigger | None = None,
         relative_trigger_short_block_seconds: float | None = None,
         same_event_gate: SameEventTriggerGate | None = None,
+        relative_trigger_opens_broadband: bool = True,
+        short_block_opens_broadband: bool = True,
+        detector_family_dispatcher: IngestDetectorFamilyDispatcher | None = None,
+        node_trigger_state_reset: NodeTriggerStateResetTracker | None = None,
     ) -> None:
         self._localization_config = localization_config
         # Field Mode W3-attribution: optional noise-floor-relative trigger, OR'd with trigger_rms.
+        # Also built for the impulse family alone (plan 2A), which then opens on its
+        # short-block sub-decision while the broadband trigger ignores the floor.
         self._relative_trigger = relative_trigger
         # Short-block excess candidate (None = off): only consulted with the relative trigger on.
         self._relative_trigger_short_block_seconds = (
             relative_trigger_short_block_seconds if relative_trigger is not None else None
         )
+        self._relative_trigger_opens_broadband = relative_trigger_opens_broadband
+        self._short_block_opens_broadband = short_block_opens_broadband
+        # Plans 2A/2C/2D: impulse, sustained narrowband and continuous-source cadence.
+        self._detector_family_dispatcher = (
+            detector_family_dispatcher
+            if detector_family_dispatcher is not None and detector_family_dispatcher.has_families
+            else None
+        )
+        # The dispatcher keeps per-node detector state: one frame at a time.
+        self._detector_family_lock = asyncio.Lock()
+        self._node_trigger_state_reset = node_trigger_state_reset
         self._fusion_config = fusion_config
         self._registry = registry
         self._buffer = buffer
@@ -345,6 +374,17 @@ class IngestProcessor:
     def confirm_trigger(self, trigger: IngestTrigger) -> None:
         """Commit the cooldown after a trigger was successfully enqueued."""
         self._same_event_gate.commit(trigger)
+
+    def confirm_detector_family_opening(self, opening: DetectorFamilyTriggerOpening) -> None:
+        """Start the family's own cooldown after its solve was enqueued."""
+        if self._detector_family_dispatcher is not None:
+            self._detector_family_dispatcher.commit(opening)
+
+    def _forget_node_trigger_state(self, node_id: str) -> None:
+        if self._relative_trigger is not None:
+            self._relative_trigger.forget_node(node_id)
+        if self._detector_family_dispatcher is not None:
+            self._detector_family_dispatcher.forget_node(node_id)
 
     async def process_frame(
         self,
@@ -630,23 +670,72 @@ class IngestProcessor:
         # floor here follows each 20 ms frame, the sidecar's each upload segment
         # (finer: admits sub-upload chips, costs more rain triggers); floor
         # time constants come from Settings (sidecar: core defaults, equal
-        # values). Not yet mirrored: the sidecar's floor reset on reboot or a
-        # stream-inactivity gap (needs a forget_node on the Python trigger).
-        relatively_loud = self._relative_trigger is not None and self._relative_trigger.observe(
-            normalized_node.id,
-            frame_energy,
-            processed.shape[1] / frame.sample_rate_hz,
-            frame_peak_short_block_rms,
+        # values). Like the sidecar, a node's floor and family state reset on a
+        # reboot or a stream-inactivity gap.
+        if self._node_trigger_state_reset is not None and self._node_trigger_state_reset.observe(
+            normalized_node.id, boot_session, server_received_ns
+        ):
+            self._forget_node_trigger_state(normalized_node.id)
+        relative_observation = (
+            None
+            if self._relative_trigger is None
+            else self._relative_trigger.observe_with_decision(
+                normalized_node.id,
+                frame_energy,
+                processed.shape[1] / frame.sample_rate_hz,
+                frame_peak_short_block_rms,
+            )
         )
+        relatively_loud = broadband_relatively_loud(
+            relative_observation,
+            relative_enabled=self._relative_trigger_opens_broadband,
+            short_block_or_enabled=self._short_block_opens_broadband,
+        )
+        broadband_level_open = frame_energy >= self._localization_config.trigger_rms or relatively_loud
         triggered = False
         if (
             not buffer_uses_receipt_time
-            and (frame_energy >= self._localization_config.trigger_rms or relatively_loud)
+            and broadband_level_open
             and not self._same_event_gate.is_same_event_as_last(trigger)
         ):
             # Don't commit here — the caller decides whether the trigger was
             # actually accepted (enqueue succeeded). Call ``confirm_trigger()``.
             triggered = True
+        response_triggered = triggered
+        attempt_kind: str | None = None
+        detector_family_opening: DetectorFamilyTriggerOpening | None = None
+        if self._detector_family_dispatcher is not None and not buffer_uses_receipt_time and buf_end_ns is not None:
+            family_frame = IngestDetectorFamilyFrame(
+                node_id=normalized_node.id,
+                channels=processed,
+                sample_rate_hz=frame.sample_rate_hz,
+                frame_end_time_ns=buf_end_ns,
+                node_position_m=normalized_node.position_m,
+                time_quality=frame.time_quality.value,
+                relative_trigger_observation=relative_observation,
+                broadband_level_open=broadband_level_open,
+            )
+            async with self._detector_family_lock:
+                detector_family_opening = await asyncio.to_thread(
+                    self._detector_family_dispatcher.observe_frame, family_frame, broadband_triggered=triggered
+                )
+        if detector_family_opening is not None:
+            triggered = True
+            attempt_kind = detector_family_opening.attempt_kind
+            center_time_ns = detector_family_opening.candidate.event_time_ns
+            if detector_family_opening.trigger is None:
+                # A cadence fix (plan 2D, exact cadence): holds the broadband
+                # trigger off for its cooldown like the sidecar's dispatch commit,
+                # and is no event trigger for the node.
+                trigger = self._same_event_gate.trigger_for(
+                    event_time_ns=center_time_ns,
+                    node_id=normalized_node.id,
+                    node_position_m=normalized_node.position_m,
+                    time_quality=frame.time_quality.value,
+                )
+            else:
+                trigger = detector_family_opening.trigger
+                response_triggered = True
 
         env_counts = EnvironmentCounts(
             ingested=1 if environment_sample is not None else 0,
@@ -667,7 +756,7 @@ class IngestProcessor:
             response=IngestFrameResponse(
                 accepted=True,
                 duplicate=False,
-                triggered=triggered,
+                triggered=response_triggered,
                 frame_energy=frame_energy,
                 detection_id=None,
                 queued_event_id=None,
@@ -682,6 +771,8 @@ class IngestProcessor:
             environment_counts=env_counts,
             sequence_gap_count=sequence_gap_count,
             trigger=trigger if triggered else None,
+            detector_family_opening=detector_family_opening,
+            attempt_kind=attempt_kind,
         )
 
     def _frame_trigger_levels(self, processed: np.ndarray, sample_rate_hz: int) -> tuple[float, float | None]:

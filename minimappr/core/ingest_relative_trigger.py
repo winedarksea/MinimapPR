@@ -131,6 +131,10 @@ class NoiseFloorRelativeTrigger:
     def tracked_node_count(self) -> int:
         return len(self._floor_by_node)
 
+    def forget_node(self, node_id: str) -> None:
+        """Drop the node's floor (reboot or stream gap; the sidecar's ``forget_node``)."""
+        self._floor_by_node.pop(node_id, None)
+
     def observe(
         self,
         node_id: str,

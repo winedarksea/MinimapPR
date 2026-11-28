@@ -76,6 +76,30 @@ def classifier_score_pooling_scope(
         _current_score_pooling_request.reset(token)
 
 
+_product_score_pooling_override: ContextVar[ClassifierScorePoolingRequest | None] = ContextVar(
+    "classifier_product_score_pooling_override",
+    default=None,
+)
+
+
+def current_product_score_pooling_override() -> ClassifierScorePoolingRequest | None:
+    """A per-product request that wins over the orchestrator's configured one."""
+    return _product_score_pooling_override.get()
+
+
+@contextmanager
+def product_score_pooling_override(
+    request: ClassifierScorePoolingRequest | None,
+) -> Iterator[ClassifierScorePoolingRequest | None]:
+    """Classify one product with its own pooling (a detector family's event
+    clip, Wave 2); ``None`` leaves the configured request in force."""
+    token = _product_score_pooling_override.set(request)
+    try:
+        yield request
+    finally:
+        _product_score_pooling_override.reset(token)
+
+
 def pool_frame_scores(frame_scores: np.ndarray, pooling: ClassifierScorePooling) -> np.ndarray:
     """Collapse a ``[frames, classes]`` matrix to one ``[classes]`` row.
 

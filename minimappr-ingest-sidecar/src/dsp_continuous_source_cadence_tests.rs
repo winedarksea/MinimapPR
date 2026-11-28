@@ -98,17 +98,19 @@ fn solve_times_seconds(solves: &[&ComputePayload]) -> Vec<f64> {
 }
 
 #[tokio::test]
-async fn an_open_trigger_solves_on_cadence_between_broadband_triggers() {
+async fn an_open_trigger_solves_on_the_exact_cadence_after_its_first_event_fix() {
     let (dispatched, worker) = dispatched_payloads(cadence_config(true, false)).await;
     let broadband = solves_of_kind(&dispatched, SolveAttemptKind::EventTriggerAbsoluteRms);
     let cadence = solves_of_kind(&dispatched, SolveAttemptKind::ContinuousSourceCadence);
-    assert!(broadband.len() >= 4, "broadband every 0.8 s: {}", broadband.len());
-    // One cadence solve half a second after each broadband trigger.
+    // Each cadence solve also commits the broadband cooldown (0.8 s > the
+    // 0.5 s cadence), so the open period has one event fix, then cadence.
+    assert_eq!(broadband.len(), 1, "one event fix per open period");
+    let run_seconds = FRAMES_PER_RUN as f64 * FIXTURE_FRAME_DURATION_NS as f64 / 1.0e9;
+    let expected_cadence_solves = (run_seconds / CADENCE_SECONDS).floor() as usize - 1;
     assert!(
-        cadence.len() + 1 >= broadband.len(),
-        "{} cadence solves for {} broadband triggers",
-        cadence.len(),
-        broadband.len()
+        cadence.len() >= expected_cadence_solves,
+        "{} cadence solves in {run_seconds} s",
+        cadence.len()
     );
     for solve in &cadence {
         assert_eq!(solve.detector_family, DetectorFamily::ContinuousSource);
@@ -133,23 +135,14 @@ async fn disabled_family_dispatches_exactly_as_before() {
     let (disabled, worker) = dispatched_payloads(cadence_config(false, false)).await;
     assert!(solves_of_kind(&disabled, SolveAttemptKind::ContinuousSourceCadence).is_empty());
     assert_eq!(worker.continuous_source_cadence.tracked_gate_count(), 0);
+    let disabled_broadband = solves_of_kind(&disabled, SolveAttemptKind::EventTriggerAbsoluteRms);
+    assert!(disabled_broadband.len() >= 4, "broadband every 0.8 s: {}", disabled_broadband.len());
     let (enabled, _) = dispatched_payloads(cadence_config(true, false)).await;
-    let without_cadence: Vec<&ComputePayload> = enabled
-        .iter()
-        .filter(|payload| payload.attempt_kind != SolveAttemptKind::ContinuousSourceCadence)
-        .collect();
-    let broadband_kinds = |payloads: &[&ComputePayload]| -> Vec<(i128, SolveAttemptKind)> {
-        payloads
-            .iter()
-            .filter(|payload| payload.run_srp)
-            .map(|payload| (payload.localization_window_center_time_ns, payload.attempt_kind))
-            .collect()
-    };
-    let disabled_refs: Vec<&ComputePayload> = disabled.iter().collect();
+    let enabled_broadband = solves_of_kind(&enabled, SolveAttemptKind::EventTriggerAbsoluteRms);
+    // The period's first event fix is the broadband trigger it always was.
     assert_eq!(
-        broadband_kinds(&without_cadence),
-        broadband_kinds(&disabled_refs),
-        "the cadence never consumes or shifts the broadband trigger"
+        enabled_broadband[0].localization_window_center_time_ns,
+        disabled_broadband[0].localization_window_center_time_ns
     );
     let renders = |payloads: &[ComputePayload]| {
         payloads

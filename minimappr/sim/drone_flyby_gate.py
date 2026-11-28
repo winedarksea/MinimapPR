@@ -34,6 +34,9 @@ from minimappr.core.detector_family_config import (
     DetectorFamilyEnables,
     resolve_detector_family_policies,
 )
+from minimappr.sim.drone_flyby_fix_rate import sidecar_fix_rate_metrics
+from minimappr.sim.pipeline_load_recorder import PipelineLoadRecorder
+from minimappr.sim.long_range_ladder_app_environment import production_default_environment
 from minimappr.sim.drone_flyby_gate_config import (
     ALL_FLYBY_GATE_SCENES,
     DRONE_INDIVIDUAL_ID,
@@ -254,6 +257,7 @@ def run_flyby_scene(
     app_environment: Mapping[str, str],
 ) -> FlybySceneOutcome:
     recorder = LiveFeedRecorder(config.live_feed)
+    load_recorder = PipelineLoadRecorder()
     replay = replay_bundle_through_full_app(
         BundleReplayRequest(
             bundle_path=prepared.bundle_path,
@@ -264,10 +268,22 @@ def run_flyby_scene(
             pacing=ReplayPacing(speedup=config.replay.replay_speedup),
             detection_wait_seconds=config.replay.detection_wait_seconds,
             detection_settle_seconds=config.replay.detection_settle_seconds,
-            observers=(recorder,),
+            observers=(recorder, load_recorder),
         )
     )
     metrics = score_scene(prepared, replay, recorder.recording, config)
+    # Wave 2: classification backlog and fix rate (continuous-source flip bar).
+    metrics.update(load_recorder.load.as_metrics())
+    audibility = prepared.audibility
+    if audibility is not None and audibility.audible_start_ns is not None and audibility.audible_end_ns is not None:
+        metrics.update(
+            sidecar_fix_rate_metrics(
+                replay.manifests,
+                audible_start_ns=replay.replay_time_ns(audibility.audible_start_ns),
+                audible_end_ns=replay.replay_time_ns(audibility.audible_end_ns),
+                cadence_seconds=metrics["cadence_seconds"],
+            )
+        )
     return FlybySceneOutcome(
         prepared=prepared,
         backend=backend,
@@ -277,6 +293,13 @@ def run_flyby_scene(
         metrics=metrics,
         criteria=scene_criteria(prepared, metrics["cadence_seconds"], config),
     )
+
+
+def flyby_app_environment(overrides: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Shipped behaviour for every key the bridge base environment bench-tunes
+    (its zero cooldown would make the cadence criterion meaningless), then the
+    caller's overrides (e.g. a candidate flag)."""
+    return {**production_default_environment(), **dict(overrides or {})}
 
 
 def run_drone_flyby_gate(
@@ -298,8 +321,9 @@ def run_drone_flyby_gate(
         if reason is not None:
             raise RuntimeError(f"real classifier mode is unavailable: {reason}")
     prepared_scenes = prepare_flyby_scenes(scenes, work_directory, config)
+    environment = flyby_app_environment(app_environment)
     return [
-        run_flyby_scene(prepared, backend, classifier_mode, work_directory, config, app_environment or {})
+        run_flyby_scene(prepared, backend, classifier_mode, work_directory, config, environment)
         for backend in backends
         for prepared in prepared_scenes
     ]

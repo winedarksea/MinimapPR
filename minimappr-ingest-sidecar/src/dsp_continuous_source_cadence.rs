@@ -14,8 +14,9 @@
 //! cooldown ignored: the strongest localization window at or over
 //! `localization_rms_gate` (a gate `<= 0` passes every frame, as the absolute
 //! trigger does), or the reporter's frame stood above its noise floor with the
-//! relative trigger on. The sustained narrowband detector's open state (plan
-//! 2C) is meant to be OR'd in here once it exists.
+//! relative trigger on, or a sustained narrowband call (plan 2C) is open on
+//! this gate (a faint drone tone under the level gates keeps the period open;
+//! Python's dispatcher passes the same state to its cadence family).
 //!
 //! A broadband trigger opening on the same frame is a fix: it re-phases the
 //! cadence grid (see the core scheduler), so the two do not stack.
@@ -83,14 +84,17 @@ impl DspWorker {
         // Resolution requires a cadence for this family; none means the
         // family cannot schedule, not a reason to guess one.
         let cadence_config = ContinuousSourceCadenceConfig::from_policy(policy)?;
-        let trigger_open_evidence =
+        let level_evidence =
             continuous_source_trigger_open_evidence(self.config.localization_rms_gate, &evidence);
         // Pure re-evaluation of the broadband gate (the dispatch path already
         // asked it this frame; it commits nothing).
-        let broadband_opens = trigger_open_evidence
+        let broadband_opens = level_evidence
             && self
                 .localization_trigger_opening(gate_key, audio_end_ns, evidence)
                 .is_some();
+        // The sustained family saw this frame first (dispatch precedence).
+        let trigger_open_evidence =
+            level_evidence || self.sustained_narrowband_call_is_open(gate_key);
         let decision = self
             .continuous_source_cadence
             .schedulers_by_family_gate_key
