@@ -25,6 +25,8 @@ pub struct ClassificationRequest {
     pub sample_rate_hz: u32,
     pub pending_manifest: DspManifest,
     pub raw_render_bytes: Option<String>,
+    /// Protocol v2 request options (event clips); `None` = a v1 request.
+    pub helper_options: Option<crate::classifier_helper_protocol::ClassifierHelperRequestOptions>,
 }
 
 /// All owned data needed to run the compute phase (SRP-PHAT + render + publish)

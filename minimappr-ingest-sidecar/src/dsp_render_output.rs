@@ -3,8 +3,11 @@ use std::borrow::Cow;
 use tracing::warn;
 use uuid::Uuid;
 
+use minimappr_core::detector_families::{ClassifierClipKind, DetectorFamily};
+
 use crate::{
     birdnet_render::{render_band_split_pcm16le, render_omni_pcm16le, BandSplitRenderConfig},
+    classifier_helper_protocol::ClassifierHelperRequestOptions,
     dsp_math::{norm3, scale3},
     dsp_worker::DspWorkerConfig,
     journal_reader::JournalPayloadHandle,
@@ -21,6 +24,22 @@ pub struct RenderPublishResult {
     pub pcm_bytes: Option<Vec<u8>>,
     pub sample_rate_hz: u32,
     pub failure_count: u64,
+    /// Protocol v2 options the classifier helper is asked with (event clips);
+    /// `None` = a v1 request, as for the survey render.
+    pub classifier_helper_options: Option<ClassifierHelperRequestOptions>,
+}
+
+/// What a render's audio is, for `classifier_render.{clip_kind,
+/// detector_family, clip_start_ns}` and the helper request. `Default` is the
+/// survey render: every field omitted on the wire and a v1 helper request,
+/// exactly as before the event clips.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClassifierRenderClipFields {
+    pub clip_kind: Option<ClassifierClipKind>,
+    pub detector_family: Option<DetectorFamily>,
+    /// Packet-derived time of the clip's first sample, ns since the epoch.
+    pub clip_start_ns: Option<i64>,
+    pub helper_options: Option<ClassifierHelperRequestOptions>,
 }
 
 /// Metadata produced by the sync CPU render phase, consumed by the async I/O phase.
@@ -35,6 +54,18 @@ pub struct RenderMeta {
     pub source_channel_count: usize,
     pub alias_cutoff_hz: Option<f32>,
     pub steering_model: Option<String>,
+    /// Survey by default; set by `with_classifier_clip` for event clips.
+    pub classifier_clip: ClassifierRenderClipFields,
+}
+
+impl RenderMeta {
+    /// Stamps what the render's audio is (`ComputePayload::classifier_render_clip`).
+    // Called from `actors/dsp_compute.rs` once wired (plan 1E integrator request).
+    #[allow(dead_code)]
+    pub fn with_classifier_clip(mut self, classifier_clip: ClassifierRenderClipFields) -> Self {
+        self.classifier_clip = classifier_clip;
+        self
+    }
 }
 
 pub struct RenderComputeRequest<'a> {
@@ -114,6 +145,7 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             source_channel_count,
             alias_cutoff_hz: None,
             steering_model: None,
+            classifier_clip: ClassifierRenderClipFields::default(),
         };
         return (bytes, meta);
     }
@@ -160,6 +192,7 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             source_channel_count,
             alias_cutoff_hz: Some(output.alias_cutoff_hz),
             steering_model: Some(steering_model.to_string()),
+            classifier_clip: ClassifierRenderClipFields::default(),
         };
         (output.pcm_bytes, meta)
     } else {
@@ -178,6 +211,7 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             source_channel_count,
             alias_cutoff_hz: None,
             steering_model: None,
+            classifier_clip: ClassifierRenderClipFields::default(),
         };
         (bytes, meta)
     }
@@ -253,11 +287,11 @@ pub fn build_render_result(
         fallback_reason: meta.effective_fallback_reason.clone(),
         alias_cutoff_hz: meta.alias_cutoff_hz,
         steering_model: meta.steering_model.clone(),
-        // Survey render, broadband, starting at render_start_ns: omitted on
-        // the wire. Event / continuous clips (plan 1E, 3E) set these.
-        clip_kind: None,
-        detector_family: None,
-        clip_start_ns: None,
+        // Survey render: all omitted on the wire. Event / continuous clips
+        // (plan 1E, 3E) set them.
+        clip_kind: meta.classifier_clip.clip_kind,
+        detector_family: meta.classifier_clip.detector_family,
+        clip_start_ns: meta.classifier_clip.clip_start_ns,
     };
     let pending = DspManifest {
         manifest_id: format!("manifest-{}", Uuid::new_v4()),
@@ -297,6 +331,7 @@ pub fn build_render_result(
         pcm_bytes: Some(pcm_bytes),
         sample_rate_hz,
         failure_count: 0,
+        classifier_helper_options: meta.classifier_clip.helper_options,
     }
 }
 
@@ -324,6 +359,7 @@ pub async fn write_render_to_cache(
             pcm_bytes: None,
             sample_rate_hz,
             failure_count: 1,
+            classifier_helper_options: None,
         };
     }
     build_render_result(

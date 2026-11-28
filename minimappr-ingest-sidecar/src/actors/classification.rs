@@ -5,6 +5,12 @@ use crate::{
     dsp_worker::ClassificationRequest, manifests::DspManifest,
 };
 
+#[path = "classification_priority_queue.rs"]
+mod classification_priority_queue;
+use classification_priority_queue::{
+    classification_request_clip_kind, ClassificationPriorityQueue,
+};
+
 /// Dedicated actor that owns the BirdNET subprocess bridge and processes
 /// `ClassificationRequest`s from a flume bounded channel, decoupling BirdNET
 /// latency from the main DSP pipeline.
@@ -12,6 +18,9 @@ use crate::{
 /// PCM bytes arrive in-memory via the channel and are forwarded to the helper
 /// over stdin as inline base64 payloads. The annotated manifest is published
 /// through the shared SSE/replay publisher — no ManifestStore or temp PCM file write.
+///
+/// Event classifier clips are served before the scheduled survey render
+/// (`classification_priority_queue`), so a survey backlog never starves them.
 pub struct ClassificationWorker {
     pub annotator: ManifestClassificationAnnotator,
     pub rx: flume::Receiver<ClassificationRequest>,
@@ -22,31 +31,62 @@ pub struct ClassificationWorker {
 
 impl ClassificationWorker {
     pub async fn run_loop(mut self) {
-        while let Ok(req) = self.rx.recv_async().await {
-            let mut manifest = req.pending_manifest;
-            manifest.raw_render_bytes = req.raw_render_bytes.clone();
-
-            match self
-                .annotator
-                .classify_render(&req.pcm_bytes, req.sample_rate_hz)
-                .await
-            {
-                Ok(Some(cls)) => {
-                    if let Some(bn) = manifest.birdnet.as_mut() {
-                        bn.label = Some(cls.label);
-                        bn.label_confidence = Some(cls.label_confidence);
-                        bn.scores = Some(cls.scores);
-                        bn.features = cls.features;
-                    }
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    warn!(error = %err, "ClassificationWorker: BirdNET annotation failed");
+        let mut queue = ClassificationPriorityQueue::default();
+        loop {
+            if queue.is_empty() {
+                match self.rx.recv_async().await {
+                    Ok(request) => queue.push(request),
+                    Err(_) => break,
                 }
             }
+            if queue.prioritising_event_clips() {
+                while let Ok(request) = self.rx.try_recv() {
+                    queue.push(request);
+                }
+                let max_backlog_per_kind = self.rx.capacity().unwrap_or(usize::MAX);
+                for shed in queue.shed_backlog_beyond(max_backlog_per_kind) {
+                    warn!(
+                        clip_kind = classification_request_clip_kind(&shed).as_str(),
+                        "ClassificationWorker backlog full; publishing the oldest render without labels"
+                    );
+                    self.publish(unlabelled_manifest(shed)).await;
+                }
+            }
+            let Some(request) = queue.pop_next() else {
+                continue;
+            };
+            let manifest = self.classify(request).await;
             self.publish(manifest).await;
         }
         self.annotator.shutdown().await;
+    }
+
+    async fn classify(&mut self, request: ClassificationRequest) -> DspManifest {
+        let mut manifest = request.pending_manifest;
+        manifest.raw_render_bytes = request.raw_render_bytes.clone();
+        match self
+            .annotator
+            .classify_render_with_options(
+                &request.pcm_bytes,
+                request.sample_rate_hz,
+                request.helper_options.as_ref(),
+            )
+            .await
+        {
+            Ok(Some(cls)) => {
+                if let Some(bn) = manifest.birdnet.as_mut() {
+                    bn.label = Some(cls.label);
+                    bn.label_confidence = Some(cls.label_confidence);
+                    bn.scores = Some(cls.scores);
+                    bn.features = cls.features;
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                warn!(error = %err, "ClassificationWorker: BirdNET annotation failed");
+            }
+        }
+        manifest
     }
 
     async fn publish(&self, manifest: DspManifest) {
@@ -55,3 +95,13 @@ impl ClassificationWorker {
         }
     }
 }
+
+fn unlabelled_manifest(request: ClassificationRequest) -> DspManifest {
+    let mut manifest = request.pending_manifest;
+    manifest.raw_render_bytes = request.raw_render_bytes;
+    manifest
+}
+
+#[cfg(test)]
+#[path = "classification_tests.rs"]
+mod classification_tests;
