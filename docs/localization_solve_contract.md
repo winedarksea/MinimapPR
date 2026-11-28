@@ -16,6 +16,13 @@ pair, timed from `node_timing` (clock evidence, R5,
 `minimappr-ingest-sidecar/src/dsp_node_clock_quality.rs`; section 7). A manifest without
 `solve_provenance` is a legacy manifest.
 
+Provenance v2 (use-case plan 0A, `schema_version` 2): adds the detector-family
+`attempt_kind` values (3.1), `detector_family` (3.8) and `onset_cluster`
+(section 9.1). It is backward compatible: Python accepts schema 1 and 2, and a
+schema-1 manifest reads as `detector_family` `broadband` with no
+`onset_cluster`. The classifier-render manifest gained
+`classifier_render.{clip_kind, detector_family, clip_start_ns}` (section 13).
+
 ## 1. Where it appears
 
 `localization.solve_provenance`, an object inside the `localization` payload of:
@@ -44,7 +51,7 @@ value can be JSON `null`.
 
 | Field | JSON type | Meaning |
 |---|---|---|
-| `schema_version` | integer | `1`. Bumped on any incompatible change. |
+| `schema_version` | integer | `2` (`1` still accepted). Bumped on any incompatible change. |
 | `solve_id` | string | Identifies one solve. A render covering the solve repeats the id. |
 | `attempt_kind` | enum string | Why the solve ran (section 3.1). |
 | `buffer_scope` | enum string | Which buffer the audio came from (3.2). |
@@ -62,6 +69,8 @@ value can be JSON `null`.
 | `window_center_time_ns` | integer | Packet-derived centre of the solve window, ns since the Unix epoch. This is the stored observation time; never substitute receipt time. |
 | `window_seconds` | number | Solve window length, centred on `window_center_time_ns`: the node-local window, or for an event solve across nodes more than ~half a node-local window of lag apart, the cross-node event span (twice the max cross-node lag, derived from the layout's node geometry and bounded by the safety bound and buffer length; section 12). |
 | `solve_sample_rate_hz` | integer | Rate of the solve buffer. |
+| `detector_family` | enum string | Detector family whose trigger opened the solve (section 3.8). Schema 2; absent (schema 1) = `broadband`. |
+| `onset_cluster` | object | Only on an `onset_cluster` solve: which cluster of which onset analysis window (section 9.1). Omitted otherwise (absent = none). |
 
 ### Index rule
 
@@ -80,8 +89,16 @@ node and never an index into Python's registry. Map through `sensors[i].sensor_i
 | `event_trigger_noise_floor_relative` | Event trigger: the node's frame stood `localization_trigger_noise_floor_relative_db` over its tracked noise floor while the absolute gate did not fire (milestone 2 / R4). |
 | `scheduled_classifier_render` | Solved only because a classifier render was due on that frame. |
 | `not_attempted` | No solve (omni fallback, heartbeat, too few channels). |
+| `event_trigger_impulse` | Schema 2. Impulse family: the short-block excess sub-decision fired (plan 2A). |
+| `event_trigger_sustained_narrowband` | Schema 2. Sustained narrowband family: a long-integration band trigger opened; the solve spans open to close (plan 2C). |
+| `continuous_source_cadence` | Schema 2. A cadence solve while a sustained trigger is open (plan 2D). May update a track, never start one. |
+| `onset_cluster` | Schema 2. One cluster of an onset-clustered analysis window; `onset_cluster` names it (plan 1A/1B). |
 
-Only event-triggered solves may start a provisional track (P5).
+Only event-triggered solves may start a provisional track (P5):
+`event_trigger_absolute_rms`, `event_trigger_noise_floor_relative`,
+`event_trigger_impulse`, `event_trigger_sustained_narrowband` and
+`onset_cluster` (Rust `SolveAttemptKind::is_event_triggered`, Python
+`EVENT_TRIGGERED_ATTEMPT_KINDS`).
 
 ### 3.2 `buffer_scope`
 
@@ -135,6 +152,25 @@ Firmware / Python `TimeQuality` spellings; legacy `ntp_sync` is read as
 | `explicit_cluster_incomplete` | The manifest carries only one of `cluster_id` / `cluster_sensor_positions`. |
 | `explicit_cluster_below_minimum_sensors` | The declared cluster has fewer sensors than an SRP solve needs. |
 | `node_channels_missing_from_explicit_cluster` | Some of the node's channels are not in the declared sensor list. |
+
+### 3.8 `detector_family`
+
+| Value | Meaning |
+|---|---|
+| `broadband` | Today's trigger (absolute RMS gate or noise-floor-relative excess); also scheduled renders and non-solves. |
+| `impulse` | Short transient (gunshot, clap). |
+| `sustained_narrowband` | Long faint narrowband call (howl). |
+| `continuous_source` | A source that keeps sounding (drone), solved every cadence. |
+
+Each family has a policy (solve span, cooldown, cadence, classifier clip,
+score pooling, whether it may start a track) from the Settings key
+`localization_detector_family_policies` plus the per-family enable flags
+(`minimappr-core/src/detector_families/policy.rs`, mirrored by
+`minimappr/core/detector_family_config.py`, pinned by
+`tests/fixtures/detector_family_policy_cases.json`). Every family but
+`broadband` keeps its trigger cooldown and cadence under its own dispatch
+gate key (the rate gate key plus `@detector_family=<family>`), so it never
+consumes the broadband gate. All optional families are off by default.
 
 ## 4. `coordinate_frame`
 
@@ -361,7 +397,7 @@ the geometry push (operator override, else stationary estimate).
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "solve_id": "solve-3f2a",
   "attempt_kind": "event_trigger_absolute_rms",
   "buffer_scope": "automatic_site_cluster",
@@ -406,9 +442,49 @@ the geometry push (operator override, else stationary estimate).
   ],
   "window_center_time_ns": 1764000000016000000,
   "window_seconds": 0.032,
-  "solve_sample_rate_hz": 16000
+  "solve_sample_rate_hz": 16000,
+  "detector_family": "broadband"
 }
 ```
+
+### 9.1 `onset_cluster`
+
+Present only when `attempt_kind` is `onset_cluster`. One analysis window
+yields one solve (own `solve_id`) per reported cluster; siblings share
+`analysis_window_id`, which attribution and label reconciliation group by.
+Pinned by the Rust test `onset_cluster_provenance_round_trips_field_for_field`.
+
+```json
+"onset_cluster": {
+  "cluster_id": "onset-window-81c2#1",
+  "analysis_window_id": "onset-window-81c2",
+  "cluster_index": 1,
+  "sibling_cluster_count": 2,
+  "status": "accepted",
+  "onset_time_ns": 1764000000412000000,
+  "member_count": 5,
+  "independent_onset_count": 3,
+  "band_min_hz": 2800.0,
+  "band_max_hz": 4100.0,
+  "analysis_window_start_ns": 1764000000016000000,
+  "analysis_window_end_ns": 1764000001516000000,
+  "loudest_node_id": "planar-a"
+}
+```
+
+| Field | JSON type | Meaning |
+|---|---|---|
+| `cluster_id` | string | Unique per cluster: the window id, `#`, the cluster index. |
+| `analysis_window_id` | string | Shared by the window's sibling clusters. |
+| `cluster_index` | integer | Position among the window's reported clusters (0-based). |
+| `sibling_cluster_count` | integer | Clusters the window reported, this one included. |
+| `status` | enum string | `accepted`, `tentative` or `echo` (Python `ClusterStatus`). |
+| `onset_time_ns` | integer | Packet-derived time of the cluster's earliest led onset. |
+| `member_count` | integer | Onset frames clustered into this source. |
+| `independent_onset_count` | integer | Onsets this cluster led itself (echo / persistence evidence). |
+| `band_min_hz`, `band_max_hz` | number | The cluster's onset band. |
+| `analysis_window_start_ns`, `analysis_window_end_ns` | integer | The analysis window's span on the packet timeline. |
+| `loudest_node_id` | string, nullable | Node to classify from. |
 
 ## 10. Geometry push
 
@@ -532,6 +608,32 @@ The clock-class map **replaces** the default map (no merge); a class missing
 from it uses `MINIMAPPR_LOCALIZATION_CLOCK_UNKNOWN_UNCERTAINTY_SECONDS`. Every
 value must be finite and >= 0 or the sidecar refuses to start.
 
+Use-case plan 0A keys (`minimappr/core/detector_family_settings.py`; Rust
+`minimappr-ingest-sidecar/src/detector_family_config.rs`). Every default is
+off / today's behaviour; a policy JSON that does not resolve stops sidecar startup.
+
+| Env | Type | Rust default |
+|---|---|---|
+| `MINIMAPPR_LOCALIZATION_DETECTOR_FAMILY_POLICIES` | JSON object `{family: partial policy}` (section 3.8) | `{}` |
+| `MINIMAPPR_LOCALIZATION_IMPULSE_FAMILY_ENABLED` | bool | `false` |
+| `MINIMAPPR_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED` | bool | `false` |
+| `MINIMAPPR_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED` | bool | `false` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_ENABLED` | bool | `false` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_SECONDS` | float | `3.0` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS` | float | `0.5` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS` | float | `0.5` |
+| `MINIMAPPR_CLASSIFIER_SCORE_POOLING` | `mean` / `max_over_frames` / `per_segment` | `mean` |
+| `MINIMAPPR_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES` | integer | `16` |
+| `MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON` | JSON: Python `Settings.onset_srp_clustering_config()` as a dict | unset (= the `onset_*` defaults, clustering off) |
+
+`MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON` carries every `onset_*` Settings key
+in one variable (`minimappr/core/onset_clustering_sidecar_forwarding.py` to
+`minimappr-ingest-sidecar/src/onset_clustering_launch_config.rs`); its keys
+are the `OnsetSrpClusteringConfig` field names, which equal
+`minimappr_core::onset_clustering::OnsetClusteringConfig` plus `enabled`,
+`analysis_pre_trigger_seconds`, `analysis_post_trigger_seconds`,
+`buffer_wait_max_seconds` and `dedupe_ttl_seconds`.
+
 ## 12. Geometry-derived event span, coverage wait and cooldown
 
 One sound reaches every node within `baseline / c` of the first, whatever the
@@ -607,3 +709,25 @@ Every limit a far source (for example a gunshot 2 km from a single tetra or a ~1
 | `gcc_phat.rs` | pair search has no clock margin | No; TODO |
 | `srp_layout/config.rs` | mesh polar grid outer radius 200 m | No; TODO |
 | solver reference floor, relative trigger (8 dB), pair-admission minimum baseline, weak-range threshold, onset-SRP ranges | various | No: they reject bogus input or are off by default |
+
+## 13. Classifier-render clip fields (use-case plan 0A)
+
+`classifier_render` on a `classifier_render` manifest
+(`ClassifierRenderManifestPayload`, Python
+`minimappr/api/classifier_render_clip_contract.py`) may carry:
+
+| Field | JSON type | Meaning |
+|---|---|---|
+| `clip_kind` | enum string | `survey` (the scheduled long render), `event` (a short clip around one event's onset, plan 1E) or `continuous` (a cadence clip, plan 3E). Omitted = `survey`. |
+| `detector_family` | enum string | Family of the solve the clip belongs to (section 3.8). Omitted = `broadband`. |
+| `clip_start_ns` | integer | Packet-derived time of the clip's first sample. Omitted = `render_start_ns`. |
+
+Renders from before the event clips omit all three. An unknown value is a
+contract violation (the manifest is rejected), never a silent default.
+
+The classifier helper protocol (sidecar to `minimappr/sidecar_classifier_helper.py`)
+has a v2 with optional score pooling and timed per-segment rows; its wire
+shape is pinned by `tests/fixtures/classifier_helper_protocol_cases.json`
+(`minimappr-ingest-sidecar/src/classifier_helper_protocol.rs`,
+`minimappr/sidecar_classifier_helper_protocol.py`). The sidecar sends v2
+fields only when it needs them, so a default request is byte-identical to v1.

@@ -12,17 +12,32 @@ against this solve's own ``sensors`` list.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-SOLVE_PROVENANCE_SCHEMA_VERSION = 1
+from minimappr.api.rust_solve_contract_readers import (  # noqa: F401  (SolveContractError re-exported)
+    SolveContractError,
+    _require_mapping,
+    _require_key,
+    _require_list,
+    _require_int,
+    _optional_int,
+    _require_sensor_index,
+    _require_finite_float,
+    _optional_finite_float,
+    _require_nonempty_string,
+    _optional_string,
+    _require_enum,
+    _require_vec3,
+)
+from minimappr.core.detector_family_config import DetectorFamily
+
+# 2 added the detector-family attempt kinds, ``detector_family`` and
+# ``onset_cluster``; a v1 manifest still parses (broadband, no onset cluster).
+SOLVE_PROVENANCE_SCHEMA_VERSION = 2
+SUPPORTED_SOLVE_PROVENANCE_SCHEMA_VERSIONS = frozenset({1, 2})
 SOLVE_PROVENANCE_FIELD = "solve_provenance"
-
-
-class SolveContractError(ValueError):
-    """A manifest's solve provenance or pair TDOAs break the wire contract."""
 
 
 class SolveAttemptKind(StrEnum):
@@ -30,11 +45,32 @@ class SolveAttemptKind(StrEnum):
     EVENT_TRIGGER_NOISE_FLOOR_RELATIVE = "event_trigger_noise_floor_relative"
     SCHEDULED_CLASSIFIER_RENDER = "scheduled_classifier_render"
     NOT_ATTEMPTED = "not_attempted"
+    # Schema 2 (detector families, use-case plan 0A).
+    EVENT_TRIGGER_IMPULSE = "event_trigger_impulse"
+    EVENT_TRIGGER_SUSTAINED_NARROWBAND = "event_trigger_sustained_narrowband"
+    # May update a track but never start one.
+    CONTINUOUS_SOURCE_CADENCE = "continuous_source_cadence"
+    # One cluster of an onset-clustered window; ``onset_cluster`` says which.
+    ONSET_CLUSTER = "onset_cluster"
 
 
+# Same set as Rust ``SolveAttemptKind::is_event_triggered``: these may start a
+# provisional track; cadence solves and scheduled renders may not.
 EVENT_TRIGGERED_ATTEMPT_KINDS = frozenset(
-    {SolveAttemptKind.EVENT_TRIGGER_ABSOLUTE_RMS, SolveAttemptKind.EVENT_TRIGGER_NOISE_FLOOR_RELATIVE}
+    {
+        SolveAttemptKind.EVENT_TRIGGER_ABSOLUTE_RMS,
+        SolveAttemptKind.EVENT_TRIGGER_NOISE_FLOOR_RELATIVE,
+        SolveAttemptKind.EVENT_TRIGGER_IMPULSE,
+        SolveAttemptKind.EVENT_TRIGGER_SUSTAINED_NARROWBAND,
+        SolveAttemptKind.ONSET_CLUSTER,
+    }
 )
+
+
+class OnsetClusterStatus(StrEnum):
+    ACCEPTED = "accepted"
+    TENTATIVE = "tentative"
+    ECHO = "echo"
 
 
 class SolveBufferScope(StrEnum):
@@ -148,6 +184,25 @@ class NodeTimingEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class OnsetClusterProvenance:
+    """``solve_provenance.onset_cluster``; siblings share ``analysis_window_id``."""
+
+    cluster_id: str
+    analysis_window_id: str
+    cluster_index: int
+    sibling_cluster_count: int
+    status: OnsetClusterStatus
+    onset_time_ns: int
+    member_count: int
+    independent_onset_count: int
+    band_min_hz: float
+    band_max_hz: float
+    analysis_window_start_ns: int
+    analysis_window_end_ns: int
+    loudest_node_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class SolveProvenance:
     schema_version: int
     solve_id: str
@@ -168,6 +223,9 @@ class SolveProvenance:
     window_center_time_ns: int
     window_seconds: float
     solve_sample_rate_hz: int
+    # Schema 2; a v1 manifest reads as broadband with no onset cluster.
+    detector_family: DetectorFamily = DetectorFamily.BROADBAND
+    onset_cluster: OnsetClusterProvenance | None = None
 
     @property
     def ordered_sensor_ids(self) -> list[str]:
@@ -223,10 +281,10 @@ def parse_rust_localization_solve(localization_payload: Any) -> RustLocalization
 def parse_solve_provenance(payload: Any) -> SolveProvenance:
     mapping = _require_mapping(payload, "solve_provenance")
     schema_version = _require_int(mapping, "schema_version")
-    if schema_version != SOLVE_PROVENANCE_SCHEMA_VERSION:
+    if schema_version not in SUPPORTED_SOLVE_PROVENANCE_SCHEMA_VERSIONS:
         raise SolveContractError(
             f"solve_provenance.schema_version {schema_version} is not supported "
-            f"(expected {SOLVE_PROVENANCE_SCHEMA_VERSION})"
+            f"(expected one of {sorted(SUPPORTED_SOLVE_PROVENANCE_SCHEMA_VERSIONS)})"
         )
     sensors = tuple(
         _parse_sensor_entry(entry, f"sensors[{index}]")
@@ -271,6 +329,34 @@ def parse_solve_provenance(payload: Any) -> SolveProvenance:
         window_center_time_ns=_require_int(mapping, "window_center_time_ns"),
         window_seconds=_require_finite_float(mapping, "window_seconds"),
         solve_sample_rate_hz=_require_int(mapping, "solve_sample_rate_hz"),
+        detector_family=(
+            DetectorFamily.BROADBAND
+            if mapping.get("detector_family") is None
+            else _require_enum(mapping, "detector_family", DetectorFamily)
+        ),
+        onset_cluster=(
+            None if mapping.get("onset_cluster") is None else _parse_onset_cluster(mapping["onset_cluster"])
+        ),
+    )
+
+
+def _parse_onset_cluster(payload: Any) -> OnsetClusterProvenance:
+    context = "onset_cluster"
+    mapping = _require_mapping(payload, context)
+    return OnsetClusterProvenance(
+        cluster_id=_require_nonempty_string(mapping, "cluster_id", context),
+        analysis_window_id=_require_nonempty_string(mapping, "analysis_window_id", context),
+        cluster_index=_require_int(mapping, "cluster_index", context),
+        sibling_cluster_count=_require_int(mapping, "sibling_cluster_count", context),
+        status=_require_enum(mapping, "status", OnsetClusterStatus, context),
+        onset_time_ns=_require_int(mapping, "onset_time_ns", context),
+        member_count=_require_int(mapping, "member_count", context),
+        independent_onset_count=_require_int(mapping, "independent_onset_count", context),
+        band_min_hz=_require_finite_float(mapping, "band_min_hz", context),
+        band_max_hz=_require_finite_float(mapping, "band_max_hz", context),
+        analysis_window_start_ns=_require_int(mapping, "analysis_window_start_ns", context),
+        analysis_window_end_ns=_require_int(mapping, "analysis_window_end_ns", context),
+        loudest_node_id=_optional_string(mapping, "loudest_node_id", context),
     )
 
 
@@ -372,108 +458,3 @@ def _parse_node_timing(payload: Any, context: str) -> NodeTimingEvidence:
         or 0,
         timeline_drift_slew_count=_optional_int(mapping, "timeline_drift_slew_count", context, require_key=False) or 0,
     )
-
-
-# --- strict scalar readers ------------------------------------------------------
-
-
-def _require_mapping(value: Any, context: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise SolveContractError(f"{context} must be an object")
-    return value
-
-
-def _require_key(mapping: dict[str, Any], key: str, context: str = "solve_provenance") -> Any:
-    if key not in mapping:
-        raise SolveContractError(f"{context}.{key} is missing")
-    return mapping[key]
-
-
-def _require_list(mapping: dict[str, Any], key: str, context: str = "solve_provenance") -> list[Any]:
-    value = _require_key(mapping, key, context)
-    if not isinstance(value, list):
-        raise SolveContractError(f"{context}.{key} must be a list")
-    return value
-
-
-def _is_json_integer(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _require_int(mapping: dict[str, Any], key: str, context: str = "solve_provenance") -> int:
-    value = _require_key(mapping, key, context)
-    if not _is_json_integer(value):
-        raise SolveContractError(f"{context}.{key} must be an integer")
-    return value
-
-
-def _optional_int(
-    mapping: dict[str, Any], key: str, context: str = "solve_provenance", *, require_key: bool = True
-) -> int | None:
-    value = _require_key(mapping, key, context) if require_key else mapping.get(key)
-    if value is None:
-        return None
-    if not _is_json_integer(value):
-        raise SolveContractError(f"{context}.{key} must be an integer or null")
-    return value
-
-
-def _require_sensor_index(value: Any, sensor_count: int, context: str) -> int:
-    if not _is_json_integer(value) or not 0 <= value < sensor_count:
-        raise SolveContractError(f"{context} = {value!r} does not index this solve's {sensor_count} sensors")
-    return value
-
-
-def _require_finite_float(mapping: dict[str, Any], key: str, context: str = "solve_provenance") -> float:
-    value = _require_key(mapping, key, context)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise SolveContractError(f"{context}.{key} must be a finite number")
-    return float(value)
-
-
-def _optional_finite_float(
-    mapping: dict[str, Any], key: str, context: str, *, require_key: bool = False
-) -> float | None:
-    value = _require_key(mapping, key, context) if require_key else mapping.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise SolveContractError(f"{context}.{key} must be a finite number or null")
-    return float(value)
-
-
-def _require_nonempty_string(mapping: dict[str, Any], key: str, context: str = "solve_provenance") -> str:
-    value = _require_key(mapping, key, context)
-    if not isinstance(value, str) or not value:
-        raise SolveContractError(f"{context}.{key} must be a non-empty string")
-    return value
-
-
-def _optional_string(mapping: dict[str, Any], key: str, context: str = "solve_provenance") -> str | None:
-    value = _require_key(mapping, key, context)
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value:
-        raise SolveContractError(f"{context}.{key} must be a non-empty string or null")
-    return value
-
-
-def _require_enum(mapping: dict[str, Any], key: str, enum_type: type[StrEnum], context: str = "solve_provenance"):
-    value = _require_key(mapping, key, context)
-    try:
-        return enum_type(value)
-    except ValueError as exc:
-        allowed = sorted(member.value for member in enum_type)
-        raise SolveContractError(f"{context}.{key} = {value!r} is not one of {allowed}") from exc
-
-
-def _require_vec3(mapping: dict[str, Any], key: str, context: str) -> tuple[float, float, float]:
-    value = _require_key(mapping, key, context)
-    if not isinstance(value, list) or len(value) != 3:
-        raise SolveContractError(f"{context}.{key} must be [x, y, z]")
-    components = []
-    for component in value:
-        if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(component):
-            raise SolveContractError(f"{context}.{key} must hold finite numbers")
-        components.append(float(component))
-    return (components[0], components[1], components[2])

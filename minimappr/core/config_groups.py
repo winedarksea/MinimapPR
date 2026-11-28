@@ -61,6 +61,11 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_trigger_noise_floor_relative_db",
             "localization_trigger_short_block_excess_enabled",
             "localization_trigger_short_block_seconds",
+            # --- use-case plan 0A --- detector families (core/detector_family_settings.py)
+            "localization_detector_family_policies",
+            "localization_impulse_family_enabled",
+            "localization_sustained_narrowband_family_enabled",
+            "localization_continuous_source_cadence_enabled",
         ),
     ),
     (
@@ -112,6 +117,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_event_span_clock_margin_sigma",
             "localization_event_span_max_cross_node_lag_seconds",
             "localization_coverage_max_pending_per_buffer",
+            "localization_recent_event_solve_ledger_max_entries",  # use-case plan 0A
             # --- Field Mode W2-onset-srp ---
             "localization_onset_clustering_enabled",
             "onset_analysis_pre_trigger_seconds",
@@ -284,6 +290,12 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "detection_min_confidence",
             "taxonomy_config_path",
             "point_network_clip_classification_enabled",  # localization overhaul
+            # --- use-case plan 0A --- event clips + score pooling
+            "classifier_event_clip_enabled",
+            "classifier_event_clip_seconds",
+            "classifier_event_clip_pre_onset_seconds",
+            "classifier_event_clip_min_interval_seconds",
+            "classifier_score_pooling",
         ),
     ),
     (

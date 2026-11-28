@@ -17,6 +17,10 @@ import numpy as np
 from minimappr.classifiers.factory import create_context_classifier
 from minimappr.classifiers.routing import CONTEXT_LOCALIZED_RENDER
 from minimappr.config import Settings
+from minimappr.sidecar_classifier_helper_protocol import (
+    classifier_helper_response,
+    parse_classifier_helper_request,
+)
 
 
 def _decode_pcm16le_mono(path: Path) -> np.ndarray:
@@ -61,25 +65,25 @@ def main() -> None:
             try:
                 payload = json.loads(line)
                 request_id = int(payload["request_id"])
-                sample_rate_hz = int(payload["sample_rate_hz"])
-                if "pcm16le_b64" in payload:
-                    pcm16le_bytes = base64.b64decode(str(payload["pcm16le_b64"]))
-                    audio = _decode_pcm16le_mono_bytes(pcm16le_bytes)
+                request = parse_classifier_helper_request(payload)
+                if request.pcm16le_b64 is not None:
+                    audio = _decode_pcm16le_mono_bytes(base64.b64decode(request.pcm16le_b64))
                 else:
-                    pcm16le_path = Path(str(payload["pcm16le_path"]))
-                    audio = _decode_pcm16le_mono(pcm16le_path)
+                    audio = _decode_pcm16le_mono(Path(str(request.pcm16le_path)))
                 classification = classifier.classify(
                     audio,
-                    sample_rate_hz,
+                    request.sample_rate_hz,
                 )
+                # Protocol v2 pooling / segment rows land with plan 1D; until
+                # then a v2 request is answered truthfully as mean, no rows.
                 _emit_response(
-                    {
-                        "request_id": request_id,
-                        "label": classification.label,
-                        "label_confidence": classification.confidence,
-                        "scores": classification.scores,
-                        "features": _json_safe_features(classification.features),
-                    }
+                    classifier_helper_response(
+                        request,
+                        label=classification.label,
+                        confidence=classification.confidence,
+                        scores=classification.scores,
+                        features=_json_safe_features(classification.features),
+                    )
                 )
             except Exception as exc:  # noqa: BLE001
                 _emit_response(

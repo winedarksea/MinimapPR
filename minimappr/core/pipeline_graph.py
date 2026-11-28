@@ -270,6 +270,7 @@ def build_pipeline_graph(
             if settings.omni_scan_clearest_channel_gate_enabled:
                 gate_params.append(_param("Omni gate channel", "clearest", "omni_scan_clearest_channel_gate_enabled"))
             gate_params.extend(_settings_params(settings, _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS))
+            gate_params.extend(_settings_params(settings, _DETECTOR_FAMILY_GATE_PARAM_SPECS))
             add_node(
                 id=gate_id,
                 stage=PipelineStageKind.GATE,
@@ -422,6 +423,7 @@ def build_pipeline_graph(
             ),
             *_settings_params(settings, _EVENT_SPAN_GEOMETRY_PARAM_SPECS),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS),
+            *_settings_params(settings, _DETECTOR_FAMILY_SOLVE_PARAM_SPECS),
         ],
         status=_solve_status(metrics, fusion_available),
         link="/settings/config#localization",
@@ -739,6 +741,23 @@ _LOCALIZATION_OVERHAUL_TRACKING_PARAM_SPECS: tuple[tuple[str, str, str], ...] = 
 )
 _LOCALIZATION_OVERHAUL_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Point-network clip", "point_network_clip_classification_enabled", ""),
+)
+# --- use-case plan 0A --- detector families, event clips, score pooling
+_DETECTOR_FAMILY_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Impulse family", "localization_impulse_family_enabled", ""),
+    ("Sustained narrowband family", "localization_sustained_narrowband_family_enabled", ""),
+    ("Continuous-source cadence", "localization_continuous_source_cadence_enabled", ""),
+    ("Family policy overrides", "localization_detector_family_policies", ""),
+)
+_DETECTOR_FAMILY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Recent event solves kept", "localization_recent_event_solve_ledger_max_entries", ""),
+)
+_DETECTOR_FAMILY_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Event clips", "classifier_event_clip_enabled", ""),
+    ("Event clip length", "classifier_event_clip_seconds", " s"),
+    ("Event clip pre-onset", "classifier_event_clip_pre_onset_seconds", " s"),
+    ("Event clip min interval", "classifier_event_clip_min_interval_seconds", " s"),
+    ("Score pooling", "classifier_score_pooling", ""),
 )
 
 
@@ -1128,6 +1147,7 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
         params=[
             _param("Ordering", priority_enabled, "classification_priority_enabled"),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_CLASSIFICATION_PARAM_SPECS),
+            *_settings_params(settings, _DETECTOR_FAMILY_CLASSIFICATION_PARAM_SPECS),
             _param(
                 "Track radius",
                 float(settings.classification_priority_track_radius_m),

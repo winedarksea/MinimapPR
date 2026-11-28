@@ -23,6 +23,7 @@ from minimappr.core.entity_reporting_config import (
     entity_reporting_setting_errors,
 )
 # --- end Field Mode W3-entity ---
+from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
 from minimappr.core.position_observation_config import (
@@ -1897,6 +1898,32 @@ class Settings:
         overhaul_defaults.DEFAULT_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED
     )
     # --- end localization overhaul ---
+    # --- use-case plan 0A: detector families, event clips, score pooling ---
+    # Meanings and defaults: core/detector_family_settings.py (all off / today's
+    # behaviour). Forwarded to the Rust sidecar as MINIMAPPR_<KEY>.
+    localization_detector_family_policies: dict = field(
+        default_factory=detector_family_defaults.default_localization_detector_family_policies
+    )
+    localization_impulse_family_enabled: bool = detector_family_defaults.DEFAULT_LOCALIZATION_IMPULSE_FAMILY_ENABLED
+    localization_sustained_narrowband_family_enabled: bool = (
+        detector_family_defaults.DEFAULT_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED
+    )
+    localization_continuous_source_cadence_enabled: bool = (
+        detector_family_defaults.DEFAULT_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED
+    )
+    classifier_event_clip_enabled: bool = detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_ENABLED
+    classifier_event_clip_seconds: float = detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_SECONDS
+    classifier_event_clip_pre_onset_seconds: float = (
+        detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS
+    )
+    classifier_event_clip_min_interval_seconds: float = (
+        detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS
+    )
+    classifier_score_pooling: str = detector_family_defaults.DEFAULT_CLASSIFIER_SCORE_POOLING.value
+    localization_recent_event_solve_ledger_max_entries: int = (
+        detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES
+    )
+    # --- end use-case plan 0A ---
 
     node_audio_overrides: dict = field(default_factory=dict)
 
@@ -2448,6 +2475,9 @@ class Settings:
         localization_overhaul_errors = localization_overhaul_setting_errors(self)
         if localization_overhaul_errors:
             raise ValueError("; ".join(localization_overhaul_errors))
+        detector_family_errors = detector_family_defaults.detector_family_setting_errors(self)
+        if detector_family_errors:
+            raise ValueError("; ".join(detector_family_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -3630,6 +3660,48 @@ class Settings:
                 overhaul_defaults.DEFAULT_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED,
             ),
             # --- end localization overhaul ---
+            # --- use-case plan 0A ---
+            localization_detector_family_policies=_env_json_dict(
+                "MINIMAPPR_LOCALIZATION_DETECTOR_FAMILY_POLICIES",
+                detector_family_defaults.default_localization_detector_family_policies(),
+            ),
+            localization_impulse_family_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_IMPULSE_FAMILY_ENABLED",
+                detector_family_defaults.DEFAULT_LOCALIZATION_IMPULSE_FAMILY_ENABLED,
+            ),
+            localization_sustained_narrowband_family_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED",
+                detector_family_defaults.DEFAULT_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED,
+            ),
+            localization_continuous_source_cadence_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED",
+                detector_family_defaults.DEFAULT_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED,
+            ),
+            classifier_event_clip_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_ENABLED",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_ENABLED,
+            ),
+            classifier_event_clip_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_SECONDS",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_SECONDS,
+            ),
+            classifier_event_clip_pre_onset_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS,
+            ),
+            classifier_event_clip_min_interval_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS,
+            ),
+            classifier_score_pooling=_env_str(
+                "MINIMAPPR_CLASSIFIER_SCORE_POOLING",
+                detector_family_defaults.DEFAULT_CLASSIFIER_SCORE_POOLING.value,
+            ),
+            localization_recent_event_solve_ledger_max_entries=_env_int(
+                "MINIMAPPR_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES",
+                detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES,
+            ),
+            # --- end use-case plan 0A ---
         )
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
@@ -3849,6 +3921,10 @@ class Settings:
     # ── end BirdNET+ V3.0 ──
 
     # --- Field Mode W2-onset-srp ---
+    def detector_family_policy_set(self):
+        """Every detector family's resolved policy (core/detector_family_config.py)."""
+        return detector_family_defaults.detector_family_policy_set_from_settings(self)
+
     def onset_srp_clustering_config(self) -> OnsetSrpClusteringConfig:
         return OnsetSrpClusteringConfig(
             enabled=self.localization_onset_clustering_enabled,

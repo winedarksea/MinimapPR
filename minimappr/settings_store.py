@@ -418,6 +418,18 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_event_span_max_cross_node_lag_seconds": float,
     "localization_coverage_max_pending_per_buffer": int,
     # --- end localization overhaul ---
+    # --- use-case plan 0A (core/detector_family_settings.py) ---
+    "localization_detector_family_policies": dict,
+    "localization_impulse_family_enabled": bool,
+    "localization_sustained_narrowband_family_enabled": bool,
+    "localization_continuous_source_cadence_enabled": bool,
+    "classifier_event_clip_enabled": bool,
+    "classifier_event_clip_seconds": float,
+    "classifier_event_clip_pre_onset_seconds": float,
+    "classifier_event_clip_min_interval_seconds": float,
+    "classifier_score_pooling": str,
+    "localization_recent_event_solve_ledger_max_entries": int,
+    # --- end use-case plan 0A ---
 }
 
 

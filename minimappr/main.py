@@ -56,6 +56,11 @@ from minimappr.classifiers.birdnet_threshold_set import birdnet_cutover_setting_
 from minimappr.classifiers.birdnet_v3_label_migration import birdnet_v3_rule_transform
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.config_groups import group_flat_config
+from minimappr.core.detector_family_settings import (
+    DETECTOR_FAMILY_SETTING_KEYS,
+    detector_family_flat_config_entries,
+    detector_family_patch_errors,
+)
 from minimappr.core.localization_overhaul_config import (
     LOCALIZATION_OVERHAUL_SETTING_KEYS,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -3443,6 +3448,7 @@ async def get_config(request: Request) -> dict:
         "fusion_drop_on_backpressure": settings.fusion_drop_on_backpressure,
         "fusion_offline_replay_mode": settings.fusion_offline_replay_mode,
         **localization_overhaul_flat_config_entries(settings),
+        **detector_family_flat_config_entries(settings),
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -3578,6 +3584,13 @@ _SIDECAR_RESTART_REQUIRED_KEYS = {
     *(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key)),
     # Localization overhaul: forwarded to the sidecar as MINIMAPPR_<KEY> at spawn.
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS),
+    # Use-case plan 0A: detector-family keys and the onset_* JSON env, read at spawn.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in DETECTOR_FAMILY_SETTING_KEYS),
+    *(
+        key
+        for key in CONFIG_PATCH_ALLOWLIST
+        if key.startswith("onset_") or key == "localization_onset_clustering_enabled"
+    ),
 }
 
 
@@ -4135,6 +4148,7 @@ async def patch_config(request: Request) -> dict:
     # --- end Field Mode W3-birdnet-cutover ---
     errors.extend(entity_reporting_patch_errors(coerced, settings))  # Field Mode W3-entity
     errors.extend(_localization_overhaul_patch_errors(coerced, settings))
+    errors.extend(detector_family_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:

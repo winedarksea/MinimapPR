@@ -9,6 +9,10 @@ from typing import Any, Literal
 
 import numpy as np
 
+from minimappr.api.classifier_render_clip_contract import (
+    ClassifierClipKind,
+    parse_classifier_render_clip_fields,
+)
 from minimappr.api.journal_reader import JournalPayloadHandle
 from minimappr.api.rust_localization_solve_contract import RustLocalizationSolve
 from minimappr.api.rust_solve_contract_degradation import parse_rust_localization_solve_or_degrade
@@ -23,6 +27,7 @@ from minimappr.api.rust_manifest_value_coercion import (
     optional_nonnegative_float,
 )
 from minimappr.core.audio_buffer import AudioCoverageStats
+from minimappr.core.detector_family_config import DetectorFamily
 from minimappr.models import (
     ClassificationResult,
     EnvironmentSampleIn,
@@ -68,6 +73,11 @@ class LocalizedClassifierRenderRequest:
     render_kind: str | None = None
     render_start_ns: int | None = None
     render_end_ns: int | None = None
+    # What the render's audio is (classifier_render_clip_contract.py); absent
+    # on the wire = a survey render of a broadband solve.
+    clip_kind: ClassifierClipKind = ClassifierClipKind.SURVEY
+    detector_family: DetectorFamily = DetectorFamily.BROADBAND
+    clip_start_ns: int | None = None
     fallback_reason: str | None = None
     audio_quality: AudioCoverageStats | None = None
     authoritative_classification: ClassificationResult | None = None
@@ -150,6 +160,7 @@ def load_localized_render_manifest_bundle(
         birdnet_payload = paired_classifier_manifest_payload.get("birdnet")
     birdnet_payload = birdnet_payload if isinstance(birdnet_payload, dict) else {}
     render_kind = optional_nonempty_string(classifier_render_payload.get("render_kind"))
+    clip_fields = parse_classifier_render_clip_fields(classifier_render_payload)
     fallback_reason = optional_nonempty_string(
         birdnet_payload.get("fallback_reason")
         or classifier_render_payload.get("fallback_reason")
@@ -231,6 +242,9 @@ def load_localized_render_manifest_bundle(
             ),
             render_start_ns=optional_int(classifier_render_payload.get("render_start_ns")),
             render_end_ns=optional_int(classifier_render_payload.get("render_end_ns")),
+            clip_kind=clip_fields.clip_kind,
+            detector_family=clip_fields.detector_family,
+            clip_start_ns=clip_fields.clip_start_ns,
             fallback_reason=fallback_reason,
             audio_quality=audio_quality,
             authoritative_classification=authoritative_classification,
