@@ -122,8 +122,13 @@ impl RelayLinkState {
             RelayClientEvent::TunnelledEnvelopeReceived { sender, envelope } => {
                 // The seal authenticates the relay sender; the envelope's own
                 // sender field must agree or a member could speak for another.
+                // Star topology as on the LAN: a joiner hears only the host.
+                // The relay forwards member-to-member frames, so without this
+                // any key holder could answer a fresh joiner's Hello first and
+                // become its host, or forge host log appends.
+                let sender_allowed = is_host || self.session.host_peer_id() == Some(sender.0);
                 match read_lan_envelope_routing(envelope.clone()) {
-                    Ok(routing) if routing.sender_node_id == sender.0 => {
+                    Ok(routing) if sender_allowed && routing.sender_node_id == sender.0 => {
                         self.counters.envelopes_received += 1;
                         events.push(FieldRelayLinkEvent::EnvelopeReceived { envelope });
                     }

@@ -304,7 +304,7 @@ impl RelayClientSession {
         let lifetime = abandon_after_milliseconds
             .unwrap_or(self.config.default_clip_abandon_after_milliseconds);
         self.scheduler
-            .enqueue_clip(recipient.0, chunks, now_milliseconds + lifetime)?;
+            .enqueue_clip(recipient.0, chunks, now_milliseconds.saturating_add(lifetime))?;
         Ok(())
     }
 

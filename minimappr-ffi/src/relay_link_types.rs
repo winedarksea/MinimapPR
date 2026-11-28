@@ -147,7 +147,8 @@ pub struct FieldRelayLinkStatus {
     /// Dropped by `queue_envelope` while the link was not ready (LAN parity:
     /// durable state rides the event log, which catches up on rejoin).
     pub envelopes_dropped_link_not_ready: u64,
-    /// Authentic envelopes whose inner sender is not the relay sender.
+    /// Authentic envelopes whose inner sender is not the relay sender, or
+    /// (joiner) whose relay sender is not the host.
     pub envelopes_dropped_sender_mismatch: u64,
     pub relay_frames_received: u64,
     pub authentication_failures: u64,

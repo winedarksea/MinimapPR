@@ -126,7 +126,9 @@ impl RelayClientSession {
                 self.scheduler_mut().enqueue_clip(
                     recipient_peer_id,
                     chunks,
-                    now_milliseconds + abandon_after_milliseconds,
+                    // Saturating: a shell passing u64::MAX for "never" must
+                    // not wrap to an already-past deadline (or panic in debug).
+                    now_milliseconds.saturating_add(abandon_after_milliseconds),
                 )?;
             }
         }

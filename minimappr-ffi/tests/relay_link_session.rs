@@ -185,6 +185,22 @@ fn clip_sized_bulk_envelope_is_chunked_and_reassembled_both_ways() {
 }
 
 #[test]
+fn a_joiner_hears_only_the_host_even_from_another_key_holder() {
+    let (mut relay, _code) = ready_session(&[FIRST_JOINER_NODE_ID, SECOND_JOINER_NODE_ID]);
+    // The relay forwards member-to-member frames; the second joiner seals a
+    // well-formed envelope straight to the first and one broadcast.
+    let direct = envelope_from(SECOND_JOINER_NODE_ID, FIRST_JOINER_NODE_ID, 32);
+    let broadcast = envelope_from(SECOND_JOINER_NODE_ID, u32::MAX, 32);
+    let second_joiner = relay.link(SECOND_JOINER_NODE_ID);
+    second_joiner.queue_envelope(Some(FIRST_JOINER_NODE_ID), direct, false, 0).unwrap();
+    second_joiner.queue_envelope(Some(u32::MAX), broadcast.clone(), false, 0).unwrap();
+    relay.pump(STEP_MS);
+    assert!(received_envelopes(&relay.take_events(FIRST_JOINER_NODE_ID)).is_empty());
+    assert_eq!(relay.link(FIRST_JOINER_NODE_ID).status().envelopes_dropped_sender_mismatch, 2);
+    assert_eq!(received_envelopes(&relay.take_events(HOST_NODE_ID)), vec![broadcast], "the host still hears every member");
+}
+
+#[test]
 fn five_wrong_codes_retire_the_code_and_a_reissued_code_works() {
     let mut relay = InMemoryRelay::new(BENCH_RELAY_LIMITS);
     let host = host_link();
