@@ -112,6 +112,7 @@
       "min_confidence": 0.5,
       "keep_embeddings": false,
       "min_frame_fraction": 0.2,
+      "min_winning_frame_count": 2,
       "model_path": "data/models/drone_head.onnx"
      },
      "stt": {
@@ -143,6 +144,11 @@
       "interval_seconds": 30.0,
       "window_seconds": 21.0,
       "min_rms": 0.001
+     },
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ]
      },
      "field_phone": {
       "run": [
@@ -1539,6 +1545,212 @@
     "triggers": []
    },
    "accepted": true
+  },
+  {
+   "name": "continuous_clip_with_interval",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "min_winning_frame_count": 2
+     }
+    },
+    "contexts": {
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ],
+      "interval_seconds": 2.0
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding"
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "continuous_clip_with_min_rms",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "min_winning_frame_count": 2
+     }
+    },
+    "contexts": {
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ],
+      "min_rms": 0.001
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding"
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "drone_head_min_winning_frame_count_zero",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "min_winning_frame_count": 0
+     }
+    },
+    "contexts": {
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding"
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "drone_head_min_winning_frame_count_negative",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "min_winning_frame_count": -1
+     }
+    },
+    "contexts": {
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding"
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "drone_head_min_winning_frame_count_fractional",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "min_winning_frame_count": 1.5
+     }
+    },
+    "contexts": {
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding"
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": false
+  },
+  {
+   "name": "drone_head_min_winning_frame_count_three",
+   "document": {
+    "version": 1,
+    "classifiers": {
+     "yamnet": {
+      "backend": "yamnet",
+      "min_confidence": 0.25,
+      "keep_embeddings": true
+     },
+     "drone_head": {
+      "backend": "drone_head",
+      "min_confidence": 0.5,
+      "min_winning_frame_count": 3
+     }
+    },
+    "contexts": {
+     "continuous_clip": {
+      "run": [
+       "yamnet"
+      ]
+     }
+    },
+    "chains": [
+     {
+      "id": "drone_head",
+      "after": "yamnet",
+      "input": "embedding"
+     }
+    ],
+    "triggers": []
+   },
+   "accepted": true
   }
  ],
  "embedding_head_frame_vote_cases": [
@@ -2033,6 +2245,285 @@
    "expected_confidence": 0.8500000238418579,
    "expected_frame_fractions": {
     "drone": 1.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "short_clip_one_of_four_fraction_only",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0,
+    "min_winning_frame_count": 1
+   },
+   "frame_probabilities": [
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.234375,
+   "expected_frame_fractions": {
+    "drone": 0.25,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "short_clip_one_of_four_needs_two",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0,
+    "min_winning_frame_count": 2
+   },
+   "frame_probabilities": [
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ]
+   ],
+   "expected_label": "unknown",
+   "expected_confidence": 0.0,
+   "expected_frame_fractions": {
+    "drone": 0.25,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "short_clip_two_of_four_needs_two",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0,
+    "min_winning_frame_count": 2
+   },
+   "frame_probabilities": [
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.40625,
+   "expected_frame_fractions": {
+    "drone": 0.5,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "short_clip_rule_capped_at_one_frame",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0,
+    "min_winning_frame_count": 3
+   },
+   "frame_probabilities": [
+    [
+     0.125,
+     0.75,
+     0.125
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.75,
+   "expected_frame_fractions": {
+    "drone": 1.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "short_clip_rule_capped_two_of_two",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0,
+    "min_winning_frame_count": 3
+   },
+   "frame_probabilities": [
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.125,
+     0.75,
+     0.125
+    ]
+   ],
+   "expected_label": "drone",
+   "expected_confidence": 0.75,
+   "expected_frame_fractions": {
+    "drone": 1.0,
+    "coyote": 0.0
+   }
+  },
+  {
+   "name": "short_clip_rule_long_clip_fraction_governs",
+   "labels": [
+    "ambient",
+    "drone",
+    "coyote"
+   ],
+   "negative_label": null,
+   "config": {
+    "min_confidence": 0.5,
+    "min_frame_fraction": 0.2,
+    "ambient_margin": 0.0,
+    "min_mean_confidence": 0.0,
+    "min_winning_frame_count": 2
+   },
+   "frame_probabilities": [
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.125,
+     0.75,
+     0.125
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ],
+    [
+     0.875,
+     0.0625,
+     0.0625
+    ]
+   ],
+   "expected_label": "unknown",
+   "expected_confidence": 0.0,
+   "expected_frame_fractions": {
+    "drone": 0.16666666666666666,
     "coyote": 0.0
    }
   }

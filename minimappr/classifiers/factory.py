@@ -56,10 +56,17 @@ def create_context_classifier(
     settings: Settings,
     context: str,
     routing: RoutingConfig | None = None,
+    *,
+    built_members_by_id: dict[str, AudioClassifier | None] | None = None,
 ) -> AudioClassifier:
+    """``built_members_by_id`` shares member instances between contexts built
+    together (``create_context_classifiers``): a member's chains are global to
+    the routing config, so one built member serves every context naming it."""
     if routing is None:
         routing = load_routing(settings)
     _warn_on_legacy_chain_config(settings)
+    if built_members_by_id is None:
+        built_members_by_id = {}
 
     context_spec = routing.context(context)
     members: list[CompositeMember] = []
@@ -67,7 +74,11 @@ def create_context_classifier(
         spec = routing.classifiers.get(member_id)
         if spec is None:
             continue
-        classifier = _build_member(spec, settings, routing.chains_for_member(member_id), routing)
+        if member_id not in built_members_by_id:
+            built_members_by_id[member_id] = _build_member(
+                spec, settings, routing.chains_for_member(member_id), routing
+            )
+        classifier = built_members_by_id[member_id]
         if classifier is None:
             continue
         members.append(CompositeMember(member_id=member_id, classifier=classifier))
@@ -86,6 +97,24 @@ def create_context_classifier(
     for member in members:
         priority_labels |= getattr(member.classifier, "PRIORITY_LABELS", frozenset())
     return CompositeClassifier(members, priority_labels=priority_labels)
+
+
+def create_context_classifiers(
+    settings: Settings,
+    contexts: tuple[str, ...],
+    routing: RoutingConfig | None = None,
+) -> dict[str, AudioClassifier]:
+    """One classifier per context, sharing member instances (one YAMNet model
+    in memory however many contexts run it)."""
+    if routing is None:
+        routing = load_routing(settings)
+    built_members_by_id: dict[str, AudioClassifier | None] = {}
+    return {
+        context: create_context_classifier(
+            settings, context, routing, built_members_by_id=built_members_by_id
+        )
+        for context in contexts
+    }
 
 
 # --- Field Mode W3-birdnet-cutover ---
@@ -305,6 +334,9 @@ def _build_backend(
                 min_mean_confidence=(
                     spec.min_mean_confidence if spec.min_mean_confidence is not None else 0.0
                 ),
+                min_winning_frame_count=(
+                    spec.min_winning_frame_count if spec.min_winning_frame_count is not None else 1
+                ),
                 expected_preprocessing_fingerprint=profile_fingerprint(yamnet_profile),
             )
         except PreprocessingProfileMismatchError:
@@ -411,4 +443,4 @@ def _create_heuristic(settings: Settings) -> HeuristicClassifier:
     )
 
 
-__all__ = ["create_classifier", "create_context_classifier"]
+__all__ = ["create_classifier", "create_context_classifier", "create_context_classifiers"]

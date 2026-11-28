@@ -20,8 +20,9 @@ audio and its labels. This collaborator, flag ``onset_attribution_enabled``
 
 Only the render node's band SNR exists on this path, so the SNR-gradient tier
 never settles a contested cluster (no cross-node spreading fit): LOCO decides
-or the cluster stays unlabelled. Event clips (``clip_kind = event``) bind to
-their own solve and never come here. A render whose labels bind no cluster is
+or the cluster stays unlabelled. Event and continuous-source clips
+(``clip_kind = event`` / ``continuous``) bind to their own solve and never
+come here. A render whose labels bind no cluster is
 reported exactly as before; one whose top label binds no cluster also keeps
 its own detection.
 """
@@ -223,7 +224,7 @@ class SidecarOnsetClusterAttribution:
     ) -> list[RenderLabelAssignment] | None:
         """The render's detections, one per labelled cluster (plus its own when its
         top label bound no cluster); ``None`` = report the render as before."""
-        if not self.enabled or payload.clip_kind is ClassifierClipKind.EVENT:
+        if not self.enabled or payload.clip_kind is not ClassifierClipKind.SURVEY:
             return None
         clip_start_ns = render_clip_start_ns(payload)
         if clip_start_ns is None or payload.sample_rate_hz <= 0 or normalized_audio.size == 0:

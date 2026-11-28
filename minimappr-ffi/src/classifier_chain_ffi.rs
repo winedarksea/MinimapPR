@@ -186,6 +186,8 @@ pub fn embedding_head_clip_decision(
         min_frame_fraction: gates.min_frame_fraction.unwrap_or(defaults.min_frame_fraction),
         ambient_margin: gates.ambient_margin.unwrap_or(defaults.ambient_margin),
         min_mean_confidence: gates.min_mean_confidence.unwrap_or(defaults.min_mean_confidence),
+        // Not a phone gate yet: a phone's 3 s window (6 frames) is past the short-clip range.
+        min_winning_frame_count: defaults.min_winning_frame_count,
     };
     let decision = chain::embedding_head_clip_decision(&frame_probabilities, &label_set, &config).map_err(chain_error)?;
     Ok(FieldEmbeddingHeadClipDecision {

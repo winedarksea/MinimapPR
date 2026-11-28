@@ -23,8 +23,10 @@
 //!
 //! Downstream: attempt kind `continuous_source_cadence` is not an event
 //! trigger, so the solve is never remembered for covering renders and never
-//! gets an event classifier clip (no extra helper load); Python's position
-//! observation lets it update a track but never start one.
+//! gets an event classifier clip; with `classifier_continuous_clip_enabled`
+//! a rate-limited cadence solve gets a continuous clip instead (plan 3E,
+//! `dsp_continuous_classifier_clip`). Python's position observation lets a
+//! cadence solve update a track but never start one.
 
 use std::collections::HashMap;
 

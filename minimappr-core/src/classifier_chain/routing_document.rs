@@ -22,8 +22,16 @@ pub const CONTEXT_OMNI_CONTINUOUS: &str = "omni_continuous";
 /// Phone-only context: validated and served by the server, executed only on
 /// Field Mode phones (routing_field_phone_context.py).
 pub const CONTEXT_FIELD_PHONE: &str = "field_phone";
-pub const KNOWN_CONTEXTS: [&str; 4] =
-    [CONTEXT_DETECTION_TRIGGER, CONTEXT_LOCALIZED_RENDER, CONTEXT_OMNI_CONTINUOUS, CONTEXT_FIELD_PHONE];
+/// Server context for continuous-source clips (routing_continuous_clip_context.py);
+/// parsed so a full server document validates on a phone.
+pub const CONTEXT_CONTINUOUS_CLIP: &str = "continuous_clip";
+pub const KNOWN_CONTEXTS: [&str; 5] = [
+    CONTEXT_DETECTION_TRIGGER,
+    CONTEXT_LOCALIZED_RENDER,
+    CONTEXT_OMNI_CONTINUOUS,
+    CONTEXT_FIELD_PHONE,
+    CONTEXT_CONTINUOUS_CLIP,
+];
 
 /// Every server backend (routing.py `KNOWN_BACKENDS`), so a full server
 /// document parses here even though phones run only a subset.
@@ -65,6 +73,10 @@ pub struct ClassifierMemberSpec {
     /// Drone-head gate: the reported clip mean must clear this floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_mean_confidence: Option<f64>,
+    /// Drone-head short-clip rule: frames a positive class must win, capped
+    /// at the clip's frame count (None = backend default 1 = fraction only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_winning_frame_count: Option<u32>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     pub keep_embeddings: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

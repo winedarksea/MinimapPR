@@ -38,11 +38,30 @@ impl Default for ClassifierEventClipConfig {
     }
 }
 
+/// Continuous-source classifier clips (plan 3E); off = cadence solves are
+/// never classified. Needs the continuous-source family enabled too.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassifierContinuousClipConfig {
+    pub enabled: bool,
+    /// Minimum clip-end time between two continuous clips of one dispatch gate.
+    pub min_interval_seconds: f64,
+}
+
+impl Default for ClassifierContinuousClipConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_interval_seconds: 2.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetectorFamilyLaunchConfig {
     /// Every family's resolved policy (enable flags applied).
     pub policies: DetectorFamilyPolicySet,
     pub classifier_event_clip: ClassifierEventClipConfig,
+    pub classifier_continuous_clip: ClassifierContinuousClipConfig,
     /// Global pooling; a family policy's `classifier_score_pooling` wins.
     pub classifier_score_pooling: ClassifierScorePooling,
     /// Event solves a buffer remembers for covering renders (plan 1E ledger).
@@ -58,6 +77,7 @@ impl Default for DetectorFamilyLaunchConfig {
         Self {
             policies: DetectorFamilyPolicySet::default(),
             classifier_event_clip: ClassifierEventClipConfig::default(),
+            classifier_continuous_clip: ClassifierContinuousClipConfig::default(),
             classifier_score_pooling: ClassifierScorePooling::Mean,
             localization_recent_event_solve_ledger_max_entries: 16,
             classifier_include_segment_rows: false,
@@ -126,6 +146,21 @@ pub struct DetectorFamilyArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    classifier_continuous_clip_enabled: bool,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS",
+        default_value_t = 2.0
+    )]
+    classifier_continuous_clip_min_interval_seconds: f64,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_CLASSIFIER_SCORE_POOLING",
         default_value = "mean",
         value_parser = parse_classifier_score_pooling
@@ -166,6 +201,10 @@ impl DetectorFamilyArgs {
                 clip_seconds: self.classifier_event_clip_seconds,
                 pre_onset_seconds: self.classifier_event_clip_pre_onset_seconds,
                 min_interval_seconds: self.classifier_event_clip_min_interval_seconds,
+            },
+            classifier_continuous_clip: ClassifierContinuousClipConfig {
+                enabled: self.classifier_continuous_clip_enabled,
+                min_interval_seconds: self.classifier_continuous_clip_min_interval_seconds,
             },
             classifier_score_pooling: self.classifier_score_pooling,
             localization_recent_event_solve_ledger_max_entries: self

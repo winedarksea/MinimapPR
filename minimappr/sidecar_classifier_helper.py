@@ -1,7 +1,10 @@
 """Persistent stdin/stdout helper classifying sidecar render audio.
 
 Runs the ``localized_render`` routing composite (YAMNet + BirdNET, plus any
-chains such as the drone head) on renders handed over by the Rust sidecar.
+chains such as the drone head) on renders handed over by the Rust sidecar; a
+v2 request whose ``clip_kind`` has its own routing context (a continuous-source
+clip: ``continuous_clip``, plan 3E) runs that context instead
+(``classifiers/clip_kind_routing.py``).
 """
 
 from __future__ import annotations
@@ -15,8 +18,10 @@ from typing import Any
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier
-from minimappr.classifiers.factory import create_context_classifier
-from minimappr.classifiers.routing import CONTEXT_LOCALIZED_RENDER
+from minimappr.classifiers.clip_kind_routing import (
+    classifier_clip_kind_scope,
+    create_clip_kind_routed_classifier,
+)
 from minimappr.classifiers.score_pooling import (
     DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
     SCORE_POOLING_APPLIED_FEATURE_KEY,
@@ -79,7 +84,8 @@ def classify_helper_request(
         if request.protocol_version >= CLASSIFIER_HELPER_PROTOCOL_VERSION_V2
         else DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST
     )
-    with classifier_score_pooling_scope(pooling_request):
+    # A v1 request carries no clip_kind (None): a survey render, as before.
+    with classifier_score_pooling_scope(pooling_request), classifier_clip_kind_scope(request.clip_kind):
         classification = classifier.classify(audio, request.sample_rate_hz)
     features = _json_safe_features(classification.features)
     # Rows travel in the protocol field; keeping them in features too would
@@ -106,7 +112,7 @@ def _emit_response(payload: dict[str, Any]) -> None:
 
 def main() -> None:
     settings = Settings.from_env()
-    classifier = create_context_classifier(settings, CONTEXT_LOCALIZED_RENDER)
+    classifier = create_clip_kind_routed_classifier(settings)
     try:
         for line in sys.stdin:
             line = line.strip()

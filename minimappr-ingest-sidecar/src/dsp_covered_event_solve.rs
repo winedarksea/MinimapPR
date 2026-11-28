@@ -185,6 +185,8 @@ impl RecentEventTriggerSolves {
         payload: &mut ComputePayload,
         buffers: Option<&[SensorStreamBuffer]>,
     ) {
+        // Plan 3E: a cadence solve shares its evaluation with its continuous clip.
+        share_cadence_solve_evaluation_for_clips(payload);
         if payload.run_srp && is_event_trigger(payload.attempt_kind) {
             self.remember(payload);
             return;

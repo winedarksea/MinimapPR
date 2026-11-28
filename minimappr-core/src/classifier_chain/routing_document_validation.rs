@@ -10,7 +10,8 @@ use super::classifier_chain_error::ClassifierChainError;
 use super::classifier_model_registry::FieldPhoneClassifierBackend;
 use super::routing_document::{
     ClassifierChainStageSpec, ClassifierContextSpec, ClassifierMemberSpec, ClassifierRoutingDocument,
-    CHAIN_INPUT_AUDIO, CHAIN_INPUT_EMBEDDING, CONTEXT_FIELD_PHONE, EMBEDDING_ONLY_BACKENDS, KNOWN_BACKENDS,
+    CHAIN_INPUT_AUDIO, CHAIN_INPUT_EMBEDDING, CONTEXT_CONTINUOUS_CLIP, CONTEXT_FIELD_PHONE, EMBEDDING_ONLY_BACKENDS,
+    KNOWN_BACKENDS,
     KNOWN_CONTEXTS, KNOWN_TRIGGER_ACTIONS, ROUTING_SCHEMA_VERSION,
 };
 
@@ -87,6 +88,9 @@ fn normalize_classifiers(
                 check_unit_interval(value, &format!("classifiers['{member_id}'].{field_name}"))?;
             }
         }
+        if member.min_winning_frame_count == Some(0) {
+            return invalid(format!("classifiers['{member_id}'].min_winning_frame_count must be an integer >= 1"));
+        }
         member.model_path = member.model_path.filter(|path| !path.is_empty());
         member.preprocess_profile =
             member.preprocess_profile.map(|profile| profile.trim().to_string()).filter(|profile| !profile.is_empty());
@@ -124,6 +128,14 @@ fn validate_context(
     }
     for (member_id, threshold) in &context.member_min_confidence {
         check_unit_interval(*threshold, &format!("contexts['{name}'].member_min_confidence['{member_id}']"))?;
+    }
+    let has_scheduling_fields =
+        context.interval_seconds.is_some() || context.window_seconds.is_some() || context.min_rms.is_some();
+    if name == CONTEXT_CONTINUOUS_CLIP && has_scheduling_fields {
+        return invalid(format!(
+            "contexts['{name}']: interval_seconds / window_seconds / min_rms do not apply; the \
+             continuous-source cadence schedules and sizes its clips"
+        ));
     }
     Ok(())
 }
