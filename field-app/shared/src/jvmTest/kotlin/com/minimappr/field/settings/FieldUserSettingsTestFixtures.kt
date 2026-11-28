@@ -1,5 +1,6 @@
 package com.minimappr.field.settings
 
+import com.minimappr.field.ffi.defaultFieldPhoneClassifierChainJson
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.minimappr.field.FieldIdentityConfiguration
@@ -14,9 +15,9 @@ import java.nio.file.Files
 
 internal const val TEST_DEFAULT_PHONE_NAME = "Pixel 7a"
 
-/** Stand-in for the Wave 2 FFI `default_field_phone_classifier_chain_json()`. */
+/** Injectable chain defaults; the default value is the real Rust default chain so the Rust validator accepts it. */
 internal class FakeFieldClassifierChainDefaults(
-    private val chainJson: String = """{"schema_version":1,"members":[{"id":"birdnet_v3","enabled":true}]}""",
+    private val chainJson: String = defaultFieldPhoneClassifierChainJson(),
 ) : FieldClassifierChainDefaults {
     override fun defaultClassifierChainJson(): String = chainJson
 }
@@ -46,7 +47,7 @@ internal class OpenFieldUserSettingsStore private constructor(
         suspend fun open(
             settingsFile: File,
             legacyPhoneNameSource: FieldLegacyPhoneNameSource? = null,
-            validator: FieldSettingsValidator = MirroredRustLimitsFieldSettingsValidator(FieldIdentityConfiguration()),
+            validator: FieldSettingsValidator = RustBackedFieldSettingsValidator(FieldIdentityConfiguration()),
         ): OpenFieldUserSettingsStore {
             val dataStoreJob = SupervisorJob()
             val scope = CoroutineScope(dataStoreJob + Dispatchers.IO)

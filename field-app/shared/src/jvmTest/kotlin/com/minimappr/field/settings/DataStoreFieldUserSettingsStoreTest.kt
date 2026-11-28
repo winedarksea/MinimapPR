@@ -1,5 +1,6 @@
 package com.minimappr.field.settings
 
+import com.minimappr.field.ffi.setChainMemberEnabled
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.ffi.FieldStereoChannel
@@ -50,7 +51,7 @@ class DataStoreFieldUserSettingsStoreTest {
                     periodicRoundIntervalMs = 15_000,
                     waveform = current.session.waveform.copy(kind = FieldChirpWaveformKind.LINEAR_FM, bandLowHz = 11_000.0),
                     airTemperatureC = 4.5,
-                    classifierChainJson = """{"schema_version":1,"members":[]}""",
+                    classifierChainJson = setChainMemberEnabled(current.session.classifierChainJson, "yamnet", true),
                 ),
                 device = current.device.copy(
                     phoneName = "Kitchen",

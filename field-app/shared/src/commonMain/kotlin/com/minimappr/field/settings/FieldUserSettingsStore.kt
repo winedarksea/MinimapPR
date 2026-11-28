@@ -28,6 +28,8 @@ enum class FieldSettingField {
     PERIODIC_ROUND_INTERVAL_MS,
     SCHEDULE_LEAD_TIME_MS,
     SLOT_DURATION_MS,
+    /** Not user-editable; reported if a base tuning ever carries an invalid value. */
+    COARSE_SCHEDULE_UNCERTAINTY_MS,
     WAVEFORM_BAND,
     WAVEFORM_DURATION,
     AIR_TEMPERATURE_C,

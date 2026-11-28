@@ -2,9 +2,9 @@ package com.minimappr.field.settings
 
 /**
  * Whole-settings validation plus the limits the Settings screen draws its
- * controls from. Wave 2 backs this with the Rust `validate_field_mesh_tuning`
- * and `field_mesh_tuning_limits()`, so the phone and the mesh agree on what
- * is valid; [MirroredRustLimitsFieldSettingsValidator] stands in until then.
+ * controls from. [RustBackedFieldSettingsValidator] backs it with the Rust
+ * `validate_field_mesh_tuning` and `field_mesh_tuning_limits()`, so the phone
+ * and the mesh agree on what is valid.
  */
 interface FieldSettingsValidator {
     val limits: FieldSettingsLimits

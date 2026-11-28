@@ -6,9 +6,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-class MirroredRustLimitsFieldSettingsValidatorTest {
+class RustBackedFieldSettingsValidatorTest {
     private val identityConfiguration = FieldIdentityConfiguration()
-    private val validator = MirroredRustLimitsFieldSettingsValidator(identityConfiguration)
+    private val validator = RustBackedFieldSettingsValidator(identityConfiguration)
     private val defaults = testFieldUserSettingsDefaults()
 
     private fun violatedFields(settings: FieldUserSettings) = validator.validate(settings).map { it.field }.toSet()
@@ -57,5 +57,17 @@ class MirroredRustLimitsFieldSettingsValidatorTest {
             ),
             violatedFields(invalid),
         )
+    }
+
+    @Test
+    fun malformedClassifierChainIsRejectedByTheRustParser() {
+        val malformedChain = defaults.copy(session = defaults.session.copy(classifierChainJson = """{"not":"a chain"}"""))
+        assertEquals(setOf(FieldSettingField.CLASSIFIER_CHAIN_JSON), violatedFields(malformedChain))
+    }
+
+    @Test
+    fun limitsComeFromRust() {
+        assertEquals(2_000L, validator.limits.periodicRoundIntervalMinimumMs)
+        assertEquals(identityConfiguration.phoneNameMaximumCharacters, validator.limits.phoneNameMaximumCharacters)
     }
 }

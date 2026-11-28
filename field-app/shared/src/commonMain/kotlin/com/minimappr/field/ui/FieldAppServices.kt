@@ -1,0 +1,22 @@
+package com.minimappr.field.ui
+
+import com.minimappr.field.models.FieldModelStore
+import com.minimappr.field.session.entry.SessionEntryCoordinator
+import com.minimappr.field.settings.FieldSettingsValidator
+import com.minimappr.field.settings.FieldUserSettingsStore
+import com.minimappr.field.ui.settings.ClassifierChainEditor
+
+/**
+ * Long-lived services the shell builds once per process and hands to
+ * [FieldApp]. Contract between the shell (builds it) and the shared UI
+ * (consumes it), so neither reaches into the other's implementation.
+ */
+class FieldAppServices(
+    val sessionEntry: SessionEntryCoordinator,
+    val settingsStore: FieldUserSettingsStore,
+    val modelStore: FieldModelStore,
+    /** The same validator [settingsStore] uses; Settings draws slider ranges from its limits. */
+    val settingsValidator: FieldSettingsValidator,
+    val classifierChainEditor: ClassifierChainEditor,
+    val appVersionText: String,
+)
