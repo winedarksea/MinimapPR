@@ -3,8 +3,8 @@
 Replaces the removed single-backend ``classifier_backend`` setting and the
 linear ``model_chain.json`` chain file. A routing config names a set of
 classifier *members* (``classifiers``), maps each audio *context*
-(``detection_trigger`` / ``localized_render`` / ``omni_continuous``) to the
-members that always run on it, attaches *chains* (stages consuming a parent
+(``detection_trigger`` / ``localized_render`` / ``omni_continuous``, plus the
+phone-only ``field_phone``) to the members that always run on it, attaches *chains* (stages consuming a parent
 member's output — audio or in-memory embedding frames), and declares
 *triggers* (side-effect hooks like speech capture, evaluated at the async
 layer, never inside classifiers).
@@ -22,6 +22,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from minimappr.classifiers.routing_field_phone_context import (
+    CONTEXT_FIELD_PHONE,
+    FIELD_PHONE_BACKENDS,
+    FIELD_PHONE_BIRDNET_MIN_CONFIDENCE,
+    validate_context_member_switches,
+)
+
 logger = logging.getLogger(__name__)
 
 KNOWN_BACKENDS = {"yamnet", "birdnet", "heuristic", "drone_head", "moonshine_stt", "t3t4_alarm"}
@@ -35,11 +42,12 @@ OPTIONAL_BACKENDS = {"birdnet", "moonshine_stt"}
 CONTEXT_DETECTION_TRIGGER = "detection_trigger"
 CONTEXT_LOCALIZED_RENDER = "localized_render"
 CONTEXT_OMNI_CONTINUOUS = "omni_continuous"
-KNOWN_CONTEXTS = {
+SERVER_CONTEXTS = (
     CONTEXT_DETECTION_TRIGGER,
     CONTEXT_LOCALIZED_RENDER,
     CONTEXT_OMNI_CONTINUOUS,
-}
+)
+KNOWN_CONTEXTS = {*SERVER_CONTEXTS, CONTEXT_FIELD_PHONE}
 KNOWN_TRIGGER_ACTIONS = {"speech_capture"}
 
 
@@ -66,6 +74,11 @@ class ContextSpec:
     interval_seconds: float | None = None
     window_seconds: float | None = None
     min_rms: float | None = None
+    # field_phone only: per-member threshold replacing the member's
+    # min_confidence in this context, and members (run entries or chain ids)
+    # that stay configured but switched off until the user enables them.
+    member_min_confidence: dict[str, float] = field(default_factory=dict)
+    disabled_members: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -142,6 +155,13 @@ def default_routing() -> RoutingConfig:
                 interval_seconds=30.0,
                 window_seconds=21.0,
                 min_rms=0.001,
+            ),
+            CONTEXT_FIELD_PHONE: ContextSpec(
+                name=CONTEXT_FIELD_PHONE,
+                run=("birdnet", "yamnet"),
+                member_min_confidence={"birdnet": FIELD_PHONE_BIRDNET_MIN_CONFIDENCE},
+                # YAMNet + drone head are runnable on phones but opt-in.
+                disabled_members=("yamnet", "drone_head"),
             ),
         },
         chains=(
@@ -258,12 +278,28 @@ def _parse_routing(raw: dict[str, Any], source: str) -> RoutingConfig:
             raise ValueError(f"{source}: contexts[{name!r}].window_seconds must be > 0")
         if min_rms is not None and min_rms < 0.0:
             raise ValueError(f"{source}: contexts[{name!r}].min_rms must be >= 0")
+        member_min_confidence = spec.get("member_min_confidence") or {}
+        if not isinstance(member_min_confidence, dict):
+            raise ValueError(f"{source}: contexts[{name!r}].member_min_confidence must be an object")
+        disabled_members = spec.get("disabled_members") or []
+        if not isinstance(disabled_members, list):
+            raise ValueError(f"{source}: contexts[{name!r}].disabled_members must be a list")
+        parsed_member_min_confidence: dict[str, float] = {}
+        for member_id, threshold in member_min_confidence.items():
+            parsed_threshold = float(threshold)
+            if not 0.0 <= parsed_threshold <= 1.0:
+                raise ValueError(
+                    f"{source}: contexts[{name!r}].member_min_confidence[{member_id!r}] must be in [0, 1]"
+                )
+            parsed_member_min_confidence[str(member_id)] = parsed_threshold
         contexts[str(name)] = ContextSpec(
             name=str(name),
             run=tuple(str(member_id) for member_id in run),
             interval_seconds=interval_seconds,
             window_seconds=window_seconds,
             min_rms=min_rms,
+            member_min_confidence=parsed_member_min_confidence,
+            disabled_members=tuple(str(member_id) for member_id in disabled_members),
         )
 
     chains: list[ChainSpec] = []
@@ -335,6 +371,9 @@ def _parse_routing(raw: dict[str, Any], source: str) -> RoutingConfig:
             )
         )
 
+    for context in contexts.values():
+        validate_context_member_switches(context, classifiers, chains, source)
+
     return RoutingConfig(
         version=version,
         classifiers=classifiers,
@@ -374,6 +413,10 @@ def routing_to_dict(routing: RoutingConfig) -> dict[str, Any]:
             value["window_seconds"] = spec.window_seconds
         if spec.min_rms is not None:
             value["min_rms"] = spec.min_rms
+        if spec.member_min_confidence:
+            value["member_min_confidence"] = dict(spec.member_min_confidence)
+        if spec.disabled_members:
+            value["disabled_members"] = list(spec.disabled_members)
         contexts[name] = value
 
     return {
@@ -562,16 +605,20 @@ def load_routing(settings: Any) -> RoutingConfig:
 
 __all__ = [
     "CONTEXT_DETECTION_TRIGGER",
+    "CONTEXT_FIELD_PHONE",
     "CONTEXT_LOCALIZED_RENDER",
     "CONTEXT_OMNI_CONTINUOUS",
     "ChainSpec",
     "ClassifierSpec",
     "ContextSpec",
     "EMBEDDING_ONLY_BACKENDS",
+    "FIELD_PHONE_BACKENDS",
+    "FIELD_PHONE_BIRDNET_MIN_CONFIDENCE",
     "KNOWN_BACKENDS",
     "KNOWN_CONTEXTS",
     "OPTIONAL_BACKENDS",
     "RoutingConfig",
+    "SERVER_CONTEXTS",
     "TriggerSpec",
     "apply_settings",
     "default_routing",

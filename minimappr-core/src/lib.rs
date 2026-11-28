@@ -37,6 +37,8 @@ pub mod session_crypto;
 pub mod stage1;
 // Field app skeleton A: trigger → classification windows + BirdNET resampler (PWA + phone FFI).
 pub mod field_classification;
+// Field app usable M1: classifier routing schema v1 mirror + phone chain.
+pub mod classifier_chain;
 // W2-core-solver
 pub mod tdoa_solver;
 // W2-core-sync: chirp sync, clock model, acoustic islands, layout + GPS anchor.
