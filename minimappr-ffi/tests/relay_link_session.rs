@@ -258,7 +258,10 @@ fn a_dropped_socket_resumes_with_the_key_and_the_host_can_drop_too() {
     relay.connect(FIRST_JOINER_NODE_ID).expect("resume token rebinds the peer id");
     assert_eq!(
         relay.take_events(FIRST_JOINER_NODE_ID),
-        vec![FieldRelayLinkEvent::Connected { resumed: true, host_present: true }, FieldRelayLinkEvent::LinkReadyChanged { ready: true }]
+        vec![
+            FieldRelayLinkEvent::Connected { resumed: true, host_present: true, connected_peer_ids: vec![HOST_NODE_ID] },
+            FieldRelayLinkEvent::LinkReadyChanged { ready: true }
+        ]
     );
     let up = envelope_from(FIRST_JOINER_NODE_ID, HOST_NODE_ID, 64);
     relay.link(FIRST_JOINER_NODE_ID).queue_envelope(Some(HOST_NODE_ID), up.clone(), false, reconnect_at_ms).unwrap();
@@ -271,6 +274,13 @@ fn a_dropped_socket_resumes_with_the_key_and_the_host_can_drop_too() {
         FieldRelayLinkEvent::LinkReadyChanged { ready: false },
     ]));
     relay.connect(HOST_NODE_ID).expect("host resumes");
+    // The joiner stayed up, so the host hears no PeerJoined for it: the
+    // welcome's peer list is how the host keeps counting it.
+    assert!(relay.take_events(HOST_NODE_ID).contains(&FieldRelayLinkEvent::Connected {
+        resumed: true,
+        host_present: true,
+        connected_peer_ids: vec![FIRST_JOINER_NODE_ID],
+    }));
     assert!(relay.take_events(FIRST_JOINER_NODE_ID).ends_with(&[
         FieldRelayLinkEvent::PeerJoined { peer_id: HOST_NODE_ID },
         FieldRelayLinkEvent::LinkReadyChanged { ready: true },

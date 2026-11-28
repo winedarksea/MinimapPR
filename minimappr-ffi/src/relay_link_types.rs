@@ -99,7 +99,9 @@ pub struct FieldHostJoinCode {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum FieldRelayLinkEvent {
     /// The relay welcomed the socket. `host_present`: a host socket is bound.
-    Connected { resumed: bool, host_present: bool },
+    /// `connected_peer_ids`: every other peer connected right now (peers that
+    /// stayed up across this socket's drop send no fresh `PeerJoined`).
+    Connected { resumed: bool, host_present: bool, connected_peer_ids: Vec<u32> },
     /// Socket gone; call `reconnect_due` and reconnect at `reconnect_at_ms`.
     Disconnected { reconnect_at_ms: u64 },
     /// Map to `FieldMeshDevice::set_transport_link_up(ready)`. Host: welcomed.

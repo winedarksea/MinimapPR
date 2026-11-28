@@ -111,9 +111,9 @@ impl RelayLinkState {
     fn translate(&mut self, event: RelayClientEvent, events: &mut Vec<FieldRelayLinkEvent>) {
         let is_host = self.join_code_role.is_host();
         match event {
-            RelayClientEvent::Connected { host_peer_id, resumed, .. } => {
+            RelayClientEvent::Connected { host_peer_id, resumed, connected_peer_ids, .. } => {
                 self.host_present = is_host || host_peer_id.is_some();
-                events.push(FieldRelayLinkEvent::Connected { resumed, host_present: self.host_present });
+                events.push(FieldRelayLinkEvent::Connected { resumed, host_present: self.host_present, connected_peer_ids });
                 events.extend(self.maybe_start_joiner_exchange(true));
             }
             RelayClientEvent::Disconnected { reconnect_at_milliseconds } => {

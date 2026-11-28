@@ -111,6 +111,7 @@ impl LoopbackRelay {
             host_peer_id: if peer.role == RelayRole::Host { Some(peer_id) } else { host_peer_id },
             usage: self.usage,
             limits: self.limits,
+            connected_peer_ids: Vec::new(),
         };
         peer.session.on_text_frame(&welcome.to_json());
         let role = peer.role;

@@ -18,6 +18,8 @@ pub enum RelayClientEvent {
         usage: SessionUsageCounters,
         limits: SessionRelayLimits,
         resumed: bool,
+        /// Every other peer connected when the relay welcomed this socket.
+        connected_peer_ids: Vec<u32>,
     },
     Disconnected {
         reconnect_at_milliseconds: u64,

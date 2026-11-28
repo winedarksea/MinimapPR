@@ -251,7 +251,10 @@ class KtorRelaySessionTransport(
     }
 
     private fun applyEvent(current: RelayTransportState, event: FieldRelayLinkEvent): RelayTransportState = when (event) {
-        is FieldRelayLinkEvent.Connected -> current.copy(socketWelcomed = true, hostPresent = event.hostPresent, connectedPeerIds = emptySet())
+        // The welcome lists who is up now: peers that stayed connected across
+        // this socket's drop send no fresh PeerJoined.
+        is FieldRelayLinkEvent.Connected ->
+            current.copy(socketWelcomed = true, hostPresent = event.hostPresent, connectedPeerIds = event.connectedPeerIds.toSet())
         is FieldRelayLinkEvent.Disconnected -> current.copy(socketWelcomed = false, hostPresent = false, connectedPeerIds = emptySet())
         is FieldRelayLinkEvent.LinkReadyChanged -> current.copy(linkReady = event.ready)
         is FieldRelayLinkEvent.PeerJoined -> current.copy(connectedPeerIds = current.connectedPeerIds + event.peerId)

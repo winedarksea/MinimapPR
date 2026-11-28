@@ -252,6 +252,7 @@ fn tampered_replayed_and_misaddressed_frames_are_dropped() {
             host_peer_id: Some(HOST_PEER),
             usage: Default::default(),
             limits: GENEROUS_LIMITS,
+            connected_peer_ids: Vec::new(),
         }
         .to_json(),
     );

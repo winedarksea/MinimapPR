@@ -188,11 +188,12 @@ class InProcessFakeRelayWorker(
         session.bindings[peerId] = PeerBinding(role, resumeToken)
         session.sockets.put(peerId, PeerSocket(role, socket))?.session?.close(CloseReason(CloseReason.Codes.NORMAL, "replaced by resumed connection"))
         val hostPeerId = if (role == ROLE_HOST) peerId else session.hostPeerId()
+        val connectedPeerIds = session.sockets.keys.filter { it != peerId }.sorted().joinToString(",")
         socket.send(
             Frame.Text(
                 """{"notice":"welcome","peer_id":$peerId,"role":"$role","resume_token":"$resumeToken",""" +
                     """"host_peer_id":${hostPeerId ?: "null"},"usage":{"inbound_messages":0,"inbound_bytes":0,"peer_bindings":${session.bindings.size}},""" +
-                    """"limits":$LIMITS_JSON}""",
+                    """"limits":$LIMITS_JSON,"connected_peer_ids":[$connectedPeerIds]}""",
             ),
         )
         notifyOthers(session, peerId, """{"notice":"peer_joined","peer_id":$peerId,"role":"$role"}""")

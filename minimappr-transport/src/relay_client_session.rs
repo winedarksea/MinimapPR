@@ -383,6 +383,7 @@ impl RelayClientSession {
                 host_peer_id,
                 usage,
                 limits,
+                connected_peer_ids,
             } => {
                 let resumed = self.has_connected_before;
                 self.has_connected_before = true;
@@ -398,6 +399,7 @@ impl RelayClientSession {
                     usage,
                     limits,
                     resumed,
+                    connected_peer_ids,
                 }
             }
             RelayControlNotice::PeerJoined { peer_id, role } => {

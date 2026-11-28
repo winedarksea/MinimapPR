@@ -97,6 +97,8 @@ impl InMemoryRelay {
 
     pub fn connect(&mut self, peer_id: u32) -> Result<(), ConnectRefusal> {
         let host_peer_id = self.host_peer_id();
+        let connected_peer_ids: Vec<u32> =
+            self.peers.iter().filter(|(other_id, other)| **other_id != peer_id && other.connected).map(|(other_id, _)| *other_id).collect();
         let peer = self.peers.get_mut(&peer_id).expect("attached");
         let presented_resume = peer.link.connect_parameters().resume_token;
         if let Some((_, bound_resume)) = self.bindings.get(&peer_id) {
@@ -116,6 +118,7 @@ impl InMemoryRelay {
             host_peer_id: if peer.role == RelayRole::Host { Some(peer_id) } else { host_peer_id },
             usage: self.usage,
             limits: self.limits,
+            connected_peer_ids,
         };
         let events = peer.link.on_text_frame(welcome.to_json());
         peer.events.extend(events);

@@ -150,6 +150,22 @@ impl SessionRelayObject {
             .map(|attachment| attachment.peer_id)
     }
 
+    /// Peers with an open socket, leaving out `excluded_peer_tag` (the peer
+    /// being welcomed, whose replaced socket may still be listed).
+    fn connected_peer_ids_except(&self, excluded_peer_tag: &str) -> Vec<u32> {
+        let mut peer_ids: Vec<u32> = self
+            .state
+            .get_websockets()
+            .iter()
+            .filter(|socket| !self.state.get_tags(socket).iter().any(|tag| tag == excluded_peer_tag))
+            .filter_map(|socket| socket.deserialize_attachment::<SocketAttachment>().ok().flatten())
+            .map(|attachment| attachment.peer_id)
+            .collect();
+        peer_ids.sort_unstable();
+        peer_ids.dedup();
+        peer_ids
+    }
+
     async fn accept_connection(&self, request: &Request) -> Result<Response> {
         let upgrade = request.headers().get("Upgrade")?.unwrap_or_default();
         if !upgrade.eq_ignore_ascii_case("websocket") {
@@ -256,6 +272,7 @@ impl SessionRelayObject {
                 host_peer_id: if role == RelayRole::Host { Some(peer_id) } else { self.host_peer_id() },
                 usage,
                 limits: config.limits,
+                connected_peer_ids: self.connected_peer_ids_except(&peer_tag),
             },
         );
         let joined = RelayControlNotice::PeerJoined { peer_id, role };

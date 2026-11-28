@@ -128,6 +128,21 @@ class KtorRelaySessionTransportTest {
     }
 
     @Test
+    fun droppedHostSocketResumesStillCountingTheJoinerThatStayedUp() = runBlocking {
+        val host = harness.openHost()
+        val joiner = harness.joinWithCode(harness.currentJoinCode())
+        awaitCondition("host counts the joiner") { host.transport.counters().connectedPeerCount == 1 }
+        val reconnectsBefore = host.transport.state.value.reconnectAttempts
+
+        relay.dropPeerSocket(harness.hostIdentity.nodeId)
+        awaitCondition("host reconnects") {
+            host.transport.state.value.reconnectAttempts > reconnectsBefore && host.transport.state.value.socketWelcomed
+        }
+        awaitCondition("joiner link back up") { joiner.transport.state.value.linkReady }
+        assertEquals(1, host.transport.counters().connectedPeerCount, "the welcome's peer list keeps the joiner counted")
+    }
+
+    @Test
     fun healthCheckAnswersAgainstTheRelay() = runBlocking {
         val client = createJvmWebSocketHttpClient(com.minimappr.field.FieldSessionConfiguration())
         try {
