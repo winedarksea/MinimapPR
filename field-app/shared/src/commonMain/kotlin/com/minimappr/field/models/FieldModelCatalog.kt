@@ -30,20 +30,23 @@ object FieldModelCatalog {
     const val BIRDNET_MODEL_FILE_NAME = "BirdNET+_V3.0_Global_12K_FP16_pruned.onnx"
     const val BIRDNET_LABELS_FILE_NAME = "BirdNET+_V3.0_Global_12K_Labels.csv"
 
-    /** INTEGRATION PLACEHOLDER: M2's YAMNet ONNX export file names. */
+    /** Bundled in the APK (androidApp assets/models/<member>/); produced by scripts/export_yamnet_onnx.py. */
     const val YAMNET_MODEL_FILE_NAME = "yamnet.onnx"
     const val YAMNET_CLASS_MAP_FILE_NAME = "yamnet_class_map.csv"
 
-    /** INTEGRATION PLACEHOLDER: same name as the server's `data/models/drone_head.onnx`. */
+    /** Same bytes as the server's `data/models/drone_head.onnx` (+ its label/metadata sidecar). */
     const val DRONE_HEAD_MODEL_FILE_NAME = "drone_head.onnx"
+    const val DRONE_HEAD_METADATA_FILE_NAME = "drone_head.metadata.json"
 
-    /** INTEGRATION PLACEHOLDERS: fill from M2's exported files (bytes, lowercase hex SHA-256). */
-    private val YAMNET_MODEL_SIZE_BYTES: Long? = null
-    private val YAMNET_MODEL_SHA256_HEX: String? = null
-    private val YAMNET_CLASS_MAP_SIZE_BYTES: Long? = null
-    private val YAMNET_CLASS_MAP_SHA256_HEX: String? = null
-    private val DRONE_HEAD_MODEL_SIZE_BYTES: Long? = null
-    private val DRONE_HEAD_MODEL_SHA256_HEX: String? = null
+    // Pins for the bundled files (bytes, lowercase hex SHA-256); see docs/field_mode_progress/app_usable_m2.md.
+    private val YAMNET_MODEL_SIZE_BYTES: Long? = 16_052_327L
+    private val YAMNET_MODEL_SHA256_HEX: String? = "399b8ed4d022f0f92889573512aaab296ce53713943dfeab4651e710fea6e245"
+    private val YAMNET_CLASS_MAP_SIZE_BYTES: Long? = 13_574L
+    private val YAMNET_CLASS_MAP_SHA256_HEX: String? = "b03d48f9ebe23f69ea825193de7e736934086a12410f0af47babe897b78bc0d3"
+    private val DRONE_HEAD_MODEL_SIZE_BYTES: Long? = 139_214L
+    private val DRONE_HEAD_MODEL_SHA256_HEX: String? = "efafe63e237b89d63041fdfa7b25fe5616cccf10f38f4e229bd461c064e73664"
+    private val DRONE_HEAD_METADATA_SIZE_BYTES: Long? = 1_912L
+    private val DRONE_HEAD_METADATA_SHA256_HEX: String? = "271baeccaea2c46a89aaada766c4b2de97c4b272466249c09d075b6b1cff0950"
 
     private fun zenodoBirdnetFileUrl(percentEncodedFileName: String): String =
         ZENODO_BIRDNET_V3_FILE_URL_PREFIX + percentEncodedFileName + ZENODO_FILE_URL_SUFFIX
@@ -93,6 +96,7 @@ object FieldModelCatalog {
         displayName = "Drone detection head",
         files = listOf(
             FieldModelManifestFile(DRONE_HEAD_MODEL_FILE_NAME, DRONE_HEAD_MODEL_SIZE_BYTES, DRONE_HEAD_MODEL_SHA256_HEX, downloadUrl = null),
+            FieldModelManifestFile(DRONE_HEAD_METADATA_FILE_NAME, DRONE_HEAD_METADATA_SIZE_BYTES, DRONE_HEAD_METADATA_SHA256_HEX, downloadUrl = null),
         ),
         licence = FieldModelLicence(
             licenceName = "MinimapPR project model",

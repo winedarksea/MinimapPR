@@ -99,7 +99,7 @@ pub struct FieldSyncStatus {
     pub peers: Vec<FieldPeerSyncStatus>,
     /// Host only (joiners run no rounds): every pair ranged so far.
     pub ranged_pairs: Vec<FieldRangedPairStatus>,
-    /// Always true in this pass: the LAN transport is unsealed.
+    /// True on the local-network (Wi-Fi) transport, which is unsealed; false on the sealed cloud relay.
     pub transport_unsealed: bool,
 }
 

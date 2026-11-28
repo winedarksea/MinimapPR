@@ -54,6 +54,26 @@ cargo {
     }
 }
 
+
+// With fieldapp.rust.android.variant=release the Debug cargo build uses the
+// Release profile, so the Debug and Release cargo tasks write the same .so.
+// Run every Release-variant cargo task after the Debug build and the
+// bindings generation that read that file, so Gradle's overlapping-output
+// validation passes (the bytes are identical either way).
+if (androidRustVariantName == "release") {
+    val debugAndroidCargoBuilds = tasks.matching { it.name.startsWith("cargoBuildAndroid") && it.name.endsWith("Debug") }
+    tasks.matching { it.name.startsWith("cargoBuildAndroid") && it.name.endsWith("Release") }.configureEach {
+        mustRunAfter(
+            debugAndroidCargoBuilds,
+            tasks.matching { it.name == "buildUniffiBindings" },
+            tasks.matching { it.name.startsWith("copyAndroid") && it.name.endsWith("Debug") },
+        )
+    }
+    tasks.matching { it.name.startsWith("copyAndroid") && it.name.endsWith("Release") }.configureEach {
+        mustRunAfter(debugAndroidCargoBuilds)
+    }
+}
+
 uniffi {
     generateFromLibrary {
         namespace = "minimappr_ffi"
