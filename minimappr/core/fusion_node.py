@@ -308,6 +308,9 @@ class FusionMetrics:
     position_observation_labels_attached: int = 0
     position_observation_classified_updates: int = 0
     position_observation_provisional_tracks_retracted: int = 0
+    # Rust event-only solves the handoff gates turned omni: never observed, so never a track
+    # (position_observation_* above stay at 0 for them).
+    position_observation_event_solves_not_localized: int = 0
     # --- P7 point-network clip classification (core/point_network_call_classification.py) ---
     point_network_clip_classified_count: int = 0
     point_network_clip_unavailable_count: int = 0

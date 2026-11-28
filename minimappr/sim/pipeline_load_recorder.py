@@ -42,6 +42,9 @@ class PipelineLoad:
     failed_reads: int = 0
     metrics_prefix: str = "pipeline_load"
     errors: list[str] = field(default_factory=list)
+    # Last-sampled FusionMetrics counters of the position-observation (tracker
+    # feed) stage: where a solve stopped short of a track.
+    position_observation_counters: dict[str, float] = field(default_factory=dict)
 
     def as_metrics(self) -> dict[str, float]:
         names = (
@@ -56,7 +59,11 @@ class PipelineLoad:
             "sidecar_classifier_renders",
             "sidecar_classification_drops",
         )
-        return {f"{self.metrics_prefix}_{name}": float(getattr(self, name)) for name in names}
+        load_metrics = {f"{self.metrics_prefix}_{name}": float(getattr(self, name)) for name in names}
+        load_metrics.update(
+            {f"{self.metrics_prefix}_{name}": value for name, value in self.position_observation_counters.items()}
+        )
+        return load_metrics
 
 
 class PipelineLoadRecorder(ReplayObserver):
@@ -96,6 +103,11 @@ class PipelineLoadRecorder(ReplayObserver):
             self.load.classification_stage_out = int(metrics.get("classification_stage_out") or 0)
             self.load.localization_stage_in = int(metrics.get("localization_stage_in") or 0)
             self.load.classification_drops = int(sum((metrics.get("classification_drops_by_reason") or {}).values()))
+            self.load.position_observation_counters = {
+                name: float(value)
+                for name, value in metrics.items()
+                if name.startswith("position_observation") and isinstance(value, (int, float)) and not isinstance(value, bool)
+            }
         if self._sidecar_base_url is not None:
             dsp_status = self._read_sidecar_status()
             if dsp_status:

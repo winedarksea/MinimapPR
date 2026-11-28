@@ -66,3 +66,42 @@ def test_nothing_new_on_ws_live_when_disabled(monkeypatch, tmp_path: Path) -> No
         client.portal.call(_observe_one_fix)
         received_types = {m.get("type") for m in _messages_until_sentinel(websocket)}
     assert "track_update" not in received_types and "track_removed" not in received_types
+
+
+def test_sidecar_handoff_and_python_ingest_share_the_enabled_publisher(monkeypatch, tmp_path: Path) -> None:
+    # Wave 3 integration: the Rust sidecar handoff (renders + event-only solves)
+    # observes through the same sink as Python direct ingest, so one publisher
+    # serves both ingest paths.
+    _configure_env(monkeypatch, tmp_path, publishing_enabled=True)
+    with TestClient(app):
+        fusion_node = app.state.fusion_node
+        sink = fusion_node._localization_seam_collaborators.position_observation_sink
+        assert fusion_node._localized_render_handoff.collaborators.position_observation_sink is sink
+        assert sink._live_track_publisher.enabled
+
+
+async def test_event_solve_turned_omni_is_counted_and_never_observed() -> None:
+    # Wave 3 integration: makes "the sidecar solved but no track appeared" visible
+    # in FusionMetrics (the drone gate's sidecar fixes were all gated omni).
+    from types import SimpleNamespace
+
+    from minimappr.core.fusion_node import FusionMetrics
+    from minimappr.core.localized_render_handoff import LocalizedRenderHandoff
+
+    observed = []
+
+    class _RecordingSink:
+        async def observe_localized_solve(self, **kwargs) -> None:
+            observed.append(kwargs)
+
+    handoff = LocalizedRenderHandoff.__new__(LocalizedRenderHandoff)
+    handoff._host = SimpleNamespace(_stopping=False, _metrics=FusionMetrics())
+    handoff.collaborators = SimpleNamespace(position_observation_sink=_RecordingSink())
+
+    async def _omni_solve(_payload):
+        return SimpleNamespace(reporting_modality="omni")
+
+    handoff._localize_solve = _omni_solve
+    await handoff.observe_event_solve(object())
+    assert handoff._host._metrics.position_observation_event_solves_not_localized == 1
+    assert observed == []

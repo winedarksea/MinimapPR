@@ -164,6 +164,7 @@ class LocalizedRenderHandoff:
             return
         solve = await self._localize_solve(payload)
         if solve.reporting_modality != "localized":
+            self._host._metrics.position_observation_event_solves_not_localized += 1
             return
         localized_product = await self._localized_product_for_solve(payload, solve, payload.decoded_audio)
         await self.collaborators.position_observation_sink.observe_localized_solve(
