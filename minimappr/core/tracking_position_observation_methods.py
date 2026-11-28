@@ -165,6 +165,7 @@ class TrackManagerPositionObservationMethods:
             label_category=UNCLASSIFIED_TRACK_CATEGORY,
             classifier_scores=None,
             track_fingerprints=self._fingerprints,
+            gate_widening_m_by_track_id=self._fast_target_gate_widenings(self._tracks.values(), timestamp_ns),
         )
         gating_track_ids: list[str] = []
         for track in self._tracks.values():

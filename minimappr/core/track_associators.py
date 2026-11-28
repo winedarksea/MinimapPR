@@ -103,6 +103,7 @@ class NearestNeighborAssociator:
         )
         detection_scores = context.classifier_scores if context is not None else None
         track_fingerprints = context.track_fingerprints if context is not None else {}
+        gate_widening_m_by_track_id = context.gate_widening_m_by_track_id if context is not None else {}
 
         for track in existing_tracks:
             if track.status == TrackStatus.DROPPED.value:
@@ -115,8 +116,15 @@ class NearestNeighborAssociator:
             residual = measurement - track_position
             distance = float(np.linalg.norm(residual))
 
-            if distance < self._association_distance_m:
-                score = (distance * distance) / fallback_variance
+            # Fast-target widening (0 for most tracks): the Euclidean radius grows
+            # and the score's variance with it, so the radius stays the chi2 boundary.
+            gate_widening_m = float(gate_widening_m_by_track_id.get(track.id, 0.0))
+            euclidean_radius_m = self._association_distance_m + gate_widening_m
+            if distance < euclidean_radius_m:
+                if gate_widening_m > 0.0:
+                    score = (distance * distance) * self._chi2_gate / (euclidean_radius_m * euclidean_radius_m)
+                else:
+                    score = (distance * distance) / fallback_variance
                 score += self._fingerprint_penalty(
                     detection_scores, track_fingerprints.get(track.id)
                 )
@@ -128,6 +136,7 @@ class NearestNeighborAssociator:
             gate = self._association_gate(
                 measurement_covariance=measurement_covariance,
                 track_covariance=self._coerce_covariance(track.position_covariance_m2),
+                gate_widening_m=gate_widening_m,
             )
             if gate is None:
                 continue
@@ -177,6 +186,7 @@ class NearestNeighborAssociator:
         *,
         measurement_covariance: np.ndarray | None,
         track_covariance: np.ndarray | None,
+        gate_widening_m: float = 0.0,
     ) -> tuple[np.ndarray, float] | None:
         combined_covariance = None
         if measurement_covariance is not None and track_covariance is not None:
@@ -197,7 +207,11 @@ class NearestNeighborAssociator:
             return None
         sigma = float(np.sqrt(largest_variance))
         physical_gate_radius_m = float(
-            np.clip(3.0 * sigma, self._association_distance_m, self._max_gate_m)
+            np.clip(
+                3.0 * sigma + gate_widening_m,
+                self._association_distance_m + gate_widening_m,
+                self._max_gate_m + gate_widening_m,
+            )
         )
         return covariance, physical_gate_radius_m
 

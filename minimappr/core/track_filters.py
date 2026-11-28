@@ -12,6 +12,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from minimappr.core.track_velocity_initialisation import (
+    two_point_kalman_state,
+    two_point_state_is_more_informative,
+)
 from minimappr.models import TrackState
 
 
@@ -28,6 +32,9 @@ class _KalmanInternalState:
     # Per-track process-noise override (set from the track's label category).
     # ``None`` means "use the filter-wide default".
     process_noise: float | None = None
+    # Two-point velocity initialisation: the next fix seeds velocity by
+    # differencing against this (first) fix instead of a zero-velocity update.
+    awaiting_second_fix: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +169,7 @@ class KalmanTrackFilter:
         *,
         max_coast_process_seconds: float = 10.0,
         coast_velocity_half_life_seconds: float = 10.0,
+        two_point_velocity_initialization_enabled: bool = False,
     ) -> None:
         if process_noise < 0.0:
             raise ValueError("process_noise must be >= 0.0")
@@ -183,6 +191,7 @@ class KalmanTrackFilter:
         self._measurement_noise = measurement_noise
         self._initial_position_variance = initial_position_variance
         self._initial_velocity_variance = initial_velocity_variance
+        self._two_point_velocity_initialization_enabled = bool(two_point_velocity_initialization_enabled)
 
         self._states: dict[str, _KalmanInternalState] = {}
 
@@ -270,6 +279,11 @@ class KalmanTrackFilter:
         dt_safe = max(dt_s, 1e-3)
         measured_position = np.asarray(measurement_m, dtype=np.float64)
 
+        if internal.awaiting_second_fix:
+            internal.awaiting_second_fix = False
+            if self._initialize_from_two_fixes(state, internal, measured_position, dt_s, measurement_covariance_m2):
+                return self._to_track_state(state, internal)
+
         # --- Predict (time update) ---
         transition = self._build_transition_matrix(dt_safe)
         process_cov = self._build_process_covariance(
@@ -337,6 +351,7 @@ class KalmanTrackFilter:
             # category-derived q it already had; TrackManager re-applies it
             # anyway, but this keeps the filter correct on its own.
             process_noise=previous.process_noise if previous is not None else None,
+            awaiting_second_fix=self._two_point_velocity_initialization_enabled,
         )
 
     def set_track_process_noise(self, track_id: str, process_noise: float | None) -> None:
@@ -359,6 +374,36 @@ class KalmanTrackFilter:
         self._states.pop(track_id, None)
 
     # -- Internals ----------------------------------------------------------
+
+    def _initialize_from_two_fixes(
+        self,
+        state: TrackState,
+        internal: _KalmanInternalState,
+        second_position_m: np.ndarray,
+        dt_s: float,
+        measurement_covariance_m2: list[list[float]] | None,
+    ) -> bool:
+        """Seed the state by two-point differencing; ``False`` leaves *internal*
+        untouched for the ordinary update (see ``core/track_velocity_initialisation.py``).
+
+        The first fix's covariance is the track's, which at one fix is that
+        fix's measurement covariance; both pass the same flooring as updates.
+        """
+        two_point_state = two_point_kalman_state(
+            first_position_m=internal.mean[:3],
+            first_covariance_m2=self._resolved_measurement_covariance(state.position_covariance_m2),
+            second_position_m=second_position_m,
+            second_covariance_m2=self._resolved_measurement_covariance(measurement_covariance_m2),
+            dt_seconds=dt_s,
+            process_noise=self._q_for(internal),
+        )
+        if two_point_state is None or not two_point_state_is_more_informative(
+            two_point_state, self._initial_velocity_variance
+        ):
+            return False
+        internal.mean = two_point_state.mean
+        internal.covariance = two_point_state.covariance
+        return True
 
     def _to_track_state(
         self,
