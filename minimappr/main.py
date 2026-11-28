@@ -3244,6 +3244,7 @@ async def get_config(request: Request) -> dict:
         "beamformed_classification_min_sensor_count": settings.beamformed_classification_min_sensor_count,
         "beamformed_classification_confidence_margin": settings.beamformed_classification_confidence_margin,
         "mvdr_diagonal_loading": settings.mvdr_diagonal_loading,
+        "classifier_render_high_band_reference_mic_enabled": settings.classifier_render_high_band_reference_mic_enabled,
         "tracking_filter": settings.tracking_filter,
         "association_distance_m": settings.association_distance_m,
         "association_max_gate_m": settings.association_max_gate_m,
@@ -3428,6 +3429,7 @@ async def get_config(request: Request) -> dict:
         "onset_attribution_promote_band_distinct_tentative": settings.onset_attribution_promote_band_distinct_tentative,
         "onset_window_label_reconciliation_enabled": settings.onset_window_label_reconciliation_enabled,
         "onset_window_label_reconciliation_timeout_seconds": settings.onset_window_label_reconciliation_timeout_seconds,
+        "onset_sibling_report_max_per_analysis_window": settings.onset_sibling_report_max_per_analysis_window,
         "localization_collinear_mirror_max_aspect_ratio": settings.localization_collinear_mirror_max_aspect_ratio,
         "trigger_noise_floor_relative_enabled": settings.trigger_noise_floor_relative_enabled,
         "trigger_noise_floor_relative_snr_db": settings.trigger_noise_floor_relative_snr_db,
@@ -3563,6 +3565,8 @@ def _is_field_mode_tracker_key(key: str) -> bool:
 # must be restarted to pick them up (surfaced as ``restart_required`` in PATCH).
 _SIDECAR_RESTART_REQUIRED_KEYS = {
     "classification_audio_source",
+    # Plan 1H: the sidecar's render reads it at spawn.
+    "classifier_render_high_band_reference_mic_enabled",
     "birdnet_enabled",
     "min_localization_confidence",
     "localization_band_min_hz",

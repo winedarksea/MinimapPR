@@ -79,6 +79,8 @@ impl ClassificationWorker {
                     bn.label_confidence = Some(cls.label_confidence);
                     bn.scores = Some(cls.scores);
                     bn.features = cls.features;
+                    let segment_rows = cls.helper_output.segment_rows;
+                    bn.segment_rows = (!segment_rows.is_empty()).then_some(segment_rows);
                 }
             }
             Ok(None) => {}

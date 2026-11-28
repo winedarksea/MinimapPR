@@ -117,9 +117,8 @@ pub struct UnsteeredBandSplitRender {
 }
 
 /// Channel mean below the unsteered crossover, reference mic above it.
-/// Replacement for `render_omni_pcm16le` once the caller passes geometry
-/// (call site in dsp_render_output.rs is owned by another package).
-#[allow(dead_code)]
+/// Replaces `render_omni_pcm16le` when the reference-mic setting is on and the
+/// geometry is known (`dsp_render_output::compute_render_bytes`).
 pub fn render_unsteered_band_split_f32(
     channels: &[Vec<f32>],
     mic_positions_m: &[[f32; 3]],

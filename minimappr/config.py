@@ -27,6 +27,7 @@ from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
+from minimappr.core.report_window_sibling_cluster_policy import DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
 from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS,
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
@@ -1158,6 +1159,9 @@ class Settings:
     beamform_low_crossover_width_hz: float = 100.0
     beamform_high_crossover_width_min_hz: float = 400.0
     beamform_high_crossover_width_fraction: float = 0.15
+    # Plan 1H: above the alias cutoff the classifier render uses the reference mic
+    # instead of the unsteered channel mean (comb-filters high song). Default off.
+    classifier_render_high_band_reference_mic_enabled: bool = False
     mvdr_diagonal_loading: float = 1e-3
     classifier_diagonal_loading_scale: float = 10.0
     classifier_stage_timeout_seconds: float = 30.0
@@ -1474,6 +1478,11 @@ class Settings:
     # Max wait for the rest of a window's siblings (dropped/failed siblings never arrive);
     # held products are then reconciled with whatever arrived.
     onset_window_label_reconciliation_timeout_seconds: float = 2.0
+    # Plan 1G: at most this many sibling clusters of one onset analysis window are
+    # classified/reported (strongest first; accepted before promoted tentatives).
+    onset_sibling_report_max_per_analysis_window: int = (
+        DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
+    )
     # Closeout B3: when only single-mic (POINT) nodes contribute to an onset fix and their
     # horizontal minor/major spread (std ratio) is below this, the fix may be the mirror
     # image across the node line: report it as range_asymptotic (bearing ray, no track).
@@ -2539,6 +2548,8 @@ class Settings:
             raise ValueError("onset_attribution_loco_mask_band_padding_hz must be >= 0")
         if self.onset_window_label_reconciliation_timeout_seconds <= 0.0:
             raise ValueError("onset_window_label_reconciliation_timeout_seconds must be > 0")
+        if self.onset_sibling_report_max_per_analysis_window < 1:
+            raise ValueError("onset_sibling_report_max_per_analysis_window must be >= 1")
         if not 0.0 <= self.localization_collinear_mirror_max_aspect_ratio <= 1.0:
             raise ValueError("localization_collinear_mirror_max_aspect_ratio must be in [0, 1]")
         for _trigger_key in (
@@ -3003,6 +3014,9 @@ class Settings:
                 "MINIMAPPR_BEAMFORMED_CLASSIFICATION_CONFIDENCE_MARGIN",
                 0.0,
             ),
+            classifier_render_high_band_reference_mic_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED", False
+            ),
             mvdr_diagonal_loading=_env_float("MINIMAPPR_MVDR_DIAGONAL_LOADING", 1e-3),
             classifier_diagonal_loading_scale=_env_float("MINIMAPPR_CLASSIFIER_DIAGONAL_LOADING_SCALE", 10.0),
             classifier_stage_timeout_seconds=_env_float_alias(
@@ -3272,6 +3286,10 @@ class Settings:
             ),
             onset_window_label_reconciliation_timeout_seconds=_env_float(
                 "MINIMAPPR_ONSET_WINDOW_LABEL_RECONCILIATION_TIMEOUT_SECONDS", 2.0
+            ),
+            onset_sibling_report_max_per_analysis_window=_env_int(
+                "MINIMAPPR_ONSET_SIBLING_REPORT_MAX_PER_ANALYSIS_WINDOW",
+                DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW,
             ),
             localization_collinear_mirror_max_aspect_ratio=_env_float(
                 "MINIMAPPR_LOCALIZATION_COLLINEAR_MIRROR_MAX_ASPECT_RATIO", 0.2

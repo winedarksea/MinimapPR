@@ -257,6 +257,12 @@ def build_ingest_sidecar_environment(
         # score pooling, and the onset_* Settings as one JSON variable.
         **sidecar_detector_family_environment(settings),
         **onset_clustering_sidecar_environment(settings),
+        # Attribution binds labels by classifier segment-row times, so the
+        # sidecar asks its helper for rows on every render (plan 1F).
+        "MINIMAPPR_ONSET_ATTRIBUTION_ENABLED": str(bool(getattr(settings, "onset_attribution_enabled", False))).lower(),
+        "MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED": str(
+            bool(getattr(settings, "classifier_render_high_band_reference_mic_enabled", False))
+        ).lower(),
         # Fallbacks track the Settings defaults (core/localization_band_policy.py):
         # a 50 Hz floor, each array's own c / 2d ceiling (max 0), and a wide,
         # tapered band for cross-node pairs.

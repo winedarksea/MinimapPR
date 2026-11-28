@@ -129,7 +129,6 @@ impl DspWorker {
         let classification_window_sec = self
             .config
             .classification_window_seconds
-            .max(MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS)
             .max(self.config.window_seconds);
         let buffer_channel_count = route.buffer_sensor_ids.len();
         let segment_count = decoded_segments.len();

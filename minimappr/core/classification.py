@@ -17,6 +17,7 @@ from typing import Any, Callable
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier, ClassificationResult
+from minimappr.classifiers.score_pooling import ClassifierScorePoolingRequest, classifier_score_pooling_scope
 from minimappr.config import LocalizationConfig
 from minimappr.core.birdnet_label_categories import birdnet_vocabulary_category
 from minimappr.core.preprocessing import create_classification_preprocessor
@@ -145,8 +146,11 @@ class ClassificationOrchestrator:
         texture_gate_flatness_min: float = 0.2,
         texture_gate_confidence_factor: float = 1.0,
         on_texture_gate_demotion: Callable[[], None] | None = None,
+        score_pooling_request: ClassifierScorePoolingRequest | None = None,
     ) -> None:
         self._classifier = classifier
+        # Plan 1D: None = classify with today's default (mean pooling, no rows).
+        self._score_pooling_request = score_pooling_request
         self._storage = storage
         self._taxonomy_provider = taxonomy_provider
         self._environment_provider = environment_provider
@@ -474,10 +478,17 @@ class ClassificationOrchestrator:
         signal: np.ndarray,
         sample_rate_hz: int,
     ) -> ClassificationResult:
-        return await asyncio.wait_for(
-            asyncio.to_thread(self._classifier.classify, signal, sample_rate_hz),
-            timeout=self._stage_timeout_seconds,
-        )
+        if self._score_pooling_request is None:
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._classifier.classify, signal, sample_rate_hz),
+                timeout=self._stage_timeout_seconds,
+            )
+        # to_thread copies the context when it starts, so await inside the scope.
+        with classifier_score_pooling_scope(self._score_pooling_request):
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._classifier.classify, signal, sample_rate_hz),
+                timeout=self._stage_timeout_seconds,
+            )
 
     async def _classify_with_timeout(
         self, signal: np.ndarray, sample_rate_hz: int

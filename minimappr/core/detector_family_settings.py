@@ -137,3 +137,21 @@ def detector_family_setting_errors(settings) -> list[str]:
     if settings.localization_recent_event_solve_ledger_max_entries < 1:
         errors.append("localization_recent_event_solve_ledger_max_entries must be >= 1")
     return errors
+
+
+def python_direct_score_pooling_request(settings):
+    """The pooling scope Python direct ingest classifies under (plan 1D), or
+    ``None`` (today's default request) unless event clips or onset attribution
+    are on. Python-direct classification products are broadband solves; rows
+    are always requested so attribution can bind labels by time (plan 1F)."""
+    from minimappr.classifiers.score_pooling import ClassifierScorePoolingRequest
+    from minimappr.core.detector_family_config import DetectorFamily
+
+    if not (settings.classifier_event_clip_enabled or settings.onset_attribution_enabled):
+        return None
+    pooling = (
+        detector_family_policy_set_from_settings(settings)
+        .policy(DetectorFamily.BROADBAND)
+        .effective_classifier_score_pooling(ClassifierScorePooling(settings.classifier_score_pooling))
+    )
+    return ClassifierScorePoolingRequest(pooling=pooling, include_segment_rows=True)

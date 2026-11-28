@@ -86,29 +86,45 @@ fn event_onset_time_ns(payload: &ComputePayload) -> i128 {
 impl ComputePayload {
     /// `classifier_render.{clip_kind, detector_family, clip_start_ns}` and
     /// the helper request options of this payload's render. The survey render
-    /// keeps every field omitted and a v1 request.
-    // Called from `actors/dsp_compute.rs` once wired (plan 1E integrator request).
-    #[allow(dead_code)]
+    /// keeps every field omitted and a v1 request, unless segment rows are
+    /// wanted (onset attribution): then it asks for rows with the global
+    /// pooling and stamps `clip_start_ns`, the rows' time origin.
     pub(crate) fn classifier_render_clip(&self) -> ClassifierRenderClipFields {
-        if self.classifier_clip_kind == ClassifierClipKind::Survey {
-            return ClassifierRenderClipFields::default();
-        }
         let families = &self.config.detector_families;
+        let clip_start_ns = self
+            .classifier_render_start_ns
+            .and_then(|start_ns| i64::try_from(start_ns).ok());
+        if self.classifier_clip_kind == ClassifierClipKind::Survey {
+            if !families.classifier_include_segment_rows {
+                return ClassifierRenderClipFields::default();
+            }
+            return ClassifierRenderClipFields {
+                clip_kind: Some(ClassifierClipKind::Survey),
+                detector_family: None,
+                clip_start_ns,
+                helper_options: ClassifierHelperRequestOptions::when_needed(
+                    families.classifier_score_pooling,
+                    true,
+                    Some(ClassifierClipKind::Survey),
+                    None,
+                    clip_start_ns,
+                ),
+            };
+        }
         let score_pooling = families
             .policies
             .policy(self.detector_family)
             .effective_classifier_score_pooling(families.classifier_score_pooling);
-        let clip_start_ns = self
-            .classifier_render_start_ns
-            .and_then(|start_ns| i64::try_from(start_ns).ok());
         ClassifierRenderClipFields {
             clip_kind: Some(self.classifier_clip_kind),
             detector_family: Some(self.detector_family),
             clip_start_ns,
             helper_options: ClassifierHelperRequestOptions::when_needed(
                 score_pooling,
-                // Per-segment pooling is only meaningful with the timed rows.
-                score_pooling == ClassifierScorePooling::PerSegment,
+                // Per-segment pooling is only meaningful with the timed rows;
+                // attribution binds labels by the rows' times.
+                score_pooling == ClassifierScorePooling::PerSegment
+                    || families.classifier_include_segment_rows,
                 Some(self.classifier_clip_kind),
                 Some(self.detector_family),
                 clip_start_ns,

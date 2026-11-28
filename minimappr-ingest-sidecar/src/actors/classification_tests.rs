@@ -235,3 +235,65 @@ async fn event_clips_are_classified_first_with_their_v2_request() {
         ]
     );
 }
+
+/// A v2 helper that answers every request with two timed segment rows.
+const SEGMENT_ROWS_HELPER_SCRIPT: &str = r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    rows = [{"start_seconds": 0.0, "end_seconds": 3.0, "label": "Robin", "confidence": 0.8, "scores": {}},
+            {"start_seconds": 3.0, "end_seconds": 6.0, "label": "Wren", "confidence": 0.6, "scores": {}}]
+    print(json.dumps({"request_id": request["request_id"], "label": "Robin",
+                      "label_confidence": 0.8, "scores": {}, "protocol_version": 2,
+                      "score_pooling_applied": request["score_pooling"],
+                      "segment_rows": rows}), flush=True)
+"#;
+
+/// Helper rows reach the published manifest as `birdnet.segment_rows`
+/// (plan 1E/1F: Python binds time-bound labels from them).
+#[tokio::test]
+async fn helper_segment_rows_are_published_on_the_render_manifest() {
+    if !python3_available() {
+        eprintln!("python3 not on PATH; skipping the segment-rows helper test");
+        return;
+    }
+    let command_json =
+        serde_json::to_string(&["python3", "-c", SEGMENT_ROWS_HELPER_SCRIPT]).unwrap();
+    let annotator = ManifestClassificationAnnotator::from_command_json(Some(&command_json))
+        .unwrap()
+        .unwrap();
+    let state = Arc::new(RwLock::new(crate::dsp_worker::DspWorkerState::default()));
+    let publisher = DspEventPublisher::new(state, 64, 64, 50);
+    let mut published = publisher.subscribe();
+    let (tx, rx) = flume::bounded(TEST_CHANNEL_CAPACITY);
+    let survey_with_rows = ClassifierRenderClipFields {
+        clip_kind: Some(ClassifierClipKind::Survey),
+        detector_family: None,
+        clip_start_ns: Some(5_000),
+        helper_options: ClassifierHelperRequestOptions::when_needed(
+            ClassifierScorePooling::Mean,
+            true,
+            Some(ClassifierClipKind::Survey),
+            None,
+            Some(5_000),
+        ),
+    };
+    tx.send(classification_request("s-rows", survey_with_rows))
+        .unwrap();
+    drop(tx);
+    ClassificationWorker {
+        annotator,
+        rx,
+        dsp_event_publisher: Some(publisher),
+    }
+    .run_loop()
+    .await;
+    let manifest = published.try_recv().unwrap().manifest;
+    let birdnet = manifest.birdnet.unwrap();
+    let rows = birdnet.segment_rows.expect("rows published");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].label.as_deref(), Some("Wren"));
+    assert_eq!(rows[1].start_seconds, 3.0);
+    let wire = serde_json::to_value(&rows).unwrap();
+    assert_eq!(wire[0]["end_seconds"], 3.0);
+}

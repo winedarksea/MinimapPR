@@ -28,8 +28,7 @@ pub struct AuthoritativeClassification {
     pub features: Option<serde_json::Value>,
     /// Pooling the helper applied and its per-segment rows (protocol v2,
     /// `classifier_helper_protocol.rs`); a v1 helper reads as mean, no rows.
-    /// Not yet published on the manifest (no `classifier_render` field for it).
-    #[allow(dead_code)]
+    /// The rows are published as `birdnet.segment_rows`.
     pub helper_output: NegotiatedClassifierHelperOutput,
 }
 

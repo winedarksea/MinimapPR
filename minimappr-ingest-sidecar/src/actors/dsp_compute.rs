@@ -148,6 +148,7 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
                 render_start_ns: payload.classifier_render_start_ns,
                 render_end_ns: payload.classifier_render_end_ns,
             });
+            let meta = meta.with_classifier_clip(payload.classifier_render_clip());
             // Concealment only changes windows with missing spans; with none,
             // the listenable render is the canonical one, so it is not redone.
             let listenable_bytes =

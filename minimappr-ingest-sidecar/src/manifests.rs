@@ -129,6 +129,11 @@ pub struct BirdnetHybridProvenance {
     pub alias_cutoff_hz: Option<f32>,
     #[serde(default)]
     pub steering_model: Option<String>,
+    /// Helper protocol v2 per-segment rows, seconds from the render's first
+    /// sample (`classifier_render.clip_start_ns` / `render_start_ns`); absent
+    /// when the helper returned none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_rows: Option<Vec<crate::classifier_helper_protocol::ClassifierSegmentRow>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

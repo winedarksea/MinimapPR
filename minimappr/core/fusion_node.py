@@ -111,7 +111,13 @@ from minimappr.core.preprocessing import (
     create_classification_preprocessor,
     create_localization_preprocessor,
 )
+from minimappr.core.report_window_sibling_cluster_policy import (
+    ReportWindowSiblingClusterPolicyConfig,
+    sibling_report_window_bounds_from_features,
+)
 from minimappr.core.reporting_fusion import ReportingFusionPolicy
+from minimappr.core.time_bound_label_fanout import python_direct_time_bound_classification
+from minimappr.core.detector_family_settings import python_direct_score_pooling_request
 from minimappr.core.entity_reporting_coordinator import build_entity_reporting_coordinator  # Field Mode W3-entity
 from minimappr.core.retention import RetentionPolicy
 # --- Field Mode W3-birdnet-cutover ---
@@ -432,8 +438,13 @@ class FusionNode:
         onset_config = settings.onset_srp_clustering_config()
         # Field Mode W3-attribution: the stage attaches attribution evidence when its flag is on.
         attribution_config = settings.onset_cluster_attribution_config()
+        sibling_report_policy_config = ReportWindowSiblingClusterPolicyConfig(
+            max_reported_siblings_per_analysis_window=settings.onset_sibling_report_max_per_analysis_window
+        )
         self._onset_srp_stage = (
-            OnsetSrpLocalizationStage(onset_config, attribution_config) if onset_config.enabled else None
+            OnsetSrpLocalizationStage(onset_config, attribution_config, sibling_report_policy_config)
+            if onset_config.enabled
+            else None
         )
         # --- end Field Mode W2-onset-srp ---
         self.retention_policy = RetentionPolicy(
@@ -527,6 +538,7 @@ class FusionNode:
                 stage="classification",
                 reason="texture_gate_flagged",
             ),
+            score_pooling_request=python_direct_score_pooling_request(settings),
         )
         # --- Field Mode W3-attribution ---
         self._onset_attributor = (
@@ -716,6 +728,7 @@ class FusionNode:
                 registry=self.registry,
                 buffer=self.buffer,
                 sink=self.ingest_continuous_scan_result,
+                high_band_reference_mic_enabled=self.settings.classifier_render_high_band_reference_mic_enabled,
             )
             await self._omni_scanner.start()
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup
@@ -1904,6 +1917,16 @@ class FusionNode:
         if localized is None:
             return None
         if self._onset_attributor is not None and product.onset_attribution_context is not None:
+            # Plan 1F: keep only the labels whose segment span covers this cluster's onsets.
+            time_bound = python_direct_time_bound_classification(
+                localized.classification,
+                product.onset_attribution_context,
+                min_secondary_confidence=self.settings.detection_min_confidence,
+            )
+            if time_bound is not localized.classification:
+                localized = await self._classification_orchestrator.relabel_classified_result(
+                    localized, time_bound, event_time_ns=product.candidate.event_time_ns
+                )
             localized = await self._onset_attributor.attribute(  # Field Mode W3-attribution
                 localized, product.onset_attribution_context, event_time_ns=product.candidate.event_time_ns
             )
@@ -2617,6 +2640,9 @@ class FusionNode:
                 reporting_modality=reporting_modality,
                 branch_details=branch_details,
                 source_position_m=product.omni_position_m,
+                report_window_bounds_ns=sibling_report_window_bounds_from_features(
+                    classified.classification.features
+                ),
             )
         # --- end Field Mode W3-entity ---
         classification_tracker_feed = self._classification_tracker_feed(
@@ -3050,6 +3076,7 @@ class FusionNode:
                     low_crossover_width_hz=self.settings.beamform_low_crossover_width_hz,
                     high_crossover_width_min_hz=self.settings.beamform_high_crossover_width_min_hz,
                     high_crossover_width_fraction=self.settings.beamform_high_crossover_width_fraction,
+                    high_band_reference_mic_enabled=self.settings.classifier_render_high_band_reference_mic_enabled,
                 )
             )
         return create_beamformer(

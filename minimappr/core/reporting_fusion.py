@@ -81,8 +81,11 @@ class ReportingFusionPolicy:
         reporting_modality: ReportingModality,
         branch_details: dict[str, Any],
         source_position_m: tuple[float, float, float] | None = None,
+        report_window_bounds_ns: tuple[int, int] | None = None,
     ) -> ReportingDecision:
-        window_start_ns, window_end_ns = self.report_window_bounds(event_time_ns)
+        # An onset sibling with its own event clip reports over that clip
+        # (report_window_sibling_cluster_policy), else the floor-aligned bucket.
+        window_start_ns, window_end_ns = report_window_bounds_ns or self.report_window_bounds(event_time_ns)
         existing = await self._storage.find_detection_for_reporting_window(
             source_node_id=source_node_id,
             label=label,

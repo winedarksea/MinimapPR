@@ -42,8 +42,6 @@ impl ClassifierHelperRequestOptions {
     /// `None` when every option is v1's implicit behaviour (mean pooling, no
     /// rows, no clip metadata), so the request stays a v1 request. Called by
     /// plan 1E's event clips (`ComputePayload::classifier_render_clip`).
-    // Live once `actors/dsp_compute.rs` stamps the clip (plan 1E integrator request).
-    #[allow(dead_code)]
     pub fn when_needed(
         score_pooling: ClassifierScorePooling,
         include_segment_rows: bool,

@@ -30,6 +30,7 @@ from minimappr.core.point_network_call_classification import (
 )
 from minimappr.core.point_network_localized_calls import NANOSECONDS_PER_SECOND, LocalizedCall, seconds_to_nanoseconds
 from minimappr.core.position_observation import position_observation_solve_id
+from minimappr.core.report_window_sibling_cluster_policy import sibling_report_window_bounds_from_features
 
 if TYPE_CHECKING:
     from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
@@ -267,7 +268,13 @@ async def point_network_request_for_python_ingest_product(
     localization_window_seconds = host.localization_config.localization_window_seconds
     classification_window_seconds = host.localization_config.classification_window_seconds
     event_time_ns = product.candidate.event_time_ns
-    if classification_window_seconds > localization_window_seconds:
+    # An onset product with a per-event clip (plan 1G) classifies that clip, not
+    # the 30 s window ending at the onset, which holds other birds' calls.
+    event_clip_bounds_ns = sibling_report_window_bounds_from_features(product.extra_classification_features)
+    if event_clip_bounds_ns is not None:
+        base_clip_start_ns, event_clip_end_ns = event_clip_bounds_ns
+        clip_seconds = (event_clip_end_ns - base_clip_start_ns) / NANOSECONDS_PER_SECOND
+    elif classification_window_seconds > localization_window_seconds:
         clip_seconds = classification_window_seconds
         base_clip_start_ns = event_time_ns - seconds_to_nanoseconds(classification_window_seconds)
     else:

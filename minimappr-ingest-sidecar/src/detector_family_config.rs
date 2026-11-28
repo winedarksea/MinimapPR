@@ -47,6 +47,10 @@ pub struct DetectorFamilyLaunchConfig {
     pub classifier_score_pooling: ClassifierScorePooling,
     /// Event solves a buffer remembers for covering renders (plan 1E ledger).
     pub localization_recent_event_solve_ledger_max_entries: usize,
+    /// Ask the helper for per-segment rows on every render (survey and
+    /// event clips) so Python can bind time-bound labels to onset clusters
+    /// (plan 1F). Python forwards `onset_attribution_enabled`.
+    pub classifier_include_segment_rows: bool,
 }
 
 impl Default for DetectorFamilyLaunchConfig {
@@ -56,6 +60,7 @@ impl Default for DetectorFamilyLaunchConfig {
             classifier_event_clip: ClassifierEventClipConfig::default(),
             classifier_score_pooling: ClassifierScorePooling::Mean,
             localization_recent_event_solve_ledger_max_entries: 16,
+            classifier_include_segment_rows: false,
         }
     }
 }
@@ -133,6 +138,14 @@ pub struct DetectorFamilyArgs {
         default_value_t = 16
     )]
     localization_recent_event_solve_ledger_max_entries: usize,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_ONSET_ATTRIBUTION_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    onset_attribution_enabled: bool,
 }
 
 impl DetectorFamilyArgs {
@@ -158,6 +171,7 @@ impl DetectorFamilyArgs {
             localization_recent_event_solve_ledger_max_entries: self
                 .localization_recent_event_solve_ledger_max_entries
                 .max(1),
+            classifier_include_segment_rows: self.onset_attribution_enabled,
         })
     }
 }

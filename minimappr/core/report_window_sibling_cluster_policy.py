@@ -28,6 +28,8 @@ from typing import Any
 # `sibling_report_window_bounds_from_features`.
 SIBLING_REPORT_WINDOW_FEATURE_KEY = "sibling_report_window"
 SILENT_DROP_REASON_SIBLING_REPORT_CAP = "onset_sibling_report_cap"
+# Settings `onset_sibling_report_max_per_analysis_window` default (see the config below).
+DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +38,7 @@ class ReportWindowSiblingClusterPolicyConfig:
     # `onset_cluster_max_count` (4) plus room for two band-distinct promoted
     # tentatives, so with defaults no accepted cluster is ever withheld; it
     # bounds the classifier lane in a dense chorus when the cluster count is raised.
-    max_reported_siblings_per_analysis_window: int = 6
+    max_reported_siblings_per_analysis_window: int = DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
 
     def __post_init__(self) -> None:
         if self.max_reported_siblings_per_analysis_window < 1:

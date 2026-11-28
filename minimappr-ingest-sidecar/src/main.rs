@@ -97,7 +97,6 @@ use iamf_writer::{
 const BINARY_ENDPOINT: &str = "/api/v1/ingest/binary";
 const STORE_FORWARD_ENDPOINT: &str = "/api/v1/ingest/store-forward";
 const ENV_ENDPOINT: &str = "/api/v1/ingest/env";
-const MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 15.0;
 const DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 30.0;
 const DEFAULT_CLASSIFIER_RENDER_OVERLAP_SECONDS: f64 = 2.0;
 const OVERLOAD_RETRY_AFTER_SECONDS: &str = "1";
@@ -462,6 +461,14 @@ struct Args {
         default_value_t = 100.0
     )]
     birdnet_pre_blend_highpass_hz: f32,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    classifier_render_high_band_reference_mic_enabled: bool,
 
     #[arg(long, env = "MINIMAPPR_DEFAULT_TEMPERATURE_C", default_value_t = 20.0)]
     default_temperature_c: f32,
@@ -919,7 +926,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS
             } else {
                 args.classification_window_seconds
-                    .max(MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS)
             }
             .max(localization_window_seconds)
         } else if args.classification_window_seconds <= 0.0 {
@@ -1012,6 +1018,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 localization_far_field_max_range_m: args.localization_far_field_max_range_m,
                 band_split_highpass_hz: args.birdnet_pre_blend_highpass_hz,
                 band_split_max_clamp_hz: args.birdnet_spatial_blend_max_hz,
+                classifier_render_high_band_reference_mic_enabled: args
+                    .classifier_render_high_band_reference_mic_enabled,
                 default_temperature_c: args.default_temperature_c,
                 default_humidity_fraction: args.default_humidity_fraction,
                 classifier_command_json: args.classifier_command_json.clone(),

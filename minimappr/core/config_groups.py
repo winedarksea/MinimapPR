@@ -197,6 +197,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "onset_attribution_promote_band_distinct_tentative",
             "onset_window_label_reconciliation_enabled",
             "onset_window_label_reconciliation_timeout_seconds",
+            "onset_sibling_report_max_per_analysis_window",
             # --- end Field Mode W3-attribution ---
             # --- localization overhaul --- solve geometry, pair admission, clock evidence
             "localization_max_solve_sensors",
@@ -227,6 +228,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "beamformed_classification_min_sensor_count",
             "beamformed_classification_confidence_margin",
             "mvdr_diagonal_loading",
+            "classifier_render_high_band_reference_mic_enabled",
         ),
     ),
     (

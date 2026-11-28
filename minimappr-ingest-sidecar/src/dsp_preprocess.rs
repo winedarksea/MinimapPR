@@ -37,6 +37,9 @@ pub struct DspWorkerConfig {
     pub band_split_high_crossover_width_min_hz: f32,
     pub band_split_high_crossover_width_fraction: f32,
     pub band_split_max_clamp_hz: Option<f32>,
+    /// Above the alias cutoff the classifier hears the reference mic instead
+    /// of the unsteered channel mean (contract §2a; plan 1H). Ships off.
+    pub classifier_render_high_band_reference_mic_enabled: bool,
     pub min_localization_confidence: f32,
     /// Classification audio source: "beamformed" (default) | "omni" | "nearest_node_omni".
     /// Selects the render path in `dsp_render_output::compute_render_bytes`.
@@ -112,6 +115,7 @@ impl Default for DspWorkerConfig {
             band_split_high_crossover_width_min_hz: 400.0,
             band_split_high_crossover_width_fraction: 0.15,
             band_split_max_clamp_hz: None,
+            classifier_render_high_band_reference_mic_enabled: false,
             min_localization_confidence: 0.20,
             classification_audio_source: "beamformed".to_string(),
             skip_stale_manifests_for_live_buffer: false,

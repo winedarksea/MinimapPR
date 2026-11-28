@@ -417,3 +417,29 @@ async def test_rust_render_releases_the_held_fix_when_registering_the_call_fails
     finally:
         await fusion.stop()
         await storage.close()
+
+
+async def test_an_onset_product_with_an_event_clip_classifies_that_clip_not_the_survey_window(tmp_path: Path) -> None:
+    """Plan 1G: the point-network request uses the product's per-event clip."""
+    from minimappr.core.point_network_call_requests import point_network_request_for_python_ingest_product
+    from minimappr.core.report_window_sibling_cluster_policy import (
+        SIBLING_REPORT_WINDOW_FEATURE_KEY,
+        sibling_report_window_for_event_clip,
+    )
+
+    fusion, storage, candidate = await _python_point_network_fusion(tmp_path)
+    try:
+        product = await fusion._localize_candidate(candidate)
+        survey_request = await point_network_request_for_python_ingest_product(fusion, product)
+        assert survey_request is not None
+        clip_start_ns = candidate.event_time_ns - int(0.5 * NANOSECONDS_PER_SECOND)
+        clip_end_ns = clip_start_ns + 3 * NANOSECONDS_PER_SECOND
+        product.extra_classification_features[SIBLING_REPORT_WINDOW_FEATURE_KEY] = (
+            sibling_report_window_for_event_clip(clip_start_ns, clip_end_ns).as_feature()
+        )
+        event_request = await point_network_request_for_python_ingest_product(fusion, product)
+        assert event_request.base_clip_start_ns == clip_start_ns
+        assert event_request.clip_seconds == pytest.approx(3.0)
+    finally:
+        await fusion.stop()
+        await storage.close()

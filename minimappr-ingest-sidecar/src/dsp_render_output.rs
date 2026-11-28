@@ -6,7 +6,10 @@ use uuid::Uuid;
 use minimappr_core::detector_families::{ClassifierClipKind, DetectorFamily};
 
 use crate::{
-    birdnet_render::{render_band_split_pcm16le, render_omni_pcm16le, BandSplitRenderConfig},
+    birdnet_render::{
+        render_band_split_pcm16le_with_high_band_source, render_omni_pcm16le,
+        render_unsteered_band_split_pcm16le, BandSplitRenderConfig, ClassifierHighBandSource,
+    },
     classifier_helper_protocol::ClassifierHelperRequestOptions,
     dsp_math::{norm3, scale3},
     dsp_worker::DspWorkerConfig,
@@ -60,8 +63,6 @@ pub struct RenderMeta {
 
 impl RenderMeta {
     /// Stamps what the render's audio is (`ComputePayload::classifier_render_clip`).
-    // Called from `actors/dsp_compute.rs` once wired (plan 1E integrator request).
-    #[allow(dead_code)]
     pub fn with_classifier_clip(mut self, classifier_clip: ClassifierRenderClipFields) -> Self {
         self.classifier_clip = classifier_clip;
         self
@@ -169,12 +170,15 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
         // solved position (near-field); range-unobservable modes project the
         // bearing at the solved/default range.
         let (steer_position_m, steering_model) = resolve_steer_position(solution, config);
-        let output = render_band_split_pcm16le(
+        let output = render_band_split_pcm16le_with_high_band_source(
             channels,
             steer_position_m,
             mic_positions_m,
             sample_rate_hz,
             band_split_config,
+            ClassifierHighBandSource::from_reference_mic_enabled(
+                config.classifier_render_high_band_reference_mic_enabled,
+            ),
         );
         let meta = RenderMeta {
             render_kind: "birdnet_band_split_das".to_string(),
@@ -196,7 +200,24 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
         };
         (output.pcm_bytes, meta)
     } else {
-        let bytes = render_omni_pcm16le(channels);
+        // With the reference-mic setting on and one position per channel,
+        // the no-localization render keeps the reference mic above half the
+        // alias cutoff too (Python's omni scanner does the same).
+        let geometry_matches_channels =
+            channels.len() >= 2 && channels.len() == mic_positions_m.len();
+        let bytes = if config.classifier_render_high_band_reference_mic_enabled
+            && geometry_matches_channels
+        {
+            render_unsteered_band_split_pcm16le(
+                channels,
+                mic_positions_m,
+                sample_rate_hz,
+                sound_speed_mps,
+            )
+            .0
+        } else {
+            render_omni_pcm16le(channels)
+        };
         let confidence = localization.map(|sol| sol.confidence);
         let effective_fallback_reason =
             fallback_reason.or_else(|| Some("localization_unavailable".to_string()));
@@ -314,6 +335,7 @@ pub fn build_render_result(
             features: None,
             alias_cutoff_hz: meta.alias_cutoff_hz,
             steering_model: meta.steering_model,
+            segment_rows: None,
         }),
         coverage_stats,
         promotion_ready: true,
@@ -426,6 +448,86 @@ mod tests {
             render_end_ns: None,
         });
         assert_eq!(meta.render_kind, "birdnet_omni_fallback");
+    }
+
+    /// A 3 kHz tone from +x on four mics 0.4 m apart: far above the alias
+    /// cutoff, so the unsteered channel mean comb-filters it.
+    fn high_tone_on_spread_array() -> (Vec<Vec<f32>>, [[f32; 3]; 4]) {
+        let sample_rate_hz = 16_000.0_f32;
+        let mic_positions_m = [
+            [0.0_f32, 0.0, 0.0],
+            [0.4, 0.0, 0.0],
+            [0.0, 0.4, 0.0],
+            [0.4, 0.4, 0.0],
+        ];
+        let channels = mic_positions_m
+            .iter()
+            .map(|position| {
+                let delay_s = -position[0] / 343.0;
+                (0..1_600)
+                    .map(|index| {
+                        let time_s = index as f32 / sample_rate_hz - delay_s;
+                        0.3 * (std::f32::consts::TAU * 3_000.0 * time_s).sin()
+                    })
+                    .collect()
+            })
+            .collect();
+        (channels, mic_positions_m)
+    }
+
+    fn render_with_reference_mic(
+        enabled: bool,
+        localization: Option<&SrpPhatLocalization>,
+    ) -> (Vec<u8>, RenderMeta) {
+        let config = DspWorkerConfig {
+            classifier_render_high_band_reference_mic_enabled: enabled,
+            ..config_with_source("beamformed")
+        };
+        let (channels, mic_positions_m) = high_tone_on_spread_array();
+        compute_render_bytes(RenderComputeRequest {
+            config: &config,
+            sound_speed_mps: 343.0,
+            channels: &channels,
+            mic_positions_m: &mic_positions_m,
+            sample_rate_hz: 16_000,
+            localization,
+            fallback_reason: None,
+            render_start_ns: None,
+            render_end_ns: None,
+        })
+    }
+
+    #[test]
+    fn reference_mic_setting_changes_the_no_localization_render() {
+        let (legacy_bytes, legacy_meta) = render_with_reference_mic(false, None);
+        let (reference_bytes, reference_meta) = render_with_reference_mic(true, None);
+        assert_eq!(legacy_meta.render_kind, "birdnet_omni_fallback");
+        assert_eq!(reference_meta.render_kind, "birdnet_omni_fallback");
+        assert_eq!(legacy_bytes.len(), reference_bytes.len());
+        assert_ne!(legacy_bytes, reference_bytes);
+    }
+
+    #[test]
+    fn reference_mic_setting_changes_the_steered_render_high_band() {
+        let localization = SrpPhatLocalization {
+            attempted_algorithm: "srp_phat".to_string(),
+            resolved_algorithm: "srp_phat".to_string(),
+            steering_direction: [1.0, 0.0, 0.0],
+            position_m: None,
+            position_covariance_m2: None,
+            range_observability: None,
+            range_projection_mode: None,
+            confidence: 0.9,
+            residual_rms_seconds: 0.0,
+            sound_speed_mps: 343.0,
+            dominant_frequency_hz: None,
+        };
+        let (legacy_bytes, legacy_meta) = render_with_reference_mic(false, Some(&localization));
+        let (reference_bytes, reference_meta) =
+            render_with_reference_mic(true, Some(&localization));
+        assert_eq!(legacy_meta.render_kind, "birdnet_band_split_das");
+        assert_eq!(reference_meta.render_kind, "birdnet_band_split_das");
+        assert_ne!(legacy_bytes, reference_bytes);
     }
 
     #[test]

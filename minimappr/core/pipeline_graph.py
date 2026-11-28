@@ -488,6 +488,7 @@ def build_pipeline_graph(
             _param("LOCO min confidence", float(settings.onset_attribution_loco_min_confidence), "onset_attribution_loco_min_confidence"),
             _param("Window label reconcile", bool(settings.onset_window_label_reconciliation_enabled), "onset_window_label_reconciliation_enabled"),
             _param("Reconcile timeout", float(settings.onset_window_label_reconciliation_timeout_seconds), "onset_window_label_reconciliation_timeout_seconds", suffix=" s"),
+            _param("Max siblings / window", int(settings.onset_sibling_report_max_per_analysis_window), "onset_sibling_report_max_per_analysis_window"),
         ],
         status=_onset_attribution_status(metrics, fusion_available, attribution_enabled),
         link="/settings/config#localization",
@@ -511,6 +512,11 @@ def build_pipeline_graph(
             _param("Type", settings.beamformer_type, "beamformer_type"),
             _param("MVDR loading", float(settings.mvdr_diagonal_loading), "mvdr_diagonal_loading"),
             _param("Cross-node beam", bool(settings.cross_node_beam_enabled), "cross_node_beam_enabled"),
+            _param(
+                "High band: reference mic",
+                bool(settings.classifier_render_high_band_reference_mic_enabled),
+                "classifier_render_high_band_reference_mic_enabled",
+            ),
         ],
         status=(
             _beam_status(metrics, fusion_available)

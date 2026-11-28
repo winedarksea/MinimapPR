@@ -351,3 +351,54 @@ async fn a_clip_cut_after_later_events_still_binds_to_its_own_solve() {
         "the last clip's tail is still due"
     );
 }
+
+/// With onset attribution on, every render asks the helper for timed rows:
+/// the survey render (v2, global pooling, rows timed from its first sample)
+/// and event clips whatever their family's pooling.
+#[tokio::test]
+async fn attribution_asks_for_segment_rows_on_survey_and_event_clips() {
+    let mut config = event_clip_config(true);
+    config.detector_families.classifier_include_segment_rows = true;
+    let (dispatched, _) = dispatched_payloads(config).await;
+    let survey = dispatched
+        .iter()
+        .find(|payload| {
+            payload.run_classifier_render
+                && payload.classifier_clip_kind == ClassifierClipKind::Survey
+        })
+        .expect("the first frame's survey render");
+    let survey_fields = survey.classifier_render_clip();
+    let survey_start_ns = survey.classifier_render_start_ns.map(|ns| ns as i64);
+    assert_eq!(survey_fields.clip_kind, Some(ClassifierClipKind::Survey));
+    assert_eq!(survey_fields.clip_start_ns, survey_start_ns);
+    let survey_options = survey_fields.helper_options.expect("a v2 request");
+    assert!(survey_options.include_segment_rows);
+    assert_eq!(survey_options.score_pooling, ClassifierScorePooling::Mean);
+    let clip_options = event_clips(&dispatched)[0]
+        .classifier_render_clip()
+        .helper_options
+        .expect("a v2 request");
+    assert!(clip_options.include_segment_rows);
+}
+
+/// Compute stamps the clip fields on the render it publishes: an event clip's
+/// render meta reads `clip_kind = event` after `run_math`.
+#[tokio::test]
+async fn computed_event_clip_renders_are_stamped_event() {
+    let (dispatched, _) = dispatched_payloads(event_clip_config(true)).await;
+    let clip = dispatched
+        .into_iter()
+        .find(|payload| payload.classifier_clip_kind == ClassifierClipKind::Event)
+        .expect("an event clip");
+    let crate::actors::dsp_compute::ComputeMathResult::Srp(result) =
+        crate::actors::dsp_compute::run_math(clip)
+    else {
+        panic!("an event clip is not an onset window");
+    };
+    let meta = result.render_meta.expect("event clips render");
+    assert_eq!(
+        meta.classifier_clip.clip_kind,
+        Some(ClassifierClipKind::Event)
+    );
+    assert!(meta.classifier_clip.helper_options.is_some());
+}

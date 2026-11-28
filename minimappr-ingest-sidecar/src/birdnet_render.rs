@@ -16,7 +16,6 @@ use high_band_reference::{select_steered_reference_channel, steered_render_compl
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ClassifierHighBandSource {
     /// Nearest-to-steer microphone, aligned to the steered band.
-    #[allow(dead_code)]
     ReferenceMicrophone,
     /// Legacy unsteered channel mean (comb-filters high bird song). Default
     /// until the bird chorus gate passes (contract §2a "Rollout").
@@ -25,7 +24,6 @@ pub enum ClassifierHighBandSource {
 }
 
 impl ClassifierHighBandSource {
-    #[allow(dead_code)]
     pub fn from_reference_mic_enabled(enabled: bool) -> Self {
         if enabled {
             Self::ReferenceMicrophone
@@ -78,6 +76,7 @@ pub struct BandSplitRenderSamples {
     pub high_band_reference_channel: Option<usize>,
 }
 
+#[cfg(test)]
 pub fn render_band_split_pcm16le(
     channels: &[Vec<f32>],
     steer_position_m: [f32; 3],
@@ -287,6 +286,27 @@ pub struct ClassifierRenderPayload {
     pub effective_spatial_band: Option<[f32; 2]>,
     pub source_channel_count: usize,
     pub fallback_reason: Option<String>,
+}
+
+/// No-localization classifier render with the reference mic above half the
+/// alias cutoff (`high_band_reference::render_unsteered_band_split_f32`);
+/// returns the PCM and the reference channel index.
+pub fn render_unsteered_band_split_pcm16le(
+    channels: &[Vec<f32>],
+    mic_positions_m: &[[f32; 3]],
+    sample_rate_hz: u32,
+    sound_speed_mps: f32,
+) -> (Vec<u8>, usize) {
+    let render = high_band_reference::render_unsteered_band_split_f32(
+        channels,
+        mic_positions_m,
+        sample_rate_hz,
+        high_band_reference::UnsteeredBandSplitRenderConfig {
+            sound_speed_mps,
+            ..Default::default()
+        },
+    );
+    (f32_to_pcm16le(&render.samples), render.reference_channel_index)
 }
 
 pub fn render_omni_pcm16le(channels: &[Vec<f32>]) -> Vec<u8> {
