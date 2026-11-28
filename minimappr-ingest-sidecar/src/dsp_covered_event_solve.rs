@@ -5,8 +5,9 @@
 //! onset frame. Left alone, a render solves only the short localization
 //! window ending at its own frame, which is often after the event, so the
 //! stored detection got a position (and time) from trailing noise. Instead a
-//! render whose span contains the latest event-triggered solve on its buffer
-//! solves that event's window:
+//! render whose span contains a recent event-triggered solve on its buffer
+//! (the newest it covers, from a bounded ledger:
+//! `dsp_recent_event_solve_ledger`) solves that event's window:
 //!
 //! - when the buffers now cover exactly the sensors the event solve used, it
 //!   re-runs that solve (same windows, layout snapshot, centre, sample rate,
@@ -36,6 +37,7 @@
 
 use std::sync::OnceLock;
 
+use super::dsp_recent_event_solve_ledger::{RecentEventSolveLedger, RecentEventSolveLedgerEntry};
 use super::*;
 use crate::srp_phat::SrpPhatEvaluation;
 
@@ -43,7 +45,7 @@ use crate::srp_phat::SrpPhatEvaluation;
 /// reach compute and reused by the rest.
 pub(crate) type SharedEventSolveEvaluation = Arc<OnceLock<SrpPhatEvaluation>>;
 
-/// The inputs of the latest event-triggered solve on one buffer.
+/// The inputs of one recent event-triggered solve on one buffer.
 struct RecentEventTriggerSolve {
     solve_id: String,
     attempt_kind: SolveAttemptKind,
@@ -61,11 +63,39 @@ struct RecentEventTriggerSolve {
     evaluation: SharedEventSolveEvaluation,
 }
 
-/// One entry per buffer key, dropped with the buffer.
+impl RecentEventSolveLedgerEntry for RecentEventTriggerSolve {
+    fn window_center_time_ns(&self) -> i128 {
+        self.window_center_time_ns
+    }
+}
+
+impl RecentEventTriggerSolve {
+    /// Makes `payload` repeat this solve exactly: same windows, layout
+    /// snapshot, clocks, sound speed, `solve_id` and shared SRP evaluation.
+    fn repeat_into(&self, payload: &mut ComputePayload) {
+        payload.attempt_kind = self.attempt_kind;
+        payload.detector_family = self.attempt_kind.detector_family();
+        payload.localization_window_center_time_ns = self.window_center_time_ns;
+        payload.localization_window_seconds = self.window_seconds;
+        payload.node_noise_floor_rms = self.node_noise_floor_rms.clone();
+        payload.run_srp = true;
+        payload.solve_id = self.solve_id.clone();
+        payload.channel_states = self.channel_states.clone();
+        payload.active_channels = self.active_channels.clone();
+        payload.sensor_layout = self.sensor_layout.clone();
+        payload.pair_admission = self.pair_admission.clone();
+        payload.node_clock_assessments = self.node_clock_assessments.clone();
+        payload.sr = self.sample_rate_hz;
+        payload.effective_sound_speed_mps = self.sound_speed_mps;
+        payload.shared_event_solve = Some(self.evaluation.clone());
+    }
+}
+
+/// One ledger per dispatch gate, dropped with the buffer.
 #[derive(Default)]
 pub(crate) struct RecentEventTriggerSolves {
     /// Keyed by dispatch gate (`dsp_dispatch_gate_key`).
-    by_buffer_key: HashMap<String, RecentEventTriggerSolve>,
+    ledgers_by_gate_key: HashMap<String, RecentEventSolveLedger<RecentEventTriggerSolve>>,
     /// Renders covering a parked event solve, in dispatch order. Bounded by
     /// the coverage wait's total cap: the parked event is always released.
     held_renders_by_buffer_key: HashMap<String, Vec<ComputePayload>>,
@@ -74,7 +104,7 @@ pub(crate) struct RecentEventTriggerSolves {
 /// Event solves a covering render may repeat. Cadence solves come every
 /// cadence (a render would always repeat a stale one) and onset clusters are
 /// several solves of one window, so neither is remembered here.
-fn is_event_trigger(attempt_kind: SolveAttemptKind) -> bool {
+pub(super) fn is_event_trigger(attempt_kind: SolveAttemptKind) -> bool {
     matches!(
         attempt_kind,
         SolveAttemptKind::EventTriggerAbsoluteRms
@@ -108,8 +138,8 @@ fn render_covers_window(payload: &ComputePayload, window_center_time_ns: i128) -
     covering_render_span_ns(payload).is_some_and(|span| span.contains(&window_center_time_ns))
 }
 
-/// Per dispatch gate, so each rate group of a mixed-rate cluster keeps its own event.
-fn remembered_solve_key(payload: &ComputePayload) -> String {
+/// Per dispatch gate, so each rate group of a mixed-rate cluster keeps its own events.
+pub(super) fn remembered_solve_key(payload: &ComputePayload) -> String {
     payload.sensor_layout.dispatch_gate_key(&payload.stream_key)
 }
 
@@ -136,34 +166,46 @@ fn remembered_solve_of(payload: &mut ComputePayload) -> RecentEventTriggerSolve 
 }
 
 impl RecentEventTriggerSolves {
+    fn remember(&mut self, payload: &mut ComputePayload) {
+        let max_entries = payload
+            .config
+            .detector_families
+            .localization_recent_event_solve_ledger_max_entries;
+        self.ledgers_by_gate_key
+            .entry(remembered_solve_key(payload))
+            .or_default()
+            .record(remembered_solve_of(payload), max_entries);
+    }
+
     /// Called for every payload in dispatch order with its buffer's current
     /// audio: an event-triggered solve is remembered; a scheduled render that
-    /// covers the remembered solve takes over that event's window.
+    /// covers a remembered solve takes over the newest such event's window.
     pub(crate) fn remember_or_attach(
         &mut self,
         payload: &mut ComputePayload,
         buffers: Option<&[SensorStreamBuffer]>,
     ) {
         if payload.run_srp && is_event_trigger(payload.attempt_kind) {
-            self.by_buffer_key
-                .insert(remembered_solve_key(payload), remembered_solve_of(payload));
+            self.remember(payload);
             return;
         }
         let Some(render_span_ns) = covering_render_span_ns(payload) else {
             return;
         };
-        let Some(event) = self.by_buffer_key.get(&remembered_solve_key(payload)) else {
+        let Some(event) = self
+            .ledgers_by_gate_key
+            .get(&remembered_solve_key(payload))
+            .and_then(|ledger| ledger.newest_covered_by(&render_span_ns))
+        else {
             return;
         };
         let Some(buffers) = buffers else {
             return;
         };
-        let covered = render_span_ns.contains(&event.window_center_time_ns);
         // The render beamforms its windows with the solve's positions, so the
         // snapshot must index the same buffer channels as the render does, on
         // the same sample grid.
-        if !covered
-            || event.sample_rate_hz != payload.sr
+        if event.sample_rate_hz != payload.sr
             || !same_sensor_order(&event.sensor_layout, &payload.sensor_layout)
         {
             return;
@@ -201,24 +243,49 @@ impl RecentEventTriggerSolves {
                 &payload.node_clock_assessments,
                 &payload.config.localization_solve,
             );
-            self.by_buffer_key
-                .insert(remembered_solve_key(payload), remembered_solve_of(payload));
+            self.remember(payload);
             return;
         }
-        payload.solve_id = event.solve_id.clone();
-        payload.channel_states = event.channel_states.clone();
-        payload.active_channels = event.active_channels.clone();
-        payload.sensor_layout = event.sensor_layout.clone();
-        payload.pair_admission = event.pair_admission.clone();
-        payload.node_clock_assessments = event.node_clock_assessments.clone();
-        payload.effective_sound_speed_mps = event.sound_speed_mps;
-        payload.shared_event_solve = Some(event.evaluation.clone());
+        event.repeat_into(payload);
+    }
+
+    /// The `solve_id` currently remembered for the event window centred at
+    /// `window_center_time_ns` on `gate_key` (a fuller re-solve replaces the
+    /// trigger's); `None` once evicted from the ledger.
+    pub(super) fn remembered_solve_id(
+        &self,
+        gate_key: &str,
+        window_center_time_ns: i128,
+    ) -> Option<&str> {
+        self.ledgers_by_gate_key
+            .get(gate_key)?
+            .entry_for_window(window_center_time_ns)
+            .map(|event| event.solve_id.as_str())
+    }
+
+    /// Makes `payload` repeat the solve remembered for that event window
+    /// (an event classifier clip binding to its event). False once evicted.
+    pub(super) fn repeat_remembered_solve(
+        &self,
+        gate_key: &str,
+        window_center_time_ns: i128,
+        payload: &mut ComputePayload,
+    ) -> bool {
+        let Some(event) = self
+            .ledgers_by_gate_key
+            .get(gate_key)
+            .and_then(|ledger| ledger.entry_for_window(window_center_time_ns))
+        else {
+            return false;
+        };
+        event.repeat_into(payload);
+        true
     }
 
     /// Held renders are kept: the batch boundary releases them once their
     /// parked event is gone, so a source manifest is never dropped unconsumed.
     pub(crate) fn forget(&mut self, buffer_key: &str) {
-        self.by_buffer_key
+        self.ledgers_by_gate_key
             .retain(|key, _| buffer_key_of_dispatch_gate_key(key) != buffer_key);
     }
 

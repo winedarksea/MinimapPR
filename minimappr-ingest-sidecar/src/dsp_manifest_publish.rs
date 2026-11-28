@@ -115,6 +115,7 @@ pub(crate) async fn dispatch_classification_result_standalone(
             sample_rate_hz: result.sample_rate_hz,
             pending_manifest: pending_with_bytes,
             raw_render_bytes: raw_render_bytes.clone(),
+            helper_options: result.classifier_helper_options,
         };
         match tx.try_send(req) {
             Ok(()) => {

@@ -28,7 +28,7 @@ pub struct AuthoritativeClassification {
     pub features: Option<serde_json::Value>,
     /// Pooling the helper applied and its per-segment rows (protocol v2,
     /// `classifier_helper_protocol.rs`); a v1 helper reads as mean, no rows.
-    /// Read once plan 1D/1E publish segment rows.
+    /// Not yet published on the manifest (no `classifier_render` field for it).
     #[allow(dead_code)]
     pub helper_output: NegotiatedClassifierHelperOutput,
 }
@@ -92,16 +92,8 @@ impl ManifestClassificationAnnotator {
         }))
     }
 
-    pub async fn classify_render(
-        &mut self,
-        pcm16le_bytes: &[u8],
-        sample_rate_hz: u32,
-    ) -> Result<Option<AuthoritativeClassification>, String> {
-        self.classify_render_with_options(pcm16le_bytes, sample_rate_hz, None)
-            .await
-    }
-
-    /// `options` = protocol v2 request fields (plan 1D/1E); `None` sends v1.
+    /// `options` = protocol v2 request fields (event clips, plan 1E); `None`
+    /// sends v1 (the survey render).
     pub async fn classify_render_with_options(
         &mut self,
         pcm16le_bytes: &[u8],
