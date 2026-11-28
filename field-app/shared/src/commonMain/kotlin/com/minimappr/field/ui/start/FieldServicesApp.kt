@@ -87,7 +87,12 @@ fun FieldServicesApp(services: FieldAppServices, inputs: FieldServicesAppInputs)
             onRetry = lastRequest?.takeIf { screen.reason.retryingSameRequestCanHelp }?.let { request -> { startRequest(request) } },
             onBack = sessionEntry::cancel,
         )
-        FieldAppScreen.Live -> FieldServicesLive(services, inputs, entryState.liveInviteCard(advertisedPhoneName = settings.device.phoneName))
+        FieldAppScreen.Live -> FieldServicesLive(
+            services,
+            inputs,
+            entryState.liveInviteCard(advertisedPhoneName = settings.device.phoneName),
+            onOpenSettings = { push(FieldAppRoute.SETTINGS) },
+        )
         FieldAppScreen.ChirpLabRun -> FieldDeveloperToolsDestination(inputs, FieldScreen.CHIRP_LAB, onBack = null)
         is FieldAppScreen.Route -> when (screen.route) {
             FieldAppRoute.START -> FieldStartDestination(services, inputs.configuration, push, startRequest)
@@ -141,7 +146,12 @@ private fun FieldStartDestination(
 
 /** Live, with Stop ending the session entry too (cancel is idempotent; the service stop covers script launches). */
 @Composable
-private fun FieldServicesLive(services: FieldAppServices, inputs: FieldServicesAppInputs, inviteCard: LiveInviteCardState?) {
+private fun FieldServicesLive(
+    services: FieldAppServices,
+    inputs: FieldServicesAppInputs,
+    inviteCard: LiveInviteCardState?,
+    onOpenSettings: () -> Unit,
+) {
     val sessionEntry = services.sessionEntry
     val liveActions = remember(inputs.actions, sessionEntry) {
         inputs.actions.withStopService {
@@ -160,6 +170,7 @@ private fun FieldServicesLive(services: FieldAppServices, inputs: FieldServicesA
                 actions = liveActions,
                 inviteCard = inviteCard,
                 onRequestNewJoinCode = sessionEntry::reissueJoinCode,
+                onOpenSettings = onOpenSettings,
             )
         }
     }

@@ -1,5 +1,6 @@
 package com.minimappr.field.ui.live
 
+import com.minimappr.field.classify.FieldChainMemberClassifierStatus
 import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.ffi.FieldSessionPicture
@@ -237,13 +238,23 @@ class LivePictureModelTest {
     fun statusLineAndChipsNamePlainlyWhatIsWrong() {
         val p = picture(listOf(bearing(0.7, partnerId, null)), emptyList(), nodes = unlaidPair())
         val connected = FieldSessionStatus(transport = FieldLanTransportCounters(connectedPeerCount = 1), isHost = true, picture = p, sync = syncStatus())
-        val missing = FieldClassifierStatus(availability = FieldClassifierAvailability.ModelMissing(listOf("model.onnx")))
+        // BirdNET switched off, drone detection on: chips name the members actually wrong, not the first plan member.
+        val missing = FieldClassifierStatus(
+            availability = FieldClassifierAvailability.ModelMissing(listOf("yamnet/yamnet.onnx")),
+            members = listOf(
+                FieldChainMemberClassifierStatus("yamnet", 4u, FieldClassifierAvailability.ModelMissing(listOf("yamnet/yamnet.onnx"))),
+                FieldChainMemberClassifierStatus("drone_head", 5u, FieldClassifierAvailability.LoadFailed("truncated")),
+            ),
+        )
         val scene = sceneOf(p)
         assertEquals("2 phones synced — showing directions. Add a third to pinpoint.", liveStatusLine(connected, scene, solo = false))
         assertEquals("Hosting · Wi-Fi", liveHeaderTitle(connected, solo = false))
         assertEquals("Hosting · Cellular", liveHeaderTitle(connected.copy(sync = syncStatus(transportUnsealed = false)), solo = false))
         assertEquals(
-            listOf(LiveProblemChip(LiveProblemKind.MODEL_MISSING, "Bird model missing", FieldStatusTone.PROBLEM)),
+            listOf(
+                LiveProblemChip(LiveProblemKind.MODEL_MISSING, "Drone detection model missing", FieldStatusTone.PROBLEM, "yamnet"),
+                LiveProblemChip(LiveProblemKind.MODEL_FAILED, "Drone detection model failed to load", FieldStatusTone.PROBLEM, "drone_head"),
+            ),
             liveProblemChips(connected, missing, solo = false),
         )
         val lost = liveProblemChips(connected.copy(transport = FieldLanTransportCounters()), classifier = null, solo = false)

@@ -4,6 +4,7 @@ import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.ui.live.ENTITY_HORIZONTAL_POSITION_UNCERTAINTY_JSON_KEY
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.classify.putClassifierChainMembers
 import com.minimappr.field.classify.wireName
 import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
@@ -161,4 +162,6 @@ private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus) {
     put("latency_ms_last", status.lastInferenceMilliseconds)
     put("latency_ms_mean", status.meanInferenceMilliseconds)
     put("latency_ms_max", status.maximumInferenceMilliseconds)
+    // Additive: per-member state and timing (bench per-model inference + thermal step).
+    putClassifierChainMembers(status)
 }

@@ -21,30 +21,39 @@ import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.components.FieldSectionHeaderAction
 import com.minimappr.field.ui.theme.FieldSpacing
 
+/** The species list's three groups, each newest first. */
+internal data class LiveSpeciesListCards(
+    val droneCards: List<LiveSpeciesCard>,
+    val birdCards: List<LiveSpeciesCard>,
+    val otherSoundCards: List<LiveSpeciesCard>,
+)
+
 /**
- * Bird cards (tap to highlight in the scene, tap again to clear), then
- * "Other sounds" collapsed behind a Show / Hide action.
+ * Drone cards (only when any), bird cards (tap to highlight in the scene,
+ * tap again to clear), then "Other sounds" collapsed behind Show / Hide.
  */
 @Composable
-internal fun LiveSpeciesList(
-    birdCards: List<LiveSpeciesCard>,
-    otherSoundCards: List<LiveSpeciesCard>,
-    highlightedSoundKey: LiveSoundKey?,
-    onToggleHighlight: (LiveSoundKey) -> Unit,
-) {
+internal fun LiveSpeciesList(cards: LiveSpeciesListCards, highlightedSoundKey: LiveSoundKey?, onToggleHighlight: (LiveSoundKey) -> Unit) {
+    val (droneCards, birdCards, otherSoundCards) = cards
+    if (droneCards.isNotEmpty()) {
+        Column(modifier = Modifier.testTag(LiveScreenTestTags.DRONE_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+            FieldSectionHeader(title = LiveUserFacingText.DRONES_HEADER)
+            droneCards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
+        }
+    }
     Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-        FieldSectionHeader(title = "Birds", supportingText = if (birdCards.isEmpty()) null else "Tap one to find it above")
+        FieldSectionHeader(title = LiveUserFacingText.BIRDS_HEADER, supportingText = if (birdCards.isEmpty()) null else LiveUserFacingText.BIRDS_SUPPORTING)
         if (birdCards.isEmpty()) {
-            Text("Nothing heard yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_EMPTY))
+            Text(LiveUserFacingText.NOTHING_HEARD_YET, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_EMPTY))
         }
         birdCards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
     }
     if (otherSoundCards.isEmpty()) return
     var otherSoundsExpanded by rememberSaveable { mutableStateOf(false) }
     FieldSectionHeader(
-        title = "Other sounds (${otherSoundCards.size})",
+        title = LiveUserFacingText.otherSoundsHeader(otherSoundCards.size),
         action = FieldSectionHeaderAction(
-            label = if (otherSoundsExpanded) "Hide" else "Show",
+            label = if (otherSoundsExpanded) LiveUserFacingText.HIDE else LiveUserFacingText.SHOW,
             onClick = { otherSoundsExpanded = !otherSoundsExpanded },
             testTag = LiveScreenTestTags.OTHER_SOUNDS_TOGGLE,
         ),
@@ -65,7 +74,7 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, highlighted: Boolean, onC
         testTag = LiveScreenTestTags.speciesCard(card.soundKey),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(card.commonName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(card.commonName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(card.confidenceText(), style = MaterialTheme.typography.labelLarge)
         }
         Text("${card.callCountText()} · ${card.lastHeardText()}", style = MaterialTheme.typography.bodyMedium)

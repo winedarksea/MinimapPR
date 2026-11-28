@@ -191,9 +191,11 @@ class FieldSessionController(
         // and decode stay off capture). The window was just announced, so it
         // is buffered for rolling_buffer_seconds − window ≫ one inference; a
         // late fetch errors in the FFI and the worker counts it.
-        sink.offerClassificationWindow(window) {
+        // Per model: 3 → 32 kHz raw, 4 → 16 kHz gain-conditioned (YAMNet).
+        sink.offerClassificationWindow(window) { classifierModelId ->
             check(!closed.value) { "session closed before the window was classified" }
-            device.classificationWindowPcmLeF32(event.firstDeviceSampleIndex, event.sampleCount).float32LittleEndianToFloatArray()
+            device.classificationWindowPcmLeF32ForModel(event.firstDeviceSampleIndex, event.sampleCount, classifierModelId)
+                .float32LittleEndianToFloatArray()
         }
     }
 
@@ -207,7 +209,8 @@ class FieldSessionController(
         if (closed.value || reportedSpecies.isEmpty()) return
         val scores = reportedSpecies.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) }
         val actions = try {
-            device.reportClassification(monotonicNanoTime(), window, scores)
+            // The bridge guarantees one model (label space) per call.
+            device.reportClassification(monotonicNanoTime(), window, scores, reportedSpecies.first().classifierModelId)
         } catch (notInSession: FieldFfiException.NotInSession) {
             classificationReportsRejected.incrementAndGet()
             recordNotice("classification not reported: ${notInSession.detail}")

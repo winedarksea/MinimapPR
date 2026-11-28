@@ -1,6 +1,6 @@
 package com.minimappr.field.ui.start
 
-import com.minimappr.field.models.FieldModelMemberIds
+import com.minimappr.field.ui.FieldChainMemberNouns
 
 /**
  * Start-flow constants. The join-code shape mirrors
@@ -17,11 +17,7 @@ data class StartFlowConfiguration(
     /** Example address shown in the Advanced address field's placeholder. */
     val joinAddressExample: String = "192.168.1.20:47480",
     /** How the Start banner names a chain member's model; members not listed use the manifest display name. */
-    val bannerModelNounsByMemberId: Map<String, String> = mapOf(
-        FieldModelMemberIds.BIRDNET to "Bird model",
-        FieldModelMemberIds.YAMNET to "Drone detection model",
-        FieldModelMemberIds.DRONE_HEAD to "Drone detection model",
-    ),
+    val bannerModelNounsByMemberId: Map<String, String> = FieldChainMemberNouns.byMemberId,
 ) {
     val joinCodeCompactLength: Int get() = joinCodeLookupLength + joinCodeSecretDigitCount
 }

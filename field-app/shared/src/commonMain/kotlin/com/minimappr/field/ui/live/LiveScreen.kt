@@ -39,6 +39,8 @@ fun LiveScreen(
     actions: FieldAppActions,
     inviteCard: LiveInviteCardState? = null,
     onRequestNewJoinCode: () -> Unit = {},
+    /** Settings over Live (a joiner sees the host's values read-only); null hides the button. */
+    onOpenSettings: (() -> Unit)? = null,
     screenConfiguration: LiveScreenConfiguration = LiveScreenConfiguration(),
     sceneRenderer: LiveSceneRenderer = remember(screenConfiguration) { CanvasLiveSceneRenderer(screenConfiguration) },
     entityPositionUncertainty: LiveEntityPositionUncertaintyReader = LiveEntityPositionUncertaintyReader.FROM_PICTURE,
@@ -47,15 +49,15 @@ fun LiveScreen(
     val model = liveScreenModel(serviceStatus, configuration, screenConfiguration, entityPositionUncertainty)
     var highlightedSoundKey by remember { mutableStateOf<LiveSoundKey?>(null) }
     // A highlight for a species no longer listed would dim everything for nothing.
-    val visibleHighlight = highlightedSoundKey?.takeIf { key -> (model.birdCards + model.otherSoundCards).any { it.soundKey == key } }
+    val visibleHighlight = highlightedSoundKey?.takeIf { key -> (model.droneCards + model.birdCards + model.otherSoundCards).any { it.soundKey == key } }
     Column(modifier = modifier.testTag(LiveScreenTestTags.SCREEN), verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
-        LiveHeader(model.header, actions.onStopService)
+        LiveHeader(model.header, actions.onStopService, onOpenSettings)
         LiveStatusAndProblems(model.statusLine, model.problemChips)
         inviteCard?.let { state ->
             LiveInviteCard(state, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
         }
         LiveSceneSection(model, visibleHighlight, sceneRenderer, configuration)
-        LiveSpeciesList(model.birdCards, model.otherSoundCards, visibleHighlight) { key ->
+        LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.birdCards, model.otherSoundCards), visibleHighlight) { key ->
             highlightedSoundKey = if (highlightedSoundKey == key) null else key
         }
     }

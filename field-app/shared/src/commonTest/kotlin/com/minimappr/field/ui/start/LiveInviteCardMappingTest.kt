@@ -12,9 +12,9 @@ import kotlin.test.assertNull
 
 class LiveInviteCardMappingTest {
     @Test
-    fun wifiHostingAdvertisesThisPhonesName() {
+    fun wifiHostingAdvertisesThisPhonesNameAndItsJoinAddresses() {
         val state = SessionEntryState.HostingWifi(listOf("192.168.1.20:47480"), memberCount = 3)
-        assertEquals(LiveInviteCardState.WifiSession("Pixel 7a"), state.liveInviteCard("Pixel 7a"))
+        assertEquals(LiveInviteCardState.WifiSession("Pixel 7a", listOf("192.168.1.20:47480")), state.liveInviteCard("Pixel 7a"))
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.minimappr.field.classify
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import android.content.Context
 import com.minimappr.field.FieldClassifierConfiguration
 import com.minimappr.field.models.FieldModelCatalog
 import com.minimappr.field.models.FieldModelMemberIds
@@ -31,14 +30,6 @@ class BirdnetV3OnnxClassifier(
     private val labelsFileName: String,
     private val configuration: FieldClassifierConfiguration,
 ) : FieldSpeciesClassifier {
-    /** Fixed files (the pushed directory or a test path); missing files read as ModelMissing. */
-    constructor(modelFile: File, labelsFile: File, configuration: FieldClassifierConfiguration) : this(
-        fixedFiles(modelFile, labelsFile),
-        modelFile.name,
-        labelsFile.name,
-        configuration,
-    )
-
     private class LoadedModel(val session: OrtSession, val labels: BirdnetV3LabelTable)
 
     private val lifecycle = OnnxChainMemberModelLifecycle(
@@ -80,23 +71,6 @@ class BirdnetV3OnnxClassifier(
         const val MODEL_INPUT_NAME = "input"
         const val MODEL_PREDICTIONS_OUTPUT_NAME = "predictions"
         private const val SINGLE_WINDOW_BATCH_SIZE = 1L
-
-        private fun fixedFiles(modelFile: File, labelsFile: File): FieldChainMemberModelFiles {
-            val filesByName = listOf(modelFile, labelsFile).associateBy { it.name }
-            return FieldChainMemberModelFiles(FieldModelMemberIds.BIRDNET, filesByName.keys.toList()) { _, fileName ->
-                filesByName.getValue(fileName).takeIf { it.isFile && it.length() > 0 }?.absolutePath
-            }
-        }
-
-        /** Model directory the push script writes: `/sdcard/Android/data/<app>/files/<modelDirectoryName>/`. */
-        fun modelDirectory(context: Context, configuration: FieldClassifierConfiguration): File =
-            checkNotNull(context.getExternalFilesDir(configuration.modelDirectoryName)) { "external files dir unavailable" }
-
-        /** Pushed files only (scripts and the on-device test); sessions resolve through [fromModelStore]. */
-        fun forApplicationModelDirectory(context: Context, configuration: FieldClassifierConfiguration): BirdnetV3OnnxClassifier {
-            val directory = modelDirectory(context, configuration)
-            return BirdnetV3OnnxClassifier(File(directory, configuration.modelFileName), File(directory, configuration.labelsFileName), configuration)
-        }
 
         /** Files from K1's model store (bundled → downloaded → pushed, hash-checked). */
         fun fromModelStore(store: FieldModelStore, configuration: FieldClassifierConfiguration): BirdnetV3OnnxClassifier {

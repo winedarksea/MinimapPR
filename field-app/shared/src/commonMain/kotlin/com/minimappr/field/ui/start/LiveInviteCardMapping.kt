@@ -10,7 +10,7 @@ import com.minimappr.field.ui.live.LiveInviteCardState
  * anything not hosting get no card.
  */
 fun SessionEntryState.liveInviteCard(advertisedPhoneName: String): LiveInviteCardState? = when (this) {
-    is SessionEntryState.HostingWifi -> LiveInviteCardState.WifiSession(advertisedSessionName = advertisedPhoneName)
+    is SessionEntryState.HostingWifi -> LiveInviteCardState.WifiSession(advertisedSessionName = advertisedPhoneName, joinAddresses = joinAddresses)
     is SessionEntryState.HostingCellular -> LiveInviteCardState.CellularJoinCode(
         displayCode = joinCode.displayText,
         expiresAtUnixMs = joinCode.expiresAtUnixMs,

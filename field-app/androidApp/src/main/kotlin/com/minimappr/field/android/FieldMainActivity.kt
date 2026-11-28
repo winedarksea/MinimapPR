@@ -21,23 +21,17 @@ import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.ffi.fieldFfiSurfaceVersion
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceStatusBoard
-import com.minimappr.field.session.AndroidPhoneNamePreferences
 import com.minimappr.field.session.DiscoveredFieldHost
 import com.minimappr.field.session.SessionLaunchRole
 import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPermission
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.sessionLaunchParametersFromSettings
-import com.minimappr.field.settings.updateDevicePreferences
 import com.minimappr.field.ui.FieldApp
 import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.FieldAppServices
-import com.minimappr.field.ui.FieldReadiness
 import com.minimappr.field.ui.settings.RustClassifierChainEditor
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -51,8 +45,7 @@ private const val SCREEN_WAKE_HOLD_MILLISECONDS = 3_000L
  * Hosts the shared Compose UI, asks for runtime permissions, and forwards
  * launch-intent extras (`am start --es mode ...`, the laptop script
  * contract) to the foreground service, which must start while we are
- * visible. Also runs an NSD browser for the Home host list and polls the
- * Home readiness card while visible.
+ * visible. Also runs the NSD browser behind Join's session list.
  *
  * Process services: the settings and model stores are opened once per
  * process ([FieldProcessStoreHolder]); the content is set once they are, so
@@ -62,16 +55,7 @@ private const val SCREEN_WAKE_HOLD_MILLISECONDS = 3_000L
 class FieldMainActivity : ComponentActivity() {
     private val appConfiguration = FieldAppConfiguration()
     private val discoveredHosts = MutableStateFlow<List<DiscoveredFieldHost>>(emptyList())
-    private val readiness = MutableStateFlow(FieldReadiness())
-    private val readinessProbe by lazy { FieldReadinessProbe(this, appConfiguration) }
-    private val phoneNamePreferences by lazy { AndroidPhoneNamePreferences(this, appConfiguration.identity) }
-    private val phoneName = MutableStateFlow("")
     private var processStores: FieldProcessStores? = null
-
-    /** Built once the stores open; handed to the shared UI ([FieldAppServices] contract). */
-    private var appServices: FieldAppServices? = null
-    private val localNetworkPermission: String? =
-        if (Build.VERSION.SDK_INT >= FIRST_SDK_WITH_LOCAL_NETWORK_PERMISSION) ACCESS_LOCAL_NETWORK_PERMISSION else null
     private var hostBrowser: AndroidNsdHostBrowser? = null
     private var pendingLaunch: FieldLaunchRequest? = null
     private var launchAwaitingFocus: FieldLaunchRequest? = null
@@ -84,7 +68,6 @@ class FieldMainActivity : ComponentActivity() {
 
     private val permissionRequest =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
-            readiness.value = readinessProbe.probe(localNetworkPermission)
             // Only the missing permissions were asked, so read the real state.
             // Audio is required; a denied local-network permission surfaces as
             // a visible transport/NSD error rather than a silent no-start.
@@ -115,26 +98,15 @@ class FieldMainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val stores = FieldProcessStoreHolder.stores(this@FieldMainActivity, appConfiguration)
             processStores = stores
-            launch { stores.settingsStore.settings.collect { phoneName.value = it.device.phoneName } }
-            appServices = buildAppServices(stores, nsdBrowser)
+            // Built once the stores open; handed to the shared UI ([FieldAppServices] contract).
+            val services = buildAppServices(stores, nsdBrowser)
             setContent {
                 val serviceStatus by FieldServiceStatusBoard.status.collectAsState()
                 val hosts by discoveredHosts.collectAsState()
-                val readinessState by readiness.collectAsState()
-                val phoneNameState by phoneName.collectAsState()
                 FieldApp(
-                    serviceStatus, ffiSurfaceVersion, hosts, readinessState, uiActions(), appConfiguration.liveView, phoneNameState,
-                    services = checkNotNull(appServices),
+                    serviceStatus, ffiSurfaceVersion, hosts, uiActions(), services, appConfiguration.liveView,
                     platformBackHandler = { enabled, onBack -> BackHandler(enabled, onBack) },
                 )
-            }
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    readiness.value = readinessProbe.probe(localNetworkPermission)
-                    delay(appConfiguration.liveView.readinessRefreshIntervalMilliseconds)
-                }
             }
         }
         if (savedInstanceState == null) handleLaunchIntent(intent)
@@ -202,20 +174,9 @@ class FieldMainActivity : ComponentActivity() {
             startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, "${host.hostAddress}:${host.port}", host.sessionIdHex))
         },
         onJoinTypedAddress = { address -> startWhenPermitted(sessionRequest(SessionLaunchRole.JOIN, address.trim(), null)) },
-        onPhoneNameChanged = { edited -> savePhoneName(edited) },
-        onRequestPermissions = {
-            val missing = requiredRuntimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-            if (missing.isNotEmpty()) permissionRequest.launch(missing.toTypedArray())
-        },
+        // onEnsurePermissionsForSessionEntry keeps its default (proceed): the coordinator's launch is
+        // startWhenPermitted, which asks for what the request needs and publishes PermissionDenied.
     )
-
-    /** Home's name field: the settings store (what UI launches send) and the legacy preference (scripted runs). */
-    private fun savePhoneName(edited: String) {
-        val saved = phoneNamePreferences.save(edited)
-        phoneName.value = saved
-        val stores = processStores ?: return
-        lifecycleScope.launch { stores.settingsStore.updateDevicePreferences { it.copy(phoneName = saved) } }
-    }
 
     private fun sessionRequest(role: SessionLaunchRole, hostAddress: String? = null, sessionIdHex: String? = null) =
         FieldLaunchRequest.Session(

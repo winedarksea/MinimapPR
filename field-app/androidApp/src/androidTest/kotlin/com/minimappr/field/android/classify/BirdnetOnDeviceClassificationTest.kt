@@ -13,6 +13,11 @@ import com.minimappr.field.classify.FieldClassificationWorker
 import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.classify.FieldWindowClassificationReport
 import com.minimappr.field.classify.ScoredSpecies
+import com.minimappr.field.models.AndroidFieldModelStoreFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,11 +42,14 @@ class BirdnetOnDeviceClassificationTest {
         defaults.copy(intraOpThreadCount = threadOverride ?: defaults.intraOpThreadCount)
     }
     private val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+    private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var classifier: BirdnetV3OnnxClassifier
 
+    /** Through the K1 store, as runs resolve it: a pushed copy is its EXTERNALLY_PUSHED source. */
     @Before
     fun requirePushedModel() {
-        classifier = BirdnetV3OnnxClassifier.forApplicationModelDirectory(targetContext, configuration)
+        val modelStore = AndroidFieldModelStoreFactory.createAndStart(targetContext, allowDownloadOverMeteredNetwork = { false }, scope = storeScope)
+        classifier = BirdnetV3OnnxClassifier.fromModelStore(modelStore, configuration)
         val availability = classifier.currentAvailability()
         assertFalse(
             "model missing ($availability): run field-app/scripts/push_birdnet_model.sh <serial>",
@@ -50,7 +58,10 @@ class BirdnetOnDeviceClassificationTest {
     }
 
     @After
-    fun releaseModel() = classifier.release()
+    fun releaseModel() {
+        classifier.release()
+        storeScope.cancel()
+    }
 
     private fun robinWindow(): FloatArray {
         val wavBytes = InstrumentationRegistry.getInstrumentation().context.assets.open(ROBIN_FIXTURE_ASSET).use { it.readBytes() }

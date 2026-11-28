@@ -189,8 +189,6 @@ data class FieldLiveViewConfiguration(
     /** A couple bearing names a species row when its call's onset is at most this much older than the row's newest call. */
     val bearingToDetectionMatchWindowSeconds: Double = 30.0,
     val speciesListMaximumRowCount: Int = 12,
-    /** Home readiness card refresh (permissions, model files, Wi-Fi, address). */
-    val readinessRefreshIntervalMilliseconds: Long = 2_000,
     /**
      * The notification's "just now" / "N min ago" is re-checked this often.
      * The coarsest bucket step is a minute, so 30 s keeps it at most half a

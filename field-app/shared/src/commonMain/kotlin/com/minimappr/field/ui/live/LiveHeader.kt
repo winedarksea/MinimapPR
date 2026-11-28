@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,20 +19,30 @@ import com.minimappr.field.ui.components.FieldStatusChip
 import com.minimappr.field.ui.components.FieldSyncDot
 import com.minimappr.field.ui.theme.FieldSpacing
 
-/** Role and transport with Stop, then each phone with its sync dot. */
+private const val HEADER_TITLE_MAXIMUM_LINES = 2
+
+/**
+ * Role and transport with Settings (when [onOpenSettings] is given) and
+ * Stop, then each phone with its sync dot. The title may wrap to two lines
+ * so "Joined <long phone name> · Cellular" stays readable on a 360 dp
+ * screen and at large font scales.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LiveHeader(header: LiveHeaderModel, onStop: () -> Unit) {
+internal fun LiveHeader(header: LiveHeaderModel, onStop: () -> Unit, onOpenSettings: (() -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 header.title,
                 style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
+                maxLines = HEADER_TITLE_MAXIMUM_LINES,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.HEADER_TITLE),
             )
-            OutlinedButton(onClick = onStop, modifier = Modifier.testTag(LiveScreenTestTags.STOP)) { Text("Stop") }
+            onOpenSettings?.let { open ->
+                TextButton(onClick = open, modifier = Modifier.testTag(LiveScreenTestTags.SETTINGS)) { Text(LiveUserFacingText.SETTINGS) }
+            }
+            OutlinedButton(onClick = onStop, modifier = Modifier.testTag(LiveScreenTestTags.STOP)) { Text(LiveUserFacingText.STOP) }
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth().testTag(LiveScreenTestTags.PHONES),
@@ -59,6 +70,6 @@ internal fun LiveStatusAndProblems(statusLine: String, problemChips: List<LivePr
         horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small),
         verticalArrangement = Arrangement.spacedBy(FieldSpacing.small),
     ) {
-        problemChips.forEach { chip -> FieldStatusChip(chip.label, chip.tone, testTag = LiveScreenTestTags.problemChip(chip.kind)) }
+        problemChips.forEach { chip -> FieldStatusChip(chip.label, chip.tone, testTag = LiveScreenTestTags.problemChip(chip.kind, chip.chainMemberId)) }
     }
 }

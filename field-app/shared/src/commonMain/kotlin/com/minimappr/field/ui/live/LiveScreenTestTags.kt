@@ -25,8 +25,13 @@ object LiveScreenTestTags {
     /** One phone's sync dot in the header ("field-live-phone-<nodeId>"). */
     fun phoneSyncDot(nodeId: UInt): String = "field-live-phone-$nodeId"
 
-    /** One problem chip ("field-live-problem-phone_warm"). */
-    fun problemChip(kind: LiveProblemKind): String = "field-live-problem-${kind.name.lowercase()}"
+    /** One problem chip ("field-live-problem-phone_warm"; per model "field-live-problem-model_missing-yamnet"). */
+    fun problemChip(kind: LiveProblemKind, chainMemberId: String? = null): String =
+        "field-live-problem-${kind.name.lowercase()}" + (chainMemberId?.let { "-$it" } ?: "")
+
+    const val SETTINGS = "field-live-settings"
+    const val DRONE_LIST = "field-live-drones"
+    const val INVITE_WIFI_ADDRESSES = "field-live-invite-wifi-addresses"
 
     /** One species card by label id ("field-live-species-11173"; "field-live-species-unnamed" for a null label). */
     fun speciesCard(soundKey: LiveSoundKey): String = "field-live-species-${soundKey.labelId ?: "unnamed"}"

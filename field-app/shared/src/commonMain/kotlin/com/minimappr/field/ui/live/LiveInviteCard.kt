@@ -30,8 +30,12 @@ private const val TWO_DIGITS = 2
 
 /** What the Live screen's invite card shows; the Start flow (U4) fills it from the session entry state. */
 sealed interface LiveInviteCardState {
-    /** Hosting over Wi-Fi: joiners find the session by this name under Join. */
-    data class WifiSession(val advertisedSessionName: String) : LiveInviteCardState
+    /**
+     * Hosting over Wi-Fi: joiners find the session by this name under Join.
+     * [joinAddresses] ("ip:port", one per usable interface) are for a
+     * network that blocks discovery: joiners type one under Join → Advanced.
+     */
+    data class WifiSession(val advertisedSessionName: String, val joinAddresses: List<String> = emptyList()) : LiveInviteCardState
 
     /** Hosting over cellular: the join code, its expiry and wrong attempts so far. */
     data class CellularJoinCode(
@@ -45,14 +49,14 @@ sealed interface LiveInviteCardState {
 /** "Expires in 4:07", or "Code expired" once past [expiresAtUnixMs]. */
 fun joinCodeCountdownText(expiresAtUnixMs: Long, nowUnixMs: Long): String {
     val remainingSeconds = (expiresAtUnixMs - nowUnixMs) / MILLISECONDS_PER_SECOND
-    if (remainingSeconds <= 0) return "Code expired"
+    if (remainingSeconds <= 0) return LiveUserFacingText.CODE_EXPIRED
     val seconds = (remainingSeconds % SECONDS_PER_MINUTE).toString().padStart(TWO_DIGITS, '0')
-    return "Expires in ${remainingSeconds / SECONDS_PER_MINUTE}:$seconds"
+    return LiveUserFacingText.codeExpiresIn(remainingSeconds / SECONDS_PER_MINUTE, seconds)
 }
 
 /** "1 of 5 wrong attempts"; null before any. */
 fun joinCodeFailedAttemptsText(failedAttempts: Int, maximumFailedAttempts: Int): String? =
-    if (failedAttempts <= 0) null else "$failedAttempts of $maximumFailedAttempts wrong ${if (maximumFailedAttempts == 1) "attempt" else "attempts"}"
+    if (failedAttempts <= 0) null else LiveUserFacingText.wrongAttempts(failedAttempts, maximumFailedAttempts)
 
 @OptIn(ExperimentalTime::class)
 private fun systemUnixMs(): Long = Clock.System.now().toEpochMilliseconds()
@@ -71,16 +75,30 @@ fun LiveInviteCard(
     currentTimeUnixMs: () -> Long = ::systemUnixMs,
 ) {
     FieldCard(modifier = modifier, testTag = LiveScreenTestTags.INVITE_CARD) {
-        Text("Invite phones", style = MaterialTheme.typography.titleMedium)
+        Text(LiveUserFacingText.INVITE_TITLE, style = MaterialTheme.typography.titleMedium)
         when (state) {
-            is LiveInviteCardState.WifiSession -> Text(
-                "Others on this Wi-Fi will see '${state.advertisedSessionName}' under Join.",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_TEXT),
-            )
+            is LiveInviteCardState.WifiSession -> WifiSessionBody(state)
             is LiveInviteCardState.CellularJoinCode -> CellularJoinCodeBody(state, onRequestNewCode, countdownRefreshMilliseconds, currentTimeUnixMs)
         }
     }
+}
+
+@Composable
+private fun WifiSessionBody(state: LiveInviteCardState.WifiSession) {
+    Text(
+        LiveUserFacingText.wifiSessionVisibleUnderJoin(state.advertisedSessionName),
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_TEXT),
+    )
+    if (state.joinAddresses.isEmpty()) return
+    // Small and secondary: most joiners see the session by name; this is the fallback for NSD-blocking networks.
+    Text(
+        LiveUserFacingText.WIFI_JOIN_ADDRESSES_INTRO + " " + state.joinAddresses.joinToString(),
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = FontFamily.Monospace,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag(LiveScreenTestTags.INVITE_WIFI_ADDRESSES),
+    )
 }
 
 @Composable
@@ -98,7 +116,7 @@ private fun CellularJoinCodeBody(
             delay(countdownRefreshMilliseconds)
         }
     }
-    Text("On the other phone: Join, then Enter a code.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(LiveUserFacingText.INVITE_CODE_INSTRUCTION, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(
         state.displayCode,
         style = MaterialTheme.typography.headlineMedium,
@@ -112,7 +130,7 @@ private fun CellularJoinCodeBody(
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f).testTag(LiveScreenTestTags.INVITE_COUNTDOWN),
         )
-        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text("New code") }
+        OutlinedButton(onClick = onRequestNewCode, modifier = Modifier.testTag(LiveScreenTestTags.INVITE_NEW_CODE)) { Text(LiveUserFacingText.NEW_CODE) }
     }
     joinCodeFailedAttemptsText(state.failedAttempts, state.maximumFailedAttempts)?.let { text ->
         Text(

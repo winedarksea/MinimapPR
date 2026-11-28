@@ -10,13 +10,10 @@ class FieldAppActions(
     val onStartCapture: () -> Unit = {},
     val onStopService: () -> Unit = {},
     val onStartChirpLab: (ChirpLabRole) -> Unit = {},
-    // Legacy home flow (FieldApp without services); the services flow goes through SessionEntryCoordinator.
+    // Session developer tab only; the Start flow goes through SessionEntryCoordinator.
     val onHostSession: () -> Unit = {},
     val onJoinDiscoveredHost: (DiscoveredFieldHost) -> Unit = {},
     val onJoinTypedAddress: (String) -> Unit = {},
-    val onRequestPermissions: () -> Unit = {},
-    /** Home name field edits; the shell caps, saves and echoes back the value. */
-    val onPhoneNameChanged: (String) -> Unit = {},
     /**
      * Start flow: a Join / Host / Solo choice was tapped. The shell asks for
      * the runtime permissions [request] needs (microphone, notifications,
@@ -36,8 +33,6 @@ class FieldAppActions(
         onHostSession = onHostSession,
         onJoinDiscoveredHost = onJoinDiscoveredHost,
         onJoinTypedAddress = onJoinTypedAddress,
-        onRequestPermissions = onRequestPermissions,
-        onPhoneNameChanged = onPhoneNameChanged,
         onEnsurePermissionsForSessionEntry = onEnsurePermissionsForSessionEntry,
     )
 }

@@ -14,11 +14,10 @@ import com.minimappr.field.chirplab.AndroidDeviceConditionMonitor
 import com.minimappr.field.chirplab.ChirpLabCaptureSource
 import com.minimappr.field.chirplab.ChirpLabWireNames
 import com.minimappr.field.chirplab.fieldPlatformName
-import com.minimappr.field.classify.BirdnetV3OnnxClassifier
-import com.minimappr.field.classify.FieldClassifierAvailability
+import com.minimappr.field.classify.AndroidFieldClassifierChainStageFactory
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
-import com.minimappr.field.classify.loadBirdnetV3NameLookup
+import com.minimappr.field.classify.loadFieldSessionLabelNameLookup
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.models.FileBackedFieldModelStore
@@ -76,10 +75,12 @@ internal fun coreHeadroomFromAndroidThermalHeadroom(androidHeadroom: Float): Flo
  * Inputs come only from [parameters] (never the settings store), so a
  * scripted run keeps FFI defaults unless its extras say otherwise.
  *
- * Classification: when the BirdNET files are present this phone declares
- * `can_classify` (joining the host's duty rota) and runs a
- * [FieldSessionClassifierBridge]; the model loads lazily on the first
- * on-duty window and is released at stop.
+ * Classification: when a member this phone would run has its model Ready
+ * in the K1 store ([classifierCanRunHere]) it declares `can_classify`
+ * (joining the host's duty rota) and runs the chain through a
+ * [FieldSessionClassifierBridge]: solo runs its launch chain, host and
+ * joiner the session settings ([sessionClassifierChainPlanSource]). Models
+ * load lazily on the first on-duty window and are released at stop.
  */
 class AndroidFieldSessionRunner(
     private val context: Context,
@@ -87,7 +88,7 @@ class AndroidFieldSessionRunner(
     val parameters: SessionLaunchParameters,
     private val appVersion: String,
     private val chirpLabRootDirectory: File?,
-    /** For `available_classifier_model_ids`: refreshed at start so an adb push is seen. */
+    /** Model files for the chain and `available_classifier_model_ids`; refreshed at start so an adb push is seen. */
     private val modelStore: FileBackedFieldModelStore,
 ) {
     private val sessionConfiguration = configuration.session
@@ -109,10 +110,10 @@ class AndroidFieldSessionRunner(
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
 
     /** With no model there is no bridge; a fixed ModelMissing status says so (null would read as "not started yet"). */
-    private var modelMissingClassifierStatus: StateFlow<FieldClassifierStatus>? = null
+    private var fixedModelMissingClassifierStatus: StateFlow<FieldClassifierStatus>? = null
 
     /** Null only before [start] has probed the model. Set before the controller is published. */
-    val classifierStatus: StateFlow<FieldClassifierStatus>? get() = classifierBridge?.status ?: modelMissingClassifierStatus
+    val classifierStatus: StateFlow<FieldClassifierStatus>? get() = classifierBridge?.status ?: fixedModelMissingClassifierStatus
     val speciesNames: StateFlow<FieldSpeciesNameLookup> = mutableSpeciesNames.asStateFlow()
 
     val captureSourceName: String? get() = rig?.capture?.activeAudioSourceName
@@ -170,25 +171,25 @@ class AndroidFieldSessionRunner(
             withPlayback = !isSolo,
         )
         rig = duplexRig
-        val classifier = BirdnetV3OnnxClassifier.forApplicationModelDirectory(context, configuration.classifier)
-        val canClassify = classifier.currentAvailability() !is FieldClassifierAvailability.ModelMissing
-        val bridge = if (canClassify) {
-            FieldSessionClassifierBridge(classifier, configuration.classifier, eventLog) { window, species ->
-                sessionController.reportClassification(window, species)
-            }
-        } else {
-            modelMissingClassifierStatus = MutableStateFlow(FieldClassifierStatus(availability = classifier.currentAvailability())).asStateFlow()
-            null
-        }
-        classifierBridge = bridge
-        scope.launch(Dispatchers.IO) {
-            val labelsFile = File(BirdnetV3OnnxClassifier.modelDirectory(context, configuration.classifier), configuration.classifier.labelsFileName)
-            loadBirdnetV3NameLookup(labelsFile)?.let { mutableSpeciesNames.value = it }
-        }
+        // Store first (refreshed, so an adb push counts); everything below reads model files through it.
         val availableModelIds = withContext(Dispatchers.IO) {
             modelStore.refresh()
             availableClassifierModelIds(modelStore.members.value, chainJson)
         }
+        val canClassify = classifierCanRunHere(parameters.role, chainJson, availableModelIds)
+        val bridge = if (canClassify) {
+            FieldSessionClassifierBridge(
+                planSource = sessionClassifierChainPlanSource(parameters.role, chainJson) { sessionController.device.sessionSettings() },
+                stageFactory = AndroidFieldClassifierChainStageFactory(modelStore, configuration.classifier),
+                configuration = configuration.classifier,
+                eventLog = eventLog,
+            ) { window, species -> sessionController.reportClassification(window, species) }
+        } else {
+            fixedModelMissingClassifierStatus = MutableStateFlow(modelMissingClassifierStatus(parameters.role, chainJson, modelStore.members.value)).asStateFlow()
+            null
+        }
+        classifierBridge = bridge
+        scope.launch(Dispatchers.IO) { mutableSpeciesNames.value = loadFieldSessionLabelNameLookup(modelStore) }
         val setup = identity.deviceSetup(
             fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
             displayName = effectiveDisplayName(),
