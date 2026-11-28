@@ -11,7 +11,9 @@ instead of ~55 keeps the two sides from drifting key by key.
 One derived key is added: ``buffer_wait_total_cap_seconds``, the hard cap the
 Python onset stage puts on its span wait (``max(buffer_wait_max_seconds,
 SPAN_WAIT_STAGE_TIMEOUT_FRACTION * classifier_stage_timeout_seconds)``), so the
-sidecar's per-buffer window wait stops at the same point.
+sidecar's per-buffer window wait stops at the same point. A second derived key,
+``promote_band_distinct_tentative``, is the attribution report policy
+(``onset_attribution_enabled and onset_attribution_promote_band_distinct_tentative``).
 
 The dict is validated before launch (``onset_clustering_sidecar_config_validation``);
 the sidecar re-validates with the same rule table. Parity:
@@ -37,9 +39,16 @@ def onset_buffer_wait_total_cap_seconds(settings) -> float:
     return max(stall_budget_seconds, SPAN_WAIT_STAGE_TIMEOUT_FRACTION * settings.classifier_stage_timeout_seconds)
 
 
+def onset_promote_band_distinct_tentative(settings) -> bool:
+    """Which clusters the sidecar reports: Python's onset stage promotes
+    band-distinct tentative clusters only with attribution on."""
+    return bool(settings.onset_attribution_enabled and settings.onset_attribution_promote_band_distinct_tentative)
+
+
 def onset_clustering_sidecar_config(settings) -> dict[str, object]:
     config = dataclasses.asdict(settings.onset_srp_clustering_config())
     config["buffer_wait_total_cap_seconds"] = onset_buffer_wait_total_cap_seconds(settings)
+    config["promote_band_distinct_tentative"] = onset_promote_band_distinct_tentative(settings)
     validate_onset_clustering_forwarded_config(config)
     return config
 

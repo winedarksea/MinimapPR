@@ -48,6 +48,7 @@ def test_perturbed_case_changes_every_forwarded_field() -> None:
 def test_every_forwarded_field_has_exactly_one_rule() -> None:
     forwarded_keys = {field.name for field in dataclasses.fields(Settings().onset_srp_clustering_config())}
     forwarded_keys.add("buffer_wait_total_cap_seconds")
+    forwarded_keys.add("promote_band_distinct_tentative")
     assert set(ONSET_CLUSTERING_FORWARDED_FIELD_RULES) == forwarded_keys
 
 
@@ -108,3 +109,11 @@ def test_total_cap_mirrors_the_python_stage_cap() -> None:
     assert onset_clustering_sidecar_config(settings)["buffer_wait_total_cap_seconds"] == 20.0
     settings = Settings(onset_buffer_wait_max_seconds=1.0, classifier_stage_timeout_seconds=30.0)
     assert onset_clustering_sidecar_config(settings)["buffer_wait_total_cap_seconds"] == 15.0
+
+
+def test_band_distinct_promotion_follows_both_attribution_flags() -> None:
+    assert onset_clustering_sidecar_config(Settings())["promote_band_distinct_tentative"] is False
+    attribution_on = Settings(onset_attribution_enabled=True)
+    assert onset_clustering_sidecar_config(attribution_on)["promote_band_distinct_tentative"] is True
+    promotion_off = Settings(onset_attribution_enabled=True, onset_attribution_promote_band_distinct_tentative=False)
+    assert onset_clustering_sidecar_config(promotion_off)["promote_band_distinct_tentative"] is False

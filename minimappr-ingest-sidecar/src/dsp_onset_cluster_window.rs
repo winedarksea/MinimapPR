@@ -37,7 +37,7 @@ use self::onset_cluster_analysis_window::cut_channel_windows;
 pub(crate) use self::onset_cluster_analysis_window::{
     OnsetAnalysisSpan, OnsetClusterAnalysisWindow,
 };
-use self::onset_cluster_buffer_lane::OnsetClusterBufferLane;
+pub(crate) use self::onset_cluster_buffer_lane::OnsetClusterBufferLane;
 use self::onset_cluster_span_coverage::{
     decide_onset_span_coverage, ChannelTimeRange, OnsetSpanCoverageDecision, OnsetSpanWaitBudget,
     SpanActivityTracker,

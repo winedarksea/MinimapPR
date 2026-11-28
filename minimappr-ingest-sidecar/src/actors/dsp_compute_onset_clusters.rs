@@ -9,19 +9,20 @@
 //! (`onset_srp_localization_stage.py`): every covered layout sensor, its
 //! node, the GCC-PHAT interpolation factor and the far-field default range.
 //!
+//! The window (plan 1A) arrives already cut, with the buffer's consumed
+//! onsets; compute records this window's consumed onsets back through the
+//! window's lane ticket so the buffer's next window skips them.
+//!
 //! An onset payload renders nothing and never consumes its source manifest:
 //! the triggering payload owns both. The survey render that covers the
 //! window is attributed to clusters by time downstream (plan 1F) from each
 //! cluster's `onset_time_ns` and the shared analysis span.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use minimappr_core::detector_families::DetectorFamily;
 use minimappr_core::localization_sensor_entry::ExcludedSensorPair;
-use minimappr_core::onset_clustering::{
-    localize_onset_clusters, OnsetClusteringConfig, OnsetClusteringInput, OnsetClusteringResult,
-};
+use minimappr_core::onset_clustering::{localize_onset_clusters, OnsetClusteringConfig};
 use tracing::{debug, warn};
 
 use crate::{
@@ -38,63 +39,8 @@ use crate::{
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 /// RMS floor before taking dBFS, so a silent channel reads -180 dB, not -inf.
-const MINIMUM_RMS_FOR_DBFS: f32 = 1.0e-9;
-const DECIBELS_PER_AMPLITUDE_DECADE: f32 = 20.0;
-
-/// What compute needs from one analysis window (plan 1A cuts it).
-#[derive(Clone, Default)]
-pub(crate) struct OnsetClusterWindowSamples {
-    /// Packet-derived time of sample 0 on the buffer's shared timeline.
-    pub(crate) window_start_ns: i128,
-    pub(crate) sample_rate_hz: u32,
-    /// One window per `sensor_layout` channel (same index); empty = that
-    /// sensor does not cover the span and is left out.
-    pub(crate) channel_signals: Vec<Vec<f32>>,
-    /// Onsets an earlier overlapping window already localized, per node, as
-    /// sample indices into this window (`consumed_onset_memory`).
-    pub(crate) consumed_onset_samples_by_node: BTreeMap<String, Vec<usize>>,
-    /// Receives this window's consumed onsets after clustering, so the
-    /// per-buffer memory can skip them in the next overlapping window
-    /// (compute runs off the worker, so the result cannot be returned).
-    pub(crate) consumed_onset_sink: Option<ConsumedOnsetSink>,
-}
-
-impl std::fmt::Debug for OnsetClusterWindowSamples {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("OnsetClusterWindowSamples")
-            .field("window_start_ns", &self.window_start_ns)
-            .field("sample_rate_hz", &self.sample_rate_hz)
-            .field("channel_count", &self.channel_signals.len())
-            .field(
-                "consumed_onset_samples_by_node",
-                &self.consumed_onset_samples_by_node,
-            )
-            .field("has_consumed_onset_sink", &self.consumed_onset_sink.is_some())
-            .finish()
-    }
-}
-
-/// One window's consumed onsets (the Python `_remember` input).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ConsumedOnsetReport {
-    pub(crate) window_start_ns: i128,
-    pub(crate) sample_rate_hz: u32,
-    pub(crate) consumed_onset_samples_by_node: BTreeMap<String, Vec<usize>>,
-}
-
-pub(crate) type ConsumedOnsetSink = Arc<dyn Fn(ConsumedOnsetReport) + Send + Sync>;
-
-/// The 1A -> 1B seam. Until 1A gives `OnsetClusterAnalysisWindow` its
-/// fields, no window carries samples. Integration: 1A embeds
-/// `OnsetClusterWindowSamples` as `samples` and this returns
-/// `Some(&window.samples)`.
-fn analysis_window_samples(
-    window: &OnsetClusterAnalysisWindow,
-) -> Option<&OnsetClusterWindowSamples> {
-    let _ = window;
-    None
-}
+const MINIMUM_RMS_FOR_DBFS: f64 = 1.0e-9;
+const DECIBELS_PER_AMPLITUDE_DECADE: f64 = 20.0;
 
 /// Clusters localized from one window, ready to publish.
 pub(crate) struct OnsetClusterComputeOutput {
@@ -113,12 +59,12 @@ impl OnsetClusterComputeOutput {
     }
 }
 
-/// Everything clustering reads besides the samples.
+/// Everything clustering reads besides the window (the window's
+/// `clustering_input` already carries sound speed, interpolation factor and
+/// far-field range).
 pub(crate) struct OnsetClusterSolveContext<'a> {
     pub(crate) layout: &'a SolveSensorLayout,
     pub(crate) sound_speed_mps: f64,
-    pub(crate) interpolation_factor: usize,
-    pub(crate) far_field_default_range_m: f64,
     pub(crate) clustering: &'a OnsetClusteringConfig,
 }
 
@@ -132,124 +78,78 @@ pub(crate) struct OnsetClusterPublishContext<'a> {
     pub(crate) report_policy: OnsetClusterReportPolicy,
 }
 
-/// The clustering input: covered, solve-eligible layout sensors, cut to the
-/// shortest covered window (Python truncates to `min(window.size)`).
-/// Returns the input and the layout channels it holds.
-pub(crate) fn onset_clustering_input(
-    context: &OnsetClusterSolveContext<'_>,
-    samples: &OnsetClusterWindowSamples,
-) -> (OnsetClusteringInput, Vec<usize>) {
-    let layout = context.layout;
-    let used_channels: Vec<usize> = (0..layout.sensors.len())
-        .filter(|&channel| {
-            samples
-                .channel_signals
-                .get(channel)
-                .is_some_and(|signal| !signal.is_empty())
-                && !layout
-                    .excluded_sensors
-                    .iter()
-                    .any(|excluded| excluded.sensor_index == channel)
-        })
+/// Layout channels the window covers, ascending (`active_sensor_indices`).
+fn covered_layout_channels(window: &OnsetClusterAnalysisWindow) -> Vec<usize> {
+    let mut channels: Vec<usize> = window
+        .buffer_channel_by_sensor_id
+        .values()
+        .copied()
         .collect();
-    let length = used_channels
-        .iter()
-        .map(|&channel| samples.channel_signals[channel].len())
-        .min()
-        .unwrap_or(0);
-    let mut input = OnsetClusteringInput {
-        sensor_signals: BTreeMap::new(),
-        sensor_positions_m: BTreeMap::new(),
-        sensor_node_ids: BTreeMap::new(),
-        sample_rate_hz: samples.sample_rate_hz,
-        sound_speed_mps: context.sound_speed_mps,
-        interpolation_factor: context.interpolation_factor,
-        far_field_default_range_m: context.far_field_default_range_m,
-        consumed_onset_samples_by_node: samples.consumed_onset_samples_by_node.clone(),
-        // Attribution evidence needs Python's audible threshold, which the
-        // sidecar does not receive yet.
-        attribution_audible_snr_db: None,
-    };
-    for &channel in &used_channels {
-        let sensor = &layout.sensors[channel];
-        input.sensor_signals.insert(
-            sensor.sensor_id.clone(),
-            samples.channel_signals[channel][..length]
-                .iter()
-                .map(|sample| f64::from(*sample))
-                .collect(),
-        );
-        input
-            .sensor_positions_m
-            .insert(sensor.sensor_id.clone(), sensor.position_m);
-        input
-            .sensor_node_ids
-            .insert(sensor.sensor_id.clone(), sensor.node_id.clone());
-    }
-    (input, used_channels)
+    channels.sort_unstable();
+    channels
 }
 
-/// Loudest channel RMS of each node over the window, in dBFS.
-fn received_level_dbfs_by_node(
-    layout: &SolveSensorLayout,
-    samples: &OnsetClusterWindowSamples,
-    used_channels: &[usize],
-) -> BTreeMap<String, f32> {
+/// Loudest sensor RMS of each node over the window, in dBFS.
+fn received_level_dbfs_by_node(window: &OnsetClusterAnalysisWindow) -> BTreeMap<String, f32> {
+    let input = &window.clustering_input;
     let mut levels: BTreeMap<String, f32> = BTreeMap::new();
-    for &channel in used_channels {
-        let signal = &samples.channel_signals[channel];
-        let rms = (signal.iter().map(|sample| sample * sample).sum::<f32>()
-            / signal.len() as f32)
-            .sqrt();
-        let level_dbfs = DECIBELS_PER_AMPLITUDE_DECADE * rms.max(MINIMUM_RMS_FOR_DBFS).log10();
-        let node_id = &layout.sensors[channel].node_id;
+    for (sensor_id, signal) in &input.sensor_signals {
+        let Some(node_id) = input.sensor_node_ids.get(sensor_id) else {
+            continue;
+        };
+        if signal.is_empty() {
+            continue;
+        }
+        let rms =
+            (signal.iter().map(|sample| sample * sample).sum::<f64>() / signal.len() as f64).sqrt();
+        let level_dbfs =
+            (DECIBELS_PER_AMPLITUDE_DECADE * rms.max(MINIMUM_RMS_FOR_DBFS).log10()) as f32;
         let entry = levels.entry(node_id.clone()).or_insert(level_dbfs);
         *entry = entry.max(level_dbfs);
     }
     levels
 }
 
+/// The analysed span: from the window start for as many samples as were cut.
 fn analysis_span(
-    samples: &OnsetClusterWindowSamples,
+    window: &OnsetClusterAnalysisWindow,
     sample_count: usize,
 ) -> OnsetClusterAnalysisSpan {
+    let sample_rate_hz = window.clustering_input.sample_rate_hz;
     let duration_ns = (sample_count as f64 * NANOSECONDS_PER_SECOND_F64
-        / f64::from(samples.sample_rate_hz))
+        / f64::from(sample_rate_hz))
     .round() as i128;
     OnsetClusterAnalysisSpan {
-        analysis_window_id: OnsetClusterAnalysisSpan::new_analysis_window_id(),
-        start_ns: samples.window_start_ns,
-        end_ns: samples.window_start_ns + duration_ns,
-        sample_rate_hz: samples.sample_rate_hz,
+        analysis_window_id: window.analysis_window_id.clone(),
+        start_ns: window.span.span_start_ns,
+        end_ns: window.span.span_start_ns + duration_ns,
+        sample_rate_hz,
     }
 }
 
-fn report_consumed_onsets(samples: &OnsetClusterWindowSamples, result: &OnsetClusteringResult) {
-    if let Some(sink) = samples.consumed_onset_sink.as_ref() {
-        sink(ConsumedOnsetReport {
-            window_start_ns: samples.window_start_ns,
-            sample_rate_hz: samples.sample_rate_hz,
-            consumed_onset_samples_by_node: result.consumed_onset_samples_by_node.clone(),
-        });
-    }
-}
-
-/// Cluster the window and build one manifest per reported cluster.
+/// Cluster the window, record its consumed onsets in the buffer's lane and
+/// build one manifest per reported cluster.
 pub(crate) fn localize_onset_cluster_window(
     context: &OnsetClusterSolveContext<'_>,
     publish: &OnsetClusterPublishContext<'_>,
-    samples: &OnsetClusterWindowSamples,
+    window: &OnsetClusterAnalysisWindow,
 ) -> OnsetClusterComputeOutput {
-    let (input, used_channels) = onset_clustering_input(context, samples);
-    let sample_count = input.sensor_signals.values().next().map_or(0, Vec::len);
+    let input = &window.clustering_input;
+    let sample_count = input
+        .sensor_signals
+        .values()
+        .map(Vec::len)
+        .min()
+        .unwrap_or(0);
     if sample_count == 0 {
         debug!("onset cluster window has no covered sensor; nothing to localize");
         return OnsetClusterComputeOutput::empty();
     }
-    let result = localize_onset_clusters(&input, context.clustering);
-    report_consumed_onsets(samples, &result);
-    let span = analysis_span(samples, sample_count);
-    let received_levels = received_level_dbfs_by_node(context.layout, samples, &used_channels);
+    let result = localize_onset_clusters(input, context.clustering);
+    window.record_clustering_result(&result);
+    let span = analysis_span(window, sample_count);
+    let received_levels = received_level_dbfs_by_node(window);
+    let used_channels = covered_layout_channels(window);
     let manifests = fan_out_onset_cluster_manifests(
         &result,
         &OnsetClusterFanoutInputs {
@@ -273,24 +173,14 @@ pub(crate) fn localize_onset_cluster_window(
     }
 }
 
-/// `Some` exactly when the payload is an onset analysis window. A window
-/// without samples (1A not integrated) localizes nothing.
+/// `Some` exactly when the payload is an onset analysis window.
 pub(crate) fn compute_onset_cluster_window(
     payload: &ComputePayload,
 ) -> Option<OnsetClusterComputeOutput> {
     let window = payload.onset_cluster_window.as_ref()?;
-    let Some(samples) = analysis_window_samples(window) else {
-        warn!(
-            stream_key = %payload.stream_key,
-            "onset cluster window carries no samples; nothing localized"
-        );
-        return Some(OnsetClusterComputeOutput::empty());
-    };
     let context = OnsetClusterSolveContext {
         layout: &payload.sensor_layout,
         sound_speed_mps: f64::from(payload.effective_sound_speed_mps),
-        interpolation_factor: payload.config.gcc_phat_interp_factor,
-        far_field_default_range_m: f64::from(payload.config.localization_far_field_default_range_m),
         clustering: &payload.config.onset_clustering.clustering,
     };
     let publish = OnsetClusterPublishContext {
@@ -299,11 +189,14 @@ pub(crate) fn compute_onset_cluster_window(
         excluded_pairs: payload.pair_admission.excluded_pairs(),
         node_clock_assessments: &payload.node_clock_assessments,
         detector_family: payload.detector_family,
-        // Promoting band-distinct tentatives follows Python's attribution
-        // flags, which the sidecar does not receive yet: accepted only.
-        report_policy: OnsetClusterReportPolicy::default(),
+        report_policy: OnsetClusterReportPolicy {
+            promote_band_distinct_tentative: payload
+                .config
+                .onset_clustering
+                .promote_band_distinct_tentative,
+        },
     };
-    Some(localize_onset_cluster_window(&context, &publish, samples))
+    Some(localize_onset_cluster_window(&context, &publish, window))
 }
 
 /// Publish every cluster manifest like a regular `localization_result`

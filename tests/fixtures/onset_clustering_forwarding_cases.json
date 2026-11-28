@@ -63,7 +63,8 @@
     "range_observable_interval_floor_aperture_fraction": 0.5,
     "near_node_level_tolerance_db": 10.0,
     "same_source_max_tdoa_difference_seconds": 0.0015,
-    "buffer_wait_total_cap_seconds": 15.0
+    "buffer_wait_total_cap_seconds": 15.0,
+    "promote_band_distinct_tentative": false
    }
   },
   {
@@ -124,7 +125,8 @@
     "onset_near_node_level_tolerance_db": 13.713000000000001,
     "onset_same_source_max_tdoa_difference_seconds": 0.015054999999999999,
     "localization_onset_clustering_enabled": true,
-    "classifier_stage_timeout_seconds": 41.3
+    "classifier_stage_timeout_seconds": 41.3,
+    "onset_attribution_enabled": true
    },
    "forwarded": {
     "enabled": true,
@@ -182,7 +184,8 @@
     "range_observable_interval_floor_aperture_fraction": 0.6980000000000001,
     "near_node_level_tolerance_db": 13.713000000000001,
     "same_source_max_tdoa_difference_seconds": 0.015054999999999999,
-    "buffer_wait_total_cap_seconds": 20.65
+    "buffer_wait_total_cap_seconds": 20.65,
+    "promote_band_distinct_tentative": true
    }
   }
  ],
@@ -425,6 +428,10 @@
   },
   {
    "field": "not_an_onset_clustering_key",
+   "value": 1
+  },
+  {
+   "field": "promote_band_distinct_tentative",
    "value": 1
   }
  ],

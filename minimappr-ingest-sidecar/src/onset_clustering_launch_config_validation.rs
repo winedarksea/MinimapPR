@@ -72,6 +72,7 @@ const FIELD_RULES: &[(&str, FieldRule)] = &[
     ("analysis_post_trigger_seconds", POSITIVE),
     ("buffer_wait_max_seconds", NON_NEGATIVE),
     ("buffer_wait_total_cap_seconds", NON_NEGATIVE),
+    ("promote_band_distinct_tentative", BOOL),
     ("dedupe_ttl_seconds", NON_NEGATIVE),
     // --- onset detection ---
     ("subband_count", COUNT_AT_LEAST_ONE),

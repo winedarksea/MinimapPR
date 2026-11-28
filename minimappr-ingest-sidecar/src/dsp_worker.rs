@@ -126,6 +126,8 @@ pub(crate) use self::dsp_onset_cluster_window::*;
 use self::dsp_sustained_narrowband_family::*;
 use self::dsp_dispatch_gate_key::*;
 use self::dsp_localization_trigger::*;
+#[cfg(test)]
+pub(crate) use self::dsp_localization_trigger::LocalizationTriggerSource;
 use self::localization_event_onset::*;
 use self::localization_event_span::*;
 use self::dsp_manifest_buffering::*;

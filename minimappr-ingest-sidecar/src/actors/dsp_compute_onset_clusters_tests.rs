@@ -3,16 +3,19 @@
 //! the core's `onset_clustering/scenario_tests.rs`).
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use minimappr_core::localization_sensor_entry::{
     CoordinateFrameKind, NodeTimeQuality, OnsetClusterStatus, SensorPositionSource,
     SolveAttemptKind, SolveBufferScope, SolveCoordinateFrame, SolveSensorEntry,
 };
-use minimappr_core::onset_clustering::ClusterStatus;
+use minimappr_core::onset_clustering::{ClusterStatus, OnsetClusteringInput};
 
 use super::*;
-use crate::dsp_worker::{sensor_id_for_node_channel, SolveSensorLayoutParts};
+use crate::dsp_worker::{
+    sensor_id_for_node_channel, LocalizationTriggerSource, OnsetAnalysisSpan,
+    OnsetClusterBufferLane, SolveSensorLayoutParts,
+};
 
 const SAMPLE_RATE_HZ: u32 = 12_000;
 const SOUND_SPEED_MPS: f64 = 343.2;
@@ -146,10 +149,10 @@ fn distance_m(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     (0..3).map(|axis| (a[axis] - b[axis]).powi(2)).sum::<f64>().sqrt()
 }
 
-fn window_samples(layout: &SolveSensorLayout) -> OnsetClusterWindowSamples {
+fn channel_signals(layout: &SolveSensorLayout) -> Vec<Vec<f32>> {
     let sample_count = (WINDOW_SECONDS * f64::from(SAMPLE_RATE_HZ)) as usize;
     let mut noise = NoiseSource(11);
-    let channel_signals = layout
+    layout
         .sensors
         .iter()
         .map(|sensor| {
@@ -168,13 +171,60 @@ fn window_samples(layout: &SolveSensorLayout) -> OnsetClusterWindowSamples {
                 })
                 .collect()
         })
-        .collect();
-    OnsetClusterWindowSamples {
-        window_start_ns: WINDOW_START_NS,
+        .collect()
+}
+
+/// A window as `dsp_onset_cluster_window` cuts it (plan 1A): every channel
+/// with a non-empty signal is covered; consumed onsets come from `lane`.
+fn analysis_window(
+    layout: &SolveSensorLayout,
+    signals: &[Vec<f32>],
+    lane: &OnsetClusterBufferLane,
+) -> OnsetClusterAnalysisWindow {
+    let opened = lane.open(WINDOW_START_NS, SAMPLE_RATE_HZ, WINDOW_START_NS, 6.0);
+    let mut clustering_input = OnsetClusteringInput {
+        sensor_signals: BTreeMap::new(),
+        sensor_positions_m: BTreeMap::new(),
+        sensor_node_ids: BTreeMap::new(),
         sample_rate_hz: SAMPLE_RATE_HZ,
-        channel_signals,
-        consumed_onset_samples_by_node: BTreeMap::new(),
-        consumed_onset_sink: None,
+        sound_speed_mps: SOUND_SPEED_MPS,
+        interpolation_factor: 4,
+        far_field_default_range_m: 50.0,
+        consumed_onset_samples_by_node: opened.consumed_onset_samples_by_node,
+        attribution_audible_snr_db: None,
+    };
+    let mut buffer_channel_by_sensor_id = BTreeMap::new();
+    for (channel, signal) in signals.iter().enumerate() {
+        if signal.is_empty() {
+            continue;
+        }
+        let sensor = &layout.sensors[channel];
+        clustering_input.sensor_signals.insert(
+            sensor.sensor_id.clone(),
+            signal.iter().map(|sample| f64::from(*sample)).collect(),
+        );
+        clustering_input
+            .sensor_positions_m
+            .insert(sensor.sensor_id.clone(), sensor.position_m);
+        clustering_input
+            .sensor_node_ids
+            .insert(sensor.sensor_id.clone(), sensor.node_id.clone());
+        buffer_channel_by_sensor_id.insert(sensor.sensor_id.clone(), channel);
+    }
+    let window_end_ns = WINDOW_START_NS + (WINDOW_SECONDS * 1e9) as i128;
+    OnsetClusterAnalysisWindow {
+        analysis_window_id: "analysis-window-under-test".to_string(),
+        trigger: LocalizationTriggerSource::AbsoluteRms,
+        span: OnsetAnalysisSpan {
+            trigger_event_time_ns: WINDOW_START_NS,
+            span_start_ns: WINDOW_START_NS,
+            span_end_ns: window_end_ns,
+        },
+        clustering_input,
+        buffer_channel_by_sensor_id,
+        coverage_stop_reason: "all_covered",
+        uncovered_sensor_ids: Vec::new(),
+        lane_ticket: Arc::new(opened.ticket),
     }
 }
 
@@ -213,13 +263,11 @@ impl Harness {
         OnsetClusterSolveContext {
             layout: &self.layout,
             sound_speed_mps: SOUND_SPEED_MPS,
-            interpolation_factor: 4,
-            far_field_default_range_m: 50.0,
             clustering: &self.clustering,
         }
     }
 
-    fn localize(&self, samples: &OnsetClusterWindowSamples) -> OnsetClusterComputeOutput {
+    fn localize(&self, window: &OnsetClusterAnalysisWindow) -> OnsetClusterComputeOutput {
         localize_onset_cluster_window(
             &self.solve_context(),
             &OnsetClusterPublishContext {
@@ -230,7 +278,7 @@ impl Harness {
                 detector_family: DetectorFamily::Broadband,
                 report_policy: OnsetClusterReportPolicy::default(),
             },
-            samples,
+            window,
         )
     }
 }
@@ -238,7 +286,9 @@ impl Harness {
 #[test]
 fn two_birds_in_one_window_give_two_solves_each_on_its_bird() {
     let harness = Harness::new();
-    let output = harness.localize(&window_samples(&harness.layout));
+    let lane = OnsetClusterBufferLane::default();
+    let window = analysis_window(&harness.layout, &channel_signals(&harness.layout), &lane);
+    let output = harness.localize(&window);
     assert_eq!(output.manifests.len(), 2, "one localization_result per bird");
     let provenances: Vec<_> = output
         .manifests
@@ -259,6 +309,7 @@ fn two_birds_in_one_window_give_two_solves_each_on_its_bird() {
         .map(|p| p.onset_cluster.as_ref().unwrap().analysis_window_id.clone())
         .collect();
     assert_eq!(window_ids[0], window_ids[1], "siblings share the window id");
+    assert_eq!(window_ids[0], window.analysis_window_id);
     let window_end_ns = WINDOW_START_NS + (WINDOW_SECONDS * 1e9) as i128;
     for (manifest, provenance) in output.manifests.iter().zip(&provenances) {
         assert_eq!(provenance.attempt_kind, SolveAttemptKind::OnsetCluster);
@@ -301,9 +352,9 @@ fn two_birds_in_one_window_give_two_solves_each_on_its_bird() {
 #[test]
 fn published_fixes_are_the_core_pipelines_accepted_clusters() {
     let harness = Harness::new();
-    let samples = window_samples(&harness.layout);
-    let (input, _) = onset_clustering_input(&harness.solve_context(), &samples);
-    let core_result = localize_onset_clusters(&input, &harness.clustering);
+    let lane = OnsetClusterBufferLane::default();
+    let window = analysis_window(&harness.layout, &channel_signals(&harness.layout), &lane);
+    let core_result = localize_onset_clusters(&window.clustering_input, &harness.clustering);
     let core_fixes: Vec<[f32; 3]> = core_result
         .clusters
         .iter()
@@ -311,7 +362,7 @@ fn published_fixes_are_the_core_pipelines_accepted_clusters() {
         .map(|cluster| cluster.position_m.map(|axis| axis as f32))
         .collect();
     let published: Vec<[f32; 3]> = harness
-        .localize(&samples)
+        .localize(&window)
         .manifests
         .iter()
         .map(|manifest| manifest.localization.as_ref().unwrap().position_m.unwrap())
@@ -320,50 +371,49 @@ fn published_fixes_are_the_core_pipelines_accepted_clusters() {
 }
 
 #[test]
-fn uncovered_and_excluded_channels_stay_out_of_the_clustering_input() {
+fn active_sensor_indices_are_the_covered_layout_channels() {
     let harness = Harness::new();
-    let mut samples = window_samples(&harness.layout);
-    samples.channel_signals[5].clear();
-    samples.channel_signals[2].truncate(1_000);
-    let (input, used_channels) = onset_clustering_input(&harness.solve_context(), &samples);
-    assert!(!used_channels.contains(&5));
-    assert_eq!(used_channels.len(), 11);
-    assert!(!input.sensor_signals.contains_key("node-b:ch1"));
-    assert!(input.sensor_signals.values().all(|signal| signal.len() == 1_000));
-    assert_eq!(input.sensor_node_ids["node-c:ch3"], "node-c");
-    assert_eq!(
-        input.sensor_positions_m["node-a:ch0"],
-        harness.layout.sensors[0].position_m
-    );
+    let lane = OnsetClusterBufferLane::default();
+    let mut signals = channel_signals(&harness.layout);
+    signals[5].clear();
+    let output = harness.localize(&analysis_window(&harness.layout, &signals, &lane));
+    assert!(!output.manifests.is_empty());
+    let expected: Vec<usize> = (0..12).filter(|&channel| channel != 5).collect();
+    for manifest in &output.manifests {
+        let provenance = manifest
+            .localization
+            .as_ref()
+            .unwrap()
+            .solve_provenance
+            .as_ref()
+            .unwrap();
+        assert_eq!(provenance.active_sensor_indices, expected);
+    }
 }
 
+/// Compute records the window's consumed onsets through the lane ticket, so
+/// the buffer's next overlapping window does not localize them again.
 #[test]
-fn consumed_onsets_reach_the_sink_and_are_not_relocalized() {
+fn consumed_onsets_are_recorded_in_the_lane_and_not_relocalized() {
     let harness = Harness::new();
-    let reports: Arc<Mutex<Vec<ConsumedOnsetReport>>> = Arc::default();
-    let mut samples = window_samples(&harness.layout);
-    let sink_reports = reports.clone();
-    samples.consumed_onset_sink = Some(Arc::new(move |report| {
-        sink_reports.lock().unwrap().push(report)
-    }));
-    assert_eq!(harness.localize(&samples).manifests.len(), 2);
-    let report = reports.lock().unwrap().pop().expect("one report per window");
-    assert_eq!(report.window_start_ns, WINDOW_START_NS);
-    assert!(!report.consumed_onset_samples_by_node.is_empty());
-    samples.consumed_onset_samples_by_node = report.consumed_onset_samples_by_node;
-    assert!(harness.localize(&samples).manifests.is_empty());
+    let lane = OnsetClusterBufferLane::default();
+    let signals = channel_signals(&harness.layout);
+    let first = analysis_window(&harness.layout, &signals, &lane);
+    assert_eq!(harness.localize(&first).manifests.len(), 2);
+    drop(first);
+    assert!(!lane.is_busy(), "dropping the window frees the lane");
+    assert!(!lane.consumed_onset_times_ns().is_empty());
+    let second = analysis_window(&harness.layout, &signals, &lane);
+    assert!(!second.clustering_input.consumed_onset_samples_by_node.is_empty());
+    assert!(harness.localize(&second).manifests.is_empty());
 }
 
 #[test]
 fn a_window_without_covered_sensors_localizes_nothing() {
     let harness = Harness::new();
-    let samples = OnsetClusterWindowSamples {
-        window_start_ns: WINDOW_START_NS,
-        sample_rate_hz: SAMPLE_RATE_HZ,
-        channel_signals: vec![Vec::new(); 12],
-        ..Default::default()
-    };
-    let output = harness.localize(&samples);
+    let lane = OnsetClusterBufferLane::default();
+    let window = analysis_window(&harness.layout, &vec![Vec::new(); 12], &lane);
+    let output = harness.localize(&window);
     assert!(output.manifests.is_empty());
     assert_eq!(output.onset_count, 0);
 }

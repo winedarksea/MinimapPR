@@ -39,6 +39,11 @@ pub struct OnsetClusteringLaunchConfig {
     pub buffer_wait_total_cap_seconds: f64,
     /// Consumed onsets are remembered this long (`consumed_onset_memory`).
     pub dedupe_ttl_seconds: f64,
+    /// Report band-distinct tentative clusters too (Python:
+    /// `onset_attribution_enabled and
+    /// onset_attribution_promote_band_distinct_tentative`, derived and
+    /// forwarded by Python).
+    pub promote_band_distinct_tentative: bool,
     #[serde(flatten)]
     pub clustering: OnsetClusteringConfig,
 }
@@ -53,6 +58,7 @@ impl Default for OnsetClusteringLaunchConfig {
             // max(3.0, 0.5 * classifier_stage_timeout_seconds = 30.0).
             buffer_wait_total_cap_seconds: 15.0,
             dedupe_ttl_seconds: 6.0,
+            promote_band_distinct_tentative: false,
             clustering: OnsetClusteringConfig::default(),
         }
     }

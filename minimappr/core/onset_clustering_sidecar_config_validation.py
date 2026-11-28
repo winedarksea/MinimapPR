@@ -45,6 +45,7 @@ ONSET_CLUSTERING_FORWARDED_FIELD_RULES: dict[str, OnsetConfigFieldRule] = {
     "buffer_wait_max_seconds": _NON_NEGATIVE,
     "buffer_wait_total_cap_seconds": _NON_NEGATIVE,
     "dedupe_ttl_seconds": _NON_NEGATIVE,
+    "promote_band_distinct_tentative": _BOOL,
     # --- onset detection ---
     "subband_count": _COUNT_AT_LEAST_ONE,
     "hop_seconds": _POSITIVE,
