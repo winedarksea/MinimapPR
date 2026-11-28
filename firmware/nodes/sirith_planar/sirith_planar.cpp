@@ -239,7 +239,8 @@ mmpr::NodeRunner gRunner(
     nodecfg::kUsePublishBatchByteBudget,
     nodecfg::kAudioQueueSlots,
     nodecfg::kPublishBatchMaxRetries,
-    nodecfg::kEnableClockHoldoverMaintenance);
+    nodecfg::kEnableClockHoldoverMaintenance,
+    nodecfg::kWireAudioSampleFormat);
 
 mmpr::GpsRuntimeStats gGpsRuntimeStats = {};
 

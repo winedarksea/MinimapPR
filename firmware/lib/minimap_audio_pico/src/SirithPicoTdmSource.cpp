@@ -94,7 +94,7 @@ SirithPicoTdmSource* gActiveDmaSource = nullptr;
 }  // namespace
 
 SirithPicoTdmSource::SirithPicoTdmSource(const SirithPicoTdmPins& pins, const SirithPicoTdmConfig& config)
-    : pins_(pins), config_(config) {}
+    : pins_(pins), config_(config), ditherState_{config.ditherSeed} {}
 
 SirithPicoTdmSource::~SirithPicoTdmSource() {
   deinitDmaCapture();
@@ -111,6 +111,10 @@ bool SirithPicoTdmSource::validateConfig() const {
 
   if (config_.tdmSlots != 4 || config_.slotBits != 32 || config_.validBits == 0 ||
       config_.validBits > config_.slotBits) {
+    return false;
+  }
+
+  if (!isValidWireAudioSampleFormat(config_.wireSampleFormat)) {
     return false;
   }
 
@@ -384,67 +388,41 @@ bool SirithPicoTdmSource::begin() {
   return true;
 }
 
-int16_t SirithPicoTdmSource::toPcm16(int32_t raw) const {
-  return decodeLeftJustifiedSlotToPcm16(
-      static_cast<uint32_t>(raw), config_.slotBits, config_.validBits, config_.captureBitOffset);
+bool SirithPicoTdmSource::supportsWireSampleFormat(const WireAudioSampleFormat& format) const {
+  // Exactly the format this source was configured to encode, so a node main that
+  // configures source and runner differently fails at begin() instead of
+  // mislabelling the payload.
+  return isValidWireAudioSampleFormat(format) && format == config_.wireSampleFormat;
 }
 
-bool SirithPicoTdmSource::readFrame(
-    int16_t* interleavedOut,
-    size_t samplesPerChannel,
-    AudioCaptureTimestamp* captureTimestamp) {
-  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
-      dmaFrameWords_ == nullptr) {
-    return false;
-  }
-
+const uint32_t* SirithPicoTdmSource::acquireCompletedFrame(AudioCaptureTimestamp* captureTimestamp) {
   uint32_t readFrameIndex = 0;
   uint64_t blockEndUs = 0;
   uint64_t blockStartSampleIndex = 0;
   uint64_t completedBlockCount = 0;
   uint32_t droppedFramesBeforeCapture = 0;
   while (true) {
-    {
-      const uint32_t irqState = save_and_disable_interrupts();
-      if (completedFrameCount_ == 0) {
-        restore_interrupts(irqState);
-        tight_loop_contents();
-        continue;
-      }
-      readFrameIndex = dmaReadFrameIndex_;
-      blockStartSampleIndex = blockStartSampleIndex_[readFrameIndex];
-      blockEndUs = blockEndMonotonicUs_[readFrameIndex];
-      completedBlockCount = completedBlockCountBySlot_[readFrameIndex];
-      droppedFramesBeforeCapture = droppedFrameCount_ - reportedDroppedFrameCount_;
-      reportedDroppedFrameCount_ = droppedFrameCount_;
-      // Reserve this slot before re-enabling interrupts. If the DMA producer
-      // overruns while we are deinterleaving the captured words, its IRQ path
-      // may advance dmaReadFrameIndex_ to drop old frames. The previous design
-      // advanced the read index only AFTER the copy, which let the consumer
-      // write an older index back and re-read stale slots, producing backward
-      // sample-index jumps and repeated packet ranges at the node layer.
-      dmaReadFrameIndex_ = (readFrameIndex + 1u) % ringFramesCapacity_;
-      --completedFrameCount_;
+    const uint32_t irqState = save_and_disable_interrupts();
+    if (completedFrameCount_ == 0) {
       restore_interrupts(irqState);
+      tight_loop_contents();
+      continue;
     }
-
-    const uint32_t* frameWords = dmaFrameWords_ + (readFrameIndex * wordsPerFrame_);
-    logTdmWordDiagnostics(frameWords, config_);
-
-    for (size_t i = 0; i < config_.frameSamples; ++i) {
-      const int32_t slotWords[4] = {
-          static_cast<int32_t>(frameWords[(i * 4u) + 0u]),
-          static_cast<int32_t>(frameWords[(i * 4u) + 1u]),
-          static_cast<int32_t>(frameWords[(i * 4u) + 2u]),
-          static_cast<int32_t>(frameWords[(i * 4u) + 3u]),
-      };
-
-      for (uint8_t channel = 0; channel < 4; ++channel) {
-        const uint8_t slot = config_.outputChannelToSlot[channel];
-        interleavedOut[(i * 4u) + channel] = toPcm16(slotWords[slot]);
-      }
-    }
-
+    readFrameIndex = dmaReadFrameIndex_;
+    blockStartSampleIndex = blockStartSampleIndex_[readFrameIndex];
+    blockEndUs = blockEndMonotonicUs_[readFrameIndex];
+    completedBlockCount = completedBlockCountBySlot_[readFrameIndex];
+    droppedFramesBeforeCapture = droppedFrameCount_ - reportedDroppedFrameCount_;
+    reportedDroppedFrameCount_ = droppedFrameCount_;
+    // Reserve this slot before re-enabling interrupts. If the DMA producer
+    // overruns while we are deinterleaving the captured words, its IRQ path
+    // may advance dmaReadFrameIndex_ to drop old frames. The previous design
+    // advanced the read index only AFTER the copy, which let the consumer
+    // write an older index back and re-read stale slots, producing backward
+    // sample-index jumps and repeated packet ranges at the node layer.
+    dmaReadFrameIndex_ = (readFrameIndex + 1u) % ringFramesCapacity_;
+    --completedFrameCount_;
+    restore_interrupts(irqState);
     break;
   }
 
@@ -457,6 +435,56 @@ bool SirithPicoTdmSource::readFrame(
     captureTimestamp->completedBlockCount = completedBlockCount;
     captureTimestamp->dmaRingSlotIndex = readFrameIndex;
     captureTimestamp->droppedBlocksBeforeCapture = droppedFramesBeforeCapture;
+  }
+
+  const uint32_t* frameWords = dmaFrameWords_ + (readFrameIndex * wordsPerFrame_);
+  logTdmWordDiagnostics(frameWords, config_);
+  return frameWords;
+}
+
+bool SirithPicoTdmSource::readFrame(
+    int16_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
+      dmaFrameWords_ == nullptr) {
+    return false;
+  }
+  const uint32_t* frameWords = acquireCompletedFrame(captureTimestamp);
+  for (size_t i = 0; i < config_.frameSamples; ++i) {
+    const uint32_t* slotWords = frameWords + (i * 4u);
+    for (uint8_t channel = 0; channel < 4; ++channel) {
+      interleavedOut[(i * 4u) + channel] = decodeLeftJustifiedSlotToWirePcm16(
+          slotWords[config_.outputChannelToSlot[channel]],
+          config_.slotBits,
+          config_.validBits,
+          config_.captureBitOffset,
+          config_.wireSampleFormat,
+          ditherState_);
+    }
+  }
+  return true;
+}
+
+bool SirithPicoTdmSource::readFrame24(
+    int32_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
+      dmaFrameWords_ == nullptr) {
+    return false;
+  }
+  const uint32_t* frameWords = acquireCompletedFrame(captureTimestamp);
+  for (size_t i = 0; i < config_.frameSamples; ++i) {
+    const uint32_t* slotWords = frameWords + (i * 4u);
+    for (uint8_t channel = 0; channel < 4; ++channel) {
+      interleavedOut[(i * 4u) + channel] = decodeLeftJustifiedSlotToWireSigned24(
+          slotWords[config_.outputChannelToSlot[channel]],
+          config_.slotBits,
+          config_.validBits,
+          config_.captureBitOffset,
+          config_.wireSampleFormat);
+    }
   }
   return true;
 }

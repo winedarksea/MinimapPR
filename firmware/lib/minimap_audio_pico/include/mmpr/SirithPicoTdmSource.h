@@ -30,6 +30,11 @@ struct SirithPicoTdmConfig {
   uint8_t outputChannelToSlot[4] = {0, 1, 3, 2};
 
   bool useSafeDriveStrength = true;
+
+  // Wire sample format this source encodes (node_config.h wire mode). Legacy
+  // pcm16 truncation unless the build selects mode 1 or 2.
+  WireAudioSampleFormat wireSampleFormat = kLegacyWireAudioSampleFormat;
+  uint32_t ditherSeed = kDefaultTpdfDitherSeed;
 };
 
 // RP2040/RP2350 master TDM receiver for 4-channel Sirith capture.
@@ -57,6 +62,11 @@ class SirithPicoTdmSource final : public IAudioSource {
   bool snapshotProducerState(
       AudioProducerSnapshot& producerSnapshot,
       bool callerAlreadyInIrqContext = false) const override;
+  bool supportsWireSampleFormat(const WireAudioSampleFormat& format) const override;
+  bool readFrame24(
+      int32_t* interleavedOut,
+      size_t samplesPerChannel,
+      AudioCaptureTimestamp* captureTimestamp = nullptr) override;
 
  private:
   // Leave about 1 s of capture slack so a single slow publish does not
@@ -70,10 +80,12 @@ class SirithPicoTdmSource final : public IAudioSource {
   void deinitPioStateMachine();
   void onDmaIrq();
   static void sDmaIrq();
-  int16_t toPcm16(int32_t raw) const;
+  // Blocks until a DMA frame completes, reserves it, fills captureTimestamp.
+  const uint32_t* acquireCompletedFrame(AudioCaptureTimestamp* captureTimestamp);
 
   SirithPicoTdmPins pins_;
   SirithPicoTdmConfig config_;
+  TpdfDitherState ditherState_;
 
   bool initialized_ = false;
   uint64_t frameDurationUs_ = 0;

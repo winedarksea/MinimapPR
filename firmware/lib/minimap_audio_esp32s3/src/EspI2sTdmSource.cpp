@@ -22,7 +22,10 @@ constexpr size_t kMaxDmaDescriptorBytes = 4092;
 }  // namespace
 
 EspI2sTdmSource::EspI2sTdmSource(const EspI2sTdmPins& pins, const EspI2sTdmConfig& config)
-    : pins_(pins), config_(config) {}
+    : pins_(pins),
+      config_(config),
+      ringSampleBytes_(config.wireSampleFormat.bitsPerSample == 24 ? sizeof(int32_t) : sizeof(int16_t)),
+      ditherState_{config.ditherSeed} {}
 
 EspI2sTdmSource::~EspI2sTdmSource() {
   if (captureTask_ != nullptr) {
@@ -165,6 +168,15 @@ bool EspI2sTdmSource::begin() {
     return false;
   }
 
+  if (!isValidWireAudioSampleFormat(config_.wireSampleFormat)) {
+    ESP_LOGE(kTag,
+             "invalid wire sample format bits=%u shift=%u flags=0x%02x",
+             static_cast<unsigned>(config_.wireSampleFormat.bitsPerSample),
+             static_cast<unsigned>(config_.wireSampleFormat.gainShiftBits),
+             static_cast<unsigned>(config_.wireSampleFormat.flags));
+    return false;
+  }
+
   samplesPerFrameAllChannels_ = config_.frameSamples * config_.tdmSlots;
   frameDurationUs_ = static_cast<uint64_t>(
       (static_cast<double>(config_.frameSamples) * 1000000.0) /
@@ -175,8 +187,10 @@ bool EspI2sTdmSource::begin() {
   // exists to measure.
   constexpr uint32_t kInternalDma = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
   rawChunk_ = static_cast<uint32_t*>(heap_caps_malloc(chunkBytes_, kInternalDma));
-  ring_ = static_cast<int16_t*>(heap_caps_malloc(
-      static_cast<size_t>(config_.ringFrames) * samplesPerFrameAllChannels_ * sizeof(int16_t),
+  // The ring holds wire-ready samples: pcm16 (modes 0/1, already gain-shifted and
+  // dithered) or signed 24 in int32 (mode 2, which doubles this ring's RAM).
+  ring_ = static_cast<uint8_t*>(heap_caps_malloc(
+      static_cast<size_t>(config_.ringFrames) * samplesPerFrameAllChannels_ * ringSampleBytes_,
       kInternalDma));
   ringMeta_ = new (std::nothrow) RingSlotMeta[config_.ringFrames];
   eofMonotonicUs_ = new (std::nothrow) uint64_t[config_.dmaDescNum]();
@@ -268,14 +282,34 @@ void EspI2sTdmSource::captureLoop() {
     ++consumedDescriptors_;
 
     // Decode this descriptor's slots into the ring slot currently being filled.
-    int16_t* destination = ring_ + (static_cast<size_t>(writeIndex_) * samplesPerFrameAllChannels_) +
-                           (stagedSamples_ * config_.tdmSlots);
-    for (size_t sample = 0; sample < chunkSamples; ++sample) {
-      const uint32_t* slotWords = rawChunk_ + (sample * config_.tdmSlots);
-      for (uint8_t channel = 0; channel < 4; ++channel) {
-        const uint8_t slot = config_.outputChannelToSlot[channel];
-        destination[(sample * 4u) + channel] = decodeLeftJustifiedSlotToPcm16(
-            slotWords[slot], config_.slotBits, config_.validBits, config_.captureBitOffset);
+    const size_t destinationSampleOffset =
+        (static_cast<size_t>(writeIndex_) * samplesPerFrameAllChannels_) + (stagedSamples_ * config_.tdmSlots);
+    if (ringSampleBytes_ == sizeof(int32_t)) {
+      int32_t* destination = reinterpret_cast<int32_t*>(ring_) + destinationSampleOffset;
+      for (size_t sample = 0; sample < chunkSamples; ++sample) {
+        const uint32_t* slotWords = rawChunk_ + (sample * config_.tdmSlots);
+        for (uint8_t channel = 0; channel < 4; ++channel) {
+          destination[(sample * 4u) + channel] = decodeLeftJustifiedSlotToWireSigned24(
+              slotWords[config_.outputChannelToSlot[channel]],
+              config_.slotBits,
+              config_.validBits,
+              config_.captureBitOffset,
+              config_.wireSampleFormat);
+        }
+      }
+    } else {
+      int16_t* destination = reinterpret_cast<int16_t*>(ring_) + destinationSampleOffset;
+      for (size_t sample = 0; sample < chunkSamples; ++sample) {
+        const uint32_t* slotWords = rawChunk_ + (sample * config_.tdmSlots);
+        for (uint8_t channel = 0; channel < 4; ++channel) {
+          destination[(sample * 4u) + channel] = decodeLeftJustifiedSlotToWirePcm16(
+              slotWords[config_.outputChannelToSlot[channel]],
+              config_.slotBits,
+              config_.validBits,
+              config_.captureBitOffset,
+              config_.wireSampleFormat,
+              ditherState_);
+        }
       }
     }
     stagedSamples_ += chunkSamples;
@@ -325,10 +359,14 @@ void EspI2sTdmSource::captureLoop() {
 }
 
 bool EspI2sTdmSource::takeFrame(
-    int16_t* interleavedOut,
+    void* interleavedOut,
+    size_t outputSampleBytes,
     size_t samplesPerChannel,
     AudioCaptureTimestamp* captureTimestamp) {
-  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples) {
+  // outputSampleBytes must match the ring: readFrame (pcm16) on a 24-bit ring or
+  // readFrame24 on a pcm16 ring is a wiring error, not something to convert.
+  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
+      outputSampleBytes != ringSampleBytes_) {
     return false;
   }
 
@@ -359,10 +397,8 @@ bool EspI2sTdmSource::takeFrame(
   --filledFrames_;
   taskEXIT_CRITICAL(&ringLock_);
 
-  std::memcpy(
-      interleavedOut,
-      ring_ + (static_cast<size_t>(slot) * samplesPerFrameAllChannels_),
-      samplesPerFrameAllChannels_ * sizeof(int16_t));
+  const size_t frameBytes = samplesPerFrameAllChannels_ * ringSampleBytes_;
+  std::memcpy(interleavedOut, ring_ + (static_cast<size_t>(slot) * frameBytes), frameBytes);
 
   if (captureTimestamp != nullptr) {
     captureTimestamp->startSampleIndex = meta.startSampleIndex;
@@ -378,15 +414,17 @@ bool EspI2sTdmSource::takeFrame(
   return true;
 }
 
-bool EspI2sTdmSource::readFrame(
-    int16_t* interleavedOut,
+bool EspI2sTdmSource::waitAndTakeFrame(
+    void* interleavedOut,
+    size_t outputSampleBytes,
     size_t samplesPerChannel,
     AudioCaptureTimestamp* captureTimestamp) {
   while (true) {
-    if (takeFrame(interleavedOut, samplesPerChannel, captureTimestamp)) {
+    if (takeFrame(interleavedOut, outputSampleBytes, samplesPerChannel, captureTimestamp)) {
       return true;
     }
-    if (!initialized_ || samplesPerChannel != config_.frameSamples || interleavedOut == nullptr) {
+    if (!initialized_ || samplesPerChannel != config_.frameSamples || interleavedOut == nullptr ||
+        outputSampleBytes != ringSampleBytes_) {
       return false;
     }
     // Bounded wait so a stalled capture path surfaces as a slow read rather than
@@ -395,11 +433,37 @@ bool EspI2sTdmSource::readFrame(
   }
 }
 
+bool EspI2sTdmSource::readFrame(
+    int16_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  return waitAndTakeFrame(interleavedOut, sizeof(int16_t), samplesPerChannel, captureTimestamp);
+}
+
 bool EspI2sTdmSource::readFrameNonblocking(
     int16_t* interleavedOut,
     size_t samplesPerChannel,
     AudioCaptureTimestamp* captureTimestamp) {
-  return takeFrame(interleavedOut, samplesPerChannel, captureTimestamp);
+  return takeFrame(interleavedOut, sizeof(int16_t), samplesPerChannel, captureTimestamp);
+}
+
+bool EspI2sTdmSource::readFrame24(
+    int32_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  return waitAndTakeFrame(interleavedOut, sizeof(int32_t), samplesPerChannel, captureTimestamp);
+}
+
+bool EspI2sTdmSource::readFrame24Nonblocking(
+    int32_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  return takeFrame(interleavedOut, sizeof(int32_t), samplesPerChannel, captureTimestamp);
+}
+
+bool EspI2sTdmSource::supportsWireSampleFormat(const WireAudioSampleFormat& format) const {
+  // Exactly the format the capture task encodes into the ring.
+  return isValidWireAudioSampleFormat(format) && format == config_.wireSampleFormat;
 }
 
 uint32_t EspI2sTdmSource::availableFrames() const {

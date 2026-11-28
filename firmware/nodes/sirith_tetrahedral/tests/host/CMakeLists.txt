@@ -26,3 +26,25 @@ if (NOT MSVC)
   target_compile_options(test_audio_transport_qos PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME audio_transport_qos COMMAND test_audio_transport_qos)
+
+add_executable(test_pcm_sample_format test_pcm_sample_format.cpp)
+target_include_directories(test_pcm_sample_format PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/include)
+if (NOT MSVC)
+  target_compile_options(test_pcm_sample_format PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME pcm_sample_format COMMAND test_pcm_sample_format)
+
+# NodeRunner + NodeClock compiled for the host; stubs/ stands in for pico/time.h
+# and newlib <malloc.h> (PlatformTime.h's non-ESP branch).
+set(MMPR_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime)
+add_executable(test_node_runner_wire_bytes
+        test_node_runner_wire_bytes.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeRunner.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeClock.cpp)
+target_include_directories(test_node_runner_wire_bytes PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${MMPR_RUNTIME_DIR}/include)
+if (NOT MSVC)
+  target_compile_options(test_node_runner_wire_bytes PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME node_runner_wire_bytes COMMAND test_node_runner_wire_bytes)

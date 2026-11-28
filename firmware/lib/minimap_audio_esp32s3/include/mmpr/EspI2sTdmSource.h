@@ -99,6 +99,11 @@ struct EspI2sTdmConfig {
   int captureTaskCoreId = 1;
   uint32_t captureTaskPriority = 20;
   uint32_t captureTaskStackBytes = 4096;
+
+  // Wire sample format the capture task encodes into the ring (node_config.h
+  // wire mode). Must match the format NodeRunner is given.
+  WireAudioSampleFormat wireSampleFormat = kLegacyWireAudioSampleFormat;
+  uint32_t ditherSeed = kDefaultTpdfDitherSeed;
 };
 
 class EspI2sTdmSource final : public IAudioSource {
@@ -123,6 +128,15 @@ class EspI2sTdmSource final : public IAudioSource {
       int16_t* interleavedOut,
       size_t samplesPerChannel,
       AudioCaptureTimestamp* captureTimestamp = nullptr) override;
+  bool readFrame24(
+      int32_t* interleavedOut,
+      size_t samplesPerChannel,
+      AudioCaptureTimestamp* captureTimestamp = nullptr) override;
+  bool readFrame24Nonblocking(
+      int32_t* interleavedOut,
+      size_t samplesPerChannel,
+      AudioCaptureTimestamp* captureTimestamp = nullptr) override;
+  bool supportsWireSampleFormat(const WireAudioSampleFormat& format) const override;
   uint32_t availableFrames() const override;
   uint32_t ringFramesCapacity() const override { return config_.ringFrames; }
   uint32_t ringFramesHighWater() const override { return ringFramesHighWater_; }
@@ -159,12 +173,22 @@ class EspI2sTdmSource final : public IAudioSource {
   void captureLoop();
   bool configureChannels();
   bool takeFrame(
-      int16_t* interleavedOut,
+      void* interleavedOut,
+      size_t outputSampleBytes,
+      size_t samplesPerChannel,
+      AudioCaptureTimestamp* captureTimestamp);
+  bool waitAndTakeFrame(
+      void* interleavedOut,
+      size_t outputSampleBytes,
       size_t samplesPerChannel,
       AudioCaptureTimestamp* captureTimestamp);
 
   EspI2sTdmPins pins_;
   EspI2sTdmConfig config_;
+  // Bytes per ring sample: 2 (pcm16 wire modes) or 4 (signed 24 in int32).
+  size_t ringSampleBytes_ = sizeof(int16_t);
+  // Capture-task only (mode 1 dither).
+  TpdfDitherState ditherState_;
 
   i2s_chan_handle_t rxHandle_ = nullptr;
   i2s_chan_handle_t txHandle_ = nullptr;
@@ -178,7 +202,7 @@ class EspI2sTdmSource final : public IAudioSource {
   uint64_t frameDurationUs_ = 0;
 
   uint32_t* rawChunk_ = nullptr;
-  int16_t* ring_ = nullptr;
+  uint8_t* ring_ = nullptr;
   RingSlotMeta* ringMeta_ = nullptr;
 
   // Producer-side (capture task) state.

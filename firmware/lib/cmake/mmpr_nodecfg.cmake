@@ -40,6 +40,8 @@ function(mmpr_apply_nodecfg target node_config_path)
     # Numeric knobs: forward only those explicitly overridden at configure time.
     foreach(_def
             AUDIO_INPUT_MODE
+            WIRE_SAMPLE_MODE
+            WIRE_GAIN_SHIFT_BITS
             AUDIO_SAMPLE_RATE_HZ
             AUDIO_CHANNELS
             AUDIO_FRAME_SAMPLES

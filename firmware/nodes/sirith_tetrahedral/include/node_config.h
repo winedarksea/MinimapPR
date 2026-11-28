@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "mmpr/NodeConfigWireSampleMode.h"
 #include "mmpr/Types.h"
 
 namespace nodecfg {
@@ -210,11 +211,18 @@ static constexpr bool kTdmEnableWordDiagnostics = MMPR_NODECFG_TDM_ENABLE_WORD_D
 static constexpr bool kUseTdmAudio = kAudioInputMode == AudioInputMode::kTdm4Mic;
 static constexpr bool kUseSyntheticAudio = kAudioInputMode == AudioInputMode::kSynthetic;
 
+// --- Wire sample format (MMPR_NODECFG_WIRE_SAMPLE_MODE, see NodeConfigWireSampleMode.h) ---
+// Default 0 = legacy pcm16. Modes 1 (pcm16 + gain shift + TPDF dither) and 2
+// (packed pcm24le) are selectable per build until the owner benches them.
+static constexpr mmpr::WireAudioSampleFormat kWireAudioSampleFormat = mmpr::kNodeConfigWireAudioSampleFormat;
+static constexpr size_t kWireBytesPerSample = kWireAudioSampleFormat.bytesPerSample();
+
 // ============================================================================
 // Dynamic buffer sizing
 // ============================================================================
 // The DMA ring, publish queue, publish batch, and HTTP timeout are derived from
-// the audio data rate (channels x sample rate x bytes) so a higher rate or more
+// the audio data rate (channels x sample rate x wire bytes/sample) so a higher rate,
+// more mics, or the pcm24 wire mode
 // mics automatically provisions more buffering -- while always fitting under a
 // fixed RAM ceiling on the Pico 2W (RP2350, 520 KiB SRAM; audio budget capped
 // well below that to leave room for the CYW43/lwIP heap and stacks).
@@ -264,7 +272,12 @@ static constexpr uint32_t kDerivChannels =
                  : (kUseSyntheticAudio ? static_cast<uint32_t>(MMPR_NODECFG_AUDIO_CHANNELS) : 1u);
 
 static constexpr size_t kDerivPacketSlotBytes =
-    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * sizeof(int16_t);
+    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * kWireBytesPerSample;
+// pcm24 reads into an int32 frame buffer instead of the legacy int16 one; budget
+// only the extra so the legacy derivation is unchanged.
+static constexpr size_t kDerivWideFrameBufferExtraBytes = kWireAudioSampleFormat.bitsPerSample == 24
+    ? static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * (sizeof(int32_t) - sizeof(int16_t))
+    : 0u;
 // Synthetic audio has no DMA ring (SyntheticAudioSource generates on demand and
 // the TDM/I2S sources are never begun), so it reserves no ring RAM; that is
 // what lets 5-8 synthetic channels fit the budget.
@@ -300,8 +313,8 @@ static constexpr size_t kDerivBatchFrames = kPublishBatchFramesAuto;
 #endif
 static constexpr size_t kDerivActiveBatchBytes = kDerivBatchFrames * kDerivPacketSlotBytes;
 static constexpr size_t kDerivQueueBudgetBytes =
-    kAudioBufferRamCeiling > (kDerivRingBytes + kDerivActiveBatchBytes)
-        ? (kAudioBufferRamCeiling - kDerivRingBytes - kDerivActiveBatchBytes)
+    kAudioBufferRamCeiling > (kDerivRingBytes + kDerivActiveBatchBytes + kDerivWideFrameBufferExtraBytes)
+        ? (kAudioBufferRamCeiling - kDerivRingBytes - kDerivActiveBatchBytes - kDerivWideFrameBufferExtraBytes)
         : kDerivPacketSlotBytes;
 static constexpr uint32_t kAudioQueueSlotsFit = kDerivPacketSlotBytes > 0
     ? static_cast<uint32_t>(kDerivQueueBudgetBytes / kDerivPacketSlotBytes)
@@ -344,6 +357,12 @@ static constexpr uint32_t kHttpTimeoutMs = MMPR_NODECFG_HTTP_TIMEOUT_MS;
 #else
 static constexpr uint32_t kHttpTimeoutMs = kHttpTimeoutMsAuto;
 #endif
+
+// Publish-queue depth in audio time. pcm24 packets are 1.5x larger, so the same
+// RAM ceiling buys a shorter queue (tetra TDM: ~910 ms legacy -> ~610 ms pcm24);
+// logged at boot so a bench run records what it actually had.
+static constexpr uint32_t kAudioQueueDepthMs = static_cast<uint32_t>(
+    (static_cast<uint64_t>(kAudioQueueSlots) * kDerivFrameSamples * 1000ull) / kDerivSampleRateHz);
 
 // Publish retry policy: after this many retries of the SAME batch fail, discard
 // it so fresh audio flows (losing a stuck batch beats falling permanently behind).
@@ -662,6 +681,12 @@ static_assert(
 static_assert(
     MMPR_NODECFG_AUDIO_INPUT_MODE != 2,
     "MMPR_NODECFG_AUDIO_INPUT_MODE=2 reserves future PDM_DIRECT hardware and is not implemented yet");
+// Gain shift + dither act on the 24-bit capture word; the pcm16-native synthetic
+// and silence sources have nothing below the pcm16 LSB to recover.
+static_assert(
+    (kWireAudioSampleFormat.gainShiftBits == 0 && !kWireAudioSampleFormat.tpdfDither()) ||
+        (!kUseSyntheticAudio && kEnableExternalAudioHardware),
+    "wire gain shift / mode 1 needs the TDM or I2S capture source");
 static_assert(
     MMPR_NODECFG_I2S_MONO_CHANNEL_SIDE == 0 || MMPR_NODECFG_I2S_MONO_CHANNEL_SIDE == 1,
     "MMPR_NODECFG_I2S_MONO_CHANNEL_SIDE must be 0 (left) or 1 (right)");
@@ -698,15 +723,16 @@ static_assert(kAudioRingFrames > 0 && kAudioRingFrames <= 32, "audio ring frames
 static_assert(kAudioQueueSlots > 0 && kAudioQueueSlots <= 96, "audio queue slots must be 1-96");
 static_assert(kPublishBatchFrames > 0 && kPublishBatchFrames <= 16, "publish batch frames must be 1-16");
 static_assert(kPublishBatchByteBudget >= 4096 && kPublishBatchByteBudget <= 32768, "publish byte budget must be 4-32 KiB");
-// Ring (32-bit DMA words) + publish queue (int16 packets) + active publish batch
+// Ring (32-bit DMA words) + publish queue (wire-encoded packets) + active publish batch
 // must fit under the RAM ceiling. Derivation guarantees this; the assert also
 // guards any manual -D override that would blow the budget.
 static_assert(
     (kUseSyntheticAudio ? 0u
                         : static_cast<size_t>(kAudioFrameSamples) * static_cast<size_t>(kActiveAudioChannels) *
                               sizeof(uint32_t) * static_cast<size_t>(kAudioRingFrames)) +
+        kDerivWideFrameBufferExtraBytes +
         (static_cast<size_t>(kMaxPacketSamplesPerChannel) * static_cast<size_t>(kActiveAudioChannels) *
-         sizeof(int16_t) *
+         kWireBytesPerSample *
          (static_cast<size_t>(kAudioQueueSlots) +
           (kPublishBatchFrames < static_cast<size_t>(kAudioQueueSlots)
                ? kPublishBatchFrames

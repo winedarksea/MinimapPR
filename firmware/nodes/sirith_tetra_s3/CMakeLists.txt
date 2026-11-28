@@ -25,6 +25,8 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # defaults, so a plain `idf.py build` is the documented default configuration.
 set(MMPR_NODECFG_FORWARDED_OPTIONS
     MMPR_NODECFG_AUDIO_INPUT_MODE
+    MMPR_NODECFG_WIRE_SAMPLE_MODE
+    MMPR_NODECFG_WIRE_GAIN_SHIFT_BITS
     MMPR_NODECFG_SERVER_BASE_URL
     MMPR_NODECFG_AUDIO_SAMPLE_RATE_HZ
     MMPR_NODECFG_AUDIO_CHANNELS

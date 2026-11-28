@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "mmpr/EspC5Frame.h"
+#include "mmpr/NodeConfigWireSampleMode.h"
 #include "mmpr/PdmPlanarSource.h"
 #include "mmpr/Types.h"
 
@@ -85,6 +86,13 @@ static constexpr AudioInputMode kAudioInputMode = (MMPR_NODECFG_AUDIO_INPUT_MODE
 static constexpr bool kUsePdmAudio = kAudioInputMode == AudioInputMode::kPdmDirect;
 static constexpr bool kUseSyntheticAudio = kAudioInputMode == AudioInputMode::kSynthetic;
 
+// --- Wire sample format (MMPR_NODECFG_WIRE_SAMPLE_MODE, see NodeConfigWireSampleMode.h) ---
+// Default 0 = legacy pcm16. The PDM decimator already applies its own TPDF
+// dither and emits pcm16, so mode 1 does not apply here; mode 2 only widens the
+// decimator's pcm16 into pcm24 containers (an uplink-rate test, no extra floor).
+static constexpr mmpr::WireAudioSampleFormat kWireAudioSampleFormat = mmpr::kNodeConfigWireAudioSampleFormat;
+static constexpr size_t kWireBytesPerSample = kWireAudioSampleFormat.bytesPerSample();
+
 // ============================================================================
 // Physical microphone geometry — center-square planar array, metres.
 // ============================================================================
@@ -155,7 +163,12 @@ static constexpr uint32_t kDerivFrameSamples = MMPR_NODECFG_AUDIO_FRAME_SAMPLES;
 static constexpr uint32_t kDerivChannels = kPlanarChannelCount;
 
 static constexpr size_t kDerivPacketSlotBytes =
-    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * sizeof(int16_t);
+    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * kWireBytesPerSample;
+// pcm24 reads into an int32 frame buffer instead of the legacy int16 one; budget
+// only the extra so the legacy derivation is unchanged.
+static constexpr size_t kDerivWideFrameBufferExtraBytes = kWireAudioSampleFormat.bitsPerSample == 24
+    ? static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * (sizeof(int32_t) - sizeof(int16_t))
+    : 0u;
 // PdmPlanarSource allocates its output ring as int16 x kPdmMaxChannels, plus a
 // fixed raw PDM word ring between the DMA IRQ and core 1. Synthetic mode
 // allocates neither. (The tetra's uint32 TDM ring cost was copied here before
@@ -189,8 +202,8 @@ static constexpr size_t kDerivRingBytes =
     static_cast<size_t>(kAudioRingFramesAuto) * kDerivRingFrameBytes + kDerivPdmRawRingBytes;
 static constexpr size_t kDerivActiveBatchBytes = kDerivBatchFrames * kDerivPacketSlotBytes;
 static constexpr size_t kDerivQueueBudgetBytes =
-    kAudioBufferRamCeiling > (kDerivRingBytes + kDerivActiveBatchBytes)
-        ? (kAudioBufferRamCeiling - kDerivRingBytes - kDerivActiveBatchBytes)
+    kAudioBufferRamCeiling > (kDerivRingBytes + kDerivActiveBatchBytes + kDerivWideFrameBufferExtraBytes)
+        ? (kAudioBufferRamCeiling - kDerivRingBytes - kDerivActiveBatchBytes - kDerivWideFrameBufferExtraBytes)
         : kDerivPacketSlotBytes;
 static constexpr uint32_t kAudioQueueSlotsFit = kDerivPacketSlotBytes > 0
     ? static_cast<uint32_t>(kDerivQueueBudgetBytes / kDerivPacketSlotBytes)
@@ -435,12 +448,17 @@ static_assert(kAudioQueueSlots > 0 && kAudioQueueSlots <= 96, "audio queue slots
 static_assert(kPublishBatchFrames > 0 && kPublishBatchFrames <= 16, "publish batch frames must be 1-16");
 static_assert(kPdmDataPinCount == 3, "planar PDM uses 3 data lines (2+2+1 sharing)");
 static_assert(
+    kWireAudioSampleFormat.gainShiftBits == 0 && !kWireAudioSampleFormat.tpdfDither(),
+    "sirith_planar is pcm16-native (PDM decimator / synthetic): wire mode 1 and gain shift do not apply");
+static_assert(
     static_cast<size_t>(kAudioRingFrames) * kDerivRingFrameBytes + kDerivPdmRawRingBytes +
+            kDerivWideFrameBufferExtraBytes +
             kDerivPacketSlotBytes * (kAudioQueueSlots + kPublishBatchFrames) <=
         kAudioBufferRamCeiling,
     "audio ring + queue + active batch budget exceeds kAudioBufferRamCeiling");
 static_assert(static_cast<uint64_t>(kEspSpiBaudHz) >=
-                  static_cast<uint64_t>(kActiveAudioSampleRateHz) * kActiveAudioChannels * 16ull *
+                  static_cast<uint64_t>(kActiveAudioSampleRateHz) * kActiveAudioChannels *
+                      static_cast<uint64_t>(kWireAudioSampleFormat.bitsPerSample) *
                       kSpiMinHeadroomOverPayload,
     "ESP32-C5 SPI clock gives < 2x headroom over the audio payload");
 static_assert(kHostResponseTimeoutMs >
