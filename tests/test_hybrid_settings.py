@@ -32,6 +32,7 @@ from minimappr.classifiers.routing import CONTEXT_LOCALIZED_RENDER
 from minimappr.config import Settings
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.beamforming import create_beamformer
+from minimappr.core.entity_canonical_row_position import RAW_FIX_POSITION_FEATURE_KEY
 from minimappr.core.environment import LiveEnvironmentProvider
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo import LocalCoordinateFrame
@@ -823,7 +824,10 @@ async def _reconstruct_expected_classification_signal(
             sensor_id: _sensor_positions()[sensor_id]
             for sensor_id in selected_sensor_ids
         }
-        localization_position_m = tuple(float(value) for value in detection["position_m"])
+        # An entity-mode row (BirdNET species are wildlife) persists the track's
+        # fused position; the render steered at the bout's raw fix.
+        steer_position_m = detection["feature_summary"].get(RAW_FIX_POSITION_FEATURE_KEY) or detection["position_m"]
+        localization_position_m = tuple(float(value) for value in steer_position_m)
         expected_signal = fusion.beamformer.beamform(
             selected_positions,
             classification_windows,
