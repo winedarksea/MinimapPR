@@ -2,7 +2,7 @@
 
 **Realtime environmental awareness: distributed sound localization + classification + common operating picture.**
 
-Point a microphone array — or several, PPS/GPS-synced — at the world, and MinimapPR gives you a live map of
+Point a microphone array — or several, PPS/GPS-synced — at the world, and MinimapPR (Minimap Probabilistic Reckoning) gives you a live map of
 what is making noise, *where* it is, and whether you should care about it. Sounds are localized in 3D,
 classified (bird species, speech, drones, gunshots, machinery), associated
 into tracks over time, and pushed to a browser-based common operating picture with alerting rules you write.
@@ -472,7 +472,10 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - [docs/ui_architecture.md](docs/ui_architecture.md) — frontend structure
 - [docs/classifier_routing.md](docs/classifier_routing.md) — how audio reaches which classifier
 - [docs/home_assistant_integration.md](docs/home_assistant_integration.md) — MQTT entity contract
+- [docs/tracking.md](docs/tracking.md) — track lifecycle, coast guard, class-aware association, dormant reacquisition
+- [docs/effectors.md](docs/effectors.md) — PTZ driver behavior, dwell/return, safety interlocks
 - [docs/distributed_localization_verification.md](docs/distributed_localization_verification.md) — multi-node accuracy
+- [docs/dev_recipes.md](docs/dev_recipes.md) — Rust-vs-Python ingest comparison, drone-head training commands
 - [BETA_SETUP.md](BETA_SETUP.md) — tested end-to-end deployment path
 - [TODO.md](TODO.md) — implementation status and roadmap
 

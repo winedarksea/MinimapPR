@@ -25,8 +25,8 @@ raises with a migration message if either is still present/set).
 
 The shipped default leaves `detection_trigger` empty: it is the inexpensive
 RMS/cooldown admission gate, not a model-inference context. YAMNet and BirdNET
-run on `localized_render` (the beamformed track render); BirdNET also runs on
-`omni_continuous`. Operators can add YAMNet to `omni_continuous` in their
+run on `localized_render` (the beamformed track render); BirdNET and
+`t3t4_alarm` run on `omni_continuous`. Operators can add YAMNet to `omni_continuous` in their
 routing JSON when that trade-off is desired.
 
 `omni_continuous` uses a normalized sum of each node's synchronized microphone
@@ -36,7 +36,18 @@ amplitude scale while retaining the SNR benefit for coherent sources.
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —
   this is how the drone head rides YAMNet for free in every context where
-  YAMNet is a `run` member.
+  YAMNet is a `run` member. A chain stage only replaces the parent's label when
+  it reports a real label (not `unknown`) at higher confidence; when it wins,
+  `winner_member` carries the stage id so retention/provenance attribute to it.
+
+The `drone_head` classifier entry additionally accepts `min_frame_fraction`
+(default `0.2`): a positive class labels the clip only when at least that
+fraction of embedding frames scores over `min_confidence`, and the reported
+confidence is the clip-mean probability rather than the single-frame max. This
+stops one noisy frame in a long render window from relabeling the whole clip.
+Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
+`MINIMAPPR_DRONE_HEAD_MIN_FRAME_FRACTION` (the Settings values always win over
+the JSON).
 - **`triggers`**: side-effect hooks evaluated by `FusionNode`/the omni scanner,
   not inside classifiers. Currently only `speech_capture`, fired when a member's
   score map contains the given label above `min_confidence` (checked against
@@ -52,6 +63,50 @@ a non-trimmed install) raises at startup with a remediation message.
 `Settings` fields strip members/chains/triggers from the loaded routing without
 editing the JSON: `birdnet_enabled`, `drone_head_enabled`, `stt_enabled`,
 `omni_scan_enabled`.
+
+## Noise-floor texture gate
+
+The bounded-RMS AGC lifts a window that holds only the node's noise floor by about 30 dB.
+YAMNet then labels that hiss with high confidence ("Zipper (clothing)", "Fireworks"). The
+gate flags a classified window when both of these hold:
+
+- per-frame energy contrast < `classification_texture_gate_contrast_db` (default `8.0` dB)
+- median spectral flatness > `classification_texture_gate_flatness_min` (default `0.2`)
+
+Both metrics are level-invariant, so faint long-range events are not penalized for being
+quiet. Steady tonal sources, such as a hovering drone, pass on flatness.
+
+The gate ships **annotate-only** (`classification_texture_gate_confidence_factor = 1.0`). A
+flagged result keeps its label and confidence. It gains `features["texture_gate"]`
+(contrast, flatness, `gated`) and increments
+`classification_drops_by_reason["texture_gate_flagged"]`, which counts what demotion would
+suppress. The gate never drops a detection or rewrites a label.
+
+To turn on demotion, first run `scripts/validate_texture_gate.py --dir data/snippets` over
+recent detection snippets and confirm that no genuine detection is flagged. Then lower the
+factor:
+
+```bash
+curl -X PATCH http://<server>:8080/api/v1/config \
+  -H 'Content-Type: application/json' \
+  -d '{"classification_texture_gate_confidence_factor": 0.25}'
+```
+
+The PATCH persists to `data/config.yml`, but the classification orchestrator reads the gate
+values once, when the fusion node is built. Restart to apply them, even though the PATCH
+response does not list these keys under `restart_required`. A demoted detection is still
+persisted, below the alerting and default-UI confidence floors.
+`classification_texture_gate_enabled` turns the gate off entirely.
+
+## Classification queue admission
+
+The classification lane is the pipeline bottleneck. When `classification_priority_enabled`
+is on (the default), its queue orders work by significance bucket and runs the newest item
+first inside a bucket. Significance combines track affinity, localization confidence,
+capability tier, signal excess and corroboration. A full queue sheds its *least* significant
+item, not the oldest. This changes which work survives an oversubscribed queue; it does not
+make the stage faster. See `minimappr/core/classification_priority.py` for the scoring. All
+`classification_priority_*` keys are PATCHable but take effect only after a restart.
 
 ## Power-user API
 
@@ -83,12 +138,16 @@ chains, or triggers from the effective runtime graph.
 
 ## Training the drone head
 
-`scripts/train_drone_head.py --dataset-dir drone_dataset --out-dir data/models`
-trains on `drone_dataset/{drone,no_drone}/*.tfdata` (YAMNet embedding frames)
-plus any promoted `data/training/{id}.npy` examples, and writes an int8 QDQ
-ONNX model (`drone_head.onnx`) + `drone_head.metadata.json` (labels, alert/detect
-thresholds, metrics). Only the int8 artifacts are committed; float32/tflite/
-eval-report intermediates are gitignored.
+`scripts/train_drone_head.py --wav-dir drone_dataset/wav --out-dir data/models`
+embeds WAV examples with YAMNet, optionally adds promoted `data/training` WAV or
+embedding examples, and writes an int8 QDQ ONNX model (`drone_head.onnx`) plus
+`drone_head.metadata.json` (labels, thresholds, metrics, and retained per-label
+training-frame counts). Augmentation, auto-balancing, and synthetic ambient
+windows are the only class-balancing mechanisms; no inverse-frequency loss
+weights are applied. Synthetic ambient intentionally increases ambient's
+training influence to harden the detector against background false positives.
+Only the int8 artifacts are committed; float32/tflite/eval-report intermediates
+are gitignored.
 
 ## Speech capture / STT retention
 

@@ -27,7 +27,7 @@ enum class AudioInputMode : uint8_t {
 // Full base URL including scheme, host, and port. This must point at the
 // ingest API, which defaults to running on port 8081
 #ifndef MMPR_NODECFG_SERVER_BASE_URL
-#define MMPR_NODECFG_SERVER_BASE_URL "http://192.168.8.165:8081"
+#define MMPR_NODECFG_SERVER_BASE_URL "http://192.168.8.103:8081"
 #endif
 
 // Wi-Fi credentials come from the gitignored firmware/local_config/wifi_credentials.h
@@ -42,7 +42,7 @@ static constexpr const char* kWifiPassword = MMPR_WIFI_PASSWORD;
 // --- GPS UART baud rate ---
 // 9600 for the SparkFun GPS carrier board, 38400 for a bare ublox NEO-M10Q.
 // A mismatch here is a common cause of GPS_MISSING status.
-static constexpr uint32_t kGpsUartBaud = 9600;
+static constexpr uint32_t kGpsUartBaud = 38400;
 
 // ============================================================================
 // Audio input — remaining tunables
@@ -178,7 +178,7 @@ enum class AudioDataPinBias : uint8_t {
 #endif
 
 #ifndef MMPR_NODECFG_BLE_SERVER_BASE_URL
-#define MMPR_NODECFG_BLE_SERVER_BASE_URL "http://192.168.8.165:8080"
+#define MMPR_NODECFG_BLE_SERVER_BASE_URL "http://192.168.8.103:8080"
 #endif
 
 #ifndef MMPR_NODECFG_BLE_INGEST_PATH
