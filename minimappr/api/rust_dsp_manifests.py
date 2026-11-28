@@ -27,6 +27,7 @@ from minimappr.api.rust_manifest_value_coercion import (
     optional_nonnegative_float,
 )
 from minimappr.core.audio_buffer import AudioCoverageStats
+from minimappr.core.time_bound_label_fanout import CLASSIFIER_SEGMENT_ROWS_FEATURE_KEY
 from minimappr.core.detector_family_config import DetectorFamily
 from minimappr.models import (
     ClassificationResult,
@@ -354,6 +355,15 @@ def _load_authoritative_classification(
     helper_features = birdnet_payload.get("features")
     if isinstance(helper_features, dict):
         features.update(helper_features)
+    # Helper protocol v2 per-segment rows (times from the clip's first sample),
+    # already validated by the sidecar's protocol negotiation: several
+    # time-bound labels per render (core/time_bound_label_fanout.py).
+    segment_rows_payload = birdnet_payload.get("segment_rows")
+    if segment_rows_payload is not None:
+        if not isinstance(segment_rows_payload, list) or not all(isinstance(row, dict) for row in segment_rows_payload):
+            raise ValueError("Rust DSP manifest birdnet.segment_rows must be a list of objects")
+        if segment_rows_payload:
+            features[CLASSIFIER_SEGMENT_ROWS_FEATURE_KEY] = [dict(row) for row in segment_rows_payload]
     classifier_source_node = birdnet_payload.get("classifier_source_node")
     if classifier_source_node is not None:
         features["rust_classifier_source_node"] = str(classifier_source_node)

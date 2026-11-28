@@ -24,13 +24,20 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from minimappr.api.classifier_render_clip_contract import ClassifierClipKind
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.core.fusion_stage_carriers import DetectionProduct, LocalizedCandidate
 from minimappr.core.localized_handoff_duplicate_merge import CrossReporterDuplicateMerger, LocalizedClusterEmission
 from minimappr.core.localized_render_handoff_hooks import HandoffSolveGeometry
 from minimappr.core.localized_render_handoff_solve_features import classify_render_audio
+from minimappr.core.onset_cluster_attribution_stage import OnsetClusterAttributor
 from minimappr.core.point_network_call_classification import PointNetworkCallRequest
 from minimappr.core.point_network_call_requests import classify_rust_render_call, point_network_request_for_rust_render
+from minimappr.core.sidecar_onset_cluster_attribution import (
+    PlacedOnsetClusterSolve,
+    SidecarAttributionSettings,
+    SidecarOnsetClusterAttribution,
+)
 from minimappr.models import NodeSpec
 
 if TYPE_CHECKING:
@@ -38,6 +45,31 @@ if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
 
 CROSS_REPORTER_DUPLICATE_MERGED_REASON = "cross_reporter_duplicate_merged"
+# Gate contract (use-case plan 0D/1F): the clip kind whose audio labelled a detection.
+CLASSIFIER_CLIP_KIND_FEATURE_KEY = "classifier_clip_kind"
+ONSET_CLUSTER_SOLVE_MANIFEST_ID_FEATURE_KEY = "onset_cluster_solve_manifest_id"
+LOCALIZATION_REJECTED_REASON_FEATURE_KEY = "localization_rejected_reason"
+
+
+class AttributorForCurrentOrchestrator:
+    """The onset attributor bound to the host's current orchestrator; ``None`` when
+    ``onset_attribution_enabled`` is off. Rebuilt only when the orchestrator is
+    replaced, so the per-window LOCO rerun budget persists."""
+
+    def __init__(self, host: "FusionNode") -> None:
+        self._host = host
+        self._config = host.settings.onset_cluster_attribution_config()
+        self._attributor: OnsetClusterAttributor | None = None
+        self._bound_orchestrator: Any = None
+
+    def __call__(self) -> OnsetClusterAttributor | None:
+        if not self._config.enabled:
+            return None
+        orchestrator = self._host._classification_orchestrator
+        if self._attributor is None or self._bound_orchestrator is not orchestrator:
+            self._attributor = OnsetClusterAttributor(self._config, orchestrator, lambda: self._host._metrics)
+            self._bound_orchestrator = orchestrator
+        return self._attributor
 
 
 @dataclass(slots=True)
@@ -52,16 +84,29 @@ class RenderReport:
     capability_tier: str
     normalized_audio: np.ndarray
     rust_extra_features: dict[str, Any]
+    # The clip whose audio labelled this report; None = the payload's own clip
+    # (a cluster's report takes the covering render's).
+    label_clip_kind: ClassifierClipKind | None = None
 
     @property
     def reference_sensor(self) -> str:
         return self.geometry.reference_sensor
+
+    @property
+    def classifier_clip_kind(self) -> ClassifierClipKind:
+        return self.label_clip_kind if self.label_clip_kind is not None else self.payload.clip_kind
 
 
 class LocalizedRenderReporter:
     def __init__(self, host: "FusionNode") -> None:
         self._host = host
         self._cross_reporter_duplicate_merger = CrossReporterDuplicateMerger()
+        # Use-case plan 1F (flag onset_attribution_enabled): labels to onset clusters.
+        self.onset_cluster_attribution = SidecarOnsetClusterAttribution(
+            SidecarAttributionSettings.from_settings(host.settings),
+            attributor_provider=AttributorForCurrentOrchestrator(host),
+            relabel=lambda *args, **kwargs: host._classification_orchestrator.relabel_classified_result(*args, **kwargs),
+        )
 
     async def classify_and_report(self, report: RenderReport) -> bool:
         """Classify and report ``report`` inline, or queue a point-network render's
@@ -78,10 +123,51 @@ class LocalizedRenderReporter:
             host._metrics.birdnet_chunk_dispatches_suppressed += 1
             return False
         classified = await self._render_classification(report)
-        detection_product = await self._assemble_detection(report, classified)
-        if detection_product is not None:
-            await host._process_rules_and_delivery(detection_product)
+        assignments = await self.onset_cluster_attribution.assign_render_labels(
+            report.payload, classified, report.normalized_audio
+        )
+        if assignments is None:
+            detection_product = await self._assemble_detection(report, classified)
+            if detection_product is not None:
+                await host._process_rules_and_delivery(detection_product)
+            return False
+        # Several detections per render: one per labelled onset cluster (each on
+        # its own solve, so the solve ledger attaches each label once).
+        for assignment in assignments:
+            target_report = (
+                report
+                if assignment.placed is None
+                else self._cluster_report(report, assignment.placed, assignment.classified.classification_signal)
+            )
+            detection_product = await self._assemble_detection(target_report, assignment.classified)
+            if detection_product is not None:
+                await host._process_rules_and_delivery(detection_product)
         return False
+
+    @staticmethod
+    def _cluster_report(
+        render_report: RenderReport, placed: PlacedOnsetClusterSolve, cluster_audio: np.ndarray
+    ) -> RenderReport:
+        """A cluster's own solve, labelled by the covering render's audio (cut to its labels' span)."""
+        features = dict(render_report.rust_extra_features)
+        # The position is the cluster's: only its own solve's rejection applies.
+        features.pop(LOCALIZATION_REJECTED_REASON_FEATURE_KEY, None)
+        if LOCALIZATION_REJECTED_REASON_FEATURE_KEY in placed.rust_extra_features:
+            features[LOCALIZATION_REJECTED_REASON_FEATURE_KEY] = placed.rust_extra_features[
+                LOCALIZATION_REJECTED_REASON_FEATURE_KEY
+            ]
+        features[ONSET_CLUSTER_SOLVE_MANIFEST_ID_FEATURE_KEY] = placed.cluster.request.manifest_id
+        return RenderReport(
+            payload=placed.cluster.request,
+            node=placed.node,
+            geometry=placed.geometry,
+            localized_product=placed.localized_product,
+            reporting_modality="localized",
+            capability_tier=placed.capability_tier,
+            normalized_audio=np.asarray(cluster_audio, dtype=np.float32),
+            rust_extra_features=features,
+            label_clip_kind=render_report.classifier_clip_kind,
+        )
 
     async def _point_network_request(self, report: RenderReport) -> PointNetworkCallRequest | None:
         if not self._host._point_network_call_classifier.config.enabled:
@@ -123,6 +209,7 @@ class LocalizedRenderReporter:
         host = self._host
         payload, node, product = report.payload, report.node, report.localized_product
         classified.classification.features.update(report.rust_extra_features)
+        classified.classification.features[CLASSIFIER_CLIP_KIND_FEATURE_KEY] = report.classifier_clip_kind.value
         branch = product.localization_branch
         cluster_emission_key = self._localized_cluster_emission_key(
             payload, reporting_modality=report.reporting_modality, label=classified.classification.label
@@ -219,4 +306,9 @@ class LocalizedRenderReporter:
         return True
 
 
-__all__ = ["CROSS_REPORTER_DUPLICATE_MERGED_REASON", "LocalizedRenderReporter", "RenderReport"]
+__all__ = [
+    "CLASSIFIER_CLIP_KIND_FEATURE_KEY",
+    "CROSS_REPORTER_DUPLICATE_MERGED_REASON",
+    "LocalizedRenderReporter",
+    "RenderReport",
+]
