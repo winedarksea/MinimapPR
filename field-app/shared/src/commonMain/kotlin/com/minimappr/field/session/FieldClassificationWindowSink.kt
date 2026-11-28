@@ -1,5 +1,6 @@
 package com.minimappr.field.session
 
+import com.minimappr.field.classify.FieldClassificationWindowPcmProvider
 import com.minimappr.field.ffi.FieldClassificationWindow
 
 /**
@@ -10,10 +11,11 @@ import com.minimappr.field.ffi.FieldClassificationWindow
 interface FieldClassificationWindowSink {
     /**
      * Called on the capture thread. Must not block: drop the window if busy.
-     * [pcmProvider] returns the window as 32 kHz float PCM; call it only for
-     * an accepted window and only off the capture thread (it copies,
-     * resamples and decodes 3 s of audio). It may throw (window evicted,
-     * session closed).
+     * [pcmProvider] returns the window as one chain member's model takes it
+     * (`classificationWindowPcmLeF32ForModel(first, count, classifierModelId)`:
+     * 3 → 32 kHz raw, 4 → 16 kHz conditioned); call it only for an accepted
+     * window and only off the capture thread (it copies, resamples and
+     * decodes 3 s of audio). It may throw (window evicted, session closed).
      */
-    fun offerClassificationWindow(window: FieldClassificationWindow, pcmProvider: () -> FloatArray)
+    fun offerClassificationWindow(window: FieldClassificationWindow, pcmProvider: FieldClassificationWindowPcmProvider)
 }

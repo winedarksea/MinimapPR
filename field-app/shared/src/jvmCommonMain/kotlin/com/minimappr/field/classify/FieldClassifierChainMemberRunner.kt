@@ -1,0 +1,145 @@
+package com.minimappr.field.classify
+
+import com.minimappr.field.FieldClassifierConfiguration
+import com.minimappr.field.ffi.embeddingHeadClipDecision
+import com.minimappr.field.ffi.sessionLabelId
+
+private const val NANOSECONDS_PER_MILLISECOND = 1_000_000.0
+
+/** What one member did with one window. */
+internal sealed interface FieldChainMemberWindowOutcome {
+    data class Classified(val report: FieldWindowClassificationReport) : FieldChainMemberWindowOutcome
+
+    /** Not run: the model is not available, or (chain stage) the parent produced nothing this window. */
+    data class Skipped(val reasonWireName: String) : FieldChainMemberWindowOutcome
+
+    data class PcmUnavailable(val failure: Throwable) : FieldChainMemberWindowOutcome
+
+    data class Failed(val failure: Throwable) : FieldChainMemberWindowOutcome
+}
+
+/** One accepted window's working state, shared by its members in run order. */
+internal class FieldChainWindowContext(
+    val windowKey: FieldClassificationWindowKey,
+    val offeredAtNanoTime: Long,
+    private val pcmProvider: FieldClassificationWindowPcmProvider,
+) {
+    /** Embeddings by producing member id, for the chain stages that read them. */
+    val embeddingsByMemberId = HashMap<String, FieldEmbeddingFrames>()
+
+    fun pcmFor(classifierModelId: UShort): FloatArray = pcmProvider.pcmForClassifierModel(classifierModelId)
+}
+
+/**
+ * Runs one ready member on one window: fetches the PCM its model takes,
+ * runs inference and applies the member's gate. Session label ids come from
+ * Rust (`session_label_id`) and the drone head's clip decision from Rust
+ * (`embedding_head_clip_decision`), so phone and server share one rule.
+ */
+internal class FieldClassifierChainMemberRunner(
+    private val configuration: FieldClassifierConfiguration,
+    private val chainConfiguration: FieldClassifierChainConfiguration,
+    private val monotonicNanoTime: () -> Long,
+) {
+    fun run(member: FieldClassifierChainMemberPlan, stage: FieldClassifierChainStage, window: FieldChainWindowContext): FieldChainMemberWindowOutcome =
+        when (stage) {
+            is FieldClassifierChainStage.Species -> runAudioMember(member, window) { samples ->
+                stage.classifier.classifyWindow(samples, configuration.rankedSpeciesCount)
+            }
+            is FieldClassifierChainStage.SoundEvents -> runAudioMember(member, window) { samples ->
+                val output = stage.classifier.classifyWindow(samples)
+                window.embeddingsByMemberId[member.memberId] = output.embeddingFrames
+                rankedSoundEvents(member, output, checkNotNull(stage.classifier.classMap) { "YAMNet class map not loaded" })
+            }
+            is FieldClassifierChainStage.EmbeddingHead -> runEmbeddingHead(member, stage.classifier, window)
+        }
+
+    private fun runAudioMember(
+        member: FieldClassifierChainMemberPlan,
+        window: FieldChainWindowContext,
+        rankWindow: (FloatArray) -> List<ScoredSpecies>,
+    ): FieldChainMemberWindowOutcome {
+        val samples = try {
+            window.pcmFor(member.classifierModelId)
+        } catch (providerFailure: Exception) {
+            return FieldChainMemberWindowOutcome.PcmUnavailable(providerFailure)
+        }
+        return timedInference(member, window) {
+            val ranked = rankWindow(samples)
+            ranked to ranked.filter { it.score.toDouble() >= member.minConfidence }
+        }
+    }
+
+    private fun rankedSoundEvents(member: FieldClassifierChainMemberPlan, output: FieldSoundEventWindowOutput, classMap: YamnetClassMap): List<ScoredSpecies> {
+        val scores = output.meanClassScores
+        check(scores.size == classMap.size) { "YAMNet produced ${scores.size} classes, class map has ${classMap.size}" }
+        return scores.indices.sortedByDescending { scores[it] }.take(chainConfiguration.rankedSoundEventCount).map { row ->
+            val yamnetClass = classMap[row]
+            ScoredSpecies(
+                labelId = sessionLabelId(member.classifierModelId, row.toUInt()).toInt(),
+                commonName = yamnetClass.displayName,
+                scientificName = yamnetClass.audioSetMid,
+                score = scores[row],
+                classifierModelId = member.classifierModelId,
+            )
+        }
+    }
+
+    private fun runEmbeddingHead(
+        member: FieldClassifierChainMemberPlan,
+        classifier: FieldEmbeddingHeadClassifier,
+        window: FieldChainWindowContext,
+    ): FieldChainMemberWindowOutcome {
+        val parentMemberId = checkNotNull(member.parentMemberId) { "embedding head ${member.memberId} has no parent member" }
+        // The worker skips this stage before loading it when the parent produced nothing.
+        val frames = checkNotNull(window.embeddingsByMemberId[parentMemberId]) { "no $parentMemberId embeddings this window" }
+        return timedInference(member, window) {
+            val labels = checkNotNull(classifier.labels) { "embedding head labels not loaded" }
+            val probabilities = classifier.frameProbabilities(frames)
+            val decision = embeddingHeadClipDecision(probabilities.toList(), labels.labels, labels.negativeLabel, member.embeddingHeadGates)
+            fun scored(row: Int, score: Float) = ScoredSpecies(
+                labelId = sessionLabelId(member.classifierModelId, row.toUInt()).toInt(),
+                commonName = FieldSessionLabelNameLookup.droneHeadLabel(labels.labels[row]).commonName,
+                scientificName = labels.labels[row],
+                score = score,
+                classifierModelId = member.classifierModelId,
+            )
+            val ranked = labels.labels.indices
+                .filter { labels.labels[it] != labels.negativeLabel }
+                .sortedByDescending { decision.clipMean[it] }
+                .map { scored(it, decision.clipMean[it]) }
+            // The Rust decision already applied every gate; "unknown" means nothing qualified.
+            val reported = decision.winnerLabelIndex?.let { listOf(scored(it.toInt(), decision.confidence.toFloat())) } ?: emptyList()
+            ranked to reported
+        }
+    }
+
+    private fun timedInference(
+        member: FieldClassifierChainMemberPlan,
+        window: FieldChainWindowContext,
+        infer: () -> Pair<List<ScoredSpecies>, List<ScoredSpecies>>,
+    ): FieldChainMemberWindowOutcome {
+        val inferenceStartNanoTime = monotonicNanoTime()
+        val (ranked, reported) = try {
+            infer()
+        } catch (inferenceFailure: Exception) {
+            return FieldChainMemberWindowOutcome.Failed(inferenceFailure)
+        }
+        val inferenceEndNanoTime = monotonicNanoTime()
+        return FieldChainMemberWindowOutcome.Classified(
+            FieldWindowClassificationReport(
+                windowKey = window.windowKey,
+                rankedSpecies = ranked,
+                reportedSpecies = reported,
+                inferenceMilliseconds = (inferenceEndNanoTime - inferenceStartNanoTime) / NANOSECONDS_PER_MILLISECOND,
+                queueWaitMilliseconds = (inferenceStartNanoTime - window.offeredAtNanoTime) / NANOSECONDS_PER_MILLISECOND,
+                memberId = member.memberId,
+                classifierModelId = member.classifierModelId,
+            ),
+        )
+    }
+
+    companion object {
+        const val PARENT_OUTPUT_UNAVAILABLE_REASON = "parent_output_unavailable"
+    }
+}
