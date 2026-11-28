@@ -1,6 +1,7 @@
 package com.minimappr.field.session
 
 import com.minimappr.field.classify.FieldClassifierAvailability
+import com.minimappr.field.ui.live.ENTITY_HORIZONTAL_POSITION_UNCERTAINTY_JSON_KEY
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.wireName
@@ -86,6 +87,7 @@ private fun JsonObjectBuilder.pictureEntity(entity: FieldPictureEntity, names: F
     put("east_m", entity.eastM)
     put("north_m", entity.northM)
     put("up_m", entity.upM)
+    put(ENTITY_HORIZONTAL_POSITION_UNCERTAINTY_JSON_KEY, entity.horizontalPositionUncertaintyM)
     put("bearing_from_node_id", entity.bearingFromNodeId?.toLong())
     put("bearing_azimuth_rad", entity.bearingAzimuthRad)
     put("bearing_sigma_rad", entity.bearingSigmaRad)

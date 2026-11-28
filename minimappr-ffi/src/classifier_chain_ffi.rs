@@ -154,6 +154,16 @@ pub fn set_chain_member_enabled(chain_json: String, member_id: String, enabled: 
     chain::set_chain_member_enabled_json(&chain_json, &member_id, enabled).map_err(chain_error)
 }
 
+/// Sets one member's phone confidence threshold; returns the updated chain JSON.
+#[uniffi::export]
+pub fn set_chain_member_min_confidence(
+    chain_json: String,
+    member_id: String,
+    min_confidence: f64,
+) -> Result<String, FieldFfiError> {
+    chain::set_chain_member_min_confidence_json(&chain_json, &member_id, min_confidence).map_err(chain_error)
+}
+
 /// The chain's enabled members as the host's `session_classifier_members`.
 #[uniffi::export]
 pub fn field_phone_chain_session_members(chain_json: String) -> Result<Vec<FieldSessionClassifierMember>, FieldFfiError> {

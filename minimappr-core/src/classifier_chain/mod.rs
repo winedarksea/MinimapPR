@@ -45,7 +45,7 @@ pub use embedding_head_clip_decision::{
     embedding_head_clip_decision, EmbeddingHeadClipDecision, EmbeddingHeadClipDecisionConfig, EmbeddingHeadLabelSet,
 };
 pub use field_phone_chain::{
-    default_field_phone_classifier_chain_json, set_chain_member_enabled_json, ChainMemberInput,
+    default_field_phone_classifier_chain_json, set_chain_member_enabled_json, set_chain_member_min_confidence_json, ChainMemberInput,
     FieldPhoneChainMember, FieldPhoneClassifierChain,
 };
 pub use field_phone_chain_defaults::FieldPhoneChainDefaults;

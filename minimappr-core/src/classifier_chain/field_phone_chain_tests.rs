@@ -111,3 +111,17 @@ fn embedding_head_rejects_ragged_frames_and_single_labels() {
     assert!(embedding_head_clip_decision(&[], &labels, &config).is_err());
     assert!(EmbeddingHeadLabelSet::resolve(vec!["drone".into()], None).is_err());
 }
+
+#[test]
+fn member_min_confidence_edit_round_trips_and_rejects_out_of_range_values() {
+    let edited_json = set_chain_member_min_confidence_json(&default_field_phone_classifier_chain_json(), "birdnet", 0.6)
+        .expect("valid threshold edit");
+    let edited_chain = FieldPhoneClassifierChain::from_json(&edited_json).expect("edited chain parses");
+    let birdnet_member = edited_chain.members().into_iter().find(|member| member.member_id == "birdnet").expect("birdnet");
+    assert!((birdnet_member.min_confidence - 0.6).abs() < 1e-12);
+    assert!(set_chain_member_min_confidence_json(&edited_json, "birdnet", 1.5).is_err());
+    assert!(matches!(
+        set_chain_member_min_confidence_json(&edited_json, "no_such_member", 0.5),
+        Err(ClassifierChainError::UnknownChainMember { .. })
+    ));
+}

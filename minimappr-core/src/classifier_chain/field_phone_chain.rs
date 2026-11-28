@@ -154,6 +154,23 @@ impl FieldPhoneClassifierChain {
         Ok(())
     }
 
+    /// Set one member's phone threshold (`field_phone.member_min_confidence`),
+    /// re-validated so an out-of-range value never lands in a saved chain.
+    pub fn set_member_min_confidence(&mut self, member_id: &str, min_confidence: f64) -> Result<(), ClassifierChainError> {
+        if !self.members().iter().any(|member| member.member_id == member_id) {
+            return Err(ClassifierChainError::UnknownChainMember { member_id: member_id.to_string() });
+        }
+        let mut edited = self.document.clone();
+        edited
+            .contexts
+            .get_mut(CONTEXT_FIELD_PHONE)
+            .expect("validated at construction")
+            .member_min_confidence
+            .insert(member_id.to_string(), min_confidence);
+        *self = FieldPhoneClassifierChain::from_document(edited)?;
+        Ok(())
+    }
+
     fn describe_member(
         &self,
         context: &ClassifierContextSpec,
@@ -195,5 +212,16 @@ pub fn set_chain_member_enabled_json(
 ) -> Result<String, ClassifierChainError> {
     let mut chain = FieldPhoneClassifierChain::from_json(chain_json)?;
     chain.set_member_enabled(member_id, enabled)?;
+    Ok(chain.to_json())
+}
+
+/// JSON in, JSON out: the shape the FFI's `set_chain_member_min_confidence` needs.
+pub fn set_chain_member_min_confidence_json(
+    chain_json: &str,
+    member_id: &str,
+    min_confidence: f64,
+) -> Result<String, ClassifierChainError> {
+    let mut chain = FieldPhoneClassifierChain::from_json(chain_json)?;
+    chain.set_member_min_confidence(member_id, min_confidence)?;
     Ok(chain.to_json())
 }
