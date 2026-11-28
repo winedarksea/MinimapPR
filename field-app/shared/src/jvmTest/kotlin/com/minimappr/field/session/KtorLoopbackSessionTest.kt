@@ -12,7 +12,7 @@ import com.minimappr.field.ffi.defaultFieldMeshTuning
 import com.minimappr.field.transport.KtorHostWebSocketServer
 import com.minimappr.field.transport.KtorJoinerWebSocketClient
 import com.minimappr.field.transport.createJvmWebSocketHttpClient
-import com.minimappr.field.ui.speciesRows
+import com.minimappr.field.ui.live.speciesRows
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

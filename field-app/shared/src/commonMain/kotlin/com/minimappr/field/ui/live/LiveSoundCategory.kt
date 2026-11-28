@@ -1,4 +1,4 @@
-package com.minimappr.field.ui
+package com.minimappr.field.ui.live
 
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 
