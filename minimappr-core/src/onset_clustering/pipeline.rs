@@ -45,8 +45,12 @@ pub struct OnsetClusteringInput {
     pub sound_speed_mps: f64,
     pub interpolation_factor: usize,
     pub far_field_default_range_m: f64,
-    /// Onsets already localized by an overlapping earlier window, per node.
-    pub consumed_onset_samples_by_node: BTreeMap<String, Vec<usize>>,
+    /// Onsets already localized by an overlapping earlier window, per node,
+    /// as sample offsets from this window's start. Signed: an onset just
+    /// before the window still suppresses one within the separation
+    /// tolerance of sample 0 (Python passes negative offsets too;
+    /// `consumed_onset_memory::ConsumedOnsetMemory` produces them).
+    pub consumed_onset_samples_by_node: BTreeMap<String, Vec<i64>>,
     /// Set (attribution on) to attach per-node level evidence to every cluster.
     pub attribution_audible_snr_db: Option<f64>,
 }
@@ -132,7 +136,7 @@ fn assemble_onset_frames(
         for onset in &onsets {
             if consumed
                 .iter()
-                .any(|other| (onset.sample_index as i64 - *other as i64).abs() <= tolerance)
+                .any(|other| (onset.sample_index as i64 - *other).abs() <= tolerance)
             {
                 continue;
             }

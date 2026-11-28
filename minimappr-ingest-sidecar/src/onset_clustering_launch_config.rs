@@ -8,11 +8,18 @@
 //! `minimappr_core::onset_clustering::OnsetClusteringConfig` (flattened); the
 //! sidecar-only fields (master flag, analysis span, buffer wait, dedupe TTL)
 //! live here. Absent env = every default = clustering off (today's
-//! behaviour). Plan package 1C owns validation and the field-by-field parity
-//! test; package 1A/1B read this config.
+//! behaviour). Every field is validated at parse time with the same rule
+//! table as Python (`onset_clustering_launch_config_validation.rs`); a bad
+//! value fails sidecar startup. Field-by-field parity with the Python dict:
+//! `onset_clustering_launch_config_tests.rs` reads
+//! `tests/fixtures/onset_clustering_forwarding_cases.json`.
 
 use minimappr_core::onset_clustering::OnsetClusteringConfig;
 use serde::{Deserialize, Serialize};
+
+#[path = "onset_clustering_launch_config_validation.rs"]
+mod onset_clustering_launch_config_validation;
+use onset_clustering_launch_config_validation::{ordering_errors, raw_field_errors};
 
 /// Defaults equal the Python `Settings` `onset_*` defaults (config.py).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,6 +33,10 @@ pub struct OnsetClusteringLaunchConfig {
     pub analysis_post_trigger_seconds: f64,
     /// Max wait without buffer progress for every node to cover the span.
     pub buffer_wait_max_seconds: f64,
+    /// Hard cap on that wait (Python: `max(buffer_wait_max_seconds,
+    /// SPAN_WAIT_STAGE_TIMEOUT_FRACTION * classifier_stage_timeout_seconds)`,
+    /// computed and forwarded by Python).
+    pub buffer_wait_total_cap_seconds: f64,
     /// Consumed onsets are remembered this long (`consumed_onset_memory`).
     pub dedupe_ttl_seconds: f64,
     #[serde(flatten)]
@@ -39,6 +50,8 @@ impl Default for OnsetClusteringLaunchConfig {
             analysis_pre_trigger_seconds: 0.3,
             analysis_post_trigger_seconds: 1.2,
             buffer_wait_max_seconds: 3.0,
+            // max(3.0, 0.5 * classifier_stage_timeout_seconds = 30.0).
+            buffer_wait_total_cap_seconds: 15.0,
             dedupe_ttl_seconds: 6.0,
             clustering: OnsetClusteringConfig::default(),
         }
@@ -61,10 +74,36 @@ impl OnsetClusteringLaunchArgs {
     }
 }
 
-/// A malformed value fails startup rather than silently running defaults.
-fn parse_onset_clustering_launch_config_json(raw: &str) -> Result<OnsetClusteringLaunchConfig, String> {
-    serde_json::from_str(raw).map_err(|error| format!("invalid onset clustering config: {error}"))
+/// A malformed or out-of-range value fails startup rather than silently
+/// running defaults or a policy nobody configured.
+pub(crate) fn parse_onset_clustering_launch_config_json(
+    raw: &str,
+) -> Result<OnsetClusteringLaunchConfig, String> {
+    let invalid = |detail: String| format!("invalid onset clustering config: {detail}");
+    let raw_object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(raw).map_err(|error| invalid(error.to_string()))?;
+    let field_errors = raw_field_errors(&raw_object);
+    if !field_errors.is_empty() {
+        return Err(invalid(field_errors.join("; ")));
+    }
+    let config: OnsetClusteringLaunchConfig =
+        serde_json::from_value(serde_json::Value::Object(raw_object))
+            .map_err(|error| invalid(error.to_string()))?;
+    let serde_json::Value::Object(complete) =
+        serde_json::to_value(&config).map_err(|error| invalid(error.to_string()))?
+    else {
+        return Err(invalid("config did not serialize to an object".to_string()));
+    };
+    let ordering = ordering_errors(&complete);
+    if !ordering.is_empty() {
+        return Err(invalid(ordering.join("; ")));
+    }
+    Ok(config)
 }
+
+#[cfg(test)]
+#[path = "onset_clustering_launch_config_tests.rs"]
+mod onset_clustering_launch_config_tests;
 
 #[cfg(test)]
 mod tests {

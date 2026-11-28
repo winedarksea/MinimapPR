@@ -1,0 +1,493 @@
+{
+ "description": "Onset clustering Settings -> sidecar forwarding parity (plan 1C). 'cases': Settings overrides and the exact dict Python forwards in MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON; the sidecar must parse it and serialize back the same values. 'invalid_cases' / 'valid_boundary_cases': one field of the default forwarded dict replaced; both languages must reject / accept.",
+ "rust_only_keys": [
+  "correlation_band_max_hz"
+ ],
+ "cases": [
+  {
+   "name": "defaults",
+   "settings_overrides": {},
+   "forwarded": {
+    "enabled": false,
+    "analysis_pre_trigger_seconds": 0.3,
+    "analysis_post_trigger_seconds": 1.2,
+    "buffer_wait_max_seconds": 3.0,
+    "subband_count": 32,
+    "hop_seconds": 0.01,
+    "band_min_hz": 500.0,
+    "band_max_hz": 12000.0,
+    "flux_threshold_mad_multiplier": 4.0,
+    "min_separation_seconds": 0.04,
+    "max_onsets_per_window": 16,
+    "frame_seconds": 0.08,
+    "frame_pre_roll_seconds": 0.01,
+    "active_band_snr_db": 6.0,
+    "narrowband_bandwidth_hz": 300.0,
+    "srp_azimuth_step_deg": 2.0,
+    "srp_elevation_step_deg": 10.0,
+    "srp_grid_min_range_m": 1.0,
+    "srp_grid_max_range_m": 300.0,
+    "srp_grid_ring_count": 40,
+    "srp_peaks_per_frame": 3,
+    "srp_peak_min_relative_height": 0.6,
+    "cluster_radius_m": 3.0,
+    "cluster_range_fraction": 0.2,
+    "cluster_angle_deg": 10.0,
+    "cluster_min_weight_fraction": 0.15,
+    "cluster_max_count": 4,
+    "echo_min_lag_seconds": 0.003,
+    "echo_max_lag_seconds": 0.03,
+    "echo_min_independent_fraction": 0.5,
+    "level_consistency_margin_db": 8.0,
+    "persistence_min_independent_onsets": 2,
+    "dedupe_ttl_seconds": 6.0,
+    "frame_max_intra_node_weight_share": 0.35,
+    "srp_node_grid_ring_count": 8,
+    "srp_node_grid_min_range_m": 0.5,
+    "srp_node_grid_max_range_m": 8.0,
+    "srp_node_grid_azimuth_step_deg": 5.0,
+    "srp_node_grid_elevation_step_deg": 10.0,
+    "ground_prior_enabled": true,
+    "node_height_above_ground_m": 1.5,
+    "source_max_height_above_ground_m": 50.0,
+    "planar_layout_max_flatness_ratio": 0.1,
+    "height_mirror_min_score_ratio": 1.05,
+    "range_profile_enabled": true,
+    "range_profile_min_range_m": 0.5,
+    "range_profile_max_range_m": 1000.0,
+    "range_profile_sample_count": 96,
+    "range_profile_cone_half_angle_deg": 3.0,
+    "range_profile_cone_step_deg": 1.0,
+    "range_profile_support_ratio": 0.9,
+    "range_observable_max_interval_ratio": 2.0,
+    "range_observable_interval_floor_aperture_fraction": 0.5,
+    "near_node_level_tolerance_db": 10.0,
+    "same_source_max_tdoa_difference_seconds": 0.0015,
+    "buffer_wait_total_cap_seconds": 15.0
+   }
+  },
+  {
+   "name": "every_field_perturbed",
+   "settings_overrides": {
+    "onset_analysis_pre_trigger_seconds": 0.42400000000000004,
+    "onset_analysis_post_trigger_seconds": 1.657,
+    "onset_buffer_wait_max_seconds": 4.123,
+    "onset_subband_count": 33,
+    "onset_hop_seconds": 0.0267,
+    "onset_band_min_hz": 685.013,
+    "onset_band_max_hz": 16440.013,
+    "onset_flux_threshold_mad_multiplier": 5.493,
+    "onset_min_separation_seconds": 0.06780000000000001,
+    "onset_max_onsets_per_window": 17,
+    "onset_frame_seconds": 0.12260000000000001,
+    "onset_frame_pre_roll_seconds": 0.0267,
+    "onset_active_band_snr_db": 8.233,
+    "onset_narrowband_bandwidth_hz": 411.01300000000003,
+    "onset_srp_azimuth_step_deg": 2.753,
+    "onset_srp_elevation_step_deg": 13.713000000000001,
+    "onset_srp_grid_min_range_m": 1.383,
+    "onset_srp_grid_max_range_m": 411.01300000000003,
+    "onset_srp_grid_ring_count": 41,
+    "onset_srp_peaks_per_frame": 4,
+    "onset_srp_peak_min_relative_height": 0.493,
+    "onset_cluster_radius_m": 4.123,
+    "onset_cluster_range_fraction": 0.28700000000000003,
+    "onset_cluster_angle_deg": 13.713000000000001,
+    "onset_cluster_min_weight_fraction": 0.133,
+    "onset_cluster_max_count": 5,
+    "onset_echo_min_lag_seconds": 0.01711,
+    "onset_echo_max_lag_seconds": 0.0541,
+    "onset_echo_min_independent_fraction": 0.41300000000000003,
+    "onset_level_consistency_margin_db": 10.973,
+    "onset_persistence_min_independent_onsets": 3,
+    "onset_dedupe_ttl_seconds": 8.233,
+    "onset_frame_max_intra_node_weight_share": 0.293,
+    "onset_srp_node_grid_ring_count": 9,
+    "onset_srp_node_grid_min_range_m": 0.6980000000000001,
+    "onset_srp_node_grid_max_range_m": 10.973,
+    "onset_srp_node_grid_azimuth_step_deg": 6.863,
+    "onset_srp_node_grid_elevation_step_deg": 13.713000000000001,
+    "onset_ground_prior_enabled": false,
+    "onset_node_height_above_ground_m": 2.068,
+    "onset_source_max_height_above_ground_m": 68.513,
+    "onset_planar_layout_max_flatness_ratio": 0.15000000000000002,
+    "onset_height_mirror_min_score_ratio": 1.4515,
+    "onset_range_profile_enabled": false,
+    "onset_range_profile_min_range_m": 0.6980000000000001,
+    "onset_range_profile_max_range_m": 1370.013,
+    "onset_range_profile_sample_count": 97,
+    "onset_range_profile_cone_half_angle_deg": 4.123,
+    "onset_range_profile_cone_step_deg": 1.383,
+    "onset_range_profile_support_ratio": 0.7330000000000001,
+    "onset_range_observable_max_interval_ratio": 2.753,
+    "onset_range_observable_interval_floor_aperture_fraction": 0.6980000000000001,
+    "onset_near_node_level_tolerance_db": 13.713000000000001,
+    "onset_same_source_max_tdoa_difference_seconds": 0.015054999999999999,
+    "localization_onset_clustering_enabled": true,
+    "classifier_stage_timeout_seconds": 41.3
+   },
+   "forwarded": {
+    "enabled": true,
+    "analysis_pre_trigger_seconds": 0.42400000000000004,
+    "analysis_post_trigger_seconds": 1.657,
+    "buffer_wait_max_seconds": 4.123,
+    "subband_count": 33,
+    "hop_seconds": 0.0267,
+    "band_min_hz": 685.013,
+    "band_max_hz": 16440.013,
+    "flux_threshold_mad_multiplier": 5.493,
+    "min_separation_seconds": 0.06780000000000001,
+    "max_onsets_per_window": 17,
+    "frame_seconds": 0.12260000000000001,
+    "frame_pre_roll_seconds": 0.0267,
+    "active_band_snr_db": 8.233,
+    "narrowband_bandwidth_hz": 411.01300000000003,
+    "srp_azimuth_step_deg": 2.753,
+    "srp_elevation_step_deg": 13.713000000000001,
+    "srp_grid_min_range_m": 1.383,
+    "srp_grid_max_range_m": 411.01300000000003,
+    "srp_grid_ring_count": 41,
+    "srp_peaks_per_frame": 4,
+    "srp_peak_min_relative_height": 0.493,
+    "cluster_radius_m": 4.123,
+    "cluster_range_fraction": 0.28700000000000003,
+    "cluster_angle_deg": 13.713000000000001,
+    "cluster_min_weight_fraction": 0.133,
+    "cluster_max_count": 5,
+    "echo_min_lag_seconds": 0.01711,
+    "echo_max_lag_seconds": 0.0541,
+    "echo_min_independent_fraction": 0.41300000000000003,
+    "level_consistency_margin_db": 10.973,
+    "persistence_min_independent_onsets": 3,
+    "dedupe_ttl_seconds": 8.233,
+    "frame_max_intra_node_weight_share": 0.293,
+    "srp_node_grid_ring_count": 9,
+    "srp_node_grid_min_range_m": 0.6980000000000001,
+    "srp_node_grid_max_range_m": 10.973,
+    "srp_node_grid_azimuth_step_deg": 6.863,
+    "srp_node_grid_elevation_step_deg": 13.713000000000001,
+    "ground_prior_enabled": false,
+    "node_height_above_ground_m": 2.068,
+    "source_max_height_above_ground_m": 68.513,
+    "planar_layout_max_flatness_ratio": 0.15000000000000002,
+    "height_mirror_min_score_ratio": 1.4515,
+    "range_profile_enabled": false,
+    "range_profile_min_range_m": 0.6980000000000001,
+    "range_profile_max_range_m": 1370.013,
+    "range_profile_sample_count": 97,
+    "range_profile_cone_half_angle_deg": 4.123,
+    "range_profile_cone_step_deg": 1.383,
+    "range_profile_support_ratio": 0.7330000000000001,
+    "range_observable_max_interval_ratio": 2.753,
+    "range_observable_interval_floor_aperture_fraction": 0.6980000000000001,
+    "near_node_level_tolerance_db": 13.713000000000001,
+    "same_source_max_tdoa_difference_seconds": 0.015054999999999999,
+    "buffer_wait_total_cap_seconds": 20.65
+   }
+  }
+ ],
+ "invalid_cases": [
+  {
+   "field": "enabled",
+   "value": 1
+  },
+  {
+   "field": "analysis_pre_trigger_seconds",
+   "value": -0.1
+  },
+  {
+   "field": "analysis_post_trigger_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "buffer_wait_max_seconds",
+   "value": -1.0
+  },
+  {
+   "field": "buffer_wait_total_cap_seconds",
+   "value": 2.9
+  },
+  {
+   "field": "dedupe_ttl_seconds",
+   "value": -0.5
+  },
+  {
+   "field": "subband_count",
+   "value": 0
+  },
+  {
+   "field": "subband_count",
+   "value": 2.5
+  },
+  {
+   "field": "hop_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "band_min_hz",
+   "value": 0.0
+  },
+  {
+   "field": "band_max_hz",
+   "value": 500.0
+  },
+  {
+   "field": "flux_threshold_mad_multiplier",
+   "value": -1.0
+  },
+  {
+   "field": "min_separation_seconds",
+   "value": -0.01
+  },
+  {
+   "field": "max_onsets_per_window",
+   "value": 0
+  },
+  {
+   "field": "active_band_snr_db",
+   "value": "6"
+  },
+  {
+   "field": "frame_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "frame_pre_roll_seconds",
+   "value": -0.01
+  },
+  {
+   "field": "narrowband_bandwidth_hz",
+   "value": -1.0
+  },
+  {
+   "field": "frame_max_intra_node_weight_share",
+   "value": 0.0
+  },
+  {
+   "field": "frame_max_intra_node_weight_share",
+   "value": 1.01
+  },
+  {
+   "field": "srp_azimuth_step_deg",
+   "value": 0.0
+  },
+  {
+   "field": "srp_elevation_step_deg",
+   "value": -10.0
+  },
+  {
+   "field": "srp_grid_min_range_m",
+   "value": 0.0
+  },
+  {
+   "field": "srp_grid_max_range_m",
+   "value": 1.0
+  },
+  {
+   "field": "srp_grid_ring_count",
+   "value": 0
+  },
+  {
+   "field": "srp_peaks_per_frame",
+   "value": 0
+  },
+  {
+   "field": "srp_peak_min_relative_height",
+   "value": 1.5
+  },
+  {
+   "field": "srp_node_grid_ring_count",
+   "value": -1
+  },
+  {
+   "field": "srp_node_grid_min_range_m",
+   "value": 0.0
+  },
+  {
+   "field": "srp_node_grid_max_range_m",
+   "value": 0.4
+  },
+  {
+   "field": "srp_node_grid_azimuth_step_deg",
+   "value": 0.0
+  },
+  {
+   "field": "srp_node_grid_elevation_step_deg",
+   "value": 0.0
+  },
+  {
+   "field": "cluster_radius_m",
+   "value": 0.0
+  },
+  {
+   "field": "cluster_range_fraction",
+   "value": -0.2
+  },
+  {
+   "field": "cluster_angle_deg",
+   "value": 0.0
+  },
+  {
+   "field": "cluster_min_weight_fraction",
+   "value": -0.1
+  },
+  {
+   "field": "cluster_max_count",
+   "value": 0
+  },
+  {
+   "field": "echo_min_lag_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "echo_max_lag_seconds",
+   "value": 0.003
+  },
+  {
+   "field": "echo_min_independent_fraction",
+   "value": 1.1
+  },
+  {
+   "field": "level_consistency_margin_db",
+   "value": -1.0
+  },
+  {
+   "field": "persistence_min_independent_onsets",
+   "value": -1
+  },
+  {
+   "field": "near_node_level_tolerance_db",
+   "value": -1.0
+  },
+  {
+   "field": "same_source_max_tdoa_difference_seconds",
+   "value": -0.001
+  },
+  {
+   "field": "ground_prior_enabled",
+   "value": "true"
+  },
+  {
+   "field": "node_height_above_ground_m",
+   "value": -1.5
+  },
+  {
+   "field": "source_max_height_above_ground_m",
+   "value": 0.0
+  },
+  {
+   "field": "planar_layout_max_flatness_ratio",
+   "value": -0.1
+  },
+  {
+   "field": "height_mirror_min_score_ratio",
+   "value": 0.99
+  },
+  {
+   "field": "range_profile_enabled",
+   "value": 0
+  },
+  {
+   "field": "range_profile_min_range_m",
+   "value": 0.0
+  },
+  {
+   "field": "range_profile_max_range_m",
+   "value": 0.5
+  },
+  {
+   "field": "range_profile_sample_count",
+   "value": 1
+  },
+  {
+   "field": "range_profile_cone_half_angle_deg",
+   "value": -1.0
+  },
+  {
+   "field": "range_profile_cone_step_deg",
+   "value": 0.0
+  },
+  {
+   "field": "range_profile_support_ratio",
+   "value": 1.0
+  },
+  {
+   "field": "range_profile_support_ratio",
+   "value": 0.0
+  },
+  {
+   "field": "range_observable_max_interval_ratio",
+   "value": 1.0
+  },
+  {
+   "field": "range_observable_interval_floor_aperture_fraction",
+   "value": -0.1
+  },
+  {
+   "field": "not_an_onset_clustering_key",
+   "value": 1
+  }
+ ],
+ "valid_boundary_cases": [
+  {
+   "field": "analysis_pre_trigger_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "buffer_wait_max_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "buffer_wait_total_cap_seconds",
+   "value": 3.0
+  },
+  {
+   "field": "dedupe_ttl_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "frame_max_intra_node_weight_share",
+   "value": 1.0
+  },
+  {
+   "field": "srp_peak_min_relative_height",
+   "value": 0.0
+  },
+  {
+   "field": "srp_peak_min_relative_height",
+   "value": 1.0
+  },
+  {
+   "field": "srp_node_grid_ring_count",
+   "value": 0
+  },
+  {
+   "field": "srp_node_grid_max_range_m",
+   "value": 0.5
+  },
+  {
+   "field": "persistence_min_independent_onsets",
+   "value": 0
+  },
+  {
+   "field": "active_band_snr_db",
+   "value": -3.0
+  },
+  {
+   "field": "height_mirror_min_score_ratio",
+   "value": 1.0
+  },
+  {
+   "field": "range_profile_sample_count",
+   "value": 2
+  },
+  {
+   "field": "range_profile_cone_half_angle_deg",
+   "value": 0.0
+  },
+  {
+   "field": "hop_seconds",
+   "value": 1
+  }
+ ]
+}

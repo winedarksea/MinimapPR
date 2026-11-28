@@ -35,7 +35,7 @@ struct WindowCase {
     far_field_default_range_m: f64,
     sensors: Vec<SensorInput>,
     #[serde(default)]
-    consumed_onset_samples_by_node: BTreeMap<String, Vec<usize>>,
+    consumed_onset_samples_by_node: BTreeMap<String, Vec<i64>>,
     #[serde(default)]
     config: Value,
     #[serde(default)]
