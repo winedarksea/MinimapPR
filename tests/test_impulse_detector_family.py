@@ -21,7 +21,13 @@ from minimappr.core.impulse_detector_family import (
     ImpulseFamilyParameters,
     impulse_detection_features,
 )
-from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger, peak_short_block_rms
+from minimappr.core.ingest_relative_trigger import (
+    NoiseFloorRelativeTrigger,
+    RelativeTriggerObservation,
+    broadband_relatively_loud,
+    peak_short_block_rms,
+)
+from minimappr.core.short_block_excess_decision import ShortBlockExcessDecision
 from minimappr.sim.long_range_admission_criteria import modelled_impulse_family
 from minimappr.sim.synthetic_noise_backgrounds import RAIN_BACKGROUND
 from minimappr.sim.trigger_noise_replay import NOISE_REPLAY_STARTUP_SECONDS, replay_python_trigger_on_noise
@@ -155,3 +161,16 @@ def test_warm_up_seeding_keeps_rain_startup_false_triggers_within_the_bar() -> N
     )
     assert replay.startup_false_triggers <= STARTUP_FALSE_TRIGGERS_MAX
     assert replay.startup_impulse_false_triggers <= replay.startup_false_triggers
+
+
+def test_blocks_measured_for_the_impulse_family_never_open_a_broadband_trigger() -> None:
+    fired_block = ShortBlockExcessDecision(
+        fired=True, block_level_db=-60.0, floor_db=-80.0, required_excess_db=8.0, warmed_up=True
+    )
+    block_only = RelativeTriggerObservation(frame_triggered=False, short_block=fired_block)
+    assert not broadband_relatively_loud(block_only, relative_enabled=True, short_block_or_enabled=False)
+    assert broadband_relatively_loud(block_only, relative_enabled=True, short_block_or_enabled=True)
+    assert not broadband_relatively_loud(block_only, relative_enabled=False, short_block_or_enabled=True)
+    frame = RelativeTriggerObservation(frame_triggered=True, short_block=None)
+    assert broadband_relatively_loud(frame, relative_enabled=True, short_block_or_enabled=False)
+    assert not broadband_relatively_loud(None, relative_enabled=True, short_block_or_enabled=True)

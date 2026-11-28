@@ -30,6 +30,7 @@ from minimappr.core.impulse_detector_family import ImpulseFamilyParameters, impu
 from minimappr.core.ingest_relative_trigger import (
     NoiseFloorRelativeTrigger,
     RelativeTriggerConfig,
+    broadband_relatively_loud,
     peak_short_block_rms,
 )
 from minimappr.sim.synthetic_noise_backgrounds import DEFAULT_SAMPLE_RATE_HZ, Background, render_background
@@ -121,10 +122,8 @@ def replay_python_trigger_on_noise(
             observation = (
                 None if trigger is None else trigger.observe_with_decision("noise", frame_energy, frame_seconds, block_rms)
             )
-            relatively_loud = (
-                relative_enabled
-                and observation is not None
-                and (observation.frame_triggered or (short_block_enabled and observation.short_block_fired))
+            relatively_loud = broadband_relatively_loud(
+                observation, relative_enabled=relative_enabled, short_block_or_enabled=short_block_enabled
             )
             decision_seconds += time.perf_counter() - decision_started
             frame_start_seconds = frame_index * frame_seconds

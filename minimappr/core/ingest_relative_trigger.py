@@ -198,3 +198,15 @@ class NoiseFloorRelativeTrigger:
                 )
         state.observed_seconds += frame_seconds
         return RelativeTriggerObservation(frame_triggered=frame_triggered, short_block=short_block)
+
+
+def broadband_relatively_loud(
+    observation: RelativeTriggerObservation | None, *, relative_enabled: bool, short_block_or_enabled: bool
+) -> bool:
+    """The broadband relative trigger's decision from an observation: the frame
+    decision, OR'd with the short-block one only when the short-block excess
+    candidate is on. Blocks measured only for the impulse family never open a
+    broadband trigger (the sidecar's ``observe_node_frame`` rule)."""
+    if not relative_enabled or observation is None:
+        return False
+    return observation.frame_triggered or (short_block_or_enabled and observation.short_block_fired)
