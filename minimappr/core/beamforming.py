@@ -20,6 +20,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from minimappr.core.classifier_high_band_reference import (
+    select_steered_reference_channel,
+    steered_render_complement_spectrum,
+)
 from minimappr.spatial_audio.geometry import alias_cutoff_from_positions
 
 logger = logging.getLogger(__name__)
@@ -217,11 +221,17 @@ class BandSplitRenderConfig:
     high_crossover_width_min_hz: float = 400.0
     high_crossover_width_fraction: float = 0.15
     sound_speed_mps: float = 343.2
+    # Contract §2a flag: True = reference mic above the alias cutoff, False =
+    # legacy unsteered channel mean (comb-filters high bird song). Default off
+    # until the bird chorus gate passes: it lets above-cutoff interferers
+    # through at full level (see contract §2a "Rollout").
+    high_band_reference_mic_enabled: bool = False
 
 
 @dataclass(slots=True)
 class BandSplitDasRenderer:
-    """Band-split delay-and-sum: steered below the alias cutoff, omni elsewhere.
+    """Band-split delay-and-sum: steered below the alias cutoff, omni mean
+    below the highpass, nearest-mic reference above the cutoff (contract §2a).
 
     Implements the normative algorithm of BEAMFORMED_RENDER_CONTRACT.md: one
     rFFT per channel; omni = mean spectrum; steered = mean of phase-advanced
@@ -278,10 +288,24 @@ class BandSplitDasRenderer:
 
         omni_spectrum = np.mean(spectra, axis=0)
         phase_shifts = np.exp(1j * 2.0 * np.pi * delays[:, None] * freqs[None, :])
-        steered_spectrum = np.mean(spectra * phase_shifts, axis=0)
+        aligned_spectra = spectra * phase_shifts
+        steered_spectrum = np.mean(aligned_spectra, axis=0)
+
+        complement_spectrum = omni_spectrum
+        if self.config.high_band_reference_mic_enabled:
+            reference_index = select_steered_reference_channel(delays)
+            # Aligned spectrum: same time base as the steered band, so the
+            # alias crossover blends in-phase signals.
+            complement_spectrum = steered_render_complement_spectrum(
+                omni_spectrum,
+                aligned_spectra[reference_index],
+                freqs,
+                highpass_hz=self.config.highpass_hz,
+                low_crossover_width_hz=self.config.low_crossover_width_hz,
+            )
 
         weights = self.band_weights(freqs, cutoff_hz)
-        blended = weights * steered_spectrum + (1.0 - weights) * omni_spectrum
+        blended = weights * steered_spectrum + (1.0 - weights) * complement_spectrum
 
         if frequency_weights is not None and frequency_weights.size == freqs.size:
             blended *= np.asarray(frequency_weights, dtype=np.float64)
