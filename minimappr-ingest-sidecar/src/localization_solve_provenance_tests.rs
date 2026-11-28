@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::dsp_worker::{sensor_id_for_node_channel, SolveSensorLayoutParts};
+use minimappr_core::detector_families::DetectorFamily;
 use minimappr_core::localization_sensor_entry::{
     CoordinateFrameKind, NodeLocalRoutingReason, NodeTimeQuality, SensorPositionSource,
     SolveAttemptKind, SolveBufferScope, SolveCoordinateFrame, SolveSensorEntry,
@@ -60,6 +61,7 @@ fn provenance_reports_the_snapshot_and_a_reason_for_every_inactive_sensor() {
         SolveProvenanceInputs {
             solve_id: "solve-1",
             attempt_kind: SolveAttemptKind::EventTriggerAbsoluteRms,
+            detector_family: DetectorFamily::Broadband,
             active_sensor_indices: &[0, 2],
             excluded_pairs: &[ExcludedSensorPair {
                 sensor_index_a: 0,
@@ -151,6 +153,7 @@ fn node_timing_and_sensor_clock_fields_come_from_the_payload_snapshot() {
         SolveProvenanceInputs {
             solve_id: "solve-3",
             attempt_kind: SolveAttemptKind::EventTriggerAbsoluteRms,
+            detector_family: DetectorFamily::Impulse,
             active_sensor_indices: &[0, 1, 2],
             excluded_pairs: &[],
             window_center_time_ns: 0,
@@ -171,6 +174,10 @@ fn node_timing_and_sensor_clock_fields_come_from_the_payload_snapshot() {
              "timeline_drift_slew_count": 2}
         ])
     );
+    // Provenance v2: the family is published; no onset cluster key without one.
+    assert_eq!(wire["schema_version"], 2);
+    assert_eq!(wire["detector_family"], "impulse");
+    assert!(wire.get("onset_cluster").is_none());
     assert_eq!(wire["sensors"][0]["clock_source"], "gps_locked");
     assert_eq!(wire["sensors"][0]["clock_domain"], "utc");
     assert_eq!(wire["sensors"][0]["clock_offset_std_s"], 1e-6);
@@ -192,6 +199,7 @@ fn node_local_routing_reason_is_published() {
         SolveProvenanceInputs {
             solve_id: "solve-2",
             attempt_kind: SolveAttemptKind::NotAttempted,
+            detector_family: DetectorFamily::Broadband,
             active_sensor_indices: &[],
             excluded_pairs: &[],
             window_center_time_ns: 0,

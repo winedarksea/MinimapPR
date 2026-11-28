@@ -1,0 +1,125 @@
+{
+  "description": "Classifier helper protocol v1/v2 wire shape. minimappr-ingest-sidecar/src/classifier_helper_protocol.rs and minimappr/sidecar_classifier_helper_protocol.py must agree. request_cases: options the sidecar sends (expect_options_json = the keys added to the v1 request, null = a plain v1 request) and how the helper parses the full request. response_cases: how the sidecar negotiates a helper response against the version it requested. helper_build_cases: the response the helper builds for a request (the sidecar must then negotiate it cleanly).",
+  "base_request": {"request_id": 7, "pcm16le_b64": "AAAAAA==", "sample_rate_hz": 48000},
+  "request_cases": [
+    {
+      "name": "default options stay a v1 request",
+      "options_args": {"score_pooling": "mean", "include_segment_rows": false, "clip_kind": null, "detector_family": null, "clip_start_ns": null},
+      "expect_options_json": null,
+      "expect_parsed": {"protocol_version": 1, "score_pooling": "mean", "include_segment_rows": false, "clip_kind": null, "detector_family": null, "clip_start_ns": null}
+    },
+    {
+      "name": "an impulse event clip asks for max pooling and rows",
+      "options_args": {"score_pooling": "max_over_frames", "include_segment_rows": true, "clip_kind": "event", "detector_family": "impulse", "clip_start_ns": 1764000000412000000},
+      "expect_options_json": {"protocol_version": 2, "score_pooling": "max_over_frames", "include_segment_rows": true, "clip_kind": "event", "detector_family": "impulse", "clip_start_ns": 1764000000412000000},
+      "expect_parsed": {"protocol_version": 2, "score_pooling": "max_over_frames", "include_segment_rows": true, "clip_kind": "event", "detector_family": "impulse", "clip_start_ns": 1764000000412000000}
+    },
+    {
+      "name": "segment rows alone make a v2 request",
+      "options_args": {"score_pooling": "mean", "include_segment_rows": true, "clip_kind": null, "detector_family": null, "clip_start_ns": null},
+      "expect_options_json": {"protocol_version": 2, "score_pooling": "mean", "include_segment_rows": true},
+      "expect_parsed": {"protocol_version": 2, "score_pooling": "mean", "include_segment_rows": true, "clip_kind": null, "detector_family": null, "clip_start_ns": null}
+    }
+  ],
+  "helper_only_request_cases": [
+    {
+      "name": "v2 keys without protocol_version are a v1 request",
+      "request_extra": {"score_pooling": "max_over_frames", "include_segment_rows": true},
+      "expect_parsed": {"protocol_version": 1, "score_pooling": "mean", "include_segment_rows": false, "clip_kind": null, "detector_family": null, "clip_start_ns": null}
+    },
+    {
+      "name": "an unknown pooling in a v2 request is an error",
+      "request_extra": {"protocol_version": 2, "score_pooling": "median", "include_segment_rows": false},
+      "expect_error_contains": "score_pooling"
+    }
+  ],
+  "response_cases": [
+    {
+      "name": "v1 response to a v1 request",
+      "requested_protocol_version": 1,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {"Robin": 0.9}, "features": {}},
+      "expect": {"protocol_version": 1, "score_pooling_applied": "mean", "segment_rows": []}
+    },
+    {
+      "name": "a v1 helper answering a v2 request reads as mean pooling without rows",
+      "requested_protocol_version": 2,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {"Robin": 0.9}, "features": {}},
+      "expect": {"protocol_version": 1, "score_pooling_applied": "mean", "segment_rows": []}
+    },
+    {
+      "name": "v2 response with timed segment rows",
+      "requested_protocol_version": 2,
+      "response": {
+        "request_id": 7, "label": "Robin", "label_confidence": 0.8, "scores": {"Robin": 0.8}, "features": {},
+        "protocol_version": 2, "score_pooling_applied": "per_segment",
+        "segment_rows": [
+          {"start_seconds": 0.0, "end_seconds": 3.0, "label": "Robin", "confidence": 0.8, "scores": {"Robin": 0.8}},
+          {"start_seconds": 1.5, "end_seconds": 4.5, "label": null, "confidence": null, "scores": {}}
+        ]
+      },
+      "expect": {
+        "protocol_version": 2, "score_pooling_applied": "per_segment",
+        "segment_rows": [
+          {"start_seconds": 0.0, "end_seconds": 3.0, "label": "Robin", "confidence": 0.8, "scores": {"Robin": 0.8}},
+          {"start_seconds": 1.5, "end_seconds": 4.5, "label": null, "confidence": null, "scores": {}}
+        ]
+      }
+    },
+    {
+      "name": "a v2 helper that cannot pool says it applied mean",
+      "requested_protocol_version": 2,
+      "response": {"request_id": 7, "label": null, "label_confidence": 0.0, "scores": {}, "features": {}, "protocol_version": 2, "score_pooling_applied": "mean", "segment_rows": []},
+      "expect": {"protocol_version": 2, "score_pooling_applied": "mean", "segment_rows": []}
+    },
+    {
+      "name": "v2 fields in a v1 response",
+      "requested_protocol_version": 2,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {}, "segment_rows": []},
+      "expect_error_contains": "v2 fields in a v1 response"
+    },
+    {
+      "name": "a v2 response to a v1 request",
+      "requested_protocol_version": 1,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {}, "protocol_version": 2, "score_pooling_applied": "mean", "segment_rows": []},
+      "expect_error_contains": "answered protocol_version 2"
+    },
+    {
+      "name": "a v2 response must state the pooling it applied",
+      "requested_protocol_version": 2,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {}, "protocol_version": 2, "segment_rows": []},
+      "expect_error_contains": "omitted score_pooling_applied"
+    },
+    {
+      "name": "segment rows need ordered, non-negative times",
+      "requested_protocol_version": 2,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {}, "protocol_version": 2, "score_pooling_applied": "per_segment", "segment_rows": [{"start_seconds": 2.0, "end_seconds": 1.0, "label": "Robin", "confidence": 0.5, "scores": {}}]},
+      "expect_error_contains": "segment_rows[0] has invalid times"
+    },
+    {
+      "name": "an unknown protocol version",
+      "requested_protocol_version": 2,
+      "response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {}, "protocol_version": 3, "score_pooling_applied": "mean"},
+      "expect_error_contains": "answered protocol_version 3"
+    }
+  ],
+  "helper_build_cases": [
+    {
+      "name": "a v1 request gets exactly the v1 response",
+      "request_extra": {},
+      "classification": {"label": "Robin", "confidence": 0.9, "scores": {"Robin": 0.9}, "features": {"birdnet:Robin": 0.9}, "score_pooling_applied": "mean", "segment_rows": []},
+      "expect_response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {"Robin": 0.9}, "features": {"birdnet:Robin": 0.9}}
+    },
+    {
+      "name": "a v2 request gets the v2 fields, empty rows included",
+      "request_extra": {"protocol_version": 2, "score_pooling": "max_over_frames", "include_segment_rows": true},
+      "classification": {"label": "Robin", "confidence": 0.9, "scores": {"Robin": 0.9}, "features": {}, "score_pooling_applied": "mean", "segment_rows": []},
+      "expect_response": {"request_id": 7, "label": "Robin", "label_confidence": 0.9, "scores": {"Robin": 0.9}, "features": {}, "protocol_version": 2, "score_pooling_applied": "mean", "segment_rows": []}
+    },
+    {
+      "name": "a future-version request is answered at v2",
+      "request_extra": {"protocol_version": 3, "score_pooling": "mean", "include_segment_rows": false},
+      "classification": {"label": null, "confidence": 0.0, "scores": {}, "features": {}, "score_pooling_applied": "mean", "segment_rows": []},
+      "expect_response": {"request_id": 7, "label": null, "label_confidence": 0.0, "scores": {}, "features": {}, "protocol_version": 2, "score_pooling_applied": "mean", "segment_rows": []}
+    }
+  ]
+}

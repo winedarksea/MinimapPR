@@ -35,6 +35,8 @@ pub mod protocol;
 #[cfg(feature = "session-crypto")]
 pub mod session_crypto;
 pub mod stage1;
+// Use-case plan 0A: detector families, per-family policy, score pooling, clip kinds.
+pub mod detector_families;
 // Field app skeleton A: trigger → classification windows + BirdNET resampler (PWA + phone FFI).
 pub mod field_classification;
 // Field app usable M1: classifier routing schema v1 mirror + phone chain.

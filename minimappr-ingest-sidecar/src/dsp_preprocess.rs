@@ -75,6 +75,10 @@ pub struct DspWorkerConfig {
     pub localization_coverage_total_cap_seconds: f64,
     /// Localization-overhaul keys (`localization_solve_config.rs`).
     pub localization_solve: crate::localization_solve_config::LocalizationSolveConfig,
+    /// Detector-family policies, event clips, score pooling (`detector_family_config.rs`).
+    pub detector_families: crate::detector_family_config::DetectorFamilyLaunchConfig,
+    /// Python `onset_*` Settings (`onset_clustering_launch_config.rs`).
+    pub onset_clustering: crate::onset_clustering_launch_config::OnsetClusteringLaunchConfig,
 }
 
 impl Default for DspWorkerConfig {
@@ -128,6 +132,8 @@ impl Default for DspWorkerConfig {
             localization_coverage_stall_budget_seconds: 0.5,
             localization_coverage_total_cap_seconds: 0.0,
             localization_solve: Default::default(),
+            detector_families: Default::default(),
+            onset_clustering: Default::default(),
         }
     }
 }

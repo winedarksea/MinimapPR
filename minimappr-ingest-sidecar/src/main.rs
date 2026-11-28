@@ -7,8 +7,14 @@ use minimappr_core::{
 mod attribution_oracle;
 mod birdnet_render;
 mod classifier_helper;
+// Use-case plan 0A: classifier helper protocol v2 wire shape.
+mod classifier_helper_protocol;
 mod deferred_localization;
 mod derived_cache;
+// Use-case plan 0A: detector-family / event-clip / score-pooling launch config.
+mod detector_family_config;
+// Use-case plan 0A (2B extends): `detector-family-oracle` subcommand.
+mod detector_family_oracle;
 mod diagnostics;
 mod dsp_events;
 mod dsp_geometry_config;
@@ -27,6 +33,11 @@ mod localization_coverage_wait;
 mod localization_solve_config;
 mod localization_solve_provenance;
 mod manifests;
+// Use-case plan 1B (pre-declared by 0A): per-cluster localization manifests.
+#[allow(dead_code)]
+mod onset_cluster_manifest_fanout;
+// Use-case plan 0A (1C owns validation): `onset_*` Settings as one JSON env var.
+mod onset_clustering_launch_config;
 mod onset_clustering_oracle;
 mod render_mvdr;
 mod runtime;
@@ -463,6 +474,12 @@ struct Args {
 
     #[command(flatten)]
     localization_solve: localization_solve_config::LocalizationSolveArgs,
+
+    #[command(flatten)]
+    detector_families: detector_family_config::DetectorFamilyArgs,
+
+    #[command(flatten)]
+    onset_clustering: onset_clustering_launch_config::OnsetClusteringLaunchArgs,
 }
 
 #[derive(Clone, Debug)]
@@ -800,6 +817,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if raw_args.get(1).map(String::as_str) == Some("preprocess-oracle") {
         return run_preprocess_oracle();
     }
+    if raw_args.get(1).map(String::as_str) == Some("detector-family-oracle") {
+        return detector_family_oracle::run_detector_family_oracle();
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -811,6 +831,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
     let args = Args::parse();
+    // A policy JSON that resolves to an invalid policy stops startup.
+    let detector_families_config = args
+        .detector_families
+        .clone()
+        .into_config()
+        .map_err(|error| format!("MINIMAPPR_LOCALIZATION_DETECTOR_FAMILY_POLICIES: {error}"))?;
+    let onset_clustering_config = args.onset_clustering.clone().into_config();
     let default_preprocess_stages: Vec<PreprocessStage> =
         serde_json::from_str(&args.ingest_preprocess_stages_json)
             .map_err(|error| format!("invalid MINIMAPPR_INGEST_PREPROCESS_STAGES_JSON: {error}"))?;
@@ -1001,6 +1028,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 min_localization_confidence: args.min_localization_confidence as f32,
                 query_persisted_raw_manifests: false,
                 localization_solve: localization_solve_config,
+                detector_families: detector_families_config,
+                onset_clustering: onset_clustering_config,
                 ..DspWorkerConfig::default()
             },
             dsp_state.clone(),

@@ -20,6 +20,8 @@ pub mod bounded_trf;
 mod bounded_trf_step;
 mod cluster_finalization;
 pub mod config;
+// Use-case plan 1A (pre-declared by 0A): per-buffer consumed-onset memory.
+pub mod consumed_onset_memory;
 pub mod echo_checks;
 mod frame_assembly;
 pub mod frame_correlation;

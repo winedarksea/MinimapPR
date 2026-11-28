@@ -253,6 +253,11 @@ pub fn build_render_result(
         fallback_reason: meta.effective_fallback_reason.clone(),
         alias_cutoff_hz: meta.alias_cutoff_hz,
         steering_model: meta.steering_model.clone(),
+        // Survey render, broadband, starting at render_start_ns: omitted on
+        // the wire. Event / continuous clips (plan 1E, 3E) set these.
+        clip_kind: None,
+        detector_family: None,
+        clip_start_ns: None,
     };
     let pending = DspManifest {
         manifest_id: format!("manifest-{}", Uuid::new_v4()),

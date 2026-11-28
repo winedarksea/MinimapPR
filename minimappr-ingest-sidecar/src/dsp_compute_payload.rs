@@ -2,6 +2,7 @@
 //! solve, render and publish one manifest.
 
 use super::*;
+pub(crate) use minimappr_core::detector_families::{ClassifierClipKind, DetectorFamily};
 pub(crate) use minimappr_core::localization_sensor_entry::SolveAttemptKind;
 
 /// A new `solve_provenance.solve_id`.
@@ -53,6 +54,17 @@ pub(crate) struct ComputePayload {
     pub(crate) solve_id: String,
     /// Why this payload solves (or `not_attempted`).
     pub(crate) attempt_kind: SolveAttemptKind,
+    /// The detector family whose trigger opened the solve; `broadband` for
+    /// the original gates and every non-event payload
+    /// (`solve_provenance.detector_family`).
+    pub(crate) detector_family: DetectorFamily,
+    /// What the classifier render's audio is (`classifier_render.clip_kind`);
+    /// `survey` for the scheduled render. Plan 1E builds `event` clips.
+    pub(crate) classifier_clip_kind: ClassifierClipKind,
+    /// An onset-clustering analysis window cut from the buffers (plan 1A);
+    /// compute localizes its clusters (plan 1B). `None` = no clustering.
+    #[allow(dead_code)]
+    pub(crate) onset_cluster_window: Option<OnsetClusterAnalysisWindow>,
     /// The SRP evaluation of `solve_id`, shared by an event-triggered solve
     /// and every covering render that repeats it (`dsp_covered_event_solve`);
     /// `None` for a solve no other payload repeats.

@@ -32,6 +32,18 @@ const NANOSECONDS_PER_SECOND_F64: f64 = 1_000_000_000.0;
 pub(crate) enum LocalizationTriggerSource {
     AbsoluteRms,
     NoiseFloorRelative,
+    /// Impulse family (`dsp_impulse_detector_family.rs`, plan 2A).
+    #[allow(dead_code)]
+    Impulse,
+    /// Sustained narrowband family (`dsp_sustained_narrowband_family.rs`, plan 2C).
+    #[allow(dead_code)]
+    SustainedNarrowband,
+    /// Continuous-source cadence solve (`dsp_continuous_source_cadence.rs`, plan 2D).
+    #[allow(dead_code)]
+    ContinuousSourceCadence,
+    /// An onset-cluster analysis window (`dsp_onset_cluster_window.rs`, plan 1A).
+    #[allow(dead_code)]
+    OnsetCluster,
 }
 
 impl LocalizationTriggerSource {
@@ -39,7 +51,17 @@ impl LocalizationTriggerSource {
         match self {
             Self::AbsoluteRms => SolveAttemptKind::EventTriggerAbsoluteRms,
             Self::NoiseFloorRelative => SolveAttemptKind::EventTriggerNoiseFloorRelative,
+            Self::Impulse => SolveAttemptKind::EventTriggerImpulse,
+            Self::SustainedNarrowband => SolveAttemptKind::EventTriggerSustainedNarrowband,
+            Self::ContinuousSourceCadence => SolveAttemptKind::ContinuousSourceCadence,
+            Self::OnsetCluster => SolveAttemptKind::OnsetCluster,
         }
+    }
+
+    /// Selects the family's dispatch-gate state (`detector_family_gate_key`)
+    /// and its policy; `broadband` for the original gates.
+    pub(crate) fn detector_family(self) -> DetectorFamily {
+        self.attempt_kind().detector_family()
     }
 }
 

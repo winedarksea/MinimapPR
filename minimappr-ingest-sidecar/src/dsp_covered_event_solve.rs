@@ -71,11 +71,16 @@ pub(crate) struct RecentEventTriggerSolves {
     held_renders_by_buffer_key: HashMap<String, Vec<ComputePayload>>,
 }
 
+/// Event solves a covering render may repeat. Cadence solves come every
+/// cadence (a render would always repeat a stale one) and onset clusters are
+/// several solves of one window, so neither is remembered here.
 fn is_event_trigger(attempt_kind: SolveAttemptKind) -> bool {
     matches!(
         attempt_kind,
         SolveAttemptKind::EventTriggerAbsoluteRms
             | SolveAttemptKind::EventTriggerNoiseFloorRelative
+            | SolveAttemptKind::EventTriggerImpulse
+            | SolveAttemptKind::EventTriggerSustainedNarrowband
     )
 }
 
@@ -180,6 +185,7 @@ impl RecentEventTriggerSolves {
                 .iter()
                 .all(|channel| active_channels.contains(channel));
         payload.attempt_kind = event.attempt_kind;
+        payload.detector_family = event.attempt_kind.detector_family();
         payload.localization_window_center_time_ns = event.window_center_time_ns;
         payload.localization_window_seconds = event.window_seconds;
         payload.node_noise_floor_rms = event.node_noise_floor_rms.clone();

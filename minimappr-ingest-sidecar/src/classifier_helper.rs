@@ -9,6 +9,12 @@ use tokio::{
 };
 use tracing::warn;
 
+use crate::classifier_helper_protocol::{
+    negotiate_classifier_helper_response, ClassifierHelperRequestOptions,
+    ClassifierHelperResponseV2Fields, NegotiatedClassifierHelperOutput,
+    CLASSIFIER_HELPER_PROTOCOL_VERSION_V1,
+};
+
 const _CLASSIFIER_HELPER_TIMEOUT: Duration = Duration::from_secs(120);
 const CLASSIFIER_HELPER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -20,6 +26,11 @@ pub struct AuthoritativeClassification {
     /// JSON-safe feature bag from the helper (ensemble breakdown, drone_head:*
     /// scores, etc). Passed through opaquely — Rust never inspects it.
     pub features: Option<serde_json::Value>,
+    /// Pooling the helper applied and its per-segment rows (protocol v2,
+    /// `classifier_helper_protocol.rs`); a v1 helper reads as mean, no rows.
+    /// Read once plan 1D/1E publish segment rows.
+    #[allow(dead_code)]
+    pub helper_output: NegotiatedClassifierHelperOutput,
 }
 
 #[derive(Debug, Serialize)]
@@ -27,6 +38,9 @@ struct ClassifierRequest<'a> {
     request_id: u64,
     pcm16le_b64: &'a str,
     sample_rate_hz: u32,
+    /// v2 fields; `None` keeps the request byte-identical to v1.
+    #[serde(flatten)]
+    options: Option<&'a ClassifierHelperRequestOptions>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,6 +56,8 @@ struct ClassifierResponse {
     features: Option<serde_json::Value>,
     #[serde(default)]
     error: Option<String>,
+    #[serde(flatten)]
+    v2_fields: ClassifierHelperResponseV2Fields,
 }
 
 struct ClassifierBridge {
@@ -81,6 +97,21 @@ impl ManifestClassificationAnnotator {
         pcm16le_bytes: &[u8],
         sample_rate_hz: u32,
     ) -> Result<Option<AuthoritativeClassification>, String> {
+        self.classify_render_with_options(pcm16le_bytes, sample_rate_hz, None)
+            .await
+    }
+
+    /// `options` = protocol v2 request fields (plan 1D/1E); `None` sends v1.
+    pub async fn classify_render_with_options(
+        &mut self,
+        pcm16le_bytes: &[u8],
+        sample_rate_hz: u32,
+        options: Option<&ClassifierHelperRequestOptions>,
+    ) -> Result<Option<AuthoritativeClassification>, String> {
+        let requested_protocol_version = options.map_or(
+            CLASSIFIER_HELPER_PROTOCOL_VERSION_V1,
+            |request_options| request_options.protocol_version,
+        );
         let request_id = self.next_request_id;
         self.next_request_id = self.next_request_id.saturating_add(1);
         let pcm16le_b64 = BASE64.encode(pcm16le_bytes);
@@ -91,6 +122,7 @@ impl ManifestClassificationAnnotator {
                     request_id,
                     pcm16le_b64: &pcm16le_b64,
                     sample_rate_hz,
+                    options,
                 })
                 .map_err(|error| format!("failed to serialize classifier request: {error}"))?;
 
@@ -118,7 +150,7 @@ impl ManifestClassificationAnnotator {
                     if read_count == 0 {
                         return Err("classifier helper closed stdout unexpectedly".to_string());
                     }
-                    Self::parse_response(request_id, &response_line)
+                    Self::parse_response(request_id, requested_protocol_version, &response_line)
                 })
                 .await
                 .map_err(|_| "classifier helper timed out".to_string())?
@@ -226,6 +258,7 @@ impl ManifestClassificationAnnotator {
 
     fn parse_response(
         request_id: u64,
+        requested_protocol_version: u32,
         response_line: &str,
     ) -> Result<Option<AuthoritativeClassification>, String> {
         let response: ClassifierResponse = serde_json::from_str(response_line.trim())
@@ -239,6 +272,8 @@ impl ManifestClassificationAnnotator {
         if let Some(error) = response.error {
             return Err(error);
         }
+        let helper_output =
+            negotiate_classifier_helper_response(requested_protocol_version, response.v2_fields)?;
         let Some(label) = response.label.map(|value| value.trim().to_string()) else {
             return Ok(None);
         };
@@ -250,6 +285,7 @@ impl ManifestClassificationAnnotator {
             label_confidence: response.label_confidence.unwrap_or(0.0).clamp(0.0, 1.0),
             scores: response.scores.unwrap_or_default(),
             features: response.features,
+            helper_output,
         }))
     }
 }
@@ -265,6 +301,7 @@ mod tests {
             request_id: 42,
             pcm16le_b64: &encoded_pcm,
             sample_rate_hz: 16_000,
+            options: None,
         })
         .expect("request should serialize");
 
@@ -272,5 +309,36 @@ mod tests {
         assert_eq!(request["sample_rate_hz"], 16_000);
         assert_eq!(request["pcm16le_b64"], encoded_pcm);
         assert!(request.get("pcm16le_path").is_none());
+        // No options: exactly the v1 keys.
+        assert_eq!(request.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn v2_options_flatten_into_the_request_and_responses_negotiate() {
+        let options = ClassifierHelperRequestOptions::when_needed(
+            minimappr_core::detector_families::ClassifierScorePooling::MaxOverFrames,
+            false,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let request = serde_json::to_value(ClassifierRequest {
+            request_id: 1,
+            pcm16le_b64: "",
+            sample_rate_hz: 48_000,
+            options: Some(&options),
+        })
+        .unwrap();
+        assert_eq!(request["protocol_version"], 2);
+        assert_eq!(request["score_pooling"], "max_over_frames");
+
+        let v1_answer = r#"{"request_id": 1, "label": "Robin", "label_confidence": 0.5, "scores": {}}"#;
+        let parsed = ManifestClassificationAnnotator::parse_response(1, 2, v1_answer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.helper_output, NegotiatedClassifierHelperOutput::default());
+        let rows_in_v1 = r#"{"request_id": 1, "label": "Robin", "segment_rows": []}"#;
+        assert!(ManifestClassificationAnnotator::parse_response(1, 2, rows_in_v1).is_err());
     }
 }
