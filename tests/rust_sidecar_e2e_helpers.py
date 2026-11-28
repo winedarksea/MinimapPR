@@ -30,6 +30,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from minimappr.utils.audio import encode_pcm16le_b64
+from minimappr.sim.replay_app_environment import (  # re-exported: tests import these names from here
+    FAKE_CLASSIFIER_CONFIDENCE,
+    FAKE_CLASSIFIER_LABEL,
+    FAKE_CLASSIFIER_RUNNER_UP_CONFIDENCE,
+    FAKE_CLASSIFIER_RUNNER_UP_LABEL,
+    FULL_APP_BASE_ENVIRONMENT,
+    MEBIBYTE,
+    SIDECAR_TEST_BUDGET_ENVIRONMENT,
+    write_fake_sidecar_classifier_helper,
+)
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
 
 MINIMAPPR_ROOT = Path(__file__).resolve().parents[1]
@@ -39,19 +49,6 @@ SIDECAR_READY_TIMEOUT_SECONDS = 15.0
 SIDECAR_TERMINATE_TIMEOUT_SECONDS = 5.0
 DSP_RESULTS_POLL_LIMIT = 200
 SSE_REPLAY_IDLE_SECONDS = 1.0
-FAKE_CLASSIFIER_LABEL = "winter wren"
-FAKE_CLASSIFIER_CONFIDENCE = 0.91
-FAKE_CLASSIFIER_RUNNER_UP_LABEL = "sparrow"
-FAKE_CLASSIFIER_RUNNER_UP_CONFIDENCE = 0.04
-MEBIBYTE = 1024 * 1024
-
-# Sidecar budgets small enough for a test box; shared by both launch modes.
-SIDECAR_TEST_BUDGET_ENVIRONMENT = {
-    "MINIMAPPR_SIDECAR_TOTAL_JOURNAL_BUDGET_BYTES": str(32 * MEBIBYTE),
-    "MINIMAPPR_SIDECAR_ADMISSION_RESERVE_BYTES": str(4 * MEBIBYTE),
-    "MINIMAPPR_SIDECAR_DERIVED_CACHE_BUDGET_BYTES": str(16 * MEBIBYTE),
-    "MINIMAPPR_SIDECAR_DERIVED_CACHE_ADMISSION_RESERVE_BYTES": str(2 * MEBIBYTE),
-}
 
 STANDALONE_SIDECAR_BASE_ENVIRONMENT = {
     "MINIMAPPR_SIDECAR_STORAGE_MODE": "journal",
@@ -65,37 +62,6 @@ STANDALONE_SIDECAR_BASE_ENVIRONMENT = {
     "MINIMAPPR_LOCALIZATION_SEARCH_PADDING_M": "0.3",
     "MINIMAPPR_DEFAULT_TEMPERATURE_C": "20.0",
     "MINIMAPPR_DEFAULT_HUMIDITY": "0.5",
-    **SIDECAR_TEST_BUDGET_ENVIRONMENT,
-}
-
-# Full-app settings: hybrid beamformed classification through the sidecar, a
-# trigger that fires on any signal and no cooldown. Tests override per scene.
-FULL_APP_BASE_ENVIRONMENT = {
-    "MINIMAPPR_INGEST_STORAGE_MODE": "journal",
-    "MINIMAPPR_DIRECT_INGEST_ENABLED": "false",
-    "MINIMAPPR_INGEST_SIDECAR_ENABLED": "true",
-    "MINIMAPPR_SIDECAR_ALLOW_NON_TMPFS_JOURNAL": "true",
-    "MINIMAPPR_BIRDNET_ENABLED": "true",
-    "MINIMAPPR_CLASSIFICATION_AUDIO_SOURCE": "beamformed",
-    "MINIMAPPR_LOCALIZATION_ALGORITHM": "srp_phat",
-    "MINIMAPPR_LOCALIZATION_STRATEGY": "fixed",
-    "MINIMAPPR_LOCALIZATION_BAND_MIN_HZ": "300.0",
-    "MINIMAPPR_LOCALIZATION_BAND_MAX_HZ": "3500.0",
-    "MINIMAPPR_BIRDNET_CHUNKED_DISPATCH_ENABLED": "true",
-    "MINIMAPPR_CLASSIFICATION_WINDOW_SECONDS": "30.0",
-    "MINIMAPPR_MAX_SENSOR_BUFFER_SECONDS": "32.0",
-    "MINIMAPPR_LOCALIZATION_SRP_GRID_RESOLUTION_M": "0.05",
-    "MINIMAPPR_LOCALIZATION_SEARCH_PADDING_M": "0.3",
-    "MINIMAPPR_DEFAULT_TEMPERATURE_C": "20.0",
-    "MINIMAPPR_DEFAULT_HUMIDITY": "0.5",
-    "MINIMAPPR_INGEST_SPOOL_POLL_INTERVAL_SECONDS": "0.05",
-    "MINIMAPPR_TRIGGER_RMS": "0.000001",
-    "MINIMAPPR_TRIGGER_COOLDOWN_SECONDS": "0",
-    "MINIMAPPR_LOCALIZATION_WINDOW_SECONDS": "0.02",
-    "MINIMAPPR_FUSION_WORKER_COUNT": "1",
-    "MINIMAPPR_SNIPPET_RETENTION_SECONDS": "0",
-    "MINIMAPPR_REPORTING_WINDOW_SECONDS": "1.0",
-    "MINIMAPPR_SIDECAR_CLASSIFIER_COMMAND_JSON": "",
     **SIDECAR_TEST_BUDGET_ENVIRONMENT,
 }
 
@@ -251,39 +217,6 @@ def configure_full_app_with_rust_sidecar(
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
     return spool_dir
-
-
-def write_fake_sidecar_classifier_helper(tmp_path: Path) -> Path:
-    """A classifier helper process that always answers ``FAKE_CLASSIFIER_LABEL``."""
-    helper_path = tmp_path / "fake_sidecar_classifier_helper.py"
-    response_scores = {
-        FAKE_CLASSIFIER_LABEL: FAKE_CLASSIFIER_CONFIDENCE,
-        FAKE_CLASSIFIER_RUNNER_UP_LABEL: FAKE_CLASSIFIER_RUNNER_UP_CONFIDENCE,
-    }
-    helper_path.write_text(
-        "\n".join(
-            [
-                "import json",
-                "import sys",
-                "",
-                "for line in sys.stdin:",
-                "    if not line.strip():",
-                "        continue",
-                "    request = json.loads(line)",
-                "    response = {",
-                '        "request_id": request["request_id"],',
-                f"        \"label\": {FAKE_CLASSIFIER_LABEL!r},",
-                f"        \"label_confidence\": {FAKE_CLASSIFIER_CONFIDENCE!r},",
-                f"        \"scores\": {response_scores!r},",
-                "    }",
-                '    sys.stdout.write(json.dumps(response) + "\\n")',
-                "    sys.stdout.flush()",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    return helper_path
 
 
 def fake_sidecar_classifier_command_json(helper_path: Path, python_executable: str) -> str:

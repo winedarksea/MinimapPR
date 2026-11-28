@@ -43,6 +43,12 @@ class LiveSidecarManifestCollector:
         self._read_stream_until_idle(FINAL_DRAIN_IDLE_SECONDS)
         return list(self._manifests_by_id.values())
 
+    def read_replay_ring(self, idle_seconds: float = FINAL_DRAIN_IDLE_SECONDS) -> list[dict]:
+        """Without following live: read whatever the sidecar's SSE replay ring
+        (512 events) still holds until it has been idle ``idle_seconds``."""
+        self._read_stream_until_idle(idle_seconds)
+        return list(self._manifests_by_id.values())
+
     @property
     def replay_gap_count(self) -> int:
         """Gaps the sidecar reported (events lost before this collector read them)."""
