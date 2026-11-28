@@ -30,8 +30,10 @@ from minimappr.sim.binary_ingest_encoder import (
     encode_binary_ingest_payload,
     frames_from_continuous_capture,
 )
+from minimappr.sim.replay_app_session import UploadReceipt
+from minimappr.sim.sidecar_manifest_collector import LiveSidecarManifestCollector
+from minimappr.sim.use_case_replay_bridge import IngestBackend
 from tests.acoustic_scene_synthesis import AcousticScene, SceneNode
-from tests.sidecar_manifest_collector import LiveSidecarManifestCollector
 from tests.rust_sidecar_e2e_helpers import (
     POLL_INTERVAL_SECONDS,
     configure_full_app_with_rust_sidecar,
@@ -44,8 +46,9 @@ from tests.rust_sidecar_e2e_helpers import (
     write_fake_sidecar_classifier_helper,
 )
 
-INGEST_BACKEND_RUST_SIDECAR = "rust_sidecar"
-INGEST_BACKEND_PYTHON_DIRECT = "python_direct"
+# Same spellings as the use-case bridge, so results from both harnesses compare.
+INGEST_BACKEND_RUST_SIDECAR = IngestBackend.RUST_SIDECAR.value
+INGEST_BACKEND_PYTHON_DIRECT = IngestBackend.PYTHON_DIRECT.value
 FRAME_SAMPLES = 960
 # 100 ms uploads, as the firmware sends: the live trigger inspects the window
 # ending at each upload, so one large upload would hide the onset.
@@ -79,35 +82,6 @@ class StreamingNode:
     # None: the node streams its packet GPS fix. Otherwise the operator's entry.
     entered_position_enu_m: tuple[float, float, float] | None = None
     entered_position_std_m: float | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class UploadReceipt:
-    """What ingest answered for one upload. The sidecar only acknowledges the
-    enqueue; direct ingest also counts frames and carries per-frame
-    ``triggered`` flags in ``frame_results``."""
-
-    node_id: str
-    upload_index: int
-    accepted: bool
-    total_frames: int | None = None
-    accepted_frames: int | None = None
-    frame_results: tuple[dict, ...] = ()
-
-    @classmethod
-    def from_response(cls, node_id: str, upload_index: int, response: dict) -> "UploadReceipt":
-        return cls(
-            node_id=node_id,
-            upload_index=upload_index,
-            accepted=bool(response.get("accepted")),
-            total_frames=response.get("total_frames"),
-            accepted_frames=response.get("accepted_frames"),
-            frame_results=tuple(response.get("results") or ()),
-        )
-
-    @property
-    def fully_received(self) -> bool:
-        return self.accepted and (self.total_frames is None or self.accepted_frames == self.total_frames)
 
 
 @dataclass(slots=True)

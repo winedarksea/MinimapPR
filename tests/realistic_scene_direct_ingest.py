@@ -20,9 +20,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from minimappr.classifiers.base import AudioClassifier
 from minimappr.main import app
-from minimappr.models import ClassificationResult
+from minimappr.sim.replay_app_environment import ConstantBirdClassifier, DIRECT_INGEST_BASE_ENVIRONMENT
 from tests.acoustic_scene_synthesis import AcousticScene
 from tests.realistic_scene_full_app_run import (
     INGEST_BACKEND_PYTHON_DIRECT,
@@ -34,35 +33,9 @@ from tests.realistic_scene_full_app_run import (
     stream_uploads,
     wait_for_detections,
 )
-from tests.rust_sidecar_e2e_helpers import (
-    FAKE_CLASSIFIER_CONFIDENCE,
-    FAKE_CLASSIFIER_LABEL,
-    FULL_APP_BASE_ENVIRONMENT,
-)
 
 DETECTIONS_QUERY_LIMIT = 1000
 HTTP_OK = 200
-
-# The sidecar base settings, with ingest routed to the app itself. Spool mode
-# with a parked consumer: binary uploads are processed inline by the request.
-DIRECT_INGEST_BASE_ENVIRONMENT = {
-    **FULL_APP_BASE_ENVIRONMENT,
-    "MINIMAPPR_DIRECT_INGEST_ENABLED": "true",
-    "MINIMAPPR_INGEST_SIDECAR_ENABLED": "false",
-    "MINIMAPPR_INGEST_STORAGE_MODE": "spool",
-    "MINIMAPPR_INGEST_SPOOL_POLL_INTERVAL_SECONDS": "3600",
-}
-
-
-class ConstantBirdClassifier(AudioClassifier):
-    def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
-        del samples, sample_rate_hz
-        return ClassificationResult(
-            label=FAKE_CLASSIFIER_LABEL,
-            confidence=FAKE_CLASSIFIER_CONFIDENCE,
-            scores={FAKE_CLASSIFIER_LABEL: FAKE_CLASSIFIER_CONFIDENCE},
-            features={},
-        )
 
 
 def configure_full_app_with_direct_ingest(
