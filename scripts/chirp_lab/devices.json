@@ -12,5 +12,6 @@
     "pixel3a": {"serial": "192.168.1.24:41945", "wifi_ip": "192.168.1.24", "platform_name": "pixel_3a", "chirp_channel": "right"}
   },
   "roles": {"A": "pixel7a", "B": "pixel3a"},
-  "session_roles": {"host": "pixel7a", "join": "pixel10proxl"}
+  "session_roles": {"host": "pixel7a", "join": "pixel10proxl"},
+  "session_joiners": ["sm_a037f", "pixel3a"]
 }

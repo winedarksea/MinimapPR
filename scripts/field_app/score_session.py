@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Score a two-phone session against the clips play_test_calls.py played.
+"""Score a session (host + one or more joiners) against the clips
+play_test_calls.py played.
 
-Reads SESSION_PICTURE pulls (JSONL from --pulls, live from both phones with
+Reads SESSION_PICTURE pulls (JSONL from --pulls, live from every phone with
 --pull/--watch-s, or saved dumpsys text with --raw-dump ROLE=PATH plus
 --clock-offset-s), maps session time onto the Mac clock (see
 session_clock_mapping.py), matches detections to clips, and reports:
@@ -13,7 +14,9 @@ session_clock_mapping.py), matches detections to clips, and reports:
   tell "nothing triggered" from "classified, nothing found";
 - with --phone-a-xy/--phone-b-xy/--speaker-xy (metres, local frame): each
   couple bearing's cone-angle error, both mirror rays' errors and which side
-  was right, the TDOA error against σ, and whether nearer_node was right;
+  was right, the TDOA error against σ, and whether nearer_node was right
+  (with N phones use --phone-xy ROLE=east,north per phone instead; every
+  pair's bearings are scored);
   when the speaker sits on the phone line beyond one end, a coarse side
   check (nearer_node and the sign of τ both point at that end);
 - with round-2 pictures (``calls[]``): per clip, calls counted on each phone
@@ -44,15 +47,16 @@ from couple_bearing_geometry import DEFAULT_PLACEMENT_TOLERANCE_DEG, DEFAULT_SIG
 from session_clock_mapping import PullClockSample, estimate_session_to_mac_offset, manual_offset
 from session_picture_parsing import SEAM_COUNTER_NAMES, parse_session_picture
 from session_picture_pulls import (
-    DEFAULT_POLL_INTERVAL_S, append_records, load_lab_config_with_roles, pull_all, pull_record_from_raw_dump, read_pull_records,
+    DEFAULT_POLL_INTERVAL_S, append_records, pull_all, pull_record_from_raw_dump, read_pull_records,
 )
+from session_device_roles import ROLE_FIRST_JOINER, ROLE_HOST, add_device_selection_arguments, session_devices_from_arguments
 from session_scoring import (
     DEFAULT_CLASSIFICATION_WINDOW_S, DEFAULT_MATCH_TOLERANCE_S, GeometryInput, MatchSettings,
     played_clips_from_log, refine_offset_by_alignment, score_bearings, score_phone_detections,
 )
 
-ROLE_HOST = "host"
-ROLE_JOINER = "join"
+ROLE_JOINER = ROLE_FIRST_JOINER
+# --phone-a-xy/--phone-b-xy name a couple; --phone-xy covers N phones.
 SESSION_ROLES = (ROLE_HOST, ROLE_JOINER)
 # A saved dump has no bracket; assume this much uncertainty unless told otherwise.
 DEFAULT_MANUAL_OFFSET_HALF_WIDTH_S = 0.5
@@ -64,6 +68,22 @@ def parse_xy(text: str) -> tuple[float, float]:
     except ValueError as error:
         raise argparse.ArgumentTypeError(f"expected 'east,north' metres, got {text!r}") from error
     return east, north
+
+
+def parse_role_xy(text: str) -> tuple[str, tuple[float, float]]:
+    role, separator, xy = text.partition("=")
+    if not separator or not role:
+        raise argparse.ArgumentTypeError(f"expected ROLE=east,north, got {text!r}")
+    return role, parse_xy(xy)
+
+
+def positions_by_role_from_geometry(geometry: dict) -> dict[str, tuple[float, float]]:
+    """Taped positions by role: ``positions_by_role`` (N phones) or the
+    historic phone A / phone B couple."""
+    if "positions_by_role" in geometry:
+        return dict(geometry["positions_by_role"])
+    phone_b_role = next(role for role in SESSION_ROLES if role != geometry["phone_a_role"])
+    return {geometry["phone_a_role"]: geometry["phone_a_xy"], phone_b_role: geometry["phone_b_xy"]}
 
 
 def read_playlist_log(path: Path) -> list[dict]:
@@ -83,8 +103,8 @@ def summarise_session(
 ) -> dict:
     """Pure scoring core (no adb): pulls + playlist log → report dict.
 
-    ``geometry``: {"phone_a_xy", "phone_b_xy", "speaker_xy", "phone_a_role",
-    "speed_of_sound_m_per_s", "sigma_multiple"[, "placement_tolerance_deg"]}.
+    ``geometry``: {"phone_a_xy", "phone_b_xy", "phone_a_role" | "positions_by_role",
+    "speaker_xy", "speed_of_sound_m_per_s", "sigma_multiple"[, "placement_tolerance_deg"]}.
     """
     clips = played_clips_from_log(playlist_records)
     node_id_by_role: dict[str, int] = {}
@@ -165,11 +185,8 @@ def summarise_session(
         report["detections_without_node_id"] = len(unattributed)
 
     if geometry is not None:
-        phone_b_role = next(role for role in SESSION_ROLES if role != geometry["phone_a_role"])
-        positions = {}
-        for role, xy in ((geometry["phone_a_role"], geometry["phone_a_xy"]), (phone_b_role, geometry["phone_b_xy"])):
-            if role in node_id_by_role:
-                positions[node_id_by_role[role]] = xy
+        positions_by_role = positions_by_role_from_geometry(geometry)
+        positions = {node_id_by_role[role]: xy for role, xy in positions_by_role.items() if role in node_id_by_role}
         report["bearings"] = score_bearings(
             bearings, clips, clock,
             GeometryInput(
@@ -179,8 +196,12 @@ def summarise_session(
             settings, label_table,
         )
         report["bearings"]["sigma_multiple"] = geometry["sigma_multiple"]
-        report["bearings"]["phone_a"] = {"role": geometry["phone_a_role"], "node_id": node_id_by_role.get(geometry["phone_a_role"])}
-        report["bearings"]["phone_b"] = {"role": phone_b_role, "node_id": node_id_by_role.get(phone_b_role)}
+        if "positions_by_role" in geometry:
+            report["bearings"]["phones"] = [{"role": role, "node_id": node_id_by_role.get(role)} for role in positions_by_role]
+        else:
+            phone_a_role, phone_b_role = list(positions_by_role)
+            report["bearings"]["phone_a"] = {"role": phone_a_role, "node_id": node_id_by_role.get(phone_a_role)}
+            report["bearings"]["phone_b"] = {"role": phone_b_role, "node_id": node_id_by_role.get(phone_b_role)}
     else:
         report["bearings"] = {"bearing_count": len(bearings), "note": "pass --phone-a-xy/--phone-b-xy/--speaker-xy to score"}
 
@@ -328,6 +349,8 @@ def add_scoring_arguments(parser: argparse.ArgumentParser, include_temperature: 
     group.add_argument("--phone-b-xy", type=parse_xy, help="taped east,north of phone B (m)")
     group.add_argument("--speaker-xy", type=parse_xy, help="taped east,north of the Mac speaker (m)")
     group.add_argument("--phone-a-role", choices=SESSION_ROLES, default=ROLE_HOST, help="which phone --phone-a-xy is (B is the other)")
+    group.add_argument("--phone-xy", type=parse_role_xy, action="append", metavar="ROLE=EAST,NORTH",
+                       help="taped position of one phone by role (host, join, join2, ...); repeat per phone, with --speaker-xy")
     if include_temperature:
         group.add_argument("--temperature-c", type=float, default=DEFAULT_TEMPERATURE_C)
     group.add_argument("--sigma-multiple", type=float, default=DEFAULT_SIGMA_MULTIPLE)
@@ -336,16 +359,27 @@ def add_scoring_arguments(parser: argparse.ArgumentParser, include_temperature: 
 
 
 def geometry_from_arguments(arguments: argparse.Namespace) -> dict | None:
-    supplied = [arguments.phone_a_xy, arguments.phone_b_xy, arguments.speaker_xy]
+    role_positions = getattr(arguments, "phone_xy", None) or []
+    common = {
+        "speaker_xy": arguments.speaker_xy, "speed_of_sound_m_per_s": speed_of_sound_m_per_s(arguments.temperature_c),
+        "sigma_multiple": arguments.sigma_multiple, "placement_tolerance_deg": arguments.placement_tolerance_deg,
+    }
+    couple = [arguments.phone_a_xy, arguments.phone_b_xy]
+    if role_positions:
+        if any(value is not None for value in couple):
+            raise SystemExit("use --phone-xy or --phone-a-xy/--phone-b-xy, not both")
+        if arguments.speaker_xy is None:
+            raise SystemExit("--phone-xy needs --speaker-xy")
+        positions_by_role = dict(role_positions)
+        if len(positions_by_role) != len(role_positions):
+            raise SystemExit("--phone-xy names a role twice")
+        return {**common, "positions_by_role": positions_by_role}
+    supplied = [*couple, arguments.speaker_xy]
     if all(value is None for value in supplied):
         return None
     if any(value is None for value in supplied):
         raise SystemExit("--phone-a-xy, --phone-b-xy and --speaker-xy go together")
-    return {
-        "phone_a_xy": arguments.phone_a_xy, "phone_b_xy": arguments.phone_b_xy, "speaker_xy": arguments.speaker_xy,
-        "phone_a_role": arguments.phone_a_role, "speed_of_sound_m_per_s": speed_of_sound_m_per_s(arguments.temperature_c),
-        "sigma_multiple": arguments.sigma_multiple, "placement_tolerance_deg": arguments.placement_tolerance_deg,
-    }
+    return {**common, "phone_a_xy": arguments.phone_a_xy, "phone_b_xy": arguments.phone_b_xy, "phone_a_role": arguments.phone_a_role}
 
 
 def score_from_arguments(arguments: argparse.Namespace, pull_records: list[dict], playlist_log: Path) -> dict:
@@ -368,12 +402,11 @@ def main() -> int:
     parser.add_argument("--raw-dump", action="append", default=[], metavar="ROLE=PATH", help="saved dumpsys text (needs --clock-offset-s)")
     parser.add_argument("--clock-offset-s", type=float, help="manual mac_time = session_time + offset")
     parser.add_argument("--clock-offset-half-width-s", type=float, default=DEFAULT_MANUAL_OFFSET_HALF_WIDTH_S)
-    parser.add_argument("--pull", action="store_true", help="pull both phones once now")
-    parser.add_argument("--watch-s", type=float, help="poll both phones for this long first")
+    parser.add_argument("--pull", action="store_true", help="pull every session phone once now")
+    parser.add_argument("--watch-s", type=float, help="poll every session phone for this long first")
     parser.add_argument("--interval-s", type=float, default=DEFAULT_POLL_INTERVAL_S)
     parser.add_argument("--wifi", action="store_true", help="adb over Wi-Fi (devices.json addresses)")
-    parser.add_argument("--host-device", help="devices.json name of the host (default session_roles.host)")
-    parser.add_argument("--joiner-device", help="devices.json name of the joiner (default session_roles.join)")
+    add_device_selection_arguments(parser)
     parser.add_argument("--labels-csv", type=Path)
     parser.add_argument("--json", action="store_true", help="print the report as JSON instead of the table")
     parser.add_argument("--json-out", type=Path, help="also write the JSON report here")
@@ -384,7 +417,7 @@ def main() -> int:
     if arguments.pull or arguments.watch_s:
         if not arguments.pulls:
             raise SystemExit("--pull/--watch-s need --pulls to append to")
-        config, devices_by_role = load_lab_config_with_roles(arguments.wifi, arguments.host_device, arguments.joiner_device)
+        config, devices_by_role = session_devices_from_arguments(arguments)
         deadline = time.time() + (arguments.watch_s or 0.0)
         while True:
             fresh = pull_all(config, devices_by_role)

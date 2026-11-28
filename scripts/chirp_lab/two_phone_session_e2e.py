@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Two-phone live session end to end (plan B.5): the Pixel hosts, the A03s
-joins (NSD by default, or --host-address), and the host's SYNC_STATUS is
-polled over dumpsys until enough chirp rounds have completed. Asserts the
-joiner joined, rounds keep completing and the live range is within
---tolerance-m of --tape-distance-m. With --lock the screens are turned off
-after the join and the run continues (the 15-minute locked run).
+"""Live session end to end (plan B.5), host + one or more joiners: the Pixel
+hosts, the joiners join over Wi-Fi (NSD by default, or --host-address), and
+the host's SYNC_STATUS is polled over dumpsys until enough chirp rounds have
+completed. Asserts every joiner joined, rounds keep completing and the live
+range is within --tolerance-m of --tape-distance-m (one joiner: the host's
+peer range; N joiners: every side of the N+1-phone figure in ranged_pairs,
+e.g. the 50 cm triangle). With --lock the screens are turned off after the
+join and the run continues (the 15-minute locked run).
+
+Joiners: repeat --joiner-device (``--joiner-device sm_a037f --joiner-device
+pixel3a``) or pass --all-joiners for devices.json session_joiners. With
+neither, session_roles.join joins as before. For the cloud relay use
+scripts/field_app/relay_session_e2e.py.
 
 Writes every poll to data/field_phase1/<date>_<label>_session/polls.jsonl;
 with --shadow-wav both phones also record chirp-lab bundles, so
@@ -14,8 +21,7 @@ App flow (opt-in, scripts/field_app): --install-apk, --push-model and
 --wake-screens prepare both phones; --play-calls plays the known test calls
 from the Mac once --play-after-rounds chirp rounds have completed, polls
 SESSION_PICTURE throughout, then scores species and (with --phone-a-xy
---phone-b-xy --speaker-xy) the couple bearing. --joiner-device sm_a037f
-joins the A03s instead of devices.json's session_roles.join.
+--phone-b-xy --speaker-xy, or --phone-xy ROLE=x,y per phone) the bearings.
 """
 
 from __future__ import annotations
@@ -36,21 +42,17 @@ from field_app_flow import (  # noqa: E402
 )
 from play_test_calls import add_playlist_arguments, playback_options_from_arguments, playlist_from_arguments  # noqa: E402
 from score_session import add_scoring_arguments, format_report, score_from_arguments  # noqa: E402
-from session_picture_pulls import load_lab_config_with_roles, read_pull_records  # noqa: E402
+from session_device_roles import ROLE_HOST, add_device_selection_arguments, joiner_devices, session_devices_from_arguments  # noqa: E402
+from session_health_checks import evaluate_live_ranges, peer_rows, roles_not_joined, stale_diagnostics_failure  # noqa: E402
+from session_launch_extras import SessionEntryOptions, parse_models_argument, session_launch_extras  # noqa: E402
+from session_picture_pulls import read_pull_records  # noqa: E402
 
 POLL_INTERVAL_S = 2.0
 JOIN_TIMEOUT_S = 60.0
-# Round ids start at 0 and the last round may still be in flight at the
-# final poll, so the newest solved round may trail the count by two.
-MAXIMUM_DIAGNOSTICS_LAG_ROUNDS = 2
+# Host advertises (NSD) before the first joiner looks for it.
+HOST_START_LEAD_S = 3.0
 # Enough chirp rounds for a live baseline before the first test call.
 DEFAULT_PLAY_AFTER_ROUNDS = 3
-
-
-def peer_rows(status: dict) -> list[dict]:
-    """Rows carrying a range. Which row holds it depends on which phone the
-    round solver picked as clock reference, so look at every row."""
-    return [peer for peer in status.get("peers", []) if peer.get("range_m") is not None]
 
 
 def main() -> int:
@@ -67,9 +69,9 @@ def main() -> int:
     parser.add_argument("--host-address", help="ip:port for the joiner (skips NSD)")
     parser.add_argument("--lock", action="store_true", help="screens off after the join")
     parser.add_argument("--shadow-wav", action="store_true")
+    parser.add_argument("--models", help="comma-separated chain member ids to enable (launch extra `models`; needs an I1+ APK)")
     flow = parser.add_argument_group("app flow (opt-in)")
-    flow.add_argument("--host-device", help="devices.json name of the host (default session_roles.host)")
-    flow.add_argument("--joiner-device", help="devices.json name of the joiner, e.g. sm_a037f (default session_roles.join)")
+    add_device_selection_arguments(flow)
     flow.add_argument("--install-apk", nargs="?", const=DEFAULT_DEBUG_APK_PATH, type=Path, help="adb install -r -g (default: the debug APK)")
     flow.add_argument("--push-model", action="store_true", help="field-app/scripts/push_birdnet_model.sh on both phones")
     flow.add_argument("--wake-screens", action="store_true")
@@ -80,9 +82,10 @@ def main() -> int:
     add_scoring_arguments(parser, include_temperature=False)
     arguments = parser.parse_args()
 
-    config, devices_by_role = load_lab_config_with_roles(arguments.wifi, arguments.host_device, arguments.joiner_device)
-    host, joiner = devices_by_role["host"], devices_by_role["join"]
-    for device in (host, joiner):
+    config, devices_by_role = session_devices_from_arguments(arguments)
+    host, joiners_by_role = devices_by_role[ROLE_HOST], joiner_devices(devices_by_role)
+    print("roles: " + ", ".join(f"{role}={device.name} ({device.serial})" for role, device in devices_by_role.items()))
+    for device in devices_by_role.values():
         if arguments.install_apk:
             print(f"installing {arguments.install_apk.name} on {device.name}")
             install_debug_apk(config, device, arguments.install_apk)
@@ -102,9 +105,11 @@ def main() -> int:
         "lead_ms": arguments.lead_ms,
         "shadow_wav": arguments.shadow_wav,
     }
-    start_activity(config, host, {**common, "session_role": "host"})
-    time.sleep(3.0)
-    start_activity(config, joiner, {**common, "session_role": "join", "host_address": arguments.host_address})
+    entry = SessionEntryOptions(models=parse_models_argument(arguments.models))
+    start_activity(config, host, session_launch_extras(common, ROLE_HOST, entry))
+    time.sleep(HOST_START_LEAD_S)
+    for role, joiner in joiners_by_role.items():
+        start_activity(config, joiner, session_launch_extras(common, role, entry, host_address=arguments.host_address))
 
     polls = (output_directory / "polls.jsonl").open("a")
     playback = None
@@ -116,25 +121,33 @@ def main() -> int:
     failures: list[str] = []
     started = time.time()
     joined_at = None
+    joined_at_by_role: dict[str, float] = {}
     locked = False
     last_host_status: dict = {}
     while time.time() - started < arguments.duration_s or (playback is not None and playback.started and not playback.done):
         time.sleep(POLL_INTERVAL_S)
-        host_status = service_status(config, host).get("SYNC_STATUS", {})
-        joiner_status = service_status(config, joiner).get("SYNC_STATUS", {})
-        polls.write(json.dumps({"t": time.time() - started, "host": host_status, "joiner": joiner_status}) + "\n")
+        statuses = {role: service_status(config, device).get("SYNC_STATUS", {}) for role, device in devices_by_role.items()}
+        host_status = statuses[ROLE_HOST]
+        # "joiner" stays the first joiner's status so old polls.jsonl readers keep working.
+        polls.write(json.dumps({"t": time.time() - started, "host": host_status, "joiner": statuses.get("join", {}),
+                                "joiners": {role: statuses[role] for role in joiners_by_role}}) + "\n")
         polls.flush()
         last_host_status = host_status or last_host_status
-        if joined_at is None and joiner_status.get("joined"):
+        for role in joiners_by_role:
+            joiner_status = statuses[role]
+            if role not in joined_at_by_role and joiner_status.get("joined"):
+                joined_at_by_role[role] = time.time() - started
+                print(f"{role} ({joiners_by_role[role].name}) joined after {joined_at_by_role[role]:.1f} s (session clock offset {joiner_status.get('session_clock_offset_ms')} ms, best RTT {joiner_status.get('session_clock_best_round_trip_ms')} ms)")
+        if joined_at is None and not roles_not_joined(statuses):
             joined_at = time.time() - started
-            print(f"joiner joined after {joined_at:.1f} s (session clock offset {joiner_status.get('session_clock_offset_ms')} ms, best RTT {joiner_status.get('session_clock_best_round_trip_ms')} ms)")
             if arguments.lock and not locked:
-                for device in (host, joiner):
+                for device in devices_by_role.values():
                     shell(config, device, "input keyevent KEYCODE_SLEEP")
                 locked = True
                 print("screens locked")
         if joined_at is None and time.time() - started > JOIN_TIMEOUT_S:
-            failures.append(f"joiner did not join within {JOIN_TIMEOUT_S:.0f} s: {joiner_status}")
+            missing = roles_not_joined(statuses)
+            failures.append(f"joiner(s) {missing} did not join within {JOIN_TIMEOUT_S:.0f} s: {[statuses[role] for role in missing]}")
             break
         if playback is not None and not playback.started and joined_at is not None and host_status.get("rounds_completed", 0) >= arguments.play_after_rounds:
             print("starting test-call playback")
@@ -144,13 +157,13 @@ def main() -> int:
         print(f"t={time.time() - started:6.1f}s rounds={host_status.get('rounds_completed')} {ranges}")
     if playback is not None:
         playback.join()
-    for device in (joiner, host):
+    for device in [*joiners_by_role.values(), host]:
         broadcast(config, device, "SESSION_STOP")
 
     scoring_report = None
     if playback is not None:
         if not playback.started:
-            failures.append(f"test calls never played (needs a join and {arguments.play_after_rounds} rounds)")
+            failures.append(f"test calls never played (needs every joiner joined and {arguments.play_after_rounds} rounds)")
         elif playback.error is not None:
             failures.append(f"playback failed: {playback.error}")
         else:
@@ -163,20 +176,20 @@ def main() -> int:
     rounds = last_host_status.get("rounds_completed", 0)
     if rounds < arguments.minimum_rounds:
         failures.append(f"only {rounds} rounds completed (need {arguments.minimum_rounds})")
-    rows = peer_rows(last_host_status)
-    if not rows or rows[0].get("range_m") is None:
-        failures.append("no live range to the joiner")
-    else:
-        error = rows[0]["range_m"] - arguments.tape_distance_m
-        print(f"final range {rows[0]['range_m']:.4f} m vs tape {arguments.tape_distance_m:.3f} m: error {error:+.4f} m")
-        if abs(error) > arguments.tolerance_m:
-            failures.append(f"range error {error:+.3f} m exceeds ±{arguments.tolerance_m} m")
-    freshest_round = max((row.get("last_round_id", -1) for row in last_host_status.get("peers", [])), default=-1)
-    if rounds and freshest_round < rounds - MAXIMUM_DIAGNOSTICS_LAG_ROUNDS:
-        failures.append(f"peer diagnostics are stale: last solved round {freshest_round} of {rounds} completed (rounds finish without an island solve)")
+    ranges = evaluate_live_ranges(last_host_status, len(joiners_by_role), arguments.tape_distance_m, arguments.tolerance_m)
+    for line in ranges.lines:
+        print(f"final {line}")
+    failures += ranges.failures
+    stale = stale_diagnostics_failure(last_host_status)
+    if stale:
+        failures.append(stale)
     if last_host_status.get("muted_node_ids"):
         failures.append(f"muted nodes: {last_host_status['muted_node_ids']}")
-    summary = {"run_id": run_id, "tape_distance_m": arguments.tape_distance_m, "locked": locked, "joined_after_s": joined_at, "final_host_status": last_host_status, "scoring": scoring_report, "failures": failures}
+    summary = {
+        "run_id": run_id, "tape_distance_m": arguments.tape_distance_m, "locked": locked, "joined_after_s": joined_at,
+        "devices_by_role": {role: device.name for role, device in devices_by_role.items()}, "joined_after_s_by_role": joined_at_by_role,
+        "final_host_status": last_host_status, "scoring": scoring_report, "failures": failures,
+    }
     (output_directory / "summary.json").write_text(json.dumps(summary, indent=2))
     print("PASS" if not failures else "FAIL:\n  " + "\n  ".join(failures))
     return 0 if not failures else 1

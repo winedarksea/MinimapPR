@@ -24,7 +24,9 @@ from dataclasses import dataclass, field
 
 SESSION_PICTURE_PREFIX = "SESSION_PICTURE"
 SYNC_STATUS_PREFIX = "SYNC_STATUS"
-DUMPSYS_STATUS_LINE_PATTERN = re.compile(r"^(SESSION_PICTURE|SYNC_STATUS) (\{.*\})\s*$")
+# Host/joiner entry state (transport, join code, members); parsed by session_entry_status.py.
+SESSION_ENTRY_PREFIX = "SESSION_ENTRY"
+DUMPSYS_STATUS_LINE_PATTERN = re.compile(r"^(SESSION_PICTURE|SYNC_STATUS|SESSION_ENTRY) (\{.*\})\s*$")
 NANOSECONDS_PER_SECOND = 1e9
 MILLISECONDS_PER_SECOND = 1e3
 # Accepted spellings of a session timestamp, by unit divisor to seconds.
@@ -325,8 +327,9 @@ def parse_session_picture(payload: dict, sync_status: dict | None = None) -> Ses
 
 
 def extract_status_lines(dumpsys_output: str) -> dict[str, dict]:
-    """``{"SESSION_PICTURE": {...}, "SYNC_STATUS": {...}}`` from dumpsys text
-    (mirrors chirp_lab_devices.service_status, plus SESSION_PICTURE)."""
+    """``{"SESSION_PICTURE": {...}, "SYNC_STATUS": {...}, "SESSION_ENTRY": {...}}``
+    from dumpsys text (mirrors chirp_lab_devices.service_status, plus
+    SESSION_PICTURE and SESSION_ENTRY)."""
     statuses: dict[str, dict] = {}
     for line in dumpsys_output.splitlines():
         match = DUMPSYS_STATUS_LINE_PATTERN.match(line.strip())

@@ -1,11 +1,13 @@
-"""Pull ``SESSION_PICTURE`` / ``SYNC_STATUS`` from both phones over adb, and
-store each pull as one JSONL record with its Mac wall-time bracket.
+"""Pull ``SESSION_PICTURE`` / ``SYNC_STATUS`` / ``SESSION_ENTRY`` from every
+session phone (host + N joiners) over adb, and store each pull as one JSONL
+record with its Mac wall-time bracket.
 
-Pull record (one per phone per pull)::
+Pull record (one per phone per pull; roles per session_device_roles.py)::
 
     {"type": "pull", "role": "host", "device": "pixel7a", "serial": "...",
      "mac_before_s": 1795790867.81, "mac_after_s": 1795790867.93,
-     "session_picture": {...} | null, "sync_status": {...} | null}
+     "session_picture": {...} | null, "sync_status": {...} | null,
+     "session_entry": {...} | null}
 
 ``recent_detections`` is a rolling list on the phone, so poll during
 playback (``SessionPicturePoller``) rather than once at the end.
@@ -21,13 +23,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from session_picture_parsing import SESSION_PICTURE_PREFIX, SYNC_STATUS_PREFIX, extract_status_lines
+from session_picture_parsing import SESSION_ENTRY_PREFIX, SESSION_PICTURE_PREFIX, SYNC_STATUS_PREFIX, extract_status_lines
 
 CHIRP_LAB_DIRECTORY = Path(__file__).resolve().parent.parent / "chirp_lab"
 if str(CHIRP_LAB_DIRECTORY) not in sys.path:
     sys.path.insert(0, str(CHIRP_LAB_DIRECTORY))
 
-from chirp_lab_devices import Device, LabConfig, load_lab_config, shell  # noqa: E402
+from chirp_lab_devices import Device, LabConfig, shell  # noqa: E402
+from session_device_roles import load_session_devices  # noqa: E402
 
 DEFAULT_POLL_INTERVAL_S = 2.0
 PULL_RECORD_TYPE = "pull"
@@ -38,14 +41,12 @@ def dumpsys_command(config: LabConfig) -> str:
 
 
 def load_lab_config_with_roles(
-    use_wifi: bool, host_device_name: str | None = None, joiner_device_name: str | None = None
+    use_wifi: bool, host_device_name: str | None = None, joiner_device_name: list[str] | str | None = None
 ) -> tuple[LabConfig, dict[str, Device]]:
-    """devices.json config plus {"host": Device, "join": Device}; names
-    override session_roles (e.g. ``--joiner-device sm_a037f`` for the A03s)."""
-    config = load_lab_config(use_wifi=use_wifi)
-    host = config.devices[host_device_name] if host_device_name else config.session_device("host")
-    joiner = config.devices[joiner_device_name] if joiner_device_name else config.session_device("join")
-    return config, {"host": host, "join": joiner}
+    """devices.json config plus {"host": Device, "join": Device[, "join2": ...]};
+    names override session_roles (e.g. ``--joiner-device sm_a037f`` for the A03s).
+    Kept for older callers; session_device_roles.load_session_devices is the full form."""
+    return load_session_devices(use_wifi, host_device_name, joiner_device_name)
 
 
 def pull_device(config: LabConfig, role: str, device: Device, clock: Callable[[], float] = time.time) -> dict:
@@ -66,6 +67,7 @@ def pull_device(config: LabConfig, role: str, device: Device, clock: Callable[[]
         "mac_after_s": after,
         "session_picture": statuses.get(SESSION_PICTURE_PREFIX),
         "sync_status": statuses.get(SYNC_STATUS_PREFIX),
+        "session_entry": statuses.get(SESSION_ENTRY_PREFIX),
     }
     if error:
         record["error"] = error
@@ -111,6 +113,7 @@ def pull_record_from_raw_dump(role: str, dump_text: str) -> dict:
         "mac_after_s": None,
         "session_picture": statuses.get(SESSION_PICTURE_PREFIX),
         "sync_status": statuses.get(SYNC_STATUS_PREFIX),
+        "session_entry": statuses.get(SESSION_ENTRY_PREFIX),
     }
 
 
