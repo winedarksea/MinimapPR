@@ -14,7 +14,7 @@ Rust sidecar (`rust_sidecar`) or Python direct ingest (`python_direct`), using
 the real classifiers (`real`) or the constant stub (`stub`); see
 `minimappr/sim/use_case_replay_bridge.py`. The full record (metrics, every
 criterion, git sha, effective Settings) is the JSON under
-`bench_results/use_case_gates/<gate>/` (git-ignored); the table below is
+`bench_results/use_case_gates/<gate>/<scenario>/` (git-ignored); the table below is
 maintained by `minimappr/sim/use_case_gate_results.py::record_gate_result_row`,
 one row per gate, scenario, backend, classifier and run label (a rerun with the
 same key replaces its row). `+dirty` after the sha means tracked files had

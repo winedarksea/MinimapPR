@@ -120,3 +120,21 @@ def test_drive_uploads_reports_each_posted_upload() -> None:
         ("a", 200, "a2"),
     ]
     assert summary.frames_by_node == {"a": 10, "b": 5}
+
+
+def test_replays_and_gate_settings_ignore_a_persisted_overrides_file(tmp_path, monkeypatch) -> None:
+    """data/config.yml beats env vars in Settings.from_env(); a gate run must
+    not inherit the checkout's file (nor let it mask an --app-env override)."""
+    from minimappr.config import Settings
+    from minimappr.sim.replay_app_environment import app_storage_environment, without_persisted_config_overrides
+
+    environment = app_storage_environment(tmp_path)
+    assert Path(environment["MINIMAPPR_CONFIG_PATH"]).parent == tmp_path
+    assert not Path(environment["MINIMAPPR_CONFIG_PATH"]).exists()
+
+    persisted = tmp_path / "persisted.yml"
+    persisted.write_text("detection_min_confidence: 0.987\n", encoding="utf-8")
+    monkeypatch.setenv("MINIMAPPR_CONFIG_PATH", str(persisted))
+    assert Settings.from_env().detection_min_confidence == 0.987
+    with without_persisted_config_overrides():
+        assert Settings.from_env().detection_min_confidence == Settings().detection_min_confidence

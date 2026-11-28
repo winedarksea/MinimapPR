@@ -1,6 +1,9 @@
 """Every number the drone flyby gate (use-case plan 0E) uses, in one place.
 
-Scenes live in ``minimappr-sim/scenarios/gate_drone_flyby*.toml``; this
+Scenes live in ``minimappr-sim/scenarios/wav_asset_scenes/gate_drone_flyby*.toml``
+(kept out of ``scenarios/``: their WAVs are prepared per run from the
+git-ignored drone dataset, and the crate's ``every_example_scenario_parses``
+test plans every top-level scenario without them); this
 module names them and holds the audio-asset, audibility, live-feed, scoring
 and pass-criteria constants, so a gate change is a reviewable config diff.
 """
@@ -13,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-SCENARIO_DIRECTORY = REPOSITORY_ROOT / "minimappr-sim" / "scenarios"
+SCENARIO_DIRECTORY = REPOSITORY_ROOT / "minimappr-sim" / "scenarios" / "wav_asset_scenes"
 GATE_NAME = "drone_flyby"
 DRONE_DATASET_DIRECTORY_ENVIRONMENT_VARIABLE = "MINIMAPPR_DRONE_DATASET_DIR"
 DEFAULT_DRONE_DATASET_DIRECTORY = Path("/Users/colincatlin/Documents-NoCloud/MinimapPR/drone_dataset/wav")

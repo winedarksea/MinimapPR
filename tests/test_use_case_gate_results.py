@@ -72,7 +72,7 @@ def test_criterion_rejects_unknown_comparison_and_duplicate_names() -> None:
 def test_written_json_carries_stamp_thresholds_and_settings(tmp_path: Path) -> None:
     result = _result({"individual_recall": 0.8, "swap_count": 0, "per_bird": {"a": (1, 2)}})
     path = write_gate_result(result, results_root=tmp_path)
-    assert path == tmp_path / "bird_chorus" / "20261128T093005Z_rust_sidecar.json"
+    assert path == tmp_path / "bird_chorus" / "four_bird" / "20261128T093005Z_rust_sidecar.json"
     record = json.loads(path.read_text())
     assert record["gate"] == "bird_chorus"
     assert record["backend"] == "rust_sidecar"

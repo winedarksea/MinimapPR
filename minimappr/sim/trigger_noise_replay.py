@@ -19,7 +19,11 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.config import Settings
-from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger, peak_short_block_rms
+from minimappr.core.ingest_relative_trigger import (
+    NoiseFloorRelativeTrigger,
+    RelativeTriggerConfig,
+    peak_short_block_rms,
+)
 from minimappr.sim.synthetic_noise_backgrounds import DEFAULT_SAMPLE_RATE_HZ, Background, render_background
 from minimappr.utils.audio import trigger_rms
 
@@ -67,12 +71,22 @@ def replay_python_trigger_on_noise(
     channel_count: int = NOISE_REPLAY_CHANNEL_COUNT,
     sample_rate_hz: int = DEFAULT_SAMPLE_RATE_HZ,
     frame_samples: int = INGEST_FRAME_SAMPLES,
+    relative_trigger_config: RelativeTriggerConfig | None = None,
+    short_block_seconds: float | None = None,
 ) -> TriggerNoiseReplayResult:
     """The ``IngestProcessor`` decision per frame: absolute gate OR the
     relative trigger, then a plain cooldown (one node, so the geometry-aware
-    same-event window is the cooldown)."""
+    same-event window is the cooldown). ``relative_trigger_config`` /
+    ``short_block_seconds`` default to the Python ingest Settings; the sidecar
+    model passes its own ``localization_trigger_*`` values."""
+    if replay_seconds <= NOISE_REPLAY_STARTUP_SECONDS:
+        raise ValueError(f"replay_seconds must exceed the {NOISE_REPLAY_STARTUP_SECONDS} s startup window")
     rng = np.random.default_rng(background.seed + NOISE_REPLAY_SEED_OFFSET)
-    trigger = NoiseFloorRelativeTrigger(settings.relative_trigger_config()) if relative_enabled else None
+    if relative_trigger_config is None:
+        relative_trigger_config = settings.relative_trigger_config()
+    if short_block_seconds is None:
+        short_block_seconds = settings.trigger_short_block_seconds
+    trigger = NoiseFloorRelativeTrigger(relative_trigger_config) if relative_enabled else None
     frame_seconds = frame_samples / sample_rate_hz
     chunk_samples = int(NOISE_REPLAY_CHUNK_SECONDS * sample_rate_hz)
     frames_per_chunk = chunk_samples // frame_samples
@@ -86,7 +100,7 @@ def replay_python_trigger_on_noise(
             frame = chunk[:, local_frame * frame_samples : (local_frame + 1) * frame_samples]
             decision_started = time.perf_counter()
             frame_energy = trigger_rms(frame)
-            block_rms = peak_short_block_rms(frame, sample_rate_hz, settings.trigger_short_block_seconds) if short_block_enabled else None
+            block_rms = peak_short_block_rms(frame, sample_rate_hz, short_block_seconds) if short_block_enabled else None
             relatively_loud = trigger is not None and trigger.observe("noise", frame_energy, frame_seconds, block_rms)
             decision_seconds += time.perf_counter() - decision_started
             frame_start_seconds = frame_index * frame_seconds

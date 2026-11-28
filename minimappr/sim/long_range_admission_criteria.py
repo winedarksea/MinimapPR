@@ -17,20 +17,22 @@ synthesis, streaming harness, ~3k lines), so this module imports them from
 the repository checkout: the gate is a development benchmark run from a
 checkout. Which relative trigger and short-block flags the offline replay
 models follows the backend: Python direct reads the ``trigger_*`` keys; the
-sidecar's relative trigger is always on and its short-block flag is
-``localization_trigger_short_block_excess_enabled``.
+sidecar reads ``localization_trigger_noise_floor_relative_enabled`` /
+``_relative_db`` and ``localization_trigger_short_block_*``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from minimappr.config import Settings
+from minimappr.core.ingest_relative_trigger import RelativeTriggerConfig
 from minimappr.sim.long_range_ladder_config import AdmissionCriteriaRunConfig
-from minimappr.sim.replay_app_environment import scoped_environment
+from minimappr.sim.replay_app_environment import scoped_environment, without_persisted_config_overrides
 from minimappr.sim.synthetic_noise_backgrounds import QUIET_BACKGROUND, RAIN_BACKGROUND, Background
 from minimappr.sim.trigger_noise_replay import replay_python_trigger_on_noise
 from minimappr.sim.use_case_replay_bridge import IngestBackend
@@ -42,23 +44,45 @@ GATE_CANDIDATE_NAME_SUFFIX = "_gate"
 
 def effective_settings_for(app_environment: Mapping[str, str]) -> Settings:
     """``Settings.from_env()`` with the gate's overrides applied on top of the process environment."""
-    with scoped_environment(dict(app_environment)):
+    with scoped_environment(dict(app_environment)), without_persisted_config_overrides():
         return Settings.from_env()
 
 
 def modelled_trigger_flags(backend: IngestBackend, settings: Settings) -> tuple[bool, bool]:
     """(relative trigger enabled, short-block excess enabled) of the backend's live trigger."""
     if backend is IngestBackend.RUST_SIDECAR:
-        return True, bool(settings.localization_trigger_short_block_excess_enabled)
+        return (
+            bool(settings.localization_trigger_noise_floor_relative_enabled),
+            bool(settings.localization_trigger_short_block_excess_enabled),
+        )
     return bool(settings.trigger_noise_floor_relative_enabled), bool(settings.trigger_short_block_excess_enabled)
+
+
+def modelled_relative_trigger_parameters(backend: IngestBackend, settings: Settings) -> tuple[RelativeTriggerConfig, float]:
+    """(relative trigger config, short-block seconds) of the backend's live
+    trigger. The sidecar reads its own ``localization_trigger_*`` keys (SNR and
+    short block); floor rise/fall/warm-up are not forwarded to it, so those
+    stay the shared Settings values."""
+    python_config = settings.relative_trigger_config()
+    if backend is IngestBackend.RUST_SIDECAR:
+        sidecar_config = dataclasses.replace(
+            python_config,
+            enabled=bool(settings.localization_trigger_noise_floor_relative_enabled),
+            snr_db=float(settings.localization_trigger_noise_floor_relative_db),
+        )
+        return sidecar_config, float(settings.localization_trigger_short_block_seconds)
+    return python_config, float(settings.trigger_short_block_seconds)
 
 
 def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, replay_seconds: float) -> dict[str, Any]:
     relative_enabled, short_block_enabled = modelled_trigger_flags(backend, settings)
+    relative_trigger_config, short_block_seconds = modelled_relative_trigger_parameters(backend, settings)
     metrics: dict[str, Any] = {
         "offline_noise_replay_seconds": replay_seconds,
         "offline_relative_trigger_modelled": relative_enabled,
         "offline_short_block_excess_modelled": short_block_enabled,
+        "offline_relative_trigger_snr_db_modelled": relative_trigger_config.snr_db,
+        "offline_short_block_seconds_modelled": short_block_seconds,
     }
     for background in (QUIET_BACKGROUND, RAIN_BACKGROUND):
         replay = replay_python_trigger_on_noise(
@@ -68,6 +92,8 @@ def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, re
             relative_enabled=relative_enabled,
             short_block_enabled=short_block_enabled,
             replay_seconds=replay_seconds,
+            relative_trigger_config=relative_trigger_config,
+            short_block_seconds=short_block_seconds,
         )
         metrics[f"offline_{background.name}_steady_false_triggers_per_hour"] = replay.steady_false_triggers_per_hour
         metrics[f"offline_{background.name}_startup_false_triggers"] = replay.startup_false_triggers

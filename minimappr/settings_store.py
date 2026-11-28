@@ -284,7 +284,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_coverage_stall_budget_seconds": float,
     "localization_coverage_total_cap_seconds": float,
     # --- Field Mode W2-onset-srp ---
-    "localization_onset_clustering_enabled": float,
+    "localization_onset_clustering_enabled": bool,
     "onset_analysis_pre_trigger_seconds": float,
     "onset_analysis_post_trigger_seconds": float,
     "onset_buffer_wait_max_seconds": float,

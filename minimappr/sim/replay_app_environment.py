@@ -82,6 +82,17 @@ DIRECT_INGEST_BASE_ENVIRONMENT = {
 }
 
 
+PERSISTED_CONFIG_OVERRIDES_FILE_NAME = "config_overrides.yml"
+
+
+@contextmanager
+def without_persisted_config_overrides() -> Iterator[None]:
+    """``Settings.from_env()`` in the gate process reads shipped defaults plus
+    the environment only (an empty overrides file; read-only use)."""
+    with scoped_environment({"MINIMAPPR_CONFIG_PATH": os.devnull}):
+        yield
+
+
 def app_storage_environment(work_directory: Path) -> dict[str, str]:
     """Fresh DB, snippet, artifact, training and spool paths under ``work_directory``."""
     return {
@@ -90,6 +101,10 @@ def app_storage_environment(work_directory: Path) -> dict[str, str]:
         "MINIMAPPR_LARGE_ARTIFACT_DIR": str(work_directory / "artifacts"),
         "MINIMAPPR_TRAINING_DATASET_DIR": str(work_directory / "training"),
         "MINIMAPPR_INGEST_SPOOL_DIR": str(work_directory / "spool"),
+        # Persisted overrides beat env vars in Settings.from_env() and default
+        # to the cwd-relative data/config.yml: a replay must not inherit the
+        # checkout it is launched from, nor let that file mask an override.
+        "MINIMAPPR_CONFIG_PATH": str(work_directory / PERSISTED_CONFIG_OVERRIDES_FILE_NAME),
     }
 
 

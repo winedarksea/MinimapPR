@@ -46,6 +46,7 @@ from minimappr.sim.bird_chorus_gate_scoring import (
     detections_on_bundle_clock,
     entity_maps_from_listing,
     load_chorus_bundle,
+    SurveyRenderBaselineUnavailable,
     load_recorded_survey_render_baseline,
     score_bird_chorus_capture,
 )
@@ -198,8 +199,14 @@ def resolve_survey_render_baseline(
     explicit_baseline: float | None,
     results_root: Path,
     baseline_run_label: str,
+    run_label: str,
 ) -> tuple[float, str]:
-    """(threshold, where it came from) for the survey-render criterion."""
+    """(threshold, where it came from) for the survey-render criterion.
+
+    Only the baseline run itself may go without a recorded baseline (threshold
+    0); any other run raises ``SurveyRenderBaselineUnavailable`` rather than
+    passing "not below baseline" against 0 (results are git-ignored, so a
+    fresh checkout or worktree has none)."""
     if explicit_baseline is not None:
         return float(explicit_baseline), "survey baseline given on the command line"
     recorded = load_recorded_survey_render_baseline(
@@ -210,6 +217,12 @@ def resolve_survey_render_baseline(
         run_label=baseline_run_label,
     )
     if recorded is None:
+        if run_label != baseline_run_label:
+            raise SurveyRenderBaselineUnavailable(
+                f"no recorded {baseline_run_label!r} survey baseline for {run.scene}/{run.backend.value}/"
+                f"{run.classifier_mode.value} under {results_root}: record one with --run-label "
+                f"{baseline_run_label} or pass --survey-baseline"
+            )
         return 0.0, f"no recorded {baseline_run_label!r} survey baseline: this run is the baseline (threshold 0)"
     return recorded, f"survey baseline from the latest recorded {baseline_run_label!r} result"
 
@@ -296,6 +309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 explicit_baseline=arguments.survey_baseline,
                 results_root=arguments.results_root,
                 baseline_run_label=arguments.baseline_run_label,
+                run_label=arguments.run_label,
             )
             result = gate_result_for_run(
                 run,

@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from enum import Enum
 
 from minimappr.config import Settings
+from minimappr.sim.replay_app_environment import without_persisted_config_overrides
 from minimappr.sim.fixture_audio_scenarios import SIM_ENVIRONMENT
 
 # Env var -> Settings attribute, for each behavioural key the bridge base environment overrides.
@@ -60,7 +61,8 @@ def _environment_text(value: object) -> str:
 
 def production_default_environment() -> dict[str, str]:
     with _without_environment_variables(list(PRODUCTION_DEFAULT_SETTING_BY_ENVIRONMENT_VARIABLE)):
-        settings = Settings.from_env()
+        with without_persisted_config_overrides():
+            settings = Settings.from_env()
     return {
         name: _environment_text(getattr(settings, attribute))
         for name, attribute in PRODUCTION_DEFAULT_SETTING_BY_ENVIRONMENT_VARIABLE.items()

@@ -29,6 +29,7 @@ from minimappr.sim.bird_chorus_gate_scoring import (
     detection_clip_kind,
     detections_on_bundle_clock,
     entity_maps_from_listing,
+    SurveyRenderBaselineUnavailable,
     load_recorded_survey_render_baseline,
     score_bird_chorus_capture,
     species_precision_recall,
@@ -328,8 +329,8 @@ def _write_record(directory: Path, name: str, **fields) -> None:
 
 
 def test_recorded_baseline_lookup_takes_the_latest_matching_record(tmp_path: Path) -> None:
-    directory = tmp_path / BIRD_CHORUS_GATE_NAME
-    directory.mkdir()
+    directory = tmp_path / BIRD_CHORUS_GATE_NAME / "four_bird_real_audio"
+    directory.mkdir(parents=True)
     lookup = dict(scenario="four_bird_real_audio", backend="rust_sidecar", classifier_mode="real")
     assert load_recorded_survey_render_baseline(tmp_path, **lookup) is None
     _write_record(directory, "a.json")
@@ -339,4 +340,25 @@ def test_recorded_baseline_lookup_takes_the_latest_matching_record(tmp_path: Pat
     assert load_recorded_survey_render_baseline(tmp_path, **lookup) == pytest.approx(0.75)
     assert load_recorded_survey_render_baseline(tmp_path, **{**lookup, "backend": "python_direct"}) == pytest.approx(0.25)
     _write_record(directory, "e.json", recorded_at_utc="2026-11-30T00:00:00+00:00", metrics={SURVEY_RENDER_RECALL_METRIC: None})
-    assert load_recorded_survey_render_baseline(tmp_path, **lookup) is None
+    with pytest.raises(SurveyRenderBaselineUnavailable):
+        load_recorded_survey_render_baseline(tmp_path, **lookup)
+
+
+def test_missing_survey_baseline_only_allowed_for_the_baseline_run(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from minimappr.sim.bird_chorus_gate import resolve_survey_render_baseline
+    from minimappr.sim.use_case_classifier_mode import ClassifierMode
+    from minimappr.sim.use_case_replay_bridge import IngestBackend
+
+    run = SimpleNamespace(scene="four_bird_real_audio", backend=IngestBackend.RUST_SIDECAR, classifier_mode=ClassifierMode.REAL)
+    common = dict(explicit_baseline=None, results_root=tmp_path, baseline_run_label="wave0-baseline")
+    threshold, _ = resolve_survey_render_baseline(run, **common, run_label="wave0-baseline")
+    assert threshold == 0.0
+    with pytest.raises(SurveyRenderBaselineUnavailable):
+        resolve_survey_render_baseline(run, **common, run_label="latest")
+    directory = tmp_path / BIRD_CHORUS_GATE_NAME / "four_bird_real_audio"
+    directory.mkdir(parents=True)
+    _write_record(directory, "a.json", metrics={SURVEY_RENDER_RECALL_METRIC: 0.6})
+    threshold, _ = resolve_survey_render_baseline(run, **common, run_label="latest")
+    assert threshold == pytest.approx(0.6)

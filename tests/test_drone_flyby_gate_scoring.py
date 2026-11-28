@@ -143,12 +143,30 @@ def test_score_flyby_view_latency_interval_switches_and_error() -> None:
     updates = live_feed_track_updates(recording, SHIFT_NS, LiveFeedObservationConfig())
     metrics = score_flyby_view(updates, _drone_event(), WALL_ZERO_NS + int(1.5 * SECOND_NS), 20.0, FlybyScoringConfig())
     assert metrics["first_visible_track_latency_seconds"] == pytest.approx(1.5)
-    assert metrics["median_update_interval_seconds"] == pytest.approx(0.75)
+    # The dominant drone track (trk-1) updated 0.5 s apart.
+    assert metrics["median_update_interval_seconds"] == pytest.approx(0.5)
     assert metrics["drone_track_count"] == 2
     assert metrics["identity_switches"] == 1
     assert metrics["total_track_count"] == 3
     assert metrics["drone_labelled_track_count"] == 1
     assert metrics["position_error_median_m"] == pytest.approx(1.0)
+
+
+def test_interleaved_duplicate_tracks_do_not_halve_the_update_interval() -> None:
+    messages = []
+    for index in range(6):
+        t_s = 1.0 + index
+        messages.append(_message(t_s + 1.0, {"type": "track_update", **_track("trk-a", t_s, 10.0 * t_s)}))
+        messages.append(_message(t_s + 1.5, {"type": "track_update", **_track("trk-b", t_s + 0.5, 10.0 * t_s + 5.0)}))
+    updates = live_feed_track_updates(LiveFeedRecording(messages=messages), SHIFT_NS, LiveFeedObservationConfig())
+    metrics = score_flyby_view(updates, _drone_event(), WALL_ZERO_NS, 20.0, FlybyScoringConfig())
+    assert metrics["drone_track_count"] == 2
+    assert metrics["median_update_interval_seconds"] == pytest.approx(1.0)
+
+
+def test_nested_track_update_is_not_visible_to_the_frontend() -> None:
+    recording = LiveFeedRecording(messages=[_message(2.0, {"type": "track_update", "track": _track("trk-1", 1.0, 10.0)})])
+    assert live_feed_track_updates(recording, SHIFT_NS, LiveFeedObservationConfig()) == []
 
 
 def test_score_flyby_view_without_updates_reports_none_not_zero() -> None:
@@ -283,8 +301,13 @@ def test_criteria_follow_the_wave3_bar() -> None:
     assert fast["one_track_per_flyby"].comparison == "=="
     medium = {criterion.name for criterion in scene_criteria(_prepared(MEDIUM_MID_SCENE, 12.0), 0.5, config)}
     assert "one_track_per_flyby" not in medium
-    (ambient,) = scene_criteria(_prepared(AMBIENT_ONLY_SCENE, None), 0.5, config)
-    assert (ambient.metric, ambient.comparison, ambient.threshold) == ("drone_labelled_track_count_any_view", "<=", 0)
+    ambient = {criterion.name: criterion for criterion in scene_criteria(_prepared(AMBIENT_ONLY_SCENE, None), 0.5, config)}
+    no_drone = ambient["no_drone_track_on_ambient"]
+    assert (no_drone.metric, no_drone.comparison, no_drone.threshold) == ("drone_labelled_track_count_any_view", "<=", 0)
+    # An empty recording cannot pass the ambient scene vacuously.
+    assert not ambient["storage_polled"].evaluate({"storage_poll_count": 0}).passed
+    assert not ambient["live_feed_recorder_without_errors"].evaluate({"recorder_error_count": 1}).passed
+    assert {"storage_polled", "live_feed_recorder_without_errors"} <= set(fast)
 
 
 def test_cadence_comes_from_the_family_policy_settings() -> None:

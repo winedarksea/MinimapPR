@@ -9,7 +9,7 @@ baseline does not meet Wave 1's bar, so a red gate is expected until then)
 and writes results under pytest's temp dir. Set
 ``MINIMAPPR_BIRD_CHORUS_GATE_ENFORCE=1`` to also fail on any failed criterion
 (Wave 1's flip run). The survey-render baseline is read from
-``bench_results/use_case_gates/bird_chorus/`` (``wave0-baseline`` records).
+``bench_results/use_case_gates/bird_chorus/<scene>/`` (``wave0-baseline`` records).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from minimappr.sim.bird_chorus_gate_scoring import (
     DUPLICATE_ENTITY_METRIC,
     INDIVIDUAL_RECALL_METRIC,
     LABEL_SWAP_METRIC,
+    SurveyRenderBaselineUnavailable,
 )
 from minimappr.sim.rust_build_artifacts import RustBinaryUnavailable
 from minimappr.sim.use_case_classifier_mode import ClassifierMode, real_classifier_unavailable_reason
@@ -55,9 +56,17 @@ def test_bird_chorus_gate(backend: IngestBackend, tmp_path: Path) -> None:
         for metric in (INDIVIDUAL_RECALL_METRIC, LABEL_SWAP_METRIC, DUPLICATE_ENTITY_METRIC, "species_recall"):
             assert run.metrics.get(metric) is not None, f"{scene}/{backend.value}: {metric} missing"
         assert run.metrics["clip_kind_unresolved_detection_count"] == 0, f"{scene}: sidecar manifests went missing"
-        baseline, note = resolve_survey_render_baseline(
-            run, explicit_baseline=None, results_root=DEFAULT_RESULTS_ROOT, baseline_run_label=DEFAULT_BASELINE_RUN_LABEL
-        )
+        try:
+            baseline, note = resolve_survey_render_baseline(
+                run,
+                explicit_baseline=None,
+                results_root=DEFAULT_RESULTS_ROOT,
+                baseline_run_label=DEFAULT_BASELINE_RUN_LABEL,
+                run_label="pytest",
+            )
+        except SurveyRenderBaselineUnavailable as missing:
+            failures.append(f"{scene}: {missing}")
+            baseline, note = 0.0, str(missing)
         result = gate_result_for_run(run, run_label="pytest", survey_render_baseline=baseline, baseline_note=note)
         json_path = write_gate_result(result, tmp_path / "results")
         failures += [

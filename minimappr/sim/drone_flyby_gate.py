@@ -111,16 +111,24 @@ def scene_criteria(
     prepared: PreparedFlybyScene, cadence_seconds: float, config: DroneFlybyGateConfig
 ) -> list[GateCriterion]:
     criteria_config = config.criteria
+    # Every scene: the feed was actually observed. Without these an empty
+    # recording (dead websocket, failed polls) would pass "no drone track".
+    recording_health_criteria = [
+        GateCriterion("live_feed_recorder_without_errors", "recorder_error_count", "==", 0.0),
+        GateCriterion("storage_polled", "storage_poll_count", ">", 0.0),
+    ]
     if prepared.scene.kind is FlybySceneKind.AMBIENT_ONLY:
         return [
+            *recording_health_criteria,
             GateCriterion(
                 "no_drone_track_on_ambient",
                 "drone_labelled_track_count_any_view",
                 "<=",
                 criteria_config.ambient_maximum_drone_track_count,
-            )
+            ),
         ]
     criteria = [
+        *recording_health_criteria,
         GateCriterion("flyby_audible", "audible_seconds", ">", 0.0),
         GateCriterion(
             "first_visible_track_latency",
@@ -320,11 +328,11 @@ def gate_result_for(outcome: FlybySceneOutcome, run_label: str) -> GateResult:
 def record_outcomes(
     outcomes: Sequence[FlybySceneOutcome], run_label: str, results_root: Path, document_path: Path | None
 ) -> list[tuple[GateResult, Path]]:
-    """One JSON per (scene, backend) under ``<results_root>/<scene>/``; optional markdown rows."""
+    """One JSON per (scene, backend) under ``<results_root>/drone_flyby/<scene>/``; optional markdown rows."""
     written = []
     for outcome in outcomes:
         result = gate_result_for(outcome, run_label)
-        json_path = write_gate_result(result, results_root / outcome.prepared.scene.name)
+        json_path = write_gate_result(result, results_root)
         if document_path is not None:
             record_gate_result_row(result, json_path, document_path)
         written.append((result, json_path))

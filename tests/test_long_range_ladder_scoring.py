@@ -261,7 +261,7 @@ def test_labels_are_associated_at_arrival_time_not_emission_time():
     bundle = _bundle(far, near)
     detections = [
         # Stamped at the far call's arrival (~2.8 s after emission): beyond the 2 s slop of the emission window.
-        {"timestamp_ns": _replay_ns(far.first_arrival_seconds + 0.5), "label": "coyote", "reporting_modality": "omni", "position_m": None},
+        {"timestamp_ns": _replay_ns(far.first_arrival_seconds + 0.5), "label": "Coyote", "reporting_modality": "omni", "position_m": None},
         {"timestamp_ns": _replay_ns(near.first_arrival_seconds + 0.5), "label": "winter wren", "reporting_modality": "omni", "position_m": None},
     ]
     assert labelled_event_ids(bundle, detections, SHIFT_NS, SCORING) == {"c1"}
@@ -275,7 +275,7 @@ def test_noise_tail_merges_multi_node_triggers_and_counts_target_labels():
         UploadReceipt(node_id=node, upload_index=0, accepted=True, frame_results=({"start_time_ns": _replay_ns(tail_start + offset), "triggered": True},))
         for node, offset in (("tetra-a", 5.0), ("tetra-b", 5.2), ("tetra-c", 15.0))
     ]
-    detections = [{"timestamp_ns": _replay_ns(tail_start + 6.0), "label": "gunshot, gunfire"}]
+    detections = [{"timestamp_ns": _replay_ns(tail_start + 6.0), "label": "Gunshot, gunfire"}]
     observations = direct_observations(receipts, detections, list(NODE_POSITIONS), _to_bundle_seconds)
     tail = score_noise_tail(bundle, observations, frozenset({"gunshot, gunfire"}), SCORING)
     assert tail.false_trigger_events == 2 and tail.false_target_label_detections == 1
@@ -337,7 +337,10 @@ def test_criteria_follow_the_wave2_flip_bars_per_backend():
 
 def test_modelled_trigger_flags_follow_each_backend():
     settings = SimpleNamespace(
-        trigger_noise_floor_relative_enabled=False, trigger_short_block_excess_enabled=True, localization_trigger_short_block_excess_enabled=False
+        trigger_noise_floor_relative_enabled=False,
+        trigger_short_block_excess_enabled=True,
+        localization_trigger_noise_floor_relative_enabled=True,
+        localization_trigger_short_block_excess_enabled=False,
     )
     assert modelled_trigger_flags(IngestBackend.PYTHON_DIRECT, settings) == (False, True)
     assert modelled_trigger_flags(IngestBackend.RUST_SIDECAR, settings) == (True, False)
@@ -388,3 +391,21 @@ def test_moved_backgrounds_are_the_ones_the_sweep_fixtures_export():
 
     assert fixture_rain is RAIN_BACKGROUND
     assert reexported_replay is replay_python_trigger_on_noise
+
+
+def test_sidecar_offline_trigger_model_reads_the_localization_trigger_keys():
+    from minimappr.config import Settings
+    from minimappr.sim.long_range_admission_criteria import modelled_relative_trigger_parameters, modelled_trigger_flags
+    from minimappr.sim.use_case_replay_bridge import IngestBackend
+
+    settings = Settings(
+        localization_trigger_noise_floor_relative_enabled=False,
+        localization_trigger_noise_floor_relative_db=9.5,
+        localization_trigger_short_block_seconds=0.004,
+    )
+    assert modelled_trigger_flags(IngestBackend.RUST_SIDECAR, settings)[0] is False
+    sidecar_config, sidecar_block_seconds = modelled_relative_trigger_parameters(IngestBackend.RUST_SIDECAR, settings)
+    assert (sidecar_config.snr_db, sidecar_block_seconds) == (9.5, 0.004)
+    python_config, python_block_seconds = modelled_relative_trigger_parameters(IngestBackend.PYTHON_DIRECT, settings)
+    assert python_config == settings.relative_trigger_config()
+    assert python_block_seconds == settings.trigger_short_block_seconds

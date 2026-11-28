@@ -271,9 +271,16 @@ def arrival_ground_truth_events(bundle: LadderBundle, packet_time_shift_ns: int)
     return events
 
 
+def canonical_label(label: object) -> str | None:
+    """Classifier labels as the rules engine matches them (``core/rules.py``
+    lowercases): stored labels keep the classifier's case ("Gunshot, gunfire",
+    "Coyote") while the accepted-label sets are lowercase."""
+    return label.strip().casefold() if isinstance(label, str) else None
+
+
 def labelled_event_ids(bundle: LadderBundle, detections: Sequence[dict], packet_time_shift_ns: int, scoring: LadderScoringConfig) -> set[str]:
     report = score_detection_tiers(
-        list(detections),
+        [{**detection, "label": canonical_label(detection.get("label"))} for detection in detections],
         arrival_ground_truth_events(bundle, packet_time_shift_ns),
         TierScoringConfig(
             association_time_slop_seconds=scoring.label_association_slop_seconds,
@@ -350,6 +357,6 @@ def score_noise_tail(
             scoring.false_trigger_merge_seconds,
         ),
         false_target_label_detections=sum(
-            1 for seconds, detection in observations.detections_with_seconds if in_tail(seconds) and detection.get("label") in target_labels
+            1 for seconds, detection in observations.detections_with_seconds if in_tail(seconds) and canonical_label(detection.get("label")) in target_labels
         ),
     )

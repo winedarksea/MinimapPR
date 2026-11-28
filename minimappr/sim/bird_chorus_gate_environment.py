@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 
 from minimappr.config import Settings
+from minimappr.sim.replay_app_environment import without_persisted_config_overrides
 
 ENVIRONMENT_VARIABLE_PREFIX = "MINIMAPPR_"
 
@@ -68,7 +69,8 @@ def shipped_default_environment(names: Iterable[str] = BENCH_TUNED_ENVIRONMENT_V
     for name in present:
         del os.environ[name]
     try:
-        settings = Settings.from_env()
+        with without_persisted_config_overrides():
+            settings = Settings.from_env()
     finally:
         os.environ.update(present)
     return {name: environment_value_text(getattr(settings, settings_field_for_environment_variable(name))) for name in names}

@@ -87,3 +87,21 @@ def test_removed_classifier_env_rejected(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_classification_audio_source_in_allowlist() -> None:
     assert "classification_audio_source" in CONFIG_PATCH_ALLOWLIST
     assert "min_localization_confidence" in CONFIG_PATCH_ALLOWLIST
+
+
+def test_allowlisted_boolean_settings_are_patched_as_booleans():
+    """A bool Settings field typed float in the allowlist would persist ``1.0``
+    and reach the sidecar's onset JSON as a number its bool field rejects."""
+    import dataclasses
+
+    from minimappr.config import Settings
+    from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
+
+    defaults = Settings()
+    field_names = {field.name for field in dataclasses.fields(Settings)}
+    mistyped = sorted(
+        key
+        for key, patch_type in CONFIG_PATCH_ALLOWLIST.items()
+        if key in field_names and isinstance(getattr(defaults, key), bool) and patch_type is not bool
+    )
+    assert mistyped == []

@@ -47,7 +47,7 @@ from minimappr.sim.server_track_gate import (
     surfaced_detections,
 )
 from minimappr.sim.sim_scenario_scoring import load_bundle_with_echo_truth
-from minimappr.sim.use_case_gate_results import GateCriterion
+from minimappr.sim.use_case_gate_results import GateCriterion, gate_scenario_results_directory
 
 BIRD_CHORUS_GATE_NAME = "bird_chorus"
 INDIVIDUAL_RECALL_METRIC = "localized_and_classified_individual_recall"
@@ -227,6 +227,10 @@ def bird_chorus_criteria(
     return criteria
 
 
+class SurveyRenderBaselineUnavailable(LookupError):
+    """No usable recorded survey-render baseline for a run that must compare against one."""
+
+
 def load_recorded_survey_render_baseline(
     results_root: Path,
     *,
@@ -236,9 +240,12 @@ def load_recorded_survey_render_baseline(
     run_label: str = DEFAULT_BASELINE_RUN_LABEL,
 ) -> float | None:
     """Survey-render recall of the latest recorded ``run_label`` result for
-    (scenario, backend, classifier); None when none is recorded or it has no value."""
+    (scenario, backend, classifier); None when none is recorded. A latest
+    record without a value raises: reading it as "no baseline" would let the
+    next run set the bar at 0."""
     matches = []
-    for path in sorted((results_root / BIRD_CHORUS_GATE_NAME).glob("*.json")):
+    scenario_directory = gate_scenario_results_directory(BIRD_CHORUS_GATE_NAME, scenario, results_root)
+    for path in sorted(scenario_directory.glob("*.json")):
         record = json.loads(path.read_text(encoding="utf-8"))
         if (record.get("scenario"), record.get("backend"), record.get("classifier_mode"), record.get("run_label")) == (
             scenario,
@@ -246,9 +253,11 @@ def load_recorded_survey_render_baseline(
             classifier_mode,
             run_label,
         ):
-            matches.append(record)
+            matches.append((record, path))
     if not matches:
         return None
-    latest = max(matches, key=lambda record: record.get("recorded_at_utc") or "")
+    latest, latest_path = max(matches, key=lambda match: match[0].get("recorded_at_utc") or "")
     value = (latest.get("metrics") or {}).get(SURVEY_RENDER_RECALL_METRIC)
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise SurveyRenderBaselineUnavailable(f"{latest_path} has no {SURVEY_RENDER_RECALL_METRIC} value")
+    return float(value)

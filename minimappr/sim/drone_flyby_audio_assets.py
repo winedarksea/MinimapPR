@@ -1,6 +1,6 @@
 """Dry source WAVs and work-directory scene copies for the drone flyby gate.
 
-The committed ``gate_drone_flyby*.toml`` scenes reference WAVs by relative
+The committed ``wav_asset_scenes/gate_drone_flyby*.toml`` scenes reference WAVs by relative
 name; the audio comes from the git-ignored drone dataset, so it is built here
 into a work directory, next to a copy of each scene:
 

@@ -22,6 +22,7 @@ flyby.
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -93,14 +94,16 @@ def _without_repeats(updates: Iterable[VisibleTrackUpdate]) -> list[VisibleTrack
 def live_feed_track_updates(
     recording: LiveFeedRecording, packet_time_shift_ns: int, config: LiveFeedObservationConfig
 ) -> list[VisibleTrackUpdate]:
-    """Track messages the frontend accepts (internally tagged, or with a nested ``track``)."""
+    """Track messages the frontend accepts: internally tagged, so the track's
+    fields sit flat beside ``type`` (``api/live_track_event_shapes.py``). A
+    nested ``track`` fails the browser's deserialization, so it is not visible."""
     updates = []
     for message in recording.messages:
         if message.payload.get("type") not in config.frontend_track_event_types:
             continue
-        nested = message.payload.get("track")
-        track = nested if isinstance(nested, dict) else message.payload
-        update = _track_update_from_mapping(track, message.received_wall_ns, packet_time_shift_ns)
+        if "track" in message.payload:
+            continue
+        update = _track_update_from_mapping(message.payload, message.received_wall_ns, packet_time_shift_ns)
         if update is not None:
             updates.append(update)
     return _without_repeats(updates)
@@ -215,9 +218,17 @@ def score_flyby_view(
     attributed = [update for update in active if _error_m(update, drone_event, config.horizontal_only) <= radius_m]
     drone_track_ids = {update.track_id for update in attributed}
     visible_wall_times_ns = sorted(update.visible_wall_ns for update in attributed)
-    intervals_seconds = [float(value) / NANOSECONDS_PER_SECOND for value in np.diff(visible_wall_times_ns)]
+    # Rate and accuracy are those of the dominant drone track (most attributed
+    # updates): pooled over tracks, two interleaved duplicates would halve the
+    # interval and a ghost's far-off fixes would leak into the error.
+    attributed_count_by_track = Counter(update.track_id for update in attributed)
+    dominant_track_id = max(attributed_count_by_track, key=attributed_count_by_track.get, default=None)
+    dominant_visible_wall_times_ns = sorted(
+        update.visible_wall_ns for update in attributed if update.track_id == dominant_track_id
+    )
+    intervals_seconds = [float(value) / NANOSECONDS_PER_SECOND for value in np.diff(dominant_visible_wall_times_ns)]
     errors_m = [
-        _error_m(update, drone_event, config.horizontal_only) for update in active if update.track_id in drone_track_ids
+        _error_m(update, drone_event, config.horizontal_only) for update in active if update.track_id == dominant_track_id
     ]
     report = compute_track_metrics(
         [TrackUpdate(update.track_id, update.position_time_ns, update.position_m) for update in updates],

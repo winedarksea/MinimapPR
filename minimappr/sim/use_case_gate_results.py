@@ -9,7 +9,7 @@ a run into a metrics dict, and calls::
         classifier_mode="real", metrics={...}, criteria=[...],
         effective_settings=replay.effective_settings, run_label="wave0-baseline",
     )
-    json_path = write_gate_result(result)            # bench_results/use_case_gates/<gate>/<ts>_<backend>.json
+    json_path = write_gate_result(result)            # bench_results/use_case_gates/<gate>/<scenario>/<ts>_<backend>.json
     record_gate_result_row(result, json_path)        # docs/use_case_gate_results.md
 
 The record is stamped with the git sha, whether tracked files were dirty
@@ -231,13 +231,25 @@ def build_gate_result(
     )
 
 
+def gate_scenario_results_directory(gate: str, scenario: str, results_root: Path = DEFAULT_RESULTS_ROOT) -> Path:
+    """``<results_root>/<gate>/<scenario>``: every gate shares this layout, so
+    two scenarios recorded in the same second cannot overwrite each other and
+    a baseline lookup only ever reads its own scenario's records."""
+    for component in (gate, scenario):
+        if not component or component in {".", ".."} or "/" in component or "\\" in component:
+            raise ValueError(f"gate and scenario must be single path components, got {component!r}")
+    return results_root / gate / scenario
+
+
 def gate_result_path(result: GateResult, results_root: Path = DEFAULT_RESULTS_ROOT) -> Path:
     timestamp = result.recorded_at_utc.astimezone(timezone.utc).strftime(TIMESTAMP_FILE_FORMAT)
-    return results_root / result.gate / f"{timestamp}_{result.backend}.json"
+    return gate_scenario_results_directory(result.gate, result.scenario, results_root) / (
+        f"{timestamp}_{result.backend}.json"
+    )
 
 
 def write_gate_result(result: GateResult, results_root: Path = DEFAULT_RESULTS_ROOT) -> Path:
-    """Write ``<results_root>/<gate>/<timestamp>_<backend>.json`` and return its path."""
+    """Write ``<results_root>/<gate>/<scenario>/<timestamp>_<backend>.json`` and return its path."""
     path = gate_result_path(result, results_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result.as_json(), indent=2, sort_keys=False) + "\n", encoding="utf-8")
