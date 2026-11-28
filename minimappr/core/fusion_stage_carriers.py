@@ -31,6 +31,10 @@ class EventCandidate:
     # `IngestDiagnostics.record_queue_wait_ms`, see diagnostics.rs) for the
     # `/api/v1/diagnostics/summary` side-by-side comparison.
     enqueued_ns: int = 0
+    # Provenance attempt kind of a non-trigger Python-ingest solve (plan 2D:
+    # ``continuous_source_cadence``, which may update but never start a track).
+    # None: the ingest event trigger fired.
+    attempt_kind: str | None = None
 
 
 @dataclass(slots=True)

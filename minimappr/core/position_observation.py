@@ -50,7 +50,8 @@ class PositionObservation:
     spatial_display_mode: str
     capability_tier: str
     contributing_sensor_count: int
-    # Provenance ``attempt_kind``; None when the solve carried no provenance.
+    # Provenance ``attempt_kind`` (or a Python-ingest cadence candidate's); None for a
+    # Python-ingest trigger candidate or a solve without provenance.
     attempt_kind: str | None
     # Only event-triggered solves may start a provisional (hidden) track.
     event_triggered: bool
@@ -97,8 +98,11 @@ def position_observation_from_localized_product(
     if branch is None:
         return None
     record = _solve_provenance_record(localized_product) or {}
-    attempt_kind = record.get("attempt_kind") if isinstance(record.get("attempt_kind"), str) else None
     candidate = localized_product.candidate
+    # A Python-ingest cadence candidate has no provenance record; its kind rides on the candidate.
+    attempt_kind = (
+        record.get("attempt_kind") if isinstance(record.get("attempt_kind"), str) else candidate.attempt_kind
+    )
     window_center_time_ns = record.get("window_center_time_ns")
     reporting_node_id = record.get("reporting_node_id")
     return PositionObservation(

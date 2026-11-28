@@ -1,0 +1,2553 @@
+{
+ "description": "Continuous-source cadence scheduler cases (plan 2D). Read by minimappr-core detector_families/continuous_source_cadence_tests.rs and tests/test_continuous_source_cadence.py. Frames are fed in order; expect_due_frame_indices lists the frames where a cadence solve is due, expect_phases the phase after each frame.",
+ "cases": [
+  {
+   "name": "steady_source_solves_every_cadence",
+   "why": "open at the first loud frame; first cadence solve one cadence later",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    5,
+    10,
+    15,
+    20
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "other_family_solve_rephases_the_grid",
+   "why": "a broadband trigger at 0 and 800 ms is a fix; the next cadence solve is one cadence after it",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": true
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": true
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    5,
+    13,
+    18
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "quiet_frames_never_solve_and_close_the_gate",
+   "why": "quiet 700-1200 ms closes at 1000 ms (0.4 s after the last loud frame); re-opens at 1300 ms",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    5,
+    18
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "closed",
+    "closed",
+    "closed",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "flicker_is_bridged_and_a_quiet_due_frame_defers_to_the_next_loud_one",
+   "why": "single quiet frames keep the gate open; the 500 ms slot lands on a quiet frame and fires at 600 ms",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    6,
+    10,
+    15,
+    20
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "max_open_exhausts_until_the_gate_closes",
+   "why": "1 s cap: solves at 0.3/0.6/0.9 s, exhausted from 1.0 s, closes 0.4 s after the source ends, re-opens at 2.6 s",
+   "config": {
+    "cadence_seconds": 0.3,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 1.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002100000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002200000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002300000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002400000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002500000000,
+     "trigger_open_evidence": false,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    3,
+    6,
+    9,
+    29,
+    32
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "exhausted",
+    "closed",
+    "closed",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "audio_time_stepping_back_past_the_quiet_window_resets_the_gate",
+   "why": "a buffer re-anchor 1.6 s back re-opens the gate at the new time",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    5,
+    12
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "interleaved_node_frames_stepping_back_a_few_ms_are_clamped",
+   "why": "two nodes of a cluster post frames 7 ms apart in alternating order; the schedule is that of one stream",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000007000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000057000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000050000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000107000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000157000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000150000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000207000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000257000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000250000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000307000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000357000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000350000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000407000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000457000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000450000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000507000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000557000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000550000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000607000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000657000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000650000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000707000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000757000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000750000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000807000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000857000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000850000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000907000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000957000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000950000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001007000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001057000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001050000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001107000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001157000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001150000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001207000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001257000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001250000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001307000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001357000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001350000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001407000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001457000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001450000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001507000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001557000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001550000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001607000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001657000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001650000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001707000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001757000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001750000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001807000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001857000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001850000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001907000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001957000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001950000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002007000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    20,
+    40,
+    60,
+    80
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "a_frame_gap_longer_than_the_quiet_window_reopens",
+   "why": "no frames between 400 ms and 1200 ms: the gate closes and re-opens at 1200 ms",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001300000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001900000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    10
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "fixed_grid_keeps_the_mean_rate_at_the_cadence_on_32_ms_frames",
+   "why": "frame ends never land on the grid; slots advance on the grid, not from the frame that fired",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 0.4,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000032000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000064000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000096000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000128000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000160000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000192000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000224000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000256000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000288000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000320000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000352000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000384000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000416000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000448000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000480000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000512000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000544000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000576000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000608000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000640000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000672000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000704000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000736000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000768000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000832000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000864000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000896000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000928000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000960000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000992000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001024000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001056000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001088000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001120000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001152000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001184000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001216000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001248000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001280000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001312000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001344000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001376000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001408000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001440000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001472000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001504000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001536000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001568000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001600000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001632000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001664000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001696000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001728000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001760000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001792000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001824000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001856000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001888000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001920000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001952000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001984000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002016000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002048000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002080000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002112000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002144000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002176000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002208000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002240000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002272000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002304000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002336000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002368000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002432000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002464000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002496000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002528000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002560000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002592000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002624000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002656000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002688000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002720000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002752000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002784000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002816000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002848000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002880000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002912000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002944000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002976000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003008000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003040000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003072000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003104000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003136000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003168000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003232000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003264000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003296000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003328000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003360000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003392000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003424000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003456000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003488000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003520000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003552000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003584000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003616000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003648000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003680000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003712000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003744000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003776000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003808000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003840000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003872000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003904000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003936000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003968000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004032000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004064000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004096000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004128000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004160000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004192000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004224000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004256000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004288000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004320000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004352000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004384000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004416000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004448000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004480000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004512000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004544000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004576000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004608000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004640000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004672000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004704000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004736000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004768000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004832000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004864000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004896000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004928000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004960000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004992000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    16,
+    32,
+    47,
+    63,
+    79,
+    94,
+    110,
+    125,
+    141
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  },
+  {
+   "name": "missed_slots_are_skipped_not_burst",
+   "why": "frames every 700 ms with a 1 s quiet window: each frame past a due slot fires once and the grid skips the missed slot",
+   "config": {
+    "cadence_seconds": 0.5,
+    "close_after_quiet_seconds": 1.0,
+    "max_open_seconds": 180.0
+   },
+   "frames": [
+    {
+     "audio_ns": 1700000000000000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000000700000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000001400000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002100000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000002800000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000003500000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    },
+    {
+     "audio_ns": 1700000004200000000,
+     "trigger_open_evidence": true,
+     "other_solve_opened": false
+    }
+   ],
+   "expect_due_frame_indices": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "expect_phases": [
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open",
+    "open"
+   ]
+  }
+ ]
+}

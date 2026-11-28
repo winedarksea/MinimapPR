@@ -1,35 +1,109 @@
-//! Continuous-source cadence on the live sidecar path (plan package 2D;
-//! pre-declared with a no-op call site by 0A).
+//! Continuous-source cadence on the live sidecar path (plan package 2D).
 //!
-//! Intended contract: `continuous_source_cadence_opening` is called for every
-//! buffered frame of a solve-eligible buffer while the continuous-source
-//! family is enabled, after the other families (earlier sources win). While
-//! a sustained trigger is open on the buffer it opens
+//! `continuous_source_cadence_opening` is called for every buffered frame of
+//! a solve-eligible buffer while `localization_continuous_source_cadence_enabled`
+//! is on, after the other families (earlier sources win a tie). While the
+//! buffer's trigger is open it opens
 //! `LocalizationTriggerSource::ContinuousSourceCadence` once per policy
 //! `cadence_seconds` (core `detector_families::continuous_source_cadence`),
-//! bypassing the broadband event cooldown; its cadence state lives under
-//! `detector_family_gate_key(gate_key, ContinuousSource)`. Such solves are
-//! `continuous_source_cadence` in provenance and may update but not start a
-//! track (Python reads `may_start_track` from the policy).
+//! bypassing the broadband event cooldown; its scheduler lives under
+//! `detector_family_gate_key(gate_key, ContinuousSource)`, and so does the
+//! dispatch commit, so a cadence solve never consumes the broadband cooldown.
+//!
+//! Trigger-open rule: the broadband trigger's level condition with its
+//! cooldown ignored: the strongest localization window at or over
+//! `localization_rms_gate` (a gate `<= 0` passes every frame, as the absolute
+//! trigger does), or the reporter's frame stood above its noise floor with the
+//! relative trigger on. The sustained narrowband detector's open state (plan
+//! 2C) is meant to be OR'd in here once it exists.
+//!
+//! A broadband trigger opening on the same frame is a fix: it re-phases the
+//! cadence grid (see the core scheduler), so the two do not stack.
+//!
+//! Downstream: attempt kind `continuous_source_cadence` is not an event
+//! trigger, so the solve is never remembered for covering renders and never
+//! gets an event classifier clip (no extra helper load); Python's position
+//! observation lets it update a track but never start one.
+
+use std::collections::HashMap;
 
 use super::*;
+use minimappr_core::detector_families::continuous_source_cadence::{
+    ContinuousSourceCadenceConfig, ContinuousSourceCadenceFrame, ContinuousSourceCadenceScheduler,
+};
 
 #[derive(Default)]
-pub(crate) struct ContinuousSourceCadenceState {}
+pub(crate) struct ContinuousSourceCadenceState {
+    /// Keyed by the family gate key (`...@detector_family=continuous_source`).
+    schedulers_by_family_gate_key: HashMap<String, ContinuousSourceCadenceScheduler>,
+}
 
 impl ContinuousSourceCadenceState {
-    pub(crate) fn forget_gate(&mut self, _gate_key: &str) {}
+    /// `gate_key` is the rate gate key the stale-stream purge passes.
+    pub(crate) fn forget_gate(&mut self, gate_key: &str) {
+        self.schedulers_by_family_gate_key
+            .remove(&detector_family_gate_key(gate_key, DetectorFamily::ContinuousSource));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tracked_gate_count(&self) -> usize {
+        self.schedulers_by_family_gate_key.len()
+    }
+}
+
+/// The broadband trigger's level condition, cooldown ignored.
+pub(crate) fn continuous_source_trigger_open_evidence(
+    absolute_rms_gate: f32,
+    evidence: &LocalizationTriggerEvidence<'_>,
+) -> bool {
+    if evidence.node_frame_relatively_loud || absolute_rms_gate <= 0.0 {
+        return true;
+    }
+    evidence
+        .windows
+        .iter()
+        .map(|window| window_rms(window))
+        .fold(0.0_f32, f32::max)
+        >= absolute_rms_gate
 }
 
 impl DspWorker {
-    /// No-op until plan 2D. Call site: `resolve_buffered_manifest_timing_gates`.
+    /// Call site: `resolve_buffered_manifest_timing_gates`.
     pub(super) fn continuous_source_cadence_opening(
         &mut self,
-        _gate_key: &str,
-        _audio_end_ns: u128,
-        _evidence: LocalizationTriggerEvidence<'_>,
+        gate_key: &str,
+        audio_end_ns: u128,
+        evidence: LocalizationTriggerEvidence<'_>,
     ) -> Option<LocalizationTriggerSource> {
-        None
+        let policy = self
+            .config
+            .detector_families
+            .policies
+            .policy(DetectorFamily::ContinuousSource);
+        // Resolution requires a cadence for this family; none means the
+        // family cannot schedule, not a reason to guess one.
+        let cadence_config = ContinuousSourceCadenceConfig::from_policy(policy)?;
+        let trigger_open_evidence =
+            continuous_source_trigger_open_evidence(self.config.localization_rms_gate, &evidence);
+        // Pure re-evaluation of the broadband gate (the dispatch path already
+        // asked it this frame; it commits nothing).
+        let broadband_opens = trigger_open_evidence
+            && self
+                .localization_trigger_opening(gate_key, audio_end_ns, evidence)
+                .is_some();
+        let decision = self
+            .continuous_source_cadence
+            .schedulers_by_family_gate_key
+            .entry(detector_family_gate_key(gate_key, DetectorFamily::ContinuousSource))
+            .or_insert_with(|| ContinuousSourceCadenceScheduler::new(cadence_config))
+            .observe(ContinuousSourceCadenceFrame {
+                audio_ns: audio_end_ns,
+                trigger_open_evidence,
+                other_solve_opened: broadband_opens,
+            });
+        decision
+            .cadence_solve_due
+            .then_some(LocalizationTriggerSource::ContinuousSourceCadence)
     }
 }
 
