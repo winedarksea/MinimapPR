@@ -9,8 +9,8 @@ ingest has one family path (Wave 2 integration).
   event classifier clip; ``commit`` starts the family's per-node cooldown.
 - ``ContinuousSourceIngestFamily`` wraps ``IngestContinuousSourceCadence``
   with the sidecar's open rule: the broadband level condition (cooldown
-  ignored) or a sustained-narrowband call open on the node; a broadband
-  trigger on the frame re-phases the grid. A due solve is centred on the
+  ignored) or a sustained-narrowband call open on any node; a solve opened
+  on the frame by broadband or an earlier family re-phases the grid. A due solve is centred on the
   newest ``solve_window_seconds`` of audio (the sidecar's buffered placement).
 
 ``build_python_ingest_detector_family_dispatcher`` builds the dispatcher with
@@ -94,7 +94,7 @@ class ContinuousSourceIngestFamily:
             gate_key=CONTINUOUS_SOURCE_SITE_GATE_KEY,
             audio_end_ns=frame.frame_end_time_ns,
             trigger_open_evidence=frame.broadband_level_open or frame.sustained_narrowband_call_open,
-            other_solve_opened=frame.broadband_triggered,
+            other_solve_opened=frame.earlier_solve_opened,
         )
         if not due:
             return None

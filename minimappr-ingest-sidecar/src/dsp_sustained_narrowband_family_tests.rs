@@ -156,9 +156,27 @@ fn a_capped_segment_continuation_opens_the_next_solve() {
     let mut state = SustainedNarrowbandFamilyState::default();
     let window = |_: &str| 0.8;
     assert!(state.admit_call(FAMILY_GATE_KEY, call("node-a", 1.0, 5.0, true), window));
+    assert!(state.take_pending_call(FAMILY_GATE_KEY).is_some());
     assert!(state.admit_call(FAMILY_GATE_KEY, call("node-a", 4.95, 8.0, false), window));
+    assert!(state.take_pending_call(FAMILY_GATE_KEY).is_some());
     // ...but another node's copy of that continuation is still the same event.
     assert!(!state.admit_call(FAMILY_GATE_KEY, call("node-b", 5.2, 8.2, false), window));
+}
+
+#[test]
+fn a_call_that_lost_its_frame_to_an_earlier_source_does_not_suppress_its_other_copies() {
+    let mut state = SustainedNarrowbandFamilyState::default();
+    let window = |_: &str| 0.8;
+    assert!(state.admit_call(FAMILY_GATE_KEY, call("node-a", 3.0, 5.5, false), window));
+    // Broadband (or impulse) won node-a's frame: the call was never solved.
+    state.discard_pending_call(FAMILY_GATE_KEY);
+    assert!(state.take_pending_call(FAMILY_GATE_KEY).is_none());
+    // node-b's close of the same howl is admitted and solves.
+    assert!(state.admit_call(FAMILY_GATE_KEY, call("node-b", 3.3, 5.8, false), window));
+    assert_eq!(
+        state.take_pending_call(FAMILY_GATE_KEY).map(|pending| pending.node_id),
+        Some("node-b".to_string())
+    );
 }
 
 #[test]
@@ -166,6 +184,8 @@ fn forget_gate_drops_every_family_entry_under_the_rate_gate_key() {
     let mut state = SustainedNarrowbandFamilyState::default();
     run_node(&mut state, "node-a", 1.0, (10.0, 11.0), None);
     state.admit_call(FAMILY_GATE_KEY, call("node-a", 0.1, 0.9, false), |_| 0.8);
+    state.take_pending_call(FAMILY_GATE_KEY);
+    state.admit_call(FAMILY_GATE_KEY, call("node-a", 3.1, 3.9, false), |_| 0.8);
     state.forget_gate("cluster::a@solve_sample_rate_hz=16000");
     assert!(state.feeds.is_empty());
     assert!(state.last_admitted_call_by_gate.is_empty());

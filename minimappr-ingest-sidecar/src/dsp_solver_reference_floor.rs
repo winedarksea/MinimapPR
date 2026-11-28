@@ -8,11 +8,19 @@
 //! floor, no member holds a usable signal. A noisy member cannot raise the
 //! bar for a quiet member that heard a faint far call.
 //!
-//! With the impulse family enabled (plan 2A) the level judged is the
-//! reference channel's loudest short block (the trigger's block length), not
-//! the whole-window RMS: a 30 ms shot in a seconds-long cross-node span is
-//! otherwise diluted below the floor it clears by far
-//! (`srp_phat_energy_floor_dilution_tests`).
+//! An impulse solve (plan 2A) judges the reference channel's loudest short
+//! block (the trigger's block length), not the whole-window RMS: a 30 ms shot
+//! in a seconds-long cross-node span is otherwise diluted below the floor it
+//! clears by far (`srp_phat_energy_floor_dilution_tests`). Only impulse solves
+//! do: the loudest 5 ms block of a long noise-only window clears a 3 dB bar,
+//! so applied to every family it would disable the floor for all of them.
+//!
+//! A sustained-narrowband solve keeps only the absolute dead-channel floor: its
+//! in-band detector already established the call over the gated in-band floor,
+//! and a 3-6 dB in-band howl barely moves the broadband RMS this floor reads,
+//! so the broadband relative bar rejected faint howls the family exists to
+//! solve (ladder: half the 3-6 dB howls lost as `srp_phat_degraded_low_energy`).
+//! Python direct ingest has no solver floor, so both paths now admit them.
 
 use std::collections::BTreeMap;
 
@@ -22,14 +30,21 @@ use crate::srp_phat::{NoiseFloorRelativeReference, SolverReferenceChannelFloor};
 use minimappr_core::detector_families::DetectorFamily;
 use minimappr_core::stage1::noise_floor_relative_trigger::RelativeTriggerConfig;
 
-/// Block length the solver floor judges (`Some` while the impulse family is
-/// enabled), else `None`: the whole-window RMS, as before.
-pub(crate) fn solver_reference_level_short_block_seconds(config: &DspWorkerConfig) -> Option<f64> {
-    config
-        .detector_families
-        .policies
-        .is_enabled(DetectorFamily::Impulse)
+/// Block length the solver floor judges for a solve of `family` (`Some` for
+/// an impulse solve while the impulse family is enabled), else `None`: the
+/// whole-window RMS, as before.
+pub(crate) fn solver_reference_level_short_block_seconds(
+    config: &DspWorkerConfig,
+    family: DetectorFamily,
+) -> Option<f64> {
+    (family == DetectorFamily::Impulse && config.detector_families.policies.is_enabled(DetectorFamily::Impulse))
         .then_some(config.localization_solve.localization_trigger_short_block_seconds)
+}
+
+/// Whether a solve of `family` is held to the noise-floor-relative bar (all
+/// but sustained narrowband, whose detector judged the call in band).
+pub(crate) fn solver_floor_judges_noise_floor_relative(family: DetectorFamily) -> bool {
+    family != DetectorFamily::SustainedNarrowband
 }
 
 /// No floor estimate yet: the node gets the trigger's own bootstrap, which

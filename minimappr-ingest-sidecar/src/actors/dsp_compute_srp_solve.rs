@@ -3,8 +3,8 @@
 
 use crate::{
     dsp_worker::{
-        solver_reference_channel_floor, solver_reference_level_short_block_seconds,
-        ComputePayload,
+        solver_floor_judges_noise_floor_relative, solver_reference_channel_floor,
+        solver_reference_level_short_block_seconds, ComputePayload,
     },
     srp_phat::{
         estimate_tetrahedral_steering_with_solve_constraints, SolveChannelConstraints,
@@ -71,21 +71,7 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
         range_prior_m,
         range_prior_std_m,
         half_space: payload.sensor_layout.solve_half_space(solve_channels),
-        reference_channel_floor: SolverReferenceChannelFloor {
-            reference_level_short_block_seconds: solver_reference_level_short_block_seconds(
-                &payload.config,
-            ),
-            ..solver_reference_channel_floor(
-                &payload.sensor_layout,
-                solve_channels,
-                &payload.channel_states,
-                &payload.node_noise_floor_rms,
-                payload
-                    .config
-                    .localization_solve
-                    .localization_solver_floor_relative_db,
-            )
-        },
+        reference_channel_floor: solve_reference_channel_floor(payload, solve_channels),
         ..SrpPhatConfig::default()
     };
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);
@@ -103,6 +89,28 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
             array_index_by_channel: Some(payload.pair_admission.sensor_node_indices()),
         },
     )
+}
+
+/// The reference-channel floor for `payload`'s family (see
+/// `dsp_solver_reference_floor`).
+fn solve_reference_channel_floor(payload: &ComputePayload, solve_channels: &[usize]) -> SolverReferenceChannelFloor {
+    let tracked_floor = solver_reference_channel_floor(
+        &payload.sensor_layout,
+        solve_channels,
+        &payload.channel_states,
+        &payload.node_noise_floor_rms,
+        payload.config.localization_solve.localization_solver_floor_relative_db,
+    );
+    SolverReferenceChannelFloor {
+        reference_level_short_block_seconds: solver_reference_level_short_block_seconds(
+            &payload.config,
+            payload.detector_family,
+        ),
+        noise_floor_relative: tracked_floor
+            .noise_floor_relative
+            .filter(|_| solver_floor_judges_noise_floor_relative(payload.detector_family)),
+        ..tracked_floor
+    }
 }
 
 pub(super) fn max_window_rms(

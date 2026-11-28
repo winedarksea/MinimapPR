@@ -44,6 +44,8 @@ from minimappr.core.python_ingest_detector_family_solve import (
     family_classification_features,
     family_classification_score_pooling_request,
     family_classifier_clip_span,
+    family_node_local_window_seconds,
+    family_solve_reads_every_covered_sensor,
     family_solve_window,
 )
 from minimappr.core.tracking import TrackManager
@@ -228,6 +230,72 @@ def test_family_solve_window_reads_the_policy_window_plus_cross_node_padding() -
     assert center_ns == 5 * NANOSECONDS_PER_SECOND
     assert family_timing.event_span_seconds == pytest.approx(policy.solve_window_seconds + (0.68 - 0.08))
     assert candidate_is_continuous_source_cadence(candidate)
+
+
+def test_a_point_family_derives_its_cross_node_padding_from_its_own_window() -> None:
+    """Sidecar parity (`derived_event_timing_for_node_local_window`): the
+    impulse span is its 0.04 s window plus 2 x (lag - half that window), not
+    the global 0.08 s window's padding."""
+    from minimappr.core.fusion_stage_carriers import EventCandidate
+    from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening
+    from minimappr.core.ingest_detector_family_types import DetectorFamilyCandidate
+    from minimappr.core.localization_event_timing import CrossNodeGeometry, EventTimingConfig, derive_event_timing
+    from minimappr.models import TimeQuality
+
+    settings = Settings(localization_impulse_family_enabled=True)
+    policy = settings.detector_family_policy_set().policy(DetectorFamily.IMPULSE)
+
+    def candidate_with(opening):
+        return EventCandidate(
+            id="evt",
+            source_node_id="tetra-a",
+            event_time_ns=5 * NANOSECONDS_PER_SECOND,
+            sample_rate_hz=SAMPLE_RATE_HZ,
+            source_type="audio",
+            time_quality=TimeQuality.GPS_LOCKED,
+            source_observation_ids=[],
+            detector_family_opening=opening,
+        )
+
+    impulse = candidate_with(
+        DetectorFamilyTriggerOpening(
+            candidate=DetectorFamilyCandidate(DetectorFamily.IMPULSE, event_time_ns=5 * NANOSECONDS_PER_SECOND),
+            trigger=None,
+            policy=policy,
+        )
+    )
+    # Only a sustained call skips the broadband sensor-energy selection.
+    assert not family_solve_reads_every_covered_sensor(impulse)
+    assert not family_solve_reads_every_covered_sensor(candidate_with(None))
+    sustained_policy = Settings(localization_sustained_narrowband_family_enabled=True).detector_family_policy_set()
+    sustained = candidate_with(
+        DetectorFamilyTriggerOpening(
+            candidate=DetectorFamilyCandidate(
+                DetectorFamily.SUSTAINED_NARROWBAND,
+                event_time_ns=5 * NANOSECONDS_PER_SECOND,
+                span_start_ns=4 * NANOSECONDS_PER_SECOND,
+                span_end_ns=6 * NANOSECONDS_PER_SECOND,
+            ),
+            trigger=None,
+            policy=sustained_policy.policy(DetectorFamily.SUSTAINED_NARROWBAND),
+        )
+    )
+    assert family_solve_reads_every_covered_sensor(sustained)
+    global_window = settings.localization_window_seconds
+    assert family_node_local_window_seconds(sustained, global_window) == global_window
+    family_window = family_node_local_window_seconds(impulse, global_window)
+    assert family_window == pytest.approx(policy.solve_window_seconds)
+    assert family_node_local_window_seconds(candidate_with(None), global_window) == global_window
+    # A 10 m baseline: lag 29 ms, inside the global window's tolerance, beyond the impulse one's.
+    geometry = CrossNodeGeometry(max_cross_node_distance_m=10.0)
+    timing = derive_event_timing(
+        geometry, 343.0, EventTimingConfig.from_settings(settings, node_local_window_seconds=family_window)
+    )
+    _, family_timing = family_solve_window(
+        impulse, event_timing=timing, node_local_window_seconds=family_window, max_buffer_seconds=32.0
+    )
+    lag_seconds = 10.0 / 343.0
+    assert family_timing.event_span_seconds == pytest.approx(family_window + 2.0 * (lag_seconds - 0.5 * family_window))
 
 
 # --- classification pooling ----------------------------------------------------

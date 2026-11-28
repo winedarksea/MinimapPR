@@ -10,6 +10,8 @@
   classified over that clip with the family's score pooling (a 30 ms shot is
   not averaged over its clip: ``max_over_frames``), and its detection carries
   the clip span (``impulse_detection_features``; the 0F scorer reads it).
+- Sensors: a sustained call solves over every covered sensor (no broadband
+  energy selection), as on the sidecar.
 - Cadence: a continuous-source cadence solve updates tracks only; it is never
   classified (no helper load: plan 2D H3).
 """
@@ -45,6 +47,29 @@ class ClassifierClipSpan:
 def candidate_is_continuous_source_cadence(candidate: EventCandidate) -> bool:
     opening = candidate.detector_family_opening
     return opening is not None and opening.detector_family is DetectorFamily.CONTINUOUS_SOURCE
+
+
+def family_solve_reads_every_covered_sensor(candidate: EventCandidate) -> bool:
+    """A sustained-narrowband solve keeps every covered sensor, as the
+    sidecar's does (it has no per-sensor energy selection). Its detector
+    already judged the call in band; a 3-6 dB in-band howl sits under the
+    broadband per-sensor energy threshold on every mic, and the fallback's
+    global top-N then picks one node's mics, so the call that exists to give a
+    cross-node solve got none without ``localization_cross_node_admission_enabled``."""
+    opening = candidate.detector_family_opening
+    return opening is not None and opening.detector_family is DetectorFamily.SUSTAINED_NARROWBAND
+
+
+def family_node_local_window_seconds(candidate: EventCandidate, default_window_seconds: float) -> float:
+    """The node-local window the solve's event timing derives from: a point
+    family's own window (impulse 0.04 s, continuous source 0.25 s), so its
+    cross-node padding and coverage cap follow that window as the sidecar's
+    ``derived_event_timing_for_node_local_window`` does; else the global one
+    (broadband, and a sustained call, whose span replaces the window)."""
+    opening = candidate.detector_family_opening
+    if opening is None or opening.candidate.span_start_ns is not None:
+        return default_window_seconds
+    return opening.policy.effective_solve_window_seconds(default_window_seconds)
 
 
 def family_solve_window(

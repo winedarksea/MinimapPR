@@ -21,6 +21,10 @@ from minimappr.sim.use_case_replay_bridge import IngestBackend
 METRIC_PYTHON_QUIET_ADMISSION = "admission_quiet_admitted_fraction"
 METRIC_CHIP_ADMISSION = "admission_quiet_chip_admitted_fraction"
 METRIC_OFFLINE_RAIN_STEADY_FALSE_TRIGGERS = "offline_rain_steady_false_triggers_per_hour"
+# The relative-trigger bar judges the broadband trigger's own rate: the plan's
+# 77/h is that trigger's number, and impulse openings (a separate family with
+# its own startup bar) would otherwise count against it once both are on.
+METRIC_OFFLINE_RAIN_STEADY_BROADBAND_FALSE_TRIGGERS = "offline_rain_steady_broadband_false_triggers_per_hour"
 METRIC_OFFLINE_RAIN_STARTUP_FALSE_TRIGGERS = "offline_rain_startup_false_triggers"
 METRIC_IMPULSE_LOCALIZED_AND_CLIPPED = "ladder_impulse_localized_and_clipped_count"
 METRIC_HOWL_LOW_SNR_CROSS_NODE = "ladder_howl_low_snr_cross_node_solve_fraction"
@@ -114,7 +118,7 @@ def gate_criteria(backend: IngestBackend, criteria: LongRangeLadderCriteriaConfi
                 criteria.python_relative_trigger_quiet_admission_min_fraction,
             ),
             GateCriterion(
-                "relative_trigger_rain_false_triggers_per_hour", METRIC_OFFLINE_RAIN_STEADY_FALSE_TRIGGERS, "<=",
+                "relative_trigger_rain_false_triggers_per_hour", METRIC_OFFLINE_RAIN_STEADY_BROADBAND_FALSE_TRIGGERS, "<=",
                 criteria.relative_trigger_rain_steady_false_triggers_per_hour_max,
             ),
         ]

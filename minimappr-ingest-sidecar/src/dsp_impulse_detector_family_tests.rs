@@ -137,7 +137,8 @@ async fn family_sequences_match_the_python_reference() {
                 opening,
                 NodeFrameTrigger {
                     relatively_loud: false,
-                    onset_offset_seconds,
+                    onset_offset_seconds: None,
+                    impulse_onset_offset_seconds: onset_offset_seconds,
                     frame_seconds,
                 },
                 frame_end_ns,
@@ -214,7 +215,9 @@ async fn a_chip_the_frame_dilutes_opens_an_impulse_at_its_onset() {
         .observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ);
     // The 20 ms frame mean dilutes the chip below the frame bar.
     assert!(!node_frame.relatively_loud);
-    assert_eq!(node_frame.onset_offset_seconds, Some(160.0 / f64::from(FIXTURE_SAMPLE_RATE_HZ)));
+    // The block onset places impulse windows only; broadband keeps none.
+    assert_eq!(node_frame.impulse_onset_offset_seconds, Some(160.0 / f64::from(FIXTURE_SAMPLE_RATE_HZ)));
+    assert_eq!(node_frame.onset_offset_seconds, None);
     let opening = worker.impulse_family_trigger_opening(&gate_key, 1_000_000_000, evidence_for(&frame, &layout));
     assert_eq!(opening, Some(LocalizationTriggerSource::Impulse));
     assert_eq!(opening.unwrap().attempt_kind(), SolveAttemptKind::EventTriggerImpulse);
@@ -259,6 +262,7 @@ async fn a_loud_frame_belongs_to_the_broadband_trigger_and_a_disabled_family_kee
     let frame = chip_frame(9_001, 160);
     let node_frame = disabled.localization_trigger.observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ);
     assert_eq!(node_frame.onset_offset_seconds, None);
+    assert_eq!(node_frame.impulse_onset_offset_seconds, None);
     assert_eq!(disabled.localization_trigger.take_impulse_frame_evidence(NODE), None);
 }
 
@@ -268,6 +272,7 @@ fn onset_centred_places_the_tight_window_on_the_onset_and_broadband_is_unchanged
     let node_frame = NodeFrameTrigger {
         relatively_loud: false,
         onset_offset_seconds: Some(0.005),
+        impulse_onset_offset_seconds: Some(0.005),
         frame_seconds: 0.02,
     };
     let frame_end_ns: i128 = 10_000_000_000;
@@ -318,4 +323,32 @@ fn trigger_open_to_close_has_no_impulse_placement() {
     assert_eq!(onset_to_solve_center_seconds(SolveSpanPolicy::TriggerOpenToClose, 0.04), None);
     assert_eq!(onset_to_solve_center_seconds(SolveSpanPolicy::FixedWindow, 0.04), Some(0.02));
     assert_eq!(onset_to_solve_center_seconds(SolveSpanPolicy::OnsetCentred, 0.04), Some(0.0));
+}
+
+#[test]
+fn an_impulse_block_onset_does_not_move_an_absolute_or_cadence_window() {
+    let config = impulse_config(true);
+    // The block fired, the frame bar did not: only the impulse onset is known.
+    let node_frame = NodeFrameTrigger {
+        relatively_loud: false,
+        onset_offset_seconds: None,
+        impulse_onset_offset_seconds: Some(0.005),
+        frame_seconds: 0.02,
+    };
+    let frame_end_ns: i128 = 10_000_000_000;
+    let buffered_center_ns: i128 = 77;
+    for trigger in [LocalizationTriggerSource::AbsoluteRms, LocalizationTriggerSource::ContinuousSourceCadence] {
+        let placement =
+            family_event_solve_window_placement(Some(trigger), node_frame, frame_end_ns, buffered_center_ns, &config, true);
+        assert_eq!(placement.center_time_ns, buffered_center_ns, "{trigger:?}");
+    }
+    let impulse = family_event_solve_window_placement(
+        Some(LocalizationTriggerSource::Impulse),
+        node_frame,
+        frame_end_ns,
+        buffered_center_ns,
+        &config,
+        true,
+    );
+    assert_eq!(impulse.center_time_ns, frame_end_ns - 15_000_000);
 }

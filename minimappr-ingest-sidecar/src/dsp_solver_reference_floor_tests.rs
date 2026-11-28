@@ -77,3 +77,35 @@ fn no_active_channel_leaves_only_the_absolute_level() {
     );
     assert_eq!(floor, SolverReferenceChannelFloor::default());
 }
+
+#[test]
+fn only_impulse_solves_judge_the_loudest_block_and_sustained_skips_the_relative_bar() {
+    let mut config = DspWorkerConfig::default();
+    config
+        .detector_families
+        .policies
+        .policies
+        .get_mut(&DetectorFamily::Impulse)
+        .unwrap()
+        .enabled = true;
+    let block_seconds = config.localization_solve.localization_trigger_short_block_seconds;
+    assert_eq!(
+        solver_reference_level_short_block_seconds(&config, DetectorFamily::Impulse),
+        Some(block_seconds)
+    );
+    for family in [
+        DetectorFamily::Broadband,
+        DetectorFamily::SustainedNarrowband,
+        DetectorFamily::ContinuousSource,
+    ] {
+        assert_eq!(solver_reference_level_short_block_seconds(&config, family), None, "{family:?}");
+    }
+    let impulse_disabled = DspWorkerConfig::default();
+    assert_eq!(
+        solver_reference_level_short_block_seconds(&impulse_disabled, DetectorFamily::Impulse),
+        None
+    );
+    assert!(solver_floor_judges_noise_floor_relative(DetectorFamily::Broadband));
+    assert!(solver_floor_judges_noise_floor_relative(DetectorFamily::Impulse));
+    assert!(!solver_floor_judges_noise_floor_relative(DetectorFamily::SustainedNarrowband));
+}

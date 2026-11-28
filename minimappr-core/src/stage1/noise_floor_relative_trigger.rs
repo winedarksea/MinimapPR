@@ -18,8 +18,11 @@
 //! OR'd with the frame decision; the floor always follows the frame level.
 //! Same semantics as the Python reference. The block test itself is
 //! `short_block_excess_decision` (plan 2A): `observe_with_decision` reports it
-//! apart from the frame decision so the impulse family can open on it alone,
-//! and its fluctuation allowance is seeded by a running mean during warm-up.
+//! apart from the frame decision so the impulse family can open on it alone.
+//! Both fluctuation allowances (frame and block) are seeded by a running mean
+//! until they have seen `rise_seconds` of frames: from 0 dB on a 20 s one-pole
+//! they let rain's peaks meet a bare `snr_db` bar for tens of seconds after a
+//! (re)start.
 
 use std::collections::BTreeMap;
 
@@ -54,6 +57,8 @@ struct NodeFloorState {
     observed_seconds: f64,
     /// Slow mean of max(level − floor, 0) over non-triggering frames.
     mean_excess_db: f64,
+    /// Seconds of frames fed into `mean_excess_db` (warm-up seeding).
+    excess_fed_seconds: f64,
     /// Same, for the loudest short block (only fed when the caller passes one).
     mean_short_block_excess_db: f64,
     /// Seconds of frames fed into `mean_short_block_excess_db` (warm-up seeding).
@@ -192,6 +197,7 @@ impl NoiseFloorRelativeTrigger {
                     floor_db: frame_level_db,
                     observed_seconds: frame_seconds,
                     mean_excess_db: 0.0,
+                    excess_fed_seconds: 0.0,
                     mean_short_block_excess_db: 0.0,
                     short_block_excess_fed_seconds: 0.0,
                     last_used_sequence: sequence,
@@ -224,9 +230,18 @@ impl NoiseFloorRelativeTrigger {
         let time_constant = if excess_db < 0.0 { config.fall_seconds } else { config.rise_seconds };
         state.floor_db += one_pole_smoothing(step_seconds, time_constant) * excess_db;
         let short_block_fired = short_block.is_some_and(|decision| decision.fired);
-        if !(frame_triggered || short_block_fired) {
-            let excess_smoothing = one_pole_smoothing(step_seconds, config.rise_seconds);
+        // Each allowance learns from the frames its own test did not fire on:
+        // a frame whose only a short block fired is still a quiet frame for
+        // the frame statistic. Skipping it there (as before) left rain clicks
+        // out of the frame fluctuation, so merely measuring blocks (impulse
+        // family on) lowered the broadband bar in rain (offline 76.9 -> 80/h).
+        if !frame_triggered {
+            state.excess_fed_seconds += step_seconds;
+            let excess_smoothing =
+                bootstrapped_excess_smoothing(step_seconds, config.rise_seconds, state.excess_fed_seconds);
             state.mean_excess_db += excess_smoothing * (excess_db.max(0.0) - state.mean_excess_db);
+        }
+        if !(frame_triggered || short_block_fired) {
             if let Some(decision) = short_block {
                 state.short_block_excess_fed_seconds += step_seconds;
                 let block_smoothing = bootstrapped_excess_smoothing(

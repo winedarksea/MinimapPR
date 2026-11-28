@@ -69,12 +69,18 @@ pub(crate) fn continuous_source_trigger_open_evidence(
 }
 
 impl DspWorker {
-    /// Call site: `resolve_buffered_manifest_timing_gates`.
+    /// Call site: `resolve_buffered_manifest_timing_gates`, last in the
+    /// family precedence. `earlier_solve_opened`: broadband, impulse or
+    /// sustained opened a solve on this frame. That solve is the frame's fix,
+    /// so the scheduler re-phases on it instead of consuming its slot on a
+    /// cadence solve that never dispatches (a lost slot would skip a whole
+    /// period). Python's dispatcher passes the same flag.
     pub(super) fn continuous_source_cadence_opening(
         &mut self,
         gate_key: &str,
         audio_end_ns: u128,
         evidence: LocalizationTriggerEvidence<'_>,
+        earlier_solve_opened: bool,
     ) -> Option<LocalizationTriggerSource> {
         let policy = self
             .config
@@ -86,12 +92,6 @@ impl DspWorker {
         let cadence_config = ContinuousSourceCadenceConfig::from_policy(policy)?;
         let level_evidence =
             continuous_source_trigger_open_evidence(self.config.localization_rms_gate, &evidence);
-        // Pure re-evaluation of the broadband gate (the dispatch path already
-        // asked it this frame; it commits nothing).
-        let broadband_opens = level_evidence
-            && self
-                .localization_trigger_opening(gate_key, audio_end_ns, evidence)
-                .is_some();
         // The sustained family saw this frame first (dispatch precedence).
         let trigger_open_evidence =
             level_evidence || self.sustained_narrowband_call_is_open(gate_key);
@@ -103,7 +103,7 @@ impl DspWorker {
             .observe(ContinuousSourceCadenceFrame {
                 audio_ns: audio_end_ns,
                 trigger_open_evidence,
-                other_solve_opened: broadband_opens,
+                other_solve_opened: earlier_solve_opened,
             });
         decision
             .cadence_solve_due

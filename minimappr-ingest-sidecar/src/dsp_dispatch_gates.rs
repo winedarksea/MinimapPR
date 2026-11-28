@@ -155,10 +155,24 @@ impl DspWorker {
                 };
             let continuous_source_trigger =
                 if continuous_source_enabled {
-                    self.continuous_source_cadence_opening(gate_key, audio_end_ns, trigger_evidence)
+                    self.continuous_source_cadence_opening(
+                        gate_key,
+                        audio_end_ns,
+                        trigger_evidence,
+                        broadband_trigger.is_some()
+                            || impulse_trigger.is_some()
+                            || sustained_narrowband_trigger.is_some(),
+                    )
                 } else {
                     None
                 };
+            // A closed call that loses the frame to an earlier source is not
+            // solved, so it must not become the family's same-event anchor.
+            if sustained_narrowband_trigger.is_some()
+                && (broadband_trigger.is_some() || impulse_trigger.is_some())
+            {
+                self.discard_pending_sustained_narrowband_call(gate_key);
+            }
             broadband_trigger
                 .or(impulse_trigger)
                 .or(sustained_narrowband_trigger)

@@ -106,6 +106,59 @@ def test_every_family_sees_every_frame_and_precedence_follows_the_sidecar() -> N
     assert impulse.forgotten == cadence.forgotten == ["node-a"]
 
 
+def test_later_families_see_that_an_earlier_family_won_the_frame() -> None:
+    impulse = _ScriptedFamily(DetectorFamily.IMPULSE, {NS: DetectorFamilyCandidate(DetectorFamily.IMPULSE, NS)})
+    cadence = _ScriptedFamily(DetectorFamily.CONTINUOUS_SOURCE)
+    dispatcher = _dispatcher([impulse, cadence])
+    dispatcher.observe_frame(_frame("node-a", NS), broadband_triggered=False)
+    dispatcher.observe_frame(_frame("node-a", 2 * NS), broadband_triggered=False)
+    dispatcher.observe_frame(_frame("node-a", 3 * NS), broadband_triggered=True)
+    # The impulse opening on the first frame re-phases the cadence like a broadband trigger.
+    assert [frame.earlier_solve_opened for frame in cadence.seen_frames] == [True, False, True]
+    assert [frame.earlier_solve_opened for frame in impulse.seen_frames] == [False, False, True]
+
+
+def test_cadence_re_phases_on_a_solve_an_earlier_family_opened() -> None:
+    from minimappr.core.continuous_source_cadence import IngestContinuousSourceCadence
+    from minimappr.core.ingest_detector_family_adapters import ContinuousSourceIngestFamily
+
+    enables = DetectorFamilyEnables(impulse=True, sustained_narrowband=False, continuous_source=True)
+    policy_set = resolve_detector_family_policies({}, enables)
+    cadence_seconds = policy_set.policy(DetectorFamily.CONTINUOUS_SOURCE).cadence_seconds
+    cadence = ContinuousSourceIngestFamily(
+        IngestContinuousSourceCadence.from_policy_set(policy_set), solve_window_seconds=0.25
+    )
+    frame_ns = int(0.02 * NS)
+    # Off the cadence grid (opened at 1 s: slots every cadence from there).
+    impulse_frame_ns = 10_260_000_000
+    impulse = _ScriptedFamily(
+        DetectorFamily.IMPULSE, {impulse_frame_ns: DetectorFamilyCandidate(DetectorFamily.IMPULSE, impulse_frame_ns)}
+    )
+    dispatcher = IngestDetectorFamilyDispatcher(
+        policy_set=policy_set, same_event_gate=same_event_gate_from_settings(_settings()), families=[impulse, cadence]
+    )
+    openings = []
+    for frame_end_ns in range(NS, 14 * NS, frame_ns):
+        frame = IngestDetectorFamilyFrame(
+            node_id="node-a",
+            channels=np.zeros((4, FRAME_SAMPLES), dtype=np.float32),
+            sample_rate_hz=SAMPLE_RATE_HZ,
+            frame_end_time_ns=frame_end_ns,
+            node_position_m=(0.0, 0.0, 0.0),
+            time_quality="gps_locked",
+            broadband_level_open=True,
+        )
+        opening = dispatcher.observe_frame(frame, broadband_triggered=False)
+        if opening is not None:
+            openings.append((frame_end_ns, opening.detector_family))
+    cadence_times = [ns for ns, family in openings if family is DetectorFamily.CONTINUOUS_SOURCE]
+    assert (impulse_frame_ns, DetectorFamily.IMPULSE) in openings
+    # The impulse solve is a fix: the grid re-phases on it (as on a broadband
+    # trigger), so the next cadence fix is one cadence after it, not the old slot.
+    next_cadence_ns = min(ns for ns in cadence_times if ns > impulse_frame_ns)
+    assert (next_cadence_ns - impulse_frame_ns) / NS == pytest.approx(cadence_seconds, abs=0.021)
+
+
 def test_continuous_source_policy_may_not_start_a_track() -> None:
     cadence = _ScriptedFamily(
         DetectorFamily.CONTINUOUS_SOURCE, {NS: DetectorFamilyCandidate(DetectorFamily.CONTINUOUS_SOURCE, NS)}
