@@ -70,6 +70,10 @@ pub(super) fn build_frame(
         return None;
     }
     let start = start as usize;
+    let correlation_band_max_hz = config.correlation_band_max_hz.map_or(onset.band_max_hz, |ceiling| onset.band_max_hz.min(ceiling));
+    if correlation_band_max_hz <= onset.band_min_hz {
+        return None;
+    }
     let energy = |sensor: &String| {
         input.sensor_signals[sensor][start..start + frame_samples]
             .iter()
@@ -107,7 +111,7 @@ pub(super) fn build_frame(
         let settings = CorrelationSettings {
             sample_rate_hz: input.sample_rate_hz,
             band_min_hz: onset.band_min_hz,
-            band_max_hz: onset.band_max_hz,
+            band_max_hz: correlation_band_max_hz,
             interpolation_factor: input.interpolation_factor,
             narrowband_bandwidth_hz: config.narrowband_bandwidth_hz,
             allow_envelope: baseline_m > COMPACT_ARRAY_MAX_APERTURE_M,

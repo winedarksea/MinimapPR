@@ -46,6 +46,8 @@ pub struct LowpassFirSpecification {
 /// Field clip anti-alias lowpass: flat to 10.5 kHz, >= 90 dB down from
 /// 12.5 kHz, so 13 kHz+ ranging chirps cannot alias into the 8-12 kHz upper
 /// bird band after decimation. Passes DC (sub-100 Hz drone energy survives).
+/// Chirps starting at 12 kHz (the 2026-11-26 band) leak their own spectral
+/// skirt below 12 kHz instead; the phone localizer caps correlation under it.
 pub const FIELD_CLIP_ANTI_ALIAS_LOWPASS_SPECIFICATION: LowpassFirSpecification =
     LowpassFirSpecification {
         input_sample_rate_hz: FIELD_DEVICE_CLOCK_SAMPLE_RATE_HZ as f64,

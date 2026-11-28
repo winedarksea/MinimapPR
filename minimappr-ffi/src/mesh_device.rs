@@ -313,10 +313,10 @@ impl FieldMeshDevice {
             abandon_after_listen_ms: ROUND_ABANDON_AFTER_LISTEN_MS,
         };
         let node_id = NodeId(setup.node_id);
-        let localizer = OnsetClipSetLocalizer::new(OnsetClipLocalizerConfig {
-            sound_speed_mps: config.island_sync.sound_speed_mps,
-            ..OnsetClipLocalizerConfig::default()
-        });
+        let localizer = OnsetClipSetLocalizer::new(
+            OnsetClipLocalizerConfig { sound_speed_mps: config.island_sync.sound_speed_mps, ..OnsetClipLocalizerConfig::default() }
+                .below_chirp_band(config.scheduler.chirp_band_hz),
+        );
         let local_ms = (local_now_ns.max(0) / NANOSECONDS_PER_MILLISECOND) as u64;
         let (host, node, host_actions) = if is_host {
             let (host, host_actions) = FieldHostStateMachine::new_session(

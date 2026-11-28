@@ -69,6 +69,16 @@ pub struct OnsetClipLocalizerConfig {
     /// ≈ 2, so a goodness-of-fit test cannot reject them. Well under the
     /// 10 dB Stage-1 trigger, so faint long-range calls are not gated out.
     pub minimum_loudest_node_band_snr_db: f64,
+    /// `below_chirp_band` caps correlation this far under the chirp band's
+    /// low edge. A sweep starting at 12 kHz with a 10% Tukey taper emits a
+    /// spectral skirt below its band (−18 dB at 11.5–12 kHz, −32 dB at
+    /// 11–11.5 kHz, re peak) that the clip decimator rightly passes: the own
+    /// chirp read +35–60 dB over the floor at 10–12 kHz on every phone's clip
+    /// (2026-11-27 triangle), where the ML correlation weight let those
+    /// frames outweigh call frames ~1000:1. Subtracting the known chirp
+    /// removed only ~13 dB (speaker nonlinearity). With 2.0 kHz the skirt
+    /// still made a phantom at 9.5–10 kHz in the synthetic round test.
+    pub chirp_band_guard_hz: f64,
 }
 
 impl Default for OnsetClipLocalizerConfig {
@@ -87,7 +97,22 @@ impl Default for OnsetClipLocalizerConfig {
             source_height_band_above_ground_m: [0.0, 20.0],
             minimum_contributing_nodes: 3,
             minimum_loudest_node_band_snr_db: OnsetClusteringConfig::default().active_band_snr_db,
+            chirp_band_guard_hz: 2_500.0,
         }
+    }
+}
+
+impl OnsetClipLocalizerConfig {
+    /// This config for a session whose ranging chirps sweep `chirp_band_hz`:
+    /// every frame correlates only below `chirp_band_guard_hz` under the chirp
+    /// band, so a leaked sweep frame has no band left and drops out.
+    /// Post-detection rounds land in call windows by design. Onset detection
+    /// keeps its full band: moving its log-spaced sub-bands reshuffles which
+    /// onsets a call yields (measured: one call then split into two clusters).
+    pub fn below_chirp_band(mut self, chirp_band_hz: [f32; 2]) -> Self {
+        let ceiling_hz = f64::from(chirp_band_hz[0]) - self.chirp_band_guard_hz;
+        self.onset.correlation_band_max_hz = Some(self.onset.correlation_band_max_hz.map_or(ceiling_hz, |current| current.min(ceiling_hz)));
+        self
     }
 }
 

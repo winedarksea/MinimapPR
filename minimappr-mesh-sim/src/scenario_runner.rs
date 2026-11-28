@@ -84,7 +84,8 @@ impl ScenarioRun {
                 let audio = render_session_audio(&world, spec.duration_s, &spec.audio)
                     .unwrap_or_else(|error| panic!("{} seed {seed}: audio mode cannot render: {error}", spec.name));
                 world.rendered_audio = Some(audio);
-                let config = OnsetClipLocalizerConfig { sound_speed_mps: spec.mesh.island_sync.sound_speed_mps, ..OnsetClipLocalizerConfig::default() };
+                let config = OnsetClipLocalizerConfig { sound_speed_mps: spec.mesh.island_sync.sound_speed_mps, ..OnsetClipLocalizerConfig::default() }
+                    .below_chirp_band(spec.mesh.scheduler.chirp_band_hz);
                 SimulatedClipLocalizer::Audio(Box::new(AudioClipLocalizer::new(std::sync::Arc::new(world.clone()), config, &spec.audio)))
             }
         };

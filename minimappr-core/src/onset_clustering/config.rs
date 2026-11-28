@@ -22,6 +22,11 @@ pub struct OnsetClusteringConfig {
     pub frame_pre_roll_seconds: f64,
     pub narrowband_bandwidth_hz: f64,
     pub frame_max_intra_node_weight_share: f64,
+    /// Ceiling on every frame's correlation band; onset detection keeps the
+    /// full band. A frame wholly above it is dropped. None (server default)
+    /// correlates each onset's own band. Phone meshes set it under their
+    /// ranging-chirp band (`OnsetClipLocalizerConfig::below_chirp_band`).
+    pub correlation_band_max_hz: Option<f64>,
     // --- SRP grid ---
     pub srp_azimuth_step_deg: f64,
     pub srp_elevation_step_deg: f64,
@@ -82,6 +87,7 @@ impl Default for OnsetClusteringConfig {
             frame_pre_roll_seconds: 0.01,
             narrowband_bandwidth_hz: 300.0,
             frame_max_intra_node_weight_share: 0.35,
+            correlation_band_max_hz: None,
             srp_azimuth_step_deg: 2.0,
             srp_elevation_step_deg: 10.0,
             srp_grid_min_range_m: 1.0,

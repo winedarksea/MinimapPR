@@ -25,6 +25,23 @@ struct TestCall {
     sweep_hz: (f64, f64),
 }
 
+/// A ranging chirp: the session's real waveform at the device rate.
+struct TestChirp {
+    emission_s: f64,
+    position_m: [f64; 3],
+    samples: Vec<f32>,
+}
+
+impl TestChirp {
+    fn sample(&self, time_since_emission_s: f64) -> f64 {
+        let index = (time_since_emission_s * DEVICE_SAMPLE_RATE_HZ).round();
+        if index < 0.0 {
+            return 0.0;
+        }
+        self.samples.get(index as usize).map_or(0.0, |sample| f64::from(*sample))
+    }
+}
+
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
@@ -72,7 +89,7 @@ fn phone_clock(index: usize) -> NodeClockMapping {
 }
 
 /// One phone's clip of the reference window, rendered on its own clock.
-fn render_clip(index: usize, calls: &[TestCall], window_start_s: f64, silent: bool) -> ClipLocalizationInput {
+fn render_clip(index: usize, calls: &[TestCall], chirps: &[TestChirp], window_start_s: f64, silent: bool) -> ClipLocalizationInput {
     let clock = phone_clock(index);
     let position = PHONES_M[index];
     let first_device = clock.node_sample_index_from_reference_seconds(window_start_s - BUFFER_MARGIN_S);
@@ -86,13 +103,21 @@ fn render_clip(index: usize, calls: &[TestCall], window_start_s: f64, silent: bo
             let signal: f64 = if silent {
                 0.0
             } else {
-                calls
+                let call_signal: f64 = calls
                     .iter()
                     .map(|call| {
                         let range = distance(call.position_m, position);
                         SOURCE_AMPLITUDE_AT_1M / range.max(1.0) * call_sample(call, true_time - call.emission_s - range / SOUND_SPEED_MPS)
                     })
-                    .sum()
+                    .sum();
+                let chirp_signal: f64 = chirps
+                    .iter()
+                    .map(|chirp| {
+                        let range = distance(chirp.position_m, position);
+                        SOURCE_AMPLITUDE_AT_1M / range.max(1.0) * chirp.sample(true_time - chirp.emission_s - range / SOUND_SPEED_MPS)
+                    })
+                    .sum();
+                call_signal + chirp_signal
             };
             ((signal + NOISE_RMS * noise.gaussian()) * 32_767.0).round().clamp(-32_768.0, 32_767.0) as i16
         })
@@ -119,6 +144,10 @@ fn render_clip(index: usize, calls: &[TestCall], window_start_s: f64, silent: bo
 }
 
 fn request_for(calls: &[TestCall], centre_s: f64, silent_nodes: &[usize]) -> CallLocalizationRequest {
+    request_with_chirps(calls, &[], centre_s, silent_nodes)
+}
+
+fn request_with_chirps(calls: &[TestCall], chirps: &[TestChirp], centre_s: f64, silent_nodes: &[usize]) -> CallLocalizationRequest {
     let window_start_s = centre_s - HALF_WINDOW_S;
     CallLocalizationRequest {
         call_id: 7,
@@ -126,7 +155,7 @@ fn request_for(calls: &[TestCall], centre_s: f64, silent_nodes: &[usize]) -> Cal
         classifying_node: NodeId(0),
         centre_reference_s: centre_s,
         half_window_s: HALF_WINDOW_S,
-        clips: (0..PHONES_M.len()).map(|index| render_clip(index, calls, window_start_s, silent_nodes.contains(&index))).collect(),
+        clips: (0..PHONES_M.len()).map(|index| render_clip(index, calls, chirps, window_start_s, silent_nodes.contains(&index))).collect(),
         chirality_confidence: None,
         chirality_locked: false,
         region_context: None,
@@ -234,3 +263,56 @@ fn classifier_callback_sees_the_classifying_nodes_audio() {
     assert_eq!(masked, 0.0);
 }
 
+
+const CHIRP_BAND_HZ: [f32; 2] = [12_000.0, 18_000.0];
+
+/// One ranging round in the window: every phone plays the session's real
+/// chirp in turn, its speaker 10 cm from its microphone.
+fn chirp_round(first_emission_s: f64) -> Vec<TestChirp> {
+    use crate::sync::chirp_waveform::{generate_up_down_chirp, ChirpBand, SweepLaw};
+    const SLOT_S: f64 = 0.25;
+    const CHIRP_DURATION_S: f64 = 0.05;
+    let waveform = generate_up_down_chirp(
+        ChirpBand { low_hz: f64::from(CHIRP_BAND_HZ[0]), high_hz: f64::from(CHIRP_BAND_HZ[1]) },
+        CHIRP_DURATION_S,
+        SweepLaw::HyperbolicFm,
+        DEVICE_SAMPLE_RATE_HZ,
+    );
+    PHONES_M
+        .iter()
+        .enumerate()
+        .map(|(slot, phone)| TestChirp {
+            emission_s: first_emission_s + SLOT_S * slot as f64,
+            position_m: [phone[0] + 0.1, phone[1], phone[2]],
+            samples: waveform.samples.clone(),
+        })
+        .collect()
+}
+
+fn localizer_below_chirp_band() -> OnsetClipSetLocalizer {
+    OnsetClipSetLocalizer::new(
+        OnsetClipLocalizerConfig { sound_speed_mps: SOUND_SPEED_MPS, ..OnsetClipLocalizerConfig::default() }.below_chirp_band(CHIRP_BAND_HZ),
+    )
+}
+
+/// Post-detection rounds land in call windows by design. Each sweep's
+/// spectral skirt reaches below 12 kHz into the clip band; correlated there,
+/// a round alone made two "sources" sitting on phones 0 and 2.
+#[test]
+fn a_chirp_round_alone_is_not_a_source() {
+    let request = request_with_chirps(&[], &chirp_round(EMISSION_S - 0.3), EMISSION_S + 0.3, &[]);
+    let localizer = localizer_below_chirp_band();
+    assert_eq!(localizer.config.onset.correlation_band_max_hz, Some(9_500.0));
+    let result = localizer.localize_window(&request);
+    assert!(result.is_err(), "chirp round localized as {:?}", result.map(|clusters| clusters.iter().map(|c| c.cluster.fix.position_m).collect::<Vec<_>>()));
+}
+
+#[test]
+fn a_bird_with_a_chirp_round_in_its_window_still_localizes() {
+    let bird = [4.0, 5.0, 6.0];
+    let calls = [TestCall { emission_s: EMISSION_S, position_m: bird, sweep_hz: (2_500.0, 4_000.0) }];
+    let request = request_with_chirps(&calls, &chirp_round(EMISSION_S - 0.3), EMISSION_S + 0.3, &[]);
+    let clusters = localizer_below_chirp_band().localize_window(&request).expect("fix");
+    let error = horizontal_error(&clusters[0].cluster.fix, bird);
+    assert!(error < 1.0, "error {error} m, fix {:?}", clusters[0].cluster.fix.position_m);
+}
