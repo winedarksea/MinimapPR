@@ -38,7 +38,9 @@ pub enum SolveAttemptKind {
     /// Sustained narrowband family: a long-integration band trigger opened (schema 2).
     EventTriggerSustainedNarrowband,
     /// Continuous-source cadence solve while a sustained trigger is open; may
-    /// update a track but never start one (schema 2).
+    /// update a track but not start one, except a provisional one when
+    /// `live_track_provisional_tracks_visible_enabled` is on
+    /// (`solve_track_start_policy.py`) (schema 2).
     ContinuousSourceCadence,
     /// One cluster of an onset-clustered analysis window; `onset_cluster` says which (schema 2).
     OnsetCluster,

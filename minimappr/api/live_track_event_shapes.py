@@ -3,18 +3,19 @@
 The frontend's ``LiveEvent`` (``minimappr-frontend/src/state.rs``) is
 ``#[serde(tag = "type", rename_all = "snake_case")]`` with newtype variants, so
 a variant's struct is deserialized from the *same* JSON object as the tag:
-fields must sit flat at the top level next to ``"type"``. Today the backend
-emits ``{"type": "track_updated", "track": {...}}``, which matches no variant
-and falls through to ``LiveEvent::Unknown``; every live track update is
-silently dropped and the map only moves on the 3 s REST poll.
+fields must sit flat at the top level next to ``"type"``. The older
+``{"type": "track_updated", "track": {...}}`` shape matches no variant and falls
+through to ``LiveEvent::Unknown``. It is still emitted by the split-mode DB poll
+in ``main.py`` (only when the live relay is off) and by BLE tracking
+(``core/ble_tracking.py``); those updates reach the map on the REST poll only.
 
 ``Track`` (``state/models.rs``) declares serde aliases (``track_id``/``id``,
 ``last_update_ns``/``last_seen_ns``, ``sensor_count``/``update_count``). serde
 rejects an object carrying both a field and its alias as a duplicate field, so
 these builders emit only the canonical names.
 
-``track_removed`` has no frontend variant yet (plan 3C adds ``TrackRemoved``);
-until then it lands in ``LiveEvent::Unknown``, which is harmless.
+``track_removed`` deserializes into the frontend's ``LiveEvent::TrackRemoved``
+(plan 3C).
 
 Pinned by ``tests/test_live_track_event_shape.py`` against the Rust sources.
 """

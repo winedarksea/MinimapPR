@@ -8,9 +8,11 @@ labels under ``aerial`` (``core/taxonomy.py``) and the tracker reads
 With the flag off, ``aerial`` resolves like any unlisted category (the base
 values), exactly as before.
 
-``TrackingConfig.stale_seconds_for`` / ``process_noise_for`` (config.py) do not
-know ``aerial`` yet; the tracker resolves per-category values through the two
-functions here, which handle ``aerial`` and delegate everything else.
+``TrackingConfig.stale_seconds_for`` / ``process_noise_for`` (config.py) resolve
+``aerial`` themselves (same flag, same 0-inherits-base rule). The tracker still
+goes through the two functions here because it also accepts duck-typed configs
+(injected test configs, ``SimpleNamespace``) that carry the aerial fields but no
+per-category resolver; for a real ``TrackingConfig`` both paths agree.
 """
 
 from __future__ import annotations
