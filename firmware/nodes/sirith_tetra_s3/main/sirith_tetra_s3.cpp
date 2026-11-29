@@ -154,6 +154,7 @@ mmpr::EspI2sTdmConfig makeTdmConfig() {
   config.i2sPort = nodecfg::kI2sPort;
   config.captureTaskCoreId = nodecfg::kCaptureTaskCore;
   config.captureTaskPriority = nodecfg::kCaptureTaskPriority;
+  config.wireSampleFormat = nodecfg::kWireAudioSampleFormat;
   return config;
 }
 
@@ -202,7 +203,8 @@ mmpr::NodeRunner gRunner(
     nodecfg::kUsePublishBatchByteBudget,
     nodecfg::kAudioQueueSlots,
     nodecfg::kPublishBatchMaxRetries,
-    nodecfg::kEnableClockHoldoverMaintenance);
+    nodecfg::kEnableClockHoldoverMaintenance,
+    nodecfg::kWireAudioSampleFormat);
 
 mmpr::EspNodeStatsServerConfig makeStatsConfig() {
   mmpr::EspNodeStatsServerConfig config;
@@ -287,16 +289,19 @@ void runnerTask(void* /*context*/) {
 
 void logDerivedConfig() {
   ESP_LOGI(kTag,
-           "audio %u Hz x%u ch frame=%u ring=%u queue=%u batch=%u timeout=%u ms",
+           "audio %u Hz x%u ch frame=%u ring=%u queue=%u (%u ms) batch=%u timeout=%u ms wire_bits=%u",
            static_cast<unsigned>(nodecfg::kActiveAudioSampleRateHz),
            static_cast<unsigned>(nodecfg::kActiveAudioChannels),
            static_cast<unsigned>(nodecfg::kActiveAudioFrameSamples),
            static_cast<unsigned>(nodecfg::kAudioRingFrames),
            static_cast<unsigned>(nodecfg::kAudioQueueSlots),
+           static_cast<unsigned>(nodecfg::kAudioQueueDepthMs),
            static_cast<unsigned>(nodecfg::kPublishBatchFrames),
-           static_cast<unsigned>(nodecfg::kHttpTimeoutMs));
+           static_cast<unsigned>(nodecfg::kHttpTimeoutMs),
+           static_cast<unsigned>(nodecfg::kWireAudioSampleFormat.bitsPerSample));
   const uint32_t bitsPerSecond = nodecfg::kActiveAudioSampleRateHz *
-                                 nodecfg::kActiveAudioChannels * 16u;
+                                 nodecfg::kActiveAudioChannels *
+                                 static_cast<uint32_t>(nodecfg::kWireAudioSampleFormat.bitsPerSample);
   ESP_LOGI(kTag, "audio payload %u kbit/s (assumed uplink floor %u kbit/s)",
            static_cast<unsigned>(bitsPerSecond / 1000u),
            static_cast<unsigned>(nodecfg::kAssumedFloorKbitPerSec));

@@ -11,6 +11,11 @@ from typing import Any, Optional
 import numpy as np
 
 from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
+from minimappr.core.sample_timeline_mapping import (
+    NANOSECONDS_PER_SECOND,
+    SampleTimelineMapping,
+    round_divide_half_away_from_zero,
+)
 from minimappr.core.synchronized_window_skips import SampleRateMismatch
 from minimappr.core.timeline_discipline import BufferTimelineDiscipline, TimelineDisciplinePolicy
 
@@ -119,6 +124,8 @@ class _BufferState:
     timeline_origin_ns: int | None
     timeline_origin_sample_index: int
     start_time_ns: int | None
+    # Fitted crystal rate offset (plan 4F); 0 = the nominal rate.
+    timeline_rate_offset_ppb: int
 
 
 def _empty_buffer_state() -> _BufferState:
@@ -129,6 +136,18 @@ def _empty_buffer_state() -> _BufferState:
         timeline_origin_ns=None,
         timeline_origin_sample_index=0,
         start_time_ns=None,
+        timeline_rate_offset_ppb=0,
+    )
+
+
+def _state_timeline(state: _BufferState, sample_rate_hz: int) -> SampleTimelineMapping:
+    if state.timeline_origin_ns is None:
+        raise ValueError("SensorStreamBuffer timeline origin is not initialized")
+    return SampleTimelineMapping(
+        origin_time_ns=state.timeline_origin_ns,
+        origin_sample_index=state.timeline_origin_sample_index,
+        sample_rate_hz=sample_rate_hz,
+        rate_offset_ppb=state.timeline_rate_offset_ppb,
     )
 
 
@@ -175,6 +194,11 @@ class SensorStreamBuffer:
     @property
     def timeline_drift_slew_count(self) -> int:
         return 0 if self._timeline_discipline is None else self._timeline_discipline.drift_slew_count
+
+    @property
+    def timeline_rate_fit_count(self) -> int:
+        """Fitted-rate replacements of the timeline (plan 4F)."""
+        return 0 if self._timeline_discipline is None else self._timeline_discipline.rate_fit_count
 
     @property
     def samples(self) -> np.ndarray:
@@ -329,26 +353,23 @@ class SensorStreamBuffer:
         merged[incoming_offset : incoming_offset + samples.size] = samples
         merged_coverage[incoming_offset : incoming_offset + samples.size] = True
 
-        timeline_origin_ns = state.timeline_origin_ns
+        timeline = _state_timeline(state, self.sample_rate_hz)
         if self._timeline_discipline is not None and not timeline_on_packet_time:
             self._timeline_discipline.reset()
-        elif (
-            self._timeline_discipline is not None
-            and frame_timeline_residual_ns is not None
-            and timeline_origin_ns is not None
-        ):
-            timeline_origin_ns += self._timeline_discipline.origin_shift_ns(
+        elif self._timeline_discipline is not None and frame_timeline_residual_ns is not None:
+            timeline = self._timeline_discipline.corrected_timeline(
+                timeline=timeline,
                 start_sample_index=incoming_start_sample_index,
                 packet_timestamp_ns=start_time_ns,
-                frame_residual_ns=frame_timeline_residual_ns,
             )
         merged_state = _BufferState(
             samples=merged,
             coverage=merged_coverage,
             buffer_start_sample_index=merged_start_sample_index,
-            timeline_origin_ns=timeline_origin_ns,
-            timeline_origin_sample_index=state.timeline_origin_sample_index,
+            timeline_origin_ns=timeline.origin_time_ns,
+            timeline_origin_sample_index=timeline.origin_sample_index,
             start_time_ns=None,
+            timeline_rate_offset_ppb=timeline.rate_offset_ppb,
         )
         self._state = self._pruned(
             replace(merged_state, start_time_ns=self._sample_index_to_time_ns(merged_state, merged_start_sample_index)),
@@ -375,6 +396,36 @@ class SensorStreamBuffer:
             shifted, start_time_ns=self._sample_index_to_time_ns(shifted, shifted.buffer_start_sample_index)
         )
 
+    def apply_timeline_mapping(self, mapping: SampleTimelineMapping) -> None:
+        """Replace the timeline with a fitted one (new origin and rate, same
+        audio). Mirror of the Rust ``apply_timeline_mapping``: a no-op when
+        empty or for a mapping at another sample rate."""
+        state = self._state
+        if state.timeline_origin_ns is None or mapping.sample_rate_hz != self.sample_rate_hz:
+            return
+        refitted = replace(
+            state,
+            timeline_origin_ns=mapping.origin_time_ns,
+            timeline_origin_sample_index=mapping.origin_sample_index,
+            timeline_rate_offset_ppb=mapping.rate_offset_ppb,
+            start_time_ns=None,
+        )
+        self._state = replace(
+            refitted, start_time_ns=self._sample_index_to_time_ns(refitted, refitted.buffer_start_sample_index)
+        )
+
+    @property
+    def timeline_mapping(self) -> SampleTimelineMapping | None:
+        state = self._state
+        return None if state.timeline_origin_ns is None else _state_timeline(state, self.sample_rate_hz)
+
+    @property
+    def windowed_timeline_residual_ns(self) -> int | None:
+        """The discipline's windowed packet-vs-timeline residual (the measured
+        clock evidence the sidecar also reports); ``None`` before it is
+        measured, off packet time, or without a discipline policy."""
+        return None if self._timeline_discipline is None else self._timeline_discipline.windowed_residual_ns
+
     def _anchored_state(
         self,
         start_time_ns: int,
@@ -389,6 +440,8 @@ class SensorStreamBuffer:
             timeline_origin_ns=start_time_ns,
             timeline_origin_sample_index=anchor_sample_index,
             start_time_ns=start_time_ns,
+            # A fitted rate is the crystal's: it survives a re-anchor.
+            timeline_rate_offset_ppb=self._state.timeline_rate_offset_ppb,
         )
 
     def get_range(self, start_ns: int, end_ns: int) -> np.ndarray:
@@ -449,6 +502,7 @@ class SensorStreamBuffer:
             timeline_origin_ns=state.timeline_origin_ns,
             timeline_origin_sample_index=state.timeline_origin_sample_index,
             start_time_ns=self._sample_index_to_time_ns(state, pruned_start_sample_index),
+            timeline_rate_offset_ppb=state.timeline_rate_offset_ppb,
         )
 
     def get_window(self, center_time_ns: int, window_seconds: float) -> np.ndarray | None:
@@ -567,24 +621,13 @@ class SensorStreamBuffer:
         return state.coverage[start_offset_samples:end_offset_samples].copy()
 
     def _time_to_sample_index(self, state: _BufferState, time_ns: int) -> int:
-        if state.timeline_origin_ns is None:
-            raise ValueError("SensorStreamBuffer timeline origin is not initialized")
-        delta_ns = time_ns - state.timeline_origin_ns
-        return state.timeline_origin_sample_index + self._round_divide(delta_ns * self.sample_rate_hz, 1_000_000_000)
+        # At a zero rate offset this is exactly the pre-4F nominal arithmetic.
+        return _state_timeline(state, self.sample_rate_hz).sample_index_at_time_ns(time_ns)
 
     def _sample_index_to_time_ns(self, state: _BufferState, sample_index: int) -> int:
-        if state.timeline_origin_ns is None:
-            raise ValueError("SensorStreamBuffer timeline origin is not initialized")
-        return state.timeline_origin_ns + self._round_divide(
-            (sample_index - state.timeline_origin_sample_index) * 1_000_000_000,
-            self.sample_rate_hz,
-        )
+        return _state_timeline(state, self.sample_rate_hz).time_at_sample_index_ns(sample_index)
 
-    @staticmethod
-    def _round_divide(numerator: int, denominator: int) -> int:
-        if numerator >= 0:
-            return (numerator + denominator // 2) // denominator
-        return -((-numerator + denominator // 2) // denominator)
+    _round_divide = staticmethod(round_divide_half_away_from_zero)
 
 
 class MultiSensorBuffer:
@@ -720,7 +763,7 @@ class MultiSensorBuffer:
         the snapshotted numpy arrays alive even after pruning replaces them.
         """
         # ── Phase 1: snapshot under lock (cheap — just captures references) ───
-        # Each entry is (samples_ref, coverage_ref, buf_start_idx, sr, origin_ns, origin_sample_idx)
+        # Each entry is (samples_ref, coverage_ref, buf_start_idx, timeline)
         # or None when the sensor has no data.
         snapshots: list[Optional[tuple]] = []
         sample_rate_hz = 0
@@ -753,9 +796,8 @@ class MultiSensorBuffer:
                     buf_state.samples,                 # numpy ref — safe to read after unlock
                     buf_state.coverage,
                     buf_state.buffer_start_sample_index,
-                    buf.sample_rate_hz,
-                    buf_state.timeline_origin_ns,
-                    buf_state.timeline_origin_sample_index,
+                    # The buffer's own sample<->time line (fitted rate included).
+                    _state_timeline(buf_state, buf.sample_rate_hz),
                 ))
 
         # ── Phase 2: slice from snapshots — lock NOT held ─────────────────────
@@ -763,13 +805,9 @@ class MultiSensorBuffer:
             raise RuntimeError("no audio data found in Python buffer for time range")
 
         def _snap_get_range(snap: tuple) -> np.ndarray:
-            samples_ref, coverage_ref, buf_start_idx, sr, origin_ns, origin_sample_idx = snap
-            # Replicate SensorStreamBuffer._time_to_sample_index arithmetic.
-            def _ts_to_idx(ns: int) -> int:
-                delta = ns - origin_ns
-                return origin_sample_idx + (delta * sr + 500_000_000) // 1_000_000_000
-            start_idx = _ts_to_idx(start_ns)
-            end_idx = _ts_to_idx(end_ns)
+            samples_ref, coverage_ref, buf_start_idx, timeline = snap
+            start_idx = timeline.sample_index_at_time_ns(start_ns)
+            end_idx = timeline.sample_index_at_time_ns(end_ns)
             n_out = max(0, end_idx - start_idx)
             if n_out == 0:
                 return np.zeros(0, dtype=np.float32)
@@ -797,12 +835,9 @@ class MultiSensorBuffer:
                 ch_data = _snap_get_range(snap)
                 channels_list.append(ch_data)
                 # Compute coverage ratio from the snapshot's coverage array.
-                samples_ref, coverage_ref, buf_start_idx, sr, origin_ns, origin_sample_idx = snap
-                def _ts_to_idx(ns: int) -> int:
-                    delta = ns - origin_ns
-                    return origin_sample_idx + (delta * sr + 500_000_000) // 1_000_000_000
-                start_idx = _ts_to_idx(start_ns)
-                end_idx = _ts_to_idx(end_ns)
+                samples_ref, coverage_ref, buf_start_idx, timeline = snap
+                start_idx = timeline.sample_index_at_time_ns(start_ns)
+                end_idx = timeline.sample_index_at_time_ns(end_ns)
                 n_range = max(0, end_idx - start_idx)
                 if n_range > 0 and coverage_ref.size > 0:
                     overlap_start = max(start_idx, buf_start_idx)
@@ -1149,6 +1184,15 @@ class MultiSensorBuffer:
                 return None
             aligned = {sensor_id: window[-common_samples:] for sensor_id, window in recent.items()}
             return aligned, dominant_sample_rate_hz, latest_end_ns
+
+    async def sensor_timeline_residual_seconds(self, sensor_id: str) -> float | None:
+        """The sensor buffer's measured packet-vs-timeline residual (windowed,
+        signed), the clock evidence ``pair_timing_uncertainty`` widens by;
+        ``None`` until measured or while off packet time."""
+        async with self._lock:
+            buf = self._buffers.get(sensor_id)
+            residual_ns = None if buf is None else buf.windowed_timeline_residual_ns
+        return None if residual_ns is None else residual_ns / NANOSECONDS_PER_SECOND
 
     async def sensor_end_time_ns(self, sensor_id: str) -> int | None:
         """Return the sample-count-based end timestamp for one sensor's buffer.

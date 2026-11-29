@@ -30,6 +30,10 @@ pub struct FieldPhoneChainDefaults {
     pub yamnet_min_confidence: f64,
     pub drone_head_min_confidence: f64,
     pub drone_head_min_frame_fraction: f64,
+    /// The server's drone-head short-clip rule (routing.py
+    /// `DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT`); on a phone's 3 s
+    /// window (6 frames) it asks no more than the fraction does.
+    pub drone_head_min_winning_frame_count: u32,
 }
 
 impl Default for FieldPhoneChainDefaults {
@@ -40,6 +44,7 @@ impl Default for FieldPhoneChainDefaults {
             yamnet_min_confidence: 0.25,
             drone_head_min_confidence: 0.50,
             drone_head_min_frame_fraction: 0.2,
+            drone_head_min_winning_frame_count: 2,
         }
     }
 }
@@ -66,6 +71,7 @@ impl FieldPhoneChainDefaults {
                 DRONE_HEAD_MEMBER_ID.to_string(),
                 ClassifierMemberSpec {
                     min_frame_fraction: Some(self.drone_head_min_frame_fraction),
+                    min_winning_frame_count: Some(self.drone_head_min_winning_frame_count),
                     ..member(FieldPhoneClassifierBackend::DroneHead, self.drone_head_min_confidence)
                 },
             ),
@@ -104,6 +110,7 @@ fn member(backend: FieldPhoneClassifierBackend, min_confidence: f64) -> Classifi
         min_frame_fraction: None,
         ambient_margin: None,
         min_mean_confidence: None,
+        min_winning_frame_count: None,
         keep_embeddings: false,
         model_path: None,
         preprocess_profile: None,

@@ -23,6 +23,7 @@
 
 #include <cstdint>
 
+#include "mmpr/NodeConfigWireSampleMode.h"
 #include "mmpr/Types.h"
 
 namespace nodecfg {
@@ -126,6 +127,15 @@ static constexpr AudioInputMode kAudioInputMode = (MMPR_NODECFG_AUDIO_INPUT_MODE
 static constexpr bool kUseTdmAudio = kAudioInputMode == AudioInputMode::kTdm4Mic;
 static constexpr bool kUseSyntheticAudio = kAudioInputMode == AudioInputMode::kSynthetic;
 
+// --- Wire sample format (MMPR_NODECFG_WIRE_SAMPLE_MODE, see NodeConfigWireSampleMode.h) ---
+// Default 0 = legacy pcm16. Modes 1 (pcm16 + gain shift + TPDF dither) and 2
+// (packed pcm24le) are selectable per build until the owner benches them.
+static constexpr mmpr::WireAudioSampleFormat kWireAudioSampleFormat = mmpr::kNodeConfigWireAudioSampleFormat;
+static constexpr size_t kWireBytesPerSample = kWireAudioSampleFormat.bytesPerSample();
+// The capture task rings wire-ready samples: int16 for pcm16 modes, int32 for pcm24.
+static constexpr size_t kRingBytesPerSample =
+    kWireAudioSampleFormat.bitsPerSample == 24 ? sizeof(int32_t) : sizeof(int16_t);
+
 static constexpr uint32_t kTdmWsWidth = MMPR_NODECFG_TDM_WS_WIDTH;
 static constexpr bool kTdmWsPolarityHigh = MMPR_NODECFG_TDM_WS_POLARITY_HIGH == 1;
 static constexpr bool kTdmBitShift = MMPR_NODECFG_TDM_BIT_SHIFT == 1;
@@ -175,10 +185,16 @@ static constexpr uint32_t kDerivFrameSamples = MMPR_NODECFG_AUDIO_FRAME_SAMPLES;
 static constexpr uint32_t kDerivChannels = MMPR_NODECFG_AUDIO_CHANNELS;
 
 static constexpr size_t kDerivPacketSlotBytes =
-    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * sizeof(int16_t);
+    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * kWireBytesPerSample;
 // Unlike the Pico (which rings raw 32-bit DMA words and decodes on the consumer
-// side), the S3 capture task decodes in place, so a ring frame is int16-sized.
-static constexpr size_t kDerivRingFrameBytes = kDerivPacketSlotBytes;
+// side), the S3 capture task decodes in place, so a ring frame is wire-sample-sized.
+static constexpr size_t kDerivRingFrameBytes =
+    static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * kRingBytesPerSample;
+// pcm24 reads into an int32 frame buffer instead of the legacy int16 one; budget
+// only the extra so the legacy derivation is unchanged.
+static constexpr size_t kDerivWideFrameBufferExtraBytes = kWireAudioSampleFormat.bitsPerSample == 24
+    ? static_cast<size_t>(kDerivFrameSamples) * kDerivChannels * (sizeof(int32_t) - sizeof(int16_t))
+    : 0u;
 
 // Ring frames: capture-side absorb window, clamped [8, 32].
 static constexpr uint32_t kAudioRingFramesAuto = detail::clampU32(
@@ -201,8 +217,8 @@ static constexpr size_t kDerivRingBytes =
     static_cast<size_t>(kAudioRingFramesAuto) * kDerivRingFrameBytes;
 static constexpr size_t kDerivActiveBatchBytes = kPublishBatchFramesAuto * kDerivPacketSlotBytes;
 static constexpr size_t kDerivQueueBudgetBytes =
-    kAudioBufferRamCeiling > (kDerivRingBytes + kDerivActiveBatchBytes)
-        ? (kAudioBufferRamCeiling - kDerivRingBytes - kDerivActiveBatchBytes)
+    kAudioBufferRamCeiling > (kDerivRingBytes + kDerivActiveBatchBytes + kDerivWideFrameBufferExtraBytes)
+        ? (kAudioBufferRamCeiling - kDerivRingBytes - kDerivActiveBatchBytes - kDerivWideFrameBufferExtraBytes)
         : kDerivPacketSlotBytes;
 static constexpr uint32_t kAudioQueueSlotsFit = kDerivPacketSlotBytes > 0
     ? static_cast<uint32_t>(kDerivQueueBudgetBytes / kDerivPacketSlotBytes)
@@ -243,6 +259,11 @@ static constexpr uint32_t kHttpTimeoutMs = MMPR_NODECFG_HTTP_TIMEOUT_MS;
 #else
 static constexpr uint32_t kHttpTimeoutMs = kHttpTimeoutMsAuto;
 #endif
+
+// Publish-queue depth in audio time (pcm24 packets are 1.5x larger, so the same
+// RAM ceiling buys a shorter queue). Logged at boot.
+static constexpr uint32_t kAudioQueueDepthMs = static_cast<uint32_t>(
+    (static_cast<uint64_t>(kAudioQueueSlots) * kDerivFrameSamples * 1000ull) / kDerivSampleRateHz);
 
 // After this many retries of the SAME batch fail, discard it so fresh audio
 // flows. Also the node's only expression of "do not retry" for a 400/413.
@@ -402,6 +423,14 @@ static constexpr uint8_t kAudioTdmSlots = 4;
 static_assert(
     MMPR_NODECFG_AUDIO_INPUT_MODE == 0 || MMPR_NODECFG_AUDIO_INPUT_MODE == 3,
     "MMPR_NODECFG_AUDIO_INPUT_MODE must be 0 (TDM) or 3 (synthetic) on this node");
+// Gain shift + dither act on the 24-bit capture word; synthetic audio is pcm16.
+static_assert(
+    (kWireAudioSampleFormat.gainShiftBits == 0 && !kWireAudioSampleFormat.tpdfDither()) || kUseTdmAudio,
+    "wire gain shift / mode 1 needs the TDM capture source (MMPR_NODECFG_AUDIO_INPUT_MODE=0)");
+// The loopback self-test compares against the legacy pcm16 decode exactly.
+static_assert(
+    MMPR_NODECFG_ENABLE_I2S_LOOPBACK == 0 || kWireAudioSampleFormat.isLegacy(),
+    "the I2S loopback self-test needs wire mode 0");
 static_assert(
     MMPR_NODECFG_TDM_CAPTURE_BIT_OFFSET >= -8 && MMPR_NODECFG_TDM_CAPTURE_BIT_OFFSET <= 8,
     "MMPR_NODECFG_TDM_CAPTURE_BIT_OFFSET must be in [-8, 8]");
@@ -427,9 +456,10 @@ static_assert(
 // Ring + publish queue + active batch must fit under the RAM ceiling. The
 // derivation guarantees this; the assert also guards a manual -D override.
 static_assert(
-    (static_cast<size_t>(kActiveAudioFrameSamples) * kActiveAudioChannels * sizeof(int16_t) *
+    (static_cast<size_t>(kActiveAudioFrameSamples) * kActiveAudioChannels * kRingBytesPerSample *
          static_cast<size_t>(kAudioRingFrames)) +
-        (static_cast<size_t>(kMaxPacketSamplesPerChannel) * kActiveAudioChannels * sizeof(int16_t) *
+        kDerivWideFrameBufferExtraBytes +
+        (static_cast<size_t>(kMaxPacketSamplesPerChannel) * kActiveAudioChannels * kWireBytesPerSample *
          (static_cast<size_t>(kAudioQueueSlots) +
           (kPublishBatchFrames < static_cast<size_t>(kAudioQueueSlots)
                ? kPublishBatchFrames

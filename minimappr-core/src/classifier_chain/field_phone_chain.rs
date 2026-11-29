@@ -42,6 +42,7 @@ pub struct FieldPhoneChainMember {
     pub min_frame_fraction: Option<f64>,
     pub ambient_margin: Option<f64>,
     pub min_mean_confidence: Option<f64>,
+    pub min_winning_frame_count: Option<u32>,
     pub keep_embeddings: bool,
     pub preprocess_profile: Option<String>,
 }
@@ -57,6 +58,7 @@ impl FieldPhoneChainMember {
             min_frame_fraction: self.min_frame_fraction.unwrap_or(backend_defaults.min_frame_fraction),
             ambient_margin: self.ambient_margin.unwrap_or(backend_defaults.ambient_margin),
             min_mean_confidence: self.min_mean_confidence.unwrap_or(backend_defaults.min_mean_confidence),
+            min_winning_frame_count: self.min_winning_frame_count.unwrap_or(backend_defaults.min_winning_frame_count),
         }
     }
 }
@@ -194,6 +196,7 @@ impl FieldPhoneClassifierChain {
             min_frame_fraction: spec.min_frame_fraction,
             ambient_margin: spec.ambient_margin,
             min_mean_confidence: spec.min_mean_confidence,
+            min_winning_frame_count: spec.min_winning_frame_count,
             keep_embeddings: spec.keep_embeddings,
             preprocess_profile: spec.preprocess_profile.clone(),
         }

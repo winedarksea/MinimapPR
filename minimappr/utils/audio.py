@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from minimappr.utils.pcm_sample_codec import listening_pcm16le_bytes
+
 
 EPSILON = 1e-12
 
@@ -180,13 +182,11 @@ def framed_spectral_flatness_median(
 
 def write_wav_mono(path: Path, samples: np.ndarray, sample_rate_hz: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = np.clip(samples, -1.0, 1.0)
-    pcm = (data * 32767.0).astype("<i2")
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(sample_rate_hz)
-        wav.writeframes(pcm.tobytes())
+        wav.writeframes(listening_pcm16le_bytes(np.asarray(samples).reshape(-1)))
 
 
 def read_wav_mono(path: Path) -> tuple[np.ndarray, int]:

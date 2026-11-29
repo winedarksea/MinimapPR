@@ -22,6 +22,7 @@ import numpy as np
 from minimappr.calibration.bundle import CalibrationBundle
 from minimappr.calibration.frame_timing import NodeFrameTimingTable, uniform_frame_timing_table
 from minimappr.models import GeoPoint, NodeType, TimeQuality
+from minimappr.api.binary_ingest_sections import PCM24_BITS_PER_SAMPLE, AudioSampleFormat
 from minimappr.sim.binary_ingest_encoder import (
     BinaryIngestFrame,
     BinaryIngestNodeHeader,
@@ -117,9 +118,26 @@ def _wire_time_quality(recorded: str | None, framing: ReplayUploadFraming, node_
     return TimeQuality.NTP_DISCIPLINED if quality is TimeQuality.NTP_SYNC else quality
 
 
+# Firmware wire mode 2 (packed pcm24le, no gain shift, no dither): what a node
+# with a 24-bit receiver sends. Sections need MMB3 format version 3.
+PCM24_WIRE_AUDIO_SAMPLE_FORMAT = AudioSampleFormat(bits_per_sample=PCM24_BITS_PER_SAMPLE, gain_shift_bits=0, flags=0)
+AUDIO_SAMPLE_FORMAT_MIN_WIRE_FORMAT_VERSION = 3
+
+
+def bundle_node_wire_sample_format(bundle: CalibrationBundle, node_id: str) -> AudioSampleFormat | None:
+    """``None`` = legacy pcm16 (no section); a 24-bit bundle node replays as wire mode 2."""
+    bits_per_sample = bundle.node_manifest(node_id).get("audio_bits_per_sample")
+    if bits_per_sample is None or int(bits_per_sample) == 16:
+        return None
+    if int(bits_per_sample) == PCM24_BITS_PER_SAMPLE:
+        return PCM24_WIRE_AUDIO_SAMPLE_FORMAT
+    raise BundleReplayError(f"node {node_id}: no wire format for {bits_per_sample}-bit audio")
+
+
 def bundle_node_frames(bundle: CalibrationBundle, node_id: str, framing: ReplayUploadFraming) -> list[BinaryIngestFrame]:
     """One firmware frame per timing-table entry, with that entry's own timing."""
     channels_first, sample_rate_hz = bundle.node_audio(node_id)
+    wire_sample_format = bundle_node_wire_sample_format(bundle, node_id)
     table = bundle_node_frame_timing(bundle, node_id, framing)
     if table.sample_rate_hz != sample_rate_hz:
         raise BundleReplayError(
@@ -143,6 +161,7 @@ def bundle_node_frames(bundle: CalibrationBundle, node_id: str, framing: ReplayU
                 start_sample_index=entry.sample_offset,
                 sequence=sequence,
                 time_quality=_wire_time_quality(entry.time_quality, framing, node_id),
+                audio_sample_format=wire_sample_format,
             )
         )
     return frames
@@ -157,6 +176,9 @@ def bundle_node_uploads(
 ) -> list[ReplayUpload]:
     header = bundle_node_header(bundle, node_id, node_type=node_type)
     frames = bundle_node_frames(bundle, node_id, framing)
+    format_version = framing.format_version
+    if frames and frames[0].audio_sample_format is not None:
+        format_version = max(format_version, AUDIO_SAMPLE_FORMAT_MIN_WIRE_FORMAT_VERSION)
     uploads: list[ReplayUpload] = []
     for first_frame_index in range(0, len(frames), framing.frames_per_upload):
         upload_frames = frames[first_frame_index : first_frame_index + framing.frames_per_upload]
@@ -165,7 +187,7 @@ def bundle_node_uploads(
                 node_id=node_id,
                 first_packet_time_ns=upload_frames[0].start_time_ns,
                 frame_count=len(upload_frames),
-                payload=encode_binary_ingest_payload(header, upload_frames, format_version=framing.format_version),
+                payload=encode_binary_ingest_payload(header, upload_frames, format_version=format_version),
             )
         )
     return uploads

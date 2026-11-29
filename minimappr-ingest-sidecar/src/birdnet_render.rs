@@ -4,6 +4,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::dsp_math::{alias_cutoff_from_positions, raised_cosine_band_weight, steering_delays_s};
 
+pub mod high_band_reference;
+#[cfg(test)]
+mod high_band_reference_parity_tests;
+
+use high_band_reference::{select_steered_reference_channel, steered_render_complement_bin};
+
+/// What the classifier hears above the alias cutoff (contract §2a). Kept out of
+/// `BandSplitRenderConfig` so existing struct-literal call sites stay valid;
+/// the `classifier_render_high_band_reference_mic_enabled` setting selects it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClassifierHighBandSource {
+    /// Nearest-to-steer microphone, aligned to the steered band.
+    ReferenceMicrophone,
+    /// Legacy unsteered channel mean (comb-filters high bird song). Default
+    /// until the bird chorus gate passes (contract §2a "Rollout").
+    #[default]
+    ChannelMean,
+}
+
+impl ClassifierHighBandSource {
+    pub fn from_reference_mic_enabled(enabled: bool) -> Self {
+        if enabled {
+            Self::ReferenceMicrophone
+        } else {
+            Self::ChannelMean
+        }
+    }
+}
+
 /// Band-split delay-and-sum render config (BEAMFORMED_RENDER_CONTRACT.md).
 #[derive(Clone, Copy, Debug)]
 pub struct BandSplitRenderConfig {
@@ -30,10 +59,14 @@ impl Default for BandSplitRenderConfig {
 }
 
 /// Output of the band-split render: PCM bytes plus provenance per contract §6.
+#[cfg(test)]
 pub struct BandSplitRenderOutput {
     pub pcm_bytes: Vec<u8>,
     pub effective_spatial_band: [f32; 2],
     pub alias_cutoff_hz: f32,
+    /// Channel index used above the alias cutoff; None when the channel mean was.
+    #[allow(dead_code)]
+    pub high_band_reference_channel: Option<usize>,
 }
 
 /// Float-sample variant used by the beamform-oracle parity harness.
@@ -41,8 +74,11 @@ pub struct BandSplitRenderSamples {
     pub samples: Vec<f32>,
     pub effective_spatial_band: [f32; 2],
     pub alias_cutoff_hz: f32,
+    #[allow(dead_code)] // provenance; read by tests and the oracle harness
+    pub high_band_reference_channel: Option<usize>,
 }
 
+#[cfg(test)]
 pub fn render_band_split_pcm16le(
     channels: &[Vec<f32>],
     steer_position_m: [f32; 3],
@@ -50,30 +86,71 @@ pub fn render_band_split_pcm16le(
     sample_rate_hz: u32,
     config: BandSplitRenderConfig,
 ) -> BandSplitRenderOutput {
-    let out = render_band_split_f32(
+    render_band_split_pcm16le_with_high_band_source(
         channels,
         steer_position_m,
         mic_positions_m,
         sample_rate_hz,
         config,
+        ClassifierHighBandSource::default(),
+    )
+}
+
+#[cfg(test)]
+pub fn render_band_split_pcm16le_with_high_band_source(
+    channels: &[Vec<f32>],
+    steer_position_m: [f32; 3],
+    mic_positions_m: &[[f32; 3]],
+    sample_rate_hz: u32,
+    config: BandSplitRenderConfig,
+    high_band_source: ClassifierHighBandSource,
+) -> BandSplitRenderOutput {
+    let out = render_band_split_f32_with_high_band_source(
+        channels,
+        steer_position_m,
+        mic_positions_m,
+        sample_rate_hz,
+        config,
+        high_band_source,
     );
     BandSplitRenderOutput {
         pcm_bytes: f32_to_pcm16le(&out.samples),
         effective_spatial_band: out.effective_spatial_band,
         alias_cutoff_hz: out.alias_cutoff_hz,
+        high_band_reference_channel: out.high_band_reference_channel,
     }
 }
 
-/// Contract §4 reference algorithm: one FFT per channel, omni = mean spectrum,
-/// steered = mean of phase-advanced spectra (exp(+j2πfτ)), raised-cosine
-/// blend, single inverse FFT. Near-field point-source steering toward
-/// `steer_position_m` in the node-local mic frame.
 pub fn render_band_split_f32(
     channels: &[Vec<f32>],
     steer_position_m: [f32; 3],
     mic_positions_m: &[[f32; 3]],
     sample_rate_hz: u32,
     config: BandSplitRenderConfig,
+) -> BandSplitRenderSamples {
+    render_band_split_f32_with_high_band_source(
+        channels,
+        steer_position_m,
+        mic_positions_m,
+        sample_rate_hz,
+        config,
+        ClassifierHighBandSource::default(),
+    )
+}
+
+/// Contract §4 reference algorithm: one FFT per channel, omni = mean spectrum,
+/// steered = mean of phase-advanced spectra (exp(+j2πfτ)), raised-cosine
+/// blend, single inverse FFT. Near-field point-source steering toward
+/// `steer_position_m` in the node-local mic frame. The non-steered complement
+/// is the omni mean below the highpass and, per §2a, the aligned nearest mic
+/// above the alias cutoff (or the mean everywhere for `ChannelMean`).
+pub fn render_band_split_f32_with_high_band_source(
+    channels: &[Vec<f32>],
+    steer_position_m: [f32; 3],
+    mic_positions_m: &[[f32; 3]],
+    sample_rate_hz: u32,
+    config: BandSplitRenderConfig,
+    high_band_source: ClassifierHighBandSource,
 ) -> BandSplitRenderSamples {
     let n_channels = channels.len().min(mic_positions_m.len());
     let frame_count = channels[..n_channels.min(channels.len())]
@@ -94,6 +171,7 @@ pub fn render_band_split_f32(
             samples: Vec::new(),
             effective_spatial_band: effective_band,
             alias_cutoff_hz,
+            high_band_reference_channel: None,
         };
     }
     if n_channels == 1 {
@@ -101,6 +179,7 @@ pub fn render_band_split_f32(
             samples: channels[0][..frame_count].to_vec(),
             effective_spatial_band: effective_band,
             alias_cutoff_hz,
+            high_band_reference_channel: Some(0),
         };
     }
 
@@ -109,6 +188,12 @@ pub fn render_band_split_f32(
         steer_position_m,
         config.sound_speed_mps,
     );
+    let high_band_reference_channel = match high_band_source {
+        ClassifierHighBandSource::ReferenceMicrophone => {
+            Some(select_steered_reference_channel(&delays))
+        }
+        ClassifierHighBandSource::ChannelMean => None,
+    };
 
     thread_local! {
         static PLANNER: std::cell::RefCell<FftPlanner<f32>> = std::cell::RefCell::new(FftPlanner::new());
@@ -122,6 +207,9 @@ pub fn render_band_split_f32(
     let scale = 1.0 / n_channels as f32;
     let mut omni_spectrum = vec![Complex32::new(0.0, 0.0); n];
     let mut steered_spectrum = vec![Complex32::new(0.0, 0.0); n];
+    // Aligned (phase-advanced) reference spectrum: same time base as the
+    // steered band, so the alias crossover blends in-phase signals.
+    let mut reference_spectrum = vec![Complex32::new(0.0, 0.0); n];
     let mut buffer = vec![Complex32::new(0.0, 0.0); n];
     for channel_index in 0..n_channels {
         for (dst, sample) in buffer.iter_mut().zip(channels[channel_index][..n].iter()) {
@@ -137,6 +225,9 @@ pub fn render_band_split_f32(
             let rotation = Complex32::new(phase.cos(), phase.sin());
             omni_spectrum[bin] += *value * scale;
             steered_spectrum[bin] += *value * rotation * scale;
+            if high_band_reference_channel == Some(channel_index) {
+                reference_spectrum[bin] = *value * rotation;
+            }
         }
     }
 
@@ -153,7 +244,17 @@ pub fn render_band_split_f32(
             effective_cutoff_hz,
             high_width_hz,
         );
-        blended[bin] = steered_spectrum[bin] * w + omni_spectrum[bin] * (1.0 - w);
+        let complement = match high_band_reference_channel {
+            Some(_) => steered_render_complement_bin(
+                omni_spectrum[bin],
+                reference_spectrum[bin],
+                freq_hz,
+                config.highpass_hz,
+                config.low_crossover_width_hz,
+            ),
+            None => omni_spectrum[bin],
+        };
+        blended[bin] = steered_spectrum[bin] * w + complement * (1.0 - w);
     }
     ifft.process(&mut blended);
     let inv_n = 1.0 / n as f32;
@@ -163,6 +264,7 @@ pub fn render_band_split_f32(
         samples,
         effective_spatial_band: effective_band,
         alias_cutoff_hz,
+        high_band_reference_channel,
     }
 }
 
@@ -189,12 +291,35 @@ pub struct ClassifierRenderPayload {
     pub fallback_reason: Option<String>,
 }
 
+/// No-localization classifier render with the reference mic above half the
+/// alias cutoff (`high_band_reference::render_unsteered_band_split_f32`);
+/// returns the samples and the reference channel index.
+pub fn render_unsteered_band_split_samples(
+    channels: &[Vec<f32>],
+    mic_positions_m: &[[f32; 3]],
+    sample_rate_hz: u32,
+    sound_speed_mps: f32,
+) -> (Vec<f32>, usize) {
+    let render = high_band_reference::render_unsteered_band_split_f32(
+        channels,
+        mic_positions_m,
+        sample_rate_hz,
+        high_band_reference::UnsteeredBandSplitRenderConfig {
+            sound_speed_mps,
+            ..Default::default()
+        },
+    );
+    (render.samples, render.reference_channel_index)
+}
+
+#[cfg(test)]
 pub fn render_omni_pcm16le(channels: &[Vec<f32>]) -> Vec<u8> {
-    let mono = omni_mix(channels);
+    let mono = render_omni_samples(channels);
     f32_to_pcm16le(&mono)
 }
 
-fn omni_mix(channels: &[Vec<f32>]) -> Vec<f32> {
+/// Unsteered channel mean, truncated to the shortest channel.
+pub fn render_omni_samples(channels: &[Vec<f32>]) -> Vec<f32> {
     let frame_count = channels.iter().map(Vec::len).min().unwrap_or(0);
     if frame_count == 0 || channels.is_empty() {
         return Vec::new();
@@ -209,13 +334,9 @@ fn omni_mix(channels: &[Vec<f32>]) -> Vec<f32> {
     mono
 }
 
+#[cfg(test)]
 fn f32_to_pcm16le(samples: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for sample in samples {
-        let pcm = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-        bytes.extend_from_slice(&pcm.to_le_bytes());
-    }
-    bytes
+    crate::dsp_render_output::classifier_render_sample_encoding::legacy_pcm16le(samples)
 }
 
 #[cfg(test)]

@@ -40,6 +40,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
+from minimappr.utils.pcm_sample_codec import PcmSampleEncoding, TpdfDither, encode_pcm_samples
+
 if TYPE_CHECKING:
     from minimappr.recording_render.render_types import LoudnessMeasurement
 
@@ -79,6 +81,12 @@ _AMBI_MONO_MODE = 0
 
 # ipcm sample format flags: 0x01 indicates little-endian PCM
 _IPCM_FORMAT_LITTLE_ENDIAN = 0x01
+
+# TPDF dither seeds of the ipcm substreams (plan 4E; same values as the Rust
+# iamf_writer.rs): one seed per substream so summed substreams do not add
+# correlated dither.
+_IAMF_BED_DITHER_SEED_BASE = 0x1A3F0000
+_IAMF_OBJECT_DITHER_SEED_BASE = 0x1A3F8000
 
 
 # ── Low-level OBU helpers ──────────────────────────────────────────────────────
@@ -441,16 +449,23 @@ def _audio_frame_obu(substream_id: int, pcm16_bytes: bytes) -> bytes:
     return _obu(_OBU_AUDIO_FRAME, payload)
 
 
-def _encode_pcm16(samples: NDArray, n_samples: int) -> bytes:
-    """Clip, scale, and pack samples as little-endian PCM16."""
+def _encode_pcm16(samples: NDArray, n_samples: int, *, dither_seed: int, first_sample_index: int = 0) -> bytes:
+    """Pad/trim to ``n_samples`` and pack as PCM16LE, rounded with TPDF dither.
+
+    ``first_sample_index`` = the frame's offset in its substream, so the dither
+    continues across frames instead of repeating every frame.
+    """
     if samples.size < n_samples:
         buf = np.zeros(n_samples, dtype=np.float32)
         buf[: samples.size] = samples
         samples = buf
     else:
         samples = samples[:n_samples]
-    pcm = (np.clip(samples, -1.0, 1.0) * 32767.0).astype("<i2")
-    return pcm.tobytes()
+    return encode_pcm_samples(
+        samples,
+        PcmSampleEncoding.PCM16LE,
+        TpdfDither(seed=dither_seed, first_sample_index=first_sample_index),
+    )
 
 
 # ── Public entry point ─────────────────────────────────────────────────────────
@@ -545,13 +560,29 @@ def write_iamf(
         for ch_idx in range(n_channels):
             sub_id = bed_substream_ids[ch_idx]
             chunk = bed[ch_idx, frame_start:frame_end]
-            out += _audio_frame_obu(sub_id, _encode_pcm16(chunk, n_frame_samples))
+            out += _audio_frame_obu(
+                sub_id,
+                _encode_pcm16(
+                    chunk,
+                    n_frame_samples,
+                    dither_seed=_IAMF_BED_DITHER_SEED_BASE + ch_idx,
+                    first_sample_index=frame_start,
+                ),
+            )
 
         # Object substreams.
         for obj_idx, obj_track in enumerate(objects):
             sub_id = object_substream_ids[obj_idx]
             chunk = obj_track[frame_start:frame_end] if frame_start < obj_track.size else np.zeros(0, dtype=np.float32)
-            out += _audio_frame_obu(sub_id, _encode_pcm16(chunk, n_frame_samples))
+            out += _audio_frame_obu(
+                sub_id,
+                _encode_pcm16(
+                    chunk,
+                    n_frame_samples,
+                    dither_seed=_IAMF_OBJECT_DITHER_SEED_BASE + obj_idx,
+                    first_sample_index=frame_start,
+                ),
+            )
 
     return bytes(out)
 
@@ -581,8 +612,8 @@ class NMonoBundle:
     def to_pcm16_map(self) -> dict[str, bytes]:
         """Return {sensor_id: pcm16le_bytes} for each substream."""
         return {
-            meta.sensor_id: _encode_pcm16(samples, len(samples))
-            for meta, samples in self.streams
+            meta.sensor_id: _encode_pcm16(samples, len(samples), dither_seed=_IAMF_OBJECT_DITHER_SEED_BASE + index)
+            for index, (meta, samples) in enumerate(self.streams)
         }
 
     def position_manifest(self) -> dict:
@@ -626,8 +657,8 @@ def write_n_mono_substreams(
     out += struct.pack(">I", len(manifest_bytes))
     out += manifest_bytes
 
-    for meta, samples in bundle.streams:
-        pcm = _encode_pcm16(samples, len(samples))
+    for index, (meta, samples) in enumerate(bundle.streams):
+        pcm = _encode_pcm16(samples, len(samples), dither_seed=_IAMF_OBJECT_DITHER_SEED_BASE + index)
         sid_bytes = meta.sensor_id.encode("utf-8")
         out += struct.pack(">H", len(sid_bytes))
         out += sid_bytes

@@ -8,8 +8,11 @@ receipt time, and every frame carries its own ``time_quality`` so a clock-class
 change or timestamp step inside one upload can be expressed.
 
 Diagnostics sections (timing, transport health, aux sensors, holdover) are not
-emitted: v2 frames say "no timing diagnostics", v3 frames carry at most the
-environment section.
+emitted: v2 frames say "no timing diagnostics". v3 frames carry the environment
+section when set, and the Wave 4 sections (``binary_ingest_sections.py``) when a
+frame asks for them: ``audio_sample_format`` (packed pcm24 and/or a gain shift)
+and ``reported_position_fix`` (firmware sends it on a batch's first frame).
+Sections are written in ascending bit order, as the firmware does.
 """
 
 from __future__ import annotations
@@ -20,6 +23,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from minimappr.api.binary_ingest_sections import (
+    AUDIO_SAMPLE_FORMAT_SECTION_BIT,
+    LEGACY_PCM16_AUDIO_SAMPLE_FORMAT,
+    PCM24_BITS_PER_SAMPLE,
+    POSITION_FIX_SECTION_BIT,
+    AudioSampleFormat,
+    ReportedPositionFix,
+)
 from minimappr.models import GeoPoint, NodeType, TimeQuality, Vec3
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -49,6 +60,7 @@ _V3_ENVIRONMENT_SECTION_BIT = 0x0002
 # PCM16 full scale; the positive clip keeps +1.0 from wrapping to -32768.
 _PCM16_FULL_SCALE = 32768.0
 _PCM16_MAX_FLOAT = 32767.0 / _PCM16_FULL_SCALE
+_PCM24_BYTES_PER_SAMPLE = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +99,11 @@ class BinaryIngestFrame:
     temperature_c: float | None = None
     humidity_fraction: float | None = None
     audio_source_type: str = "pdm_direct"
+    # v3 only. None = section absent (legacy pcm16 / no position source).
+    # The encoder applies the gain shift and packing but no dither; the dither
+    # flag is passed through as a label.
+    audio_sample_format: AudioSampleFormat | None = None
+    reported_position_fix: ReportedPositionFix | None = None
 
     @property
     def samples_per_channel(self) -> int:
@@ -214,6 +231,38 @@ def _encode_pcm16_interleaved(channels_first_samples: np.ndarray) -> bytes:
     return np.round(clipped * _PCM16_FULL_SCALE).astype("<i2").tobytes()
 
 
+def _encode_interleaved_samples(channels_first_samples: np.ndarray, sample_format: AudioSampleFormat) -> bytes:
+    """Float -> integers so that ``int / 2^(bits-1) / 2^shift`` decodes back."""
+    if sample_format == LEGACY_PCM16_AUDIO_SAMPLE_FORMAT:
+        return _encode_pcm16_interleaved(channels_first_samples)
+    full_scale = float(2 ** (sample_format.bits_per_sample - 1))
+    integer_scale = full_scale * float(2**sample_format.gain_shift_bits)
+    integers = np.clip(
+        np.round(np.asarray(channels_first_samples, dtype=np.float64).T * integer_scale),
+        -full_scale,
+        full_scale - 1.0,
+    ).astype(np.int32)
+    if sample_format.bits_per_sample != PCM24_BITS_PER_SAMPLE:
+        return integers.astype("<i2").tobytes()
+    little_endian_words = integers.astype("<i4").reshape(-1, 1).view(np.uint8)
+    return little_endian_words[:, :_PCM24_BYTES_PER_SAMPLE].tobytes()
+
+
+def _encode_v3_sections(frame: BinaryIngestFrame) -> bytes:
+    sections_by_bit: dict[int, bytes] = {}
+    if frame.temperature_c is not None or frame.humidity_fraction is not None:
+        sections_by_bit[_V3_ENVIRONMENT_SECTION_BIT] = _encode_environment(frame)
+    if frame.audio_sample_format is not None:
+        sections_by_bit[AUDIO_SAMPLE_FORMAT_SECTION_BIT] = frame.audio_sample_format.encode_section()
+    if frame.reported_position_fix is not None:
+        sections_by_bit[POSITION_FIX_SECTION_BIT] = frame.reported_position_fix.encode_section()
+    encoded = bytearray(struct.pack("<H", sum(sections_by_bit)))
+    for section_bit in sorted(sections_by_bit):
+        section = sections_by_bit[section_bit]
+        encoded += struct.pack("<H", len(section)) + section
+    return bytes(encoded)
+
+
 def _encode_frame(frame: BinaryIngestFrame, *, format_version: int) -> bytes:
     channel_count, samples_per_channel = frame.channels_first_samples.shape
     if channel_count < 1 or samples_per_channel < 1:
@@ -237,15 +286,13 @@ def _encode_frame(frame: BinaryIngestFrame, *, format_version: int) -> bytes:
     encoded += struct.pack("<QQQB", int(frame.sequence), int(toa_ns), int(tor_ns), _TIME_QUALITY_WIRE_CODE[frame.time_quality])
     if format_version >= 3:
         encoded += struct.pack("<I", samples_per_channel)
-        if frame.temperature_c is None and frame.humidity_fraction is None:
-            encoded += struct.pack("<H", 0)
-        else:
-            environment_section = _encode_environment(frame)
-            encoded += struct.pack("<HH", _V3_ENVIRONMENT_SECTION_BIT, len(environment_section))
-            encoded += environment_section
+        encoded += _encode_v3_sections(frame)
     else:
+        if frame.audio_sample_format is not None or frame.reported_position_fix is not None:
+            raise ValueError("audio_sample_format / reported_position_fix sections need format_version 3")
         encoded += struct.pack("<B", 0)  # no timing diagnostics
         encoded += _encode_environment(frame)
         encoded += struct.pack("<I", samples_per_channel)
-    encoded += _encode_pcm16_interleaved(frame.channels_first_samples)
+    sample_format = frame.audio_sample_format or LEGACY_PCM16_AUDIO_SAMPLE_FORMAT
+    encoded += _encode_interleaved_samples(frame.channels_first_samples, sample_format)
     return bytes(encoded)

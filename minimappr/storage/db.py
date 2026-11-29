@@ -26,6 +26,10 @@ from minimappr.storage.recording_session_store import (
     RecordingSessionStoreMixin,
     recording_session_column_values,
 )
+from minimappr.storage.reporting_window_index import (
+    deduplicate_reporting_window_canonicals,
+    ensure_reporting_window_uniqueness_index,
+)
 from minimappr.models import (
     ContributorSummary,
     DetectionEvent,
@@ -869,50 +873,11 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, Transcript
 
     async def _deduplicate_reporting_window_canonicals(self) -> None:
         """Keep one canonical row per reporting key before enforcing uniqueness."""
-        db = self._require_db()
-        await db.execute(
-            """
-            WITH ranked AS (
-                SELECT
-                    rowid,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY
-                            COALESCE(source_node_id, '__none__'),
-                            lower(label),
-                            report_window_start_ns,
-                            report_window_end_ns
-                        ORDER BY
-                            CASE WHEN reporting_modality = 'localized' THEN 1 ELSE 0 END DESC,
-                            timestamp_ns DESC,
-                            rowid DESC
-                    ) AS duplicate_rank
-                FROM detections
-                WHERE report_window_start_ns IS NOT NULL
-                  AND report_window_end_ns IS NOT NULL
-            )
-            DELETE FROM detections
-            WHERE rowid IN (
-                SELECT rowid FROM ranked WHERE duplicate_rank > 1
-            )
-            """
-        )
+        await deduplicate_reporting_window_canonicals(self._require_db())
 
     async def _ensure_reporting_window_uniqueness_index(self) -> None:
-        """Enforce one canonical detection per node/label/reporting window."""
-        db = self._require_db()
-        await db.execute(
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS uq_detections_reporting_window_canonical
-                ON detections(
-                    COALESCE(source_node_id, '__none__'),
-                    lower(label),
-                    report_window_start_ns,
-                    report_window_end_ns
-                )
-            WHERE report_window_start_ns IS NOT NULL
-              AND report_window_end_ns IS NOT NULL
-            """
-        )
+        """Enforce one canonical detection per node/label/reporting window (+ discriminator)."""
+        await ensure_reporting_window_uniqueness_index(self._require_db())
 
     async def _table_exists(self, table: str) -> bool:
         db = self._require_db()

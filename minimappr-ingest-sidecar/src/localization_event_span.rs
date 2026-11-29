@@ -53,6 +53,28 @@ pub(crate) fn derived_event_timing(
     )
 }
 
+/// `derived_event_timing` for a detector family whose node-local solve window
+/// is `node_local_window_seconds` (plan 2A: the impulse family's 40 ms).
+pub(crate) fn derived_event_timing_for_node_local_window(
+    layout: &SolveSensorLayout,
+    config: &DspWorkerConfig,
+    sound_speed_mps: f32,
+    node_local_window_seconds: f64,
+) -> DerivedEventTiming {
+    derive_event_timing(
+        max_cross_node_sensor_distance_m(layout).map(|max_cross_node_distance_m| {
+            CrossNodeGeometry {
+                max_cross_node_distance_m,
+            }
+        }),
+        f64::from(sound_speed_mps),
+        &EventTimingConfig {
+            node_local_window_seconds,
+            ..event_timing_config(config)
+        },
+    )
+}
+
 /// Seconds of audio the event solve on `layout` reads (see `derived_event_timing`).
 #[cfg(test)]
 pub(crate) fn event_solve_window_seconds(
@@ -74,6 +96,27 @@ pub(crate) fn same_event_window_seconds(
     trigger_node_id: &str,
     node_clock_uncertainty_seconds: impl Fn(&str) -> f64,
 ) -> f64 {
+    same_event_window_seconds_for_cooldown(
+        layout,
+        config,
+        sound_speed_mps,
+        last_trigger_node_id,
+        trigger_node_id,
+        node_clock_uncertainty_seconds,
+        config.trigger_cooldown_seconds,
+    )
+}
+
+/// `same_event_window_seconds` with a detector family's own cooldown.
+pub(crate) fn same_event_window_seconds_for_cooldown(
+    layout: &SolveSensorLayout,
+    config: &DspWorkerConfig,
+    sound_speed_mps: f32,
+    last_trigger_node_id: &str,
+    trigger_node_id: &str,
+    node_clock_uncertainty_seconds: impl Fn(&str) -> f64,
+    cooldown_seconds: f64,
+) -> f64 {
     let (node_distance_m, pair_clock_uncertainty_seconds) =
         if last_trigger_node_id == trigger_node_id {
             (0.0, 0.0)
@@ -92,7 +135,7 @@ pub(crate) fn same_event_window_seconds(
             )
         };
     same_event_trigger_window_seconds(
-        config.trigger_cooldown_seconds,
+        cooldown_seconds,
         node_distance_m,
         pair_clock_uncertainty_seconds,
         f64::from(sound_speed_mps),

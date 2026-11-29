@@ -1,15 +1,18 @@
 use crate::api::MapOverlay;
 use crate::recording::RecordingSession;
-use leptos::prelude::{Get, Memo, RwSignal};
+use leptos::prelude::{Get, Memo, RwSignal, StoredValue};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+mod detection_wire;
 pub mod entities;
 pub mod feeds;
 pub mod models;
+pub mod track_live_merge;
 pub use entities::{BirdEntity, BirdEntityEvent};
 pub use feeds::*;
 pub use models::*;
+pub use track_live_merge::{LiveTrackLedger, TrackRemovedEvent};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum WsStatus {
@@ -170,6 +173,9 @@ pub struct AppState {
     /// truth for PTZ UI (map context menu, track panel) so the filter isn't duplicated.
     pub ptz_nodes: Memo<Vec<NodeStatus>>,
     pub tracks: RwSignal<Vec<Track>>,
+    /// Which tracks were live-updated / removed, so the REST poll merges into
+    /// `tracks` instead of replacing it (see `track_live_merge`).
+    pub track_live_ledger: StoredValue<LiveTrackLedger>,
     pub detections: RwSignal<VecDeque<Detection>>,
     pub omni_detection_summaries: RwSignal<Vec<NodeOmniDetectionSummary>>,
     pub alerts: RwSignal<VecDeque<Alert>>,
@@ -227,6 +233,7 @@ impl AppState {
             nodes,
             ptz_nodes,
             tracks: RwSignal::new(vec![]),
+            track_live_ledger: StoredValue::new(LiveTrackLedger::default()),
             detections: RwSignal::new(VecDeque::new()),
             omni_detection_summaries: RwSignal::new(vec![]),
             alerts: RwSignal::new(VecDeque::new()),
@@ -269,7 +276,9 @@ impl AppState {
 pub enum LiveEvent {
     Detection(Detection),
     Alert(Alert),
+    /// Flat `Track` next to `"type"` (`live_track_event_shapes.build_track_update_event`).
     TrackUpdate(Track),
+    TrackRemoved(TrackRemovedEvent),
     ConfigUpdated {
         config: ConfigSnapshot,
     },

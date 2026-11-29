@@ -39,6 +39,7 @@
   const _pendingUpsertsByLayerId = {};
   let _pendingUpsertTimer = null;
   const _trackRemoveTimers = {};
+  const _trackStyleById = {};
   const _detectionRemoveTimers = {};
   const DETECTION_SOURCE_ID = "detections";
   const DETECTION_CLUSTER_LAYER_ID = "detections-clusters";
@@ -52,6 +53,11 @@
     "https://c.tile.openstreetmap.org/{z}/{x}/{y}.png",
   ];
   const DROPPED_TRACK_LINGER_MS = 30_000;
+  // Provisional tracks (published before the label is trusted) read as
+  // tentative: hollow dashed outline at reduced opacity.
+  const PROVISIONAL_TRACK_OPACITY_FACTOR = 0.6;
+  const PROVISIONAL_TRACK_STROKE_DASHARRAY = "3 2.4";
+  const PROVISIONAL_VELOCITY_LINE_DASHARRAY = [2, 2];
   const DETECTION_MARKER_LINGER_MS = 5_000;
   const MAX_DISPLAY_UNCERTAINTY_RADIUS_M = 500;
   const MARKER_STACK_STEP = 8;
@@ -72,6 +78,13 @@
       track: readCssColor("--mmp-sys-color-map-track", "#5fd6c4"),
       trackCoasting: readCssColor("--mmp-sys-color-map-track-coasting", "#d29922"),
       trackDropped: readCssColor("--mmp-sys-color-map-track-dropped", "#6e7681"),
+      trackCategory: {
+        aerial: readCssColor("--mmp-sys-color-map-track-aerial", "#ff6b9a"),
+        vehicle: readCssColor("--mmp-sys-color-map-track-vehicle", "#f2cc60"),
+        wildlife: readCssColor("--mmp-sys-color-map-track-wildlife", "#7ee787"),
+        human: readCssColor("--mmp-sys-color-map-track-human", "#79c0ff"),
+        security: readCssColor("--mmp-sys-color-map-track-security", "#f85149"),
+      },
       detection: readCssColor("--mmp-sys-color-map-detection", "#f78166"),
       bearing: readCssColor("--mmp-sys-color-map-bearing", "#9ca3af"),
       omni: readCssColor("--mmp-sys-color-map-omni", "#c084fc"),
@@ -460,8 +473,13 @@
       "</svg>", 34, 34));
   }
 
-  function makeTrackElement(color, tqi, opacity, trackKind) {
+  function makeTrackElement(color, tqi, opacity, trackKind, provisional) {
     const c = palette();
+    const outlineDash = provisional ? ' stroke-dasharray="' + PROVISIONAL_TRACK_STROKE_DASHARRAY + '"' : "";
+    // Hollow centre: a ring instead of a filled dot.
+    const centre = provisional
+      ? '<circle cx="17" cy="17" r="4.4" fill="none" stroke="' + color + '" stroke-width="1.6"></circle>'
+      : '<circle cx="17" cy="17" r="4.4" fill="' + color + '"></circle>';
     const size = 34 + Math.round((tqi || 0) * 6);
     // Bluetooth glyph overlaid in the corner for BLE-sourced tracks. The
     // diamond marker (status color/size) is otherwise unchanged.
@@ -473,8 +491,8 @@
       : "";
     return markerElement("mmpr-map-icon mmpr-map-icon-track", divSvg(
       '<svg viewBox="0 0 34 34" width="' + size + '" height="' + size + '" aria-hidden="true" style="opacity:' + (opacity ?? 1) + '">' +
-        '<polygon points="17,4 30,17 17,30 4,17" fill="' + c.surface + '" stroke="' + color + '" stroke-width="2.2"></polygon>' +
-        '<circle cx="17" cy="17" r="4.4" fill="' + color + '"></circle>' +
+        '<polygon points="17,4 30,17 17,30 4,17" fill="' + (provisional ? "none" : c.surface) + '" stroke="' + color + '" stroke-width="2.2"' + outlineDash + '></polygon>' +
+        centre +
         bleBadge +
       "</svg>", size, size));
   }
@@ -498,6 +516,16 @@
     if (status === "dropped") return 0.38;
     if (status === "lost") return 0.62;
     return 1.0;
+  }
+
+  // Status (coasting/dropped/lost) outranks category: liveness is the more
+  // urgent read. An unknown or empty category keeps the default track colour.
+  function trackMarkerStyle(status, labelCategory, provisional, colors) {
+    const statusColor = trackColorForStatus(status, colors);
+    const categoryColor = colors.trackCategory ? colors.trackCategory[labelCategory || ""] : undefined;
+    const color = statusColor === colors.track && categoryColor ? categoryColor : statusColor;
+    const opacity = trackOpacityForStatus(status) * (provisional ? PROVISIONAL_TRACK_OPACITY_FACTOR : 1.0);
+    return { color, opacity, provisional: Boolean(provisional) };
   }
 
   function markerKeyForCopItem(kind, id) {
@@ -556,17 +584,17 @@
 
   function removeNodeMarker(nodeId) { removeMarker("node:" + nodeId); }
 
-  function setTrackMarker(trackId, lat, lon, label, tqi, status, lastUpdateNs, trackKind) {
-    const c = palette();
-    const color = trackColorForStatus(status, c);
-    setMarker("track:" + trackId, new maplibregl.Marker({ element: makeTrackElement(color, tqi, trackOpacityForStatus(status), trackKind) }).setLngLat([lon, lat]), "track", trackId, lastUpdateNs, status);
+  function setTrackMarker(trackId, lat, lon, label, tqi, status, lastUpdateNs, trackKind, labelCategory, provisional) {
+    const style = trackMarkerStyle(status, labelCategory, provisional, palette());
+    _trackStyleById[trackId] = style;
+    setMarker("track:" + trackId, new maplibregl.Marker({ element: makeTrackElement(style.color, tqi, style.opacity, trackKind, style.provisional) }).setLngLat([lon, lat]), "track", trackId, lastUpdateNs, status);
     if (_trackRemoveTimers[trackId]) clearTimeout(_trackRemoveTimers[trackId]);
     if (status === "dropped") {
       _trackRemoveTimers[trackId] = setTimeout(function () { removeTrack(trackId); }, DROPPED_TRACK_LINGER_MS);
     }
   }
 
-  function setTrackVelocityVector(trackId, lat, lon, velLat, velLon, status) {
+  function setTrackVelocityVector(trackId, lat, lon, velLat, velLon, status, provisional) {
     const map = ensureMap();
     if (!map) return;
     const sourceId = "velocity-" + trackId;
@@ -575,8 +603,18 @@
       type: "FeatureCollection",
       features: [{ type: "Feature", geometry: { type: "LineString", coordinates: [[lon, lat], [lon + velLon, lat + velLat]] }, properties: {} }],
     };
-    const color = trackColorForStatus(status, palette());
-    upsertGeojsonLayer(sourceId, layerId, data, { type: "line", paint: { "line-color": color, "line-width": 2, "line-opacity": 0.68 } });
+    // Same colour as the marker (category-aware), set by setTrackMarker just before.
+    const markerStyle = _trackStyleById[trackId];
+    const color = markerStyle ? markerStyle.color : trackColorForStatus(status, palette());
+    const paint = { "line-color": color, "line-width": 2, "line-opacity": 0.68 };
+    if (provisional) paint["line-dasharray"] = PROVISIONAL_VELOCITY_LINE_DASHARRAY;
+    upsertGeojsonLayer(sourceId, layerId, data, { type: "line", paint });
+    // upsertGeojsonLayer applies paint only on creation; a track that changes
+    // category or leaves provisional must restyle its existing vector.
+    if (map.getLayer(layerId)) {
+      map.setPaintProperty(layerId, "line-color", color);
+      map.setPaintProperty(layerId, "line-dasharray", provisional ? PROVISIONAL_VELOCITY_LINE_DASHARRAY : null);
+    }
     _vectors[trackId] = layerId;
   }
 
@@ -584,6 +622,7 @@
     removeMarker("track:" + trackId);
     removeLayer("velocity-" + trackId);
     delete _vectors[trackId];
+    delete _trackStyleById[trackId];
     if (_trackRemoveTimers[trackId]) clearTimeout(_trackRemoveTimers[trackId]);
   }
 
@@ -1362,6 +1401,8 @@
       covarianceEllipseCoordinates,
       bearingWedgeCoordinates,
       readCssColor,
+      trackMarkerStyle,
+      makeTrackElement,
       latLngsToClosedCoordinates,
       coordinatesToLatLngs,
       basemapPaintForTheme,

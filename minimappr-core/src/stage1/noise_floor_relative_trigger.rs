@@ -16,14 +16,23 @@
 //! the caller passes the frame's loudest short block (`peak_short_block_rms`),
 //! it is judged against the same floor with its own fluctuation allowance and
 //! OR'd with the frame decision; the floor always follows the frame level.
-//! Same semantics as the Python reference.
+//! Same semantics as the Python reference. The block test itself is
+//! `short_block_excess_decision` (plan 2A): `observe_with_decision` reports it
+//! apart from the frame decision so the impulse family can open on it alone,
+//! and its fluctuation allowance is seeded by a running mean during warm-up.
+//! The frame allowance is deliberately not seeded: seeding it cut cold-start
+//! rain triggers but raised the early bar enough to halve the sidecar's fixes
+//! on a drone flying past right after start (Wave 2 review, 7 -> 3).
 
 use std::collections::BTreeMap;
 
-const DECIBELS_PER_AMPLITUDE_DECADE: f64 = 20.0;
+use super::short_block_excess_decision::{
+    bootstrapped_excess_smoothing, decide_short_block_excess, level_db, one_pole_smoothing, rms_from_db,
+    ShortBlockExcessDecision, ShortBlockExcessParameters,
+};
+
 /// Least-recently-heard node floors are evicted beyond this (memory bound only).
 pub const MAX_TRACKED_NODE_FLOORS: usize = 1024;
-const MINIMUM_TIME_CONSTANT_SECONDS: f64 = 1e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RelativeTriggerConfig {
@@ -50,7 +59,24 @@ struct NodeFloorState {
     mean_excess_db: f64,
     /// Same, for the loudest short block (only fed when the caller passes one).
     mean_short_block_excess_db: f64,
+    /// Seconds of frames fed into `mean_short_block_excess_db` (warm-up seeding).
+    short_block_excess_fed_seconds: f64,
     last_used_sequence: u64,
+}
+
+/// One frame's relative-trigger outcome with the short-block sub-decision kept apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RelativeTriggerObservation {
+    /// The whole-frame level cleared the floor (+ its fluctuation allowance).
+    pub frame_triggered: bool,
+    /// `None` when no block level was passed (or the node was only just seeded).
+    pub short_block: Option<ShortBlockExcessDecision>,
+}
+
+impl RelativeTriggerObservation {
+    pub fn short_block_fired(&self) -> bool {
+        self.short_block.is_some_and(|decision| decision.fired)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -96,17 +122,13 @@ pub fn peak_short_block_rms<C: AsRef<[f32]>>(channels: &[C], sample_rate_hz: f64
     peak_mean_square.sqrt()
 }
 
-fn one_pole_smoothing(step_seconds: f64, time_constant_seconds: f64) -> f64 {
-    1.0 - (-step_seconds / time_constant_seconds.max(MINIMUM_TIME_CONSTANT_SECONDS)).exp()
-}
-
 impl NoiseFloorRelativeTrigger {
     pub fn new(config: RelativeTriggerConfig) -> Self {
         Self { config, floor_by_node: BTreeMap::new(), use_sequence: 0 }
     }
 
     pub fn floor_rms(&self, node_id: &str) -> Option<f64> {
-        self.floor_by_node.get(node_id).map(|state| 10f64.powf(state.floor_db / DECIBELS_PER_AMPLITUDE_DECADE))
+        self.floor_by_node.get(node_id).map(|state| rms_from_db(state.floor_db))
     }
 
     pub fn tracked_node_count(&self) -> usize {
@@ -118,7 +140,16 @@ impl NoiseFloorRelativeTrigger {
     pub fn trigger_level_rms(&self, node_id: &str) -> Option<f64> {
         let state = self.floor_by_node.get(node_id)?;
         let required_db = self.config.snr_db + self.config.fluctuation_multiplier * state.mean_excess_db;
-        Some(10f64.powf((state.floor_db + required_db) / DECIBELS_PER_AMPLITUDE_DECADE))
+        Some(rms_from_db(state.floor_db + required_db))
+    }
+
+    /// True while the node's next frame cannot trigger because its floor is
+    /// untracked (the first frame only seeds it) or still inside `warmup_seconds`.
+    /// Call before `observe*` to get the warm-up state that frame is judged under.
+    pub fn is_warming_up(&self, node_id: &str) -> bool {
+        self.floor_by_node
+            .get(node_id)
+            .is_none_or(|state| state.observed_seconds < self.config.warmup_seconds)
     }
 
     /// Drops the node's floor so it re-learns (and re-warms) from its next
@@ -143,57 +174,91 @@ impl NoiseFloorRelativeTrigger {
         frame_seconds: f64,
         peak_short_block_rms: Option<f64>,
     ) -> bool {
+        self.observe_with_decision(node_id, frame_rms, frame_seconds, peak_short_block_rms)
+            .is_some_and(|observation| observation.frame_triggered || observation.short_block_fired())
+    }
+
+    /// `observe_with_short_blocks` with the frame and short-block decisions
+    /// reported separately; `None` for an ignored (non-finite) frame.
+    pub fn observe_with_decision(
+        &mut self,
+        node_id: &str,
+        frame_rms: f64,
+        frame_seconds: f64,
+        peak_short_block_rms: Option<f64>,
+    ) -> Option<RelativeTriggerObservation> {
         if !frame_rms.is_finite() || !frame_seconds.is_finite() {
-            return false;
+            return None;
         }
         if peak_short_block_rms.is_some_and(|rms| !rms.is_finite()) {
-            return false;
+            return None;
         }
         let config = self.config;
-        let level_db = DECIBELS_PER_AMPLITUDE_DECADE * frame_rms.max(config.minimum_rms).log10();
+        let frame_level_db = level_db(frame_rms, config.minimum_rms);
         self.use_sequence += 1;
         let sequence = self.use_sequence;
         let Some(state) = self.floor_by_node.get_mut(node_id) else {
             self.floor_by_node.insert(
                 node_id.to_string(),
                 NodeFloorState {
-                    floor_db: level_db,
+                    floor_db: frame_level_db,
                     observed_seconds: frame_seconds,
                     mean_excess_db: 0.0,
                     mean_short_block_excess_db: 0.0,
+                    short_block_excess_fed_seconds: 0.0,
                     last_used_sequence: sequence,
                 },
             );
             if self.floor_by_node.len() > MAX_TRACKED_NODE_FLOORS {
                 self.evict_least_recently_used();
             }
-            return false;
+            return Some(RelativeTriggerObservation { frame_triggered: false, short_block: None });
         };
         state.last_used_sequence = sequence;
-        let excess_db = level_db - state.floor_db;
+        let excess_db = frame_level_db - state.floor_db;
         let warmed_up = state.observed_seconds >= config.warmup_seconds;
         let required_db = config.snr_db + config.fluctuation_multiplier * state.mean_excess_db;
-        let mut triggered = warmed_up && frame_rms > config.minimum_rms && excess_db >= required_db;
-        let short_block_excess_db = peak_short_block_rms.map(|peak_rms| {
-            DECIBELS_PER_AMPLITUDE_DECADE * peak_rms.max(config.minimum_rms).log10() - state.floor_db
+        let frame_triggered = warmed_up && frame_rms > config.minimum_rms && excess_db >= required_db;
+        let short_block = peak_short_block_rms.map(|peak_rms| {
+            decide_short_block_excess(
+                peak_rms,
+                state.floor_db,
+                state.mean_short_block_excess_db,
+                warmed_up,
+                ShortBlockExcessParameters {
+                    snr_db: config.snr_db,
+                    fluctuation_multiplier: config.fluctuation_multiplier,
+                    minimum_rms: config.minimum_rms,
+                },
+            )
         });
-        if let (Some(peak_rms), Some(block_excess_db)) = (peak_short_block_rms, short_block_excess_db) {
-            let block_required_db = config.snr_db + config.fluctuation_multiplier * state.mean_short_block_excess_db;
-            triggered = triggered || (warmed_up && peak_rms > config.minimum_rms && block_excess_db >= block_required_db);
-        }
         let step_seconds = frame_seconds.max(0.0);
         let time_constant = if excess_db < 0.0 { config.fall_seconds } else { config.rise_seconds };
         state.floor_db += one_pole_smoothing(step_seconds, time_constant) * excess_db;
-        if !triggered {
+        let short_block_fired = short_block.is_some_and(|decision| decision.fired);
+        // Each allowance learns from the frames its own test did not fire on:
+        // a frame whose only a short block fired is still a quiet frame for
+        // the frame statistic. Skipping it there (as before) left rain clicks
+        // out of the frame fluctuation, so merely measuring blocks (impulse
+        // family on) moved the broadband bar.
+        if !frame_triggered {
             let excess_smoothing = one_pole_smoothing(step_seconds, config.rise_seconds);
             state.mean_excess_db += excess_smoothing * (excess_db.max(0.0) - state.mean_excess_db);
-            if let Some(block_excess_db) = short_block_excess_db {
+        }
+        if !(frame_triggered || short_block_fired) {
+            if let Some(decision) = short_block {
+                state.short_block_excess_fed_seconds += step_seconds;
+                let block_smoothing = bootstrapped_excess_smoothing(
+                    step_seconds,
+                    config.rise_seconds,
+                    state.short_block_excess_fed_seconds,
+                );
                 state.mean_short_block_excess_db +=
-                    excess_smoothing * (block_excess_db.max(0.0) - state.mean_short_block_excess_db);
+                    block_smoothing * (decision.excess_db().max(0.0) - state.mean_short_block_excess_db);
             }
         }
         state.observed_seconds += frame_seconds;
-        triggered
+        Some(RelativeTriggerObservation { frame_triggered, short_block })
     }
 
     fn evict_least_recently_used(&mut self) {
@@ -236,6 +301,23 @@ mod tests {
         assert_eq!(trigger.tracked_node_count(), 0);
         // The first frame after forgetting seeds the floor and never triggers.
         assert!(!trigger.observe("n", 1.0, frame_seconds));
+    }
+
+    #[test]
+    fn warming_up_matches_the_state_the_next_frame_is_judged_under() {
+        let config = RelativeTriggerConfig::default();
+        let mut trigger = NoiseFloorRelativeTrigger::new(config);
+        let frame_seconds = 0.25;
+        assert!(trigger.is_warming_up("n"));
+        // 4 x 0.25 s = the 1 s warm-up: frames 1..=4 are judged while warming up.
+        for _ in 0..4 {
+            assert!(trigger.is_warming_up("n"));
+            assert!(!trigger.observe("n", 1e-4, frame_seconds));
+        }
+        assert!(!trigger.is_warming_up("n"));
+        assert!(trigger.observe("n", 1e-2, frame_seconds));
+        trigger.forget_node("n");
+        assert!(trigger.is_warming_up("n"));
     }
 
     #[test]

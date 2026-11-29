@@ -47,6 +47,7 @@ target_sources(minimap_node_runtime INTERFACE
         ${CMAKE_CURRENT_LIST_DIR}/src/Lsm6TemperatureSensor.cpp
         ${CMAKE_CURRENT_LIST_DIR}/src/MagAutoOrientation.cpp
         ${CMAKE_CURRENT_LIST_DIR}/src/NmeaGpsSource.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/src/NmeaSentenceParse.cpp
         ${CMAKE_CURRENT_LIST_DIR}/src/NodeClock.cpp
         ${CMAKE_CURRENT_LIST_DIR}/src/NodeProtocol.cpp
         ${CMAKE_CURRENT_LIST_DIR}/src/NodeRunner.cpp

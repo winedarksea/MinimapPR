@@ -99,6 +99,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "cop_detections_max_age_seconds": float,
     "cop_tracks_max_age_seconds": float,
     "beamformer_type": str,
+    "classifier_render_high_band_reference_mic_enabled": bool,
     "birdnet_chunked_dispatch_enabled": bool,
     "birdnet_trigger_min_confidence": float,
     "birdnet_geo_min_confidence": float,
@@ -286,7 +287,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_coverage_stall_budget_seconds": float,
     "localization_coverage_total_cap_seconds": float,
     # --- Field Mode W2-onset-srp ---
-    "localization_onset_clustering_enabled": float,
+    "localization_onset_clustering_enabled": bool,
     "onset_analysis_pre_trigger_seconds": float,
     "onset_analysis_post_trigger_seconds": float,
     "onset_buffer_wait_max_seconds": float,
@@ -364,6 +365,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "onset_attribution_promote_band_distinct_tentative": bool,
     "onset_window_label_reconciliation_enabled": bool,
     "onset_window_label_reconciliation_timeout_seconds": float,
+    "onset_sibling_report_max_per_analysis_window": int,
     "localization_collinear_mirror_max_aspect_ratio": float,
     "trigger_noise_floor_relative_enabled": bool,
     "trigger_noise_floor_relative_snr_db": float,
@@ -409,6 +411,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_timeline_step_reanchor_enabled": bool,
     "localization_timestamp_step_confirm_frames": int,
     "localization_timeline_drift_slew_fraction": float,
+    "localization_timeline_rate_fit_enabled": bool,  # plan 4F
     "localization_trigger_noise_floor_relative_enabled": bool,
     "localization_trigger_noise_floor_relative_db": float,
     "localization_trigger_short_block_excess_enabled": bool,
@@ -420,6 +423,58 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_event_span_max_cross_node_lag_seconds": float,
     "localization_coverage_max_pending_per_buffer": int,
     # --- end localization overhaul ---
+    # --- use-case plan 0A (core/detector_family_settings.py) ---
+    "localization_detector_family_policies": dict,
+    "localization_impulse_family_enabled": bool,
+    "localization_sustained_narrowband_family_enabled": bool,
+    "localization_continuous_source_cadence_enabled": bool,
+    # use-case Wave 2 integration (core/faint_continuous_detection_settings.py)
+    "omni_scan_noise_floor_relative_enabled": bool,
+    "omni_scan_relative_db": float,
+    "multi_node_bearing_propagation_margin_seconds": float,
+    "multi_node_bearing_maximum_propagation_window_seconds": float,
+    "multi_node_bearing_assumed_source_speed_std_mps": float,
+    "multi_node_bearing_maximum_emission_spread_seconds": float,
+    "dsp_stream_inactivity_evict_seconds": int,
+    "classifier_event_clip_enabled": bool,
+    "classifier_event_clip_seconds": float,
+    "classifier_event_clip_pre_onset_seconds": float,
+    "classifier_event_clip_min_interval_seconds": float,
+    "classifier_score_pooling": str,
+    "localization_recent_event_solve_ledger_max_entries": int,
+    # --- end use-case plan 0A ---
+    # --- use-case plan 0B (core/fast_target_tracking_settings.py) ---
+    "tracking_two_point_velocity_initialization_enabled": bool,
+    "tracking_aerial_category_enabled": bool,
+    "track_stale_seconds_aerial": float,
+    "kalman_process_noise_aerial": float,
+    "tracking_speed_aware_association_gate_enabled": bool,
+    "tracking_speed_aware_association_gate_scale": float,
+    "live_track_publishing_enabled": bool,
+    "live_track_provisional_tracks_visible_enabled": bool,
+    # --- end use-case plan 0B ---
+    # --- use-case Wave 3 integration ---
+    "tracking_two_point_velocity_initialization_max_birth_speed_mps": float,
+    "tracking_two_point_velocity_initialization_max_pairing_seconds": float,
+    "live_track_publish_min_interval_seconds": float,
+    "live_track_stale_after_seconds": float,
+    "live_track_removal_sweep_interval_seconds": float,
+    "live_track_publish_queue_max_items": int,
+    # use-case plan 3E (core/continuous_classifier_clip_settings.py)
+    "classifier_continuous_clip_enabled": bool,
+    "classifier_continuous_clip_min_interval_seconds": float,
+    "drone_head_min_winning_frame_count": int,
+    # --- end use-case Wave 3 integration ---
+    # --- use-case Wave 4 (core/front_end_fidelity_settings.py) ---
+    "classifier_render_f32le_enabled": bool,
+    "raw_audio_frame_pcm24le_enabled": bool,
+    "localization_clock_measured_residual_uncertainty_enabled": bool,
+    "shared_sound_speed_enabled": bool,
+    "reported_position_fix_enabled": bool,
+    "position_fix_gps_uere_m": float,
+    "position_fix_stationary_std_floor_m": float,
+    "position_fix_kde_admission_max_sigma_m": float,
+    # --- end use-case Wave 4 ---
 }
 # Recording objects + speech contract keys (core/recording_objects_settings_registry.py).
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)

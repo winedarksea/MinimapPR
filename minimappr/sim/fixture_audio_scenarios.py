@@ -146,10 +146,18 @@ def build_distance_ladder_scenario(
     *,
     seed: int,
     distances_m: tuple[float, ...] = DISTANCE_LADDER_M,
+    silence_between_calls_s: float = SILENCE_BETWEEN_CALLS_S,
+    noise_tail_seconds: float = NOISE_TAIL_SECONDS,
 ) -> dict[str, Any]:
-    """One tetra node at the origin; each clip once per distance, then noise."""
+    """One tetra node at the origin; each clip once per distance, then noise.
+
+    ``silence_between_calls_s`` must exceed the largest propagation-delay drop
+    between consecutive calls (the ladder restarts at the nearest distance for
+    each clip), or a far call's arrival overlaps the next near one; the
+    long-range ladder gate widens it for kilometre distances.
+    """
     sources: list[dict[str, Any]] = []
-    cursor_s = SILENCE_BETWEEN_CALLS_S
+    cursor_s = silence_between_calls_s
     source_index = 0
     for clip in clips:
         for distance_m in distances_m:
@@ -162,9 +170,9 @@ def build_distance_ladder_scenario(
             individual_id = f"{clip.short_code}-{int(distance_m)}m"
             sources.append(_bird_source(clip, individual_id, position, [cursor_s]))
             # Leave room for the propagation delay of the next, farther call.
-            cursor_s += clip.duration_s + SILENCE_BETWEEN_CALLS_S
+            cursor_s += clip.duration_s + silence_between_calls_s
             source_index += 1
-    scenario = _base_scenario(f"birdnet_distance_ladder_s{seed}", seed, cursor_s + NOISE_TAIL_SECONDS)
+    scenario = _base_scenario(f"birdnet_distance_ladder_s{seed}", seed, cursor_s + noise_tail_seconds)
     scenario["devices"] = [
         {"device_id": "tetra-a", "kind": "sirith_tetra", "position_m": [0.0, 0.0, NODE_HEIGHT_M]}
     ]

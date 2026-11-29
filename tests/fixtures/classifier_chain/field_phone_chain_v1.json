@@ -16,7 +16,8 @@
       "backend": "drone_head",
       "min_confidence": 0.5,
       "keep_embeddings": false,
-      "min_frame_fraction": 0.2
+      "min_frame_fraction": 0.2,
+      "min_winning_frame_count": 2
     }
   },
   "contexts": {

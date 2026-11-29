@@ -19,15 +19,20 @@ raises with a migration message if either is still present/set).
 
 - **`classifiers`**: named backend instances (`yamnet`, `birdnet`, `drone_head`, `stt`).
 - **`contexts`**: which classifiers run, always, for a given audio context
-  (`detection_trigger`, `localized_render`, `omni_continuous`). Every member in
+  (`detection_trigger`, `localized_render`, `omni_continuous`,
+  `continuous_clip`; Field Mode phones add `field_phone`, see [classifier_routing_field_phone.md](classifier_routing_field_phone.md)). Every member in
   `run` executes on that context's audio — this is how BirdNET runs "always on",
   not chained behind YAMNet.
 
 The shipped default leaves `detection_trigger` empty: it is the inexpensive
 RMS/cooldown admission gate, not a model-inference context. YAMNet and BirdNET
-run on `localized_render` (the beamformed track render); BirdNET also runs on
-`omni_continuous`. Operators can add YAMNet to `omni_continuous` in their
+run on `localized_render` (the beamformed track render); BirdNET and
+`t3t4_alarm` run on `omni_continuous`. Operators can add YAMNet to `omni_continuous` in their
 routing JSON when that trade-off is desired.
+
+`continuous_clip` classifies continuous-source clips (see
+[Continuous-source clips](#continuous-source-clips-fast-drone-label)); the shipped
+default runs YAMNet only, so the drone head rides it.
 
 `omni_continuous` uses a normalized sum of each node's synchronized microphone
 windows and RMS-gates that mix before inference. The default minimum RMS is
@@ -36,7 +41,49 @@ amplitude scale while retaining the SNR benefit for coherent sources.
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —
   this is how the drone head rides YAMNet for free in every context where
-  YAMNet is a `run` member.
+  YAMNet is a `run` member. A chain stage only replaces the parent's label when
+  it reports a real label (not `unknown`) at higher confidence; when it wins,
+  `winner_member` carries the stage id so retention/provenance attribute to it.
+
+The `drone_head` classifier entry additionally accepts `min_frame_fraction`
+(default `0.2`): a positive class labels the clip only when at least that
+fraction of embedding frames scores over `min_confidence`, and the reported
+confidence is the clip-mean probability rather than the single-frame max. This
+stops one noisy frame in a long render window from relabeling the whole clip.
+Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
+`MINIMAPPR_DRONE_HEAD_MIN_FRAME_FRACTION` (the Settings values always win over
+the JSON).
+
+`min_winning_frame_count` (shipped `2`, backend default `1`) is the short-clip
+rule. The class must also win that many frames, capped at the clip's frame
+count. YAMNet gives a 2 s clip only 4 frames (0.96 s patches every 0.48 s).
+There, the 0.2 fraction lets a single frame label the clip. Long clips are
+unchanged: a 30 s survey has 62 frames, and the fraction already asks for 13 of
+them. A phone's 3 s window has 6 frames, where the fraction already asks for 2,
+so phones are unchanged too. Override it with `drone_head_min_winning_frame_count`.
+The table below shows the rule measured on `drone_dataset/wav`.
+`python -m minimappr.sim.drone_head_short_clip_benchmark` prints it. The table
+uses 400 short clips and 30 survey clips per set. The head was trained on this
+data, so treat the numbers as optimistic. Drone sets show recall. Ambient sets
+show the false-positive rate. `other` is coyote or any other positive class.
+
+| Clip set (frames) | fraction only (k=1) | short-clip rule (k=2) |
+|---|---|---|
+| drone, 2 s (4) | 0.993 | 0.917 |
+| ambient, 2 s (4) | drone 0.005, other 0.040 | drone 0.000, other 0.018 |
+| drone in ambient 0 dB, 2 s | 0.395 | 0.165 |
+| drone in ambient -6 dB, 2 s | 0.170 | 0.028 |
+| drone in ambient -12 dB, 2 s | 0.065 | 0.003 |
+| drone, 30 s survey (62) | 1.000 | 1.000 |
+| ambient, 30 s survey | 0.000 | 0.000 |
+| 6 s drone pass at 0 dB inside a 30 s survey | 0.000 | 0.000 |
+
+A larger sample (3300 ambient clips) gave a drone false-positive rate of 0.8 %
+with k=1 and 0.1 % with k=2. A continuous clip runs every 2 s while the cadence
+is open, so k=1 would label about 14 false drones per open hour of ambient
+noise. The rule costs recall on faint clips. Repeated clips over a pass win
+some of it back. The survey cannot label a short pass at all, as the last row
+shows.
 - **`triggers`**: side-effect hooks evaluated by `FusionNode`/the omni scanner,
   not inside classifiers. Currently only `speech_capture`, fired when a member's
   score map contains the given label above `min_confidence` (checked against
@@ -47,11 +94,154 @@ Missing an **optional** backend (birdnet, moonshine) drops that member with one
 INFO log. Missing a **required** backend (yamnet, or a drone-head model file on
 a non-trimmed install) raises at startup with a remediation message.
 
+## Clip kinds, score pooling and timed labels (use-case plan)
+
+Every classification has a clip kind (`classifier_render.clip_kind` on the
+sidecar manifest, `feature_summary["classifier_clip_kind"]` on a Python-direct
+detection; contract: [localization_solve_contract.md](localization_solve_contract.md) section 13):
+
+| Kind | Audio | Context | When |
+|---|---|---|---|
+| `survey` (or absent) | the scheduled long render (`classification_window_seconds`, 30 s every ~28 s per node) | `localized_render` | always; with event clips on it is a low-priority survey (Python direct keeps one per onset analysis window, `core/onset_survey_classification.py`) |
+| `event` | the family's `classifier_clip_seconds`, starting `classifier_clip_pre_onset_seconds` before the event's onset (family policy wins; `null` = `classifier_event_clip_seconds` 3 s / `_pre_onset_seconds` 0.5 s) | `localized_render` | `classifier_event_clip_enabled` (default off), at most one per `classifier_event_clip_min_interval_seconds` per gate; an impulse solve always gets one (1 s, `max_over_frames`) while `localization_impulse_family_enabled` is on |
+| `continuous` | 2 s trailing clip of a cadence solve | `continuous_clip` | `classifier_continuous_clip_enabled` (next section) |
+
+An event clip repeats its event solve's `solve_id`, so its label binds to that
+solve (sidecar `dsp_event_classifier_clip.rs` + the recent event-solve ledger;
+Python `core/onset_cluster_classifier_clip.py`).
+
+**Score pooling** (`classifier_score_pooling`, default `mean`; a family policy
+may override it): `mean` averages scores over the clip (the old behaviour),
+`max_over_frames` keeps each class's best frame (a 30 ms shot is not averaged
+away), `per_segment` returns one timed row per classifier segment. The choice
+reaches the models through a context scope (`classifiers/score_pooling.py`);
+outside a scope a request is `mean` with no rows, byte-identical to before.
+BirdNET emits per-3 s-segment rows (`classifiers/birdnet_segment_rows.py`),
+YAMNet per-frame maxima. The composite merges member rows into time-ordered
+`segment_rows` and `timed_labels` (one entry per contiguous run of a member's
+label, `classifiers/composite_timed_labels.py`), so one render can carry
+several birds, each with its own span. With `onset_attribution_enabled` the
+rows are always requested and `core/time_bound_label_fanout.py` binds each
+label to the onset-cluster solves inside its span (sidecar renders) or keeps
+only the labels covering a cluster's onsets (Python direct).
+
+**Species precedence**: when BirdNET names a species above its threshold, a
+generic YAMNet bird/animal label ("Bird", "Chirp, tweet", "Animal", ...) does
+not win over it, however confident
+(`classifiers/composite_species_precedence.py`). Non-bird audio is unaffected:
+BirdNET abstains there. Both ingest paths classify through this composite, so
+there is no Rust mirror.
+
+**Helper protocol v2** (sidecar to `sidecar_classifier_helper.py`;
+`minimappr/sidecar_classifier_helper_protocol.py` +
+`minimappr-ingest-sidecar/src/classifier_helper_protocol.rs`, fixture
+`tests/fixtures/classifier_helper_protocol_cases.json`). Optional request
+fields `protocol_version`, `score_pooling`, `include_segment_rows`,
+`clip_kind`, `detector_family`, `clip_start_ns`; optional response fields
+`protocol_version`, `score_pooling_applied`, `segment_rows` (times in seconds
+from the clip's first sample). Negotiated per request: the helper answers v2
+only to a v2 request, at `min(requested, supported)`, and the sidecar sends v2
+fields only when it needs them, so a default request is byte-identical to v1.
+
+**Sample encoding** (plan 4E, `classifier_render_f32le_enabled`, default off):
+before its first non-pcm16le render on a helper process the sidecar sends
+`{request_id, capabilities_query: true}`; the helper lists the encodings it
+reads (`pcm16le`, `f32le`). A helper that answers with an error (pre-4E) is
+treated as pcm16le-only. A request with `sample_encoding` other than pcm16le
+carries its audio in `samples_b64` (twins
+`sidecar_classifier_helper_sample_encoding.py` /
+`classifier_helper_sample_encoding.rs`, fixture
+`tests/fixtures/classifier_helper_sample_encoding_cases.json`). f32le doubles
+the render's base64 size (7.7 MB per 30 s render vs 3.8 MB). Gate result:
+`docs/use_case_gate_results.md`.
+
+## Continuous-source clips (fast drone label)
+
+A continuous-source cadence solve (plan 2D) updates a track every 0.5 s while a
+sustained trigger is open. Without a clip, nothing classifies it, so a drone
+track stays provisional until the 28 s survey render. Two flags turn the clips
+on: `classifier_continuous_clip_enabled` (default off) and
+`localization_continuous_source_cadence_enabled`. With both on, a rate-limited
+cadence solve also sends a short clip with `clip_kind = continuous`:
+
+- The clip is the continuous policy's `classifier_clip_seconds` (2 s). It ends
+  at the end of the frame the cadence fired on, so its audio is already
+  buffered and the label is not held back. Both ingest paths centre the
+  cadence solve half the policy's `solve_window_seconds` (0.25 s) before that
+  frame end, so the clip ends where the solve window ends.
+- `classifier_continuous_clip_min_interval_seconds` (default 2 s) limits the
+  rate to one clip per gate per interval. The helper sees one short clip per
+  interval, not one per cadence solve.
+- The clip repeats the cadence solve (same `solve_id`). Its label attaches to
+  the track the cadence fix updated, which turns the track from provisional to
+  labelled. A cadence fix never starts a track, and neither does its clip's
+  label: if the fix reached no track, the label starts nothing (the
+  continuous family's `may_start_track` is false). Exception: with
+  `live_track_provisional_tracks_visible_enabled` a cadence fix may start a
+  provisional (hidden, unlabelled) track, which its clip's label then reveals
+  (`core/solve_track_start_policy.py`).
+- The classifier helper (Rust sidecar) and Python direct ingest both run these
+  clips through the `continuous_clip` context
+  (`minimappr/classifiers/clip_kind_routing.py`). Survey renders and event
+  clips keep `localized_render`. Contexts share member instances, so YAMNet
+  loads once. A routing file without `continuous_clip` sends these clips to
+  `localized_render`.
+
+The clip rule is shared by `minimappr/core/continuous_classifier_clip.py` and
+the sidecar's `dsp_continuous_classifier_clip.rs`. Both are checked against
+`tests/fixtures/continuous_classifier_clip_cases.json`. `continuous_clip`
+rejects `interval_seconds`, `window_seconds` and `min_rms`, because the cadence
+schedules and sizes the clips.
+
 ## Kill switches
 
 `Settings` fields strip members/chains/triggers from the loaded routing without
 editing the JSON: `birdnet_enabled`, `drone_head_enabled`, `stt_enabled`,
 `omni_scan_enabled`.
+
+## Noise-floor texture gate
+
+The bounded-RMS AGC lifts a window that holds only the node's noise floor by about 30 dB.
+YAMNet then labels that hiss with high confidence ("Zipper (clothing)", "Fireworks"). The
+gate flags a classified window when both of these hold:
+
+- per-frame energy contrast < `classification_texture_gate_contrast_db` (default `8.0` dB)
+- median spectral flatness > `classification_texture_gate_flatness_min` (default `0.2`)
+
+Both metrics are level-invariant, so faint long-range events are not penalized for being
+quiet. Steady tonal sources, such as a hovering drone, pass on flatness.
+
+The gate ships **annotate-only** (`classification_texture_gate_confidence_factor = 1.0`). A
+flagged result keeps its label and confidence. It gains `features["texture_gate"]`
+(contrast, flatness, `gated`) and increments
+`classification_drops_by_reason["texture_gate_flagged"]`, which counts what demotion would
+suppress. The gate never drops a detection or rewrites a label.
+
+To turn on demotion, first run `scripts/validate_texture_gate.py --dir data/snippets` over
+recent detection snippets and confirm that no genuine detection is flagged. Then lower the
+factor:
+
+```bash
+curl -X PATCH http://<server>:8080/api/v1/config \
+  -H 'Content-Type: application/json' \
+  -d '{"classification_texture_gate_confidence_factor": 0.25}'
+```
+
+The PATCH persists to `data/config.yml`, but the classification orchestrator reads the gate
+values once, when the fusion node is built. Restart to apply them, even though the PATCH
+response does not list these keys under `restart_required`. A demoted detection is still
+persisted, below the alerting and default-UI confidence floors.
+`classification_texture_gate_enabled` turns the gate off entirely.
+
+## Classification queue admission
+
+The classification lane is the pipeline bottleneck. When `classification_priority_enabled`
+is on (the default), its queue orders work by significance bucket and runs the newest item
+first inside a bucket. Significance combines track affinity, localization confidence,
+capability tier, signal excess and corroboration. A full queue sheds its *least* significant
+item, not the oldest. This changes which work survives an oversubscribed queue; it does not
+make the stage faster. See `minimappr/core/classification_priority.py` for the scoring. All
+`classification_priority_*` keys are PATCHable but take effect only after a restart.
 
 ## Power-user API
 
@@ -83,12 +273,16 @@ chains, or triggers from the effective runtime graph.
 
 ## Training the drone head
 
-`scripts/train_drone_head.py --dataset-dir drone_dataset --out-dir data/models`
-trains on `drone_dataset/{drone,no_drone}/*.tfdata` (YAMNet embedding frames)
-plus any promoted `data/training/{id}.npy` examples, and writes an int8 QDQ
-ONNX model (`drone_head.onnx`) + `drone_head.metadata.json` (labels, alert/detect
-thresholds, metrics). Only the int8 artifacts are committed; float32/tflite/
-eval-report intermediates are gitignored.
+`scripts/train_drone_head.py --wav-dir drone_dataset/wav --out-dir data/models`
+embeds WAV examples with YAMNet, optionally adds promoted `data/training` WAV or
+embedding examples, and writes an int8 QDQ ONNX model (`drone_head.onnx`) plus
+`drone_head.metadata.json` (labels, thresholds, metrics, and retained per-label
+training-frame counts). Augmentation, auto-balancing, and synthetic ambient
+windows are the only class-balancing mechanisms; no inverse-frequency loss
+weights are applied. Synthetic ambient intentionally increases ambient's
+training influence to harden the detector against background false positives.
+Only the int8 artifacts are committed; float32/tflite/eval-report intermediates
+are gitignored.
 
 ## Speech capture / STT retention
 

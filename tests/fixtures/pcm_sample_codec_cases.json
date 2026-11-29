@@ -1,0 +1,315 @@
+{
+ "description": "PCM sample codec parity (use-case plan 4E). minimappr-core/src/pcm_sample_codec.rs and minimappr/utils/pcm_sample_codec.py must produce expected_hex from input_samples (f32 values) and decode it to expected_decoded. Integer full scale 2^(bits-1); encode floor(x*2^(bits-1) + dither + 0.5) clamped; TPDF dither = (lowbias32(k) - lowbias32(k+1)) / 2^32 LSB with k = (seed + 2*index) mod 2^32. Regenerate only on a deliberate contract change.",
+ "encode_cases": [
+  {
+   "name": "f32le is a bit-exact passthrough",
+   "encoding": "f32le",
+   "quantization": {
+    "kind": "round"
+   },
+   "input_samples": [
+    0.0,
+    0.5,
+    -0.25,
+    1.5,
+    -2.0,
+    1.0000000116860974e-07,
+    0.10000000149011612
+   ],
+   "expected_hex": "000000000000003f000080be0000c03f000000c095bfd633cdcccc3d",
+   "expected_decoded": [
+    0.0,
+    0.5,
+    -0.25,
+    1.5,
+    -2.0,
+    1.0000000116860974e-07,
+    0.10000000149011612
+   ]
+  },
+  {
+   "name": "pcm16le round: full scale 32768, clamp, floor(v+0.5) ties",
+   "encoding": "pcm16le",
+   "quantization": {
+    "kind": "round"
+   },
+   "input_samples": [
+    0.0,
+    0.5,
+    -0.5,
+    1.0,
+    -1.0,
+    1.5,
+    -1.5,
+    1.52587890625e-05,
+    -1.52587890625e-05,
+    4.57763671875e-05,
+    -4.57763671875e-05,
+    2.9999999242136255e-05,
+    -0.999969482421875
+   ],
+   "expected_hex": "0000004000c0ff7f0080ff7f0080010000000200ffff01000180",
+   "expected_decoded": [
+    0.0,
+    0.5,
+    -0.5,
+    0.999969482421875,
+    -1.0,
+    0.999969482421875,
+    -1.0,
+    3.0517578125e-05,
+    0.0,
+    6.103515625e-05,
+    -3.0517578125e-05,
+    3.0517578125e-05,
+    -0.999969482421875
+   ]
+  },
+  {
+   "name": "pcm16le tpdf dither from index 0",
+   "encoding": "pcm16le",
+   "quantization": {
+    "kind": "tpdf_dither",
+    "seed": 12345,
+    "first_sample_index": 0
+   },
+   "input_samples": [
+    0.0,
+    0.0003784485743381083,
+    0.0006367423920892179,
+    0.0006928750080987811,
+    0.000529024691786617,
+    0.0001972127938643098,
+    -0.0001972127938643098,
+    -0.000529024691786617,
+    -0.0006928750080987811,
+    -0.0006367423920892179,
+    -0.0003784485743381083,
+    -7.931754243661258e-19,
+    0.0003784485743381083,
+    0.0006367423920892179,
+    0.0006928750080987811,
+    0.000529024691786617
+   ],
+   "expected_hex": "00000c001500170012000600faffeeffeaffecfff4ffffff0c00140016001100",
+   "expected_decoded": [
+    0.0,
+    0.0003662109375,
+    0.000640869140625,
+    0.000701904296875,
+    0.00054931640625,
+    0.00018310546875,
+    -0.00018310546875,
+    -0.00054931640625,
+    -0.00067138671875,
+    -0.0006103515625,
+    -0.0003662109375,
+    -3.0517578125e-05,
+    0.0003662109375,
+    0.0006103515625,
+    0.00067138671875,
+    0.000518798828125
+   ]
+  },
+  {
+   "name": "pcm16le tpdf dither continues at index 8 (frame-by-frame writers)",
+   "encoding": "pcm16le",
+   "quantization": {
+    "kind": "tpdf_dither",
+    "seed": 12345,
+    "first_sample_index": 8
+   },
+   "input_samples": [
+    -0.0006928750080987811,
+    -0.0006367423920892179,
+    -0.0003784485743381083,
+    -7.931754243661258e-19,
+    0.0003784485743381083,
+    0.0006367423920892179,
+    0.0006928750080987811,
+    0.000529024691786617
+   ],
+   "expected_hex": "eaffecfff4ffffff0c00140016001100",
+   "expected_decoded": [
+    -0.00067138671875,
+    -0.0006103515625,
+    -0.0003662109375,
+    -3.0517578125e-05,
+    0.0003662109375,
+    0.0006103515625,
+    0.00067138671875,
+    0.000518798828125
+   ]
+  },
+  {
+   "name": "pcm24le round: packed 3 bytes, clamp, sign",
+   "encoding": "pcm24le",
+   "quantization": {
+    "kind": "round"
+   },
+   "input_samples": [
+    0.0,
+    0.5,
+    -0.5,
+    1.0,
+    -1.0,
+    1.5,
+    -1.5,
+    1.52587890625e-05,
+    -1.52587890625e-05,
+    4.57763671875e-05,
+    -4.57763671875e-05,
+    2.9999999242136255e-05,
+    -0.999969482421875,
+    5.960464477539063e-08,
+    -5.960464477539063e-08,
+    0.12345679104328156
+   ],
+   "expected_hex": "0000000000400000c0ffff7f000080ffff7f00008080000080ffff80010080fefffc00000001800100000000006fcd0f",
+   "expected_decoded": [
+    0.0,
+    0.5,
+    -0.5,
+    0.9999998807907104,
+    -1.0,
+    0.9999998807907104,
+    -1.0,
+    1.52587890625e-05,
+    -1.52587890625e-05,
+    4.57763671875e-05,
+    -4.57763671875e-05,
+    3.0040740966796875e-05,
+    -0.999969482421875,
+    1.1920928955078125e-07,
+    0.0,
+    0.12345683574676514
+   ]
+  },
+  {
+   "name": "pcm24le tpdf dither with a wrapping sample index",
+   "encoding": "pcm24le",
+   "quantization": {
+    "kind": "tpdf_dither",
+    "seed": 7,
+    "first_sample_index": 4294967290
+   },
+   "input_samples": [
+    0.0,
+    0.0003784485743381083,
+    0.0006367423920892179,
+    0.0006928750080987811,
+    0.000529024691786617,
+    0.0001972127938643098
+   ],
+   "expected_hex": "000000660c00de1400b41600551100760600",
+   "expected_decoded": [
+    0.0,
+    0.0003783702850341797,
+    0.0006368160247802734,
+    0.0006928443908691406,
+    0.0005289316177368164,
+    0.0001971721649169922
+   ]
+  },
+  {
+   "name": "pcm24le round of a 16-bit-sourced value is exact",
+   "encoding": "pcm24le",
+   "quantization": {
+    "kind": "round"
+   },
+   "input_samples": [
+    0.376739501953125,
+    -1.0,
+    0.999969482421875
+   ],
+   "expected_hex": "00393000008000ff7f",
+   "expected_decoded": [
+    0.376739501953125,
+    -1.0,
+    0.999969482421875
+   ]
+  }
+ ],
+ "dither_cases": [
+  {
+   "seed": 0,
+   "first_sample_index": 0,
+   "expected_dither_lsb": [
+    -0.40834908187389374,
+    0.4887881064787507,
+    0.48914394224993885,
+    0.07556449365802109,
+    0.6550833021756262,
+    0.7046308820135891
+   ]
+  },
+  {
+   "seed": 12345,
+   "first_sample_index": 8,
+   "expected_dither_lsb": [
+    0.26081433915533125,
+    0.8418564929161221,
+    0.2632092940621078,
+    -0.5096693383529782
+   ]
+  },
+  {
+   "seed": 4294967295,
+   "first_sample_index": 4294967294,
+   "expected_dither_lsb": [
+    -0.10481294710189104,
+    -0.2543796601239592,
+    0.40393842989578843,
+    -0.4083490821067244
+   ]
+  }
+ ],
+ "decode_cases": [
+  {
+   "name": "pcm24le max",
+   "encoding": "pcm24le",
+   "hex": "ffff7f",
+   "expected_decoded": [
+    0.9999998807907104
+   ]
+  },
+  {
+   "name": "pcm24le min",
+   "encoding": "pcm24le",
+   "hex": "000080",
+   "expected_decoded": [
+    -1.0
+   ]
+  },
+  {
+   "name": "pcm24le minus one LSB",
+   "encoding": "pcm24le",
+   "hex": "ffffff",
+   "expected_decoded": [
+    -1.1920928955078125e-07
+   ]
+  },
+  {
+   "name": "pcm16le min",
+   "encoding": "pcm16le",
+   "hex": "0080",
+   "expected_decoded": [
+    -1.0
+   ]
+  }
+ ],
+ "misaligned_decode_cases": [
+  {
+   "encoding": "pcm24le",
+   "hex": "00000000"
+  },
+  {
+   "encoding": "pcm16le",
+   "hex": "000000"
+  },
+  {
+   "encoding": "f32le",
+   "hex": "000000"
+  }
+ ]
+}

@@ -1,0 +1,431 @@
+{
+ "description": "Consumed-onset memory parity (plan 1A): Python OnsetSrpLocalizationStage._remember / _consumed_samples vs minimappr_core::onset_clustering::consumed_onset_memory. Expected values generated from the Python reference; both languages' tests replay the steps.",
+ "cases": [
+  {
+   "name": "single_window_then_overlap",
+   "dedupe_ttl_seconds": 6.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       4800,
+       9600
+      ],
+      "node-b": [
+       5000
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000333333333,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000100000000,
+       1764300000200000000
+      ],
+      "node-b": [
+       1764300000104166666
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300000500000000,
+     "sample_rate_hz": 48000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       -19200,
+       -14400
+      ],
+      "node-b": [
+       -19000
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300001000000000,
+     "sample_rate_hz": 48000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       -43200,
+       -38400
+      ],
+      "node-b": [
+       -43000
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "negative_offsets_before_span",
+   "dedupe_ttl_seconds": 6.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       100,
+       2000
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000002083333,
+       1764300000041666666
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300001000000000,
+     "sample_rate_hz": 48000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       -47900,
+       -46000
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300000010000000,
+     "sample_rate_hz": 48000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       -380,
+       1520
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ties_round_half_to_even",
+   "dedupe_ttl_seconds": 6.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       0
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 16000,
+     "now_ns": 1764300000000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000000000000
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764299999999968750,
+     "sample_rate_hz": 16000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       0
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764299999999906250,
+     "sample_rate_hz": 16000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       2
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300000000031250,
+     "sample_rate_hz": 16000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       0
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300000000093750,
+     "sample_rate_hz": 16000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       -2
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "truncating_sample_to_ns",
+   "dedupe_ttl_seconds": 6.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       1,
+       2,
+       3,
+       47999
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000000020833,
+       1764300000000041666,
+       1764300000000062500,
+       1764300000999979166
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       7
+      ]
+     },
+     "span_start_ns": 1764300000000000007,
+     "sample_rate_hz": 44100,
+     "now_ns": 1764300000000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000000020833,
+       1764300000000041666,
+       1764300000000062500,
+       1764300000999979166,
+       1764300000000158737
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300000000123457,
+     "sample_rate_hz": 44100,
+     "expected_consumed_onset_samples_by_node": {
+      "node-a": [
+       -5,
+       -4,
+       -3,
+       44094,
+       2
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "ttl_expiry_boundary_and_node_drop",
+   "dedupe_ttl_seconds": 2.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       0
+      ],
+      "node-b": [
+       48000
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000000000000
+      ],
+      "node-b": [
+       1764300001000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300002000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000000000000
+      ],
+      "node-b": [
+       1764300001000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300002000000001,
+     "expected_consumed_onset_times_ns": {
+      "node-b": [
+       1764300001000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300003000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-b": [
+       1764300001000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300003000000001,
+     "expected_consumed_onset_times_ns": {}
+    }
+   ]
+  },
+  {
+   "name": "arrival_order_quirk_keeps_older_behind_newer",
+   "dedupe_ttl_seconds": 1.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       96000
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300002000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300002000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       0
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300002000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300002000000000,
+       1764300000000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300002500000000,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300002000000000,
+       1764300000000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300003000000001,
+     "expected_consumed_onset_times_ns": {}
+    }
+   ]
+  },
+  {
+   "name": "empty_sample_list_node_is_dropped",
+   "dedupe_ttl_seconds": 6.0,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [],
+      "node-b": [
+       10
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000000000000,
+     "expected_consumed_onset_times_ns": {
+      "node-b": [
+       1764300000000208333
+      ]
+     }
+    },
+    {
+     "op": "consumed_samples",
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "expected_consumed_onset_samples_by_node": {
+      "node-b": [
+       10
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "fractional_ttl_truncates",
+   "dedupe_ttl_seconds": 1.5e-09,
+   "steps": [
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {
+      "node-a": [
+       0
+      ]
+     },
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000000000001,
+     "expected_consumed_onset_times_ns": {
+      "node-a": [
+       1764300000000000000
+      ]
+     }
+    },
+    {
+     "op": "remember",
+     "consumed_onset_samples_by_node": {},
+     "span_start_ns": 1764300000000000000,
+     "sample_rate_hz": 48000,
+     "now_ns": 1764300000000000002,
+     "expected_consumed_onset_times_ns": {}
+    }
+   ]
+  }
+ ]
+}

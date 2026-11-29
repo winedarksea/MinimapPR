@@ -20,6 +20,7 @@ from minimappr.spatial_audio.ambisonic_convention import (
     ambisonic_channel_count_for_order,
     ambix_first_order_to_fuma,
 )
+from minimappr.utils.pcm_sample_codec import listening_pcm16le_bytes
 
 
 EPSILON = 1e-12
@@ -114,26 +115,24 @@ def write_wav_multichannel(path: Path, channels_first: np.ndarray, sample_rate_h
     if channels_first.ndim != 2:
         raise ValueError("Expected channels-first audio data")
     path.parent.mkdir(parents=True, exist_ok=True)
-    interleaved = np.clip(channels_first.T, -1.0, 1.0)
-    pcm = (interleaved * 32767.0).astype("<i2")
+    pcm = listening_pcm16le_bytes(channels_first)
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(int(channels_first.shape[0]))
         wav.setsampwidth(2)
         wav.setframerate(int(sample_rate_hz))
-        wav.writeframes(pcm.tobytes())
+        wav.writeframes(pcm)
 
 
 def wav_multichannel_bytes(channels_first: np.ndarray, sample_rate_hz: int) -> bytes:
     if channels_first.ndim != 2:
         raise ValueError("Expected channels-first audio data")
-    interleaved = np.clip(channels_first.T, -1.0, 1.0)
-    pcm = (interleaved * 32767.0).astype("<i2")
+    pcm = listening_pcm16le_bytes(channels_first)
     out = io.BytesIO()
     with wave.open(out, "wb") as wav:
         wav.setnchannels(int(channels_first.shape[0]))
         wav.setsampwidth(2)
         wav.setframerate(int(sample_rate_hz))
-        wav.writeframes(pcm.tobytes())
+        wav.writeframes(pcm)
     return out.getvalue()
 
 

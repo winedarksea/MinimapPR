@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
+
 
 SIRITH_MIC_POSITIONS_M: NDArray[np.float64] = np.array(
     [
@@ -19,7 +21,7 @@ SIRITH_MIC_POSITIONS_M: NDArray[np.float64] = np.array(
     dtype=np.float64,
 )
 
-SPEED_OF_SOUND_MPS: float = 343.2
+SPEED_OF_SOUND_MPS: float = LEGACY_FIXED_SOUND_SPEED_MPS
 ALIAS_CUTOFF_HZ: float = SPEED_OF_SOUND_MPS / (2.0 * 0.05)
 
 

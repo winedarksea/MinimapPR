@@ -10,7 +10,8 @@ harness. A bundle is a zip per field scenario:
                            and docs/field_mode_progress/bundle_format_v2.md)
     detections.json        live system outputs during the window (reference)
     expectations.json      optional pass thresholds (harness defaults if absent)
-    audio/{node_id}.wav    per-node multichannel PCM16; channel i == channel_sensor_ids[i]
+    audio/{node_id}.wav    per-node multichannel PCM16 (or PCM24 from the simulator's
+                           24-bit receiver); channel i == channel_sensor_ids[i]
     frame_timing/{node_id}.json
                            optional per-frame packet timing and time_quality
                            (calibration/frame_timing.py); named by the node
@@ -242,10 +243,9 @@ class CalibrationBundle:
                 with wave.open(raw) as w:
                     n_channels = w.getnchannels()
                     sample_rate_hz = w.getframerate()
-                    if w.getsampwidth() != 2:
-                        raise ValueError("bundle audio must be PCM16")
+                    sample_width_bytes = w.getsampwidth()
                     frames = w.readframes(w.getnframes())
-        interleaved = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32767.0
+        interleaved = _bundle_wav_samples_to_float32(frames, sample_width_bytes)
         channels_first = interleaved.reshape(-1, n_channels).T.copy()
         result = (channels_first, sample_rate_hz)
         self._audio_cache[node_id] = result
@@ -267,6 +267,26 @@ class CalibrationBundle:
                     frames = w.readframes(w.getnframes())
         mono = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32767.0
         return mono, sample_rate_hz
+
+
+# PCM16 bundles use the historical int16 / 32767 scale; 24-bit bundles (the
+# simulator's 24-bit receiver, plan 4K) use the MMB3 wire decode int / 2^23 so
+# the replay bridge re-sends the recorded integer codes unchanged.
+_PCM16_BUNDLE_FULL_SCALE = 32767.0
+_PCM24_BUNDLE_FULL_SCALE = float(2**23)
+_PCM16_SAMPLE_WIDTH_BYTES = 2
+_PCM24_SAMPLE_WIDTH_BYTES = 3
+
+
+def _bundle_wav_samples_to_float32(frames: bytes, sample_width_bytes: int) -> np.ndarray:
+    if sample_width_bytes == _PCM16_SAMPLE_WIDTH_BYTES:
+        return np.frombuffer(frames, dtype="<i2").astype(np.float32) / _PCM16_BUNDLE_FULL_SCALE
+    if sample_width_bytes == _PCM24_SAMPLE_WIDTH_BYTES:
+        triplets = np.frombuffer(frames, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+        integers = triplets[:, 0] | (triplets[:, 1] << 8) | (triplets[:, 2] << 16)
+        integers = np.where(integers >= 2**23, integers - 2**24, integers)
+        return (integers / _PCM24_BUNDLE_FULL_SCALE).astype(np.float32)
+    raise ValueError(f"bundle audio must be PCM16 or PCM24, got {8 * sample_width_bytes}-bit")
 
 
 def load_bundle(zip_path: Path) -> CalibrationBundle:

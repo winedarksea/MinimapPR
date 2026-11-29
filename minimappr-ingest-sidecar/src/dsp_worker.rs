@@ -30,6 +30,9 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::mpsc, sync::RwLock, time};
 use tracing::{debug, error, info, warn};
 
+// Kept (plan 1E asked to remove it): with a 3 s classification window the
+// km point-network e2e (`test_localization_km_range_e2e.py`) publishes no
+// event solve at all. Default 30 s windows never reach the floor.
 const MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 15.0;
 const DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 30.0;
 const DEFAULT_CLASSIFIER_RENDER_OVERLAP_SECONDS: f64 = 2.0;
@@ -54,6 +57,9 @@ mod dsp_buffer_sensor_set;
 mod dsp_cluster_sensor_registry;
 #[path = "dsp_compute_payload.rs"]
 mod dsp_compute_payload;
+// Use-case plan 2D (pre-declared by 0A): continuous-source cadence solves.
+#[path = "dsp_continuous_source_cadence.rs"]
+mod dsp_continuous_source_cadence;
 #[path = "dsp_coverage_integration.rs"]
 mod dsp_coverage_integration;
 #[path = "dsp_covered_event_solve.rs"]
@@ -62,6 +68,12 @@ mod dsp_covered_event_solve;
 mod dsp_dispatch_gate_key;
 #[path = "dsp_dispatch_gates.rs"]
 mod dsp_dispatch_gates;
+// Use-case plan 1E (pre-declared by 0A): per-event short classifier clips.
+#[path = "dsp_event_classifier_clip.rs"]
+mod dsp_event_classifier_clip;
+// Use-case plan 2A (pre-declared by 0A): impulse detector family.
+#[path = "dsp_impulse_detector_family.rs"]
+mod dsp_impulse_detector_family;
 #[path = "dsp_localization_trigger.rs"]
 mod dsp_localization_trigger;
 #[path = "dsp_manifest_buffering.rs"]
@@ -74,14 +86,23 @@ mod dsp_node_array_geometry_gate;
 mod dsp_node_clock_assessment;
 #[path = "dsp_node_clock_quality.rs"]
 mod dsp_node_clock_quality;
+// Use-case plan 1A (pre-declared by 0A): onset-cluster analysis windows.
+#[path = "dsp_onset_cluster_window.rs"]
+mod dsp_onset_cluster_window;
 #[path = "dsp_preprocess.rs"]
 mod dsp_preprocess;
+// Use-case plan 1E (pre-declared by 0A): bounded recent event-solve ledger.
+#[path = "dsp_recent_event_solve_ledger.rs"]
+mod dsp_recent_event_solve_ledger;
 #[path = "dsp_solve_pair_admission.rs"]
 mod dsp_solve_pair_admission;
 #[path = "dsp_solve_sensor_layout.rs"]
 mod dsp_solve_sensor_layout;
 #[path = "dsp_solver_reference_floor.rs"]
 mod dsp_solver_reference_floor;
+// Use-case plan 2C (pre-declared by 0A): sustained narrowband detector family.
+#[path = "dsp_sustained_narrowband_family.rs"]
+mod dsp_sustained_narrowband_family;
 #[path = "dsp_window_geometry.rs"]
 mod dsp_window_geometry;
 #[path = "explicit_cluster_sensor_list.rs"]
@@ -100,9 +121,16 @@ pub(crate) use self::dsp_buffer_channel_reconcile::*;
 pub(crate) use self::dsp_buffer_sensor_set::*;
 pub(crate) use self::dsp_cluster_sensor_registry::*;
 pub(crate) use self::dsp_compute_payload::*;
+use self::dsp_continuous_source_cadence::*;
 use self::dsp_covered_event_solve::*;
+use self::dsp_event_classifier_clip::*;
+use self::dsp_impulse_detector_family::*;
+pub(crate) use self::dsp_onset_cluster_window::*;
+use self::dsp_sustained_narrowband_family::*;
 use self::dsp_dispatch_gate_key::*;
 use self::dsp_localization_trigger::*;
+#[cfg(test)]
+pub(crate) use self::dsp_localization_trigger::LocalizationTriggerSource;
 use self::localization_event_onset::*;
 use self::localization_event_span::*;
 use self::dsp_manifest_buffering::*;
@@ -143,6 +171,8 @@ pub struct DspWorkerState {
     /// once per node correction here (once per channel buffer in Python).
     pub total_timeline_step_reanchors: u64,
     pub total_timeline_drift_slews: u64,
+    /// Plan 4F: fitted-rate replacements of a node's buffer timeline.
+    pub total_timeline_rate_fits: u64,
     /// `compute_manifest_frame` returned None because the requested audio
     /// window fell outside the buffer's coverage. Mirrors the Python
     /// `localization_drops_by_reason["no_window"]` counter — both are the
@@ -213,6 +243,17 @@ pub struct DspWorker {
     deferred_localizations: DeferredLocalizationScheduler,
     /// Latest event-triggered solve per buffer, which a covering render repeats.
     recent_event_trigger_solves: RecentEventTriggerSolves,
+    // --- use-case plan detector families (0A pre-declared; no-op until filled) ---
+    /// Pending onset analysis windows + consumed-onset memory (plan 1A).
+    onset_cluster_windows: OnsetClusterWindowState,
+    /// Per-gate event clip rate limit (plan 1E).
+    event_classifier_clips: EventClassifierClipState,
+    /// Impulse family detector state (plan 2A).
+    impulse_detector_family: ImpulseDetectorFamilyState,
+    /// Sustained narrowband detector state (plan 2C).
+    sustained_narrowband_family: SustainedNarrowbandFamilyState,
+    /// Continuous-source cadence state (plan 2D).
+    continuous_source_cadence: ContinuousSourceCadenceState,
 }
 
 impl DspWorker {
@@ -277,6 +318,11 @@ impl DspWorker {
             diagnostics: None,
             deferred_localizations,
             recent_event_trigger_solves: RecentEventTriggerSolves::default(),
+            onset_cluster_windows: OnsetClusterWindowState::default(),
+            event_classifier_clips: EventClassifierClipState::default(),
+            impulse_detector_family: ImpulseDetectorFamilyState::default(),
+            sustained_narrowband_family: SustainedNarrowbandFamilyState::default(),
+            continuous_source_cadence: ContinuousSourceCadenceState::default(),
         }
     }
 
@@ -291,6 +337,7 @@ impl DspWorker {
 
     /// Wires the ManifestClassificationAnnotator to a dedicated `ClassificationWorker`
     /// task via a flume bounded channel (capacity 64, raised from legacy 16).
+    /// Call after `with_diagnostics` so the worker counts its shed renders.
     /// Returns `(self, Some(worker))` when classification is configured,
     /// `(self, None)` when no classifier command is set.
     pub fn with_classification_worker(
@@ -306,6 +353,8 @@ impl DspWorker {
             annotator,
             rx,
             dsp_event_publisher: self.dsp_event_publisher.clone(),
+            state: self.state.clone(),
+            diagnostics: self.diagnostics.clone(),
         };
         (self, Some(worker))
     }
@@ -465,7 +514,16 @@ impl DspWorker {
             let ingested_payload = self.ingest_one(manifest, pending_backlog_depth).await;
             // A newer candidate can supersede (and so release) a parked one.
             let ready_payloads = self.take_ready_deferred_localizations(false).await;
-            for payload in ingested_payload.into_iter().chain(ready_payloads) {
+            let ready_onset_windows = if self.config.onset_clustering.enabled {
+                self.take_ready_onset_cluster_windows(false)
+            } else {
+                Vec::new()
+            };
+            for payload in ingested_payload
+                .into_iter()
+                .chain(ready_payloads)
+                .chain(ready_onset_windows)
+            {
                 for ready in self.prepare_dispatch(payload).await {
                     dispatch(ready);
                 }
@@ -475,6 +533,13 @@ impl DspWorker {
         for payload in self.take_ready_deferred_localizations(true).await {
             for ready in self.prepare_dispatch(payload).await {
                 dispatch(ready);
+            }
+        }
+        if self.config.onset_clustering.enabled {
+            for payload in self.take_ready_onset_cluster_windows(true) {
+                for ready in self.prepare_dispatch(payload).await {
+                    dispatch(ready);
+                }
             }
         }
         for ready in self.release_held_renders_at_batch_boundary().await {
@@ -554,6 +619,9 @@ impl DspWorker {
         st.total_timeline_drift_slews = st
             .total_timeline_drift_slews
             .saturating_add(u64::from(corrections.drift_slews));
+        st.total_timeline_rate_fits = st
+            .total_timeline_rate_fits
+            .saturating_add(u64::from(corrections.rate_fits));
     }
 
     /// Evict per-stream entries (buffers, audio state, cadence timestamps) for
@@ -578,9 +646,17 @@ impl DspWorker {
         }
         for key in &stale {
             self.last_classifier_render_ns_by_stream.remove(key);
-            self.last_localization_ns_by_stream.remove(key);
+            // Family cooldowns live under family suffixes of the rate gate key.
+            for family in DetectorFamily::ALL {
+                self.last_localization_ns_by_stream
+                    .remove(&detector_family_gate_key(key, family));
+            }
             self.localization_trigger.forget_stream(key);
             self.last_heartbeat_ns_by_stream.remove(key);
+            // Family state lives under family suffixes of this rate gate key.
+            self.impulse_detector_family.forget_gate(key);
+            self.sustained_narrowband_family.forget_gate(key);
+            self.continuous_source_cadence.forget_gate(key);
         }
         // Gates are per buffer and solve rate; a buffer goes only once no rate
         // group still heartbeats on it.
@@ -601,6 +677,8 @@ impl DspWorker {
             self.sensor_registry.forget_buffer(key);
             self.deferred_localizations.forget(key);
             self.recent_event_trigger_solves.forget(key);
+            self.onset_cluster_windows.forget_buffer(key);
+            self.event_classifier_clips.forget_buffer(key);
             // node_audio_state is keyed by node_id (prefix before "__"), not stream_key.
             // Only remove if no remaining stream for that node still active.
             let node_id = key.split("__").next().unwrap_or(key.as_str());
@@ -624,6 +702,14 @@ impl DspWorker {
     /// coverage. This is the single canonical "silent stall" signal — paired
     /// with `total_buffer_reanchors` it explains *why* the stall happened.
     async fn note_window_underrun_drop(&self) {
+        crate::dsp_detection_funnel_counters::record_detection_funnel(
+            self.diagnostics.as_ref(),
+            |funnel| {
+                funnel.record_localization_drop(
+                    crate::dsp_detection_funnel_counters::LocalizationDropReason::NoWindow,
+                )
+            },
+        );
         let mut st = self.state.write().await;
         st.total_window_underrun_drops = st.total_window_underrun_drops.saturating_add(1);
     }
@@ -632,7 +718,14 @@ impl DspWorker {
     /// covering render takes over the event solve (or waits for a parked
     /// one), then attempts are counted. Returns what to dispatch now.
     async fn prepare_dispatch(&mut self, payload: ComputePayload) -> Vec<ComputePayload> {
-        let ready = self.route_through_covered_event_solves(payload);
+        let mut ready = self.route_through_covered_event_solves(payload);
+        if event_classifier_clips_wanted(&self.config.detector_families) {
+            let event_clips: Vec<ComputePayload> = ready
+                .iter()
+                .filter_map(|solve_payload| self.event_classifier_clip_for(solve_payload))
+                .collect();
+            ready.extend(event_clips);
+        }
         for payload in &ready {
             self.note_stage_attempts(payload).await;
         }
@@ -652,7 +745,7 @@ impl DspWorker {
             return;
         }
         let mut st = self.state.write().await;
-        if payload.run_srp {
+        if payload.run_srp && !payload.repeats_published_event_solve() {
             st.total_localization_attempts += 1;
         }
         if payload.run_classifier_render {
@@ -713,3 +806,9 @@ mod dsp_worker_localization_trigger_tests;
 #[cfg(test)]
 #[path = "dsp_worker_km_span_tests.rs"]
 mod dsp_worker_km_span_tests;
+#[cfg(test)]
+#[path = "dsp_worker_family_dispatch_tests.rs"]
+mod dsp_worker_family_dispatch_tests;
+#[cfg(test)]
+#[path = "dsp_worker_detection_funnel_tests.rs"]
+mod dsp_worker_detection_funnel_tests;

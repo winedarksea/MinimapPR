@@ -15,13 +15,13 @@
 //! firmware jitter) must not drop a node's cross-node pairs for whichever
 //! solve happens to snapshot at that moment.
 //!
-//! The tracker also disciplines the node's buffer timeline
-//! (`minimappr_core::timeline_discipline`): a confirmed timestamp step
-//! re-anchors it, and a windowed residual past the slew fraction of the hard
-//! limit slews it. `observe` returns the summed origin shift; the worker
-//! applies it to every buffer channel of the node, and the tracker shifts its
-//! own copy of the timeline (later frames of the same segment) and its
-//! recorded residuals to match. The step penalty is independent of the
+//! The tracker also drives the node's buffer timeline
+//! (`dsp_node_timeline_rate.rs`): a confirmed timestamp step re-anchors it,
+//! the optional rate fit replaces it with the fitted line, and a windowed
+//! residual past the slew fraction of the hard limit slews it. `observe`
+//! returns the corrections; the worker applies them to every buffer channel
+//! of the node, and the tracker moves its own copy of the timeline (later
+//! frames of the same segment) and its recorded residuals to match. The step penalty is independent of the
 //! re-anchor: a re-anchored node's pairs come back with the step's widened
 //! uncertainty until the holdoff clears it.
 //!
@@ -37,16 +37,20 @@ use std::{
 use minimappr_core::{
     localization_sensor_entry::NodeTimeQuality,
     packet_frame_timing::PacketFrameTiming,
-    timeline_discipline::{TimelineDiscipline, TimelineDisciplinePolicy},
     timestamp_step_detector::{
-        FrameTimelinePoint, NominalSampleTimeline, TimestampStepDetector, TimingDiscontinuity,
+        FrameTimelinePoint, SampleTimelineMapping, TimestampStepDetector, TimingDiscontinuity,
     },
 };
+
+#[path = "dsp_node_timeline_rate.rs"]
+mod dsp_node_timeline_rate;
+pub(crate) use self::dsp_node_timeline_rate::packet_time_buffer_timeline;
+use self::dsp_node_timeline_rate::{NodeTimelineControl, NodeTimelinePolicy};
 
 use super::{
     NodeClockAssessment, NodeClockAssessments, NodeTimelineCorrections, SolveSensorLayout,
 };
-use crate::{dsp::SensorStreamBuffer, localization_solve_config::LocalizationSolveConfig};
+use crate::localization_solve_config::LocalizationSolveConfig;
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 
@@ -61,7 +65,7 @@ struct NodeClockPolicy {
     residual_percentile: f64,
     residual_over_limit_clear_ratio: f64,
     stale_after_ns: u128,
-    timeline_discipline: TimelineDisciplinePolicy,
+    timeline: NodeTimelinePolicy,
 }
 
 impl NodeClockPolicy {
@@ -86,13 +90,7 @@ impl NodeClockPolicy {
                 .clamp(0.0, 1.0),
             stale_after_ns: (config.localization_sensor_registry_stale_seconds.max(0.0)
                 * NANOSECONDS_PER_SECOND_F64) as u128,
-            timeline_discipline: TimelineDisciplinePolicy::from_seconds(
-                config.localization_timeline_step_reanchor_enabled,
-                config.localization_timestamp_step_threshold_seconds,
-                config.localization_timestamp_step_confirm_frames,
-                config.localization_timeline_drift_slew_fraction,
-                config.localization_cross_node_max_timeline_residual_seconds,
-            ),
+            timeline: NodeTimelinePolicy::from_config(config),
         }
     }
 
@@ -135,9 +133,7 @@ struct NodeClockState {
     last_timestamp_step_ns: Option<i64>,
     timestamp_step_count: u32,
     step_penalty: Option<StepPenalty>,
-    timeline_discipline: TimelineDiscipline,
-    timeline_step_reanchor_count: u32,
-    timeline_drift_slew_count: u32,
+    timeline_control: NodeTimelineControl,
     latest_segment_on_packet_time: bool,
     last_heard_ns: u128,
 }
@@ -154,9 +150,7 @@ impl NodeClockState {
             last_timestamp_step_ns: None,
             timestamp_step_count: 0,
             step_penalty: None,
-            timeline_discipline: TimelineDiscipline::new(policy.timeline_discipline),
-            timeline_step_reanchor_count: 0,
-            timeline_drift_slew_count: 0,
+            timeline_control: NodeTimelineControl::new(policy.timeline),
             latest_segment_on_packet_time: true,
             last_heard_ns: 0,
         }
@@ -246,7 +240,7 @@ impl NodeClockState {
         frame: &PacketFrameTiming,
         point: Option<FrameTimelinePoint>,
         observation: &NodeFrameTimingObservation<'_>,
-        timeline: &mut Option<NominalSampleTimeline>,
+        timeline: &mut Option<SampleTimelineMapping>,
         policy: &NodeClockPolicy,
         corrections: &mut NodeTimelineCorrections,
     ) {
@@ -270,7 +264,7 @@ impl NodeClockState {
                 // The old session's residual says nothing about the new clock,
                 // and a reboot has no step size: hold the unknown default.
                 self.clear_residual();
-                self.timeline_discipline.cancel_pending_step();
+                self.timeline_control.forget_clock();
                 self.raise_step_penalty(policy.unknown_uncertainty_seconds);
             }
             None => {}
@@ -278,28 +272,31 @@ impl NodeClockState {
         let Some(timeline) = timeline.as_mut() else {
             return;
         };
-        if let Some(correction) = self
-            .timeline_discipline
-            .observe_frame(timeline.residual_ns(&point), detected_step_ns)
+        if self
+            .timeline_control
+            .reanchor_on_step(timeline, &point, detected_step_ns, corrections)
         {
             // The residuals recorded before the step were on the old clock.
-            timeline.origin_time_ns += correction.origin_shift_ns;
             self.clear_residual();
-            self.timeline_step_reanchor_count = self.timeline_step_reanchor_count.saturating_add(1);
-            corrections.add(correction);
         }
         self.record_residual(
             timeline.residual_ns(&point) as f64 / NANOSECONDS_PER_SECOND_F64,
             policy,
         );
+        if let Some(origin_shift_ns) =
+            self.timeline_control
+                .refit_rate(timeline, &point, corrections)
+        {
+            self.shift_recorded_residuals(origin_shift_ns, policy);
+        }
         let windowed_residual_ns = self
             .timeline_residual_seconds
             .map(|seconds| (seconds * NANOSECONDS_PER_SECOND_F64).round() as i128);
-        if let Some(correction) = self.timeline_discipline.drift_slew(windowed_residual_ns) {
-            timeline.origin_time_ns += correction.origin_shift_ns;
-            self.shift_recorded_residuals(correction.origin_shift_ns, policy);
-            self.timeline_drift_slew_count = self.timeline_drift_slew_count.saturating_add(1);
-            corrections.add(correction);
+        if let Some(origin_shift_ns) =
+            self.timeline_control
+                .slew_drift(timeline, windowed_residual_ns, corrections)
+        {
+            self.shift_recorded_residuals(origin_shift_ns, policy);
         }
         self.advance_step_recovery(
             timeline.residual_ns(&point) as f64 / NANOSECONDS_PER_SECOND_F64,
@@ -319,8 +316,8 @@ impl NodeClockState {
                 last_timestamp_step_ns: self.last_timestamp_step_ns,
                 timestamp_step_count: self.timestamp_step_count,
                 residual_over_hard_limit: false,
-                timeline_step_reanchor_count: self.timeline_step_reanchor_count,
-                timeline_drift_slew_count: self.timeline_drift_slew_count,
+                timeline_step_reanchor_count: self.timeline_control.step_reanchor_count,
+                timeline_drift_slew_count: self.timeline_control.drift_slew_count,
             };
         }
         let measured_residual_seconds = self.timeline_residual_seconds.map(f64::abs);
@@ -341,8 +338,8 @@ impl NodeClockState {
             last_timestamp_step_ns: self.last_timestamp_step_ns,
             timestamp_step_count: self.timestamp_step_count,
             residual_over_hard_limit: self.residual_over_hard_limit,
-            timeline_step_reanchor_count: self.timeline_step_reanchor_count,
-            timeline_drift_slew_count: self.timeline_drift_slew_count,
+            timeline_step_reanchor_count: self.timeline_control.step_reanchor_count,
+            timeline_drift_slew_count: self.timeline_control.drift_slew_count,
         }
     }
 }
@@ -373,27 +370,12 @@ pub(crate) struct NodeFrameTimingObservation<'a> {
     /// The node's buffer timeline after this segment was appended (before
     /// this segment's own corrections, which `observe` returns); `None` when
     /// that buffer is not on packet time (receipt-time alignment).
-    pub(crate) buffer_timeline: Option<NominalSampleTimeline>,
+    pub(crate) buffer_timeline: Option<SampleTimelineMapping>,
+    /// The buffer fully re-anchored while appending this segment (sample
+    /// indices jumped or the stamp moved past the buffer span): no fitted
+    /// span may straddle the new anchor.
+    pub(crate) buffer_reanchored: bool,
     pub(crate) now_ns: u128,
-}
-
-/// The nominal-rate timeline `buffer` placed a just-appended segment on (its
-/// own anchor, extrapolated at the nominal rate). `None` when the buffer is
-/// not on packet time, so a residual against it would be meaningless.
-pub(crate) fn packet_time_buffer_timeline(
-    buffer: &SensorStreamBuffer,
-    segment_start_sample_index: Option<i64>,
-    buffer_is_on_packet_time: bool,
-) -> Option<NominalSampleTimeline> {
-    if !buffer_is_on_packet_time {
-        return None;
-    }
-    let origin_sample_index = segment_start_sample_index?;
-    Some(NominalSampleTimeline {
-        origin_time_ns: buffer.time_for_sample_index(origin_sample_index)?,
-        origin_sample_index,
-        sample_rate_hz: buffer.sample_rate_hz_value(),
-    })
 }
 
 pub(crate) struct NodeClockQualityTracker {
@@ -423,7 +405,13 @@ impl NodeClockQualityTracker {
         state.last_heard_ns = observation.now_ns;
         if !observation.segment_on_packet_time {
             state.clear_residual();
-            state.timeline_discipline.cancel_pending_step();
+            state.timeline_control.forget_clock();
+        }
+        if observation.buffer_reanchored {
+            // Mirrors Python's buffer restart (`audio_buffer.py`): a fitted
+            // span across the new anchor would mix two clocks, and a counter
+            // restart would otherwise leave every frame "late" for the fitter.
+            state.timeline_control.forget_fitted_span();
         }
         state.latest_segment_on_packet_time = observation.segment_on_packet_time;
         let mut timeline = observation.buffer_timeline;
@@ -493,3 +481,7 @@ mod dsp_node_clock_quality_tests;
 #[cfg(test)]
 #[path = "dsp_node_timeline_discipline_tests.rs"]
 mod dsp_node_timeline_discipline_tests;
+
+#[cfg(test)]
+#[path = "dsp_node_timeline_rate_lifecycle_tests.rs"]
+mod dsp_node_timeline_rate_lifecycle_tests;

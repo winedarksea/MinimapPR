@@ -21,6 +21,11 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from minimappr.config import IngestSidecarProcessConfig, IngestSidecarStartupConfig, Settings
+from minimappr.core.continuous_classifier_clip_settings import sidecar_continuous_classifier_clip_environment
+from minimappr.core.detector_family_settings import sidecar_detector_family_environment
+from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
+from minimappr.core.front_end_fidelity_settings import sidecar_front_end_fidelity_environment
+from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
 from minimappr.core.localization_overhaul_config import (
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
     sidecar_environment_value,
@@ -241,7 +246,7 @@ def build_ingest_sidecar_environment(
             getattr(settings, "max_sensor_buffer_seconds", 32.0)
         ),
         "MINIMAPPR_DSP_LOCALIZATION_RMS_GATE": str(
-            getattr(settings, "trigger_rms", 0.015)
+            getattr(settings, "trigger_rms", 0.001)
         ),
         "MINIMAPPR_TRIGGER_COOLDOWN_SECONDS": str(
             getattr(settings, "trigger_cooldown_seconds", 0.8)
@@ -251,6 +256,24 @@ def build_ingest_sidecar_environment(
         # stall-budget / total-cap meaning as sensor_span_coverage_wait.py.
         **sidecar_coverage_wait_environment(settings),
         **sidecar_localization_solve_environment(settings),
+        # Use-case plan 0A: detector-family policies / enables, event clips,
+        # score pooling, and the onset_* Settings as one JSON variable.
+        **sidecar_detector_family_environment(settings),
+        # Plan 3E: rate-limited continuous-source clips on cadence solves.
+        **sidecar_continuous_classifier_clip_environment(settings),
+        # Wave 2: the stale-stream purge window, shared with Python ingest's trigger-state reset.
+        **sidecar_faint_continuous_detection_environment(settings),
+        **onset_clustering_sidecar_environment(settings),
+        # Use-case Wave 4: f32le render / pcm24le raw frames, shared sound speed,
+        # reported position fix (localization_timeline_rate_fit_enabled rides
+        # with the localization solve env above).
+        **sidecar_front_end_fidelity_environment(settings),
+        # Attribution binds labels by classifier segment-row times, so the
+        # sidecar asks its helper for rows on every render (plan 1F).
+        "MINIMAPPR_ONSET_ATTRIBUTION_ENABLED": str(bool(getattr(settings, "onset_attribution_enabled", False))).lower(),
+        "MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED": str(
+            bool(getattr(settings, "classifier_render_high_band_reference_mic_enabled", False))
+        ).lower(),
         # Fallbacks track the Settings defaults (core/localization_band_policy.py):
         # a 50 Hz floor, each array's own c / 2d ceiling (max 0), and a wide,
         # tapered band for cross-node pairs.

@@ -1,4 +1,9 @@
 use minimappr_core::{
+    binary_frame_sections::{
+        decode_audio_sample_format_section, decode_position_fix_section, AudioSampleFormat,
+        ReportedPositionFix, AUDIO_SAMPLE_FORMAT_SECTION_BIT, PCM24_BITS_PER_SAMPLE,
+        POSITION_FIX_SECTION_BIT,
+    },
     localization_sensor_entry::NodeTimeQuality,
     packet_frame_timing::PACKET_TIMESTAMP_CLOCK_DOMAIN_UTC,
 };
@@ -43,7 +48,23 @@ pub struct CaptureEnvelope {
     /// Firmware boot-session counter (resets on reboot). Scopes the sequence
     /// tracker so a reboot does not surface as a spurious gap warning.
     pub boot_session: Option<u32>,
+    /// First frame's MMB3 0x0040 section; `None` = legacy pcm16 (and every
+    /// non-binary transport). Production reads the codec via `payload_codec`;
+    /// the decoded section is kept for the MMB3 section parity tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub audio_sample_format: Option<AudioSampleFormat>,
+    /// First MMB3 0x0080 section in the upload (firmware: first frame only);
+    /// `None` = the node sent no position source. Production applies it via
+    /// node metadata (`REPORTED_POSITION_FIX_METADATA_KEY`); kept here for the
+    /// MMB3 section parity tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub reported_position_fix: Option<ReportedPositionFix>,
 }
+
+/// Key under the node JSON's `metadata` that carries the decoded 0x0080
+/// section (`ReportedPositionFix::to_json`); Python's NodeSpec.metadata uses
+/// the same key (`api/binary_ingest_sections.py`).
+pub const REPORTED_POSITION_FIX_METADATA_KEY: &str = "reported_position_fix";
 
 #[derive(Debug, Deserialize)]
 struct StoreForwardEnvelope {
@@ -128,6 +149,17 @@ struct BinaryFrameSummary {
     time_quality: BinaryTimeQuality,
     clock_correction_ns: Option<i64>,
     clock_drift_ppm: Option<f64>,
+    audio_sample_format: Option<AudioSampleFormat>,
+    reported_position_fix: Option<ReportedPositionFix>,
+}
+
+/// What the envelope summary keeps from one v3 frame's sections.
+#[derive(Default)]
+struct BinaryV3SummarySections {
+    clock_correction_ns: Option<i64>,
+    clock_drift_ppm: Option<f64>,
+    audio_sample_format: Option<AudioSampleFormat>,
+    reported_position_fix: Option<ReportedPositionFix>,
 }
 
 fn binary_audio_source_type(value: u8) -> &'static str {
@@ -254,7 +286,7 @@ pub fn parse_capture_envelope(
 /// for audio processing — this is best-effort metadata extraction only).
 pub fn extract_binary_node_json(raw_bytes: &[u8]) -> Option<serde_json::Value> {
     let mut reader = BinaryReader::new(raw_bytes);
-    let _version = read_binary_ingest_version(&mut reader).ok()?;
+    let version = read_binary_ingest_version(&mut reader).ok()?;
     reader.u8().ok()?; // sort_by_toa
     reader.u16().ok()?; // frame_count
 
@@ -337,6 +369,18 @@ pub fn extract_binary_node_json(raw_bytes: &[u8]) -> Option<serde_json::Value> {
     );
     if !gps_meta.is_empty() {
         metadata_map.insert("gps".to_string(), serde_json::Value::Object(gps_meta));
+    }
+    // The 0x0080 section rides on the first frame; a frame that fails to
+    // parse here is rejected by the envelope parser, so best-effort is fine.
+    if version >= 3 {
+        if let Ok(first_frame) = read_binary_frame_summary(&mut reader, version) {
+            if let Some(position_fix) = first_frame.reported_position_fix {
+                metadata_map.insert(
+                    REPORTED_POSITION_FIX_METADATA_KEY.to_string(),
+                    position_fix.to_json(),
+                );
+            }
+        }
     }
 
     let mut node_json = serde_json::json!({
@@ -725,6 +769,7 @@ fn parse_binary_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnvelope, 
     let boot_count = reader.u32()?;
 
     let mut first_frame: Option<BinaryFrameSummary> = None;
+    let mut reported_position_fix: Option<ReportedPositionFix> = None;
     let mut last_sequence: Option<u64> = None;
     let mut weakest_time_quality: Option<BinaryTimeQuality> = None;
     let mut total_sample_count = 0_u64;
@@ -733,6 +778,7 @@ fn parse_binary_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnvelope, 
         total_sample_count = total_sample_count.saturating_add(frame.sample_count);
         last_sequence = Some(frame.sequence);
         weakest_time_quality = weakest_time_quality.max(Some(frame.time_quality));
+        reported_position_fix = reported_position_fix.or(frame.reported_position_fix);
         if first_frame.is_none() {
             first_frame = Some(frame);
         }
@@ -776,12 +822,23 @@ fn parse_binary_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnvelope, 
         orientation_version: None,
         calibration_version: None,
         retention_hint: Some("ephemeral".to_string()),
-        payload_codec: format!("binary_mmb{version}_pcm16le"),
+        payload_codec: binary_payload_codec(version, first_frame.audio_sample_format),
         integrity_hash: sha256_hex(raw_payload),
         first_sequence: Some(first_frame.sequence),
         last_sequence,
         boot_session: Some(boot_count),
+        audio_sample_format: first_frame.audio_sample_format,
+        reported_position_fix,
     })
+}
+
+/// `binary_mmb{version}_pcm16le` unless the 0x0040 section says packed 24-bit.
+fn binary_payload_codec(version: u8, audio_sample_format: Option<AudioSampleFormat>) -> String {
+    let sample_codec = match audio_sample_format.map(|format| format.bits_per_sample) {
+        Some(PCM24_BITS_PER_SAMPLE) => "pcm24le",
+        _ => "pcm16le",
+    };
+    format!("binary_mmb{version}_{sample_codec}")
 }
 
 fn read_binary_frame_summary(
@@ -802,17 +859,17 @@ fn read_binary_frame_summary(
     let tor_ns = reader.u64()?;
     let time_quality = read_binary_time_quality(reader.u8()?)?;
     let samples_per_channel;
-    let clock_correction_ns;
-    let clock_drift_ppm;
+    let sections;
     if version >= 3 {
         samples_per_channel = reader.u32()?;
-        let timing = read_binary_v3_summary_sections(reader)?;
-        clock_correction_ns = timing.0;
-        clock_drift_ppm = timing.1;
+        sections = read_binary_v3_summary_sections(reader)?;
     } else {
         let timing = read_binary_timing_diagnostics(reader)?;
-        clock_correction_ns = timing.0;
-        clock_drift_ppm = timing.1;
+        sections = BinaryV3SummarySections {
+            clock_correction_ns: timing.0,
+            clock_drift_ppm: timing.1,
+            ..BinaryV3SummarySections::default()
+        };
         skip_binary_environment(reader)?;
         samples_per_channel = reader.u32()?;
     }
@@ -827,11 +884,13 @@ fn read_binary_frame_summary(
     if end_sample_index != expected_end_sample_index {
         return Err("binary frame sample indices do not match samples_per_channel".to_string());
     }
-    let sample_bytes = usize::from(channels)
-        .saturating_mul(
+    let sample_bytes = sections
+        .audio_sample_format
+        .unwrap_or(AudioSampleFormat::LEGACY_PCM16)
+        .audio_payload_byte_count(
             usize::try_from(samples_per_channel).map_err(|_| "samples_per_channel overflow")?,
-        )
-        .saturating_mul(2);
+            usize::from(channels),
+        );
     let _raw_audio = reader.read(sample_bytes)?;
     Ok(BinaryFrameSummary {
         sample_rate_hz,
@@ -842,17 +901,18 @@ fn read_binary_frame_summary(
         toa_ns,
         tor_ns,
         time_quality,
-        clock_correction_ns,
-        clock_drift_ppm,
+        clock_correction_ns: sections.clock_correction_ns,
+        clock_drift_ppm: sections.clock_drift_ppm,
+        audio_sample_format: sections.audio_sample_format,
+        reported_position_fix: sections.reported_position_fix,
     })
 }
 
 fn read_binary_v3_summary_sections(
     reader: &mut BinaryReader<'_>,
-) -> Result<(Option<i64>, Option<f64>), String> {
+) -> Result<BinaryV3SummarySections, String> {
     let section_flags = reader.u16()?;
-    let mut clock_correction_ns = None;
-    let mut clock_drift_ppm = None;
+    let mut sections = BinaryV3SummarySections::default();
     for bit_index in 0..16 {
         let section_bit = 1_u16 << bit_index;
         if section_flags & section_bit == 0 {
@@ -864,11 +924,23 @@ fn read_binary_v3_summary_sections(
         match section_bit {
             0x0001 => {
                 let timing = read_binary_timing_diagnostics_v3(&mut section_reader)?;
-                clock_correction_ns = timing.0;
-                clock_drift_ppm = timing.1;
+                sections.clock_correction_ns = timing.0;
+                sections.clock_drift_ppm = timing.1;
             }
             0x0002 => skip_binary_environment(&mut section_reader)?,
             0x0004 => skip_binary_transport_health(&mut section_reader)?,
+            AUDIO_SAMPLE_FORMAT_SECTION_BIT => {
+                let remaining = section_reader.remaining();
+                sections.audio_sample_format = Some(decode_audio_sample_format_section(
+                    section_reader.read(remaining)?,
+                )?);
+            }
+            POSITION_FIX_SECTION_BIT => {
+                let remaining = section_reader.remaining();
+                sections.reported_position_fix = Some(decode_position_fix_section(
+                    section_reader.read(remaining)?,
+                )?);
+            }
             _ => {
                 // Forward-compatibility: consume unknown/future sections (e.g.
                 // 0x0010 clock holdover, not needed for this summary).
@@ -882,7 +954,7 @@ fn read_binary_v3_summary_sections(
             ));
         }
     }
-    Ok((clock_correction_ns, clock_drift_ppm))
+    Ok(sections)
 }
 
 fn read_binary_timing_diagnostics_v3(
@@ -1062,6 +1134,8 @@ fn parse_store_forward_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnv
         first_sequence: None,
         last_sequence: None,
         boot_session: None,
+        audio_sample_format: None,
+        reported_position_fix: None,
     })
 }
 
@@ -1164,6 +1238,10 @@ fn hex_encode(bytes: &[u8]) -> String {
     }
     encoded
 }
+
+#[cfg(test)]
+#[path = "envelope_frame_sections_tests.rs"]
+mod envelope_frame_sections_tests;
 
 #[cfg(test)]
 mod tests {

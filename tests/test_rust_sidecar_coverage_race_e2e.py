@@ -106,6 +106,9 @@ def _replay_with_node_b_one_frame_late(coverage_wait_enabled: bool, tmp_path: Pa
     with running_rust_sidecar(
         tmp_path,
         extra_env={
+            # One 512-sample frame window: node B's one-frame-late arrival must
+            # leave the window uncovered for the flag-off race to reproduce.
+            "MINIMAPPR_LOCALIZATION_WINDOW_SECONDS": str(512.0 / 16_000.0),
             "MINIMAPPR_CLASSIFICATION_WINDOW_SECONDS": "15.0",
             "MINIMAPPR_CLASSIFIER_RENDER_MIN_INTERVAL_SECONDS": "1000000.0",
             "MINIMAPPR_DSP_LOCALIZATION_RMS_GATE": "0.0",

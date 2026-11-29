@@ -90,6 +90,7 @@ async def resolve_detection_track(
     environment: dict[str, Any] | None,
     solve_id: str | None = None,
     position_observations: "PositionObservationPipeline | None" = None,
+    bearing_partial_constraints: list | None = None,
 ) -> TrackResolution:
     field_mode = getattr(tracker, "field_mode", None)
     below_display = detection_is_below_display_threshold(classification_features)
@@ -140,7 +141,9 @@ async def resolve_detection_track(
             solve_id=solve_id, classified_update_kwargs=classified_update_kwargs
         )
     elif field_mode is not None and field_mode.partial_binding_enabled:
-        constraints = await build_partial_constraints(
+        # Plan 2F: multi-node bearing evidence, when fusion ran, is the better
+        # constraint (corroborated or self-sized); otherwise rebuild from the solve.
+        constraints = bearing_partial_constraints or await build_partial_constraints(
             registry=registry,
             reference_sensor=reference_sensor,
             source_node_id=source_node_id,

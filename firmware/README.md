@@ -50,6 +50,50 @@ Used by every Sirith node, on either platform:
 
 `minimap_node_core` is the older PlatformIO-only equivalent, still used by the ESP32 point node.
 
+### Wire sample format and server compatibility
+
+`MMPR_NODECFG_WIRE_SAMPLE_MODE` (`mmpr/NodeConfigWireSampleMode.h`) defaults to `0`, the legacy
+pcm16 frame every server reads. Modes `1` (pcm16 + gain shift + TPDF dither) and `2` (packed
+pcm24le) announce themselves in the MMB3 `0x0040` section, and the `0x0080` position-fix section
+rides on the first frame of a GPS node's batch. **Upgrade the server before flashing mode 1 or 2:**
+a server without the `0x0040` decoder skips the section as unknown, so it reads mode 1 audio
+`2^gain_shift` too loud and mode 2 audio with the wrong byte count (the upload is rejected or
+mis-decoded). An old server skips `0x0080` harmlessly.
+
+Build knobs (both in `NodeConfigWireSampleMode.h`, forwarded as `-D` by `mmpr_nodecfg.cmake` on
+the Pico targets and by the S3 `CMakeLists.txt` whitelist):
+
+| Macro | Values | Meaning |
+|---|---|---|
+| `MMPR_NODECFG_WIRE_SAMPLE_MODE` | `0` (default), `1`, `2` | `0` legacy pcm16 truncation; `1` pcm16 + left gain shift + integer TPDF dither (same bytes and RAM, recovers the quiet-site floor, gives up `shift x 6 dB` of overload headroom); `2` packed pcm24le (keeps floor and AOP, 1.5x bytes: 4 ch x 32 kHz = 3.07 Mbit/s; Pico queue ~880 -> ~590 ms) |
+| `MMPR_NODECFG_WIRE_GAIN_SHIFT_BITS` | `0`-`8` | Override the mode's shift (mode 1 default `4` = +24 dB, an unbenched estimate; mode 0 must stay `0`) |
+
+`sirith_planar` is pcm16-native (PDM decimator): mode 1 or a gain shift fails its `static_assert`.
+Mode stays `0` by default until the owner bench (`docs/use_case_gate_results.md`, "Owner bench
+checklist") picks one.
+
+Sections (byte layouts pinned by `tests/fixtures/mmb3_frame_section_parity_cases.json`, which the
+firmware host test `test_node_protocol_sections.cpp` and both server decoders read):
+
+- `0x0040 audio_sample_format` (4 bytes, every non-legacy frame): `u8 bits_per_sample` (16|24),
+  `u8 gain_shift_bits`, `u8 flags` (bit 0 = TPDF dither), `u8 reserved`. The server decodes
+  `int / 2^(bits-1) / 2^shift`, so absolute level gates stay calibrated.
+- `0x0080 position_fix` (36 bytes, first frame of a batch): `u16 flags`, `f64 lat`, `f64 lon`
+  (flag `0x01` has fix), `f32 alt_msl`, `f32 hdop`, `f32 h_acc_m`, `u8 sats`, `u8 gga_quality`,
+  `f32 baked_heading_deg` (flags `0x02`-`0x40`; a clear flag decodes as null). A GPS node without a
+  fix still sends it with has-fix clear, which the server shows as unplaced. Tetra sets the heading
+  flag in TDM mode (even at 0 deg); planar never bakes a heading; the S3 has no GPS and sends no
+  section. The server acts on it only with `reported_position_fix_enabled` (see
+  `docs/localization_solve_contract.md`, section 10).
+
+GPS parsing (`mmpr/NmeaSentenceParse.{h,cpp}`, host-tested): lat/lon parse as `double` (a `float`
+keeps only ~1 m of resolution at these magnitudes); GGA supplies HDOP, satellites used and fix quality, even on a no-fix
+GGA. `h_acc_m` needs a GST or UBX sentence, which the default NMEA output does not include, so the
+server falls back to HDOP x `position_fix_gps_uere_m`. The first baud tried is the node's
+`kGpsUartBaud` (tetra: 38400 for a bare M10Q, 9600 for the SparkFun carrier); until valid NMEA
+arrives `NmeaGpsSource` cycles it, 38400, 9600 and 115200 (`mmpr/GpsBaudScanSchedule.h`, pinned by a
+host test).
+
 ## Sirith Tetrahedral (`nodes/sirith_tetrahedral`)
 
 Four-channel TDM capture from an ADAU7112 on a Pico 2 W (RP2350). The Pico drives `BCLK`/`FSYNC`
@@ -92,6 +136,9 @@ cd firmware/nodes/sirith_tetrahedral
 
 Adjust the version directories to match what your `~/.pico-sdk/` actually contains — the extension
 pins them per install.
+
+A wire mode is chosen at configure time, e.g. `-DMMPR_NODECFG_WIRE_SAMPLE_MODE=2` on the first
+`cmake` line (re-run the configure, or delete `build/`, to change it).
 
 ## Sirith Tetra S3 (`nodes/sirith_tetra_s3`)
 

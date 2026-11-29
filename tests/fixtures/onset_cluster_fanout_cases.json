@@ -1,0 +1,787 @@
+{
+ "cases": [
+  {
+   "name": "golden_case0",
+   "span_start_ns": 1764000000016000000,
+   "sample_rate_hz": 12000,
+   "clusters": [
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      1320,
+      1560,
+      1080
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 3,
+     "independent_onset_count": 3,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.978045965138358,
+      12.702703782771772,
+      2.7384683633775566
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1320,
+      1560,
+      1080
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 3,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      4.363034435711366,
+      13.388276533516633,
+      0.0
+     ]
+    }
+   ],
+   "expected_accepted_only": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 3,
+     "independent_onset_count": 3,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.978045965138358,
+      12.702703782771772,
+      2.7384683633775566
+     ]
+    }
+   ],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 3,
+     "independent_onset_count": 3,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.978045965138358,
+      12.702703782771772,
+      2.7384683633775566
+     ]
+    }
+   ]
+  },
+  {
+   "name": "golden_case1",
+   "span_start_ns": 1764000000016000000,
+   "sample_rate_hz": 12000,
+   "clusters": [
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      1320
+     ],
+     "band_min_hz": 1851.9271301479266,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 1,
+     "independent_onset_count": 1,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      21.213203435596416,
+      44.90731195102493,
+      5.773502691896266
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1320
+     ],
+     "band_min_hz": 1851.9271301479266,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 1,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      21.213203435596416,
+      44.90731195102493,
+      5.773502691896266
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1320
+     ],
+     "band_min_hz": 1851.9271301479266,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 1,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      21.213203435596416,
+      44.90731195102493,
+      5.773502691896266
+     ]
+    }
+   ],
+   "expected_accepted_only": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000126000000,
+     "member_count": 1,
+     "independent_onset_count": 1,
+     "band_min_hz": 1851.9271301479266,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      21.213203435596416,
+      44.90731195102493,
+      5.773502691896266
+     ]
+    }
+   ],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000126000000,
+     "member_count": 1,
+     "independent_onset_count": 1,
+     "band_min_hz": 1851.9271301479266,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      21.213203435596416,
+      44.90731195102493,
+      5.773502691896266
+     ]
+    }
+   ]
+  },
+  {
+   "name": "golden_case2",
+   "span_start_ns": 1764000000016000000,
+   "sample_rate_hz": 12000,
+   "clusters": [
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      1320,
+      4800,
+      1560,
+      2880,
+      1080,
+      6120
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 3175.232240529117,
+     "frame_count": 6,
+     "independent_onset_count": 6,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      6.496416964455754,
+      12.522168212243221,
+      2.73287803422563
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1320,
+      4800,
+      1560
+     ],
+     "band_min_hz": 734.8879873480989,
+     "band_max_hz": 3175.232240529117,
+     "frame_count": 3,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.2659063926280085,
+      13.080925829904512,
+      4.289473684210526
+     ]
+    },
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      5280,
+      7440,
+      6480,
+      8280,
+      4920,
+      7320
+     ],
+     "band_min_hz": 500.0,
+     "band_max_hz": 3429.459863211525,
+     "frame_count": 6,
+     "independent_onset_count": 6,
+     "loudest_node_id": "node-b",
+     "position_m": [
+      18.506365224553875,
+      9.112220175063017,
+      3.3353015083454376
+     ]
+    }
+   ],
+   "expected_accepted_only": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 2,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 6,
+     "independent_onset_count": 6,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 3175.232240529117,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      6.496416964455754,
+      12.522168212243221,
+      2.73287803422563
+     ]
+    },
+    {
+     "window_cluster_index": 2,
+     "cluster_index": 1,
+     "sibling_cluster_count": 2,
+     "status": "accepted",
+     "onset_time_ns": 1764000000426000000,
+     "member_count": 6,
+     "independent_onset_count": 6,
+     "band_min_hz": 500.0,
+     "band_max_hz": 3429.459863211525,
+     "loudest_node_id": "node-b",
+     "position_m": [
+      18.506365224553875,
+      9.112220175063017,
+      3.3353015083454376
+     ]
+    }
+   ],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 2,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 6,
+     "independent_onset_count": 6,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 3175.232240529117,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      6.496416964455754,
+      12.522168212243221,
+      2.73287803422563
+     ]
+    },
+    {
+     "window_cluster_index": 2,
+     "cluster_index": 1,
+     "sibling_cluster_count": 2,
+     "status": "accepted",
+     "onset_time_ns": 1764000000426000000,
+     "member_count": 6,
+     "independent_onset_count": 6,
+     "band_min_hz": 500.0,
+     "band_max_hz": 3429.459863211525,
+     "loudest_node_id": "node-b",
+     "position_m": [
+      18.506365224553875,
+      9.112220175063017,
+      3.3353015083454376
+     ]
+    }
+   ]
+  },
+  {
+   "name": "golden_case3",
+   "span_start_ns": 1764000000016000000,
+   "sample_rate_hz": 12000,
+   "clusters": [
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      1320,
+      1560,
+      1080
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 3,
+     "independent_onset_count": 3,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.956039409256384,
+      12.79885892674057,
+      2.7312835892638105
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1320,
+      1560,
+      1080
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 3,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      4.483505103372974,
+      13.004481061148486,
+      5.462759056907771
+     ]
+    }
+   ],
+   "expected_accepted_only": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 3,
+     "independent_onset_count": 3,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.956039409256384,
+      12.79885892674057,
+      2.7312835892638105
+     ]
+    }
+   ],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 3,
+     "independent_onset_count": 3,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      5.956039409256384,
+      12.79885892674057,
+      2.7312835892638105
+     ]
+    }
+   ]
+  },
+  {
+   "name": "golden_case4",
+   "span_start_ns": 1764000000016000000,
+   "sample_rate_hz": 12000,
+   "clusters": [
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      1320,
+      1560,
+      1080,
+      1200
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 4,
+     "independent_onset_count": 4,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      4.621733716157622,
+      13.636753041326363,
+      3.983534460389484
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1080,
+      1200
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 2,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      8.765777399148433,
+      11.180826982651608,
+      0.47265909853999866
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      1320,
+      1080
+     ],
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "frame_count": 2,
+     "independent_onset_count": 0,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      1.7341752035669988,
+      14.838098985127916,
+      5.98721956578898
+     ]
+    }
+   ],
+   "expected_accepted_only": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 4,
+     "independent_onset_count": 4,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      4.621733716157622,
+      13.636753041326363,
+      3.983534460389484
+     ]
+    }
+   ],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "accepted",
+     "onset_time_ns": 1764000000106000000,
+     "member_count": 4,
+     "independent_onset_count": 4,
+     "band_min_hz": 629.9711930538525,
+     "band_max_hz": 2160.3511658880093,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      4.621733716157622,
+      13.636753041326363,
+      3.983534460389484
+     ]
+    }
+   ]
+  },
+  {
+   "name": "golden_case5",
+   "span_start_ns": 1764000000016000000,
+   "sample_rate_hz": 12000,
+   "clusters": [],
+   "expected_accepted_only": [],
+   "expected_with_promotion": []
+  },
+  {
+   "name": "promotion_mix",
+   "span_start_ns": 1764000123456789011,
+   "sample_rate_hz": 48000,
+   "clusters": [
+    {
+     "status": "tentative",
+     "status_reasons": [
+      "not_persistent"
+     ],
+     "onset_samples": [
+      48007,
+      48011
+     ],
+     "band_min_hz": 5000.0,
+     "band_max_hz": 6000.0,
+     "frame_count": 2,
+     "independent_onset_count": 2,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      3.0,
+      4.0,
+      1.0
+     ]
+    },
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      7,
+      48001,
+      3
+     ],
+     "band_min_hz": 2000.0,
+     "band_max_hz": 3000.0,
+     "frame_count": 3,
+     "independent_onset_count": 3,
+     "loudest_node_id": "node-b",
+     "position_m": [
+      10.0,
+      -2.0,
+      1.5
+     ]
+    },
+    {
+     "status": "tentative",
+     "status_reasons": [
+      "not_persistent"
+     ],
+     "onset_samples": [
+      9999
+     ],
+     "band_min_hz": 2200.0,
+     "band_max_hz": 2900.0,
+     "frame_count": 1,
+     "independent_onset_count": 1,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      1.0,
+      1.0,
+      1.0
+     ]
+    },
+    {
+     "status": "tentative",
+     "status_reasons": [
+      "not_persistent",
+      "weak_peak"
+     ],
+     "onset_samples": [
+      12345
+     ],
+     "band_min_hz": 7000.0,
+     "band_max_hz": 8000.0,
+     "frame_count": 1,
+     "independent_onset_count": 1,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      2.0,
+      2.0,
+      2.0
+     ]
+    },
+    {
+     "status": "echo",
+     "status_reasons": [
+      "no_independent_onsets"
+     ],
+     "onset_samples": [
+      5
+     ],
+     "band_min_hz": 2000.0,
+     "band_max_hz": 3000.0,
+     "frame_count": 1,
+     "independent_onset_count": 1,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      9.0,
+      -2.0,
+      1.5
+     ]
+    },
+    {
+     "status": "accepted",
+     "status_reasons": [],
+     "onset_samples": [
+      96001
+     ],
+     "band_min_hz": 900.0,
+     "band_max_hz": 1400.0,
+     "frame_count": 1,
+     "independent_onset_count": 1,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      -5.0,
+      6.0,
+      0.5
+     ]
+    }
+   ],
+   "expected_accepted_only": [
+    {
+     "window_cluster_index": 1,
+     "cluster_index": 0,
+     "sibling_cluster_count": 2,
+     "status": "accepted",
+     "onset_time_ns": 1764000123456851511,
+     "member_count": 3,
+     "independent_onset_count": 3,
+     "band_min_hz": 2000.0,
+     "band_max_hz": 3000.0,
+     "loudest_node_id": "node-b",
+     "position_m": [
+      10.0,
+      -2.0,
+      1.5
+     ]
+    },
+    {
+     "window_cluster_index": 5,
+     "cluster_index": 1,
+     "sibling_cluster_count": 2,
+     "status": "accepted",
+     "onset_time_ns": 1764000125456809844,
+     "member_count": 1,
+     "independent_onset_count": 1,
+     "band_min_hz": 900.0,
+     "band_max_hz": 1400.0,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      -5.0,
+      6.0,
+      0.5
+     ]
+    }
+   ],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 1,
+     "cluster_index": 0,
+     "sibling_cluster_count": 3,
+     "status": "accepted",
+     "onset_time_ns": 1764000123456851511,
+     "member_count": 3,
+     "independent_onset_count": 3,
+     "band_min_hz": 2000.0,
+     "band_max_hz": 3000.0,
+     "loudest_node_id": "node-b",
+     "position_m": [
+      10.0,
+      -2.0,
+      1.5
+     ]
+    },
+    {
+     "window_cluster_index": 5,
+     "cluster_index": 1,
+     "sibling_cluster_count": 3,
+     "status": "accepted",
+     "onset_time_ns": 1764000125456809844,
+     "member_count": 1,
+     "independent_onset_count": 1,
+     "band_min_hz": 900.0,
+     "band_max_hz": 1400.0,
+     "loudest_node_id": "node-c",
+     "position_m": [
+      -5.0,
+      6.0,
+      0.5
+     ]
+    },
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 2,
+     "sibling_cluster_count": 3,
+     "status": "tentative",
+     "onset_time_ns": 1764000124456934844,
+     "member_count": 2,
+     "independent_onset_count": 2,
+     "band_min_hz": 5000.0,
+     "band_max_hz": 6000.0,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      3.0,
+      4.0,
+      1.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "tentative_only",
+   "span_start_ns": 1764000123456789011,
+   "sample_rate_hz": 48000,
+   "clusters": [
+    {
+     "status": "tentative",
+     "status_reasons": [
+      "not_persistent"
+     ],
+     "onset_samples": [
+      1
+     ],
+     "band_min_hz": 3000.0,
+     "band_max_hz": 4000.0,
+     "frame_count": 1,
+     "independent_onset_count": 1,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      0.5,
+      0.5,
+      0.5
+     ]
+    }
+   ],
+   "expected_accepted_only": [],
+   "expected_with_promotion": [
+    {
+     "window_cluster_index": 0,
+     "cluster_index": 0,
+     "sibling_cluster_count": 1,
+     "status": "tentative",
+     "onset_time_ns": 1764000123456809844,
+     "member_count": 1,
+     "independent_onset_count": 1,
+     "band_min_hz": 3000.0,
+     "band_max_hz": 4000.0,
+     "loudest_node_id": "node-a",
+     "position_m": [
+      0.5,
+      0.5,
+      0.5
+     ]
+    }
+   ]
+  }
+ ]
+}

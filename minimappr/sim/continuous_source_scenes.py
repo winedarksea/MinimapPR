@@ -22,6 +22,10 @@ next firmware upload boundary. A bird produces one solve per call. Renders
 follow the sidecar's classifier-render minimum interval; the first covers the
 source's first solve.
 
+``fast_drone_fly_by`` (use-case plan 3D) is the fly-by at 25 m/s. It is not
+in ``SCENE_BUILDERS`` (the default-flag gate scenes): today's tracker births a
+track per solve on it; ``tests/test_fast_target_track_birth.py`` scores it.
+
 Builders take ``reporter_ids``: the two node ids whose packets report the
 cluster's solves (reporter and cluster are separate in the contract).
 """
@@ -55,6 +59,9 @@ DEFAULT_RENDER_LATENCY_SECONDS = 2.0
 
 # Typical small multirotor cruise; 6.4 m between solves at the default cadence.
 DRONE_CRUISE_SPEED_MPS = 8.0
+# Fast fly-by (use-case plan 3D): a racing / survey multirotor at 25 m/s moves
+# 20-22.5 m between solves, well past the 8 m association distance.
+FAST_DRONE_CRUISE_SPEED_MPS = 25.0
 DRONE_FIX_ERROR_STD_M = 1.0
 BIRD_FIX_ERROR_STD_M = 1.0
 # Hover holds station within a few decimetres (GPS-hold quadcopter).
@@ -264,14 +271,24 @@ def assemble_scene(
     )
 
 
-def _fly_by_trajectory(duration_seconds: float, *, line_y_m: float, altitude_m: float) -> TrajectoryFunction:
-    half_track_m = 0.5 * DRONE_CRUISE_SPEED_MPS * duration_seconds
+def _fly_by_trajectory(
+    duration_seconds: float,
+    *,
+    line_y_m: float,
+    altitude_m: float,
+    cruise_speed_mps: float = DRONE_CRUISE_SPEED_MPS,
+) -> TrajectoryFunction:
+    half_track_m = 0.5 * cruise_speed_mps * duration_seconds
     start = (FLY_BY_CLOSEST_APPROACH_X_M - half_track_m, line_y_m, altitude_m)
-    return straight_line_trajectory(start, (DRONE_CRUISE_SPEED_MPS, 0.0, 0.0))
+    return straight_line_trajectory(start, (cruise_speed_mps, 0.0, 0.0))
 
 
 def drone_fly_by(
-    timing: SceneTiming, *, duration_seconds: float = SHORT_SCENE_SECONDS, reporter_ids: tuple[str, str]
+    timing: SceneTiming,
+    *,
+    duration_seconds: float = SHORT_SCENE_SECONDS,
+    reporter_ids: tuple[str, str],
+    cruise_speed_mps: float = DRONE_CRUISE_SPEED_MPS,
 ) -> ContinuousSourceScene:
     rng = np.random.default_rng(FLY_BY_SEED)
     drone = SceneSource("drone-1", DRONE_LABEL, SOURCE_KIND_DRONE, reporter_ids[0])
@@ -279,10 +296,25 @@ def drone_fly_by(
         rng,
         source_id=drone.source_id,
         offsets_seconds=continuous_source_solve_offsets(rng, timing, start_seconds=0.0, end_seconds=duration_seconds),
-        trajectory=_fly_by_trajectory(duration_seconds, line_y_m=FLY_BY_LINE_Y_M, altitude_m=FLY_BY_ALTITUDE_M),
+        trajectory=_fly_by_trajectory(
+            duration_seconds,
+            line_y_m=FLY_BY_LINE_Y_M,
+            altitude_m=FLY_BY_ALTITUDE_M,
+            cruise_speed_mps=cruise_speed_mps,
+        ),
         position_std_m=DRONE_FIX_ERROR_STD_M,
     )
-    return assemble_scene("drone_fly_by", [drone], {drone.source_id: solves}, timing)
+    name = "drone_fly_by" if cruise_speed_mps == DRONE_CRUISE_SPEED_MPS else "fast_drone_fly_by"
+    return assemble_scene(name, [drone], {drone.source_id: solves}, timing)
+
+
+def fast_drone_fly_by(
+    timing: SceneTiming, *, duration_seconds: float = SHORT_SCENE_SECONDS, reporter_ids: tuple[str, str]
+) -> ContinuousSourceScene:
+    """The fly-by at 25 m/s: one solve every 20-22.5 m of flight."""
+    return drone_fly_by(
+        timing, duration_seconds=duration_seconds, reporter_ids=reporter_ids, cruise_speed_mps=FAST_DRONE_CRUISE_SPEED_MPS
+    )
 
 
 def hovering_drone(

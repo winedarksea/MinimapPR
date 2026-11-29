@@ -10,6 +10,8 @@ import pytest
 from minimappr.api import rust_solve_contract_degradation
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest, load_localized_render_manifest_bundle
 from minimappr.api.rust_localization_solve_contract import (
+    EVENT_TRIGGERED_ATTEMPT_KINDS,
+    OnsetClusterStatus,
     CoordinateFrameKind,
     CoordinateProjection,
     NodeLocalRoutingReason,
@@ -23,6 +25,7 @@ from minimappr.api.rust_localization_solve_contract import (
     parse_solve_provenance,
 )
 from minimappr.api.rust_solve_contract_degradation import SOLVE_CONTRACT_VIOLATION_FALLBACK_REASON
+from minimappr.core.detector_family_config import DetectorFamily
 from minimappr.models import NodeSpec
 from tests.localization_solve_manifest_fixtures import (
     classifier_render_manifest,
@@ -32,11 +35,70 @@ from tests.localization_solve_manifest_fixtures import (
 
 PACKET_TOA_NS = 1_764_000_000_000_000_000
 
+# Same JSON as the onset_cluster example in docs/localization_solve_contract.md (9.1).
+ONSET_CLUSTER_EXAMPLE = {
+    "cluster_id": "onset-window-81c2#1",
+    "analysis_window_id": "onset-window-81c2",
+    "cluster_index": 1,
+    "sibling_cluster_count": 2,
+    "status": "accepted",
+    "onset_time_ns": 1764000000412000000,
+    "member_count": 5,
+    "independent_onset_count": 3,
+    "band_min_hz": 2800.0,
+    "band_max_hz": 4100.0,
+    "analysis_window_start_ns": 1764000000016000000,
+    "analysis_window_end_ns": 1764000001516000000,
+    "loudest_node_id": "planar-a",
+}
+
+
+def test_schema_v1_provenance_reads_as_broadband_without_onset_cluster() -> None:
+    legacy = contract_doc_example_solve_provenance()
+    legacy["schema_version"] = 1
+    legacy.pop("detector_family")
+    provenance = parse_solve_provenance(legacy)
+    assert provenance.schema_version == 1
+    assert provenance.detector_family is DetectorFamily.BROADBAND
+    assert provenance.onset_cluster is None
+
+
+def test_onset_cluster_provenance_parses_field_for_field() -> None:
+    payload = contract_doc_example_solve_provenance()
+    payload["attempt_kind"] = "onset_cluster"
+    payload["onset_cluster"] = dict(ONSET_CLUSTER_EXAMPLE)
+    provenance = parse_solve_provenance(payload)
+    assert provenance.attempt_kind is SolveAttemptKind.ONSET_CLUSTER
+    assert provenance.attempt_kind in EVENT_TRIGGERED_ATTEMPT_KINDS
+    cluster = provenance.onset_cluster
+    assert cluster is not None
+    assert cluster.status is OnsetClusterStatus.ACCEPTED
+    assert (cluster.analysis_window_id, cluster.cluster_index, cluster.sibling_cluster_count) == (
+        "onset-window-81c2",
+        1,
+        2,
+    )
+    assert cluster.onset_time_ns == 1764000000412000000
+    assert (cluster.band_min_hz, cluster.band_max_hz) == (2800.0, 4100.0)
+    assert cluster.loudest_node_id == "planar-a"
+
+
+def test_detector_family_attempt_kinds_parse_and_cadence_is_not_event_triggered() -> None:
+    payload = contract_doc_example_solve_provenance()
+    payload["attempt_kind"] = "continuous_source_cadence"
+    payload["detector_family"] = "continuous_source"
+    provenance = parse_solve_provenance(payload)
+    assert provenance.detector_family is DetectorFamily.CONTINUOUS_SOURCE
+    assert provenance.attempt_kind not in EVENT_TRIGGERED_ATTEMPT_KINDS
+    assert SolveAttemptKind.EVENT_TRIGGER_IMPULSE in EVENT_TRIGGERED_ATTEMPT_KINDS
+
 
 def test_contract_doc_example_parses_field_for_field() -> None:
     provenance = parse_solve_provenance(contract_doc_example_solve_provenance())
 
-    assert provenance.schema_version == 1
+    assert provenance.schema_version == 2
+    assert provenance.detector_family is DetectorFamily.BROADBAND
+    assert provenance.onset_cluster is None
     assert provenance.solve_id == "solve-3f2a"
     assert provenance.attempt_kind is SolveAttemptKind.EVENT_TRIGGER_ABSOLUTE_RMS
     assert provenance.buffer_scope is SolveBufferScope.AUTOMATIC_SITE_CLUSTER
@@ -136,8 +198,11 @@ def _break(mutator):
     "broken_provenance",
     [
         _break(lambda p: p.pop("solve_id")),
-        _break(lambda p: p.update(schema_version=2)),
+        _break(lambda p: p.update(schema_version=3)),
         _break(lambda p: p.update(attempt_kind="cadence")),
+        _break(lambda p: p.update(detector_family="gunshot")),
+        _break(lambda p: p.update(onset_cluster={"cluster_id": "w#0"})),
+        _break(lambda p: p.update(onset_cluster={**ONSET_CLUSTER_EXAMPLE, "status": "maybe"})),
         _break(lambda p: p["coordinate_frame"].update(kind="wgs84")),
         _break(lambda p: p["coordinate_frame"].update(projection="sphere_6371km")),
         _break(lambda p: p["coordinate_frame"].pop("frame_id")),

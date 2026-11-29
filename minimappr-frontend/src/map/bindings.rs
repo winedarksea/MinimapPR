@@ -67,6 +67,9 @@ extern "C" {
         status: &str,
         last_update_ns: f64,
         track_kind: &str,
+        // "" when unclassified.
+        label_category: &str,
+        provisional: bool,
     );
 
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "setTrackVelocityVector")]
@@ -77,6 +80,7 @@ extern "C" {
         vel_lat: f64,
         vel_lon: f64,
         status: &str,
+        provisional: bool,
     );
 
     #[wasm_bindgen(js_namespace = ["globalThis", "mapInterop"], js_name = "removeTrack")]

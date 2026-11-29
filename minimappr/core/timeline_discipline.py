@@ -26,11 +26,17 @@ earlier packets already carried.
   ``(slew_fraction * hard_limit, hard_limit]`` the origin shifts by it. Above
   the hard limit is not drift (an unconfirmed step or a flapping clock).
 
+- Rate fit (plan 4F, ``localization_timeline_rate_fit_enabled``): each closed
+  1 s bucket refits the packet clock against the sample index
+  (``core/timeline_rate_fit.py``) and the fitted line replaces the timeline,
+  so steady drift never builds a residual and the slew is only a safety net.
+
 ``BufferTimelineDiscipline`` adds what the sidecar's node clock tracker does
-around the decision (step detection between consecutive frames and the
-windowed residual) for one Python ``SensorStreamBuffer``. Python has no step
-penalty or residual gate (``pair_timing_uncertainty.py``); only the timeline is
-corrected here.
+around the decision (step detection between consecutive frames, the windowed
+residual, the rate fitter) for one Python ``SensorStreamBuffer``, in the
+sidecar's order (``dsp_node_timeline_rate.rs``). Python has no step penalty or
+residual gate; the windowed residual feeds the node's timing uncertainty
+(``pair_timing_uncertainty.py``).
 """
 
 from __future__ import annotations
@@ -39,8 +45,11 @@ import enum
 import logging
 import math
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
+
+from minimappr.core.sample_timeline_mapping import SampleTimelineMapping, elapsed_ns_for_sample_delta
+from minimappr.core.timeline_rate_fit import TimelineRateFitOutcomeKind, TimelineRateFitPolicy, TimelineRateFitter
 
 logger = logging.getLogger(__name__)
 
@@ -62,11 +71,15 @@ class TimelineDisciplinePolicy:
     hard_limit_ns: int
     residual_window_frames: int
     residual_percentile: float
+    # ``None``: no rate fit, the timeline keeps the nominal rate (plan 4F).
+    rate_fit: TimelineRateFitPolicy | None = None
 
     @classmethod
     def from_settings(cls, settings: Any) -> "TimelineDisciplinePolicy":
         hard_limit_seconds = float(settings.localization_cross_node_max_timeline_residual_seconds)
+        rate_fit_enabled = bool(settings.localization_timeline_rate_fit_enabled)
         return cls(
+            rate_fit=TimelineRateFitPolicy() if rate_fit_enabled else None,
             step_reanchor_enabled=bool(settings.localization_timeline_step_reanchor_enabled),
             step_threshold_ns=_seconds_to_ns(settings.localization_timestamp_step_threshold_seconds),
             step_confirm_frames=max(1, int(settings.localization_timestamp_step_confirm_frames)),
@@ -156,11 +169,7 @@ class TimelineDiscipline:
 
 def nominal_elapsed_ns(sample_index_delta: int, sample_rate_hz: int) -> int:
     """Rounded half away from zero, like the buffer's index-to-time mapping."""
-    scaled = sample_index_delta * NANOSECONDS_PER_SECOND
-    half = sample_rate_hz // 2
-    if scaled >= 0:
-        return (scaled + half) // sample_rate_hz
-    return -((-scaled + half) // sample_rate_hz)
+    return elapsed_ns_for_sample_delta(sample_index_delta, sample_rate_hz, 0)
 
 
 def residual_at_percentile(residuals_ns: deque[int], percentile: float) -> int | None:
@@ -173,27 +182,46 @@ def residual_at_percentile(residuals_ns: deque[int], percentile: float) -> int |
     return by_magnitude[min(rank, len(by_magnitude) - 1)]
 
 
+@dataclass(frozen=True, slots=True)
+class BufferTimelineUpdate:
+    """One frame's effect on the buffer timeline: the corrected line and what
+    moved it (in order; a fit replaces the line, the others shift its origin)."""
+
+    timeline: SampleTimelineMapping
+    corrections: tuple[TimelineCorrection, ...]
+    rate_fitted: bool
+
+
 @dataclass(slots=True)
 class BufferTimelineDiscipline:
-    """Per-buffer discipline state, fed one explicit-sample-index frame at a time."""
+    """Per-buffer timeline control, fed one explicit-sample-index frame at a
+    time: step re-anchor, rate fit (when the policy has one), then the drift
+    slew as a safety net, in the sidecar's order (``dsp_node_timeline_rate.rs``)."""
 
     policy: TimelineDisciplinePolicy
     sample_rate_hz: int
     step_reanchor_count: int = 0
     drift_slew_count: int = 0
+    rate_fit_count: int = 0
     _discipline: TimelineDiscipline = field(init=False)
+    _rate_fitter: TimelineRateFitter | None = field(init=False)
     _previous_point: tuple[int, int] | None = None
     _recent_residuals_ns: deque[int] = field(init=False)
 
     def __post_init__(self) -> None:
         self._discipline = TimelineDiscipline(self.policy)
+        self._rate_fitter = (
+            TimelineRateFitter(self.policy.rate_fit, self.sample_rate_hz) if self.policy.rate_fit is not None else None
+        )
         self._recent_residuals_ns = deque(maxlen=self.policy.residual_window_frames)
 
     def reset(self) -> None:
-        """Nothing measured so far applies (fresh anchor, or receipt-time audio)."""
+        """Nothing measured so far applies (fresh anchor, or receipt-time audio).
+        A rate already applied to the buffer stays: it is the crystal's."""
         self._discipline.cancel_pending_step()
         self._previous_point = None
         self._recent_residuals_ns.clear()
+        self._reset_rate_fitter()
 
     def restart(self, *, anchor_sample_index: int | None, anchor_time_ns: int) -> None:
         """A fresh anchor: reset, then record the anchor frame itself (residual
@@ -203,17 +231,19 @@ class BufferTimelineDiscipline:
         self.reset()
         if anchor_sample_index is not None:
             self.observe_frame(
-                start_sample_index=anchor_sample_index, packet_timestamp_ns=anchor_time_ns, frame_residual_ns=0
+                timeline=SampleTimelineMapping(anchor_time_ns, anchor_sample_index, self.sample_rate_hz),
+                start_sample_index=anchor_sample_index,
+                packet_timestamp_ns=anchor_time_ns,
             )
 
-    def origin_shift_ns(self, *, start_sample_index: int, packet_timestamp_ns: int, frame_residual_ns: int) -> int:
-        """``observe_frame``, counted and logged; the summed origin shift to apply."""
-        corrections = self.observe_frame(
-            start_sample_index=start_sample_index,
-            packet_timestamp_ns=packet_timestamp_ns,
-            frame_residual_ns=frame_residual_ns,
+    def corrected_timeline(
+        self, *, timeline: SampleTimelineMapping, start_sample_index: int, packet_timestamp_ns: int
+    ) -> SampleTimelineMapping:
+        """``observe_frame``, counted and logged; the timeline to apply."""
+        update = self.observe_frame(
+            timeline=timeline, start_sample_index=start_sample_index, packet_timestamp_ns=packet_timestamp_ns
         )
-        for correction in corrections:
+        for correction in update.corrections:
             if correction.kind is TimelineCorrectionKind.STEP_REANCHOR:
                 self.step_reanchor_count += 1
             else:
@@ -227,18 +257,18 @@ class BufferTimelineDiscipline:
                     "start_sample_index": start_sample_index,
                 },
             )
-        return sum(correction.origin_shift_ns for correction in corrections)
+        if update.rate_fitted:
+            self.rate_fit_count += 1
+        return update.timeline
 
     @property
     def windowed_residual_ns(self) -> int | None:
         return residual_at_percentile(self._recent_residuals_ns, self.policy.residual_percentile)
 
     def observe_frame(
-        self, *, start_sample_index: int, packet_timestamp_ns: int, frame_residual_ns: int
-    ) -> list[TimelineCorrection]:
-        """Corrections (in order) for one frame whose residual was measured
-        against the buffer's current timeline. The caller shifts its origin by
-        their sum."""
+        self, *, timeline: SampleTimelineMapping, start_sample_index: int, packet_timestamp_ns: int
+    ) -> BufferTimelineUpdate:
+        """One frame against the buffer's current ``timeline``."""
         detected_step_ns: int | None = None
         if self._previous_point is not None:
             previous_sample_index, previous_timestamp_ns = self._previous_point
@@ -248,20 +278,50 @@ class BufferTimelineDiscipline:
             if abs(step_ns) > self.policy.step_threshold_ns:
                 detected_step_ns = step_ns
         self._previous_point = (start_sample_index, packet_timestamp_ns)
+        if detected_step_ns is not None and not self.policy.step_reanchor_enabled:
+            # Nothing will confirm or size this step: no fitted span may straddle it.
+            self._reset_rate_fitter()
 
         corrections: list[TimelineCorrection] = []
-        residual_ns = frame_residual_ns
-        step_correction = self._discipline.observe_frame(residual_ns, detected_step_ns)
+        step_correction = self._discipline.observe_frame(
+            packet_timestamp_ns - timeline.time_at_sample_index_ns(start_sample_index), detected_step_ns
+        )
         if step_correction is not None:
-            # Residuals recorded before the step were on the old clock.
+            # Residuals recorded before the step were on the old clock, and no
+            # fitted span may straddle the jump.
             self._recent_residuals_ns.clear()
-            residual_ns -= step_correction.origin_shift_ns
+            self._reset_rate_fitter()
+            timeline = replace(timeline, origin_time_ns=timeline.origin_time_ns + step_correction.origin_shift_ns)
             corrections.append(step_correction)
-        self._recent_residuals_ns.append(residual_ns)
+        self._recent_residuals_ns.append(packet_timestamp_ns - timeline.time_at_sample_index_ns(start_sample_index))
+
+        rate_fitted = False
+        outcome = self._rate_fitter.observe_frame(start_sample_index, packet_timestamp_ns) if self._rate_fitter else None
+        if outcome is not None and outcome.kind is TimelineRateFitOutcomeKind.FITTED and outcome.mapping is not None:
+            fitted = outcome.mapping
+            self._shift_recorded_residuals(
+                fitted.time_at_sample_index_ns(start_sample_index) - timeline.time_at_sample_index_ns(start_sample_index)
+            )
+            timeline = fitted
+            rate_fitted = True
+        elif outcome is not None and outcome.kind is TimelineRateFitOutcomeKind.REJECTED_RATE_OFFSET:
+            logger.warning(
+                "Buffer timeline rate fit rejected as implausible; refitting from scratch",
+                extra={"sample_rate_hz": self.sample_rate_hz, "rate_offset_ppb": outcome.rejected_rate_offset_ppb},
+            )
+
         slew_correction = self._discipline.drift_slew(self.windowed_residual_ns)
         if slew_correction is not None:
-            shifted = [recorded - slew_correction.origin_shift_ns for recorded in self._recent_residuals_ns]
-            self._recent_residuals_ns.clear()
-            self._recent_residuals_ns.extend(shifted)
+            self._shift_recorded_residuals(slew_correction.origin_shift_ns)
+            timeline = replace(timeline, origin_time_ns=timeline.origin_time_ns + slew_correction.origin_shift_ns)
             corrections.append(slew_correction)
-        return corrections
+        return BufferTimelineUpdate(timeline=timeline, corrections=tuple(corrections), rate_fitted=rate_fitted)
+
+    def _shift_recorded_residuals(self, origin_shift_ns: int) -> None:
+        shifted = [recorded - origin_shift_ns for recorded in self._recent_residuals_ns]
+        self._recent_residuals_ns.clear()
+        self._recent_residuals_ns.extend(shifted)
+
+    def _reset_rate_fitter(self) -> None:
+        if self._rate_fitter is not None:
+            self._rate_fitter.reset()

@@ -11,6 +11,10 @@
 //! and the winner's clip mean must clear `min_mean_confidence`. Winner =
 //! qualified class with the highest clip mean (lowest index on ties).
 //!
+//! Short-clip rule (plan 3E): the class must also win
+//! `min_winning_frame_count` frames, capped at the clip's frame count. A 2 s
+//! clip has 4 YAMNet frames, where the 0.2 fraction alone lets one frame label.
+//!
 //! Precision follows numpy: probabilities, clip means and the per-frame
 //! threshold comparison are f32; fractions and the gates are f64.
 
@@ -32,11 +36,19 @@ pub struct EmbeddingHeadClipDecisionConfig {
     pub ambient_margin: f64,
     /// 0 = off. Clamped to [0, 1].
     pub min_mean_confidence: f64,
+    /// Frames a class must win, capped at the frame count (1 = fraction only).
+    pub min_winning_frame_count: u32,
 }
 
 impl Default for EmbeddingHeadClipDecisionConfig {
     fn default() -> Self {
-        Self { min_confidence: 0.5, min_frame_fraction: 0.2, ambient_margin: 0.0, min_mean_confidence: 0.0 }
+        Self {
+            min_confidence: 0.5,
+            min_frame_fraction: 0.2,
+            ambient_margin: 0.0,
+            min_mean_confidence: 0.0,
+            min_winning_frame_count: 1,
+        }
     }
 }
 
@@ -125,20 +137,24 @@ pub fn embedding_head_clip_decision(
     let frame_argmax: Vec<usize> = frames.iter().map(|frame| first_argmax(frame)).collect();
 
     let mut frame_fractions = vec![None; label_count];
+    let mut winning_frame_counts = vec![0_usize; label_count];
     for &index in &labels.positive_indices {
         let winning_frames = frames
             .iter()
             .zip(&frame_argmax)
             .filter(|(frame, argmax)| **argmax == index && frame[index] >= per_frame_threshold)
             .count();
+        winning_frame_counts[index] = winning_frames;
         frame_fractions[index] = Some(winning_frames as f64 / frame_count as f64);
     }
+    let required_winning_frames = (config.min_winning_frame_count.max(1) as usize).min(frame_count);
 
     let negative_mean = f64::from(clip_mean[labels.negative_index]);
     let qualifies = |index: usize| {
         let fraction = frame_fractions[index].expect("positive classes carry a fraction");
         fraction > 0.0
             && fraction >= min_frame_fraction
+            && winning_frame_counts[index] >= required_winning_frames
             && (ambient_margin <= 0.0 || f64::from(clip_mean[index]) >= negative_mean + ambient_margin)
     };
     // Highest clip mean wins; a strict comparison keeps the lowest index on ties.

@@ -16,8 +16,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Bumped on any incompatible change to [`SolveProvenance`].
-pub const SOLVE_PROVENANCE_SCHEMA_VERSION: u32 = 1;
+use crate::detector_families::DetectorFamily;
+
+/// Bumped on any incompatible change to [`SolveProvenance`]. 2 added the
+/// detector-family attempt kinds, `detector_family` and `onset_cluster`
+/// (a v1 manifest reads as `broadband` with no onset cluster).
+pub const SOLVE_PROVENANCE_SCHEMA_VERSION: u32 = 2;
 
 /// Why a solve ran. Event triggers are distinguished by gate so the trigger
 /// funnel can be measured per gate; a scheduled render solves only because a
@@ -29,6 +33,83 @@ pub enum SolveAttemptKind {
     EventTriggerNoiseFloorRelative,
     ScheduledClassifierRender,
     NotAttempted,
+    /// Impulse family: the short-block excess sub-decision fired (schema 2).
+    EventTriggerImpulse,
+    /// Sustained narrowband family: a long-integration band trigger opened (schema 2).
+    EventTriggerSustainedNarrowband,
+    /// Continuous-source cadence solve while a sustained trigger is open; may
+    /// update a track but not start one, except a provisional one when
+    /// `live_track_provisional_tracks_visible_enabled` is on
+    /// (`solve_track_start_policy.py`) (schema 2).
+    ContinuousSourceCadence,
+    /// One cluster of an onset-clustered analysis window; `onset_cluster` says which (schema 2).
+    OnsetCluster,
+}
+
+impl SolveAttemptKind {
+    /// The family whose detector opened this solve (`broadband` for the
+    /// original gates, scheduled renders and onset clusters).
+    pub fn detector_family(self) -> DetectorFamily {
+        match self {
+            Self::EventTriggerImpulse => DetectorFamily::Impulse,
+            Self::EventTriggerSustainedNarrowband => DetectorFamily::SustainedNarrowband,
+            Self::ContinuousSourceCadence => DetectorFamily::ContinuousSource,
+            Self::EventTriggerAbsoluteRms
+            | Self::EventTriggerNoiseFloorRelative
+            | Self::ScheduledClassifierRender
+            | Self::NotAttempted
+            | Self::OnsetCluster => DetectorFamily::Broadband,
+        }
+    }
+
+    /// Event-triggered solves may start a provisional track (contract 3.1);
+    /// cadence solves and scheduled renders may not.
+    pub fn is_event_triggered(self) -> bool {
+        matches!(
+            self,
+            Self::EventTriggerAbsoluteRms
+                | Self::EventTriggerNoiseFloorRelative
+                | Self::EventTriggerImpulse
+                | Self::EventTriggerSustainedNarrowband
+                | Self::OnsetCluster
+        )
+    }
+}
+
+/// Status of one onset cluster in its analysis window (Python `ClusterStatus`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnsetClusterStatus {
+    Accepted,
+    Tentative,
+    Echo,
+}
+
+/// `solve_provenance.onset_cluster`: which cluster of which onset analysis
+/// window this solve is. Siblings share `analysis_window_id` (attribution and
+/// label reconciliation group by it).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OnsetClusterProvenance {
+    /// Unique per cluster: `<analysis_window_id>#<cluster_index>`.
+    pub cluster_id: String,
+    pub analysis_window_id: String,
+    /// Position among the window's reported clusters (0-based).
+    pub cluster_index: usize,
+    /// Clusters the window reported (siblings + this one).
+    pub sibling_cluster_count: usize,
+    pub status: OnsetClusterStatus,
+    /// Packet-derived time of the cluster's earliest led onset, ns since the epoch.
+    pub onset_time_ns: i64,
+    /// Onset frames clustered into this source.
+    pub member_count: usize,
+    /// Onsets this cluster led itself (echo / persistence evidence).
+    pub independent_onset_count: usize,
+    pub band_min_hz: f64,
+    pub band_max_hz: f64,
+    pub analysis_window_start_ns: i64,
+    pub analysis_window_end_ns: i64,
+    /// Node to classify from; null when no node was chosen.
+    pub loudest_node_id: Option<String>,
 }
 
 /// Which shared buffer the solve's audio came from.
@@ -259,6 +340,12 @@ pub struct SolveProvenance {
     pub window_center_time_ns: i64,
     pub window_seconds: f64,
     pub solve_sample_rate_hz: u32,
+    /// The detector family that opened the solve (absent in v1: `broadband`).
+    #[serde(default)]
+    pub detector_family: DetectorFamily,
+    /// Set only for an `onset_cluster` solve; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onset_cluster: Option<OnsetClusterProvenance>,
 }
 
 /// Who entered a pushed node placement.
@@ -294,6 +381,12 @@ pub struct NodePlacement {
     /// position = position_m + R * sensor_offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_to_world_quaternion_wxyz: Option<[f64; 4]>,
+    /// The rotation is an operator orientation override rather than the
+    /// node's own report: firmware that baked its heading into the packet's
+    /// sensor offsets has that heading undone first, so it is not applied
+    /// twice (plan 4I; acted on only with `reported_position_fix_enabled`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operator_orientation_override: bool,
 }
 
 /// `POST /api/v1/dsp/geometry` body and `MINIMAPPR_SITE_GEOMETRY_JSON` value.
@@ -335,6 +428,16 @@ mod tests {
                 "scheduled_classifier_render",
             ),
             (SolveAttemptKind::NotAttempted, "not_attempted"),
+            (SolveAttemptKind::EventTriggerImpulse, "event_trigger_impulse"),
+            (
+                SolveAttemptKind::EventTriggerSustainedNarrowband,
+                "event_trigger_sustained_narrowband",
+            ),
+            (
+                SolveAttemptKind::ContinuousSourceCadence,
+                "continuous_source_cadence",
+            ),
+            (SolveAttemptKind::OnsetCluster, "onset_cluster"),
         ];
         for (kind, spelling) in attempt_kinds {
             assert_eq!(serde_json::to_value(kind).unwrap(), spelling);
@@ -366,7 +469,7 @@ mod tests {
     /// Same JSON as the example in `docs/localization_solve_contract.md`.
     fn contract_doc_solve_provenance_example() -> serde_json::Value {
         serde_json::json!({
-            "schema_version": 1,
+            "schema_version": 2,
             "solve_id": "solve-3f2a",
             "attempt_kind": "event_trigger_absolute_rms",
             "buffer_scope": "automatic_site_cluster",
@@ -449,7 +552,8 @@ mod tests {
             ],
             "window_center_time_ns": 1764000000016000000_i64,
             "window_seconds": 0.032,
-            "solve_sample_rate_hz": 16000
+            "solve_sample_rate_hz": 16000,
+            "detector_family": "broadband"
         })
     }
 
@@ -458,6 +562,64 @@ mod tests {
         let example = contract_doc_solve_provenance_example();
         let parsed: SolveProvenance = serde_json::from_value(example.clone()).unwrap();
         assert_eq!(serde_json::to_value(&parsed).unwrap(), example);
+    }
+
+    #[test]
+    fn schema_v1_provenance_reads_as_broadband_without_onset_cluster() {
+        let mut legacy = contract_doc_solve_provenance_example();
+        let fields = legacy.as_object_mut().unwrap();
+        fields.insert("schema_version".into(), 1.into());
+        fields.remove("detector_family");
+        let parsed: SolveProvenance = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.detector_family, DetectorFamily::Broadband);
+        assert_eq!(parsed.onset_cluster, None);
+    }
+
+    /// Same JSON as the onset-cluster example in `docs/localization_solve_contract.md`.
+    #[test]
+    fn onset_cluster_provenance_round_trips_field_for_field() {
+        let mut example = contract_doc_solve_provenance_example();
+        let onset_cluster = serde_json::json!({
+            "cluster_id": "onset-window-81c2#1",
+            "analysis_window_id": "onset-window-81c2",
+            "cluster_index": 1,
+            "sibling_cluster_count": 2,
+            "status": "accepted",
+            "onset_time_ns": 1764000000412000000_i64,
+            "member_count": 5,
+            "independent_onset_count": 3,
+            "band_min_hz": 2800.0,
+            "band_max_hz": 4100.0,
+            "analysis_window_start_ns": 1764000000016000000_i64,
+            "analysis_window_end_ns": 1764000001516000000_i64,
+            "loudest_node_id": "planar-a"
+        });
+        let fields = example.as_object_mut().unwrap();
+        fields.insert("attempt_kind".into(), "onset_cluster".into());
+        fields.insert("onset_cluster".into(), onset_cluster);
+        let parsed: SolveProvenance = serde_json::from_value(example.clone()).unwrap();
+        assert_eq!(parsed.attempt_kind, SolveAttemptKind::OnsetCluster);
+        assert!(parsed.attempt_kind.is_event_triggered());
+        assert_eq!(parsed.onset_cluster.as_ref().unwrap().status, OnsetClusterStatus::Accepted);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), example);
+    }
+
+    #[test]
+    fn attempt_kinds_name_their_detector_family() {
+        assert_eq!(
+            SolveAttemptKind::EventTriggerImpulse.detector_family(),
+            DetectorFamily::Impulse
+        );
+        assert_eq!(
+            SolveAttemptKind::ContinuousSourceCadence.detector_family(),
+            DetectorFamily::ContinuousSource
+        );
+        assert!(!SolveAttemptKind::ContinuousSourceCadence.is_event_triggered());
+        assert!(!SolveAttemptKind::ScheduledClassifierRender.is_event_triggered());
+        assert_eq!(
+            SolveAttemptKind::EventTriggerAbsoluteRms.detector_family(),
+            DetectorFamily::Broadband
+        );
     }
 
     #[test]

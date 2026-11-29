@@ -1,27 +1,32 @@
 """Replay a calibration bundle through the real sidecar and the full app (E4).
 
 The app launches the worktree's sidecar; the bundle's per-frame uploads are
-posted by ``minimappr/sim/replay_sidecar.py`` with packet time shifted to just
-behind receipt time (deliberately apart from it, as in the E2 acceptance run).
+posted by ``minimappr/sim/use_case_replay_bridge.py`` with packet time shifted
+to just behind receipt time (deliberately apart from it, as in the E2
+acceptance run).
 Collects the stored Rust-handoff detections and every localization /
 classifier-render manifest still in the sidecar's SSE replay ring.
 """
 
 from __future__ import annotations
 
-import sys
-import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 from minimappr.calibration.bundle import load_bundle
-from minimappr.main import app
 from minimappr.sim.replay_frames import ReplayUploadFraming, earliest_packet_time_ns
-from minimappr.sim.replay_sidecar import SidecarReplaySummary, replay_bundle_through_sidecar
+from minimappr.sim.replay_sidecar import SidecarReplaySummary
+from minimappr.sim.rust_build_artifacts import RustBinaryUnavailable
+from minimappr.sim.use_case_classifier_mode import ClassifierMode
+from minimappr.sim.use_case_replay_bridge import (
+    BundleReplayRequest,
+    IngestBackend,
+    ManifestCollection,
+    replay_bundle_through_full_app,
+)
 from tests.acoustic_scene_synthesis import AcousticScene
 from tests.mixed_cluster_acceptance_scene import (
     APP_ENVIRONMENT,
@@ -39,21 +44,10 @@ from tests.replay_realism_bundles import (
     render_captures_at_node_rates,
     write_replay_bundle,
 )
-from tests.rust_sidecar_e2e_helpers import (
-    POLL_INTERVAL_SECONDS,
-    configure_full_app_with_rust_sidecar,
-    fake_sidecar_classifier_command_json,
-    http_json,
-    pick_free_tcp_port,
-    replay_dsp_event_manifests,
-    write_fake_sidecar_classifier_helper,
-)
 
 DETECTION_WAIT_SECONDS = 15.0
 DETECTION_SETTLE_SECONDS = 3.0
-DETECTIONS_QUERY_LIMIT = 100
-SITE_FRAME_WAIT_SECONDS = 10.0
-SOLVE_MANIFEST_TYPES = frozenset({"localization_result", "classifier_render"})
+PRE_ROLL_NS = int(round(PRE_ROLL_SECONDS * 1e9))
 EVENT_TRIGGER_ATTEMPT_KINDS = frozenset({"event_trigger_absolute_rms", "event_trigger_noise_floor_relative"})
 
 
@@ -85,30 +79,6 @@ class ReplayRunResult:
         )
 
 
-def _wait_for_sidecar_site_frame(sidecar_port: int) -> None:
-    """Python pushes the site frame at launch; streaming before it lands would
-    give solves no frame id, which the handoff rightly refuses."""
-    deadline = time.monotonic() + SITE_FRAME_WAIT_SECONDS
-    applied: dict | list = {}
-    while time.monotonic() < deadline:
-        applied = http_json(sidecar_port, "/api/v1/dsp/geometry")
-        if isinstance(applied, dict) and (applied.get("coordinate_frame") or {}).get("frame_id"):
-            return
-        time.sleep(POLL_INTERVAL_SECONDS)
-    raise AssertionError(f"sidecar never applied the site frame push: {applied}")
-
-
-def _rust_handoff_detections(client: TestClient, node_ids: set[str]) -> list[dict]:
-    response = client.get("/api/v1/detections", params={"limit": DETECTIONS_QUERY_LIMIT})
-    assert response.status_code == 200
-    return [
-        detection
-        for detection in response.json()
-        if detection.get("source_node_id") in node_ids
-        and (detection.get("feature_summary") or {}).get("rust_manifest_id")
-    ]
-
-
 def run_bundle_through_full_app(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -121,58 +91,55 @@ def run_bundle_through_full_app(
     extra_env: dict[str, str] | None = None,
 ) -> ReplayRunResult:
     """Wait (bounded) until each of ``awaited_detection_node_ids`` has a stored
-    detection whose render covers the event, then let later renders settle."""
-    sidecar_port = pick_free_tcp_port()
-    helper_path = write_fake_sidecar_classifier_helper(tmp_path)
-    configure_full_app_with_rust_sidecar(
-        monkeypatch,
-        tmp_path,
-        sidecar_port=sidecar_port,
-        extra_env={
+    detection whose render covers the event, then let later renders settle.
+
+    A thin E4 profile over ``minimappr/sim/use_case_replay_bridge.py``: real
+    sidecar, stub classifier, uploads as fast as the sidecar accepts them,
+    manifests from the SSE replay ring.
+    """
+    del monkeypatch  # the bridge scopes the app environment itself
+    awaited_node_ids = set(awaited_detection_node_ids)
+    unshifted_first_packet_time_ns = earliest_packet_time_ns(
+        load_bundle(bundle_path), ReplayUploadFraming(frames_per_upload=FRAMES_PER_UPLOAD)
+    )
+
+    def awaited_nodes_reported(detections: list[dict], packet_time_shift_ns: int) -> bool:
+        emission_packet_time_ns = unshifted_first_packet_time_ns + packet_time_shift_ns + PRE_ROLL_NS
+        probe = ReplayRunResult(scene, SidecarReplaySummary(), packet_time_shift_ns, emission_packet_time_ns, detections, [])
+        return {detection["source_node_id"] for detection in event_detections(probe)} >= awaited_node_ids
+
+    request = BundleReplayRequest(
+        bundle_path=bundle_path,
+        work_directory=tmp_path,
+        backend=IngestBackend.RUST_SIDECAR,
+        classifier_mode=ClassifierMode.STUB,
+        app_environment={
             **APP_ENVIRONMENT,
             "MINIMAPPR_LOCALIZATION_SINGLE_NODE_SOLVER": localization_solver,
-            "MINIMAPPR_SIDECAR_CLASSIFIER_COMMAND_JSON": fake_sidecar_classifier_command_json(
-                helper_path, sys.executable
-            ),
             **(extra_env or {}),
         },
+        node_order=tuple(node_order),
+        frames_per_upload=FRAMES_PER_UPLOAD,
+        packet_time_behind_receipt_ns=PACKET_TIME_BEHIND_RECEIPT_NS,
+        pacing=None,
+        detection_wait_seconds=DETECTION_WAIT_SECONDS,
+        detection_settle_seconds=DETECTION_SETTLE_SECONDS,
+        detections_complete=awaited_nodes_reported,
+        rust_handoff_detections_only=True,
+        manifest_collection=ManifestCollection.SSE_REPLAY_RING,
     )
-    bundle = load_bundle(bundle_path)
-    node_ids = set(node_order)
-    with TestClient(app) as client:
-        _wait_for_sidecar_site_frame(sidecar_port)
-        unshifted_framing = ReplayUploadFraming(frames_per_upload=FRAMES_PER_UPLOAD)
-        first_packet_time_ns = time.time_ns() - PACKET_TIME_BEHIND_RECEIPT_NS
-        packet_time_shift_ns = first_packet_time_ns - earliest_packet_time_ns(bundle, unshifted_framing)
-        summary = replay_bundle_through_sidecar(
-            bundle,
-            sidecar_port,
-            ReplayUploadFraming(frames_per_upload=FRAMES_PER_UPLOAD, packet_time_shift_ns=packet_time_shift_ns),
-            node_order=node_order,
-        )
-        result = ReplayRunResult(
-            scene=scene,
-            replay_summary=summary,
-            packet_time_shift_ns=packet_time_shift_ns,
-            emission_packet_time_ns=first_packet_time_ns + int(round(PRE_ROLL_SECONDS * 1e9)),
-            detections=[],
-            manifests=[],
-        )
-        deadline = time.monotonic() + DETECTION_WAIT_SECONDS
-        while time.monotonic() < deadline:
-            result.detections = _rust_handoff_detections(client, node_ids)
-            reporting_nodes = {detection["source_node_id"] for detection in event_detections(result)}
-            if reporting_nodes >= set(awaited_detection_node_ids):
-                break
-            time.sleep(POLL_INTERVAL_SECONDS)
-        time.sleep(DETECTION_SETTLE_SECONDS)
-        result.detections = _rust_handoff_detections(client, node_ids)
-        result.manifests = [
-            manifest
-            for manifest in replay_dsp_event_manifests(sidecar_port)
-            if manifest.get("manifest_type") in SOLVE_MANIFEST_TYPES
-        ]
-    return result
+    try:
+        replay = replay_bundle_through_full_app(request)
+    except RustBinaryUnavailable as unavailable:
+        pytest.skip(str(unavailable))
+    return ReplayRunResult(
+        scene=scene,
+        replay_summary=replay.replay_summary,
+        packet_time_shift_ns=replay.packet_time_shift_ns,
+        emission_packet_time_ns=unshifted_first_packet_time_ns + replay.packet_time_shift_ns + PRE_ROLL_NS,
+        detections=replay.detections,
+        manifests=replay.manifests,
+    )
 
 
 def event_detections(result: ReplayRunResult) -> list[dict]:

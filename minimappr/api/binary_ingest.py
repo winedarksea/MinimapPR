@@ -2,7 +2,9 @@
 
 The firmware binary endpoint keeps the existing frame/timestamp semantics but
 removes JSON/base64 overhead from the audio transport. Integers are little
-endian; audio samples are interleaved signed 16-bit PCM.
+endian; audio samples are interleaved signed 16-bit PCM unless an MMB3 frame
+carries the 0x0040 sample-format section (packed 24-bit and/or a gain shift;
+``binary_ingest_sections.py``).
 """
 
 from __future__ import annotations
@@ -13,6 +15,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from minimappr.api.binary_ingest_sections import (
+    AUDIO_SAMPLE_FORMAT_SECTION_BIT,
+    LEGACY_PCM16_AUDIO_SAMPLE_FORMAT,
+    POSITION_FIX_SECTION_BIT,
+    REPORTED_POSITION_FIX_METADATA_KEY,
+    AudioSampleFormat,
+    ReportedPositionFix,
+    decode_audio_sample_format_section,
+    decode_position_fix_section,
+)
 from minimappr.models import (
     AudioFrameIn,
     EnvironmentSampleIn,
@@ -34,6 +46,10 @@ class BinaryBufferedFrame:
     frame: AudioFrameIn
     environment: EnvironmentSampleIn | None
     decoded_audio: np.ndarray
+    # MMB3 0x0040 / 0x0080 sections of this frame; None = section absent
+    # (legacy pcm16 / no position source). decoded_audio is already scaled.
+    audio_sample_format: AudioSampleFormat | None = None
+    reported_position_fix: ReportedPositionFix | None = None
 
 
 @dataclass(slots=True)
@@ -41,6 +57,9 @@ class BinaryIngestPayload:
     node: NodeSpec
     buffered_frames: list[BinaryBufferedFrame]
     sort_by_toa: bool
+    # First 0x0080 section in the upload (firmware sends it on the first frame
+    # only). Also mirrored into node.metadata[REPORTED_POSITION_FIX_METADATA_KEY].
+    reported_position_fix: ReportedPositionFix | None = None
 
 
 class _BinaryReader:
@@ -115,7 +134,20 @@ def parse_binary_ingest_payload(
     buffered_frames = [_read_frame(reader, version=version) for _ in range(frame_count)]
     if reader.remaining != 0:
         raise ValueError("Binary ingest payload has trailing bytes")
-    return BinaryIngestPayload(node=node, buffered_frames=buffered_frames, sort_by_toa=sort_by_toa)
+    reported_position_fix = next(
+        (buffered.reported_position_fix for buffered in buffered_frames if buffered.reported_position_fix is not None),
+        None,
+    )
+    if reported_position_fix is not None:
+        # Metadata is outside the node-row fingerprint, so a per-batch fix does
+        # not churn persistence; it carries the fix to ingest's position logic.
+        node.metadata[REPORTED_POSITION_FIX_METADATA_KEY] = reported_position_fix.as_json()
+    return BinaryIngestPayload(
+        node=node,
+        buffered_frames=buffered_frames,
+        sort_by_toa=sort_by_toa,
+        reported_position_fix=reported_position_fix,
+    )
 
 
 def _read_node(reader: _BinaryReader, *, fallback_position_m: Vec3 | None = None) -> NodeSpec:
@@ -204,9 +236,11 @@ def _read_frame(reader: _BinaryReader, *, version: int) -> BinaryBufferedFrame:
     toa_ns = reader.u64()
     tor_ns = reader.u64()
     time_quality = _read_time_quality(reader.u8())
+    audio_sample_format: AudioSampleFormat | None = None
+    reported_position_fix: ReportedPositionFix | None = None
     if version >= 3:
         samples_per_channel = reader.u32()
-        timing_diagnostics, environment = _read_v3_sections(reader)
+        timing_diagnostics, environment, audio_sample_format, reported_position_fix = _read_v3_sections(reader)
     else:
         timing_diagnostics = _read_timing_diagnostics(reader)
         environment = _read_environment(reader)
@@ -222,13 +256,10 @@ def _read_frame(reader: _BinaryReader, *, version: int) -> BinaryBufferedFrame:
     if end_sample_index != expected_end_sample_index:
         raise ValueError("Binary frame sample indices do not match samples_per_channel")
 
-    raw_audio = reader.read(samples_per_channel * channels * 2)
-    decoded_audio = (
-        np.frombuffer(raw_audio, dtype="<i2")
-        .astype(np.float32)
-        .reshape((samples_per_channel, channels))
-        .T
-        / 32768.0
+    sample_format = audio_sample_format or LEGACY_PCM16_AUDIO_SAMPLE_FORMAT
+    raw_audio = reader.read(sample_format.audio_payload_byte_count(samples_per_channel, channels))
+    decoded_audio = sample_format.decode_channels_first(
+        raw_audio, samples_per_channel=samples_per_channel, channels=channels
     )
 
     frame = AudioFrameIn(
@@ -249,7 +280,13 @@ def _read_frame(reader: _BinaryReader, *, version: int) -> BinaryBufferedFrame:
         timing_diagnostics=timing_diagnostics,
         source_type="raw_sensor",
     )
-    return BinaryBufferedFrame(frame=frame, environment=environment, decoded_audio=decoded_audio)
+    return BinaryBufferedFrame(
+        frame=frame,
+        environment=environment,
+        decoded_audio=decoded_audio,
+        audio_sample_format=audio_sample_format,
+        reported_position_fix=reported_position_fix,
+    )
 
 
 def _read_time_quality(value: int) -> TimeQuality:
@@ -277,10 +314,14 @@ def _section_reader(reader: _BinaryReader) -> _BinaryReader:
     return _BinaryReader(reader.read(reader.u16()))
 
 
-def _read_v3_sections(reader: _BinaryReader) -> tuple[dict, EnvironmentSampleIn | None]:
+def _read_v3_sections(
+    reader: _BinaryReader,
+) -> tuple[dict, EnvironmentSampleIn | None, AudioSampleFormat | None, ReportedPositionFix | None]:
     section_flags = reader.u16()
     timing_diagnostics: dict = {}
     environment: EnvironmentSampleIn | None = None
+    audio_sample_format: AudioSampleFormat | None = None
+    reported_position_fix: ReportedPositionFix | None = None
     for bit_index in range(16):
         section_bit = 1 << bit_index
         if section_flags & section_bit == 0:
@@ -296,6 +337,10 @@ def _read_v3_sections(reader: _BinaryReader) -> tuple[dict, EnvironmentSampleIn 
             timing_diagnostics["aux_sensors"] = _read_aux_sensors(section)
         elif section_bit == 0x0010:
             timing_diagnostics["clock_holdover"] = _read_clock_holdover(section)
+        elif section_bit == AUDIO_SAMPLE_FORMAT_SECTION_BIT:
+            audio_sample_format = decode_audio_sample_format_section(section.read(section.remaining))
+        elif section_bit == POSITION_FIX_SECTION_BIT:
+            reported_position_fix = decode_position_fix_section(section.read(section.remaining))
         else:
             # Forward-compatibility: a newer firmware may set section bits this
             # server does not understand. Consume the section (it was already
@@ -310,7 +355,7 @@ def _read_v3_sections(reader: _BinaryReader) -> tuple[dict, EnvironmentSampleIn 
             continue
         if section.remaining != 0:
             raise ValueError(f"Binary ingest section 0x{section_bit:04x} has trailing bytes")
-    return timing_diagnostics, environment
+    return timing_diagnostics, environment, audio_sample_format, reported_position_fix
 
 
 def _read_timing_diagnostics_v3(reader: _BinaryReader) -> dict:

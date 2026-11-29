@@ -68,6 +68,13 @@ source ~/.espressif/tools/activate_idf_v6.0.2.sh
 
 The Feather enumerates as `/dev/cu.usbmodem1101` (native USB-CDC, no bridge chip).
 
+Known environment breakages (2026-11-28): the IDF Python venv
+(`~/.espressif/tools/python/v6.0.2/venv`) points at a removed mambaforge 3.10, so the activate
+script fails until the venv is recreated (EIM, or `$IDF_PATH/tools/idf_tools.py
+install-python-env`). And this build is `-Werror`: a `wifi_credentials.h` copied from the example
+keeps the `cp ... \` comment line, whose trailing backslash trips `-Wcomment`; delete that
+backslash in your copy (the example itself still carries it).
+
 ## Build, flash, monitor
 
 ```bash
@@ -97,6 +104,7 @@ idf.py -DMMPR_NODECFG_AUDIO_INPUT_MODE=0 build          # real TDM capture
 idf.py -DMMPR_NODECFG_ENABLE_I2S_LOOPBACK=1 build       # loopback self-test at boot
 idf.py -DMMPR_NODECFG_ENABLE_TFT_STATUS=0 build         # headless
 idf.py -DMMPR_NODECFG_AUDIO_SAMPLE_RATE_HZ=48000 build  # after loss is at zero
+idf.py -DMMPR_NODECFG_WIRE_SAMPLE_MODE=2 build          # pcm24le wire (server first; firmware/README.md)
 ```
 
 **The default build is synthetic audio** (`MMPR_NODECFG_AUDIO_INPUT_MODE=3`). A bare Feather with

@@ -3,8 +3,21 @@ use std::borrow::Cow;
 use tracing::warn;
 use uuid::Uuid;
 
+use minimappr_core::detector_families::{ClassifierClipKind, DetectorFamily};
+use minimappr_core::pcm_sample_codec::PcmSampleEncoding;
+
+#[path = "classifier_render_sample_encoding.rs"]
+pub mod classifier_render_sample_encoding;
+use classifier_render_sample_encoding::{
+    classifier_render_sample_encoding, encode_classifier_render_samples,
+};
+
 use crate::{
-    birdnet_render::{render_band_split_pcm16le, render_omni_pcm16le, BandSplitRenderConfig},
+    birdnet_render::{
+        render_band_split_f32_with_high_band_source, render_omni_samples,
+        render_unsteered_band_split_samples, BandSplitRenderConfig, ClassifierHighBandSource,
+    },
+    classifier_helper_protocol::ClassifierHelperRequestOptions,
     dsp_math::{norm3, scale3},
     dsp_worker::DspWorkerConfig,
     journal_reader::JournalPayloadHandle,
@@ -16,11 +29,28 @@ pub struct RenderPublishResult {
     /// Pre-built classifier_render manifest; not yet published to ManifestStore.
     /// None only on render failure.
     pub pending_manifest: Option<DspManifest>,
-    /// Raw PCM16LE mono bytes produced by the render — carried in memory so
-    /// ClassificationWorker can write to a temp file without a persistent cache.
+    /// Mono render bytes in `classifier_render.sample_format` (pcm16le, or
+    /// f32le with `classifier_render_f32le_enabled`), carried in memory to
+    /// the ClassificationWorker.
     pub pcm_bytes: Option<Vec<u8>>,
     pub sample_rate_hz: u32,
     pub failure_count: u64,
+    /// Protocol v2 options the classifier helper is asked with (event clips);
+    /// `None` = a v1 request, as for the survey render.
+    pub classifier_helper_options: Option<ClassifierHelperRequestOptions>,
+}
+
+/// What a render's audio is, for `classifier_render.{clip_kind,
+/// detector_family, clip_start_ns}` and the helper request. `Default` is the
+/// survey render: every field omitted on the wire and a v1 helper request,
+/// exactly as before the event clips.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClassifierRenderClipFields {
+    pub clip_kind: Option<ClassifierClipKind>,
+    pub detector_family: Option<DetectorFamily>,
+    /// Packet-derived time of the clip's first sample, ns since the epoch.
+    pub clip_start_ns: Option<i64>,
+    pub helper_options: Option<ClassifierHelperRequestOptions>,
 }
 
 /// Metadata produced by the sync CPU render phase, consumed by the async I/O phase.
@@ -35,6 +65,18 @@ pub struct RenderMeta {
     pub source_channel_count: usize,
     pub alias_cutoff_hz: Option<f32>,
     pub steering_model: Option<String>,
+    /// Survey by default; set by `with_classifier_clip` for event clips.
+    pub classifier_clip: ClassifierRenderClipFields,
+    /// Encoding of the render bytes (`classifier_render.sample_format`).
+    pub sample_encoding: PcmSampleEncoding,
+}
+
+impl RenderMeta {
+    /// Stamps what the render's audio is (`ComputePayload::classifier_render_clip`).
+    pub fn with_classifier_clip(mut self, classifier_clip: ClassifierRenderClipFields) -> Self {
+        self.classifier_clip = classifier_clip;
+        self
+    }
 }
 
 pub struct RenderComputeRequest<'a> {
@@ -96,13 +138,15 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
     let (channels, mic_positions_m) = channels_with_data(channels, mic_positions_m);
     let (channels, mic_positions_m) = (channels.as_ref(), mic_positions_m.as_ref());
     let source_channel_count = channels.len();
+    let sample_encoding = classifier_render_sample_encoding(config.classifier_render_f32le_enabled);
+    let encode = |samples: Vec<f32>| encode_classifier_render_samples(&samples, sample_encoding);
 
     // Nearest-node omni source: always render the raw omni mix (no beamforming),
     // but preserve localization provenance so the Python side can pick the nearest
     // node / stamp confidence. The distinct render_kind marks it as a plain omni
     // render, not a beamformed one.
     if config.classification_audio_source == "nearest_node_omni" {
-        let bytes = render_omni_pcm16le(channels);
+        let bytes = encode(render_omni_samples(channels));
         let meta = RenderMeta {
             render_kind: "nearest_node_omni".to_string(),
             render_start_ns,
@@ -114,6 +158,8 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             source_channel_count,
             alias_cutoff_hz: None,
             steering_model: None,
+            classifier_clip: ClassifierRenderClipFields::default(),
+            sample_encoding,
         };
         return (bytes, meta);
     }
@@ -137,12 +183,15 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
         // solved position (near-field); range-unobservable modes project the
         // bearing at the solved/default range.
         let (steer_position_m, steering_model) = resolve_steer_position(solution, config);
-        let output = render_band_split_pcm16le(
+        let output = render_band_split_f32_with_high_band_source(
             channels,
             steer_position_m,
             mic_positions_m,
             sample_rate_hz,
             band_split_config,
+            ClassifierHighBandSource::from_reference_mic_enabled(
+                config.classifier_render_high_band_reference_mic_enabled,
+            ),
         );
         let meta = RenderMeta {
             render_kind: "birdnet_band_split_das".to_string(),
@@ -160,10 +209,30 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             source_channel_count,
             alias_cutoff_hz: Some(output.alias_cutoff_hz),
             steering_model: Some(steering_model.to_string()),
+            classifier_clip: ClassifierRenderClipFields::default(),
+            sample_encoding,
         };
-        (output.pcm_bytes, meta)
+        (encode(output.samples), meta)
     } else {
-        let bytes = render_omni_pcm16le(channels);
+        // With the reference-mic setting on and one position per channel,
+        // the no-localization render keeps the reference mic above half the
+        // alias cutoff too (Python's omni scanner does the same).
+        let geometry_matches_channels =
+            channels.len() >= 2 && channels.len() == mic_positions_m.len();
+        let samples = if config.classifier_render_high_band_reference_mic_enabled
+            && geometry_matches_channels
+        {
+            render_unsteered_band_split_samples(
+                channels,
+                mic_positions_m,
+                sample_rate_hz,
+                sound_speed_mps,
+            )
+            .0
+        } else {
+            render_omni_samples(channels)
+        };
+        let bytes = encode(samples);
         let confidence = localization.map(|sol| sol.confidence);
         let effective_fallback_reason =
             fallback_reason.or_else(|| Some("localization_unavailable".to_string()));
@@ -178,6 +247,8 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             source_channel_count,
             alias_cutoff_hz: None,
             steering_model: None,
+            classifier_clip: ClassifierRenderClipFields::default(),
+            sample_encoding,
         };
         (bytes, meta)
     }
@@ -221,7 +292,7 @@ pub fn build_render_result(
     now_ns: u128,
     sample_rate_hz: u32,
 ) -> RenderPublishResult {
-    let sample_count = pcm_bytes.len() / 2;
+    let sample_count = pcm_bytes.len() / meta.sample_encoding.bytes_per_sample();
     // Sentinel derived_handle — segment_path is not a readable disk location in
     // the memory-only path. The inline raw_render_bytes field on the SSE manifest
     // carries the actual PCM; derived_handle conveys schema metadata only.
@@ -247,12 +318,17 @@ pub fn build_render_result(
         sample_rate_hz,
         channels: 1,
         sample_count,
-        sample_format: "pcm16le".to_string(),
+        sample_format: meta.sample_encoding.wire_name().to_string(),
         effective_spatial_band: meta.spatial_band,
         source_channel_count: meta.source_channel_count,
         fallback_reason: meta.effective_fallback_reason.clone(),
         alias_cutoff_hz: meta.alias_cutoff_hz,
         steering_model: meta.steering_model.clone(),
+        // Survey render: all omitted on the wire. Event / continuous clips
+        // (plan 1E, 3E) set them.
+        clip_kind: meta.classifier_clip.clip_kind,
+        detector_family: meta.classifier_clip.detector_family,
+        clip_start_ns: meta.classifier_clip.clip_start_ns,
     };
     let pending = DspManifest {
         manifest_id: format!("manifest-{}", Uuid::new_v4()),
@@ -275,6 +351,7 @@ pub fn build_render_result(
             features: None,
             alias_cutoff_hz: meta.alias_cutoff_hz,
             steering_model: meta.steering_model,
+            segment_rows: None,
         }),
         coverage_stats,
         promotion_ready: true,
@@ -292,6 +369,7 @@ pub fn build_render_result(
         pcm_bytes: Some(pcm_bytes),
         sample_rate_hz,
         failure_count: 0,
+        classifier_helper_options: meta.classifier_clip.helper_options,
     }
 }
 
@@ -319,6 +397,7 @@ pub async fn write_render_to_cache(
             pcm_bytes: None,
             sample_rate_hz,
             failure_count: 1,
+            classifier_helper_options: None,
         };
     }
     build_render_result(
@@ -334,72 +413,5 @@ pub async fn write_render_to_cache(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn config_with_source(source: &str) -> DspWorkerConfig {
-        DspWorkerConfig {
-            classification_audio_source: source.to_string(),
-            ..DspWorkerConfig::default()
-        }
-    }
-
-    #[test]
-    fn nearest_node_omni_always_renders_omni_kind() {
-        let config = config_with_source("nearest_node_omni");
-        let channels = vec![
-            vec![0.1_f32, -0.2, 0.3, -0.1],
-            vec![0.2_f32, 0.1, -0.3, 0.0],
-        ];
-        let mic_positions_m = [[0.0_f32, 0.0, 0.0], [0.1, 0.0, 0.0]];
-        let (bytes, meta) = compute_render_bytes(RenderComputeRequest {
-            config: &config,
-            sound_speed_mps: 343.0,
-            channels: &channels,
-            mic_positions_m: &mic_positions_m,
-            sample_rate_hz: 16_000,
-            localization: None,
-            fallback_reason: None,
-            render_start_ns: None,
-            render_end_ns: None,
-        });
-        assert_eq!(meta.render_kind, "nearest_node_omni");
-        assert!(meta.spatial_band.is_none());
-        assert!(!bytes.is_empty());
-    }
-
-    #[test]
-    fn beamformed_source_falls_back_to_omni_without_localization() {
-        let config = config_with_source("beamformed");
-        let channels = vec![vec![0.1_f32, -0.2, 0.3, -0.1]];
-        let mic_positions_m = [[0.0_f32, 0.0, 0.0]];
-        let (_bytes, meta) = compute_render_bytes(RenderComputeRequest {
-            config: &config,
-            sound_speed_mps: 343.0,
-            channels: &channels,
-            mic_positions_m: &mic_positions_m,
-            sample_rate_hz: 16_000,
-            localization: None,
-            fallback_reason: None,
-            render_start_ns: None,
-            render_end_ns: None,
-        });
-        assert_eq!(meta.render_kind, "birdnet_omni_fallback");
-    }
-
-    #[test]
-    fn empty_channels_drop_out_with_their_mic_positions() {
-        let channels = vec![vec![0.1_f32, 0.2], Vec::new(), vec![0.3_f32]];
-        let mic_positions_m = [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
-        let (kept_channels, kept_mic_positions) = channels_with_data(&channels, &mic_positions_m);
-        assert_eq!(kept_channels.as_ref(), &[vec![0.1_f32, 0.2], vec![0.3_f32]]);
-        assert_eq!(
-            kept_mic_positions.as_ref(),
-            &[[0.0_f32, 0.0, 0.0], [2.0, 0.0, 0.0]]
-        );
-        let all_empty = vec![Vec::new(), Vec::new()];
-        let (passed_channels, passed_mic_positions) =
-            channels_with_data(&all_empty, &mic_positions_m[..2]);
-        assert!(matches!(passed_channels, Cow::Borrowed(_)) && passed_mic_positions.len() == 2);
-    }
-}
+#[path = "dsp_render_output_tests.rs"]
+mod tests;

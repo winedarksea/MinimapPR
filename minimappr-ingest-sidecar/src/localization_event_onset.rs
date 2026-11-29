@@ -72,6 +72,9 @@ pub(crate) fn event_onset_offset_seconds(
 /// the coverage wait can collect the audio after it; otherwise the buffered
 /// placement (window ending at the trigger frame). The onset exists only when
 /// the frame stood above its node's noise floor (relative trigger enabled).
+/// Dispatch uses `family_event_solve_window_placement`; tests pin that its
+/// broadband case reproduces this placement.
+#[cfg(test)]
 pub(crate) fn event_window_center_time_ns(
     trigger: Option<LocalizationTriggerSource>,
     node_frame: NodeFrameTrigger,
@@ -93,20 +96,89 @@ pub(crate) fn event_window_center_time_ns(
         - (seconds_from_frame_end_to_center * NANOSECONDS_PER_SECOND_F64).round() as i128
 }
 
+/// Where an event solve's node-local window lies and how long it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EventSolveWindowPlacement {
+    pub(crate) center_time_ns: i128,
+    pub(crate) window_seconds: f64,
+}
+
+/// The node-local solve window of an event triggered by `trigger`, from its
+/// detector family's policy (plan 2A): `solve_window_seconds` (`null` = the
+/// global window) placed by `solve_span_policy` relative to the onset the
+/// trigger frame located (`onset_centred`: centred on it; `fixed_window`: from
+/// it, today's placement). Broadband therefore reproduces
+/// `event_window_center_time_ns` exactly. With no onset, no trigger, or the
+/// coverage wait off, the window keeps the buffered placement at the family's
+/// length (the newest audio is all that can be read). A tight window keeps a
+/// short transient from being diluted by noise in the solve.
+pub(crate) fn family_event_solve_window_placement(
+    trigger: Option<LocalizationTriggerSource>,
+    node_frame: NodeFrameTrigger,
+    frame_end_time_ns: i128,
+    buffered_center_time_ns: i128,
+    config: &DspWorkerConfig,
+    coverage_wait_enabled: bool,
+) -> EventSolveWindowPlacement {
+    let family = trigger.map_or(DetectorFamily::Broadband, LocalizationTriggerSource::detector_family);
+    let policy = config.detector_families.policies.policy(family);
+    let window_seconds = policy.effective_solve_window_seconds(config.window_seconds);
+    let buffered = EventSolveWindowPlacement {
+        center_time_ns: buffered_center_time_ns,
+        window_seconds,
+    };
+    if family == DetectorFamily::ContinuousSource && trigger.is_some() {
+        // A cadence solve reads the policy window ending at its frame (no onset).
+        return EventSolveWindowPlacement {
+            center_time_ns: continuous_source_cadence_solve_center_time_ns(
+                frame_end_time_ns,
+                window_seconds,
+            ),
+            window_seconds,
+        };
+    }
+    let family_onset_offset_seconds = if family == DetectorFamily::Impulse {
+        node_frame.impulse_onset_offset_seconds
+    } else {
+        node_frame.onset_offset_seconds
+    };
+    let (Some(_), Some(onset_offset_seconds), true) = (
+        trigger,
+        family_onset_offset_seconds,
+        coverage_wait_enabled,
+    ) else {
+        return buffered;
+    };
+    let Some(onset_to_center_seconds) =
+        onset_to_solve_center_seconds(policy.solve_span_policy, window_seconds)
+    else {
+        return buffered;
+    };
+    let seconds_from_frame_end_to_center =
+        node_frame.frame_seconds - onset_offset_seconds - onset_to_center_seconds;
+    EventSolveWindowPlacement {
+        center_time_ns: frame_end_time_ns
+            - (seconds_from_frame_end_to_center * NANOSECONDS_PER_SECOND_F64).round() as i128,
+        window_seconds,
+    }
+}
+
 impl DspWorker {
-    /// Moves the buffered localization window to `center_time_ns` and returns
-    /// the channels it now covers; `None` when the buffer has gone.
-    pub(super) fn recenter_localization_window(
+    /// Moves the buffered localization window onto `placement` (a detector
+    /// family's window, `family_event_solve_window_placement`) and returns the
+    /// channels it now covers; `None` when the buffer has gone.
+    pub(super) fn place_localization_window(
         &self,
         owned: &OwnedManifestAudio,
         buffered: &mut BufferedManifestAudio,
-        center_time_ns: i128,
+        placement: EventSolveWindowPlacement,
     ) -> Option<Vec<usize>> {
+        let center_time_ns = placement.center_time_ns;
         let buffers = self.buffers.get(&owned.buffer_key)?;
         let mut channel_states = localization_channel_states_centered(
             buffers,
             center_time_ns,
-            self.config.window_seconds,
+            placement.window_seconds,
         );
         owned
             .sensor_layout

@@ -26,3 +26,57 @@ if (NOT MSVC)
   target_compile_options(test_audio_transport_qos PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME audio_transport_qos COMMAND test_audio_transport_qos)
+
+add_executable(test_pcm_sample_format test_pcm_sample_format.cpp)
+target_include_directories(test_pcm_sample_format PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/include)
+if (NOT MSVC)
+  target_compile_options(test_pcm_sample_format PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME pcm_sample_format COMMAND test_pcm_sample_format)
+
+# NodeRunner + NodeClock compiled for the host; stubs/ stands in for pico/time.h
+# and newlib <malloc.h> (PlatformTime.h's non-ESP branch).
+set(MMPR_RUNTIME_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime)
+add_executable(test_node_runner_wire_bytes
+        test_node_runner_wire_bytes.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeRunner.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeClock.cpp)
+target_include_directories(test_node_runner_wire_bytes PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+        ${MMPR_RUNTIME_DIR}/include)
+if (NOT MSVC)
+  target_compile_options(test_node_runner_wire_bytes PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME node_runner_wire_bytes COMMAND test_node_runner_wire_bytes)
+
+add_executable(test_nmea_sentence_parse
+  test_nmea_sentence_parse.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/src/NmeaSentenceParse.cpp)
+target_include_directories(test_nmea_sentence_parse PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/include)
+if (NOT MSVC)
+  target_compile_options(test_nmea_sentence_parse PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME nmea_sentence_parse COMMAND test_nmea_sentence_parse)
+
+add_executable(test_gps_baud_scan_schedule test_gps_baud_scan_schedule.cpp)
+target_include_directories(test_gps_baud_scan_schedule PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../lib/minimap_node_runtime/include)
+if (NOT MSVC)
+  target_compile_options(test_gps_baud_scan_schedule PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME gps_baud_scan_schedule COMMAND test_gps_baud_scan_schedule)
+
+# MMB3 sections 0x0040/0x0080: re-encodes the shared parity fixture at the repo
+# root. Regenerate after an intended wire change with
+#   test_node_protocol_sections --write <repo>/tests/fixtures/mmb3_frame_section_parity_cases.json
+set(MMPR_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../..)
+add_executable(test_node_protocol_sections
+        test_node_protocol_sections.cpp
+        ${MMPR_RUNTIME_DIR}/src/NodeProtocol.cpp
+        ${MMPR_RUNTIME_DIR}/src/Base64.cpp)
+target_include_directories(test_node_protocol_sections PRIVATE ${MMPR_RUNTIME_DIR}/include)
+target_compile_definitions(test_node_protocol_sections PRIVATE
+        MMPR_SECTION_PARITY_FIXTURE="${MMPR_REPO_ROOT}/tests/fixtures/mmb3_frame_section_parity_cases.json")
+if (NOT MSVC)
+  target_compile_options(test_node_protocol_sections PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME node_protocol_sections COMMAND test_node_protocol_sections)

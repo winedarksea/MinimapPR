@@ -155,6 +155,7 @@ impl FixtureNode {
             position_std_m: Some(position_std_m),
             placement_source: NodePlacementSource::OperatorOverride,
             body_to_world_quaternion_wxyz: Some(self.body_to_world_quaternion_wxyz()),
+            operator_orientation_override: false,
         }
     }
 }

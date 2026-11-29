@@ -239,7 +239,8 @@ mmpr::NodeRunner gRunner(
     nodecfg::kUsePublishBatchByteBudget,
     nodecfg::kAudioQueueSlots,
     nodecfg::kPublishBatchMaxRetries,
-    nodecfg::kEnableClockHoldoverMaintenance);
+    nodecfg::kEnableClockHoldoverMaintenance,
+    nodecfg::kWireAudioSampleFormat);
 
 mmpr::GpsRuntimeStats gGpsRuntimeStats = {};
 
@@ -404,6 +405,10 @@ int main() {
       gGpsSource.poll(gNodeDescriptor, &gClock);
       gGpsRuntimeStats = gGpsSource.stats();
       gGpsRuntimeStats.clockQuality = gClock.timeQuality();
+      // MMB3 0x0080. Heading flag stays clear: planar reports sensor-frame
+      // offsets (the compass heading is measured but never baked into them).
+      const mmpr::GpsPositionFix gpsFix = gGpsSource.positionFix();
+      gRunner.setReportedPositionFix(mmpr::makeWirePositionFix(&gpsFix, false, 0.0f));
     }
 
     gRunner.loopOnce();

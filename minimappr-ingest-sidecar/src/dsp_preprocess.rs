@@ -37,6 +37,15 @@ pub struct DspWorkerConfig {
     pub band_split_high_crossover_width_min_hz: f32,
     pub band_split_high_crossover_width_fraction: f32,
     pub band_split_max_clamp_hz: Option<f32>,
+    /// Above the alias cutoff the classifier hears the reference mic instead
+    /// of the unsteered channel mean (contract §2a; plan 1H). Ships off.
+    pub classifier_render_high_band_reference_mic_enabled: bool,
+    /// Classifier render, helper request and `raw_render_bytes` go `f32le`
+    /// instead of re-quantising to 16 bit (plan 4E). Ships off.
+    pub classifier_render_f32le_enabled: bool,
+    /// `raw_audio_frame` manifests carry packed `pcm24le` so 24-bit node audio
+    /// survives to Python ingest (plan 4E). Ships off.
+    pub raw_audio_frame_pcm24le_enabled: bool,
     pub min_localization_confidence: f32,
     /// Classification audio source: "beamformed" (default) | "omni" | "nearest_node_omni".
     /// Selects the render path in `dsp_render_output::compute_render_bytes`.
@@ -75,6 +84,10 @@ pub struct DspWorkerConfig {
     pub localization_coverage_total_cap_seconds: f64,
     /// Localization-overhaul keys (`localization_solve_config.rs`).
     pub localization_solve: crate::localization_solve_config::LocalizationSolveConfig,
+    /// Detector-family policies, event clips, score pooling (`detector_family_config.rs`).
+    pub detector_families: crate::detector_family_config::DetectorFamilyLaunchConfig,
+    /// Python `onset_*` Settings (`onset_clustering_launch_config.rs`).
+    pub onset_clustering: crate::onset_clustering_launch_config::OnsetClusteringLaunchConfig,
 }
 
 impl Default for DspWorkerConfig {
@@ -108,6 +121,9 @@ impl Default for DspWorkerConfig {
             band_split_high_crossover_width_min_hz: 400.0,
             band_split_high_crossover_width_fraction: 0.15,
             band_split_max_clamp_hz: None,
+            classifier_render_high_band_reference_mic_enabled: false,
+            classifier_render_f32le_enabled: false,
+            raw_audio_frame_pcm24le_enabled: false,
             min_localization_confidence: 0.20,
             classification_audio_source: "beamformed".to_string(),
             skip_stale_manifests_for_live_buffer: false,
@@ -117,7 +133,8 @@ impl Default for DspWorkerConfig {
             stream_inactivity_evict_seconds: 3600,
             default_temperature_c,
             default_humidity_fraction,
-            sound_speed_mps: 343.2,
+            // Legacy fixed value; main.rs overrides via `no_environment_sound_speed_mps`.
+            sound_speed_mps: minimappr_core::sound_speed::LEGACY_FIXED_SOUND_SPEED_MPS as f32,
             classifier_command_json: None,
             localization_cadence_ms: 250,
             localization_rms_gate: 0.015,
@@ -128,6 +145,8 @@ impl Default for DspWorkerConfig {
             localization_coverage_stall_budget_seconds: 0.5,
             localization_coverage_total_cap_seconds: 0.0,
             localization_solve: Default::default(),
+            detector_families: Default::default(),
+            onset_clustering: Default::default(),
         }
     }
 }

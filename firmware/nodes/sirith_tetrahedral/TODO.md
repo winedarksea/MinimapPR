@@ -58,6 +58,20 @@
 - [x] Keep optional LIS2 auto-orientation and GPS setup integrated in thin node entrypoint wiring.
 - [x] Update CMake target to compile modular sources and shared audio library source/include paths.
 
+## Phase 7: Front-end fidelity (use-case plan Wave 4, 2026-11-28)
+Details: `firmware/README.md` ("Wire sample format and server compatibility"); bench steps in
+`docs/use_case_gate_results.md` ("Owner bench checklist").
+- [x] MMB3 sections `0x0040 audio_sample_format` and `0x0080 position_fix` (4B), bytes equal the shared
+      fixture `tests/fixtures/mmb3_frame_section_parity_cases.json` (`tests/host/test_node_protocol_sections.cpp`).
+- [x] Wire mode 1: pcm16 + gain shift + TPDF dither (4C); wire mode 2: packed pcm24le (4D). Build macros
+      `MMPR_NODECFG_WIRE_SAMPLE_MODE` / `MMPR_NODECFG_WIRE_GAIN_SHIFT_BITS`; default stays mode 0.
+- [x] GPS: double lat/lon, GGA HDOP / satellites / fix quality (`mmpr/NmeaSentenceParse`), baud scan pinned by a host test (4H).
+- [ ] Hardware-in-the-loop: mode 1 tone at known SPL + quiet-room floor; mode 2 10 min frame loss at field RSSI + low-byte histogram.
+- [ ] Hardware-in-the-loop: 9600-baud carrier board locks; no-fix node shows unplaced; clap at a known bearing with a heading override.
+- [ ] Pick the default wire mode after the bench.
+- [ ] Enable GST or UBX on the GNSS module so `h_acc_m` is filled (default NMEA gives only HDOP).
+- [ ] Heading: confirm the firmware/server yaw sign convention with a known-bearing clap.
+
 
 ## Testing
 ```bash
@@ -139,3 +153,36 @@ conda activate minimappr && export MINIMAPPR_HOST=192.168.8.165 MINIMAPPR_PORT=8
 - Manual base-plane rotation must remain configurable for installation alignment.
 - Auto-orientation is optional and should gracefully fall back to manual rotation if unhealthy.
 - Design emphasis: safe defaults and non-destructive GPIO behavior.
+
+
+## Planar Array Proposed Hardware Mapping (SUPERSEDED 2026-11-24)
+**Do not use this table.** The authoritative planar pin map is
+`firmware/nodes/sirith_planar/HARDWARE_REVIEW.md`. The table below is kept only as
+the original proposal. It is wrong on: PDM (now 3 data GP1–GP3 + clock GP4), the ESP
+UART (GP28/29 is UART0, not UART1; now GP24/25), the ESP SPI/SDIO wiring (SDIO
+dropped; SPI goes to C5 GPIO6/7/2/10), and the TDM rows (tetra only).
+
+Unified Master Pin Mapping Table			
+Subsystem	RP2350 / RP2354A Pin	ESP32-C5 Pin (WROOM/Xiao)	Required Hardware & Notes
+GPS UART	GP12 (UART0 TX)	-	Connects to GPS RX.
+GPS UART	GP13 (UART0 RX)	-	Connects to GPS TX.
+GPS Time	GP10 (GPIO In)	-	PPS Input. PIO waits on this pin for sync.
+I2C1 Bus	GP18 (I2C1 SDA)	-	4.7kΩ Pull-up to 3.3V required.
+I2C1 Bus	GP19 (I2C1 SCL)	-	4.7kΩ Pull-up to 3.3V required.
+Audio (TDM)	GP7 (SDATA)	-	Maintained from your spec.
+Audio (TDM)	GP8 (BCLK)	-	Maintained from your spec.
+Audio (TDM)	GP9 (WS / FSYNC)	-	Maintained from your spec.
+LEDs	GP26 & GP27	-	Maintained from your spec.
+ESP UART	GP28 (UART1 TX)	U0RXD (varies by C5 pkg)	RP2350 flashes ESP. No pull-up needed.
+ESP UART	GP29 (UART1 RX)	U0TXD (varies by C5 pkg)	RP2350 reads ESP. No pull-up needed.
+ESP Control	GP14 (GPIO Out)	EN / CHIP_PU	10kΩ Pull-up to 3.3V, and 0.1µF Cap to GND.
+ESP Boot	GP15 (GPIO Out)	BOOT (often GPIO28)	Pull low during EN reset to flash ESP32.
+ESP IRQ	GP11 (GPIO In)	GPIO 4 (or any free)	Host Wake IRQ. ESP triggers this to flag data.
+ESP SDIO	GP16 (PIO Out)	SDIO CLK (GPIO 9)	22Ω Series Resistor placed near RP2350.
+ESP SDIO	GP17 (PIO In/Out)	SDIO CMD (GPIO 10)	10kΩ Pull-up to 3.3V.
+ESP SPI/SDIO	GP20 (SPI0 RX)	DAT0 / MISO (GPIO 8)	10kΩ Pull-up to 3.3V. (Contiguous PIO Bit 0)
+ESP SPI/SDIO	GP21 (SPI0 CSn)	DAT1 / CS (GPIO 7)	10kΩ Pull-up to 3.3V. (Contiguous PIO Bit 1)
+ESP SPI/SDIO	GP22 (SPI0 SCK)	DAT2 / SCK (GPIO 14)	10kΩ Pull-up to 3.3V. (Contiguous PIO Bit 2)
+ESP SPI/SDIO	GP23 (SPI0 TX)	DAT3 / MOSI (GPIO 13)	10kΩ Pull-up to 3.3V. (Contiguous PIO Bit 3)
+PDM Array	GP0 – GP4	-	Reserved perfectly contiguous for PIO in pins, 5
+PDM Clock	GP5	-	Reserved for PIO PDM clock generation.

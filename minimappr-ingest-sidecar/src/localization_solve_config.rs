@@ -49,6 +49,10 @@ pub struct LocalizationSolveConfig {
     /// Drift slew once the windowed residual passes this fraction of
     /// `localization_cross_node_max_timeline_residual_seconds`; 0 disables.
     pub localization_timeline_drift_slew_fraction: f64,
+    /// Fit each node's sample rate against its packet clock and time its
+    /// buffers on the fitted line (`minimappr_core::timeline_rate_fit`, plan
+    /// 4F); the drift slew stays as a safety net. Off = nominal rate.
+    pub localization_timeline_rate_fit_enabled: bool,
     pub localization_trigger_noise_floor_relative_enabled: bool,
     pub localization_trigger_noise_floor_relative_db: f32,
     /// Also judge each frame's loudest `localization_trigger_short_block_seconds`
@@ -71,6 +75,13 @@ pub struct LocalizationSolveConfig {
     /// Event solves parked at once per cluster buffer; the oldest is
     /// dispatched (superseded) when one more arrives.
     pub localization_coverage_max_pending_per_buffer: usize,
+    /// Place nodes from the firmware's `0x0080 position_fix` section (plan 4I,
+    /// `crate::dsp_geometry_config::reported_position_fix`); off = legacy header.
+    pub reported_position_fix_enabled: bool,
+    /// HDOP x this = reported-GPS 1-sigma when the receiver states no accuracy.
+    pub position_fix_gps_uere_m: f64,
+    /// Floor on a pushed stationary estimate's spread (policy on only).
+    pub position_fix_stationary_std_floor_m: f64,
     /// `MINIMAPPR_SITE_GEOMETRY_JSON`: same body as `POST /api/v1/dsp/geometry`.
     pub site_geometry_at_launch: Option<SiteGeometryPush>,
 }
@@ -94,6 +105,7 @@ impl Default for LocalizationSolveConfig {
             localization_timeline_step_reanchor_enabled: true,
             localization_timestamp_step_confirm_frames: 3,
             localization_timeline_drift_slew_fraction: 0.5,
+            localization_timeline_rate_fit_enabled: true,
             localization_trigger_noise_floor_relative_enabled: true,
             localization_trigger_noise_floor_relative_db: 8.0,
             localization_trigger_short_block_excess_enabled: false,
@@ -104,6 +116,9 @@ impl Default for LocalizationSolveConfig {
             localization_event_span_clock_margin_sigma: 3.0,
             localization_event_span_max_cross_node_lag_seconds: 10.0,
             localization_coverage_max_pending_per_buffer: 8,
+            reported_position_fix_enabled: false,
+            position_fix_gps_uere_m: 5.0,
+            position_fix_stationary_std_floor_m: 0.5,
             site_geometry_at_launch: None,
         }
     }
@@ -206,6 +221,14 @@ pub struct LocalizationSolveArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    localization_timeline_rate_fit_enabled: bool,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED",
         default_value_t = true,
         action = clap::ArgAction::Set
@@ -277,6 +300,24 @@ pub struct LocalizationSolveArgs {
     )]
     localization_coverage_max_pending_per_buffer: usize,
 
+    #[arg(
+        long,
+        env = "MINIMAPPR_REPORTED_POSITION_FIX_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    reported_position_fix_enabled: bool,
+
+    #[arg(long, env = "MINIMAPPR_POSITION_FIX_GPS_UERE_M", default_value_t = 5.0)]
+    position_fix_gps_uere_m: f64,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_POSITION_FIX_STATIONARY_STD_FLOOR_M",
+        default_value_t = 0.5
+    )]
+    position_fix_stationary_std_floor_m: f64,
+
     #[arg(long, env = "MINIMAPPR_SITE_GEOMETRY_JSON", value_parser = parse_site_geometry_json)]
     site_geometry_json: Option<SiteGeometryPush>,
 }
@@ -308,6 +349,7 @@ impl LocalizationSolveArgs {
                 .localization_timestamp_step_confirm_frames,
             localization_timeline_drift_slew_fraction: self
                 .localization_timeline_drift_slew_fraction,
+            localization_timeline_rate_fit_enabled: self.localization_timeline_rate_fit_enabled,
             localization_trigger_noise_floor_relative_enabled: self
                 .localization_trigger_noise_floor_relative_enabled,
             localization_trigger_noise_floor_relative_db: self
@@ -327,6 +369,9 @@ impl LocalizationSolveArgs {
             localization_coverage_max_pending_per_buffer: self
                 .localization_coverage_max_pending_per_buffer
                 .max(1),
+            reported_position_fix_enabled: self.reported_position_fix_enabled,
+            position_fix_gps_uere_m: self.position_fix_gps_uere_m,
+            position_fix_stationary_std_floor_m: self.position_fix_stationary_std_floor_m,
             site_geometry_at_launch: self.site_geometry_json,
         }
     }

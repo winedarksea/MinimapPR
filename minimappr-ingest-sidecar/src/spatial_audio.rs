@@ -14,7 +14,7 @@ use num_complex::Complex64;
 use rustfft::{FftDirection, FftPlanner};
 use serde::Deserialize;
 
-pub const SPEED_OF_SOUND_MPS: f64 = 343.2;
+pub const SPEED_OF_SOUND_MPS: f64 = crate::dsp_math::SPEED_OF_SOUND_MPS_F64;
 pub const TIKHONOV_LAMBDA_0: f64 = 1e-3;
 pub const TIKHONOV_F_REF_HZ: f64 = 120.0;
 

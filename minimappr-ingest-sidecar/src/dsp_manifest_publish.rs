@@ -104,7 +104,9 @@ pub(crate) async fn dispatch_classification_result_standalone(
     classification_tx: &Option<flume::Sender<ClassificationRequest>>,
     state: &SharedDspState,
     raw_render_bytes: Option<String>,
+    diagnostics: Option<&Arc<IngestDiagnostics>>,
 ) -> Option<DspManifest> {
+    use crate::dsp_detection_funnel_counters::{record_detection_funnel, ClassificationDropReason};
     let pending = result.pending_manifest?;
     if let Some(tx) = classification_tx {
         let pcm_bytes = result.pcm_bytes.unwrap_or_default();
@@ -115,6 +117,7 @@ pub(crate) async fn dispatch_classification_result_standalone(
             sample_rate_hz: result.sample_rate_hz,
             pending_manifest: pending_with_bytes,
             raw_render_bytes: raw_render_bytes.clone(),
+            helper_options: result.classifier_helper_options,
         };
         match tx.try_send(req) {
             Ok(()) => {
@@ -122,6 +125,9 @@ pub(crate) async fn dispatch_classification_result_standalone(
                 return None;
             }
             Err(flume::TrySendError::Full(_)) => {
+                record_detection_funnel(diagnostics, |funnel| {
+                    funnel.record_classification_drop(ClassificationDropReason::QueueFull)
+                });
                 let mut st = state.write().await;
                 st.total_classification_drops += 1;
                 warn!(
@@ -131,6 +137,9 @@ pub(crate) async fn dispatch_classification_result_standalone(
                 // No disk write — caller broadcasts via SSE without labels.
             }
             Err(flume::TrySendError::Disconnected(_)) => {
+                record_detection_funnel(diagnostics, |funnel| {
+                    funnel.record_classification_drop(ClassificationDropReason::ClassifierChannelClosed)
+                });
                 warn!(
                     "ClassificationWorker channel closed; returning manifest without BirdNET labels"
                 );
@@ -144,7 +153,12 @@ pub(crate) async fn dispatch_classification_result_standalone(
     Some(fallback)
 }
 
-pub(super) async fn publish_raw_audio_frame_event(request: RawAudioFramePublishRequest<'_>) {
+/// `sample_encoding` = `raw_audio_frame_sample_encoding(config.raw_audio_frame_pcm24le_enabled)`
+/// (plan 4E); Python ingest decodes `raw_audio_frame.sample_format`.
+pub(super) async fn publish_raw_audio_frame_event_encoded(
+    request: RawAudioFramePublishRequest<'_>,
+    sample_encoding: minimappr_core::pcm_sample_codec::PcmSampleEncoding,
+) {
     let RawAudioFramePublishRequest {
         publisher,
         source_manifest,
@@ -160,7 +174,12 @@ pub(super) async fn publish_raw_audio_frame_event(request: RawAudioFramePublishR
     let Some(publisher) = publisher else {
         return;
     };
-    let Some(raw_pcm_bytes) = encode_interleaved_pcm16le(&decoded.channels) else {
+    let Some(raw_pcm_bytes) =
+        crate::dsp_render_output::classifier_render_sample_encoding::encode_raw_audio_frame(
+            &decoded.channels,
+            sample_encoding,
+        )
+    else {
         return;
     };
     let channel_count = decoded.channels.len();
@@ -202,7 +221,7 @@ pub(super) async fn publish_raw_audio_frame_event(request: RawAudioFramePublishR
             "channel_count": channel_count,
             "channels": channel_count,
             "sample_count": sample_count,
-            "sample_format": "pcm16le",
+            "sample_format": sample_encoding.wire_name(),
             "start_time_ns": start_time_ns.max(0) as u128,
             "end_time_ns": end_time_ns.max(0) as u128,
             "start_sample_index": decoded.start_sample_index,
@@ -212,21 +231,6 @@ pub(super) async fn publish_raw_audio_frame_event(request: RawAudioFramePublishR
         raw_audio_bytes: Some(BASE64.encode(raw_pcm_bytes)),
     };
     let _ = publisher.publish(raw_manifest).await;
-}
-
-pub(super) fn encode_interleaved_pcm16le(channels: &[Vec<f32>]) -> Option<Vec<u8>> {
-    let sample_count = channels.iter().map(Vec::len).min().unwrap_or(0);
-    if channels.is_empty() || sample_count == 0 {
-        return None;
-    }
-    let mut raw = Vec::with_capacity(sample_count * channels.len() * std::mem::size_of::<i16>());
-    for sample_index in 0..sample_count {
-        for channel in channels {
-            let scaled = (channel[sample_index].clamp(-1.0, 1.0) * 32767.0).round() as i16;
-            raw.extend_from_slice(&scaled.to_le_bytes());
-        }
-    }
-    Some(raw)
 }
 
 pub(super) fn merge_pending_manifests_for_batch(

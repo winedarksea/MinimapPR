@@ -23,6 +23,12 @@ from minimappr.core.entity_reporting_config import (
     entity_reporting_setting_errors,
 )
 # --- end Field Mode W3-entity ---
+from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
+from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
+from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
+from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
+from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
 from minimappr.core import object_recording_config as object_recording_defaults
@@ -36,6 +42,7 @@ from minimappr.core.recording_objects_settings_registry import (
     recording_objects_setting_errors,
     recording_objects_settings_from_env,
 )
+from minimappr.core.report_window_sibling_cluster_policy import DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
 from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS,
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
@@ -532,6 +539,27 @@ class TrackingConfig:
     tracking_perched_concurrent_perch_guard_enabled: bool = True
     tracking_perched_concurrent_activity_seconds: float = 30.0
     # --- end Field Mode S-fixes tracking ---
+    # --- use-case plan 0B --- fast-target tracking (meanings and defaults:
+    # core/fast_target_tracking_settings.py; behaviour lands in Wave 3D).
+    tracking_two_point_velocity_initialization_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED
+    )
+    tracking_aerial_category_enabled: bool = fast_target_tracking_defaults.DEFAULT_TRACKING_AERIAL_CATEGORY_ENABLED
+    track_stale_seconds_aerial: float = fast_target_tracking_defaults.DEFAULT_TRACK_STALE_SECONDS_AERIAL
+    kalman_process_noise_aerial: float = fast_target_tracking_defaults.DEFAULT_KALMAN_PROCESS_NOISE_AERIAL
+    tracking_speed_aware_association_gate_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED
+    )
+    tracking_speed_aware_association_gate_scale: float = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE
+    )
+    tracking_two_point_velocity_initialization_max_birth_speed_mps: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS
+    )
+    tracking_two_point_velocity_initialization_max_pairing_seconds: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS
+    )
+    # --- end use-case plan 0B ---
 
     def stale_seconds_for(self, label_category: str) -> float:
         """Stale window for *label_category*, falling back to the base window."""
@@ -540,6 +568,7 @@ class TrackingConfig:
             "vehicle": self.track_stale_seconds_vehicle,
             "human": self.track_stale_seconds_human,
             "security": self.track_stale_seconds_security,
+            **self._aerial_category_overrides(self.track_stale_seconds_aerial),
         }.get((label_category or "").strip().lower(), 0.0)
         return float(override) if override > 0.0 else float(self.track_stale_seconds)
 
@@ -550,8 +579,14 @@ class TrackingConfig:
             "vehicle": self.kalman_process_noise_vehicle,
             "human": self.kalman_process_noise_human,
             "security": self.kalman_process_noise_security,
+            **self._aerial_category_overrides(self.kalman_process_noise_aerial),
         }.get((label_category or "").strip().lower(), 0.0)
         return float(override) if override > 0.0 else float(self.kalman_process_noise)
+
+    def _aerial_category_overrides(self, aerial_value: float) -> dict[str, float]:
+        # Use-case plan 3D: 'aerial' resolves like any unlisted category (base value)
+        # until tracking_aerial_category_enabled.
+        return {"aerial": aerial_value} if self.tracking_aerial_category_enabled else {}
 
 
 @dataclass(slots=True)
@@ -1040,7 +1075,7 @@ class Settings:
     cors_allow_origins: tuple[str, ...] = ("http://localhost:8080", "http://127.0.0.1:8080")
     cors_allow_credentials: bool = False
 
-    trigger_rms: float = 0.015
+    trigger_rms: float = 0.001
     trigger_cooldown_seconds: float = 0.8
     localization_window_seconds: float = 0.08
     classification_window_seconds: float = 30.0
@@ -1053,7 +1088,7 @@ class Settings:
     min_sensors_for_2d: int = 3
     localization_max_tau_seconds: float = 0.02
     localization_algorithm: str = "gcc_phat"
-    localization_strategy: str = "fixed"
+    localization_strategy: str = "geometry_aware"
     # GCC-PHAT band per pair type (core/localization_band_policy.py). 50 Hz keeps
     # wind rumble and DC drift out of every pair. Intra-array pairs stop at the
     # array's own spatial-alias ceiling c / (2 d_max) (tetra ~3266 Hz, planar
@@ -1149,6 +1184,9 @@ class Settings:
     beamform_low_crossover_width_hz: float = 100.0
     beamform_high_crossover_width_min_hz: float = 400.0
     beamform_high_crossover_width_fraction: float = 0.15
+    # Plan 1H: above the alias cutoff the classifier render uses the reference mic
+    # instead of the unsteered channel mean (comb-filters high song). Default off.
+    classifier_render_high_band_reference_mic_enabled: bool = False
     mvdr_diagonal_loading: float = 1e-3
     classifier_diagonal_loading_scale: float = 10.0
     classifier_stage_timeout_seconds: float = 30.0
@@ -1467,6 +1505,11 @@ class Settings:
     # Max wait for the rest of a window's siblings (dropped/failed siblings never arrive);
     # held products are then reconciled with whatever arrived.
     onset_window_label_reconciliation_timeout_seconds: float = 2.0
+    # Plan 1G: at most this many sibling clusters of one onset analysis window are
+    # classified/reported (strongest first; accepted before promoted tentatives).
+    onset_sibling_report_max_per_analysis_window: int = (
+        DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
+    )
     # Closeout B3: when only single-mic (POINT) nodes contribute to an onset fix and their
     # horizontal minor/major spread (std ratio) is below this, the fix may be the mirror
     # image across the node line: report it as range_asymptotic (bearing ray, no track).
@@ -1860,6 +1903,7 @@ class Settings:
     localization_timeline_drift_slew_fraction: float = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION
     )
+    localization_timeline_rate_fit_enabled: bool = overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED
     localization_trigger_noise_floor_relative_enabled: bool = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED
     )
@@ -1907,6 +1951,113 @@ class Settings:
         overhaul_defaults.DEFAULT_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED
     )
     # --- end localization overhaul ---
+    # --- use-case plan 0A: detector families, event clips, score pooling ---
+    # Meanings and defaults: core/detector_family_settings.py (all off / today's
+    # behaviour). Forwarded to the Rust sidecar as MINIMAPPR_<KEY>.
+    localization_detector_family_policies: dict = field(
+        default_factory=detector_family_defaults.default_localization_detector_family_policies
+    )
+    localization_impulse_family_enabled: bool = detector_family_defaults.DEFAULT_LOCALIZATION_IMPULSE_FAMILY_ENABLED
+    localization_sustained_narrowband_family_enabled: bool = (
+        detector_family_defaults.DEFAULT_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED
+    )
+    localization_continuous_source_cadence_enabled: bool = (
+        detector_family_defaults.DEFAULT_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED
+    )
+    classifier_event_clip_enabled: bool = detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_ENABLED
+    classifier_event_clip_seconds: float = detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_SECONDS
+    classifier_event_clip_pre_onset_seconds: float = (
+        detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS
+    )
+    classifier_event_clip_min_interval_seconds: float = (
+        detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS
+    )
+    classifier_score_pooling: str = detector_family_defaults.DEFAULT_CLASSIFIER_SCORE_POOLING.value
+    localization_recent_event_solve_ledger_max_entries: int = (
+        detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES
+    )
+    # --- end use-case plan 0A ---
+    # --- use-case plan 3E: continuous-source classifier clips, drone-head short-clip rule ---
+    # Meanings and defaults: core/continuous_classifier_clip_settings.py.
+    classifier_continuous_clip_enabled: bool = (
+        continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_ENABLED
+    )
+    classifier_continuous_clip_min_interval_seconds: float = (
+        continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS
+    )
+    drone_head_min_winning_frame_count: int = (
+        continuous_classifier_clip_defaults.DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT
+    )
+    # --- end use-case plan 3E ---
+    # --- use-case Wave 2 integration (plans 2E/2F) ---
+    # Meanings and defaults: core/faint_continuous_detection_settings.py.
+    omni_scan_noise_floor_relative_enabled: bool = (
+        faint_continuous_defaults.DEFAULT_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED
+    )
+    omni_scan_relative_db: float = faint_continuous_defaults.DEFAULT_OMNI_SCAN_RELATIVE_DB
+    multi_node_bearing_propagation_margin_seconds: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS
+    )
+    multi_node_bearing_maximum_propagation_window_seconds: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS
+    )
+    multi_node_bearing_assumed_source_speed_std_mps: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_ASSUMED_SOURCE_SPEED_STD_MPS
+    )
+    multi_node_bearing_maximum_emission_spread_seconds: float = (
+        faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_EMISSION_SPREAD_SECONDS
+    )
+    dsp_stream_inactivity_evict_seconds: int = faint_continuous_defaults.DEFAULT_DSP_STREAM_INACTIVITY_EVICT_SECONDS
+    # --- end use-case Wave 2 integration ---
+    # --- use-case plan 0B: fast-target tracking + live track publishing ---
+    # Meanings and defaults: core/fast_target_tracking_settings.py (all off /
+    # today's behaviour). Tracking runs in Python on both ingest paths.
+    tracking_two_point_velocity_initialization_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED
+    )
+    tracking_aerial_category_enabled: bool = fast_target_tracking_defaults.DEFAULT_TRACKING_AERIAL_CATEGORY_ENABLED
+    track_stale_seconds_aerial: float = fast_target_tracking_defaults.DEFAULT_TRACK_STALE_SECONDS_AERIAL
+    kalman_process_noise_aerial: float = fast_target_tracking_defaults.DEFAULT_KALMAN_PROCESS_NOISE_AERIAL
+    tracking_speed_aware_association_gate_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED
+    )
+    tracking_speed_aware_association_gate_scale: float = (
+        fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE
+    )
+    live_track_publishing_enabled: bool = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISHING_ENABLED
+    live_track_provisional_tracks_visible_enabled: bool = (
+        fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED
+    )
+    # --- end use-case plan 0B ---
+    # --- use-case Wave 3 integration (3A publisher tuning, 3D birth-pairing bounds) ---
+    tracking_two_point_velocity_initialization_max_birth_speed_mps: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS
+    )
+    tracking_two_point_velocity_initialization_max_pairing_seconds: float = (
+        fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS
+    )
+    live_track_publish_min_interval_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS
+    live_track_stale_after_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS
+    live_track_removal_sweep_interval_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS
+    live_track_publish_queue_max_items: int = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS
+    # --- end use-case Wave 3 integration ---
+    # --- use-case Wave 4 (front-end fidelity), all off until gated ---
+    # Meanings and defaults: core/front_end_fidelity_settings.py.
+    classifier_render_f32le_enabled: bool = front_end_fidelity_defaults.DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED
+    raw_audio_frame_pcm24le_enabled: bool = front_end_fidelity_defaults.DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED
+    localization_clock_measured_residual_uncertainty_enabled: bool = (
+        front_end_fidelity_defaults.DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED
+    )
+    shared_sound_speed_enabled: bool = front_end_fidelity_defaults.DEFAULT_SHARED_SOUND_SPEED_ENABLED
+    reported_position_fix_enabled: bool = front_end_fidelity_defaults.DEFAULT_REPORTED_POSITION_FIX_ENABLED
+    position_fix_gps_uere_m: float = front_end_fidelity_defaults.DEFAULT_POSITION_FIX_GPS_UERE_M
+    position_fix_stationary_std_floor_m: float = (
+        front_end_fidelity_defaults.DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M
+    )
+    position_fix_kde_admission_max_sigma_m: float = (
+        front_end_fidelity_defaults.DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M
+    )
+    # --- end use-case Wave 4 ---
 
     # --- recording objects contract (C1) --- meanings: core/object_recording_config.py.
     # Env/PATCH/flat-config wiring is generated from the specs there
@@ -2535,6 +2686,21 @@ class Settings:
         recording_objects_errors = recording_objects_setting_errors(self)
         if recording_objects_errors:
             raise ValueError("; ".join(recording_objects_errors))
+        detector_family_errors = detector_family_defaults.detector_family_setting_errors(self)
+        if detector_family_errors:
+            raise ValueError("; ".join(detector_family_errors))
+        faint_continuous_errors = faint_continuous_defaults.faint_continuous_detection_setting_errors(self)
+        if faint_continuous_errors:
+            raise ValueError("; ".join(faint_continuous_errors))
+        fast_target_tracking_errors = fast_target_tracking_defaults.fast_target_tracking_setting_errors(self)
+        if fast_target_tracking_errors:
+            raise ValueError("; ".join(fast_target_tracking_errors))
+        continuous_clip_errors = continuous_classifier_clip_defaults.continuous_classifier_clip_setting_errors(self)
+        if continuous_clip_errors:
+            raise ValueError("; ".join(continuous_clip_errors))
+        front_end_fidelity_errors = front_end_fidelity_defaults.front_end_fidelity_setting_errors(self)
+        if front_end_fidelity_errors:
+            raise ValueError("; ".join(front_end_fidelity_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -2557,6 +2723,8 @@ class Settings:
             raise ValueError("onset_attribution_loco_mask_band_padding_hz must be >= 0")
         if self.onset_window_label_reconciliation_timeout_seconds <= 0.0:
             raise ValueError("onset_window_label_reconciliation_timeout_seconds must be > 0")
+        if self.onset_sibling_report_max_per_analysis_window < 1:
+            raise ValueError("onset_sibling_report_max_per_analysis_window must be >= 1")
         if not 0.0 <= self.localization_collinear_mirror_max_aspect_ratio <= 1.0:
             raise ValueError("localization_collinear_mirror_max_aspect_ratio must be in [0, 1]")
         for _trigger_key in (
@@ -3020,6 +3188,9 @@ class Settings:
                 "MINIMAPPR_BEAMFORMED_CLASSIFICATION_CONFIDENCE_MARGIN",
                 0.0,
             ),
+            classifier_render_high_band_reference_mic_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED", False
+            ),
             mvdr_diagonal_loading=_env_float("MINIMAPPR_MVDR_DIAGONAL_LOADING", 1e-3),
             classifier_diagonal_loading_scale=_env_float("MINIMAPPR_CLASSIFIER_DIAGONAL_LOADING_SCALE", 10.0),
             classifier_stage_timeout_seconds=_env_float_alias(
@@ -3289,6 +3460,10 @@ class Settings:
             ),
             onset_window_label_reconciliation_timeout_seconds=_env_float(
                 "MINIMAPPR_ONSET_WINDOW_LABEL_RECONCILIATION_TIMEOUT_SECONDS", 2.0
+            ),
+            onset_sibling_report_max_per_analysis_window=_env_int(
+                "MINIMAPPR_ONSET_SIBLING_REPORT_MAX_PER_ANALYSIS_WINDOW",
+                DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW,
             ),
             localization_collinear_mirror_max_aspect_ratio=_env_float(
                 "MINIMAPPR_LOCALIZATION_COLLINEAR_MIRROR_MAX_ASPECT_RATIO", 0.2
@@ -3632,6 +3807,10 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION,
             ),
+            localization_timeline_rate_fit_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED",
+                overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED,
+            ),
             localization_trigger_noise_floor_relative_enabled=_env_bool(
                 "MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED,
@@ -3716,6 +3895,186 @@ class Settings:
                 overhaul_defaults.DEFAULT_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED,
             ),
             # --- end localization overhaul ---
+            # --- use-case plan 0A ---
+            localization_detector_family_policies=_env_json_dict(
+                "MINIMAPPR_LOCALIZATION_DETECTOR_FAMILY_POLICIES",
+                detector_family_defaults.default_localization_detector_family_policies(),
+            ),
+            localization_impulse_family_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_IMPULSE_FAMILY_ENABLED",
+                detector_family_defaults.DEFAULT_LOCALIZATION_IMPULSE_FAMILY_ENABLED,
+            ),
+            localization_sustained_narrowband_family_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED",
+                detector_family_defaults.DEFAULT_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED,
+            ),
+            localization_continuous_source_cadence_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED",
+                detector_family_defaults.DEFAULT_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED,
+            ),
+            classifier_event_clip_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_ENABLED",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_ENABLED,
+            ),
+            classifier_event_clip_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_SECONDS",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_SECONDS,
+            ),
+            classifier_event_clip_pre_onset_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS,
+            ),
+            classifier_event_clip_min_interval_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS",
+                detector_family_defaults.DEFAULT_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS,
+            ),
+            classifier_score_pooling=_env_str(
+                "MINIMAPPR_CLASSIFIER_SCORE_POOLING",
+                detector_family_defaults.DEFAULT_CLASSIFIER_SCORE_POOLING.value,
+            ),
+            localization_recent_event_solve_ledger_max_entries=_env_int(
+                "MINIMAPPR_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES",
+                detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES,
+            ),
+            # --- end use-case plan 0A ---
+            # --- use-case plan 3E ---
+            classifier_continuous_clip_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_ENABLED",
+                continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_ENABLED,
+            ),
+            classifier_continuous_clip_min_interval_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS",
+                continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS,
+            ),
+            drone_head_min_winning_frame_count=_env_int(
+                "MINIMAPPR_DRONE_HEAD_MIN_WINNING_FRAME_COUNT",
+                continuous_classifier_clip_defaults.DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT,
+            ),
+            # --- end use-case plan 3E ---
+            # --- use-case Wave 2 integration ---
+            omni_scan_noise_floor_relative_enabled=_env_bool(
+                "MINIMAPPR_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED",
+                faint_continuous_defaults.DEFAULT_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED,
+            ),
+            omni_scan_relative_db=_env_float(
+                "MINIMAPPR_OMNI_SCAN_RELATIVE_DB",
+                faint_continuous_defaults.DEFAULT_OMNI_SCAN_RELATIVE_DB,
+            ),
+            multi_node_bearing_propagation_margin_seconds=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS,
+            ),
+            multi_node_bearing_maximum_propagation_window_seconds=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS,
+            ),
+            multi_node_bearing_assumed_source_speed_std_mps=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_ASSUMED_SOURCE_SPEED_STD_MPS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_ASSUMED_SOURCE_SPEED_STD_MPS,
+            ),
+            multi_node_bearing_maximum_emission_spread_seconds=_env_float(
+                "MINIMAPPR_MULTI_NODE_BEARING_MAXIMUM_EMISSION_SPREAD_SECONDS",
+                faint_continuous_defaults.DEFAULT_MULTI_NODE_BEARING_MAXIMUM_EMISSION_SPREAD_SECONDS,
+            ),
+            dsp_stream_inactivity_evict_seconds=_env_int(
+                "MINIMAPPR_DSP_STREAM_INACTIVITY_EVICT_SECONDS",
+                faint_continuous_defaults.DEFAULT_DSP_STREAM_INACTIVITY_EVICT_SECONDS,
+            ),
+            # --- end use-case Wave 2 integration ---
+            # --- use-case plan 0B ---
+            tracking_two_point_velocity_initialization_enabled=_env_bool(
+                "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_ENABLED,
+            ),
+            tracking_aerial_category_enabled=_env_bool(
+                "MINIMAPPR_TRACKING_AERIAL_CATEGORY_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_AERIAL_CATEGORY_ENABLED,
+            ),
+            track_stale_seconds_aerial=_env_float(
+                "MINIMAPPR_TRACK_STALE_SECONDS_AERIAL",
+                fast_target_tracking_defaults.DEFAULT_TRACK_STALE_SECONDS_AERIAL,
+            ),
+            kalman_process_noise_aerial=_env_float(
+                "MINIMAPPR_KALMAN_PROCESS_NOISE_AERIAL",
+                fast_target_tracking_defaults.DEFAULT_KALMAN_PROCESS_NOISE_AERIAL,
+            ),
+            tracking_speed_aware_association_gate_enabled=_env_bool(
+                "MINIMAPPR_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_ENABLED,
+            ),
+            tracking_speed_aware_association_gate_scale=_env_float(
+                "MINIMAPPR_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE",
+                fast_target_tracking_defaults.DEFAULT_TRACKING_SPEED_AWARE_ASSOCIATION_GATE_SCALE,
+            ),
+            live_track_publishing_enabled=_env_bool(
+                "MINIMAPPR_LIVE_TRACK_PUBLISHING_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISHING_ENABLED,
+            ),
+            live_track_provisional_tracks_visible_enabled=_env_bool(
+                "MINIMAPPR_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PROVISIONAL_TRACKS_VISIBLE_ENABLED,
+            ),
+            # --- end use-case plan 0B ---
+            # --- use-case Wave 3 integration ---
+            tracking_two_point_velocity_initialization_max_birth_speed_mps=_env_float(
+                "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS",
+                fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_BIRTH_SPEED_MPS,
+            ),
+            tracking_two_point_velocity_initialization_max_pairing_seconds=_env_float(
+                "MINIMAPPR_TRACKING_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_TWO_POINT_VELOCITY_INITIALIZATION_MAX_PAIRING_SECONDS,
+            ),
+            live_track_publish_min_interval_seconds=_env_float(
+                "MINIMAPPR_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_MIN_INTERVAL_SECONDS,
+            ),
+            live_track_stale_after_seconds=_env_float(
+                "MINIMAPPR_LIVE_TRACK_STALE_AFTER_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS,
+            ),
+            live_track_removal_sweep_interval_seconds=_env_float(
+                "MINIMAPPR_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS,
+            ),
+            live_track_publish_queue_max_items=_env_int(
+                "MINIMAPPR_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS",
+                fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS,
+            ),
+            # --- end use-case Wave 3 integration ---
+            # --- use-case Wave 4 ---
+            classifier_render_f32le_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_RENDER_F32LE_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED,
+            ),
+            raw_audio_frame_pcm24le_enabled=_env_bool(
+                "MINIMAPPR_RAW_AUDIO_FRAME_PCM24LE_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED,
+            ),
+            localization_clock_measured_residual_uncertainty_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED,
+            ),
+            shared_sound_speed_enabled=_env_bool(
+                "MINIMAPPR_SHARED_SOUND_SPEED_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_SHARED_SOUND_SPEED_ENABLED,
+            ),
+            reported_position_fix_enabled=_env_bool(
+                "MINIMAPPR_REPORTED_POSITION_FIX_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_REPORTED_POSITION_FIX_ENABLED,
+            ),
+            position_fix_gps_uere_m=_env_float(
+                "MINIMAPPR_POSITION_FIX_GPS_UERE_M",
+                front_end_fidelity_defaults.DEFAULT_POSITION_FIX_GPS_UERE_M,
+            ),
+            position_fix_stationary_std_floor_m=_env_float(
+                "MINIMAPPR_POSITION_FIX_STATIONARY_STD_FLOOR_M",
+                front_end_fidelity_defaults.DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M,
+            ),
+            position_fix_kde_admission_max_sigma_m=_env_float(
+                "MINIMAPPR_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M",
+                front_end_fidelity_defaults.DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M,
+            ),
+            # --- end use-case Wave 4 ---
         )
         kwargs.update(recording_objects_settings_from_env())  # recording objects + speech contracts
 
@@ -3882,6 +4241,7 @@ class Settings:
             tracking_perched_concurrent_perch_guard_enabled=self.tracking_perched_concurrent_perch_guard_enabled,
             tracking_perched_concurrent_activity_seconds=self.tracking_perched_concurrent_activity_seconds,
             # --- end Field Mode S-fixes tracking ---
+            **fast_target_tracking_defaults.fast_target_tracking_config_kwargs(self),  # use-case plan 0B
         )
 
     def ble_tracking_config(self) -> TrackingConfig:
@@ -3936,6 +4296,18 @@ class Settings:
     # ── end BirdNET+ V3.0 ──
 
     # --- Field Mode W2-onset-srp ---
+    def detector_family_policy_set(self):
+        """Every detector family's resolved policy (core/detector_family_config.py)."""
+        return detector_family_defaults.detector_family_policy_set_from_settings(self)
+
+    def omni_scan_noise_floor_gate_config(self):
+        """Plan 2E omni-scan relative gate (core/omni_scan_noise_floor_gate.py)."""
+        return faint_continuous_defaults.omni_scan_noise_floor_gate_config_from_settings(self)
+
+    def bearing_fusion_timing_config(self):
+        """Plan 2F corroboration/emission timing (core/bearing_fusion_timing.py)."""
+        return faint_continuous_defaults.bearing_fusion_timing_config_from_settings(self)
+
     def onset_srp_clustering_config(self) -> OnsetSrpClusteringConfig:
         return OnsetSrpClusteringConfig(
             enabled=self.localization_onset_clustering_enabled,
@@ -4197,7 +4569,10 @@ class Settings:
             reconnect_backoff_initial_seconds=self.hass_reconnect_backoff_initial_seconds,
             reconnect_backoff_max_seconds=self.hass_reconnect_backoff_max_seconds,
             detection_off_delay_seconds=self.hass_detection_off_delay_seconds,
-            detection_classes=tuple(self.hass_detection_classes),
+            # Use-case plan 3D: drones move to 'aerial' with the flag; keep them on HASS.
+            detection_classes=hass_detection_classes_with_aerial(
+                tuple(self.hass_detection_classes), aerial_category_enabled=self.tracking_aerial_category_enabled
+            ),
             track_slot_count=self.hass_track_slot_count,
             zone_spl_window_seconds=self.hass_zone_spl_window_seconds,
             discovery_ledger_path=self.hass_discovery_ledger_path,

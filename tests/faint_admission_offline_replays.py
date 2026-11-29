@@ -18,43 +18,31 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
 
 from minimappr.config import Settings
-from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger, peak_short_block_rms
+from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGateConfig
 from minimappr.core.omni_scanner import ContinuousOmniScanner
 from minimappr.models import NodeSpec, NodeType
-from minimappr.utils.audio import trigger_rms
-from tests.faint_admission_sweep_fixtures import (
-    FRAME_SECONDS,
-    Background,
-    ScheduledCall,
-    render_background,
+# The noise replay moved to minimappr.sim (the long-range ladder gate reuses it); re-exported here.
+from minimappr.sim.trigger_noise_replay import (  # noqa: F401 - re-exported names
+    NOISE_REPLAY_CHUNK_SECONDS,
+    NOISE_REPLAY_STARTUP_SECONDS,
+    TriggerNoiseReplayResult,
+    pcm16_received,
+    replay_python_trigger_on_noise,
 )
+from tests.faint_admission_sweep_fixtures import ScheduledCall
 from tests.range_matrix_cells import SAMPLE_RATE_HZ
 from tests.realistic_scene_direct_ingest import ConstantBirdClassifier
-from tests.realistic_scene_full_app_run import FRAME_SAMPLES
 
-PCM16_FULL_SCALE = 32768.0
-SECONDS_PER_HOUR = 3600.0
 OMNI_SCAN_PHASE_STARTUP = "startup"
 # Scan phases besides startup, as fractions of the interval (scan k at (k + f) x interval).
 OMNI_SCAN_PHASE_FRACTIONS = (0.25, 0.5, 0.75)
-NOISE_REPLAY_CHUNK_SECONDS = 30.0
-# Steady-state false triggers exclude the floor's first convergence.
-NOISE_REPLAY_STARTUP_SECONDS = 30.0
 DECIBELS_PER_POWER_DECADE = 10.0
-
-
-def pcm16_received(capture: np.ndarray) -> np.ndarray:
-    """What the server decodes from the firmware's PCM16 upload."""
-    return (np.clip(np.round(capture.astype(np.float64) * PCM16_FULL_SCALE), -32768, 32767) / PCM16_FULL_SCALE).astype(
-        np.float32
-    )
 
 
 # ---------------------------------------------------------------- omni scan replay
@@ -84,6 +72,11 @@ class _SingleNodeRegistry:
     async def list_nodes(self):
         return [self._runtime]
 
+    async def sensor_positions(self):
+        # No registered geometry: the scanner keeps the plain channel mean,
+        # which is what these admission replays were calibrated against.
+        return {}
+
 
 @dataclass(frozen=True)
 class OmniScanReplayResult:
@@ -107,6 +100,7 @@ def replay_omni_scans(
     *,
     clearest_channel_gate: bool,
     settings: Settings,
+    noise_floor_gate_config: OmniScanNoiseFloorGateConfig | None = None,
 ) -> list[OmniScanReplayResult]:
     received = pcm16_received(capture)
     capture_seconds = received.shape[1] / SAMPLE_RATE_HZ
@@ -133,6 +127,9 @@ def replay_omni_scans(
             registry=_SingleNodeRegistry(node, sensor_ids),
             buffer=buffer,
             sink=_sink,
+            noise_floor_gate_config=noise_floor_gate_config,
+            # Capture time, so the tracked floor rises between scans as it would live.
+            clock=lambda current=buffer: current.scan_end_seconds,
         )
         scan_ends = _scan_end_times_seconds(phase, settings.omni_scan_interval_seconds, capture_seconds)
 
@@ -155,7 +152,8 @@ def replay_omni_scans(
         )
         results.append(
             OmniScanReplayResult(
-                gate_mode="clearest_channel" if clearest_channel_gate else "channel_mean",
+                gate_mode=("clearest_channel" if clearest_channel_gate else "channel_mean")
+                + ("+noise_floor_relative" if noise_floor_gate_config is not None and noise_floor_gate_config.enabled else ""),
                 phase=phase,
                 classified_call_indices=classified,
                 scans=len(scan_ends),
@@ -176,70 +174,3 @@ def clearest_over_mean_gain_db(capture: np.ndarray, call: ScheduledCall) -> floa
     clearest_power = float(np.max(np.mean(segment**2, axis=1)))
     mean_power = float(np.mean(np.mean(segment, axis=0) ** 2))
     return DECIBELS_PER_POWER_DECADE * np.log10(clearest_power / mean_power)
-
-
-# ---------------------------------------------------------------- trigger noise replay
-
-
-@dataclass(frozen=True)
-class TriggerNoiseReplayResult:
-    candidate: str
-    background: str
-    replay_seconds: float
-    startup_false_triggers: int
-    steady_false_triggers: int
-    microseconds_per_frame: float
-
-    @property
-    def steady_false_triggers_per_hour(self) -> float:
-        return self.steady_false_triggers * SECONDS_PER_HOUR / (self.replay_seconds - NOISE_REPLAY_STARTUP_SECONDS)
-
-
-def replay_python_trigger_on_noise(
-    candidate: str,
-    background: Background,
-    settings: Settings,
-    *,
-    relative_enabled: bool,
-    short_block_enabled: bool,
-    replay_seconds: float,
-    channel_count: int = 4,
-) -> TriggerNoiseReplayResult:
-    """The ``IngestProcessor`` decision per 20 ms frame: absolute gate OR the
-    relative trigger, then a plain cooldown (one node, so the geometry-aware
-    same-event window is the cooldown)."""
-    rng = np.random.default_rng(background.seed + 1000)
-    trigger = NoiseFloorRelativeTrigger(settings.relative_trigger_config()) if relative_enabled else None
-    chunk_samples = int(NOISE_REPLAY_CHUNK_SECONDS * SAMPLE_RATE_HZ)
-    frames_per_chunk = chunk_samples // FRAME_SAMPLES
-    last_trigger_seconds = -np.inf
-    startup = steady = 0
-    frame_index = 0
-    decision_seconds = 0.0
-    for _ in range(int(np.ceil(replay_seconds / NOISE_REPLAY_CHUNK_SECONDS))):
-        chunk = pcm16_received(render_background(background, channel_count, chunk_samples, rng))
-        for local_frame in range(frames_per_chunk):
-            frame = chunk[:, local_frame * FRAME_SAMPLES : (local_frame + 1) * FRAME_SAMPLES]
-            decision_started = time.perf_counter()
-            frame_energy = trigger_rms(frame)
-            block_rms = peak_short_block_rms(frame, SAMPLE_RATE_HZ, settings.trigger_short_block_seconds) if short_block_enabled else None
-            relatively_loud = trigger is not None and trigger.observe("noise", frame_energy, FRAME_SECONDS, block_rms)
-            decision_seconds += time.perf_counter() - decision_started
-            frame_seconds = frame_index * FRAME_SECONDS
-            if (frame_energy >= settings.trigger_rms or relatively_loud) and (
-                frame_seconds - last_trigger_seconds >= settings.trigger_cooldown_seconds
-            ):
-                last_trigger_seconds = frame_seconds
-                if frame_seconds < NOISE_REPLAY_STARTUP_SECONDS:
-                    startup += 1
-                else:
-                    steady += 1
-            frame_index += 1
-    return TriggerNoiseReplayResult(
-        candidate=candidate,
-        background=background.name,
-        replay_seconds=frame_index * FRAME_SECONDS,
-        startup_false_triggers=startup,
-        steady_false_triggers=steady,
-        microseconds_per_frame=decision_seconds * 1e6 / max(frame_index, 1),
-    )

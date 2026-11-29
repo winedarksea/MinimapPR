@@ -28,13 +28,27 @@ from minimappr.config import FusionConfig, LocalizationConfig
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.ingest_health import IngestHealthClassifier, runner_stats_from_timing_diagnostics
-from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger, peak_short_block_rms
+from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening, IngestDetectorFamilyDispatcher
+from minimappr.core.ingest_detector_family_types import IngestDetectorFamilyFrame
+from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
+from minimappr.core.ingest_relative_trigger import (
+    NoiseFloorRelativeTrigger,
+    broadband_relatively_loud,
+    peak_short_block_rms,
+)
+from minimappr.core.ingest_trigger_funnel_counters import (
+    IngestTriggerFunnelCounters,
+    broadband_opened_kind,
+    frame_trigger_rejection_reason,
+)
 from minimappr.core.ingest_same_event_gate import IngestTrigger, SameEventTriggerGate, default_same_event_gate
 from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.node_position_estimator import StationaryKdeState, compute_stationary_kde
 from minimappr.core.pair_timing_uncertainty import node_clock_evidence_from_frame
 from minimappr.core.preprocessing import NodePreprocessorFactory
+from minimappr.core.ingest_reported_position_fix import IngestReportedPositionFixStage
+from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.site_origin import node_has_trusted_gps_position
 from minimappr.interfaces import AudioPreprocessor, StorageBackend
 from minimappr.models import (
@@ -95,6 +109,11 @@ class IngestResult:
     sequence_gap_count: int = 0
     # What ``confirm_trigger`` commits to the same-event gate once enqueued.
     trigger: IngestTrigger | None = None
+    # A detector family opened this solve (plans 2A/2C/2D); commit it with
+    # ``confirm_detector_family_opening`` once enqueued.
+    detector_family_opening: DetectorFamilyTriggerOpening | None = None
+    # Provenance attempt kind of a family solve (None: the broadband trigger).
+    attempt_kind: str | None = None
 
 
 class EnvironmentUpdater:
@@ -161,16 +180,42 @@ class IngestProcessor:
         relative_trigger: NoiseFloorRelativeTrigger | None = None,
         relative_trigger_short_block_seconds: float | None = None,
         same_event_gate: SameEventTriggerGate | None = None,
+        relative_trigger_opens_broadband: bool = True,
+        short_block_opens_broadband: bool = True,
+        detector_family_dispatcher: IngestDetectorFamilyDispatcher | None = None,
+        node_trigger_state_reset: NodeTriggerStateResetTracker | None = None,
+        measured_timeline_residual_widens_timing: bool = False,
+        reported_position_fix_policy: ReportedPositionFixPolicy | None = None,
     ) -> None:
         self._localization_config = localization_config
         # Field Mode W3-attribution: optional noise-floor-relative trigger, OR'd with trigger_rms.
+        # Also built for the impulse family alone (plan 2A), which then opens on its
+        # short-block sub-decision while the broadband trigger ignores the floor.
         self._relative_trigger = relative_trigger
         # Short-block excess candidate (None = off): only consulted with the relative trigger on.
         self._relative_trigger_short_block_seconds = (
             relative_trigger_short_block_seconds if relative_trigger is not None else None
         )
+        self._relative_trigger_opens_broadband = relative_trigger_opens_broadband
+        self._short_block_opens_broadband = short_block_opens_broadband
+        # Plans 2A/2C/2D: impulse, sustained narrowband and continuous-source cadence.
+        self._detector_family_dispatcher = (
+            detector_family_dispatcher
+            if detector_family_dispatcher is not None and detector_family_dispatcher.has_families
+            else None
+        )
+        # The dispatcher keeps per-node detector state: one frame at a time.
+        self._detector_family_lock = asyncio.Lock()
+        self._node_trigger_state_reset = node_trigger_state_reset
+        # Plan 4G (flag-gated): the buffer's measured timeline residual joins the
+        # node's clock evidence, as the sidecar's assessment always does.
+        self._measured_timeline_residual_widens_timing = measured_timeline_residual_widens_timing
         self._fusion_config = fusion_config
         self._registry = registry
+        # Plan 4I (flag-gated): placement from the firmware's 0x0080 position_fix section.
+        self._reported_position_fix = IngestReportedPositionFixStage(
+            reported_position_fix_policy or ReportedPositionFixPolicy(), registry
+        )
         self._buffer = buffer
         self._storage = storage
         self._coordinate_frame = coordinate_frame
@@ -199,6 +244,8 @@ class IngestProcessor:
         # Geometry-aware cooldown (core/ingest_same_event_gate.py).
         self._same_event_gate = same_event_gate or default_same_event_gate(localization_config)
         self._accepted_frame_count = 0
+        # Plan 5B: per-reason trigger funnel (the sidecar's detection_funnel twin).
+        self._trigger_funnel = IngestTriggerFunnelCounters()
         self._last_audio_summary_publish_ns_by_node: dict[str, int] = {}
         self._preprocess_locks_by_node: dict[str, asyncio.Lock] = {}
         self._position_kalman: dict[str, _NodePositionKalman] = {}
@@ -226,6 +273,10 @@ class IngestProcessor:
     @property
     def last_trigger_ns(self) -> int:
         return self._same_event_gate.last_trigger_ns
+
+    def trigger_funnel_snapshot(self) -> dict[str, dict[str, int]]:
+        """Trigger opened-by-kind / rejected-by-reason counts (plan 5B)."""
+        return self._trigger_funnel.snapshot()
 
     @property
     def accepted_frame_count(self) -> int:
@@ -346,6 +397,17 @@ class IngestProcessor:
         """Commit the cooldown after a trigger was successfully enqueued."""
         self._same_event_gate.commit(trigger)
 
+    def confirm_detector_family_opening(self, opening: DetectorFamilyTriggerOpening) -> None:
+        """Start the family's own cooldown after its solve was enqueued."""
+        if self._detector_family_dispatcher is not None:
+            self._detector_family_dispatcher.commit(opening)
+
+    def _forget_node_trigger_state(self, node_id: str) -> None:
+        if self._relative_trigger is not None:
+            self._relative_trigger.forget_node(node_id)
+        if self._detector_family_dispatcher is not None:
+            self._detector_family_dispatcher.forget_node(node_id)
+
     async def process_frame(
         self,
         request: IngestFrameRequest,
@@ -363,21 +425,23 @@ class IngestProcessor:
         raw_node = request.node
         mobility, position_filter = self._registry.position_policy_for(raw_node.id, raw_node.mobility)
         raw_node = raw_node.model_copy(update={"mobility": mobility})
+        raw_node, reported_position_fix = self._reported_position_fix.prepare_node_spec(raw_node)
         # Anchor before projecting: _normalize_node_spec converts geo to ENU against
         # the current frame, so adopting the origin afterwards would bake one frame's
         # worth of pre-anchor coordinates into the estimators.
         await self._maybe_anchor_site_origin(raw_node)
         normalized_node, geo_position = self._normalize_node_spec(raw_node, position_filter=position_filter)
+        normalized_node = await self._reported_position_fix.resolve_placement(
+            normalized_node,
+            reported_position_fix,
+            has_retained_estimate=self._has_retained_position_estimate(normalized_node.id),
+        )
         server_received_ns = time.time_ns()
         runtime = await self._registry.upsert(normalized_node, server_received_ns)
         frame_sync_grade = sync_grade_from_time_quality(frame.time_quality)
         await self._registry.update_node_sensor_sync_grade(
             runtime.spec.id,
             frame_sync_grade,
-        )
-        await self._registry.record_node_clock_evidence(
-            runtime.spec.id,
-            node_clock_evidence_from_frame(frame.time_quality, frame.timing_diagnostics),
         )
         boot_session = _node_boot_session(normalized_node)
         toa_ns = frame.toa_ns or frame.start_time_ns
@@ -577,6 +641,18 @@ class IngestProcessor:
             await self._live_ingest_state.release_reserved_frame(frame_identity)
             raise
         await self._live_ingest_state.commit_reserved_frame(frame_identity)
+        # After the append: the measured residual includes this frame.
+        measured_timeline_residual_seconds = (
+            await self._buffer.sensor_timeline_residual_seconds(runtime.sensor_ids[0])
+            if self._measured_timeline_residual_widens_timing and runtime.sensor_ids
+            else None
+        )
+        await self._registry.record_node_clock_evidence(
+            runtime.spec.id,
+            node_clock_evidence_from_frame(
+                frame.time_quality, frame.timing_diagnostics, measured_timeline_residual_seconds
+            ),
+        )
 
         # -- trigger evaluation ------------------------------------------------
         # `trigger_rms` is an O(N) numpy reduction over the processed frame.
@@ -625,21 +701,99 @@ class IngestProcessor:
             time_quality=frame.time_quality.value,
         )
 
-        relatively_loud = self._relative_trigger is not None and self._relative_trigger.observe(
-            normalized_node.id,
-            frame_energy,
-            processed.shape[1] / frame.sample_rate_hz,
-            frame_peak_short_block_rms,
+        # Same decision as the sidecar's localization_trigger_noise_floor_relative_*
+        # (shared core semantics, parity goldens). Intentional differences: the
+        # floor here follows each 20 ms frame, the sidecar's each upload segment
+        # (finer: admits sub-upload chips, costs more rain triggers); floor
+        # time constants come from Settings (sidecar: core defaults, equal
+        # values). Like the sidecar, a node's floor and family state reset on a
+        # reboot or a stream-inactivity gap.
+        if self._node_trigger_state_reset is not None and self._node_trigger_state_reset.observe(
+            normalized_node.id, boot_session, server_received_ns
+        ):
+            self._forget_node_trigger_state(normalized_node.id)
+        # Read before the frame moves the floor: the state this frame is judged under.
+        relative_trigger_warming_up = (
+            self._relative_trigger is not None
+            and self._relative_trigger_opens_broadband
+            and self._relative_trigger.is_warming_up(normalized_node.id)
         )
+        relative_observation = (
+            None
+            if self._relative_trigger is None
+            else self._relative_trigger.observe_with_decision(
+                normalized_node.id,
+                frame_energy,
+                processed.shape[1] / frame.sample_rate_hz,
+                frame_peak_short_block_rms,
+            )
+        )
+        relatively_loud = broadband_relatively_loud(
+            relative_observation,
+            relative_enabled=self._relative_trigger_opens_broadband,
+            short_block_or_enabled=self._short_block_opens_broadband,
+        )
+        broadband_level_open = frame_energy >= self._localization_config.trigger_rms or relatively_loud
         triggered = False
         if (
             not buffer_uses_receipt_time
-            and (frame_energy >= self._localization_config.trigger_rms or relatively_loud)
+            and broadband_level_open
             and not self._same_event_gate.is_same_event_as_last(trigger)
         ):
             # Don't commit here — the caller decides whether the trigger was
             # actually accepted (enqueue succeeded). Call ``confirm_trigger()``.
             triggered = True
+        response_triggered = triggered
+        attempt_kind: str | None = None
+        detector_family_opening: DetectorFamilyTriggerOpening | None = None
+        if self._detector_family_dispatcher is not None and not buffer_uses_receipt_time and buf_end_ns is not None:
+            family_frame = IngestDetectorFamilyFrame(
+                node_id=normalized_node.id,
+                channels=processed,
+                sample_rate_hz=frame.sample_rate_hz,
+                frame_end_time_ns=buf_end_ns,
+                node_position_m=normalized_node.position_m,
+                time_quality=frame.time_quality.value,
+                relative_trigger_observation=relative_observation,
+                broadband_level_open=broadband_level_open,
+            )
+            async with self._detector_family_lock:
+                detector_family_opening = await asyncio.to_thread(
+                    self._detector_family_dispatcher.observe_frame, family_frame, broadband_triggered=triggered
+                )
+        if detector_family_opening is not None:
+            triggered = True
+            attempt_kind = detector_family_opening.attempt_kind
+            center_time_ns = detector_family_opening.candidate.event_time_ns
+            if detector_family_opening.trigger is None:
+                # A cadence fix (plan 2D, exact cadence): holds the broadband
+                # trigger off for its cooldown like the sidecar's dispatch commit,
+                # and is no event trigger for the node.
+                trigger = self._same_event_gate.trigger_for(
+                    event_time_ns=center_time_ns,
+                    node_id=normalized_node.id,
+                    node_position_m=normalized_node.position_m,
+                    time_quality=frame.time_quality.value,
+                )
+            else:
+                trigger = detector_family_opening.trigger
+                response_triggered = True
+
+        if triggered:
+            self._trigger_funnel.record_trigger_opened(
+                attempt_kind
+                or broadband_opened_kind(
+                    frame_energy=frame_energy, trigger_rms=self._localization_config.trigger_rms
+                )
+            )
+        else:
+            self._trigger_funnel.record_trigger_rejected(
+                frame_trigger_rejection_reason(
+                    buffer_uses_receipt_time=buffer_uses_receipt_time,
+                    broadband_level_open=broadband_level_open,
+                    relative_trigger_warming_up=relative_trigger_warming_up,
+                )
+            )
 
         env_counts = EnvironmentCounts(
             ingested=1 if environment_sample is not None else 0,
@@ -660,7 +814,7 @@ class IngestProcessor:
             response=IngestFrameResponse(
                 accepted=True,
                 duplicate=False,
-                triggered=triggered,
+                triggered=response_triggered,
                 frame_energy=frame_energy,
                 detection_id=None,
                 queued_event_id=None,
@@ -675,6 +829,8 @@ class IngestProcessor:
             environment_counts=env_counts,
             sequence_gap_count=sequence_gap_count,
             trigger=trigger if triggered else None,
+            detector_family_opening=detector_family_opening,
+            attempt_kind=attempt_kind,
         )
 
     def _frame_trigger_levels(self, processed: np.ndarray, sample_rate_hz: int) -> tuple[float, float | None]:
@@ -738,6 +894,13 @@ class IngestProcessor:
         p += q
         k = p / (p + r)
         return x + k * (z - x), p * (1.0 - k)
+
+    def _has_retained_position_estimate(self, node_id: str) -> bool:
+        kde_state = self._position_kde.get(node_id)
+        kalman_state = self._position_kalman.get(node_id)
+        return (kde_state is not None and kde_state.estimate is not None) or (
+            kalman_state is not None and kalman_state.initialized
+        )
 
     def _is_gps_outlier(
         self, state: "_NodePositionKalman", raw_local: tuple[float, float, float]
@@ -827,6 +990,15 @@ class IngestProcessor:
                 self._position_filter_by_node[spec.id] = effective_filter
                 if effective_filter == "raw":
                     local_pos = raw_local
+                elif (
+                    effective_filter == "kde"
+                    and isinstance(gps_metadata, dict)
+                    and gps_metadata.get("kde_admitted") is False
+                ):
+                    # Plan 4I: a poor-geometry fix places the node only until the
+                    # estimate settles and never enters the averaged reservoir.
+                    kde_state = self._position_kde.get(spec.id)
+                    local_pos = kde_state.estimate if kde_state and kde_state.estimate is not None else raw_local
                 elif effective_filter == "kde":
                     local_pos = self._update_stationary_kde(spec.id, raw_local)
                 else:
@@ -915,7 +1087,9 @@ class IngestProcessor:
             if state is not None:
                 state.estimate, state.horizontal_std_m = estimate, std
                 state.last_evaluated_seen_count, state.last_evaluated_monotonic_s = state.seen_count, time.monotonic()
-                await self._registry.set_node_position_std_m(node_id, std)
+                await self._registry.set_node_position_std_m(
+                    node_id, self._reported_position_fix.stationary_position_std_m(std)
+                )
                 self._maybe_checkpoint_kde(node_id, state, time.monotonic(), force=True)
         finally:
             self._kde_evaluation_tasks.pop(node_id, None)

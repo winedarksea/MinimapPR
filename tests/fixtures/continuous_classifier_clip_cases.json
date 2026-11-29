@@ -1,0 +1,124 @@
+{
+  "schema": "continuous_classifier_clip_cases_v1",
+  "description": "Plan 3E continuous-source classifier clip rule, read by tests/test_continuous_classifier_clip.py and the sidecar's dsp_continuous_classifier_clip_tests.rs. Span: clip_seconds ending at solve centre + half the window the centre was placed with (ns rounded half away from zero). Rate limit: admitted when no clip yet, or the clip end is strictly later than the last admitted end by at least min_interval. Cadence solve centre (both paths): frame end minus half the continuous policy's solve_window_seconds (ns rounded half away from zero).",
+  "bounds_cases": [
+    {
+      "name": "default_policy_quarter_second_window",
+      "solve_center_time_ns": 1795900000123456789,
+      "placement_window_seconds": 0.25,
+      "clip_seconds": 2.0,
+      "expected_clip_start_ns": 1795899998248456789,
+      "expected_clip_end_ns": 1795900000248456789
+    },
+    {
+      "name": "tenth_second_window_one_and_half_second_clip",
+      "solve_center_time_ns": 10000000000,
+      "placement_window_seconds": 0.1,
+      "clip_seconds": 1.5,
+      "expected_clip_start_ns": 8550000000,
+      "expected_clip_end_ns": 10050000000
+    },
+    {
+      "name": "non_dyadic_window",
+      "solve_center_time_ns": 5000000001,
+      "placement_window_seconds": 0.3333,
+      "clip_seconds": 2.0,
+      "expected_clip_start_ns": 3166650001,
+      "expected_clip_end_ns": 5166650001
+    },
+    {
+      "name": "half_nanosecond_rounds_away_from_zero",
+      "solve_center_time_ns": 0,
+      "placement_window_seconds": 3e-09,
+      "clip_seconds": 1.0,
+      "expected_clip_start_ns": -999999998,
+      "expected_clip_end_ns": 2
+    }
+  ],
+  "rate_limit_cases": [
+    {
+      "name": "cadence_every_half_second_two_second_interval",
+      "min_interval_seconds": 2.0,
+      "clip_end_ns_sequence": [
+        1000000000,
+        1500000000,
+        2000000000,
+        2500000000,
+        3000000000,
+        3500000000,
+        4000000000,
+        4500000000,
+        5000000000,
+        5500000000
+      ],
+      "expected_admitted": [
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false
+      ]
+    },
+    {
+      "name": "repeats_and_backwards_never_admitted",
+      "min_interval_seconds": 2.0,
+      "clip_end_ns_sequence": [
+        4000000000,
+        4000000000,
+        3000000000,
+        5999999999,
+        6000000000
+      ],
+      "expected_admitted": [
+        true,
+        false,
+        false,
+        false,
+        true
+      ]
+    },
+    {
+      "name": "zero_interval_needs_strictly_advancing_ends",
+      "min_interval_seconds": 0.0,
+      "clip_end_ns_sequence": [
+        1,
+        1,
+        2,
+        2,
+        3
+      ],
+      "expected_admitted": [
+        true,
+        false,
+        true,
+        false,
+        true
+      ]
+    }
+  ],
+  "cadence_solve_centre_cases": [
+    {
+      "name": "default_policy_quarter_second_window",
+      "frame_end_time_ns": 1795900000123456789,
+      "solve_window_seconds": 0.25,
+      "expected_solve_center_time_ns": 1795899999998456789
+    },
+    {
+      "name": "tenth_second_window",
+      "frame_end_time_ns": 10000000000,
+      "solve_window_seconds": 0.1,
+      "expected_solve_center_time_ns": 9950000000
+    },
+    {
+      "name": "half_nanosecond_rounds_away_from_zero",
+      "frame_end_time_ns": 100,
+      "solve_window_seconds": 3e-09,
+      "expected_solve_center_time_ns": 98
+    }
+  ]
+}

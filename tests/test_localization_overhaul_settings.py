@@ -139,6 +139,7 @@ TIMELINE_DISCIPLINE_SETTING_KEYS = (
     "localization_timeline_step_reanchor_enabled",
     "localization_timestamp_step_confirm_frames",
     "localization_timeline_drift_slew_fraction",
+    "localization_timeline_rate_fit_enabled",
 )
 
 

@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 CONTRACT_DOC_EXAMPLE_SOLVE_PROVENANCE: dict[str, Any] = {
-    "schema_version": 1,
+    "schema_version": 2,
     "solve_id": "solve-3f2a",
     "attempt_kind": "event_trigger_absolute_rms",
     "buffer_scope": "automatic_site_cluster",
@@ -61,6 +61,7 @@ CONTRACT_DOC_EXAMPLE_SOLVE_PROVENANCE: dict[str, Any] = {
     "window_center_time_ns": 1764000000016000000,
     "window_seconds": 0.032,
     "solve_sample_rate_hz": 16000,
+    "detector_family": "broadband",
 }
 
 PLANAR_NODE_ID = "planar-a"

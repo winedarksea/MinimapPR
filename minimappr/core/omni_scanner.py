@@ -24,7 +24,12 @@ from typing import Awaitable, Callable
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier
+from minimappr.core.classifier_high_band_reference import (
+    UnsteeredBandSplitRenderConfig,
+    render_unsteered_band_split,
+)
 from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGate, OmniScanNoiseFloorGateConfig
 from minimappr.models import ClassificationResult, NodeSpec
 
 logger = logging.getLogger(__name__)
@@ -62,6 +67,9 @@ class ContinuousOmniScanner:
         buffer,
         sink: ScanSink,
         clock: Callable[[], float] = time.monotonic,
+        high_band_reference_mic_enabled: bool = False,
+        unsteered_render_config: UnsteeredBandSplitRenderConfig | None = None,
+        noise_floor_gate_config: OmniScanNoiseFloorGateConfig | None = None,
     ) -> None:
         self._settings = settings
         self._classifier = classifier
@@ -74,6 +82,17 @@ class ContinuousOmniScanner:
         self._window_seconds = max(0.5, float(settings.omni_scan_window_seconds))
         self._min_rms = max(0.0, float(settings.omni_scan_min_rms))
         self._clearest_channel_gate_enabled = bool(settings.omni_scan_clearest_channel_gate_enabled)
+        # Reference-mic high band flag (render contract §2a, default off);
+        # the integrator passes the classifier_render_high_band_reference_mic_enabled setting.
+        self._high_band_reference_mic_enabled = bool(high_band_reference_mic_enabled)
+        self._unsteered_render_config = unsteered_render_config or UnsteeredBandSplitRenderConfig()
+        # Plan 2E (default off): a window also passes when it stands over the
+        # node's tracked floor, so a faint far call is not lost to min_rms.
+        # The integrator passes the omni_scan_noise_floor_relative_* projection.
+        noise_floor_gate_config = noise_floor_gate_config or OmniScanNoiseFloorGateConfig()
+        self._noise_floor_gate = (
+            OmniScanNoiseFloorGate(noise_floor_gate_config) if noise_floor_gate_config.enabled else None
+        )
 
         self._task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
@@ -86,6 +105,10 @@ class ContinuousOmniScanner:
         self._overruns = 0
         self._last_scan_monotonic: float | None = None
         self._errors = 0
+        self._high_band_reference_renders = 0
+        self._high_band_reference_skipped_no_geometry = 0
+        self._scans_admitted_noise_floor_relative = 0
+        self._last_noise_floor_peak_excess_db: float | None = None
 
     # ------------------------------------------------------------------ #
     # Lifecycle
@@ -184,25 +207,14 @@ class ContinuousOmniScanner:
             # narrowband call that one microphone hears clearly.
             audio = np.asarray(clearest_channel, dtype=np.float32)
         else:
-            # Use a normalized sum rather than one microphone. For a coherent
-            # source this preserves the sum's SNR improvement without changing
-            # the RMS scale used by the configured gate. It is intentionally
-            # not a steerable beamformer: phase differences at higher
-            # frequencies can reduce, rather than improve, a particular source.
-            audio = np.mean(
-                np.stack(
-                    [
-                        np.asarray(channel[:common_sample_count], dtype=np.float32)
-                        for channel in aligned.values()
-                    ]
-                ),
-                axis=0,
-                dtype=np.float32,
-            )
+            audio = await self._unsteered_audio(aligned, common_sample_count, sample_rate_hz)
         rms = _rms(audio)
+        stands_over_floor = await self._stands_over_noise_floor(node.id, audio, sample_rate_hz)
         if rms < self._min_rms:
-            self._scans_skipped_rms += 1
-            return
+            if not stands_over_floor:
+                self._scans_skipped_rms += 1
+                return
+            self._scans_admitted_noise_floor_relative += 1
 
         classification = await asyncio.to_thread(
             self._classifier.classify, audio, sample_rate_hz
@@ -221,6 +233,49 @@ class ContinuousOmniScanner:
             )
         )
 
+    async def _stands_over_noise_floor(self, node_id: str, audio: np.ndarray, sample_rate_hz: int) -> bool:
+        """Relative gate decision; evaluated on every window (not only those the
+        absolute gate rejects) so the node's floor keeps tracking loud sites too."""
+        if self._noise_floor_gate is None:
+            return False
+        # One rFFT pass over the whole window: off the event loop.
+        decision = await asyncio.to_thread(
+            self._noise_floor_gate.evaluate, node_id, audio, int(sample_rate_hz), self._clock()
+        )
+        self._last_noise_floor_peak_excess_db = decision.peak_excess_db
+        return decision.passed
+
+    async def _unsteered_audio(
+        self, aligned: dict[str, np.ndarray], common_sample_count: int, sample_rate_hz: int
+    ) -> np.ndarray:
+        """Normalized channel sum, with the band above half the alias cutoff
+        taken from one reference mic (contract §2a).
+
+        The sum keeps its incoherent-noise reduction where it is coherent for
+        any direction; above that the mics' relative phase combs a call, so a
+        single mic is used instead. Without registered geometry the cutoff is
+        unknown and the plain sum is kept.
+        """
+        sensor_ids = list(aligned)
+        stacked = np.stack(
+            [np.asarray(aligned[sid][:common_sample_count], dtype=np.float32) for sid in sensor_ids]
+        )
+        if self._high_band_reference_mic_enabled and len(sensor_ids) > 1:
+            positions = await self._registry.sensor_positions()
+            if all(sid in positions for sid in sensor_ids):
+                # FFTs over a ~15 s multi-channel window: keep them off the loop.
+                render = await asyncio.to_thread(
+                    render_unsteered_band_split,
+                    stacked,
+                    np.vstack([positions[sid] for sid in sensor_ids]),
+                    int(sample_rate_hz),
+                    self._unsteered_render_config,
+                )
+                self._high_band_reference_renders += 1
+                return render.samples
+            self._high_band_reference_skipped_no_geometry += 1
+        return np.mean(stacked, axis=0, dtype=np.float32)
+
     # ------------------------------------------------------------------ #
     # Telemetry
     # ------------------------------------------------------------------ #
@@ -232,11 +287,20 @@ class ContinuousOmniScanner:
             "window_seconds": self._window_seconds,
             "min_rms": self._min_rms,
             "clearest_channel_gate_enabled": self._clearest_channel_gate_enabled,
+            "noise_floor_relative_gate_enabled": self._noise_floor_gate is not None,
+            "noise_floor_relative_db": (
+                self._noise_floor_gate.config.relative_db if self._noise_floor_gate is not None else None
+            ),
+            "scans_admitted_noise_floor_relative": self._scans_admitted_noise_floor_relative,
+            "last_noise_floor_peak_excess_db": self._last_noise_floor_peak_excess_db,
             "scans_completed": self._scans_completed,
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
             "overruns": self._overruns,
             "errors": self._errors,
+            "high_band_reference_mic_enabled": self._high_band_reference_mic_enabled,
+            "high_band_reference_renders": self._high_band_reference_renders,
+            "high_band_reference_skipped_no_geometry": self._high_band_reference_skipped_no_geometry,
         }
 
 

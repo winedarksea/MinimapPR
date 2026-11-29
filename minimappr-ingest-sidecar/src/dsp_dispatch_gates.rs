@@ -2,6 +2,7 @@
 //! gates and the `ComputePayload` they produce.
 
 use super::*;
+use crate::dsp_detection_funnel_counters::{record_detection_funnel, TriggerRejectionReason};
 
 pub(super) struct BufferedManifestTimingGates {
     /// The gate that opened an event solve on this frame (cooldown and
@@ -21,6 +22,14 @@ impl BufferedManifestTimingGates {
             (false, _) => SolveAttemptKind::NotAttempted,
             (true, Some(source)) => source.attempt_kind(),
             (true, None) => SolveAttemptKind::ScheduledClassifierRender,
+        }
+    }
+
+    /// The family whose trigger opened the solve; `broadband` otherwise.
+    fn solve_detector_family(&self) -> DetectorFamily {
+        match (self.run_srp, self.event_trigger) {
+            (true, Some(source)) => source.detector_family(),
+            _ => DetectorFamily::Broadband,
         }
     }
 }
@@ -80,6 +89,9 @@ impl DspWorker {
             node_clock_assessments,
             solve_id: new_solve_id(),
             attempt_kind: SolveAttemptKind::NotAttempted,
+            detector_family: DetectorFamily::Broadband,
+            classifier_clip_kind: ClassifierClipKind::Survey,
+            onset_cluster_window: None,
             pair_admission,
             source_ids: owned.source_ids,
             sr: owned.sr,
@@ -116,11 +128,66 @@ impl DspWorker {
     ) -> BufferedManifestTimingGates {
         // A buffer that cannot solve has no event trigger; its node stays
         // visible through the heartbeat cadence.
-        let event_trigger = if solve_eligible_sensor_count >= MIN_SRP_CHANNEL_COUNT {
-            self.localization_trigger_opening(gate_key, audio_end_ns, trigger_evidence)
+        let (event_trigger, broadband_rejection) = if solve_eligible_sensor_count >= MIN_SRP_CHANNEL_COUNT {
+            let broadband_outcome =
+                self.localization_trigger_opening(gate_key, audio_end_ns, trigger_evidence);
+            let broadband_trigger = broadband_outcome.ok();
+            // Each enabled family sees every frame (its detector keeps state);
+            // the broadband trigger, then earlier families, win a tie.
+            let family_policies = &self.config.detector_families.policies;
+            let impulse_enabled = family_policies.is_enabled(DetectorFamily::Impulse);
+            let sustained_narrowband_enabled =
+                family_policies.is_enabled(DetectorFamily::SustainedNarrowband);
+            let continuous_source_enabled =
+                family_policies.is_enabled(DetectorFamily::ContinuousSource);
+            let impulse_trigger = if impulse_enabled {
+                self.impulse_family_trigger_opening(gate_key, audio_end_ns, trigger_evidence)
+            } else {
+                None
+            };
+            let sustained_narrowband_trigger =
+                if sustained_narrowband_enabled {
+                    self.sustained_narrowband_family_trigger_opening(
+                        gate_key,
+                        audio_end_ns,
+                        trigger_evidence,
+                    )
+                } else {
+                    None
+                };
+            let continuous_source_trigger =
+                if continuous_source_enabled {
+                    self.continuous_source_cadence_opening(
+                        gate_key,
+                        audio_end_ns,
+                        trigger_evidence,
+                        broadband_trigger.is_some()
+                            || impulse_trigger.is_some()
+                            || sustained_narrowband_trigger.is_some(),
+                    )
+                } else {
+                    None
+                };
+            // A closed call that loses the frame to an earlier source is not
+            // solved, so it must not become the family's same-event anchor.
+            if sustained_narrowband_trigger.is_some()
+                && (broadband_trigger.is_some() || impulse_trigger.is_some())
+            {
+                self.discard_pending_sustained_narrowband_call(gate_key);
+            }
+            let opened = broadband_trigger
+                .or(impulse_trigger)
+                .or(sustained_narrowband_trigger)
+                .or(continuous_source_trigger);
+            (opened, broadband_outcome.err())
         } else {
-            None
+            (None, Some(TriggerRejectionReason::SinglePointNode))
         };
+        if let (None, Some(reason)) = (event_trigger, broadband_rejection) {
+            record_detection_funnel(self.diagnostics.as_ref(), |funnel| {
+                funnel.record_trigger_rejected(reason)
+            });
+        }
         let on_localization_cadence = event_trigger.is_some();
         let run_classifier_render =
             self.should_publish_classifier_render(gate_key, audio_end_ns, pending_backlog_depth);
@@ -265,6 +332,9 @@ impl DspWorker {
                     node_clock_assessments,
                     solve_id: new_solve_id(),
                     attempt_kind: SolveAttemptKind::NotAttempted,
+                    detector_family: DetectorFamily::Broadband,
+                    classifier_clip_kind: ClassifierClipKind::Survey,
+                    onset_cluster_window: None,
                     pair_admission,
                     source_ids: owned.source_ids,
                     sr: owned.sr,
@@ -309,6 +379,7 @@ impl DspWorker {
             LocalizationTriggerEvidence {
                 windows: &windows,
                 node_frame_relatively_loud: node_frame.relatively_loud,
+                node_frame_relative_trigger_warming_up: node_frame.relative_trigger_warming_up,
                 layout: &owned.sensor_layout,
                 sound_speed_mps: owned.effective_sound_speed_mps,
             },
@@ -316,25 +387,61 @@ impl DspWorker {
         // Taken before a coverage deferral clears `run_srp`: the parked
         // template solves for this same trigger.
         let trigger_attempt_kind = timing_gates.solve_attempt_kind();
-        let event_center_time_ns = event_window_center_time_ns(
-            timing_gates.event_trigger,
-            node_frame,
-            buffered.end_ns,
-            buffered.localization_center_time_ns,
-            self.config.window_seconds,
-            self.deferred_localizations.is_enabled(),
-        );
+        // A sustained call solves over its open..close span (plan 2C); every
+        // other trigger's family sets the window length and where it sits
+        // around the onset (plan 2A; impulse: a tight onset-centred window).
+        let sustained_narrowband_window =
+            if timing_gates.event_trigger == Some(LocalizationTriggerSource::SustainedNarrowband) {
+                self.take_sustained_narrowband_solve_window(
+                    &gate_key,
+                    &owned.sensor_layout,
+                    owned.effective_sound_speed_mps,
+                )
+            } else {
+                None
+            };
         let mut buffered = buffered;
-        if event_center_time_ns != buffered.localization_center_time_ns {
-            // A solve not parked below reads the onset window now.
-            active_channels =
-                self.recenter_localization_window(&owned, &mut buffered, event_center_time_ns)?;
-        }
-        let event_timing = derived_event_timing(
-            &owned.sensor_layout,
-            &self.config,
-            owned.effective_sound_speed_mps,
-        );
+        let (event_timing, localization_window_seconds) =
+            if let Some(sustained_window) = sustained_narrowband_window {
+                active_channels = self.recenter_sustained_narrowband_window(
+                    &owned,
+                    &mut buffered,
+                    sustained_window,
+                )?;
+                let mut event_timing = derived_event_timing(
+                    &owned.sensor_layout,
+                    &self.config,
+                    owned.effective_sound_speed_mps,
+                );
+                // The window already holds the call plus the cross-node padding.
+                event_timing.event_span_seconds = sustained_window.window_seconds;
+                (event_timing, sustained_window.window_seconds)
+            } else {
+                let event_window = family_event_solve_window_placement(
+                    timing_gates.event_trigger,
+                    node_frame,
+                    buffered.end_ns,
+                    buffered.localization_center_time_ns,
+                    &self.config,
+                    self.deferred_localizations.is_enabled(),
+                );
+                if event_window.center_time_ns != buffered.localization_center_time_ns
+                    || event_window.window_seconds != self.config.window_seconds
+                {
+                    // A solve not parked below reads the onset window now.
+                    active_channels =
+                        self.place_localization_window(&owned, &mut buffered, event_window)?;
+                }
+                (
+                    derived_event_timing_for_node_local_window(
+                        &owned.sensor_layout,
+                        &self.config,
+                        owned.effective_sound_speed_mps,
+                        event_window.window_seconds,
+                    ),
+                    event_window.window_seconds,
+                )
+            };
         let coverage_deferral_span = self.coverage_deferral_span(
             &owned.buffer_key,
             buffered.localization_center_time_ns,
@@ -416,12 +523,37 @@ impl DspWorker {
         layout.clear_solve_excluded_channels(&mut classification_coverage);
         // Past the last early return: the triggered solve now either leaves
         // with this payload or parks for the coverage wait, so it counts.
-        if timing_gates.event_trigger.is_some() {
+        if let Some(trigger) = timing_gates.event_trigger {
+            record_detection_funnel(self.diagnostics.as_ref(), |funnel| {
+                funnel.record_trigger_opened(trigger.attempt_kind())
+            });
+            // Each family's cooldown/cadence lives under its own gate key
+            // (`broadband`: the plain gate key, as before).
             self.commit_localization_trigger(
-                &gate_key,
+                &detector_family_gate_key(&gate_key, trigger.detector_family()),
                 buffered.audio_end_ns,
                 &owned.sensor_layout.reporting_node_id,
             );
+            if trigger == LocalizationTriggerSource::ContinuousSourceCadence {
+                // Plan 2D (exact cadence): a cadence solve also holds the
+                // broadband event trigger off for its cooldown, so the next
+                // fix of an open period is the cadence's, not a broadband
+                // re-trigger. Trade-off: only the first event fix of an open
+                // period can start a track (cadence fixes never do).
+                self.commit_localization_trigger(
+                    &gate_key,
+                    buffered.audio_end_ns,
+                    &owned.sensor_layout.reporting_node_id,
+                );
+            }
+            if self.config.onset_clustering.enabled {
+                self.register_onset_cluster_trigger(
+                    &gate_key,
+                    &owned,
+                    buffered.localization_center_time_ns,
+                    trigger,
+                );
+            }
         }
         let node_noise_floor_rms = self
             .localization_trigger
@@ -458,7 +590,7 @@ impl DspWorker {
             classifier_render_start_ns,
             classifier_render_end_ns,
             localization_window_center_time_ns: buffered.localization_center_time_ns,
-            localization_window_seconds: self.config.window_seconds,
+            localization_window_seconds,
             node_noise_floor_rms,
             sensor_layout: owned.sensor_layout,
             node_clock_assessments,
@@ -468,6 +600,9 @@ impl DspWorker {
             } else {
                 SolveAttemptKind::NotAttempted
             },
+            detector_family: timing_gates.solve_detector_family(),
+            classifier_clip_kind: ClassifierClipKind::Survey,
+            onset_cluster_window: None,
             pair_admission,
             source_ids: owned.source_ids,
             sr: owned.sr,

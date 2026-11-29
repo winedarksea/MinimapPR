@@ -255,3 +255,85 @@ A relocation-gate hop restarts the stationary_hold filter at the hop's fix with 
 measurement covariance (`restart_at_next_fix`, Python and Rust), like the filter's own relocation
 snap. It used to initialise the filter at the fix and then fuse the same fix again, counting it
 twice and halving its covariance. This part of the experiment was kept.
+
+## Fast targets (drones, use-case plan 3D)
+
+All default off (the drone flyby gate did not pass, see `docs/use_case_gate_results.md`). Keys
+live in `minimappr/core/fast_target_tracking_settings.py`. Tracking runs in Python on both ingest
+paths, so nothing is forwarded to the sidecar; the Rust wildlife-tracking port mirrors only the
+default-off behaviour.
+
+- **Two-point velocity initialisation** (`tracking_two_point_velocity_initialization_enabled`,
+  `core/track_velocity_initialisation.py`). A new track starts at zero velocity (sigma 4 m/s), so a
+  25 m/s drone solved every 0.8 s lands 20 m off its prediction and births a new track per fix.
+  With the flag, a single-fix track's gate widens by
+  `tracking_two_point_velocity_initialization_max_birth_speed_mps` (30) x dt for fixes within
+  `_max_pairing_seconds` (2 s), and the second fix seeds the state by two-point differencing
+  (`v = (p2 - p1) / dt`, `P_vv = (R1 + R2) / dt^2 + q dt / 3`). When the two fixes are so close in
+  time that this is less informative than the zero-velocity prior, the ordinary update is used.
+- **Speed-aware gate** (`tracking_speed_aware_association_gate_enabled`, `_scale` 1.0,
+  `core/track_speed_aware_gate.py`): a track with an observed velocity widens its association gate
+  (Euclidean radius and the covariance path's bounds) by `scale x |v| x dt`. dt is capped at
+  `kalman_max_coast_process_seconds`, so a long-coasting track cannot claim far fixes.
+  Stationary-hold (perched) tracks never widen.
+- **Aerial category** (`tracking_aerial_category_enabled`, `core/aerial_track_category.py`): labels
+  containing "drone" or "aircraft" file under `aerial` instead of `vehicle`, with their own
+  `track_stale_seconds_aerial` / `kalman_process_noise_aerial` (defaults equal the vehicle values,
+  so the flag alone changes only the category name). HASS discovery maps `aerial` (device class
+  `motion`); an operator rule filtering on category `vehicle` stops matching drones when it is on.
+
+## Which solves may start a track
+
+Only event-triggered attempt kinds start tracks (localization contract 3.1). A detector family
+policy with `may_start_track: false` (the `continuous_source` default) also denies starts
+(`core/solve_track_start_policy.py`). So a continuous-source cadence fix (every 0.5 s while a
+trigger is open) only updates a track, and so does its continuous clip's label (the label
+attaches to the track the cadence fix updated, `track_for_classified_solve`). Exception: with
+`live_track_provisional_tracks_visible_enabled` a cadence fix may start a provisional (hidden,
+unlabelled) track, which a continuous clip's label can then reveal.
+
+## Live track publishing (use-case plan 3A)
+
+`live_track_publishing_enabled` (default off) emits flat `track_update` / `track_removed` events on
+`/ws/live` at solve rate (`core/live_track_publisher.py`, shapes in
+`api/live_track_event_shapes.py`, pinned by `tests/test_live_track_event_shape.py`). Storage,
+rules and federation are unchanged; they keep reading tracker snapshots. Without the flag the map
+moves only on its 3 s `/api/v1/tracks` poll (the frontend now merges poll results instead of
+replacing them).
+
+```json
+{"type": "track_update", "event_type": "track_update", "track_id": "trk-12",
+ "label": "Drone", "label_category": "aerial", "provisional": false, "confidence": 0.82,
+ "tqi": 0.7, "status": "confirmed", "track_kind": "acoustic",
+ "position_m": [12.0, -4.0, 30.0], "position_geo": {"lat": 45.0, "lon": -93.0, "alt_m": 280.0},
+ "position_covariance_m2": null, "velocity_mps": [20.0, 5.0, 0.0],
+ "first_seen_ns": 1764000000000000000, "last_update_ns": 1764000004000000000,
+ "sensor_count": 9, "contributor_count": 2, "contributors": [],
+ "server_time_ns": 1764000004010000000}
+{"type": "track_removed", "event_type": "track_removed", "track_id": "trk-12",
+ "reason": "stale", "last_update_ns": 1764000004000000000, "server_time_ns": 1764000064000000000}
+```
+
+- Fields sit flat next to `type` (the frontend's `LiveEvent` is an internally tagged enum), and
+  only canonical names are sent (serde rejects a field together with its alias).
+  `label_category` is `null` while unclassified.
+- `provisional`: the tracker reports the track hidden (no label the reporting policy trusts yet).
+  Provisional tracks are published only with `live_track_provisional_tracks_visible_enabled`;
+  a published track that becomes unpublishable is removed with reason `retracted`.
+- `track_removed.reason`: `retracted`, `dropped` (tracker drop or reap), or `stale` (no update for
+  `live_track_stale_after_seconds`, 60 s). Sent only for ids the publisher announced.
+- Rate limit: per track at most one update per `live_track_publish_min_interval_seconds` (0.25 s);
+  a held update goes out from the removal sweep (`live_track_removal_sweep_interval_seconds`, 1 s),
+  so a burst's last fix still reaches the map. Publishing never blocks the observation drain:
+  payloads go to a drop-oldest buffer of `live_track_publish_queue_max_items` (256).
+
+**Split-process mode** (`process_role` ingest / api, use-case plan 3B): the browser talks only to
+the API process, while tracks are made in the ingest process, and the API process used to learn of
+them only by polling SQLite (so never-stored provisional tracks could not cross). With
+`live_track_publishing_enabled`, the ingest process tees its live hub into a bounded ring
+(`api/live_event_relay.py`, 2048 events, drop-oldest) served as SSE at
+`GET /api/v1/ingest/live-events/stream` (status: `/api/v1/ingest/live-events/status`); the API
+process's `LiveEventRelayClient` republishes each event on its own hub and skips the DB-poll
+detection and track halves. Sequence numbers plus a per-process instance id let a reconnect resume
+without duplicates; events older than 5 s are not replayed on reconnect. Read at startup: a PATCH
+needs a restart. Combined mode builds none of this.

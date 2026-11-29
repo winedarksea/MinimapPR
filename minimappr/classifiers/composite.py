@@ -17,6 +17,21 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.composite_timed_labels import (
+    TIMED_LABELS_FEATURE_KEY,
+    member_segment_rows,
+    time_ordered_segment_rows,
+    timed_labels_from_segment_rows,
+)
+from minimappr.classifiers.composite_species_precedence import (
+    SPECIES_PRECEDENCE_FEATURE_KEY,
+    is_generic_bird_or_animal_label,
+    is_species_classifier_species_label,
+)
+from minimappr.classifiers.score_pooling import (
+    SCORE_POOLING_APPLIED_FEATURE_KEY,
+    SEGMENT_ROWS_FEATURE_KEY,
+)
 from minimappr.models import ClassificationResult
 
 logger = logging.getLogger(__name__)
@@ -115,7 +130,10 @@ class CompositeClassifier(AudioClassifier):
         winner_result: ClassificationResult | None = None
         # (conf, label, member_id, result)
         priority_best: tuple[float, str, str, ClassificationResult] | None = None
+        # Best above-threshold species from a species classifier (BirdNET).
+        species_best: tuple[float, str, str, ClassificationResult] | None = None
         abstained: list[tuple[str, ClassificationResult]] = []
+        segment_rows_per_member: list[list[dict[str, object]]] = []
 
         for member in self._members:
             try:
@@ -126,7 +144,10 @@ class CompositeClassifier(AudioClassifier):
             prefix = "" if member.member_id == primary_id else f"{member.member_id}:"
             for key, value in result.scores.items():
                 combined_scores[f"{prefix}{key}"] = float(value)
+            segment_rows_per_member.append(member_segment_rows(member.member_id, prefix, result.features))
             for key, value in result.features.items():
+                if key == SEGMENT_ROWS_FEATURE_KEY:
+                    continue  # re-emitted once, merged across members, below
                 feature_summary[f"{prefix}{key}"] = value
             ensemble.append(
                 {
@@ -148,6 +169,10 @@ class CompositeClassifier(AudioClassifier):
                 winner_label = result.label
                 winner_member = member.member_id
                 winner_result = result
+            if result.label not in _ABSTENTION_LABELS and is_species_classifier_species_label(result) and (
+                species_best is None or weighted_conf > species_best[0]
+            ):
+                species_best = (weighted_conf, result.label, member.member_id, result)
             if result.label in self._priority_labels and (
                 priority_best is None or float(result.confidence) > priority_best[0]
             ):
@@ -157,6 +182,11 @@ class CompositeClassifier(AudioClassifier):
             # A safety-critical label was detected: surface it regardless of a
             # higher-scoring non-priority member (see _priority_labels).
             winner_conf, winner_label, winner_member, winner_result = priority_best
+        elif species_best is not None and is_generic_bird_or_animal_label(winner_label):
+            # A named species beats a generic "Bird"/"Animal" label however
+            # confident (see composite_species_precedence).
+            feature_summary[SPECIES_PRECEDENCE_FEATURE_KEY] = winner_label
+            winner_conf, winner_label, winner_member, winner_result = species_best
         elif winner_label is None:
             # All-unknown ensemble. Prefer a sub-threshold label from a member
             # that ranks the whole sound space (see _ABSTENTION_RANKING_MODELS)
@@ -185,12 +215,39 @@ class CompositeClassifier(AudioClassifier):
         # classifier_source (and e.g. drone-head audio retention) is correct.
         nested_winner = winner_result.features.get("winner_member") if winner_result else None
         feature_summary["winner_member"] = str(nested_winner or winner_member)
+        self._attach_pooled_outputs(feature_summary, winner_result, segment_rows_per_member)
         return ClassificationResult(
             label=winner_label,
             confidence=float(np.clip(winner_conf, 0.0, 1.0)),
             scores=combined_scores,
             features=feature_summary,
         )
+
+    def _attach_pooled_outputs(
+        self,
+        feature_summary: dict[str, object],
+        winner_result: ClassificationResult | None,
+        segment_rows_per_member: list[list[dict[str, object]]],
+    ) -> None:
+        """Multi-label output beside the unchanged top-1 fields.
+
+        ``score_pooling_applied`` describes the aggregate behind the top-1
+        fields, so it is the winner's; absent (= mean) if the winner did not
+        pool. Rows and timed labels appear only when members emitted rows,
+        i.e. inside a pooling scope that asked for them.
+        """
+        winner_pooling = winner_result.features.get(SCORE_POOLING_APPLIED_FEATURE_KEY) if winner_result else None
+        if winner_pooling is None:
+            feature_summary.pop(SCORE_POOLING_APPLIED_FEATURE_KEY, None)
+        else:
+            feature_summary[SCORE_POOLING_APPLIED_FEATURE_KEY] = winner_pooling
+        if not any(segment_rows_per_member):
+            return
+        segment_rows = time_ordered_segment_rows(
+            segment_rows_per_member, [member.member_id for member in self._members]
+        )
+        feature_summary[SEGMENT_ROWS_FEATURE_KEY] = segment_rows
+        feature_summary[TIMED_LABELS_FEATURE_KEY] = timed_labels_from_segment_rows(segment_rows)
 
 
 __all__ = ["CompositeClassifier", "CompositeMember"]

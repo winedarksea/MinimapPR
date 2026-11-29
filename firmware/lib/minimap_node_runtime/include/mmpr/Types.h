@@ -5,6 +5,8 @@
 #include <string>
 
 #include "mmpr/IAudioSource.h"
+#include "mmpr/PcmSample.h"
+#include "mmpr/WirePositionFix.h"
 
 namespace mmpr {
 
@@ -127,6 +129,12 @@ struct AudioFrame {
   bool tempCompApplied = false;
   float tempSlopePpmPerC = 0.0f;
   float tempResidRmsPpm = 0.0f;
+  // What the audio bytes behind interleavedSamples are (pcm16le/pcm24le, gain
+  // shift, dither). Non-legacy formats emit MMB3 section 0x0040.
+  WireAudioSampleFormat audioSampleFormat = kLegacyWireAudioSampleFormat;
+  // MMB3 section 0x0080; serialized only on the first frame of a binary batch.
+  bool hasPositionFixSection = false;
+  WirePositionFix positionFix = {};
 };
 
 struct EnvironmentalSample {

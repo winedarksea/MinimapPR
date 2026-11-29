@@ -24,8 +24,8 @@ fn frames_for_seconds(seconds: f64) -> i64 {
 /// One node: its tracker plus the buffer timeline the worker would keep.
 struct DisciplinedNode {
     tracker: NodeClockQualityTracker,
-    /// Packet time the buffer maps sample index 0 to.
-    buffer_origin_ns: i128,
+    /// The buffer's timeline, corrected as the worker corrects it.
+    buffer_timeline: SampleTimelineMapping,
     corrections: NodeTimelineCorrections,
     max_abs_windowed_residual_seconds: f64,
     ever_over_hard_limit: bool,
@@ -36,7 +36,7 @@ impl DisciplinedNode {
     fn new(config: &LocalizationSolveConfig, extra_ns: &impl Fn(i64) -> i128) -> Self {
         Self {
             tracker: NodeClockQualityTracker::new(config),
-            buffer_origin_ns: START_NS + extra_ns(0),
+            buffer_timeline: SampleTimelineMapping::nominal(START_NS + extra_ns(0), 0, RATE_HZ),
             corrections: NodeTimelineCorrections::default(),
             max_abs_windowed_residual_seconds: 0.0,
             ever_over_hard_limit: false,
@@ -62,17 +62,20 @@ impl DisciplinedNode {
             segment_start_sample_index: Some(first * FRAME_SAMPLES as i64),
             sample_rate_hz: RATE_HZ,
             segment_on_packet_time: true,
-            buffer_timeline: Some(NominalSampleTimeline {
-                origin_time_ns: self.buffer_origin_ns,
-                origin_sample_index: 0,
-                sample_rate_hz: RATE_HZ,
-            }),
+            buffer_timeline: Some(self.buffer_timeline),
+            buffer_reanchored: false,
             now_ns: NOW_NS,
         });
-        self.buffer_origin_ns += corrections.origin_shift_ns;
+        self.buffer_timeline = corrections.apply_to_mapping(self.buffer_timeline);
+        // Summed shifts are only meaningful without a rate fit (which
+        // replaces the line); the counts always are.
         self.corrections.origin_shift_ns += corrections.origin_shift_ns;
         self.corrections.step_reanchors += corrections.step_reanchors;
         self.corrections.drift_slews += corrections.drift_slews;
+        self.corrections.rate_fits += corrections.rate_fits;
+        if corrections.fitted_timeline.is_some() {
+            self.corrections.fitted_timeline = corrections.fitted_timeline;
+        }
         let assessment = self.assessment();
         if let Some(residual_seconds) = assessment.timeline_residual_seconds {
             self.max_abs_windowed_residual_seconds = self
@@ -149,7 +152,12 @@ fn a_negative_step_across_uploads_reanchors_too() {
 
 #[test]
 fn slow_drift_at_20_ppm_for_15_minutes_never_reaches_the_hard_limit() {
-    let config = LocalizationSolveConfig::default();
+    // The slew safety net on the nominal-rate timeline: with the (default-on)
+    // rate fit there is nothing left to slew; that loop is the 4F drift gate.
+    let config = LocalizationSolveConfig {
+        localization_timeline_rate_fit_enabled: false,
+        ..LocalizationSolveConfig::default()
+    };
     let hard_limit_seconds = config.localization_cross_node_max_timeline_residual_seconds;
     let slew_seconds = hard_limit_seconds * config.localization_timeline_drift_slew_fraction;
     let total_frames = frames_for_seconds(DRIFT_RUN_SECONDS);
@@ -260,4 +268,96 @@ fn with_the_discipline_off_the_tracker_never_corrects() {
     node.deliver_uploads(0, 300, &stepped_and_drifting);
     assert_eq!(node.corrections, NodeTimelineCorrections::default());
     assert!(node.assessment().residual_over_hard_limit);
+}
+
+fn rate_fit_config() -> LocalizationSolveConfig {
+    LocalizationSolveConfig {
+        localization_timeline_rate_fit_enabled: true,
+        ..LocalizationSolveConfig::default()
+    }
+}
+
+/// Packet time minus where the buffer timeline puts `frame` (ns).
+fn buffer_residual_ns(node: &DisciplinedNode, frame: i64, extra_ns: &impl Fn(i64) -> i128) -> i128 {
+    START_NS + i128::from(frame) * FRAME_NS + extra_ns(frame)
+        - node
+            .buffer_timeline
+            .time_at_sample_index_ns(frame * FRAME_SAMPLES as i64)
+}
+
+#[test]
+fn with_the_rate_fit_20_ppm_drift_never_needs_a_slew() {
+    let total_frames = frames_for_seconds(DRIFT_RUN_SECONDS);
+    let drift = drifting(DRIFT_PARTS_PER_MILLION);
+    let mut node = DisciplinedNode::new(&rate_fit_config(), &drift);
+    node.deliver_uploads(0, total_frames, &drift);
+    assert_eq!(
+        node.corrections.drift_slews, 0,
+        "the slew is only a safety net"
+    );
+    assert_eq!(node.corrections.step_reanchors, 0);
+    assert!(
+        node.corrections.rate_fits > 800,
+        "{} fits",
+        node.corrections.rate_fits
+    );
+    let fitted = node.corrections.fitted_timeline.expect("a fit landed");
+    assert!(
+        (fitted.rate_offset_ppb - 20_000).abs() <= 2,
+        "fitted {} ppb",
+        fitted.rate_offset_ppb
+    );
+    // Before the first fit the residual grows to ~0.6 ms; after it, ~0.
+    assert!(node.max_abs_windowed_residual_seconds < 1.0e-3);
+    assert!(buffer_residual_ns(&node, total_frames - 1, &drift).abs() < 2_000);
+    assert!(!node.ever_over_hard_limit);
+}
+
+#[test]
+fn with_the_rate_fit_jitter_and_a_late_frame_fit_no_rate() {
+    let noisy = |frame: i64| jitter(frame, 900_000) + if frame == 500 { 6_000_000 } else { 0 };
+    let mut node = DisciplinedNode::new(&rate_fit_config(), &noisy);
+    node.deliver_uploads(0, frames_for_seconds(120.0), &noisy);
+    assert_eq!(node.corrections.step_reanchors, 0);
+    assert_eq!(node.corrections.drift_slews, 0);
+    let fitted = node.corrections.fitted_timeline.expect("a fit landed");
+    assert!(
+        fitted.rate_offset_ppb.abs() < 3_000,
+        "fitted {} ppb",
+        fitted.rate_offset_ppb
+    );
+}
+
+#[test]
+fn a_step_after_a_fit_reanchors_and_the_fit_restarts_on_the_new_clock() {
+    let step_frame = frames_for_seconds(90.0);
+    let drift = drifting(DRIFT_PARTS_PER_MILLION);
+    let stepped_drift = |frame: i64| drift(frame) + if frame >= step_frame { STEP_NS } else { 0 };
+    let mut node = DisciplinedNode::new(&rate_fit_config(), &stepped_drift);
+    node.deliver_uploads(0, step_frame, &stepped_drift);
+    assert!(node.corrections.rate_fits > 0);
+    // Confirmation takes three frames; one bucket may close (and fit, from
+    // its median) meanwhile. After the re-anchor the fitter starts over: no
+    // fit for the next 30 s of buckets.
+    let confirmed_frame = step_frame + FRAMES_PER_UPLOAD;
+    node.deliver_uploads(step_frame, confirmed_frame, &stepped_drift);
+    assert_eq!(node.corrections.step_reanchors, 1);
+    let fits_before_step = node.corrections.rate_fits;
+    node.deliver_uploads(
+        confirmed_frame,
+        step_frame + frames_for_seconds(20.0),
+        &stepped_drift,
+    );
+    assert_eq!(node.corrections.rate_fits, fits_before_step);
+    let end_frame = step_frame + frames_for_seconds(120.0);
+    node.deliver_uploads(
+        step_frame + frames_for_seconds(20.0),
+        end_frame,
+        &stepped_drift,
+    );
+    assert!(node.corrections.rate_fits > fits_before_step);
+    assert_eq!(node.corrections.drift_slews, 0);
+    let fitted = node.corrections.fitted_timeline.unwrap();
+    assert!((fitted.rate_offset_ppb - 20_000).abs() <= 2, "{fitted:?}");
+    assert!(buffer_residual_ns(&node, end_frame - 1, &stepped_drift).abs() < 2_000);
 }

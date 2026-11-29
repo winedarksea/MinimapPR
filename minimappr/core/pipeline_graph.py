@@ -24,6 +24,7 @@ import json
 from typing import Any, Iterable
 
 from ..classifiers.routing import (
+    CONTEXT_CONTINUOUS_CLIP,
     CONTEXT_DETECTION_TRIGGER,
     CONTEXT_LOCALIZED_RENDER,
     CONTEXT_OMNI_CONTINUOUS,
@@ -33,6 +34,7 @@ from ..classifiers.birdnet_threshold_set import BIRDNET_V3_MODEL_VERSION
 from ..config import Settings, TrackingConfig
 from ..core.config_groups import EXPOSED_CONFIG_KEYS
 from ..core.recording_objects_pipeline_nodes import add_recording_objects_pipeline_nodes
+from ..core.pipeline_graph_detection_funnel import detection_funnel_for_graph, detection_funnel_status_metrics
 from ..core.rules import RuleDef
 from ..core.tracking_mode_config import TrackingMode, TrackingModeConfig
 from ..models import (
@@ -200,7 +202,11 @@ def build_pipeline_graph(
                 modality="audio",
                 enabled=True,
                 node_type=node_type,
-                params=[_param("Mics", mic_count), _param("Type", node_type)],
+                params=[
+                    _param("Mics", mic_count),
+                    _param("Type", node_type),
+                    *_settings_params(settings, _FRONT_END_FIDELITY_SOURCE_PARAM_SPECS),
+                ],
                 status=_node_audio_status(node_id, sidecar_dsp_status, fusion_available),
                 link=lane_link,
             )
@@ -270,7 +276,9 @@ def build_pipeline_graph(
                 gate_params.append(_param("Omni min RMS", float(omni_min_rms)))
             if settings.omni_scan_clearest_channel_gate_enabled:
                 gate_params.append(_param("Omni gate channel", "clearest", "omni_scan_clearest_channel_gate_enabled"))
+            gate_params.extend(_settings_params(settings, _WAVE2_GATE_PARAM_SPECS))
             gate_params.extend(_settings_params(settings, _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS))
+            gate_params.extend(_settings_params(settings, _DETECTOR_FAMILY_GATE_PARAM_SPECS))
             add_node(
                 id=gate_id,
                 stage=PipelineStageKind.GATE,
@@ -423,8 +431,17 @@ def build_pipeline_graph(
             ),
             *_settings_params(settings, _EVENT_SPAN_GEOMETRY_PARAM_SPECS),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS),
+            *_settings_params(settings, _DETECTOR_FAMILY_SOLVE_PARAM_SPECS),
+            *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
+            *_settings_params(settings, _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS),
         ],
-        status=_solve_status(metrics, fusion_available),
+        status=_solve_status_with_detection_funnel(
+            _solve_status(metrics, fusion_available),
+            fusion_available=fusion_available,
+            active_pipeline=active_pipeline,
+            fusion_status=fusion_status,
+            sidecar_dsp_status=sidecar_dsp_status,
+        ),
         link="/settings/config#localization",
     )
     for doa_id in doa_ids:
@@ -487,6 +504,7 @@ def build_pipeline_graph(
             _param("LOCO min confidence", float(settings.onset_attribution_loco_min_confidence), "onset_attribution_loco_min_confidence"),
             _param("Window label reconcile", bool(settings.onset_window_label_reconciliation_enabled), "onset_window_label_reconciliation_enabled"),
             _param("Reconcile timeout", float(settings.onset_window_label_reconciliation_timeout_seconds), "onset_window_label_reconciliation_timeout_seconds", suffix=" s"),
+            _param("Max siblings / window", int(settings.onset_sibling_report_max_per_analysis_window), "onset_sibling_report_max_per_analysis_window"),
         ],
         status=_onset_attribution_status(metrics, fusion_available, attribution_enabled),
         link="/settings/config#localization",
@@ -510,6 +528,12 @@ def build_pipeline_graph(
             _param("Type", settings.beamformer_type, "beamformer_type"),
             _param("Diagonal loading", float(settings.mvdr_diagonal_loading), "mvdr_diagonal_loading"),
             _param("Cross-node beam", bool(settings.cross_node_beam_enabled), "cross_node_beam_enabled"),
+            _param(
+                "High band: reference mic",
+                bool(settings.classifier_render_high_band_reference_mic_enabled),
+                "classifier_render_high_band_reference_mic_enabled",
+            ),
+            *_settings_params(settings, _FRONT_END_FIDELITY_BEAMFORM_PARAM_SPECS),
         ],
         status=(
             _beam_status(metrics, fusion_available)
@@ -591,6 +615,7 @@ def build_pipeline_graph(
             *_field_mode_tracker_params(tc, settings),
             *_field_mode_entity_params(settings),  # Field Mode W3-entity
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_TRACKING_PARAM_SPECS),
+            *_settings_params(settings, _FAST_TARGET_TRACKING_PARAM_SPECS),  # use-case plan 0B
         ],
         status=_track_status(metrics, fusion_available),
         link="/settings/config#tracking",
@@ -745,6 +770,75 @@ _LOCALIZATION_OVERHAUL_TRACKING_PARAM_SPECS: tuple[tuple[str, str, str], ...] = 
 )
 _LOCALIZATION_OVERHAUL_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Point-network clip", "point_network_clip_classification_enabled", ""),
+)
+# --- use-case plan 0A --- detector families, event clips, score pooling
+_DETECTOR_FAMILY_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Impulse family", "localization_impulse_family_enabled", ""),
+    ("Sustained narrowband family", "localization_sustained_narrowband_family_enabled", ""),
+    ("Continuous-source cadence", "localization_continuous_source_cadence_enabled", ""),
+    ("Family policy overrides", "localization_detector_family_policies", ""),
+)
+# --- use-case Wave 4 --- front-end fidelity (core/front_end_fidelity_settings.py)
+_FRONT_END_FIDELITY_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Raw frames pcm24le", "raw_audio_frame_pcm24le_enabled", ""),
+    ("Reported GPS position fix", "reported_position_fix_enabled", ""),
+    ("GPS UERE (HDOP x)", "position_fix_gps_uere_m", " m"),
+    ("Stationary std floor", "position_fix_stationary_std_floor_m", " m"),
+    ("KDE admission max sigma", "position_fix_kde_admission_max_sigma_m", " m"),
+)
+_FRONT_END_FIDELITY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Timeline rate fit", "localization_timeline_rate_fit_enabled", ""),
+    ("Measured residual uncertainty", "localization_clock_measured_residual_uncertainty_enabled", ""),
+    ("Shared sound speed", "shared_sound_speed_enabled", ""),
+)
+_FRONT_END_FIDELITY_BEAMFORM_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Render f32le", "classifier_render_f32le_enabled", ""),
+)
+# --- use-case Wave 2 integration --- omni relative gate (2E), node state reset
+_WAVE2_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Omni relative gate", "omni_scan_noise_floor_relative_enabled", ""),
+    ("Omni relative bar", "omni_scan_relative_db", " dB"),
+    ("Node trigger state reset", "dsp_stream_inactivity_evict_seconds", " s"),
+)
+# Bearing fusion timing (2F), shown on the localization stage.
+_WAVE2_LOCALIZATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Bearing fusion", "multi_node_bearing_fusion_enabled", ""),
+    ("Bearing propagation margin", "multi_node_bearing_propagation_margin_seconds", " s"),
+    ("Bearing max propagation window", "multi_node_bearing_maximum_propagation_window_seconds", " s"),
+    ("Bearing source speed std", "multi_node_bearing_assumed_source_speed_std_mps", " m/s"),
+    ("Bearing max emission spread", "multi_node_bearing_maximum_emission_spread_seconds", " s"),
+)
+_DETECTOR_FAMILY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Recent event solves kept", "localization_recent_event_solve_ledger_max_entries", ""),
+)
+_DETECTOR_FAMILY_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Event clips", "classifier_event_clip_enabled", ""),
+    ("Event clip length", "classifier_event_clip_seconds", " s"),
+    ("Event clip pre-onset", "classifier_event_clip_pre_onset_seconds", " s"),
+    ("Event clip min interval", "classifier_event_clip_min_interval_seconds", " s"),
+    ("Score pooling", "classifier_score_pooling", ""),
+    # Use-case plan 3E (core/continuous_classifier_clip_settings.py).
+    ("Continuous clips", "classifier_continuous_clip_enabled", ""),
+    ("Continuous clip min interval", "classifier_continuous_clip_min_interval_seconds", " s"),
+    ("Drone head min winning frames", "drone_head_min_winning_frame_count", ""),
+)
+# --- use-case plan 0B --- fast-target tracking + live track publishing
+# (core/fast_target_tracking_settings.py)
+_FAST_TARGET_TRACKING_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Two-point velocity init", "tracking_two_point_velocity_initialization_enabled", ""),
+    ("Aerial category", "tracking_aerial_category_enabled", ""),
+    ("Stale (aerial)", "track_stale_seconds_aerial", " s"),
+    ("Process noise (aerial)", "kalman_process_noise_aerial", ""),
+    ("Speed-aware gate", "tracking_speed_aware_association_gate_enabled", ""),
+    ("Speed-aware gate scale", "tracking_speed_aware_association_gate_scale", ""),
+    ("Live track publishing", "live_track_publishing_enabled", ""),
+    ("Provisional tracks visible", "live_track_provisional_tracks_visible_enabled", ""),
+    ("Two-point max birth speed", "tracking_two_point_velocity_initialization_max_birth_speed_mps", " m/s"),
+    ("Two-point max pairing gap", "tracking_two_point_velocity_initialization_max_pairing_seconds", " s"),
+    ("Live publish min interval", "live_track_publish_min_interval_seconds", " s"),
+    ("Live track stale after", "live_track_stale_after_seconds", " s"),
+    ("Live removal sweep", "live_track_removal_sweep_interval_seconds", " s"),
+    ("Live publish queue", "live_track_publish_queue_max_items", ""),
 )
 
 
@@ -941,7 +1035,7 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
     health = "ok" if fusion_available else "unknown"
     source_label = settings.classification_audio_source
 
-    ctx_order = [CONTEXT_DETECTION_TRIGGER, CONTEXT_LOCALIZED_RENDER, CONTEXT_OMNI_CONTINUOUS]
+    ctx_order = [CONTEXT_DETECTION_TRIGGER, CONTEXT_LOCALIZED_RENDER, CONTEXT_OMNI_CONTINUOUS, CONTEXT_CONTINUOUS_CLIP]
 
     # Members (deduped across contexts). The phone-only field_phone context is
     # never executed by the server, so its members get no server cards.
@@ -1029,6 +1123,16 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
                         label=label,
                         edge_id=f"{gate_id}->{target}:omni_continuous",
                     )
+            elif ctx_name == CONTEXT_CONTINUOUS_CLIP:
+                # Plan 3E: short clips cut beside continuous-source cadence solves.
+                add_edge(
+                    beam_id,
+                    target,
+                    kind="audio",
+                    label=label,
+                    active=bool(settings.classifier_continuous_clip_enabled),
+                    edge_id=f"{beam_id}->{target}:continuous_clip",
+                )
 
     # Chain edges (embedding).
     for chain in routing.chains:
@@ -1134,6 +1238,7 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
         params=[
             _param("Ordering", priority_enabled, "classification_priority_enabled"),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_CLASSIFICATION_PARAM_SPECS),
+            *_settings_params(settings, _DETECTOR_FAMILY_CLASSIFICATION_PARAM_SPECS),
             _param(
                 "Track radius",
                 float(settings.classification_priority_track_radius_m),
@@ -1292,6 +1397,26 @@ def _tdoa_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:
             _param("Last pair count", int(metrics.get("last_cross_node_pair_count") or 0)),
         ],
     )
+
+
+def _solve_status_with_detection_funnel(
+    solve_status: PipelineStageStatus,
+    *,
+    fusion_available: bool,
+    active_pipeline: str,
+    fusion_status: dict | None,
+    sidecar_dsp_status: dict | None,
+) -> PipelineStageStatus:
+    """Plan 5B funnel totals (trigger → solve → classify → rules) on the solve card."""
+    if not fusion_available:
+        return solve_status
+    funnel_view = detection_funnel_for_graph(
+        active_pipeline=active_pipeline,
+        fusion_status=fusion_status,
+        sidecar_dsp_status=sidecar_dsp_status,
+    )
+    solve_status.metrics.extend(detection_funnel_status_metrics(funnel_view))
+    return solve_status
 
 
 def _solve_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:

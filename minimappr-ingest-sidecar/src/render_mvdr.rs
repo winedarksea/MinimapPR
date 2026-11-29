@@ -60,7 +60,7 @@ pub struct MvdrRenderConfig {
 
 pub const MVDR_RENDER_CONFIG: MvdrRenderConfig = MvdrRenderConfig {
     stft_frame_samples: 512,
-    speed_of_sound_mps: 343.2,
+    speed_of_sound_mps: minimappr_core::dsp_math::SPEED_OF_SOUND_MPS_F64,
     default_diagonal_loading_trace_relative: 1e-2,
     absolute_loading_floor: 1e-12,
     default_covariance_window_s: 0.5,

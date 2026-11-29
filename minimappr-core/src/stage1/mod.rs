@@ -7,11 +7,15 @@
 pub mod band_analyzer;
 pub mod band_history;
 pub mod configuration;
+// Use-case plan 2B (pre-declared by 0A): Stage 1 configuration at any sample rate.
+pub mod configuration_at_sample_rate;
 pub mod detector;
 pub mod noise_fill;
 pub mod noise_floor;
 // W4-port-server-track (S5): per-node noise-floor-relative trigger.
 pub mod noise_floor_relative_trigger;
+// Use-case plan 2A (pre-declared by 0A): impulse short-block sub-decision.
+pub mod short_block_excess_decision;
 
 pub use configuration::{Stage1Configuration, Stage1DetectionMode};
 pub use detector::{

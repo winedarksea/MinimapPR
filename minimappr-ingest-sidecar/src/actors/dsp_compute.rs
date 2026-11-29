@@ -3,16 +3,26 @@ use serde_json::{Map, Value};
 use tracing::warn;
 
 use crate::{
+    dsp_detection_funnel_counters::record_detection_funnel,
     dsp_render_output::{
         compute_render_bytes, write_render_to_cache, RenderComputeRequest, RenderMeta,
     },
     dsp_worker::{
         consume_manifest_standalone, dispatch_classification_result_standalone,
-        render_coverage_json, source_manifest_was_persisted, ComputePayload, PairTdoa,
+        render_coverage_json, source_manifest_was_persisted, ComputePayload, DspWorkerState,
+        PairTdoa,
     },
     localization_solve_provenance::{localization_manifest_payload, localization_result_manifest},
+    manifests::DspManifest,
     srp_phat::{SrpPhatEvaluation, SrpPhatLocalization},
 };
+
+use super::dsp_compute_onset_clusters::{
+    compute_onset_cluster_window, publish_onset_cluster_manifests, OnsetClusterComputeOutput,
+};
+
+/// Results kept in `DspWorkerState::recent_results` without an SSE publisher.
+const RECENT_RESULTS_MAX_LEN: usize = 50;
 
 #[path = "dsp_compute_srp_solve.rs"]
 mod dsp_compute_srp_solve;
@@ -21,7 +31,17 @@ pub(crate) use dsp_compute_srp_solve::COMPUTED_SRP_SOLVE_IDS;
 use dsp_compute_srp_solve::{max_window_rms, solve_srp_phat};
 
 /// Intermediate result passed from the sync CPU math phase to the async I/O phase.
-pub(crate) struct ComputeMathResult {
+pub(crate) enum ComputeMathResult {
+    /// The SRP solve and/or classifier render of a manifest.
+    Srp(SrpComputeMathResult),
+    /// An onset analysis window: one localization_result per cluster.
+    OnsetClusters {
+        payload: ComputePayload,
+        output: OnsetClusterComputeOutput,
+    },
+}
+
+pub(crate) struct SrpComputeMathResult {
     pub(crate) payload: ComputePayload,
     pub(crate) localization: SrpPhatLocalization,
     pub(crate) pair_tdoas: Vec<PairTdoa>,
@@ -41,6 +61,13 @@ pub(crate) struct ComputeMathResult {
 /// Performs SRP-PHAT and PCM rendering synchronously. All I/O is deferred to
 /// `run_io`, which is spawned onto the Tokio runtime after this returns.
 pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
+    if let Some(output) = compute_onset_cluster_window(&payload) {
+        return ComputeMathResult::OnsetClusters { payload, output };
+    }
+    ComputeMathResult::Srp(run_srp_math(payload))
+}
+
+fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
     let localization_evaluation = if payload.run_srp && payload.channel_states.len() >= 4 {
         // A covering render repeats its event's solve on the same inputs, so
         // the evaluation is computed once per solve (`dsp_covered_event_solve`).
@@ -78,6 +105,17 @@ pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
 
     let pair_tdoas = localization_evaluation.pair_tdoas;
     let localization = localization_evaluation.localization;
+    // Same attempt definition as `total_localization_attempts`: a repeated
+    // event solve (event/continuous clip) is not a second attempt.
+    if payload.run_srp && !payload.repeats_published_event_solve() {
+        record_detection_funnel(payload.diagnostics.as_ref(), |funnel| {
+            funnel.record_solve_outcome(
+                &localization.resolved_algorithm,
+                localization.confidence,
+                payload.config.min_localization_confidence,
+            )
+        });
+    }
 
     let fallback_reason = if let Some(ref reason) = payload.omni_fallback_reason {
         Some(reason.clone())
@@ -122,6 +160,7 @@ pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
                 render_start_ns: payload.classifier_render_start_ns,
                 render_end_ns: payload.classifier_render_end_ns,
             });
+            let meta = meta.with_classifier_clip(payload.classifier_render_clip());
             // Concealment only changes windows with missing spans; with none,
             // the listenable render is the canonical one, so it is not redone.
             let listenable_bytes =
@@ -156,7 +195,7 @@ pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
     }))
     .ok();
 
-    ComputeMathResult {
+    SrpComputeMathResult {
         payload,
         localization,
         pair_tdoas,
@@ -171,7 +210,16 @@ pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
 /// Async I/O phase: build manifests, broadcast via SSE, forward to ClassificationWorker.
 /// No disk writes for memory-path (channel-delivered) manifests.
 pub async fn run_io(result: ComputeMathResult) {
-    let ComputeMathResult {
+    match result {
+        ComputeMathResult::Srp(srp_result) => run_srp_io(srp_result).await,
+        ComputeMathResult::OnsetClusters { payload, output } => {
+            publish_onset_cluster_manifests(&payload, output).await
+        }
+    }
+}
+
+async fn run_srp_io(result: SrpComputeMathResult) {
+    let SrpComputeMathResult {
         mut payload,
         localization,
         pair_tdoas,
@@ -260,6 +308,7 @@ pub async fn run_io(result: ComputeMathResult) {
             &payload.classification_tx,
             &payload.state,
             raw_render_b64.clone(),
+            payload.diagnostics.as_ref(),
         )
         .await
     } else {
@@ -312,7 +361,7 @@ pub async fn run_io(result: ComputeMathResult) {
             || localization
                 .resolved_algorithm
                 .starts_with("srp_phat_degraded");
-        if real_localization {
+        if real_localization && !payload.repeats_published_event_solve() {
             st.total_tdoa_results += 1;
         }
         if let Some(ref m) = published {
@@ -336,23 +385,20 @@ pub async fn run_io(result: ComputeMathResult) {
         }
     } else {
         let mut st = payload.state.write().await;
-        if let Some(ref pending) = render_pending {
-            st.recent_results.push(pending.clone());
-            if st.recent_results.len() > 50 {
-                st.recent_results.remove(0);
-            }
-            if let Some(ref m) = published {
-                st.recent_results.push(m.clone());
-                if st.recent_results.len() > 50 {
-                    st.recent_results.remove(0);
-                }
-            }
-        } else if let Some(ref m) = published {
-            st.recent_results.push(m.clone());
-            if st.recent_results.len() > 50 {
-                st.recent_results.remove(0);
-            }
+        if let Some(pending) = render_pending {
+            push_recent_result(&mut st, pending);
         }
+        if let Some(m) = published {
+            push_recent_result(&mut st, m);
+        }
+    }
+}
+
+/// Without an SSE publisher, results land in a bounded ring for the API.
+pub(crate) fn push_recent_result(state: &mut DspWorkerState, manifest: DspManifest) {
+    state.recent_results.push(manifest);
+    if state.recent_results.len() > RECENT_RESULTS_MAX_LEN {
+        state.recent_results.remove(0);
     }
 }
 

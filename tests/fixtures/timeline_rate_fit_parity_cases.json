@@ -1,0 +1,2700 @@
+{
+ "description": "Fitted-rate timeline (use-case plan 4F): minimappr-core sample_timeline_mapping.rs / timeline_rate_fit.rs and minimappr/core/sample_timeline_mapping.py / timeline_rate_fit.py must agree to the nanosecond. Frames are generated: frame k (unless lost) starts at start_sample_index + k*frame_samples with packet time start_time_ns + elapsed_ns_for_sample_delta(k*frame_samples, rate, true_rate_offset_ppb) + jitter_ns_cycle[k % len] + late extra. expect lists every non-null fitter outcome (frame = the frame that closed a bucket). Policy defaults to the TimelineRateFitPolicy defaults. Regenerate with the Python implementation if the contract changes.",
+ "mapping_cases": [
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": 0,
+   "sample_rate_hz": 16000,
+   "rate_offset_ppb": 0,
+   "sample_index": 512,
+   "expect_time_ns": 1764000000032000000,
+   "time_ns": 1764000000031999999,
+   "expect_sample_index": 512
+  },
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": 1000,
+   "sample_rate_hz": 44100,
+   "rate_offset_ppb": 0,
+   "sample_index": -12345,
+   "expect_time_ns": 1763999999697392290,
+   "time_ns": 1763999999999999993,
+   "expect_sample_index": 1000
+  },
+  {
+   "origin_time_ns": 1764000000000000123,
+   "origin_sample_index": 7,
+   "sample_rate_hz": 7,
+   "rate_offset_ppb": 0,
+   "sample_index": 10,
+   "expect_time_ns": 1764000000428571552,
+   "time_ns": 1764000000500000000,
+   "expect_sample_index": 10
+  },
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": 0,
+   "sample_rate_hz": 16000,
+   "rate_offset_ppb": 20000,
+   "sample_index": 960000,
+   "expect_time_ns": 1764000060001200000,
+   "time_ns": 1764000060001200000,
+   "expect_sample_index": 960000
+  },
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": 0,
+   "sample_rate_hz": 16000,
+   "rate_offset_ppb": 20000,
+   "sample_index": -960000,
+   "expect_time_ns": 1763999939998800000,
+   "time_ns": 1763999939998800000,
+   "expect_sample_index": -960000
+  },
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": 555,
+   "sample_rate_hz": 48000,
+   "rate_offset_ppb": -35000,
+   "sample_index": 2880555,
+   "expect_time_ns": 1764000059997900000,
+   "time_ns": 1764000059997900001,
+   "expect_sample_index": 2880555
+  },
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": 0,
+   "sample_rate_hz": 11025,
+   "rate_offset_ppb": 199999,
+   "sample_index": 1,
+   "expect_time_ns": 1764000000000090721,
+   "time_ns": 1764000000000090720,
+   "expect_sample_index": 1
+  },
+  {
+   "origin_time_ns": 1764000000000000000,
+   "origin_sample_index": -77,
+   "sample_rate_hz": 96000,
+   "rate_offset_ppb": -200000,
+   "sample_index": 96000000,
+   "expect_time_ns": 1764000999800801923,
+   "time_ns": 1764000999800000000,
+   "expect_sample_index": 95999923
+  },
+  {
+   "origin_time_ns": 0,
+   "origin_sample_index": 0,
+   "sample_rate_hz": 8000,
+   "rate_offset_ppb": 1,
+   "sample_index": 3,
+   "expect_time_ns": 375000,
+   "time_ns": 375,
+   "expect_sample_index": 0
+  },
+  {
+   "origin_time_ns": 0,
+   "origin_sample_index": 0,
+   "sample_rate_hz": 8000,
+   "rate_offset_ppb": -1,
+   "sample_index": -3,
+   "expect_time_ns": -375000,
+   "time_ns": -375,
+   "expect_sample_index": 0
+  }
+ ],
+ "fit_cases": [
+  {
+   "name": "20 ppm fast crystal under 1 ms frame jitter",
+   "frames": {
+    "sample_rate_hz": 16000,
+    "frame_samples": 4000,
+    "frame_count": 360,
+    "start_sample_index": 0,
+    "start_time_ns": 1764000000000000000,
+    "true_rate_offset_ppb": 20000,
+    "jitter_ns_cycle": [
+     0,
+     700000,
+     -400000,
+     950000,
+     -800000,
+     120000,
+     -60000
+    ]
+   },
+   "expect": [
+    {
+     "frame": 4,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 8,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 12,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 16,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 20,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 24,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 28,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 32,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 36,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 40,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 44,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 48,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 52,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 56,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 60,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 64,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 68,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 72,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 76,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 80,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 84,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 88,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 92,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 96,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 100,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 104,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 108,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 112,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 116,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 120,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 124,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19488,
+     "origin_sample_index": 484000,
+     "origin_time_ns": 1764000030250456047
+    },
+    {
+     "frame": 128,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20345,
+     "origin_sample_index": 504000,
+     "origin_time_ns": 1764000031500498545
+    },
+    {
+     "frame": 132,
+     "outcome": "fitted",
+     "rate_offset_ppb": 18936,
+     "origin_sample_index": 512000,
+     "origin_time_ns": 1764000032000478421
+    },
+    {
+     "frame": 136,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19445,
+     "origin_sample_index": 528000,
+     "origin_time_ns": 1764000033000508645
+    },
+    {
+     "frame": 140,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19895,
+     "origin_sample_index": 556000,
+     "origin_time_ns": 1764000034750553172
+    },
+    {
+     "frame": 144,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20524,
+     "origin_sample_index": 560000,
+     "origin_time_ns": 1764000035000572908
+    },
+    {
+     "frame": 148,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20809,
+     "origin_sample_index": 584000,
+     "origin_time_ns": 1764000036500610689
+    },
+    {
+     "frame": 152,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19675,
+     "origin_sample_index": 596000,
+     "origin_time_ns": 1764000037250597944
+    },
+    {
+     "frame": 156,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20246,
+     "origin_sample_index": 616000,
+     "origin_time_ns": 1764000038500637296
+    },
+    {
+     "frame": 160,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19283,
+     "origin_sample_index": 624000,
+     "origin_time_ns": 1764000039000622225
+    },
+    {
+     "frame": 164,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19622,
+     "origin_sample_index": 640000,
+     "origin_time_ns": 1764000040000650593
+    },
+    {
+     "frame": 168,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19927,
+     "origin_sample_index": 668000,
+     "origin_time_ns": 1764000041750693475
+    },
+    {
+     "frame": 172,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20370,
+     "origin_sample_index": 672000,
+     "origin_time_ns": 1764000042000710921
+    },
+    {
+     "frame": 176,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20579,
+     "origin_sample_index": 696000,
+     "origin_time_ns": 1764000043500747580
+    },
+    {
+     "frame": 180,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19776,
+     "origin_sample_index": 708000,
+     "origin_time_ns": 1764000044250739188
+    },
+    {
+     "frame": 184,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20184,
+     "origin_sample_index": 728000,
+     "origin_time_ns": 1764000045500776354
+    },
+    {
+     "frame": 188,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19485,
+     "origin_sample_index": 736000,
+     "origin_time_ns": 1764000046000764891
+    },
+    {
+     "frame": 192,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19726,
+     "origin_sample_index": 752000,
+     "origin_time_ns": 1764000047000791969
+    },
+    {
+     "frame": 196,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19947,
+     "origin_sample_index": 780000,
+     "origin_time_ns": 1764000048750833692
+    },
+    {
+     "frame": 200,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20275,
+     "origin_sample_index": 784000,
+     "origin_time_ns": 1764000049000849463
+    },
+    {
+     "frame": 204,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20435,
+     "origin_sample_index": 808000,
+     "origin_time_ns": 1764000050500885281
+    },
+    {
+     "frame": 208,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19836,
+     "origin_sample_index": 820000,
+     "origin_time_ns": 1764000051250880064
+    },
+    {
+     "frame": 212,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20143,
+     "origin_sample_index": 840000,
+     "origin_time_ns": 1764000052500915623
+    },
+    {
+     "frame": 216,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19612,
+     "origin_sample_index": 848000,
+     "origin_time_ns": 1764000053000906861
+    },
+    {
+     "frame": 220,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19792,
+     "origin_sample_index": 864000,
+     "origin_time_ns": 1764000054000932995
+    },
+    {
+     "frame": 224,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19959,
+     "origin_sample_index": 892000,
+     "origin_time_ns": 1764000055750973855
+    },
+    {
+     "frame": 228,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20213,
+     "origin_sample_index": 896000,
+     "origin_time_ns": 1764000056000988349
+    },
+    {
+     "frame": 232,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20338,
+     "origin_sample_index": 920000,
+     "origin_time_ns": 1764000057501023512
+    },
+    {
+     "frame": 236,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19875,
+     "origin_sample_index": 932000,
+     "origin_time_ns": 1764000058251020713
+    },
+    {
+     "frame": 240,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20114,
+     "origin_sample_index": 952000,
+     "origin_time_ns": 1764000059501055040
+    },
+    {
+     "frame": 244,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19697,
+     "origin_sample_index": 960000,
+     "origin_time_ns": 1764000060001048378
+    },
+    {
+     "frame": 248,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20063,
+     "origin_sample_index": 976000,
+     "origin_time_ns": 1764000061001078262
+    },
+    {
+     "frame": 252,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19916,
+     "origin_sample_index": 1004000,
+     "origin_time_ns": 1764000062751113135
+    },
+    {
+     "frame": 256,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20139,
+     "origin_sample_index": 1008000,
+     "origin_time_ns": 1764000063001127067
+    },
+    {
+     "frame": 260,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20061,
+     "origin_sample_index": 1032000,
+     "origin_time_ns": 1764000064501158150
+    },
+    {
+     "frame": 264,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19751,
+     "origin_sample_index": 1044000,
+     "origin_time_ns": 1764000065251158333
+    },
+    {
+     "frame": 268,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19986,
+     "origin_sample_index": 1064000,
+     "origin_time_ns": 1764000066501192523
+    },
+    {
+     "frame": 272,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19697,
+     "origin_sample_index": 1072000,
+     "origin_time_ns": 1764000067001188378
+    },
+    {
+     "frame": 276,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20063,
+     "origin_sample_index": 1088000,
+     "origin_time_ns": 1764000068001218262
+    },
+    {
+     "frame": 280,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19916,
+     "origin_sample_index": 1116000,
+     "origin_time_ns": 1764000069751253135
+    },
+    {
+     "frame": 284,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20139,
+     "origin_sample_index": 1120000,
+     "origin_time_ns": 1764000070001267067
+    },
+    {
+     "frame": 288,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20061,
+     "origin_sample_index": 1144000,
+     "origin_time_ns": 1764000071501298150
+    },
+    {
+     "frame": 292,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19751,
+     "origin_sample_index": 1156000,
+     "origin_time_ns": 1764000072251298333
+    },
+    {
+     "frame": 296,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19986,
+     "origin_sample_index": 1176000,
+     "origin_time_ns": 1764000073501332523
+    },
+    {
+     "frame": 300,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19697,
+     "origin_sample_index": 1184000,
+     "origin_time_ns": 1764000074001328378
+    },
+    {
+     "frame": 304,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20063,
+     "origin_sample_index": 1200000,
+     "origin_time_ns": 1764000075001358262
+    },
+    {
+     "frame": 308,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19916,
+     "origin_sample_index": 1228000,
+     "origin_time_ns": 1764000076751393135
+    },
+    {
+     "frame": 312,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20139,
+     "origin_sample_index": 1232000,
+     "origin_time_ns": 1764000077001407067
+    },
+    {
+     "frame": 316,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20061,
+     "origin_sample_index": 1256000,
+     "origin_time_ns": 1764000078501438150
+    },
+    {
+     "frame": 320,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19751,
+     "origin_sample_index": 1268000,
+     "origin_time_ns": 1764000079251438333
+    },
+    {
+     "frame": 324,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19986,
+     "origin_sample_index": 1288000,
+     "origin_time_ns": 1764000080501472523
+    },
+    {
+     "frame": 328,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19697,
+     "origin_sample_index": 1296000,
+     "origin_time_ns": 1764000081001468378
+    },
+    {
+     "frame": 332,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20063,
+     "origin_sample_index": 1312000,
+     "origin_time_ns": 1764000082001498262
+    },
+    {
+     "frame": 336,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19916,
+     "origin_sample_index": 1340000,
+     "origin_time_ns": 1764000083751533135
+    },
+    {
+     "frame": 340,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20139,
+     "origin_sample_index": 1344000,
+     "origin_time_ns": 1764000084001547067
+    },
+    {
+     "frame": 344,
+     "outcome": "fitted",
+     "rate_offset_ppb": 20061,
+     "origin_sample_index": 1368000,
+     "origin_time_ns": 1764000085501578150
+    },
+    {
+     "frame": 348,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19751,
+     "origin_sample_index": 1380000,
+     "origin_time_ns": 1764000086251578333
+    },
+    {
+     "frame": 352,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19986,
+     "origin_sample_index": 1400000,
+     "origin_time_ns": 1764000087501612523
+    },
+    {
+     "frame": 356,
+     "outcome": "fitted",
+     "rate_offset_ppb": 19697,
+     "origin_sample_index": 1408000,
+     "origin_time_ns": 1764000088001608378
+    }
+   ]
+  },
+  {
+   "name": "-35 ppm at 48 kHz with lost frames and one late frame",
+   "frames": {
+    "sample_rate_hz": 48000,
+    "frame_samples": 12000,
+    "frame_count": 300,
+    "start_sample_index": 123456789,
+    "start_time_ns": 1764000000987654321,
+    "true_rate_offset_ppb": -35000,
+    "jitter_ns_cycle": [
+     0,
+     700000,
+     -400000,
+     950000,
+     -800000,
+     120000,
+     -60000
+    ],
+    "lost_frames": [
+     40,
+     41,
+     42,
+     43,
+     44,
+     45,
+     46,
+     47
+    ],
+    "late_frames": [
+     {
+      "frame": 101,
+      "extra_ns": 6000000
+     }
+    ]
+   },
+   "expect": [
+    {
+     "frame": 4,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 8,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 12,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 16,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 20,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 24,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 28,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 32,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 36,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 48,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 52,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 56,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 60,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 64,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 68,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 72,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 76,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 80,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 84,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 88,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 92,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 96,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 100,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 104,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 108,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 112,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 116,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 120,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 124,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35713,
+     "origin_sample_index": 124908789,
+     "origin_time_ns": 1764000031236447880
+    },
+    {
+     "frame": 128,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34863,
+     "origin_sample_index": 124968789,
+     "origin_time_ns": 1764000032486421256
+    },
+    {
+     "frame": 132,
+     "outcome": "fitted",
+     "rate_offset_ppb": -36275,
+     "origin_sample_index": 124992789,
+     "origin_time_ns": 1764000032986373438
+    },
+    {
+     "frame": 136,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35768,
+     "origin_sample_index": 125040789,
+     "origin_time_ns": 1764000033986348398
+    },
+    {
+     "frame": 140,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35317,
+     "origin_sample_index": 125124789,
+     "origin_time_ns": 1764000035736296298
+    },
+    {
+     "frame": 144,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34687,
+     "origin_sample_index": 125136789,
+     "origin_time_ns": 1764000035986302234
+    },
+    {
+     "frame": 148,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34398,
+     "origin_sample_index": 125208789,
+     "origin_time_ns": 1764000037486257237
+    },
+    {
+     "frame": 152,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35538,
+     "origin_sample_index": 125244789,
+     "origin_time_ns": 1764000038236203106
+    },
+    {
+     "frame": 156,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34959,
+     "origin_sample_index": 125304789,
+     "origin_time_ns": 1764000039486173528
+    },
+    {
+     "frame": 160,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35927,
+     "origin_sample_index": 125328789,
+     "origin_time_ns": 1764000039986130887
+    },
+    {
+     "frame": 164,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35583,
+     "origin_sample_index": 125376789,
+     "origin_time_ns": 1764000040986104139
+    },
+    {
+     "frame": 168,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35270,
+     "origin_sample_index": 125460789,
+     "origin_time_ns": 1764000042736050541
+    },
+    {
+     "frame": 172,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34819,
+     "origin_sample_index": 125472789,
+     "origin_time_ns": 1764000042986054310
+    },
+    {
+     "frame": 176,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34604,
+     "origin_sample_index": 125544789,
+     "origin_time_ns": 1764000044486008311
+    },
+    {
+     "frame": 180,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35414,
+     "origin_sample_index": 125580789,
+     "origin_time_ns": 1764000045235958563
+    },
+    {
+     "frame": 184,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34996,
+     "origin_sample_index": 125640789,
+     "origin_time_ns": 1764000046485926910
+    },
+    {
+     "frame": 188,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35701,
+     "origin_sample_index": 125664789,
+     "origin_time_ns": 1764000046985887888
+    },
+    {
+     "frame": 192,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35453,
+     "origin_sample_index": 125712789,
+     "origin_time_ns": 1764000047985859931
+    },
+    {
+     "frame": 196,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35225,
+     "origin_sample_index": 125796789,
+     "origin_time_ns": 1764000049735805261
+    },
+    {
+     "frame": 200,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34887,
+     "origin_sample_index": 125808789,
+     "origin_time_ns": 1764000049985807407
+    },
+    {
+     "frame": 204,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34721,
+     "origin_sample_index": 125880789,
+     "origin_time_ns": 1764000051485760635
+    },
+    {
+     "frame": 208,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35326,
+     "origin_sample_index": 125916789,
+     "origin_time_ns": 1764000052235714062
+    },
+    {
+     "frame": 212,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35011,
+     "origin_sample_index": 125976789,
+     "origin_time_ns": 1764000053485680861
+    },
+    {
+     "frame": 216,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35547,
+     "origin_sample_index": 126000789,
+     "origin_time_ns": 1764000053985644536
+    },
+    {
+     "frame": 220,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35360,
+     "origin_sample_index": 126048789,
+     "origin_time_ns": 1764000054985615675
+    },
+    {
+     "frame": 224,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35186,
+     "origin_sample_index": 126132789,
+     "origin_time_ns": 1764000056735560196
+    },
+    {
+     "frame": 228,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34925,
+     "origin_sample_index": 126144789,
+     "origin_time_ns": 1764000056985561082
+    },
+    {
+     "frame": 232,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34793,
+     "origin_sample_index": 126216789,
+     "origin_time_ns": 1764000058485513695
+    },
+    {
+     "frame": 236,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35263,
+     "origin_sample_index": 126252789,
+     "origin_time_ns": 1764000059235469540
+    },
+    {
+     "frame": 240,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35016,
+     "origin_sample_index": 126312789,
+     "origin_time_ns": 1764000060485435139
+    },
+    {
+     "frame": 244,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35438,
+     "origin_sample_index": 126336789,
+     "origin_time_ns": 1764000060985400908
+    },
+    {
+     "frame": 248,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35061,
+     "origin_sample_index": 126384789,
+     "origin_time_ns": 1764000061985375843
+    },
+    {
+     "frame": 252,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35246,
+     "origin_sample_index": 126468789,
+     "origin_time_ns": 1764000063735313639
+    },
+    {
+     "frame": 256,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35012,
+     "origin_sample_index": 126480789,
+     "origin_time_ns": 1764000063985314059
+    },
+    {
+     "frame": 260,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35125,
+     "origin_sample_index": 126552789,
+     "origin_time_ns": 1764000065485261836
+    },
+    {
+     "frame": 264,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35451,
+     "origin_sample_index": 126588789,
+     "origin_time_ns": 1764000066235220442
+    },
+    {
+     "frame": 268,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35199,
+     "origin_sample_index": 126648789,
+     "origin_time_ns": 1764000067485186069
+    },
+    {
+     "frame": 272,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35503,
+     "origin_sample_index": 126672789,
+     "origin_time_ns": 1764000067985154159
+    },
+    {
+     "frame": 276,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35111,
+     "origin_sample_index": 126720789,
+     "origin_time_ns": 1764000068985129429
+    },
+    {
+     "frame": 280,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35311,
+     "origin_sample_index": 126804789,
+     "origin_time_ns": 1764000070735066809
+    },
+    {
+     "frame": 284,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35066,
+     "origin_sample_index": 126816789,
+     "origin_time_ns": 1764000070985067517
+    },
+    {
+     "frame": 288,
+     "outcome": "fitted",
+     "rate_offset_ppb": -34939,
+     "origin_sample_index": 126888789,
+     "origin_time_ns": 1764000072485019971
+    },
+    {
+     "frame": 292,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35249,
+     "origin_sample_index": 126924789,
+     "origin_time_ns": 1764000073234978904
+    },
+    {
+     "frame": 296,
+     "outcome": "fitted",
+     "rate_offset_ppb": -35014,
+     "origin_sample_index": 126984789,
+     "origin_time_ns": 1764000074484944344
+    }
+   ]
+  },
+  {
+   "name": "zero rate offset without jitter fits exactly zero",
+   "frames": {
+    "sample_rate_hz": 16000,
+    "frame_samples": 8000,
+    "frame_count": 140,
+    "start_sample_index": 0,
+    "start_time_ns": 1764000000000000000,
+    "true_rate_offset_ppb": 0,
+    "jitter_ns_cycle": [
+     0
+    ]
+   },
+   "expect": [
+    {
+     "frame": 2,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 4,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 6,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 8,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 10,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 12,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 14,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 16,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 18,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 20,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 22,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 24,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 26,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 28,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 30,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 32,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 34,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 36,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 38,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 40,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 42,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 44,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 46,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 48,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 50,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 52,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 54,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 56,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 58,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 60,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 62,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 480000,
+     "origin_time_ns": 1764000030000000000
+    },
+    {
+     "frame": 64,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 496000,
+     "origin_time_ns": 1764000031000000000
+    },
+    {
+     "frame": 66,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 512000,
+     "origin_time_ns": 1764000032000000000
+    },
+    {
+     "frame": 68,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 528000,
+     "origin_time_ns": 1764000033000000000
+    },
+    {
+     "frame": 70,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 544000,
+     "origin_time_ns": 1764000034000000000
+    },
+    {
+     "frame": 72,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 560000,
+     "origin_time_ns": 1764000035000000000
+    },
+    {
+     "frame": 74,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 576000,
+     "origin_time_ns": 1764000036000000000
+    },
+    {
+     "frame": 76,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 592000,
+     "origin_time_ns": 1764000037000000000
+    },
+    {
+     "frame": 78,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 608000,
+     "origin_time_ns": 1764000038000000000
+    },
+    {
+     "frame": 80,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 624000,
+     "origin_time_ns": 1764000039000000000
+    },
+    {
+     "frame": 82,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 640000,
+     "origin_time_ns": 1764000040000000000
+    },
+    {
+     "frame": 84,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 656000,
+     "origin_time_ns": 1764000041000000000
+    },
+    {
+     "frame": 86,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 672000,
+     "origin_time_ns": 1764000042000000000
+    },
+    {
+     "frame": 88,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 688000,
+     "origin_time_ns": 1764000043000000000
+    },
+    {
+     "frame": 90,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 704000,
+     "origin_time_ns": 1764000044000000000
+    },
+    {
+     "frame": 92,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 720000,
+     "origin_time_ns": 1764000045000000000
+    },
+    {
+     "frame": 94,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 736000,
+     "origin_time_ns": 1764000046000000000
+    },
+    {
+     "frame": 96,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 752000,
+     "origin_time_ns": 1764000047000000000
+    },
+    {
+     "frame": 98,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 768000,
+     "origin_time_ns": 1764000048000000000
+    },
+    {
+     "frame": 100,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 784000,
+     "origin_time_ns": 1764000049000000000
+    },
+    {
+     "frame": 102,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 800000,
+     "origin_time_ns": 1764000050000000000
+    },
+    {
+     "frame": 104,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 816000,
+     "origin_time_ns": 1764000051000000000
+    },
+    {
+     "frame": 106,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 832000,
+     "origin_time_ns": 1764000052000000000
+    },
+    {
+     "frame": 108,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 848000,
+     "origin_time_ns": 1764000053000000000
+    },
+    {
+     "frame": 110,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 864000,
+     "origin_time_ns": 1764000054000000000
+    },
+    {
+     "frame": 112,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 880000,
+     "origin_time_ns": 1764000055000000000
+    },
+    {
+     "frame": 114,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 896000,
+     "origin_time_ns": 1764000056000000000
+    },
+    {
+     "frame": 116,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 912000,
+     "origin_time_ns": 1764000057000000000
+    },
+    {
+     "frame": 118,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 928000,
+     "origin_time_ns": 1764000058000000000
+    },
+    {
+     "frame": 120,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 944000,
+     "origin_time_ns": 1764000059000000000
+    },
+    {
+     "frame": 122,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 960000,
+     "origin_time_ns": 1764000060000000000
+    },
+    {
+     "frame": 124,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 976000,
+     "origin_time_ns": 1764000061000000000
+    },
+    {
+     "frame": 126,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 992000,
+     "origin_time_ns": 1764000062000000000
+    },
+    {
+     "frame": 128,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 1008000,
+     "origin_time_ns": 1764000063000000000
+    },
+    {
+     "frame": 130,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 1024000,
+     "origin_time_ns": 1764000064000000000
+    },
+    {
+     "frame": 132,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 1040000,
+     "origin_time_ns": 1764000065000000000
+    },
+    {
+     "frame": 134,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 1056000,
+     "origin_time_ns": 1764000066000000000
+    },
+    {
+     "frame": 136,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 1072000,
+     "origin_time_ns": 1764000067000000000
+    },
+    {
+     "frame": 138,
+     "outcome": "fitted",
+     "rate_offset_ppb": 0,
+     "origin_sample_index": 1088000,
+     "origin_time_ns": 1764000068000000000
+    }
+   ]
+  },
+  {
+   "name": "300 ppm is rejected and the fitter starts over",
+   "frames": {
+    "sample_rate_hz": 16000,
+    "frame_samples": 8000,
+    "frame_count": 160,
+    "start_sample_index": 0,
+    "start_time_ns": 1764000000000000000,
+    "true_rate_offset_ppb": 300000,
+    "jitter_ns_cycle": [
+     0,
+     700000,
+     -400000,
+     950000,
+     -800000,
+     120000,
+     -60000
+    ]
+   },
+   "expect": [
+    {
+     "frame": 2,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 4,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 6,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 8,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 10,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 12,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 14,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 16,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 18,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 20,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 22,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 24,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 26,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 28,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 30,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 32,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 34,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 36,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 38,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 40,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 42,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 44,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 46,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 48,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 50,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 52,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 54,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 56,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 58,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 60,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 62,
+     "outcome": "rejected",
+     "rate_offset_ppb": 297935
+    },
+    {
+     "frame": 65,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 67,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 69,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 71,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 73,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 75,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 77,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 79,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 81,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 83,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 85,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 87,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 89,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 91,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 93,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 95,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 97,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 99,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 101,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 103,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 105,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 107,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 109,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 111,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 113,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 115,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 117,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 119,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 121,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 123,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 125,
+     "outcome": "rejected",
+     "rate_offset_ppb": 297935
+    },
+    {
+     "frame": 128,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 130,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 132,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 134,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 136,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 138,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 140,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 142,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 144,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 146,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 148,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 150,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 152,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 154,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 156,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 158,
+     "outcome": "insufficient"
+    }
+   ]
+  },
+  {
+   "name": "a reset mid-run waits for a fresh span",
+   "frames": {
+    "sample_rate_hz": 8000,
+    "frame_samples": 2000,
+    "frame_count": 400,
+    "start_sample_index": 0,
+    "start_time_ns": 1764000000000000000,
+    "true_rate_offset_ppb": 12345,
+    "jitter_ns_cycle": [
+     0,
+     700000,
+     -400000,
+     950000,
+     -800000,
+     120000,
+     -60000
+    ]
+   },
+   "reset_before_frames": [
+    200
+   ],
+   "expect": [
+    {
+     "frame": 4,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 8,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 12,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 16,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 20,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 24,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 28,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 32,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 36,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 40,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 44,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 48,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 52,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 56,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 60,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 64,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 68,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 72,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 76,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 80,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 84,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 88,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 92,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 96,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 100,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 104,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 108,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 112,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 116,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 120,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 124,
+     "outcome": "fitted",
+     "rate_offset_ppb": 11833,
+     "origin_sample_index": 242000,
+     "origin_time_ns": 1764000030250224483
+    },
+    {
+     "frame": 128,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12690,
+     "origin_sample_index": 252000,
+     "origin_time_ns": 1764000031500257412
+    },
+    {
+     "frame": 132,
+     "outcome": "fitted",
+     "rate_offset_ppb": 11281,
+     "origin_sample_index": 256000,
+     "origin_time_ns": 1764000032000233461
+    },
+    {
+     "frame": 136,
+     "outcome": "fitted",
+     "rate_offset_ppb": 11790,
+     "origin_sample_index": 264000,
+     "origin_time_ns": 1764000033000256030
+    },
+    {
+     "frame": 140,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12240,
+     "origin_sample_index": 278000,
+     "origin_time_ns": 1764000034750287161
+    },
+    {
+     "frame": 144,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12869,
+     "origin_sample_index": 280000,
+     "origin_time_ns": 1764000035000304984
+    },
+    {
+     "frame": 148,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13154,
+     "origin_sample_index": 292000,
+     "origin_time_ns": 1764000036500331282
+    },
+    {
+     "frame": 152,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12020,
+     "origin_sample_index": 298000,
+     "origin_time_ns": 1764000037250312795
+    },
+    {
+     "frame": 156,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12591,
+     "origin_sample_index": 308000,
+     "origin_time_ns": 1764000038500342579
+    },
+    {
+     "frame": 160,
+     "outcome": "fitted",
+     "rate_offset_ppb": 11628,
+     "origin_sample_index": 312000,
+     "origin_time_ns": 1764000039000323681
+    },
+    {
+     "frame": 164,
+     "outcome": "fitted",
+     "rate_offset_ppb": 11967,
+     "origin_sample_index": 320000,
+     "origin_time_ns": 1764000040000344393
+    },
+    {
+     "frame": 168,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12272,
+     "origin_sample_index": 334000,
+     "origin_time_ns": 1764000041750373879
+    },
+    {
+     "frame": 172,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12715,
+     "origin_sample_index": 336000,
+     "origin_time_ns": 1764000042000389411
+    },
+    {
+     "frame": 176,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12924,
+     "origin_sample_index": 348000,
+     "origin_time_ns": 1764000043500414587
+    },
+    {
+     "frame": 180,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12121,
+     "origin_sample_index": 354000,
+     "origin_time_ns": 1764000044250400454
+    },
+    {
+     "frame": 184,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12529,
+     "origin_sample_index": 364000,
+     "origin_time_ns": 1764000045500428052
+    },
+    {
+     "frame": 188,
+     "outcome": "fitted",
+     "rate_offset_ppb": 11830,
+     "origin_sample_index": 368000,
+     "origin_time_ns": 1764000046000412761
+    },
+    {
+     "frame": 192,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12071,
+     "origin_sample_index": 376000,
+     "origin_time_ns": 1764000047000432185
+    },
+    {
+     "frame": 196,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12292,
+     "origin_sample_index": 390000,
+     "origin_time_ns": 1764000048750460511
+    },
+    {
+     "frame": 204,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 208,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 212,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 216,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 220,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 224,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 228,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 232,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 236,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 240,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 244,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 248,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 252,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 256,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 260,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 264,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 268,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 272,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 276,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 280,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 284,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 288,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 292,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 296,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 300,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 304,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 308,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 312,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 316,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 320,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 324,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13623,
+     "origin_sample_index": 644000,
+     "origin_time_ns": 1764000080500871914
+    },
+    {
+     "frame": 328,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12067,
+     "origin_sample_index": 648000,
+     "origin_time_ns": 1764000081000846336
+    },
+    {
+     "frame": 332,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12562,
+     "origin_sample_index": 656000,
+     "origin_time_ns": 1764000082000869036
+    },
+    {
+     "frame": 336,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12991,
+     "origin_sample_index": 670000,
+     "origin_time_ns": 1764000083750900732
+    },
+    {
+     "frame": 340,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13615,
+     "origin_sample_index": 672000,
+     "origin_time_ns": 1764000084000918209
+    },
+    {
+     "frame": 344,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13874,
+     "origin_sample_index": 684000,
+     "origin_time_ns": 1764000085500944801
+    },
+    {
+     "frame": 348,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12637,
+     "origin_sample_index": 690000,
+     "origin_time_ns": 1764000086250925140
+    },
+    {
+     "frame": 352,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13206,
+     "origin_sample_index": 700000,
+     "origin_time_ns": 1764000087500955247
+    },
+    {
+     "frame": 356,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12162,
+     "origin_sample_index": 704000,
+     "origin_time_ns": 1764000088000935243
+    },
+    {
+     "frame": 360,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12492,
+     "origin_sample_index": 712000,
+     "origin_time_ns": 1764000089000956033
+    },
+    {
+     "frame": 364,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12786,
+     "origin_sample_index": 726000,
+     "origin_time_ns": 1764000090750985910
+    },
+    {
+     "frame": 368,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13226,
+     "origin_sample_index": 728000,
+     "origin_time_ns": 1764000091001001209
+    },
+    {
+     "frame": 372,
+     "outcome": "fitted",
+     "rate_offset_ppb": 13421,
+     "origin_sample_index": 740000,
+     "origin_time_ns": 1764000092501026598
+    },
+    {
+     "frame": 376,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12557,
+     "origin_sample_index": 746000,
+     "origin_time_ns": 1764000093251011640
+    },
+    {
+     "frame": 380,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12964,
+     "origin_sample_index": 756000,
+     "origin_time_ns": 1764000094501039470
+    },
+    {
+     "frame": 384,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12216,
+     "origin_sample_index": 760000,
+     "origin_time_ns": 1764000095001023379
+    },
+    {
+     "frame": 388,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12451,
+     "origin_sample_index": 768000,
+     "origin_time_ns": 1764000096001042853
+    },
+    {
+     "frame": 392,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12665,
+     "origin_sample_index": 782000,
+     "origin_time_ns": 1764000097751071466
+    },
+    {
+     "frame": 396,
+     "outcome": "fitted",
+     "rate_offset_ppb": 12992,
+     "origin_sample_index": 784000,
+     "origin_time_ns": 1764000098001085156
+    }
+   ]
+  },
+  {
+   "name": "a short policy span fits sooner",
+   "policy": {
+    "bucket_duration_ns": 500000000,
+    "fit_span_ns": 10000000000,
+    "minimum_fit_span_ns": 5000000000,
+    "minimum_bucket_count": 8,
+    "max_abs_rate_offset_ppb": 200000
+   },
+   "frames": {
+    "sample_rate_hz": 16000,
+    "frame_samples": 512,
+    "frame_count": 700,
+    "start_sample_index": -4096,
+    "start_time_ns": 1764000000000000000,
+    "true_rate_offset_ppb": -8000,
+    "jitter_ns_cycle": [
+     0,
+     700000,
+     -400000,
+     950000,
+     -800000,
+     120000,
+     -60000
+    ]
+   },
+   "expect": [
+    {
+     "frame": 16,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 32,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 47,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 63,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 79,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 94,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 110,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 125,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 141,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 157,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 172,
+     "outcome": "insufficient"
+    },
+    {
+     "frame": 188,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 89088,
+     "origin_time_ns": 1764000005823953408
+    },
+    {
+     "frame": 204,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 99840,
+     "origin_time_ns": 1764000006495948032
+    },
+    {
+     "frame": 219,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 103424,
+     "origin_time_ns": 1764000006719946240
+    },
+    {
+     "frame": 235,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 114176,
+     "origin_time_ns": 1764000007391940864
+    },
+    {
+     "frame": 250,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 121344,
+     "origin_time_ns": 1764000007839937280
+    },
+    {
+     "frame": 266,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 128512,
+     "origin_time_ns": 1764000008287933696
+    },
+    {
+     "frame": 282,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 135680,
+     "origin_time_ns": 1764000008735930112
+    },
+    {
+     "frame": 297,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 146432,
+     "origin_time_ns": 1764000009407924736
+    },
+    {
+     "frame": 313,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 153600,
+     "origin_time_ns": 1764000009855921152
+    },
+    {
+     "frame": 329,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 160768,
+     "origin_time_ns": 1764000010303917568
+    },
+    {
+     "frame": 344,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 167936,
+     "origin_time_ns": 1764000010751913984
+    },
+    {
+     "frame": 360,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 178688,
+     "origin_time_ns": 1764000011423908608
+    },
+    {
+     "frame": 375,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 182272,
+     "origin_time_ns": 1764000011647906816
+    },
+    {
+     "frame": 391,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 193024,
+     "origin_time_ns": 1764000012319901440
+    },
+    {
+     "frame": 407,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 203776,
+     "origin_time_ns": 1764000012991896064
+    },
+    {
+     "frame": 422,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 207360,
+     "origin_time_ns": 1764000013215894272
+    },
+    {
+     "frame": 438,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 218112,
+     "origin_time_ns": 1764000013887888896
+    },
+    {
+     "frame": 454,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 225280,
+     "origin_time_ns": 1764000014335885312
+    },
+    {
+     "frame": 469,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 232448,
+     "origin_time_ns": 1764000014783881728
+    },
+    {
+     "frame": 485,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 239616,
+     "origin_time_ns": 1764000015231878144
+    },
+    {
+     "frame": 500,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 250368,
+     "origin_time_ns": 1764000015903872768
+    },
+    {
+     "frame": 516,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 257536,
+     "origin_time_ns": 1764000016351869184
+    },
+    {
+     "frame": 532,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 264704,
+     "origin_time_ns": 1764000016799865600
+    },
+    {
+     "frame": 547,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 271872,
+     "origin_time_ns": 1764000017247862016
+    },
+    {
+     "frame": 563,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 282624,
+     "origin_time_ns": 1764000017919856640
+    },
+    {
+     "frame": 579,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 289792,
+     "origin_time_ns": 1764000018367853056
+    },
+    {
+     "frame": 594,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 293376,
+     "origin_time_ns": 1764000018591851264
+    },
+    {
+     "frame": 610,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 307712,
+     "origin_time_ns": 1764000019487844096
+    },
+    {
+     "frame": 625,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 311296,
+     "origin_time_ns": 1764000019711842304
+    },
+    {
+     "frame": 641,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 322048,
+     "origin_time_ns": 1764000020383836928
+    },
+    {
+     "frame": 657,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 329216,
+     "origin_time_ns": 1764000020831833344
+    },
+    {
+     "frame": 672,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 336384,
+     "origin_time_ns": 1764000021279829760
+    },
+    {
+     "frame": 688,
+     "outcome": "fitted",
+     "rate_offset_ppb": -8000,
+     "origin_sample_index": 343552,
+     "origin_time_ns": 1764000021727826176
+    }
+   ]
+  }
+ ]
+}

@@ -40,12 +40,9 @@ import asyncio
 import logging
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from minimappr.core.localization_overhaul_config import POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
-from minimappr.core.localized_render_handoff_hooks import SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION
 from minimappr.core.position_observation import PositionObservation, position_observation_from_localized_product
 from minimappr.core.position_observation_config import PositionObservationConfig
 from minimappr.core.source_trajectory import (
@@ -54,6 +51,13 @@ from minimappr.core.source_trajectory import (
     SourceTrajectoryRecorder,
 )
 from minimappr.core.track_activity_intervals import record_classified_track_activity
+from minimappr.core.position_observation_solve_ledger import (
+    _POSITION_REACHED_TRACKER_STATES,
+    _STATES_WITH_OBSERVED_TRACK,
+    SolveLedgerState,
+    _solve_brings_its_classification,
+    _SolveLedgerEntry,
+)
 from minimappr.core.tracking_position_observation_methods import (
     TrackManagerPositionObservationMethods,
     classification_is_abstention,
@@ -61,61 +65,10 @@ from minimappr.core.tracking_position_observation_methods import (
 
 if TYPE_CHECKING:
     from minimappr.core.fusion_stage_carriers import LocalizedCandidate
+    from minimappr.core.live_track_publisher import LiveTrackPublisher
     from minimappr.models import TrackState
 
 logger = logging.getLogger(__name__)
-
-
-class SolveLedgerState(StrEnum):
-    QUEUED = "queued"
-    APPLYING = "applying"
-    # The solve's position reached ``track_id``.
-    APPLIED = "applied"
-    # Waits for the classification; ``track_id`` is the one gating (stationary_hold) track.
-    HELD_FOR_LABEL = "held_for_label"
-    # The classification abstained, found nothing, or labelled an untracked category:
-    # the held fix never reaches the tracker.
-    HELD_DROPPED = "held_dropped"
-    # The position never reached the tracker; the classification will update it.
-    DROPPED_QUEUE_FULL = "dropped_queue_full"
-    TRACK_NOT_STARTED = "track_not_started"
-    DEFERRED_AMBIGUOUS = "deferred_ambiguous"
-    APPLY_FAILED = "apply_failed"
-
-
-_POSITION_REACHED_TRACKER_STATES = frozenset(
-    {SolveLedgerState.QUEUED, SolveLedgerState.APPLYING, SolveLedgerState.APPLIED, SolveLedgerState.HELD_FOR_LABEL}
-)
-# States whose ``track_id`` holds (or will hold) the solve's position.
-_STATES_WITH_OBSERVED_TRACK = frozenset({SolveLedgerState.APPLIED, SolveLedgerState.HELD_FOR_LABEL})
-
-
-def _solve_brings_its_classification(observation: PositionObservation) -> bool:
-    """An event-only Rust solve carries no audio and only one per classifier
-    render interval is ever covered by a render, so holding it would only
-    delay it by the deadline; it applies at once, and the attach-time gates
-    still catch a covering render's contradicting label."""
-    return observation.solve_origin != SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION
-
-
-# eq=False: queue membership and removal must be by identity, never by value.
-@dataclass(slots=True, eq=False)
-class _SolveLedgerEntry:
-    observation: PositionObservation
-    state: SolveLedgerState = SolveLedgerState.QUEUED
-    track_id: str | None = None
-    # This solve's fix started ``track_id`` (a provisional, hidden track).
-    started_track: bool = False
-    # No classification will come (queue drop, suppression, failure): never hold.
-    classification_abandoned: bool = False
-    held_deadline: asyncio.TimerHandle | None = None
-    # Serialises the drain and this solve's classifications (event + covering render).
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-    def cancel_held_deadline(self) -> None:
-        if self.held_deadline is not None:
-            self.held_deadline.cancel()
-            self.held_deadline = None
 
 
 class PositionObservationPipeline:
@@ -128,10 +81,13 @@ class PositionObservationPipeline:
         tracker_provider: Callable[[], Any],
         metrics_provider: Callable[[], Any],
         trajectory_recorder: SourceTrajectoryRecorder | None = None,
+        live_track_publisher: "LiveTrackPublisher | None" = None,
     ) -> None:
         self._config = config
         # C2: applied solves go to the recorder (buffer-only, never blocks the drain).
         self.trajectory_recorder = trajectory_recorder or NoOpSourceTrajectoryRecorder(reason=NOOP_REASON_DISABLED)
+        # Plan 3A: told about every track this pipeline moves, labels or retracts (live channel only).
+        self._live_track_publisher = live_track_publisher
         # Read per call: tests and runtime rebinding may replace the tracker.
         self._tracker_provider = tracker_provider
         self._metrics_provider = metrics_provider
@@ -227,6 +183,8 @@ class PositionObservationPipeline:
         """Stop the drain task and every held-fix deadline (shutdown)."""
         if self._drain_task is not None and not self._drain_task.done():
             self._drain_task.cancel()
+        if self._live_track_publisher is not None:
+            self._live_track_publisher.close()
         for entry in self._ledger.values():
             entry.cancel_held_deadline()
         self._held_release_queue.clear()
@@ -283,11 +241,41 @@ class PositionObservationPipeline:
         entry.started_track = outcome.started_track
         metrics.position_observations_applied += 1
         self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=outcome.track_id)
+        self._publish_live_track(outcome.track_id)
+
+    def _publish_live_track(self, track_id: str | None) -> None:
+        # An injected tracker without the two-step API has no hidden/observed-track view to publish from.
+        if self._live_track_publisher is not None and self._tracker_has_two_step_api():
+            self._live_track_publisher.publish_track(track_id)
+
+    async def _retract_untouched_provisional_track(self, tracker: Any, track_id: str | None) -> bool:
+        if not await tracker.retract_untouched_provisional_track(track_id):
+            return False
+        self._metrics_provider().position_observation_provisional_tracks_retracted += 1
+        if self._live_track_publisher is not None:
+            self._live_track_publisher.track_retracted(track_id)
+        return True
 
     def _may_start_track(self, observation: PositionObservation) -> bool:
+        provisional_start_allowed = observation.attempt_kind in self._config.provisional_track_start_attempt_kinds
         return (
-            observation.event_triggered
+            (
+                provisional_start_allowed
+                or (
+                    observation.event_triggered
+                    and observation.attempt_kind not in self._config.track_start_denied_attempt_kinds
+                )
+            )
             and self._config.unclassified_track_policy == POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
+        )
+
+    def _classification_may_start_track(self, observation: PositionObservation) -> bool:
+        """A label whose fix reached no track starts one only if the fix's family may
+        (plan 3E: a continuous clip's cadence fix may not, unless provisional
+        tracks are visible)."""
+        return (
+            observation.attempt_kind not in self._config.track_start_denied_attempt_kinds
+            or observation.attempt_kind in self._config.provisional_track_start_attempt_kinds
         )
 
     # -- held fixes -----------------------------------------------------------------
@@ -376,16 +364,15 @@ class PositionObservationPipeline:
                 return
             if entry.state is not SolveLedgerState.APPLIED or not entry.started_track:
                 return
-            if await tracker.retract_untouched_provisional_track(entry.track_id):
-                self._metrics_provider().position_observation_provisional_tracks_retracted += 1
+            await self._retract_untouched_provisional_track(tracker, entry.track_id)
             entry.started_track = False
 
-    async def track_for_classified_solve(self, *, solve_id: str | None, classified_update_kwargs: dict[str, Any]):
-        track = await self._track_for_classified_solve(solve_id, classified_update_kwargs)
-        record_classified_track_activity(self.trajectory_recorder, track, classified_update_kwargs)
-        return track
-
-    async def _track_for_classified_solve(self, solve_id: str | None, classified_update_kwargs: dict[str, Any]) -> "TrackState | None":
+    async def track_for_classified_solve(
+        self,
+        *,
+        solve_id: str | None,
+        classified_update_kwargs: dict[str, Any],
+    ) -> "TrackState | None":
         """The track a classified solve belongs to, its position applied exactly once.
 
         ``classified_update_kwargs`` are the ``TrackManager.update`` keywords the
@@ -393,6 +380,16 @@ class PositionObservationPipeline:
         category is not tracked (tracking mode ``none``), or when the fix was
         dropped (an abstention on a held fix) or its provisional track retracted.
         """
+        track = await self._resolve_track_for_classified_solve(solve_id, classified_update_kwargs)
+        record_classified_track_activity(self.trajectory_recorder, track, classified_update_kwargs)
+        if track is not None:
+            # The label may have revealed or re-labelled it: publish without waiting for the next fix.
+            self._publish_live_track(track.id)
+        return track
+
+    async def _resolve_track_for_classified_solve(
+        self, solve_id: str | None, classified_update_kwargs: dict[str, Any]
+    ) -> "TrackState | None":
         tracker = self._tracker_provider()
         entry = self._ledger.get(solve_id) if solve_id is not None else None
         if not isinstance(tracker, TrackManagerPositionObservationMethods):
@@ -445,8 +442,7 @@ class PositionObservationPipeline:
                 return await tracker.attach_classification_to_observed_track(
                     observed_track_id=entry.track_id, classified_update_kwargs=classified_update_kwargs
                 )
-            if entry.started_track and await tracker.retract_untouched_provisional_track(entry.track_id):
-                metrics.position_observation_provisional_tracks_retracted += 1
+            if entry.started_track and await self._retract_untouched_provisional_track(tracker, entry.track_id):
                 return None
             return await tracker.refresh_observed_track_recency(
                 observed_track_id=entry.track_id, sensor_count=sensor_count
@@ -464,6 +460,8 @@ class PositionObservationPipeline:
                 self._drop_held_entry(entry)
                 return None
             return tracker.observed_track(entry.track_id) if entry.state is SolveLedgerState.APPLIED else None
+        if not self._classification_may_start_track(entry.observation):
+            return None
         metrics.position_observation_classified_updates += 1
         track = await tracker.update_with_classification(**classified_update_kwargs)
         if track is not None:  # the label-aware update put this solve's position on the track

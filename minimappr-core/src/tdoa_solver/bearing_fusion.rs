@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use super::robust_linear_algebra::ascending_symmetric_eigen;
 
 const EPSILON: f64 = 1.0e-9;
-const SPEED_OF_SOUND_FALLBACK_MPS: f64 = 343.0;
+const SPEED_OF_SOUND_FALLBACK_MPS: f64 = crate::sound_speed::LEGACY_ROUND_SOUND_SPEED_MPS;
 /// Lateral variance floor (m²) so a zero-width cone cannot dominate.
 const LATERAL_VARIANCE_FLOOR_M2: f64 = 1.0e-4;
 /// Confidence floor inside the information weight.

@@ -1,0 +1,863 @@
+{
+  "schema": "reported_position_fix_policy_cases/v1",
+  "generated_by": "plan 4I generator (expected values are hand arithmetic, not the code under test)",
+  "description": "Plan 4I placement policy for the MMB3 0x0080 position_fix section, read by tests/test_reported_position_fix.py and minimappr-ingest-sidecar reported_position_fix_tests.rs. position_fix uses the decoder field names of mmb3_frame_section_parity_cases.json. Authority: operator_override > stationary_estimate > reported_gps > untrusted. sigma = max(horizontal_accuracy_m, hdop * position_fix_gps_uere_m). kde_admitted (Python only: the sidecar runs no estimator) = sigma absent or <= position_fix_kde_admission_max_sigma_m. Derotation undoes firmware x'=x cos-y sin, y'=x sin+y cos and is applied only under an operator orientation override.",
+  "policy_cases": [
+    {
+      "name": "flag_off_ignores_section",
+      "policy": {
+        "reported_position_fix_enabled": false,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": null,
+        "reported_fix": {
+          "lat_deg": 47.62051010131836,
+          "lon_deg": -122.34931182861328,
+          "alt_m": 50.0,
+          "reported_accuracy_m": null
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "flag_on_section_absent_is_legacy",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": null,
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": null,
+        "reported_fix": {
+          "lat_deg": 47.62051010131836,
+          "lon_deg": -122.34931182861328,
+          "alt_m": 50.0,
+          "reported_accuracy_m": null
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "section_double_lat_lon_hdop_sigma",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 4.375,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "sigma_is_max_of_hdop_term_and_stated_accuracy_hdop_wins",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": 1.75,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 4.375,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "sigma_is_max_of_hdop_term_and_stated_accuracy_accuracy_wins",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.8,
+        "horizontal_accuracy_m": 9.0,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 9.0,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 9.0
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "uere_scales_hdop_term",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 3.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 2.0,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 6.0,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 6.0
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "no_hdop_no_accuracy_states_no_sigma",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": null,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": null,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": null
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "section_without_altitude_keeps_header_altitude",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": null,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 4.375,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 50.0,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "poor_geometry_fix_placed_but_kept_out_of_stationary_estimate",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 6.0,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 30.0,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 30.0
+        },
+        "kde_admitted": false
+      }
+    },
+    {
+      "name": "section_fix_overrides_fallback_header_label",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.599998474121094,
+        "lon": -122.30000305175781,
+        "alt_m": 0.0,
+        "position_source": "fallback_static"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "reported_gps",
+        "position_std_m": 4.375,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "no_fix_section_is_unplaced_even_with_gps_header",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": null,
+        "longitude_deg": null,
+        "altitude_msl_m": null,
+        "hdop": 25.5,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 2,
+        "gga_fix_quality": 0,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "untrusted",
+        "position_std_m": null,
+        "reported_fix": null,
+        "kde_admitted": false
+      }
+    },
+    {
+      "name": "no_fix_section_fallback_header_is_unplaced",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.599998474121094,
+        "lon": -122.30000305175781,
+        "alt_m": 0.0,
+        "position_source": "fallback_static"
+      },
+      "position_fix": {
+        "latitude_deg": null,
+        "longitude_deg": null,
+        "altitude_msl_m": null,
+        "hdop": 25.5,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 2,
+        "gga_fix_quality": 0,
+        "baked_heading_deg": null
+      },
+      "expected": {
+        "authority": "untrusted",
+        "position_std_m": null,
+        "reported_fix": null,
+        "kde_admitted": false
+      }
+    },
+    {
+      "name": "fallback_header_without_section_stays_untrusted",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.599998474121094,
+        "lon": -122.30000305175781,
+        "alt_m": 0.0,
+        "position_source": "fallback_static"
+      },
+      "position_fix": null,
+      "expected": {
+        "authority": "untrusted",
+        "position_std_m": null,
+        "reported_fix": null,
+        "kde_admitted": false
+      }
+    },
+    {
+      "name": "stationary_estimate_beats_reported_gps_and_std_is_floored",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "stationary_estimate": {
+        "position_std_m": 0.02
+      },
+      "expected": {
+        "authority": "stationary_estimate",
+        "position_std_m": 0.5,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "stationary_std_above_floor_is_kept",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "stationary_estimate": {
+        "position_std_m": 1.8
+      },
+      "expected": {
+        "authority": "stationary_estimate",
+        "position_std_m": 1.8,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "flag_off_stationary_std_is_not_floored",
+      "policy": {
+        "reported_position_fix_enabled": false,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "stationary_estimate": {
+        "position_std_m": 0.02
+      },
+      "expected": {
+        "authority": "stationary_estimate",
+        "position_std_m": 0.02,
+        "reported_fix": {
+          "lat_deg": 47.62051010131836,
+          "lon_deg": -122.34931182861328,
+          "alt_m": 50.0,
+          "reported_accuracy_m": null
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "stationary_estimate_places_a_no_fix_node",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.599998474121094,
+        "lon": -122.30000305175781,
+        "alt_m": 0.0,
+        "position_source": "fallback_static"
+      },
+      "position_fix": {
+        "latitude_deg": null,
+        "longitude_deg": null,
+        "altitude_msl_m": null,
+        "hdop": 25.5,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 2,
+        "gga_fix_quality": 0,
+        "baked_heading_deg": null
+      },
+      "stationary_estimate": {
+        "position_std_m": 1.2
+      },
+      "expected": {
+        "authority": "stationary_estimate",
+        "position_std_m": 1.2,
+        "reported_fix": null,
+        "kde_admitted": false
+      }
+    },
+    {
+      "name": "operator_override_beats_stationary_estimate_and_gps",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.62051010131836,
+        "lon": -122.34931182861328,
+        "alt_m": 50.0,
+        "position_source": "gps_nmea_uart"
+      },
+      "position_fix": {
+        "latitude_deg": 47.62051234567891,
+        "longitude_deg": -122.3493123456789,
+        "altitude_msl_m": 56.25,
+        "hdop": 0.875,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 11,
+        "gga_fix_quality": 2,
+        "baked_heading_deg": null
+      },
+      "stationary_estimate": {
+        "position_std_m": 1.2
+      },
+      "operator_override": {
+        "position_std_m": 0.1
+      },
+      "expected": {
+        "authority": "operator_override",
+        "position_std_m": 0.1,
+        "reported_fix": {
+          "lat_deg": 47.62051234567891,
+          "lon_deg": -122.3493123456789,
+          "alt_m": 56.25,
+          "reported_accuracy_m": 4.375
+        },
+        "kde_admitted": true
+      }
+    },
+    {
+      "name": "operator_override_places_a_no_fix_node",
+      "policy": {
+        "reported_position_fix_enabled": true,
+        "position_fix_gps_uere_m": 5.0,
+        "position_fix_stationary_std_floor_m": 0.5,
+        "position_fix_kde_admission_max_sigma_m": 25.0
+      },
+      "header": {
+        "lat": 47.599998474121094,
+        "lon": -122.30000305175781,
+        "alt_m": 0.0,
+        "position_source": "fallback_static"
+      },
+      "position_fix": {
+        "latitude_deg": null,
+        "longitude_deg": null,
+        "altitude_msl_m": null,
+        "hdop": 25.5,
+        "horizontal_accuracy_m": null,
+        "satellites_used": 2,
+        "gga_fix_quality": 0,
+        "baked_heading_deg": null
+      },
+      "operator_override": {
+        "position_std_m": 0.05
+      },
+      "expected": {
+        "authority": "operator_override",
+        "position_std_m": 0.05,
+        "reported_fix": null,
+        "kde_admitted": false
+      }
+    }
+  ],
+  "derotation_cases": [
+    {
+      "name": "tetra_compass_120_5",
+      "baked_heading_deg": 120.5,
+      "baked_offsets_m": [
+        [
+          -0.025376918148035218,
+          0.04308145802207629,
+          0.0
+        ],
+        [
+          -0.02462008357310045,
+          -0.04351714012723664,
+          0.0
+        ],
+        [
+          0.04999700172113567,
+          0.0004356821051603524,
+          0.0
+        ],
+        [
+          -0.0,
+          0.0,
+          0.04
+        ]
+      ],
+      "expected_body_offsets_m": [
+        [
+          0.05,
+          0.0,
+          0.0
+        ],
+        [
+          -0.025,
+          0.0433,
+          0.0
+        ],
+        [
+          -0.025,
+          -0.0433,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.04
+        ]
+      ]
+    },
+    {
+      "name": "planar_heading_zero",
+      "baked_heading_deg": 0.0,
+      "baked_offsets_m": [
+        [
+          0.05,
+          0.0,
+          0.0
+        ],
+        [
+          -0.025,
+          0.0433,
+          0.0
+        ],
+        [
+          -0.025,
+          -0.0433,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.04
+        ]
+      ],
+      "expected_body_offsets_m": [
+        [
+          0.05,
+          0.0,
+          0.0
+        ],
+        [
+          -0.025,
+          0.0433,
+          0.0
+        ],
+        [
+          -0.025,
+          -0.0433,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.04
+        ]
+      ]
+    },
+    {
+      "name": "tetra_heading_240",
+      "baked_heading_deg": 240.0,
+      "baked_offsets_m": [
+        [
+          -0.025000000000000022,
+          -0.04330127018922192,
+          0.0
+        ],
+        [
+          0.04999889998386619,
+          6.350946109394406e-07,
+          0.0
+        ],
+        [
+          -0.024998899983866167,
+          0.043300635094610976,
+          0.0
+        ],
+        [
+          0.0,
+          -0.0,
+          0.04
+        ]
+      ],
+      "expected_body_offsets_m": [
+        [
+          0.05,
+          0.0,
+          0.0
+        ],
+        [
+          -0.025,
+          0.0433,
+          0.0
+        ],
+        [
+          -0.025,
+          -0.0433,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.04
+        ]
+      ]
+    },
+    {
+      "name": "negative_heading",
+      "baked_heading_deg": -37.25,
+      "baked_offsets_m": [
+        [
+          0.0398001001267311,
+          -0.03026469940214472,
+          0.0
+        ],
+        [
+          0.006309179618891773,
+          0.04959923641082149,
+          0.0
+        ],
+        [
+          -0.04610927974562287,
+          -0.019334537008676777,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.04
+        ]
+      ],
+      "expected_body_offsets_m": [
+        [
+          0.05,
+          0.0,
+          0.0
+        ],
+        [
+          -0.025,
+          0.0433,
+          0.0
+        ],
+        [
+          -0.025,
+          -0.0433,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.04
+        ]
+      ]
+    }
+  ]
+}

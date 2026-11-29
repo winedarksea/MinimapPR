@@ -247,18 +247,23 @@ impl DspWorker {
         segment_index: usize,
         segment_count: usize,
     ) {
-        publish_raw_audio_frame_event(RawAudioFramePublishRequest {
-            publisher: &self.dsp_event_publisher,
-            source_manifest: &owned.manifest,
-            decoded: &owned.decoded,
-            stream_key: &owned.stream_key,
-            sample_rate_hz: owned.sr,
-            start_time_ns: owned.buffer_start_time_ns,
-            end_time_ns: owned.buffer_end_time_ns,
-            created_ns: owned.now_ns,
-            segment_index,
-            segment_count,
-        })
+        publish_raw_audio_frame_event_encoded(
+            RawAudioFramePublishRequest {
+                publisher: &self.dsp_event_publisher,
+                source_manifest: &owned.manifest,
+                decoded: &owned.decoded,
+                stream_key: &owned.stream_key,
+                sample_rate_hz: owned.sr,
+                start_time_ns: owned.buffer_start_time_ns,
+                end_time_ns: owned.buffer_end_time_ns,
+                created_ns: owned.now_ns,
+                segment_index,
+                segment_count,
+            },
+            crate::dsp_render_output::classifier_render_sample_encoding::raw_audio_frame_sample_encoding(
+                self.config.raw_audio_frame_pcm24le_enabled,
+            ),
+        )
         .await;
     }
 
@@ -386,15 +391,16 @@ impl DspWorker {
                     segment_on_packet_time,
                 )
             }),
+            buffer_reanchored: reanchor_delta > 0,
             now_ns: owned.now_ns,
         });
-        // Step re-anchor / drift slew: every channel of this node moves with
-        // the reference channel the tracker measured, before the window below
-        // is resolved against it.
-        if timeline_corrections.origin_shift_ns != 0 {
+        // Rate fit / step re-anchor / drift slew: every channel of this node
+        // moves with the reference channel the tracker measured, before the
+        // window below is resolved against it.
+        if timeline_corrections.changes_timeline() {
             for &buffer_channel_index in &owned.buffer_channel_indices {
                 if let Some(buffer) = buffers.get_mut(buffer_channel_index) {
-                    buffer.shift_timeline_origin(timeline_corrections.origin_shift_ns);
+                    timeline_corrections.apply_to_buffer(buffer);
                 }
             }
         }

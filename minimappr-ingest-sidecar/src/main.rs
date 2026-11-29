@@ -8,9 +8,16 @@ mod attribution_oracle;
 mod capture_route_guard;
 mod birdnet_render;
 mod classifier_helper;
+// Use-case plan 0A: classifier helper protocol v2 wire shape.
+mod classifier_helper_protocol;
 mod deferred_localization;
 mod derived_cache;
+// Use-case plan 0A: detector-family / event-clip / score-pooling launch config.
+mod detector_family_config;
+// Use-case plan 0A (2B extends): `detector-family-oracle` subcommand.
+mod detector_family_oracle;
 mod diagnostics;
+mod dsp_detection_funnel_counters;
 mod dsp_events;
 mod dsp_geometry_config;
 mod dsp_geometry_config_api;
@@ -29,6 +36,11 @@ mod localization_solve_config;
 mod localization_solve_provenance;
 mod manifests;
 mod object_render_endpoint;
+// Use-case plan 1B (pre-declared by 0A): per-cluster localization manifests.
+#[allow(dead_code)]
+mod onset_cluster_manifest_fanout;
+// Use-case plan 0A (1C owns validation): `onset_*` Settings as one JSON env var.
+mod onset_clustering_launch_config;
 mod onset_clustering_oracle;
 mod render_mvdr;
 mod runtime;
@@ -83,13 +95,16 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use iamf_writer::{
-    split_bed_into_frames, split_object_into_frames, IamfScene, IamfWriter, LoudnessInfo,
+    split_bed_into_frames, split_object_into_frames_with_dither_seed, object_dither_seed, IamfScene, IamfWriter, LoudnessInfo,
     ObjectPosition, ObjectPositions,
 };
 
 const BINARY_ENDPOINT: &str = "/api/v1/ingest/binary";
 const STORE_FORWARD_ENDPOINT: &str = "/api/v1/ingest/store-forward";
 const ENV_ENDPOINT: &str = "/api/v1/ingest/env";
+// Kept (plan 1E asked to remove it): with a 3 s classification window the
+// km point-network e2e (`test_localization_km_range_e2e.py`) publishes no
+// event solve at all. Default 30 s windows never reach the floor.
 const MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 15.0;
 const DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS: f64 = 30.0;
 const DEFAULT_CLASSIFIER_RENDER_OVERLAP_SECONDS: f64 = 2.0;
@@ -213,17 +228,20 @@ struct Args {
     )]
     min_localization_confidence: f64,
 
+    // Forwarded keys default to the Python Settings defaults so a standalone
+    // sidecar runs as deployed (tests/test_settings_default_drift.py).
+    // `<= 0` classification window / `< 0` cooldown still mean "derive".
     #[arg(
         long,
         env = "MINIMAPPR_LOCALIZATION_WINDOW_SECONDS",
-        default_value_t = 512.0 / 16_000.0
+        default_value_t = 0.08
     )]
     localization_window_seconds: f64,
 
     #[arg(
         long,
         env = "MINIMAPPR_CLASSIFICATION_WINDOW_SECONDS",
-        default_value_t = 0.0
+        default_value_t = 30.0
     )]
     classification_window_seconds: f64,
 
@@ -237,7 +255,7 @@ struct Args {
     #[arg(
         long,
         env = "MINIMAPPR_MAX_SENSOR_BUFFER_SECONDS",
-        default_value_t = 8.0
+        default_value_t = 32.0
     )]
     max_sensor_buffer_seconds: f64,
 
@@ -408,14 +426,14 @@ struct Args {
     #[arg(
         long,
         env = "MINIMAPPR_DSP_LOCALIZATION_RMS_GATE",
-        default_value_t = 0.0
+        default_value_t = 0.001
     )]
     dsp_localization_rms_gate: f32,
 
     #[arg(
         long,
         env = "MINIMAPPR_TRIGGER_COOLDOWN_SECONDS",
-        default_value_t = -1.0
+        default_value_t = 0.8
     )]
     trigger_cooldown_seconds: f64,
 
@@ -456,6 +474,42 @@ struct Args {
     )]
     birdnet_pre_blend_highpass_hz: f32,
 
+    #[arg(
+        long,
+        env = "MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    classifier_render_high_band_reference_mic_enabled: bool,
+
+    /// Plan 4E: classifier render / helper request audio as `f32le` (no re-quantisation).
+    #[arg(
+        long,
+        env = "MINIMAPPR_CLASSIFIER_RENDER_F32LE_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    classifier_render_f32le_enabled: bool,
+
+    /// Plan 4E: `raw_audio_frame` manifests as packed `pcm24le`.
+    #[arg(
+        long,
+        env = "MINIMAPPR_RAW_AUDIO_FRAME_PCM24LE_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    raw_audio_frame_pcm24le_enabled: bool,
+
+    /// Plan 4J: the no-environment sound speed comes from the shared model at the
+    /// forwarded defaults (= Python) instead of the legacy 343.2 m/s constant.
+    #[arg(
+        long,
+        env = "MINIMAPPR_SHARED_SOUND_SPEED_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    shared_sound_speed_enabled: bool,
+
     #[arg(long, env = "MINIMAPPR_DEFAULT_TEMPERATURE_C", default_value_t = 20.0)]
     default_temperature_c: f32,
 
@@ -467,6 +521,12 @@ struct Args {
 
     #[command(flatten)]
     localization_solve: localization_solve_config::LocalizationSolveArgs,
+
+    #[command(flatten)]
+    detector_families: detector_family_config::DetectorFamilyArgs,
+
+    #[command(flatten)]
+    onset_clustering: onset_clustering_launch_config::OnsetClusteringLaunchArgs,
 }
 
 #[derive(Clone, Debug)]
@@ -804,6 +864,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if raw_args.get(1).map(String::as_str) == Some("preprocess-oracle") {
         return run_preprocess_oracle();
     }
+    if raw_args.get(1).map(String::as_str) == Some("detector-family-oracle") {
+        return detector_family_oracle::run_detector_family_oracle();
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -815,6 +878,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
     let args = Args::parse();
+    // A policy JSON that resolves to an invalid policy stops startup.
+    let detector_families_config = args
+        .detector_families
+        .clone()
+        .into_config()
+        .map_err(|error| format!("MINIMAPPR_LOCALIZATION_DETECTOR_FAMILY_POLICIES: {error}"))?;
+    let onset_clustering_config = args.onset_clustering.clone().into_config();
     let default_preprocess_stages: Vec<PreprocessStage> =
         serde_json::from_str(&args.ingest_preprocess_stages_json)
             .map_err(|error| format!("invalid MINIMAPPR_INGEST_PREPROCESS_STAGES_JSON: {error}"))?;
@@ -864,11 +934,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // A launch geometry that fails validation stops startup: solving in a
     // frame Python did not ask for would publish positions it then rejects.
-    let site_geometry = match args.localization_solve.clone().into_config().site_geometry_at_launch {
+    let launch_solve_config = args.localization_solve.clone().into_config();
+    let reported_position_fix_policy =
+        dsp_geometry_config::reported_position_fix::ReportedPositionFixPolicy::from_solve_config(
+            &launch_solve_config,
+        );
+    let site_geometry = match launch_solve_config.site_geometry_at_launch {
         Some(push) => dsp_geometry_config::SiteGeometryState::from_push(push)
             .map_err(|error| format!("MINIMAPPR_SITE_GEOMETRY_JSON: {error}"))?,
         None => dsp_geometry_config::SiteGeometryState::default(),
-    };
+    }
+    .with_reported_position_fix_policy(reported_position_fix_policy);
     let dsp_state: SharedDspState = Arc::new(RwLock::new(DspWorkerState {
         node_audio_overrides,
         site_geometry,
@@ -989,8 +1065,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 localization_far_field_max_range_m: args.localization_far_field_max_range_m,
                 band_split_highpass_hz: args.birdnet_pre_blend_highpass_hz,
                 band_split_max_clamp_hz: args.birdnet_spatial_blend_max_hz,
+                classifier_render_high_band_reference_mic_enabled: args
+                    .classifier_render_high_band_reference_mic_enabled,
                 default_temperature_c: args.default_temperature_c,
                 default_humidity_fraction: args.default_humidity_fraction,
+                classifier_render_f32le_enabled: args.classifier_render_f32le_enabled,
+                raw_audio_frame_pcm24le_enabled: args.raw_audio_frame_pcm24le_enabled,
+                sound_speed_mps: minimappr_core::sound_speed::no_environment_sound_speed_mps(
+                    args.shared_sound_speed_enabled,
+                    f64::from(args.default_temperature_c),
+                    f64::from(args.default_humidity_fraction),
+                ) as f32,
                 classifier_command_json: args.classifier_command_json.clone(),
                 localization_cadence_ms: args.dsp_localization_cadence_ms,
                 localization_rms_gate: args.dsp_localization_rms_gate,
@@ -1005,6 +1090,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 min_localization_confidence: args.min_localization_confidence as f32,
                 query_persisted_raw_manifests: false,
                 localization_solve: localization_solve_config,
+                detector_families: detector_families_config,
+                onset_clustering: onset_clustering_config,
                 ..DspWorkerConfig::default()
             },
             dsp_state.clone(),
@@ -1471,11 +1558,15 @@ struct DspStatusResponse {
     total_buffer_reanchors: u64,
     total_timeline_step_reanchors: u64,
     total_timeline_drift_slews: u64,
+    total_timeline_rate_fits: u64,
     total_window_underrun_drops: u64,
     total_stale_streams_evicted: u64,
     // Same names as the Python FusionMetrics coverage-wait counters.
     localization_coverage_wait_stop_reasons: HashMap<String, u64>,
     localization_coverage_wait_max_ms: f64,
+    /// Per-reason trigger/solve/classification funnel (plan 5B); reason
+    /// strings shared with Python (`detection_funnel_reason_vocabulary.json`).
+    detection_funnel: dsp_detection_funnel_counters::DspDetectionFunnelSnapshot,
     dsp_worker_running: bool,
 }
 
@@ -1504,10 +1595,12 @@ async fn dsp_status(State(state): State<AppState>) -> Response {
         total_buffer_reanchors: st.total_buffer_reanchors,
         total_timeline_step_reanchors: st.total_timeline_step_reanchors,
         total_timeline_drift_slews: st.total_timeline_drift_slews,
+        total_timeline_rate_fits: st.total_timeline_rate_fits,
         total_window_underrun_drops: st.total_window_underrun_drops,
         total_stale_streams_evicted: st.total_stale_streams_evicted,
         localization_coverage_wait_stop_reasons: st.localization_coverage_wait_stop_reasons.clone(),
         localization_coverage_wait_max_ms: st.localization_coverage_wait_max_ms,
+        detection_funnel: state.diagnostics.detection_funnel().snapshot(),
         dsp_worker_running: st.worker_running,
     })
     .into_response()
@@ -2114,7 +2207,15 @@ async fn encode_iamf_with_rust_writer(request: &IamfEncodeRequest) -> Result<Vec
     let bed_frames = split_bed_into_frames(&bed, request.samples_per_frame as usize);
     let object_frames = object_track
         .as_ref()
-        .map(|samples| split_object_into_frames(samples, request.samples_per_frame as usize))
+        .map(|samples| {
+            // One object today; its own seed keeps a future second object's
+            // dither uncorrelated with this one.
+            split_object_into_frames_with_dither_seed(
+                samples,
+                request.samples_per_frame as usize,
+                object_dither_seed(0),
+            )
+        })
         .unwrap_or_default();
     let frame_count = bed_frames[0].len();
     let positions_per_unit = convert_positions_per_unit(&positions_payload, frame_count);

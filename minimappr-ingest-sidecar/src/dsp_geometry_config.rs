@@ -2,7 +2,10 @@
 //! (`POST /api/v1/dsp/geometry`, `MINIMAPPR_SITE_GEOMETRY_JSON`) or, before
 //! any push, an automatic ENU frame anchored at the first trusted GPS fix.
 //!
-//! Placement precedence per node: pushed placement > trusted GPS > untrusted.
+//! Placement precedence per node: pushed placement (operator override, then
+//! stationary estimate) > trusted GPS > untrusted. With
+//! `reported_position_fix_enabled`, a packet's `0x0080 position_fix` section
+//! decides what "trusted GPS" is ([`reported_position_fix`]).
 //! Pushed placements carry Python's filtered stationary estimate or an
 //! operator entry, so raw per-packet GPS jitter only reaches a solve for nodes
 //! Python has not placed. Both frames use the projection Python's
@@ -11,11 +14,22 @@
 use std::sync::Arc;
 
 use minimappr_core::localization_sensor_entry::{
-    CoordinateFrameKind, CoordinateProjection, GeodeticOrigin, SensorPositionSource,
+    CoordinateFrameKind, CoordinateProjection, GeodeticOrigin, NodePlacementSource,
+    SensorPositionSource,
     SiteGeometryPush, SiteGeometryPushAcknowledgement, SolveCoordinateFrame, SolveExclusionReason,
 };
 use minimappr_core::sensor_world_position::body_to_world_quaternion_wxyz_from_yaw_pitch_roll_deg;
 use minimappr_core::site_frame_projection::LocalEnuProjector;
+
+#[path = "reported_position_fix.rs"]
+pub mod reported_position_fix;
+
+use reported_position_fix::{
+    baked_heading_derotation_quaternion_wxyz, compose_body_to_world_quaternions_wxyz,
+    effective_fix_from_section, floored_stationary_position_std_m,
+    position_fix_section_from_node_context, EffectiveReportedFix, ReportedPositionFixPolicy,
+    ReportedPositionFixSection,
+};
 
 /// Python `cross_node_beamform._UNTRUSTED_POSITION_SOURCES`: firmware or
 /// config pseudo-positions that cannot form a cross-node baseline.
@@ -36,6 +50,8 @@ pub struct ReportedNodeFix {
     /// The node's reported orientation, used only when no placement is pushed
     /// (a pushed placement's own rotation always wins, absent = identity).
     pub reported_body_to_world_quaternion_wxyz: Option<[f64; 4]>,
+    /// The packet's `0x0080 position_fix` section; acted on only with the policy on.
+    pub position_fix_section: Option<ReportedPositionFixSection>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +109,8 @@ impl std::error::Error for SiteGeometryError {}
 #[derive(Clone, Debug)]
 pub struct SiteGeometryState {
     frame: SiteGeometryFrame,
+    /// Survives geometry pushes: it is process configuration, not geometry.
+    reported_position_fix_policy: ReportedPositionFixPolicy,
 }
 
 #[derive(Clone, Debug)]
@@ -123,7 +141,17 @@ impl SiteGeometryState {
                 projection,
                 adopted_origin: None,
             },
+            reported_position_fix_policy: ReportedPositionFixPolicy::default(),
         }
+    }
+
+    pub fn with_reported_position_fix_policy(mut self, policy: ReportedPositionFixPolicy) -> Self {
+        self.reported_position_fix_policy = policy;
+        self
+    }
+
+    pub fn reported_position_fix_policy(&self) -> ReportedPositionFixPolicy {
+        self.reported_position_fix_policy
     }
 
     pub fn from_push(push: SiteGeometryPush) -> Result<Self, SiteGeometryError> {
@@ -134,6 +162,7 @@ impl SiteGeometryState {
                 push: Arc::new(push),
                 projector,
             },
+            reported_position_fix_policy: ReportedPositionFixPolicy::default(),
         })
     }
 
@@ -152,7 +181,8 @@ impl SiteGeometryState {
                 });
             }
         }
-        *self = Self::from_push(push)?;
+        let policy = self.reported_position_fix_policy;
+        *self = Self::from_push(push)?.with_reported_position_fix_policy(policy);
         Ok(self
             .acknowledgement()
             .expect("a pushed frame always has an acknowledgement"))
@@ -200,20 +230,33 @@ impl SiteGeometryState {
         node_id: &str,
         reported_fix: Option<&ReportedNodeFix>,
     ) -> NodePlacementResolution {
+        let policy = self.reported_position_fix_policy;
         let mut pushed_orientation_only = None;
         if let SiteGeometryFrame::Pushed { push, .. } = &self.frame {
             if let Some(placement) = push.node_placements.get(node_id) {
+                let orientation = pushed_orientation_without_baked_heading(
+                    placement.body_to_world_quaternion_wxyz,
+                    placement.operator_orientation_override,
+                    reported_fix,
+                    &policy,
+                );
                 match placement.position_m {
                     Some(position_m) => {
+                        let position_std_m = match placement.placement_source {
+                            NodePlacementSource::StationaryEstimate => {
+                                floored_stationary_position_std_m(placement.position_std_m, &policy)
+                            }
+                            NodePlacementSource::OperatorOverride => placement.position_std_m,
+                        };
                         return NodePlacementResolution::Placed {
                             position_m,
-                            position_std_m: placement.position_std_m,
+                            position_std_m,
                             position_source: placement.placement_source.sensor_position_source(),
-                            body_to_world_quaternion_wxyz: placement.body_to_world_quaternion_wxyz,
+                            body_to_world_quaternion_wxyz: orientation,
                         };
                     }
                     // Orientation-only placement: the position falls through to GPS.
-                    None => pushed_orientation_only = placement.body_to_world_quaternion_wxyz,
+                    None => pushed_orientation_only = orientation,
                 }
             }
         }
@@ -229,7 +272,10 @@ impl SiteGeometryState {
     ) -> NodePlacementResolution {
         // Two nodes at one built-in point cannot form a baseline, so a node
         // without a trusted fix stays node-local until Python places it.
-        let Some(fix) = reported_fix.filter(|fix| is_trusted_gps_fix(fix)) else {
+        let policy = self.reported_position_fix_policy;
+        let Some((fix, effective)) = reported_fix.and_then(|fix| {
+            effective_reported_fix(fix, &policy).map(|effective| (fix, effective))
+        }) else {
             return NodePlacementResolution::Untrusted {
                 reason: SolveExclusionReason::NodePositionUntrustedNoOverride,
             };
@@ -242,17 +288,21 @@ impl SiteGeometryState {
             } => *adopted_origin.get_or_insert_with(|| {
                 LocalEnuProjector::new(
                     GeodeticOrigin {
-                        lat: fix.lat_deg,
-                        lon: fix.lon_deg,
-                        alt_m: fix.alt_m,
+                        lat: effective.lat_deg,
+                        lon: effective.lon_deg,
+                        alt_m: effective.alt_m,
                     },
                     *projection,
                 )
             }),
         };
         NodePlacementResolution::Placed {
-            position_m: projector.geodetic_to_local_enu_m(fix.lat_deg, fix.lon_deg, fix.alt_m),
-            position_std_m: fix.reported_accuracy_m,
+            position_m: projector.geodetic_to_local_enu_m(
+                effective.lat_deg,
+                effective.lon_deg,
+                effective.alt_m,
+            ),
+            position_std_m: effective.reported_accuracy_m,
             position_source: SensorPositionSource::ReportedGps,
             body_to_world_quaternion_wxyz: pushed_orientation
                 .or(fix.reported_body_to_world_quaternion_wxyz),
@@ -263,6 +313,52 @@ impl SiteGeometryState {
 fn is_trusted_gps_fix(fix: &ReportedNodeFix) -> bool {
     fix.position_source == SensorPositionSource::ReportedGps
         && is_valid_geodetic_point(fix.lat_deg, fix.lon_deg, fix.alt_m)
+}
+
+/// The packet's own position after the policy: its section when on and
+/// present (no fix = untrusted, whatever the header says), else the header.
+pub fn effective_reported_fix(
+    fix: &ReportedNodeFix,
+    policy: &ReportedPositionFixPolicy,
+) -> Option<EffectiveReportedFix> {
+    if policy.enabled {
+        if let Some(section) = &fix.position_fix_section {
+            return effective_fix_from_section(section, fix.alt_m, policy).filter(|effective| {
+                is_valid_geodetic_point(effective.lat_deg, effective.lon_deg, effective.alt_m)
+            });
+        }
+    }
+    is_trusted_gps_fix(fix).then_some(EffectiveReportedFix {
+        lat_deg: fix.lat_deg,
+        lon_deg: fix.lon_deg,
+        alt_m: fix.alt_m,
+        reported_accuracy_m: fix.reported_accuracy_m,
+    })
+}
+
+/// A pushed operator orientation applied to offsets the firmware already
+/// rotated by its baked heading would turn the array twice; composing the
+/// inverse heading first leaves `R_override x body offset`.
+fn pushed_orientation_without_baked_heading(
+    pushed_orientation: Option<[f64; 4]>,
+    operator_orientation_override: bool,
+    reported_fix: Option<&ReportedNodeFix>,
+    policy: &ReportedPositionFixPolicy,
+) -> Option<[f64; 4]> {
+    let baked_heading_deg = reported_fix
+        .and_then(|fix| fix.position_fix_section.as_ref())
+        .and_then(|section| section.baked_heading_deg);
+    match (pushed_orientation, baked_heading_deg) {
+        (Some(orientation), Some(heading_deg))
+            if policy.enabled && operator_orientation_override =>
+        {
+            Some(compose_body_to_world_quaternions_wxyz(
+                orientation,
+                baked_heading_derotation_quaternion_wxyz(heading_deg),
+            ))
+        }
+        _ => pushed_orientation,
+    }
 }
 
 fn is_valid_geodetic_point(lat_deg: f64, lon_deg: f64, alt_m: f64) -> bool {
@@ -378,6 +474,7 @@ pub fn reported_node_fix_from_node_context(node: &serde_json::Value) -> Option<R
         position_source,
         reported_accuracy_m: None,
         reported_body_to_world_quaternion_wxyz,
+        position_fix_section: position_fix_section_from_node_context(node),
     })
 }
 

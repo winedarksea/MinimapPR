@@ -189,7 +189,11 @@ fn consumed_onsets_are_not_relocalized() {
     let mut input = window(&NODE_ORIGINS_M, BIRD_M);
     let first = localize_onset_clusters(&input, &config);
     assert!(first.frame_count > 0);
-    input.consumed_onset_samples_by_node = first.consumed_onset_samples_by_node;
+    input.consumed_onset_samples_by_node = first
+        .consumed_onset_samples_by_node
+        .into_iter()
+        .map(|(node, samples)| (node, samples.into_iter().map(|s| s as i64).collect()))
+        .collect();
     let second = localize_onset_clusters(&input, &config);
     assert_eq!(second.frame_count, 0);
     assert!(second.clusters.is_empty());

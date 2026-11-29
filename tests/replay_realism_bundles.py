@@ -24,7 +24,7 @@ from minimappr.calibration.frame_timing import NodeFrameTimingTable, frame_timin
 from minimappr.calibration.pipeline import BUNDLE_KIND, SCHEMA_VERSION, write_multichannel_wav
 from minimappr.core.capture_audio_buffer import CapturedFrameTiming
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.models import NodeType, TimeQuality, Vec3
 from minimappr.sim.binary_ingest_encoder import ContinuousCaptureFraming, frames_from_continuous_capture
 from tests.acoustic_scene_synthesis import AcousticScene, SceneNode, band_limited_noise_burst, scene_node_near_enu

@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from minimappr.config import Settings
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.onset_srp_clustering import localize_onset_clusters
 from minimappr.core.onset_srp_types import CLUSTER_STATUS_ACCEPTED
 from minimappr.core.range_projection import RANGE_BEARING_PROJECTED

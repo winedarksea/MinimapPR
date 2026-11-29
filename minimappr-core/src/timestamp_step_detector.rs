@@ -5,11 +5,13 @@
 //! divided by the rate. A larger disagreement is a clock *step* (NTP/GPS
 //! correction, firmware re-sync), detectable even between two frames of one
 //! upload. The *timeline residual* compares each packet timestamp with the
-//! nominal-rate timeline the solve buffer actually placed the audio on (its
-//! current anchor extrapolated by sample count), so it shows how far the
+//! timeline the solve buffer actually placed the audio on (its current anchor
+//! extrapolated by sample count at the nominal or fitted rate), so it shows how far the
 //! buffered audio sits from where its packets say it belongs: after a step
 //! not yet re-anchored, or as crystal drift accumulates between slews
 //! (`timeline_discipline.rs`).
+
+pub use crate::sample_timeline_mapping::SampleTimelineMapping;
 
 const NANOSECONDS_PER_SECOND: i128 = 1_000_000_000;
 
@@ -46,20 +48,12 @@ pub fn timestamp_step_ns(
     packet_elapsed_ns - nominal_elapsed_ns(sample_index_delta, sample_rate_hz)
 }
 
-/// A buffer's nominal-rate timeline: time of any sample index from its anchor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NominalSampleTimeline {
-    pub origin_time_ns: i128,
-    pub origin_sample_index: i64,
-    pub sample_rate_hz: u32,
-}
-
-impl NominalSampleTimeline {
-    pub fn time_at_sample_index_ns(&self, sample_index: i64) -> i128 {
-        self.origin_time_ns
-            + nominal_elapsed_ns(sample_index - self.origin_sample_index, self.sample_rate_hz)
-    }
-
+/// The residual is measured against the buffer's actual timeline, fitted rate
+/// included (`sample_timeline_mapping.rs`): with the rate fit on (4F) a
+/// drifting crystal no longer shows up as a growing residual, so the step
+/// re-anchor and drift slew see only what the fit has not absorbed. At
+/// `rate_offset_ppb == 0` this is the nominal-rate timeline exactly.
+impl SampleTimelineMapping {
     /// Packet timestamp minus where this timeline put the frame (signed ns).
     pub fn residual_ns(&self, point: &FrameTimelinePoint) -> i128 {
         point.packet_timestamp_ns - self.time_at_sample_index_ns(point.start_sample_index)
@@ -176,13 +170,22 @@ mod tests {
 
     #[test]
     fn residual_is_packet_time_against_the_anchored_nominal_timeline() {
-        let timeline = NominalSampleTimeline {
-            origin_time_ns: START_NS,
-            origin_sample_index: 0,
-            sample_rate_hz: RATE_HZ,
-        };
+        let timeline = SampleTimelineMapping::nominal(START_NS, 0, RATE_HZ);
         assert_eq!(timeline.residual_ns(&frame(5, 0, 1)), 0);
         assert_eq!(timeline.residual_ns(&frame(9, 21_000_000, 1)), 21_000_000);
         assert_eq!(timeline.residual_ns(&frame(9, -400_000, 1)), -400_000);
+    }
+
+    #[test]
+    fn residual_against_a_fitted_rate_absorbs_the_crystal_drift() {
+        // 20 ppm: frame 1875 (60 s) is stamped 1.2 ms after the nominal line.
+        let drift_ns = 1_200_000;
+        let nominal = SampleTimelineMapping::nominal(START_NS, 0, RATE_HZ);
+        let fitted = SampleTimelineMapping {
+            rate_offset_ppb: 20_000,
+            ..nominal
+        };
+        assert_eq!(nominal.residual_ns(&frame(1875, drift_ns, 1)), drift_ns);
+        assert_eq!(fitted.residual_ns(&frame(1875, drift_ns, 1)), 0);
     }
 }

@@ -164,6 +164,7 @@ class LocalizedRenderHandoff:
             return
         solve = await self._localize_solve(payload)
         if solve.reporting_modality != "localized":
+            self._host._metrics.position_observation_event_solves_not_localized += 1
             return
         localized_product = await self._localized_product_for_solve(payload, solve, payload.decoded_audio)
         await self.collaborators.position_observation_sink.observe_localized_solve(
@@ -174,6 +175,15 @@ class LocalizedRenderHandoff:
         # Usually ahead of the renders, so a point-network clip classified
         # first still sees a later caller its event solve already placed.
         self._register_localized_call(payload, solve, localized_product)
+        # Use-case plan 1F: an onset-cluster solve waits for its covering render's labels.
+        self._reporter.onset_cluster_attribution.note_placed_event_solve(
+            payload=payload,
+            node=solve.node,
+            geometry=solve.geometry,
+            localized_product=localized_product,
+            capability_tier=solve.gating.capability_tier,
+            rust_extra_features=solve.rust_extra_features,
+        )
 
     def _register_localized_call(
         self, payload: LocalizedClassifierRenderRequest, solve: "_HandoffSolve", localized_product: LocalizedCandidate

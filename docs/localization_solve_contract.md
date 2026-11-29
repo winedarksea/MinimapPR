@@ -16,6 +16,13 @@ pair, timed from `node_timing` (clock evidence, R5,
 `minimappr-ingest-sidecar/src/dsp_node_clock_quality.rs`; section 7). A manifest without
 `solve_provenance` is a legacy manifest.
 
+Provenance v2 (use-case plan 0A, `schema_version` 2): adds the detector-family
+`attempt_kind` values (3.1), `detector_family` (3.8) and `onset_cluster`
+(section 9.1). It is backward compatible: Python accepts schema 1 and 2, and a
+schema-1 manifest reads as `detector_family` `broadband` with no
+`onset_cluster`. The classifier-render manifest gained
+`classifier_render.{clip_kind, detector_family, clip_start_ns}` (section 13).
+
 ## 1. Where it appears
 
 `localization.solve_provenance`, an object inside the `localization` payload of:
@@ -44,7 +51,7 @@ value can be JSON `null`.
 
 | Field | JSON type | Meaning |
 |---|---|---|
-| `schema_version` | integer | `1`. Bumped on any incompatible change. |
+| `schema_version` | integer | `2` (`1` still accepted). Bumped on any incompatible change. |
 | `solve_id` | string | Identifies one solve. A render covering the solve repeats the id. |
 | `attempt_kind` | enum string | Why the solve ran (section 3.1). |
 | `buffer_scope` | enum string | Which buffer the audio came from (3.2). |
@@ -62,6 +69,8 @@ value can be JSON `null`.
 | `window_center_time_ns` | integer | Packet-derived centre of the solve window, ns since the Unix epoch. This is the stored observation time; never substitute receipt time. |
 | `window_seconds` | number | Solve window length, centred on `window_center_time_ns`: the node-local window, or for an event solve across nodes more than ~half a node-local window of lag apart, the cross-node event span (twice the max cross-node lag, derived from the layout's node geometry and bounded by the safety bound and buffer length; section 12). |
 | `solve_sample_rate_hz` | integer | Rate of the solve buffer. |
+| `detector_family` | enum string | Detector family whose trigger opened the solve (section 3.8). Schema 2; absent (schema 1) = `broadband`. |
+| `onset_cluster` | object | Only on an `onset_cluster` solve: which cluster of which onset analysis window (section 9.1). Omitted otherwise (absent = none). |
 
 ### Index rule
 
@@ -80,8 +89,20 @@ node and never an index into Python's registry. Map through `sensors[i].sensor_i
 | `event_trigger_noise_floor_relative` | Event trigger: the node's frame stood `localization_trigger_noise_floor_relative_db` over its tracked noise floor while the absolute gate did not fire (milestone 2 / R4). |
 | `scheduled_classifier_render` | Solved only because a classifier render was due on that frame. |
 | `not_attempted` | No solve (omni fallback, heartbeat, too few channels). |
+| `event_trigger_impulse` | Schema 2. Impulse family: the short-block excess sub-decision fired (plan 2A). |
+| `event_trigger_sustained_narrowband` | Schema 2. Sustained narrowband family: a long-integration band trigger opened; the solve spans open to close (plan 2C). |
+| `continuous_source_cadence` | Schema 2. A cadence solve while a trigger is open (plan 2D, section 9.2). Updates a track; starts one only as a provisional track with `live_track_provisional_tracks_visible_enabled`. |
+| `onset_cluster` | Schema 2. One cluster of an onset-clustered analysis window; `onset_cluster` names it (plan 1A/1B). |
 
-Only event-triggered solves may start a provisional track (P5).
+Only event-triggered solves may start a provisional track (P5):
+`event_trigger_absolute_rms`, `event_trigger_noise_floor_relative`,
+`event_trigger_impulse`, `event_trigger_sustained_narrowband` and
+`onset_cluster` (Rust `SolveAttemptKind::is_event_triggered`, Python
+`EVENT_TRIGGERED_ATTEMPT_KINDS`). On top of that a family policy with
+`may_start_track: false` (the `continuous_source` default) denies starts, and
+with `live_track_provisional_tracks_visible_enabled` a cadence solve may start
+a provisional (hidden, unlabelled) track
+(`minimappr/core/solve_track_start_policy.py`).
 
 ### 3.2 `buffer_scope`
 
@@ -135,6 +156,25 @@ Firmware / Python `TimeQuality` spellings; legacy `ntp_sync` is read as
 | `explicit_cluster_incomplete` | The manifest carries only one of `cluster_id` / `cluster_sensor_positions`. |
 | `explicit_cluster_below_minimum_sensors` | The declared cluster has fewer sensors than an SRP solve needs. |
 | `node_channels_missing_from_explicit_cluster` | Some of the node's channels are not in the declared sensor list. |
+
+### 3.8 `detector_family`
+
+| Value | Meaning |
+|---|---|
+| `broadband` | Today's trigger (absolute RMS gate or noise-floor-relative excess); also scheduled renders and non-solves. |
+| `impulse` | Short transient (gunshot, clap). |
+| `sustained_narrowband` | Long faint narrowband call (howl). |
+| `continuous_source` | A source that keeps sounding (drone), solved every cadence. |
+
+Each family has a policy (solve span, cooldown, cadence, classifier clip,
+score pooling, whether it may start a track) from the Settings key
+`localization_detector_family_policies` plus the per-family enable flags
+(`minimappr-core/src/detector_families/policy.rs`, mirrored by
+`minimappr/core/detector_family_config.py`, pinned by
+`tests/fixtures/detector_family_policy_cases.json`). Every family but
+`broadband` keeps its trigger cooldown and cadence under its own dispatch
+gate key (the rate gate key plus `@detector_family=<family>`), so it never
+consumes the broadband gate. All optional families are off by default.
 
 ## 4. `coordinate_frame`
 
@@ -312,6 +352,28 @@ reports the snapshot it triggered with). Rules (Rust `dsp_node_clock_quality.rs`
     `total_timeline_step_reanchors`, `total_timeline_drift_slews` in
     `/api/v1/dsp/status`). Python has no step penalty or residual gate; only
     its timeline is corrected, and receipt-time frames skip the discipline.
+  - *Fitted rate* (`localization_timeline_rate_fit_enabled`, default on
+    since use-case plan 4K): per node, packet time is regressed on sample
+    index over 1 s buckets of the node's own sample clock (each bucket's
+    lower-median frame) across the last 60 s, by exact integer least squares
+    (Rust `minimappr-core/src/timeline_rate_fit.rs` +
+    `sample_timeline_mapping.rs`, Python `core/timeline_rate_fit.py` +
+    `core/sample_timeline_mapping.py`, pinned by
+    `tests/fixtures/timeline_rate_fit_parity_cases.json`). Each closed bucket
+    refits and replaces the whole line (origin at the newest bucket, slope =
+    `rate_offset_ppb`), so crystal drift never builds a residual; at 0 ppb the
+    mapping is today's arithmetic. A rate beyond +-200 ppm is a timeline
+    break: it is reported and the fitter restarts, as it does on a confirmed
+    step, a reboot or receipt-time audio. Order per frame: step re-anchor,
+    residual, rate fit, drift slew (now a safety net). Counted as
+    `total_timeline_rate_fits` in `/api/v1/dsp/status` (sidecar:
+    `dsp_node_timeline_rate.rs`; Python: `BufferTimelineDiscipline`). Gate:
+    under 20 ppm simulated drift the cross-node lag error RMS falls from
+    3050 us to 25 us (`minimappr-sim-gates` `timeline_rate_fit_drift`).
+  - *Measured residual in Python pair timing*
+    (`localization_clock_measured_residual_uncertainty_enabled`, Python only,
+    default off): Python direct ingest widens a node's timing uncertainty by
+    its measured timeline residual, as the sidecar's assessment already does.
 
 ## 8. `localization.pair_tdoas[]` additions
 
@@ -361,7 +423,7 @@ the geometry push (operator override, else stationary estimate).
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "solve_id": "solve-3f2a",
   "attempt_kind": "event_trigger_absolute_rms",
   "buffer_scope": "automatic_site_cluster",
@@ -406,9 +468,102 @@ the geometry push (operator override, else stationary estimate).
   ],
   "window_center_time_ns": 1764000000016000000,
   "window_seconds": 0.032,
-  "solve_sample_rate_hz": 16000
+  "solve_sample_rate_hz": 16000,
+  "detector_family": "broadband"
 }
 ```
+
+### 9.1 `onset_cluster`
+
+Present only when `attempt_kind` is `onset_cluster`. One analysis window
+yields one solve (own `solve_id`) per reported cluster; siblings share
+`analysis_window_id`, which attribution and label reconciliation group by.
+Pinned by the Rust test `onset_cluster_provenance_round_trips_field_for_field`.
+
+```json
+"onset_cluster": {
+  "cluster_id": "onset-window-81c2#1",
+  "analysis_window_id": "onset-window-81c2",
+  "cluster_index": 1,
+  "sibling_cluster_count": 2,
+  "status": "accepted",
+  "onset_time_ns": 1764000000412000000,
+  "member_count": 5,
+  "independent_onset_count": 3,
+  "band_min_hz": 2800.0,
+  "band_max_hz": 4100.0,
+  "analysis_window_start_ns": 1764000000016000000,
+  "analysis_window_end_ns": 1764000001516000000,
+  "loudest_node_id": "planar-a"
+}
+```
+
+| Field | JSON type | Meaning |
+|---|---|---|
+| `cluster_id` | string | Unique per cluster: the window id, `#`, the cluster index. |
+| `analysis_window_id` | string | Shared by the window's sibling clusters. |
+| `cluster_index` | integer | Position among the window's reported clusters (0-based). |
+| `sibling_cluster_count` | integer | Clusters the window reported, this one included. |
+| `status` | enum string | `accepted`, `tentative` or `echo` (Python `ClusterStatus`). |
+| `onset_time_ns` | integer | Packet-derived time of the cluster's earliest led onset. |
+| `member_count` | integer | Onset frames clustered into this source. |
+| `independent_onset_count` | integer | Onsets this cluster led itself (echo / persistence evidence). |
+| `band_min_hz`, `band_max_hz` | number | The cluster's onset band. |
+| `analysis_window_start_ns`, `analysis_window_end_ns` | integer | The analysis window's span on the packet timeline. |
+| `loudest_node_id` | string, nullable | Node to classify from. |
+
+An `onset_cluster` solve is the cluster's own refined position
+(`localization.attempted_algorithm` / `resolved_algorithm` `onset_srp`), so
+its window fields mean something else than on an SRP solve:
+
+- `window_center_time_ns` = `onset_cluster.onset_time_ns` (the stored
+  observation time is the cluster's onset, not a window centre);
+- `window_seconds` = the whole analysis span
+  (`analysis_window_end_ns - analysis_window_start_ns`);
+- `localization.pair_tdoas` is empty, so no Python re-solve replaces the
+  position (Python direct publishes its own cluster products the same way).
+
+Rebuilding the span as centre +- `window_seconds`/2 lands half a span early;
+read `analysis_window_start_ns` / `_end_ns` instead
+(`minimappr-ingest-sidecar/src/onset_cluster_manifest_fanout.rs`, fixture
+`tests/fixtures/onset_cluster_fanout_cases.json`).
+
+### 9.2 Family solve windows
+
+Where an event solve's node-local window sits, before the cross-node event
+span grows it (section 12). One rule on both paths: sidecar
+`family_event_solve_window_placement` (`localization_event_onset.rs`) and
+`take_sustained_narrowband_solve_window`; Python
+`core/python_ingest_detector_family_solve.py` with
+`DetectorFamilyTriggerOpening.solve_window`. The family is the trigger's
+(`detector_family`); its policy (section 3.8) gives `solve_window_seconds`
+(`null` = the global window) and `solve_span_policy`.
+
+| Family (default policy) | Window | Placement |
+|---|---|---|
+| `broadband` (`fixed_window`, global window) | global window | Sidecar: starts at the onset the trigger frame located (first 5 ms block at the level the frame had to clear over its noise floor; needs the sidecar relative trigger, on by default), so the window holds the event, not pre-onset noise. Python direct keeps its trigger-frame placement. |
+| `impulse` (`onset_centred`, 0.04 s) | 0.04 s | Centred on the impulse onset (the loudest short block's onset), so a 30 ms shot is not diluted by noise. |
+| `sustained_narrowband` (`trigger_open_to_close`, max 4 s) | open to close of the call, at most `max_solve_span_seconds` | The call's span, so cross-node correlation covers the whole call; every covered sensor solves (no broadband energy selection). |
+| `continuous_source` (`fixed_window`, 0.25 s) | 0.25 s | Ends at the end of the frame the cadence fired on (`continuous_source_cadence_solve_center_time_ns`); no onset. |
+
+Without a located onset, without a trigger, or with the coverage wait off,
+a window keeps the buffered placement (ending at the trigger frame) at the
+family's length. `window_seconds` on the provenance is the placed window
+(grown by the cross-node span when the layout needs it).
+
+**Cadence solves** (`continuous_source_cadence`, plan 2D,
+`localization_continuous_source_cadence_enabled`, default off): while the
+buffer's trigger is open (the broadband level condition with its cooldown
+ignored, the relative trigger's floor excess, or an open sustained call on
+that gate), the sidecar opens one solve every policy `cadence_seconds`
+(0.5 s) under its own gate key (`@detector_family=continuous_source`), so it
+never consumes the broadband cooldown; a broadband or earlier-family solve on
+the same frame re-phases the cadence grid instead of stacking. Python direct
+ingest runs the same scheduler (`core/continuous_source_cadence.py`, fixture
+`tests/fixtures/continuous_source_cadence_cases.json`). A cadence solve is
+never remembered for covering renders and never gets an event clip; with
+`classifier_continuous_clip_enabled` a rate-limited cadence solve gets a
+continuous clip (`clip_kind` `continuous`, section 13). Track rules: 3.1.
 
 ## 10. Geometry push
 
@@ -445,6 +600,7 @@ sidecar startup.
 | `node_placements.*.position_std_m` | number, optional | 1-sigma accuracy of `position_m`; only with `position_m`. |
 | `node_placements.*.placement_source` | `operator_override` \| `stationary_estimate` | Becomes the sensors' `position_source` (when `position_m` is set). |
 | `node_placements.*.body_to_world_quaternion_wxyz` | `[w, x, y, z]`, optional | Body -> world rotation; key omitted = identity. |
+| `node_placements.*.operator_orientation_override` | bool, optional | `true` when the rotation is an operator orientation override (key omitted = `false`). With `reported_position_fix_enabled`, Rust first undoes the `baked_heading_deg` the packet's `0x0080 position_fix` section reports, so the heading is not applied twice (plan 4I). |
 
 **Orientation-only placement**: an entry with `body_to_world_quaternion_wxyz`
 and no `position_m` means "position from the node's reported GPS, rotation from
@@ -497,6 +653,23 @@ automatic cluster if it was in it. Every automatic-cluster route re-places every
 member in the frame in effect, so a push (or a GPS move) changes the whole
 layout at once and bumps `layout_revision`.
 
+**Reported position fix** (`reported_position_fix_enabled`, default off, plan
+4I; Rust `reported_position_fix.rs`, Python `core/reported_position_fix.py`,
+fixture `tests/fixtures/reported_position_fix_policy_cases.json`). When a
+packet carries the MMB3 `0x0080 position_fix` section (decoded into node
+metadata `reported_position_fix`), the "raw GPS" step above reads the
+section instead of the legacy f32 header: its f64 lat/lon, 1-sigma
+`position_std_m` = max(`h_acc_m`, HDOP x `position_fix_gps_uere_m`), and a
+section with the has-fix bit clear leaves the node untrusted whatever the
+header says (Python shows it unplaced instead of at the shared fallback
+coordinate). A pushed `stationary_estimate` spread is floored at
+`position_fix_stationary_std_floor_m`; Python also keeps fixes with sigma
+over `position_fix_kde_admission_max_sigma_m` out of the stationary
+estimate. Under an `operator_orientation_override` the heading the firmware
+baked into its offsets is undone first. Authority order stays operator
+override > stationary estimate > reported GPS > untrusted. Off, or no
+section, every path is the legacy one.
+
 Rotation convention: R is the matrix of Python `orientation_rotation_matrix`
 (`minimappr/spatial_audio/geometry.py`, Rz(yaw) Ry(pitch) Rx(roll), world =
 R x body), expressed as a unit quaternion (w, x, y, z). A pure yaw of `psi`
@@ -531,6 +704,50 @@ must equal the Python `Settings` defaults.
 The clock-class map **replaces** the default map (no merge); a class missing
 from it uses `MINIMAPPR_LOCALIZATION_CLOCK_UNKNOWN_UNCERTAINTY_SECONDS`. Every
 value must be finite and >= 0 or the sidecar refuses to start.
+
+Use-case plan 0A keys (`minimappr/core/detector_family_settings.py`; Rust
+`minimappr-ingest-sidecar/src/detector_family_config.rs`). Every default is
+off / today's behaviour; a policy JSON that does not resolve stops sidecar startup.
+
+| Env | Type | Rust default |
+|---|---|---|
+| `MINIMAPPR_LOCALIZATION_DETECTOR_FAMILY_POLICIES` | JSON object `{family: partial policy}` (section 3.8) | `{}` |
+| `MINIMAPPR_LOCALIZATION_IMPULSE_FAMILY_ENABLED` | bool | `false` |
+| `MINIMAPPR_LOCALIZATION_SUSTAINED_NARROWBAND_FAMILY_ENABLED` | bool | `false` |
+| `MINIMAPPR_LOCALIZATION_CONTINUOUS_SOURCE_CADENCE_ENABLED` | bool | `false` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_ENABLED` | bool | `false` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_SECONDS` | float | `3.0` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_PRE_ONSET_SECONDS` | float | `0.5` |
+| `MINIMAPPR_CLASSIFIER_EVENT_CLIP_MIN_INTERVAL_SECONDS` | float | `0.5` |
+| `MINIMAPPR_CLASSIFIER_SCORE_POOLING` | `mean` / `max_over_frames` / `per_segment` | `mean` |
+| `MINIMAPPR_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES` | integer | `16` |
+| `MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON` | JSON: Python `Settings.onset_srp_clustering_config()` as a dict | unset (= the `onset_*` defaults, clustering off) |
+
+`MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON` carries every `onset_*` Settings key
+in one variable (`minimappr/core/onset_clustering_sidecar_forwarding.py` to
+`minimappr-ingest-sidecar/src/onset_clustering_launch_config.rs`); its keys
+are the `OnsetSrpClusteringConfig` field names, which equal
+`minimappr_core::onset_clustering::OnsetClusteringConfig` plus `enabled`,
+`analysis_pre_trigger_seconds`, `analysis_post_trigger_seconds`,
+`buffer_wait_max_seconds` and `dedupe_ttl_seconds`.
+
+Later use-case plan keys forwarded the same way (`MINIMAPPR_<KEY_UPPER>`;
+defaults as in `Settings`, all read at sidecar spawn, so a PATCH reports
+`restart_required`):
+
+| Env | Type | Default | Plan / module |
+|---|---|---|---|
+| `MINIMAPPR_ONSET_ATTRIBUTION_ENABLED` | bool | `false` | 1F: the helper returns segment rows on every render, for time-bound label fan-out (`detector_family_config.rs`) |
+| `MINIMAPPR_CLASSIFIER_RENDER_HIGH_BAND_REFERENCE_MIC_ENABLED` | bool | `false` | 1H: reference mic above the alias cutoff |
+| `MINIMAPPR_LOCALIZATION_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED` / `_SHORT_BLOCK_SECONDS` | bool / float | `false` / `0.005` | 2A: short-block sub-decision (implied by the impulse family) |
+| `MINIMAPPR_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED` | bool | `true` | 4F: fitted-rate timeline (section 7) |
+| `MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_ENABLED` / `_MIN_INTERVAL_SECONDS` | bool / float | `false` / `2.0` | 3E: continuous clips (`detector_family_config.rs`) |
+| `MINIMAPPR_CLASSIFIER_RENDER_F32LE_ENABLED` | bool | `false` | 4E: classifier render and helper audio as f32le |
+| `MINIMAPPR_RAW_AUDIO_FRAME_PCM24LE_ENABLED` | bool | `false` | 4E: `raw_audio_frame` manifests as packed pcm24le |
+| `MINIMAPPR_SHARED_SOUND_SPEED_ENABLED` | bool | `false` | 4J: no-environment speed from the shared model (344.04 instead of 343.2) |
+| `MINIMAPPR_REPORTED_POSITION_FIX_ENABLED` | bool | `false` | 4I: placement from the `0x0080` section (section 10) |
+| `MINIMAPPR_POSITION_FIX_GPS_UERE_M` | float | `5.0` | 4I: HDOP x UERE sigma |
+| `MINIMAPPR_POSITION_FIX_STATIONARY_STD_FLOOR_M` | float | `0.5` | 4I: floor on a pushed stationary estimate's spread |
 
 ## 12. Geometry-derived event span, coverage wait and cooldown
 
@@ -598,7 +815,7 @@ Every limit a far source (for example a gunshot 2 km from a single tetra or a ~1
 | `tdoa_measurements.py`, `localization.py` | Python cross-node search capped at 0.35 s | Yes: the pair's baseline / c |
 | `srp_phat.rs` `select_candidate` | 20 m / 100 m candidate tests from the site origin | Yes: from the array centroid |
 | `srp_phat.rs` `grid_from_bounds` | walked every grid point (~10⁸ for a km cluster) | Yes: visits only kept points (same output) |
-| `dsp_preprocess.rs` | fixed 343.2 m/s without temperature (Python 344.04) | Tried and reverted (flips E4 mixed-rate planar); TODO |
+| `dsp_preprocess.rs` | fixed 343.2 m/s without temperature (Python 344.04) | Tried and reverted (flips E4 mixed-rate planar). Since plan 4J one model, `331.3 + 0.606 T + 0.0124 RH` (`minimappr-core/src/sound_speed.rs`, `core/sound_speed.py`, `tests/fixtures/sound_speed_cases.json`); `shared_sound_speed_enabled` (default off) makes the sidecar's no-environment speed 344.04. Still off: E4 `each_localize_alone` merges the planar into the tetra fix (TODO) |
 | `actors/dsp_compute.rs` | sidecar `min_localization_confidence` 0.20 forces omni for asymptotic/boundary solves | No; TODO |
 | impulse admission | frame RMS over a 100 ms upload: 30 ms impulse at 20 dB reaches ~6.5 dB < 8 dB trigger | No (needs an E7 false-trigger check); TODO |
 | `cartesian_tdoa.py`, `srp_phat.rs` bearing cone | radial σ = max(4r, prior, 200 m) at the 50 m placeholder | No: honest as a bearing; TODO |
@@ -607,3 +824,61 @@ Every limit a far source (for example a gunshot 2 km from a single tetra or a ~1
 | `gcc_phat.rs` | pair search has no clock margin | No; TODO |
 | `srp_layout/config.rs` | mesh polar grid outer radius 200 m | No; TODO |
 | solver reference floor, relative trigger (8 dB), pair-admission minimum baseline, weak-range threshold, onset-SRP ranges | various | No: they reject bogus input or are off by default |
+
+## 13. Classifier-render clip fields (use-case plan 0A)
+
+`classifier_render` on a `classifier_render` manifest
+(`ClassifierRenderManifestPayload`, Python
+`minimappr/api/classifier_render_clip_contract.py`) may carry:
+
+| Field | JSON type | Meaning |
+|---|---|---|
+| `clip_kind` | enum string | `survey` (the scheduled long render), `event` (a short clip around one event's onset, plan 1E) or `continuous` (a cadence clip, plan 3E). Omitted = `survey`. |
+| `detector_family` | enum string | Family of the solve the clip belongs to (section 3.8). Omitted = `broadband`. |
+| `clip_start_ns` | integer | Packet-derived time of the clip's first sample. Omitted = `render_start_ns`. |
+
+Renders from before the event clips omit all three. An unknown value is a
+contract violation (the manifest is rejected), never a silent default.
+
+The classifier helper protocol (sidecar to `minimappr/sidecar_classifier_helper.py`)
+has a v2 with optional score pooling and timed per-segment rows; its wire
+shape is pinned by `tests/fixtures/classifier_helper_protocol_cases.json`
+(`minimappr-ingest-sidecar/src/classifier_helper_protocol.rs`,
+`minimappr/sidecar_classifier_helper_protocol.py`). The sidecar sends v2
+fields only when it needs them, so a default request is byte-identical to v1.
+
+## 14. Detection funnel counters (use-case plan 5B)
+
+Both ingest paths count where a frame stops, per reason, with one shared
+vocabulary (`tests/fixtures/detection_funnel_reason_vocabulary.json`, read by
+the Rust and Python tests). Sidecar: `GET /api/v1/dsp/status` field
+`detection_funnel` (`dsp_detection_funnel_counters.rs`, lock-free
+enum-indexed atomics). Python direct ingest: trigger stage in
+`IngestProcessor.trigger_funnel_snapshot()`
+(`core/ingest_trigger_funnel_counters.py`), later stages in
+`FusionMetrics.*_drops_by_reason`. `core/detection_funnel_view.py` merges
+them into one view per stage (trigger from whichever path ingests;
+localization/classification reasons summed by key; rules from Python).
+Reason maps omit zero counts on both paths (absent = 0).
+
+| Stage | Reason / kind | Rust sidecar | Python | Meaning |
+|---|---|---|---|---|
+| trigger opened | `event_trigger_*`, `continuous_source_cadence` | yes | yes | The `solve_provenance.attempt_kind` string. Sidecar counts at dispatch (or park); Python when the frame triggers (a full queue is `triggers_dropped_queue_full`). |
+| trigger rejected | `below_gate` | yes | yes | Neither the absolute RMS gate nor the relative trigger cleared. |
+| | `relative_trigger_warm_up` | yes | yes | As `below_gate`, while the node's relative floor was still warming up (relative trigger on). |
+| | `same_event` | yes | yes | Inside the geometry-aware same-event window of the last trigger. |
+| | `cadence_closed` | yes | no | Level opened but the buffer's localization cadence was closed (Python has no separate cadence). |
+| | `single_point_node` | yes | no | Buffer has < 4 solve-eligible sensors; no trigger is evaluated (omni render). |
+| | `receipt_time_buffer` | no | yes | Buffer timeline is server receipt time (no TDOA). |
+| solve | `localization_solves_attempted` / `_usable` | yes | no | Attempted SRP solves (same definition as `total_localization_attempts`) and those resolving `srp_phat` at or above `min_localization_confidence`. |
+| solve dropped | `no_window` | yes | yes | Same as Python `localization_drops_by_reason["no_window"]` (sidecar: also `total_window_underrun_drops`). |
+| | `srp_phat_degraded_*` | yes | no | The solver's `resolved_algorithm` (e.g. `srp_phat_degraded_low_energy`: reference channel under the energy floor). A test pins every degraded string `srp_phat.rs` emits. |
+| | `insufficient_channels`, `low_localization_confidence` | yes | no | The render `fallback_reason` strings of the same name. |
+| | `unmapped_solve_outcome` | yes | no | A `resolved_algorithm` the table does not know yet (visible, never dropped). |
+| | `position_out_of_range`, `buffer_lag_timeout`, ... | via Python | yes | Python's own localization drops; on the Rust path Python's render-localization gates still count here. |
+| coverage wait | `localization_coverage_wait_stop_reasons` | yes | yes | Already shared (section 12); the view sums both. |
+| classification | `queue_full`, `backlog_shed`, `classifier_channel_closed` | yes | no | Render handed off without labels: worker channel full, priority-queue shed, worker gone. Python's `classification_drops_by_reason` (e.g. `empty_classification`) is summed in. |
+
+Granularity differs by design: Python evaluates the trigger per ingested
+frame, the sidecar per buffered upload segment. Onset-cluster analysis
+windows are counted by their own stage, not here.

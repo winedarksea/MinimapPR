@@ -108,6 +108,27 @@ pub struct Track {
     /// Sensing modality provenance: "acoustic" (default) or "ble".
     #[serde(default)]
     pub track_kind: Option<String>,
+    /// Taxonomy category (aerial, vehicle, wildlife, ...). REST serves the
+    /// backend sentinel "unknown"; it is normalised to `None` here so styling
+    /// only has one "unclassified" case.
+    #[serde(default, deserialize_with = "deserialize_label_category")]
+    pub label_category: Option<String>,
+    /// Published by the live track publisher before the label is trusted.
+    /// REST tracks never carry it.
+    #[serde(default)]
+    pub provisional: bool,
+}
+
+const UNCLASSIFIED_LABEL_CATEGORY: &str = "unknown";
+
+fn deserialize_label_category<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(raw
+        .map(|category| category.trim().to_ascii_lowercase())
+        .filter(|category| !category.is_empty() && category != UNCLASSIFIED_LABEL_CATEGORY))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -144,6 +165,7 @@ pub struct DetectionSolveBearing {
     pub range_observable: bool,
 }
 
+/// Decoded by `detection_wire` (accepts flat REST and nested live shapes).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Detection {
     pub event_id: String,
@@ -166,75 +188,6 @@ pub struct Detection {
     pub snippet_path: Option<String>,
     pub track_id: Option<String>,
     pub contributors: Vec<ContributorSummary>,
-}
-
-#[derive(Deserialize)]
-struct DetectionWire {
-    event_id: Option<String>,
-    id: Option<String>,
-    #[serde(alias = "source_node_id")]
-    node_id: Option<String>,
-    reporting_modality: Option<String>,
-    spatial_display_mode: Option<String>,
-    feature_summary: Option<serde_json::Value>,
-    label: Option<String>,
-    confidence: Option<f64>,
-    label_confidence: Option<f64>,
-    #[serde(alias = "tor_ns")]
-    received_ns: Option<i64>,
-    position_m: Option<Vec<f64>>,
-    position_geo: Option<GeoPoint>,
-    position_covariance_m2: Option<Vec<Vec<f64>>>,
-    has_audio: Option<bool>,
-    snippet_path: Option<String>,
-    track_id: Option<String>,
-    #[serde(default)]
-    contributors: Vec<ContributorSummary>,
-}
-
-impl<'de> Deserialize<'de> for Detection {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let wire = DetectionWire::deserialize(deserializer)?;
-        let feature_summary = wire.feature_summary.as_ref();
-        Ok(Self {
-            event_id: wire.event_id.or(wire.id).unwrap_or_default(),
-            node_id: wire.node_id,
-            reporting_modality: wire.reporting_modality,
-            spatial_display_mode: wire.spatial_display_mode,
-            localization_range_projection_mode: feature_summary
-                .and_then(|features| features.get("localization_range_projection_mode"))
-                .and_then(|value| value.as_str())
-                .map(str::to_string),
-            localization_range_observability: feature_summary
-                .and_then(|features| features.get("localization_range_observability"))
-                .and_then(|value| value.as_f64()),
-            localization_method: feature_summary
-                .and_then(|features| features.get("localization_method"))
-                .and_then(|value| value.as_str())
-                .map(str::to_string),
-            capability_tier: feature_summary
-                .and_then(|features| features.get("capability_tier"))
-                .and_then(|value| value.as_str())
-                .map(str::to_string),
-            solve_bearing: feature_summary
-                .and_then(|features| features.get("localization_solve_bearing"))
-                .and_then(|value| serde_json::from_value(value.clone()).ok()),
-            label: wire.label,
-            confidence: wire.confidence,
-            label_confidence: wire.label_confidence,
-            received_ns: wire.received_ns,
-            position_m: wire.position_m,
-            position_geo: wire.position_geo,
-            position_covariance_m2: wire.position_covariance_m2,
-            has_audio: wire.has_audio,
-            snippet_path: wire.snippet_path,
-            track_id: wire.track_id,
-            contributors: wire.contributors,
-        })
-    }
 }
 
 impl Detection {

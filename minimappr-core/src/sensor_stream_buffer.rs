@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+use crate::sample_timeline_mapping::SampleTimelineMapping;
+
 const MAX_SPLINE_GAP_SAMPLES: usize = 15;
 const MICRO_FADE_EDGE_SECONDS: f64 = 0.002;
 
@@ -23,6 +25,8 @@ pub struct SensorStreamBuffer {
     max_samples: i64,
     timeline_origin_ns: Option<i128>,
     timeline_origin_sample_index: i64,
+    /// Fitted crystal rate offset (4F); 0 = the nominal rate.
+    timeline_rate_offset_ppb: i64,
     buffer_start_sample_index: i64,
     samples: VecDeque<f32>,
     coverage: VecDeque<bool>,
@@ -45,6 +49,7 @@ impl SensorStreamBuffer {
             max_samples,
             timeline_origin_ns: None,
             timeline_origin_sample_index: 0,
+            timeline_rate_offset_ppb: 0,
             buffer_start_sample_index: 0,
             samples: VecDeque::new(),
             coverage: VecDeque::new(),
@@ -408,28 +413,50 @@ impl SensorStreamBuffer {
         self.buffer_start_sample_index += drop as i64;
     }
 
+    /// The line every sample is timed by (`sample_timeline_mapping.rs`); at a
+    /// zero rate offset it is exactly the pre-4F nominal-rate arithmetic.
+    pub fn timeline_mapping(&self) -> Option<SampleTimelineMapping> {
+        Some(SampleTimelineMapping {
+            origin_time_ns: self.timeline_origin_ns?,
+            origin_sample_index: self.timeline_origin_sample_index,
+            sample_rate_hz: self.sample_rate_hz,
+            rate_offset_ppb: self.timeline_rate_offset_ppb,
+        })
+    }
+
+    pub fn timeline_rate_offset_ppb(&self) -> i64 {
+        self.timeline_rate_offset_ppb
+    }
+
     fn time_to_sample_index(&self, time_ns: i128) -> Result<i64, String> {
-        let origin = self
-            .timeline_origin_ns
-            .ok_or_else(|| "timeline origin is not initialized".to_string())?;
-        let delta_ns = time_ns - origin;
-        Ok(self.timeline_origin_sample_index
-            + round_divide(delta_ns * i128::from(self.sample_rate_hz), 1_000_000_000) as i64)
+        self.timeline_mapping()
+            .map(|mapping| mapping.sample_index_at_time_ns(time_ns))
+            .ok_or_else(|| "timeline origin is not initialized".to_string())
     }
 
     fn sample_index_to_time_ns(&self, sample_index: i64) -> Result<i128, String> {
-        let origin = self
-            .timeline_origin_ns
-            .ok_or_else(|| "timeline origin is not initialized".to_string())?;
-        Ok(origin
-            + round_divide(
-                i128::from(sample_index - self.timeline_origin_sample_index) * 1_000_000_000,
-                i128::from(self.sample_rate_hz),
-            ))
+        self.timeline_mapping()
+            .map(|mapping| mapping.time_at_sample_index_ns(sample_index))
+            .ok_or_else(|| "timeline origin is not initialized".to_string())
     }
 
     pub fn time_for_sample_index(&self, sample_index: i64) -> Option<i128> {
         self.sample_index_to_time_ns(sample_index).ok()
+    }
+
+    /// Replaces the timeline with a fitted one (`timeline_rate_fit.rs`): new
+    /// origin and rate, same samples and coverage, so buffered audio is
+    /// retimed in place like a slew. The rate survives a later full reset (it
+    /// is the crystal's, not the anchor's). A no-op before the first append
+    /// or for a mapping at another sample rate. Mirrors Python
+    /// `SensorStreamBuffer.apply_timeline_mapping`.
+    pub fn apply_timeline_mapping(&mut self, mapping: SampleTimelineMapping) {
+        if self.timeline_origin_ns.is_none() || mapping.sample_rate_hz != self.sample_rate_hz {
+            return;
+        }
+        self.timeline_origin_ns = Some(mapping.origin_time_ns);
+        self.timeline_origin_sample_index = mapping.origin_sample_index;
+        self.timeline_rate_offset_ppb = mapping.rate_offset_ppb;
     }
 
     /// Moves the timeline origin by `shift_ns` (a step re-anchor or drift
@@ -485,14 +512,6 @@ pub fn coverage_stats(coverage: &[bool], sample_rate_hz: u32) -> AudioCoverageSt
         max_gap_seconds,
         warning: missing_ratio > 0.01 || max_gap_seconds > 0.100,
         degraded: missing_ratio > 0.05 || max_gap_seconds > 0.250,
-    }
-}
-
-fn round_divide(numerator: i128, denominator: i128) -> i128 {
-    if numerator >= 0 {
-        (numerator + denominator / 2) / denominator
-    } else {
-        -((-numerator + denominator / 2) / denominator)
     }
 }
 
@@ -1130,5 +1149,79 @@ mod tests {
         assert_eq!(buffer.samples.len(), 16);
         assert_eq!(buffer.samples[0], 1.0);
         assert_eq!(buffer.samples.back().copied(), Some(2.0));
+    }
+
+    /// A fitted timeline retimes in place, keeps every sample, survives a
+    /// full reset as a rate, and maps later frames contiguously.
+    #[test]
+    fn applying_a_fitted_timeline_retimes_without_dropping_audio() {
+        let sr = 16_000_u32;
+        let frame_samples = 512_i64;
+        let t0 = 1_000_000_000_000_000_000_i128;
+        let mut buffer = SensorStreamBuffer::new(sr, 5.0);
+        let fitted = SampleTimelineMapping {
+            origin_time_ns: t0 + 64_000_500,
+            origin_sample_index: 2 * frame_samples,
+            sample_rate_hz: sr,
+            rate_offset_ppb: 20_000,
+        };
+        buffer.apply_timeline_mapping(fitted);
+        assert_eq!(
+            buffer.timeline_mapping(),
+            None,
+            "no-op before the first append"
+        );
+        for frame in 0..4_i64 {
+            let start = frame * frame_samples;
+            buffer
+                .append(
+                    t0 + i128::from(frame) * 32_000_000,
+                    &vec![frame as f32; frame_samples as usize],
+                    Some(start),
+                    Some(start + frame_samples),
+                )
+                .unwrap();
+        }
+        let samples_before: Vec<f32> = buffer.samples.iter().copied().collect();
+        buffer.apply_timeline_mapping(SampleTimelineMapping {
+            sample_rate_hz: 48_000,
+            ..fitted
+        });
+        assert_eq!(
+            buffer.timeline_rate_offset_ppb(),
+            0,
+            "another rate is refused"
+        );
+        buffer.apply_timeline_mapping(fitted);
+        assert_eq!(
+            buffer.samples.iter().copied().collect::<Vec<_>>(),
+            samples_before
+        );
+        assert_eq!(buffer.timeline_mapping(), Some(fitted));
+        assert_eq!(
+            buffer.time_for_sample_index(2 * frame_samples),
+            Some(t0 + 64_000_500)
+        );
+        // 32 ms of samples last 32 ms + 640 ns at +20 ppm.
+        assert_eq!(
+            buffer.time_for_sample_index(3 * frame_samples),
+            Some(t0 + 96_001_140)
+        );
+        assert_eq!(
+            buffer.time_to_sample_index(t0 + 96_001_140),
+            Ok(3 * frame_samples)
+        );
+        assert_eq!(buffer.reanchor_count(), 0);
+        // A full reset re-anchors the origin but keeps the crystal's rate.
+        buffer
+            .append(
+                t0 + 3_600_000_000_000,
+                &vec![1.0; 512],
+                Some(4 * frame_samples),
+                None,
+            )
+            .unwrap();
+        assert_eq!(buffer.reanchor_count(), 1);
+        assert_eq!(buffer.timeline_rate_offset_ppb(), 20_000);
     }
 }

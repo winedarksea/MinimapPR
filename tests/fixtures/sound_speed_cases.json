@@ -1,0 +1,25 @@
+{
+  "description": "Shared sound-speed model c = 331.3 + 0.606*T + 0.0124*RH_percent (humidity fraction clamped to 0..1). Read by minimappr-core/src/sound_speed_tests.rs and tests/test_sound_speed.py.",
+  "tolerance_mps": 1e-9,
+  "default_environment": {
+    "temperature_c": 20.0,
+    "humidity_fraction": 0.5,
+    "expected_sound_speed_mps": 344.04,
+    "legacy_fixed_sound_speed_mps": 343.2
+  },
+  "model_cases": [
+    {"name": "freezing_dry", "temperature_c": 0.0, "humidity_fraction": 0.0, "expected_sound_speed_mps": 331.3},
+    {"name": "shipped_default", "temperature_c": 20.0, "humidity_fraction": 0.5, "expected_sound_speed_mps": 344.04},
+    {"name": "warm_dry", "temperature_c": 20.0, "humidity_fraction": 0.0, "expected_sound_speed_mps": 343.42},
+    {"name": "hot_humid", "temperature_c": 35.0, "humidity_fraction": 0.9, "expected_sound_speed_mps": 353.626},
+    {"name": "cold_winter", "temperature_c": -10.0, "humidity_fraction": 0.8, "expected_sound_speed_mps": 326.232},
+    {"name": "humidity_over_one_clamps", "temperature_c": 25.0, "humidity_fraction": 1.2, "expected_sound_speed_mps": 347.69},
+    {"name": "negative_humidity_clamps", "temperature_c": 10.0, "humidity_fraction": -0.3, "expected_sound_speed_mps": 337.36}
+  ],
+  "no_environment_cases": [
+    {"name": "flag_off_keeps_legacy_constant", "shared_sound_speed_enabled": false, "default_temperature_c": 20.0, "default_humidity_fraction": 0.5, "expected_sound_speed_mps": 343.2},
+    {"name": "flag_on_uses_forwarded_default", "shared_sound_speed_enabled": true, "default_temperature_c": 20.0, "default_humidity_fraction": 0.5, "expected_sound_speed_mps": 344.04},
+    {"name": "flag_on_follows_operator_default", "shared_sound_speed_enabled": true, "default_temperature_c": 5.0, "default_humidity_fraction": 0.7, "expected_sound_speed_mps": 335.198},
+    {"name": "flag_off_ignores_operator_default", "shared_sound_speed_enabled": false, "default_temperature_c": 5.0, "default_humidity_fraction": 0.7, "expected_sound_speed_mps": 343.2}
+  ]
+}

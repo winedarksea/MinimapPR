@@ -9,12 +9,16 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from minimappr.core.audio_buffer import AudioCoverageStats
 from minimappr.models import DetectionEvent, TimeQuality, TrackState
+
+if TYPE_CHECKING:
+    from minimappr.classifiers.score_pooling import ClassifierScorePoolingRequest
+    from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening
 
 
 @dataclass(slots=True)
@@ -31,6 +35,13 @@ class EventCandidate:
     # `IngestDiagnostics.record_queue_wait_ms`, see diagnostics.rs) for the
     # `/api/v1/diagnostics/summary` side-by-side comparison.
     enqueued_ns: int = 0
+    # Provenance attempt kind of a non-trigger Python-ingest solve (plan 2D:
+    # ``continuous_source_cadence``, which may update but never start a track).
+    # None: the ingest event trigger fired.
+    attempt_kind: str | None = None
+    # The detector family that opened this solve (plans 2A/2C/2D): its solve
+    # window, event clip and pooling (core/python_ingest_detector_family_solve.py).
+    detector_family_opening: "DetectorFamilyTriggerOpening | None" = None
 
 
 @dataclass(slots=True)
@@ -66,6 +77,12 @@ class LocalizedCandidate:
     deferred_classification: Callable[[], Awaitable[list["DetectionProduct"]]] | None = None
     # A Rust render carrying the sidecar's label: never chunk-suppressed, inline or on a worker.
     carries_authoritative_classification: bool = False
+    # Plan 1E/1G: a survey product beside event clips (onset_survey_classification);
+    # ranked last by the classification priority queue.
+    classification_low_priority_survey: bool = False
+    # A detector family's own score pooling for its event clip (plan 2A
+    # impulse: max over frames); None = the orchestrator's default request.
+    classification_score_pooling_request: "ClassifierScorePoolingRequest | None" = None
 
 
 @dataclass(slots=True)
@@ -97,3 +114,7 @@ class LocalizationBranch:
     wavelength_factor: float | None = None
     dominant_frequency_hz: float | None = None
     alias_cutoff_hz: float | None = None
+    # Plan 2F: what multi-node bearing evidence still says when it was not a
+    # full fix (core/bearing_fusion_partial_constraints.py); None = no bearing
+    # fusion ran. Track binding uses it ahead of rebuilding constraints.
+    bearing_partial_constraints: list[Any] | None = None

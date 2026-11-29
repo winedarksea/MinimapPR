@@ -15,6 +15,16 @@ single-frame clips the fraction degenerates to 0/1 so one confident frame
 still qualifies. Per-class clip maxes stay in ``scores``/``features`` for
 observability.
 
+Short clips (plan 3E): YAMNet gives a 2 s continuous-source clip only 4
+frames (0.96 s patches every 0.48 s), where a 0.2 fraction is met by one
+frame, so the fraction alone lets one hot frame label a short clip. The class
+must also win ``min_winning_frame_count`` frames, capped at the clip's frame
+count (a one-frame clip still labels on its one frame). The fraction governs
+long clips (a 30 s survey needs 13 of 62 frames), the count short ones. The
+constructor default of 1 is the plain fraction vote; the shipped routing
+default is 2 on every context (``routing_continuous_clip_context.py``), so a
+1-2.9 s clip of any context needs two winning frames.
+
 Legacy binary ``no_drone``/``drone`` models remain supported: labels default to
 ``_DEFAULT_LABELS`` and the negative class is inferred when metadata is absent.
 """
@@ -51,6 +61,7 @@ class DroneHeadClassifier(EmbeddingClassifier):
         min_frame_fraction: float = 0.2,
         ambient_margin: float = 0.0,
         min_mean_confidence: float = 0.0,
+        min_winning_frame_count: int = 1,
         expected_preprocessing_fingerprint: str | None = None,
     ) -> None:
         try:
@@ -77,6 +88,9 @@ class DroneHeadClassifier(EmbeddingClassifier):
         # margin, and the reported clip mean must clear the floor to label.
         self._ambient_margin = float(np.clip(ambient_margin, 0.0, 1.0))
         self._min_mean_confidence = float(np.clip(min_mean_confidence, 0.0, 1.0))
+        if isinstance(min_winning_frame_count, bool) or int(min_winning_frame_count) < 1:
+            raise ValueError(f"min_winning_frame_count must be an integer >= 1, got {min_winning_frame_count!r}")
+        self._min_winning_frame_count = int(min_winning_frame_count)
         self._labels = _DEFAULT_LABELS
         self._metadata: dict = {}
         self._negative_label: str | None = None
@@ -147,13 +161,12 @@ class DroneHeadClassifier(EmbeddingClassifier):
         # labeled "drone" because the old vote counted any frame with
         # P(drone) >= threshold, never asking whether ambient won that frame.
         frame_argmax = frame_matrix.argmax(axis=1)
-        frame_fractions = {
-            i: float(
-                ((frame_argmax == i) & (frame_matrix[:, i] >= self._min_confidence)).sum()
-            )
-            / n_frames
+        winning_frame_counts = {
+            i: int(((frame_argmax == i) & (frame_matrix[:, i] >= self._min_confidence)).sum())
             for i in self._positive_indices
         }
+        frame_fractions = {i: float(winning_frame_counts[i]) / n_frames for i in self._positive_indices}
+        required_winning_frames = min(self._min_winning_frame_count, n_frames)
         # Optional ambient-margin gate: only engages when a margin is set (0.0 =
         # off). A qualified minority burst — e.g. 1 hot frame of 5 — is a
         # legitimate label even though the clip MEAN is ambient-dominated, so
@@ -164,6 +177,7 @@ class DroneHeadClassifier(EmbeddingClassifier):
             for i in self._positive_indices
             if frame_fractions[i] > 0.0
             and frame_fractions[i] >= self._min_frame_fraction
+            and winning_frame_counts[i] >= required_winning_frames
             and (
                 self._ambient_margin <= 0.0
                 or float(clip_mean[i]) >= negative_mean + self._ambient_margin
@@ -189,6 +203,7 @@ class DroneHeadClassifier(EmbeddingClassifier):
             "model": "drone_head",
             "frame_count": float(len(frame_prob_rows)),
             "min_frame_fraction": self._min_frame_fraction,
+            "min_winning_frame_count": float(self._min_winning_frame_count),
         }
         # Back-compat drone_prob_* keys (fall back to 0.0 if no drone class).
         if "drone" in [name.lower() for name in self._labels]:

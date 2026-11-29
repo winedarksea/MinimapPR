@@ -87,7 +87,7 @@ PicoI2SMonoSource* gActiveDmaSource = nullptr;
 }  // namespace
 
 PicoI2SMonoSource::PicoI2SMonoSource(const PicoI2SMonoPins& pins, const PicoI2SMonoConfig& config)
-    : pins_(pins), config_(config) {}
+    : pins_(pins), config_(config), ditherState_{config.ditherSeed} {}
 
 PicoI2SMonoSource::~PicoI2SMonoSource() {
   deinitDmaCapture();
@@ -103,6 +103,10 @@ bool PicoI2SMonoSource::validateConfig() const {
   }
 
   if (config_.slotBits != 32 || config_.validBits == 0 || config_.validBits > config_.slotBits) {
+    return false;
+  }
+
+  if (!isValidWireAudioSampleFormat(config_.wireSampleFormat)) {
     return false;
   }
 
@@ -369,56 +373,37 @@ bool PicoI2SMonoSource::begin() {
   return true;
 }
 
-int16_t PicoI2SMonoSource::toPcm16(int32_t raw) const {
-  return decodeLeftJustifiedSlotToPcm16(
-      static_cast<uint32_t>(raw), config_.slotBits, config_.validBits, config_.captureBitOffset);
+bool PicoI2SMonoSource::supportsWireSampleFormat(const WireAudioSampleFormat& format) const {
+  // Exactly the configured format; see SirithPicoTdmSource::supportsWireSampleFormat.
+  return isValidWireAudioSampleFormat(format) && format == config_.wireSampleFormat;
 }
 
-bool PicoI2SMonoSource::readFrame(
-    int16_t* interleavedOut,
-    size_t samplesPerChannel,
-    AudioCaptureTimestamp* captureTimestamp) {
-  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
-      dmaFrameWords_ == nullptr) {
-    return false;
-  }
-
+const uint32_t* PicoI2SMonoSource::acquireCompletedFrame(AudioCaptureTimestamp* captureTimestamp) {
   uint32_t readFrameIndex = 0;
   uint64_t blockEndUs = 0;
   uint64_t blockStartSampleIndex = 0;
   uint64_t completedBlockCount = 0;
   uint32_t droppedFramesBeforeCapture = 0;
   while (true) {
-    {
-      const uint32_t irqState = save_and_disable_interrupts();
-      if (completedFrameCount_ == 0) {
-        restore_interrupts(irqState);
-        tight_loop_contents();
-        continue;
-      }
-      readFrameIndex = dmaReadFrameIndex_;
-      blockStartSampleIndex = blockStartSampleIndex_[readFrameIndex];
-      blockEndUs = blockEndMonotonicUs_[readFrameIndex];
-      completedBlockCount = completedBlockCountBySlot_[readFrameIndex];
-      droppedFramesBeforeCapture = droppedFrameCount_ - reportedDroppedFrameCount_;
-      reportedDroppedFrameCount_ = droppedFrameCount_;
-      // Reserve this slot before re-enabling interrupts. Otherwise an overrun
-      // IRQ can advance dmaReadFrameIndex_ while we are copying, and the
-      // consumer can later write an older index back, re-reading stale slots
-      // and breaking sample-index monotonicity.
-      dmaReadFrameIndex_ = (readFrameIndex + 1u) % ringFramesCapacity_;
-      --completedFrameCount_;
+    const uint32_t irqState = save_and_disable_interrupts();
+    if (completedFrameCount_ == 0) {
       restore_interrupts(irqState);
+      tight_loop_contents();
+      continue;
     }
-
-    const uint32_t* frameWords = dmaFrameWords_ + (readFrameIndex * wordsPerFrame_);
-    logI2sWordDiagnostics(frameWords, config_);
-    const size_t channelWordIndex = (config_.channelSide == PicoI2SChannelSide::kRight) ? 1u : 0u;
-    for (size_t i = 0; i < config_.frameSamples; ++i) {
-      const int32_t raw = static_cast<int32_t>(frameWords[(i * 2u) + channelWordIndex]);
-      interleavedOut[i] = toPcm16(raw);
-    }
-
+    readFrameIndex = dmaReadFrameIndex_;
+    blockStartSampleIndex = blockStartSampleIndex_[readFrameIndex];
+    blockEndUs = blockEndMonotonicUs_[readFrameIndex];
+    completedBlockCount = completedBlockCountBySlot_[readFrameIndex];
+    droppedFramesBeforeCapture = droppedFrameCount_ - reportedDroppedFrameCount_;
+    reportedDroppedFrameCount_ = droppedFrameCount_;
+    // Reserve this slot before re-enabling interrupts. Otherwise an overrun
+    // IRQ can advance dmaReadFrameIndex_ while we are copying, and the
+    // consumer can later write an older index back, re-reading stale slots
+    // and breaking sample-index monotonicity.
+    dmaReadFrameIndex_ = (readFrameIndex + 1u) % ringFramesCapacity_;
+    --completedFrameCount_;
+    restore_interrupts(irqState);
     break;
   }
 
@@ -431,6 +416,52 @@ bool PicoI2SMonoSource::readFrame(
     captureTimestamp->completedBlockCount = completedBlockCount;
     captureTimestamp->dmaRingSlotIndex = readFrameIndex;
     captureTimestamp->droppedBlocksBeforeCapture = droppedFramesBeforeCapture;
+  }
+
+  const uint32_t* frameWords = dmaFrameWords_ + (readFrameIndex * wordsPerFrame_);
+  logI2sWordDiagnostics(frameWords, config_);
+  return frameWords;
+}
+
+bool PicoI2SMonoSource::readFrame(
+    int16_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
+      dmaFrameWords_ == nullptr) {
+    return false;
+  }
+  const uint32_t* frameWords = acquireCompletedFrame(captureTimestamp);
+  const size_t channelWordIndex = (config_.channelSide == PicoI2SChannelSide::kRight) ? 1u : 0u;
+  for (size_t i = 0; i < config_.frameSamples; ++i) {
+    interleavedOut[i] = decodeLeftJustifiedSlotToWirePcm16(
+        frameWords[(i * 2u) + channelWordIndex],
+        config_.slotBits,
+        config_.validBits,
+        config_.captureBitOffset,
+        config_.wireSampleFormat,
+        ditherState_);
+  }
+  return true;
+}
+
+bool PicoI2SMonoSource::readFrame24(
+    int32_t* interleavedOut,
+    size_t samplesPerChannel,
+    AudioCaptureTimestamp* captureTimestamp) {
+  if (!initialized_ || interleavedOut == nullptr || samplesPerChannel != config_.frameSamples ||
+      dmaFrameWords_ == nullptr) {
+    return false;
+  }
+  const uint32_t* frameWords = acquireCompletedFrame(captureTimestamp);
+  const size_t channelWordIndex = (config_.channelSide == PicoI2SChannelSide::kRight) ? 1u : 0u;
+  for (size_t i = 0; i < config_.frameSamples; ++i) {
+    interleavedOut[i] = decodeLeftJustifiedSlotToWireSigned24(
+        frameWords[(i * 2u) + channelWordIndex],
+        config_.slotBits,
+        config_.validBits,
+        config_.captureBitOffset,
+        config_.wireSampleFormat);
   }
   return true;
 }

@@ -35,6 +35,12 @@ from starlette.requests import ClientDisconnect
 from minimappr.api.transcript_live_relay import start_transcript_live_relay, stop_transcript_live_relay
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.live import LiveEventHub
+from minimappr.api.live_event_relay import api_process_should_run_live_event_relay
+from minimappr.api.live_event_relay_stream import live_event_relay_router
+from minimappr.api.live_event_relay_wiring import (
+    attach_ingest_side_live_event_relay,
+    start_api_side_live_event_relay,
+)
 from minimappr.api.entity_routes import (  # Field Mode W3-entity
     entity_reporting_patch_errors,
     entity_router,
@@ -54,9 +60,8 @@ from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
 from minimappr.classifiers.availability import probe_backends
-from minimappr.classifiers.factory import create_context_classifier
+from minimappr.classifiers.clip_kind_routing import create_clip_kind_routed_classifier
 from minimappr.classifiers.routing import (
-    CONTEXT_LOCALIZED_RENDER,
     load_routing,
     load_routing_file,
     parse_routing_document,
@@ -68,6 +73,34 @@ from minimappr.classifiers.birdnet_threshold_set import birdnet_cutover_setting_
 from minimappr.classifiers.birdnet_v3_label_migration import birdnet_v3_rule_transform
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.config_groups import group_flat_config
+from minimappr.core.detection_funnel_view import build_detection_funnel_view
+from minimappr.core.continuous_classifier_clip_settings import (
+    CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS,
+    continuous_classifier_clip_flat_config_entries,
+    continuous_classifier_clip_patch_errors,
+)
+from minimappr.core.detector_family_settings import (
+    DETECTOR_FAMILY_SETTING_KEYS,
+    detector_family_flat_config_entries,
+    detector_family_patch_errors,
+)
+from minimappr.core.faint_continuous_detection_settings import (
+    FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
+    SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
+    faint_continuous_detection_flat_config_entries,
+    faint_continuous_detection_patch_errors,
+)
+from minimappr.core.fast_target_tracking_settings import (
+    FAST_TARGET_TRACKING_SETTING_KEYS,
+    fast_target_tracking_flat_config_entries,
+    fast_target_tracking_patch_errors,
+)
+from minimappr.core.front_end_fidelity_settings import (
+    FRONT_END_FIDELITY_SETTING_KEYS,
+    FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS,
+    front_end_fidelity_flat_config_entries,
+    front_end_fidelity_patch_errors,
+)
 from minimappr.core.localization_overhaul_config import (
     LOCALIZATION_OVERHAUL_SETTING_KEYS,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -395,7 +428,9 @@ def _default_sidecar_classifier_command_json(settings: "Settings") -> str | None
 
 
 def _build_runtime_classifier(settings: Settings):
-    return create_context_classifier(settings, CONTEXT_LOCALIZED_RENDER)
+    # localized_render for survey renders/event clips; continuous_clip for
+    # continuous-source clips (plan 3E, classifier_clip_kind_scope).
+    return create_clip_kind_routed_classifier(settings)
 
 
 def _parse_window_ns(window: str) -> int:
@@ -800,11 +835,15 @@ async def _api_live_db_poll_loop(app: FastAPI) -> None:
     last_environment_ts = 0
     seen_detection_ids: set[str] = set()
     seen_track_ids: set[str] = set()
+    # With the ingest->API live relay running, detections and tracks arrive
+    # live (including never-stored provisional tracks); polling them too would
+    # double every event. Site-origin and environment hydration still poll.
+    live_events_arrive_via_relay = api_process_should_run_live_event_relay(settings)
     while True:
         try:
             await _sync_site_origin_from_storage(app)
 
-            detections = await state.storage.list_detections(
+            detections = [] if live_events_arrive_via_relay else await state.storage.list_detections(
                 limit=100,
                 since_ns=last_detection_ts,
                 min_label_confidence=settings.detection_min_confidence,
@@ -828,7 +867,11 @@ async def _api_live_db_poll_loop(app: FastAPI) -> None:
                         seen_detection_ids = set(list(seen_detection_ids)[-256:])
                 last_detection_ts = max(last_detection_ts, timestamp_ns)
 
-            tracks = await state.storage.list_tracks(limit=100, since_ns=last_track_ts)
+            tracks = (
+                []
+                if live_events_arrive_via_relay
+                else await state.storage.list_tracks(limit=100, since_ns=last_track_ts)
+            )
             for track in sorted(tracks, key=lambda item: int(item.get("last_seen_ns") or 0)):
                 track_id = str(track.get("id") or "")
                 last_seen_ns = int(track.get("last_seen_ns") or last_track_ts)
@@ -1378,7 +1421,11 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
     )
 
     task_handles = _ApiOnlyRuntimeTaskHandles()
+    live_event_relay_client = None
     try:
+        live_event_relay_client = start_api_side_live_event_relay(
+            settings, live_hub=common_live_runtime_services.live_hub
+        )
         task_handles = await _start_api_only_runtime_services(
             app,
             api_live_db_poll_loop=_api_live_db_poll_loop,
@@ -1396,6 +1443,8 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
     finally:
         shutdown_timeout_s = 15.0
         await stop_transcript_live_relay(app)
+        if live_event_relay_client is not None:
+            await live_event_relay_client.stop()
         await _stop_site_geometry_publisher(app.state)
         await _shutdown_managed_ingest_sidecar(
             sidecar_state,
@@ -1529,6 +1578,9 @@ async def lifespan(app: FastAPI):
     # Late-bound, mirroring set_target_zone_resolver: the provider closes over
     # runtime state (tracker, zone_matcher, storage) that only exists post-bind.
     hass_bridge.set_state_snapshot_provider(_build_hass_state_snapshot_provider(app.state))
+    detach_live_event_relay_outbox = attach_ingest_side_live_event_relay(
+        app.state, settings, live_hub=common_live_runtime_services.live_hub
+    )
 
     ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
 
@@ -1580,6 +1632,8 @@ async def lifespan(app: FastAPI):
         )
 
         unsubscribe_hass_tee()
+        if detach_live_event_relay_outbox is not None:
+            detach_live_event_relay_outbox()
         await hass_bridge.stop()
         await effector_manager.stop()
         await _stop_combined_runtime_background_tasks(
@@ -1615,6 +1669,7 @@ app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
+app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
 
 
 @app.middleware("http")
@@ -3068,6 +3123,7 @@ async def get_config(request: Request) -> dict:
         "beamformed_classification_min_sensor_count": settings.beamformed_classification_min_sensor_count,
         "beamformed_classification_confidence_margin": settings.beamformed_classification_confidence_margin,
         "mvdr_diagonal_loading": settings.mvdr_diagonal_loading,
+        "classifier_render_high_band_reference_mic_enabled": settings.classifier_render_high_band_reference_mic_enabled,
         "tracking_filter": settings.tracking_filter,
         "association_distance_m": settings.association_distance_m,
         "association_max_gate_m": settings.association_max_gate_m,
@@ -3252,6 +3308,7 @@ async def get_config(request: Request) -> dict:
         "onset_attribution_promote_band_distinct_tentative": settings.onset_attribution_promote_band_distinct_tentative,
         "onset_window_label_reconciliation_enabled": settings.onset_window_label_reconciliation_enabled,
         "onset_window_label_reconciliation_timeout_seconds": settings.onset_window_label_reconciliation_timeout_seconds,
+        "onset_sibling_report_max_per_analysis_window": settings.onset_sibling_report_max_per_analysis_window,
         "localization_collinear_mirror_max_aspect_ratio": settings.localization_collinear_mirror_max_aspect_ratio,
         "trigger_noise_floor_relative_enabled": settings.trigger_noise_floor_relative_enabled,
         "trigger_noise_floor_relative_snr_db": settings.trigger_noise_floor_relative_snr_db,
@@ -3278,6 +3335,11 @@ async def get_config(request: Request) -> dict:
         "fusion_offline_replay_mode": settings.fusion_offline_replay_mode,
         **localization_overhaul_flat_config_entries(settings),
         **recording_objects_flat_config_entries(settings),
+        **detector_family_flat_config_entries(settings),
+        **faint_continuous_detection_flat_config_entries(settings),
+        **fast_target_tracking_flat_config_entries(settings),
+        **continuous_classifier_clip_flat_config_entries(settings),
+        **front_end_fidelity_flat_config_entries(settings),  # use-case Wave 4
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -3400,6 +3462,8 @@ _PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS = frozenset(
 # must be restarted to pick them up (surfaced as ``restart_required`` in PATCH).
 _SIDECAR_RESTART_REQUIRED_KEYS = {
     "classification_audio_source",
+    # Plan 1H: the sidecar's render reads it at spawn.
+    "classifier_render_high_band_reference_mic_enabled",
     "birdnet_enabled",
     "min_localization_confidence",
     "localization_band_min_hz",
@@ -3428,6 +3492,20 @@ _SIDECAR_RESTART_REQUIRED_KEYS = {
     # Localization overhaul: forwarded to the sidecar as MINIMAPPR_<KEY> at spawn.
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS),
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in _PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS),
+    # Use-case plan 0A: detector-family keys and the onset_* JSON env, read at spawn.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in DETECTOR_FAMILY_SETTING_KEYS),
+    # Wave 2: the stale-stream purge window.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS),
+    # Plan 3E: clip enable/interval forwarded at spawn; the drone-head rule is
+    # read by the classifier helper the sidecar spawns.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS),
+    # Use-case Wave 4: render/raw-frame encodings, shared sound speed, reported position fix.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS),
+    *(
+        key
+        for key in CONFIG_PATCH_ALLOWLIST
+        if key.startswith("onset_") or key == "localization_onset_clustering_enabled"
+    ),
 }
 
 
@@ -3471,6 +3549,22 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     # --- end Field Mode W2-tracker ---
     # Field Mode W3-entity: entity coordinator built at startup.
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key))
+    # Use-case plan 0B: TrackManager config and the live track publisher are built at startup.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FAST_TARGET_TRACKING_SETTING_KEYS)
+    # Plan 3E: the clip gate is built in FusionNode.__init__, the drone-head rule with the classifier.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
+    # Use-case Wave 4: read when ingest buffers / localization are built.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SETTING_KEYS)
+    keys.add("localization_timeline_rate_fit_enabled")
+    # Use-case Wave 2: the ingest relative trigger, family dispatcher, omni scanner
+    # and bearing-fusion store are built once in FusionNode.__init__ / start().
+    keys.update(
+        key
+        for key in CONFIG_PATCH_ALLOWLIST
+        if key.startswith(("trigger_noise_floor_", "trigger_short_block_", "omni_scan_"))
+        or key in DETECTOR_FAMILY_SETTING_KEYS
+        or key in FAINT_CONTINUOUS_DETECTION_SETTING_KEYS
+    )
     # Classification-priority knobs are read into FusionNode.__init__ (the queue
     # type itself is chosen there), so a live PATCH cannot reorder a queue that
     # already exists.
@@ -3986,6 +4080,11 @@ async def patch_config(request: Request) -> dict:
     errors.extend(entity_reporting_patch_errors(coerced, settings))  # Field Mode W3-entity
     errors.extend(_localization_overhaul_patch_errors(coerced, settings))
     errors.extend(recording_objects_patch_errors(coerced, settings))  # recording objects + speech contracts
+    errors.extend(detector_family_patch_errors(coerced, settings))
+    errors.extend(faint_continuous_detection_patch_errors(coerced, settings))
+    errors.extend(fast_target_tracking_patch_errors(coerced, settings))
+    errors.extend(continuous_classifier_clip_patch_errors(coerced, settings))
+    errors.extend(front_end_fidelity_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:
@@ -5345,8 +5444,11 @@ async def get_system_diagnostics(request: Request) -> dict:
         },
         "request_timeout_seconds": settings.ingest_request_timeout_seconds,
     }
+    fusion_status_for_funnel: dict | None = None
+    dsp_status_raw: object = None
     if hasattr(state, "fusion_node"):
         fusion_status = await state.fusion_node.status()
+        fusion_status_for_funnel = fusion_status
         diagnostics["pipeline"] = {
             "queue": fusion_status["queue"],
             "workers": fusion_status["workers"],
@@ -5439,9 +5541,13 @@ async def get_system_diagnostics(request: Request) -> dict:
                 "total_timeline_drift_slews": dsp_status_raw.get(
                     "total_timeline_drift_slews", 0
                 ),
+                "total_timeline_rate_fits": dsp_status_raw.get(
+                    "total_timeline_rate_fits", 0
+                ),
                 "total_window_underrun_drops": dsp_status_raw.get(
                     "total_window_underrun_drops", 0
                 ),
+                "detection_funnel": dsp_status_raw.get("detection_funnel", {}),
             }
     diagnostics["sidecar"] = {
         "enabled": settings.ingest_sidecar_enabled,
@@ -5471,6 +5577,16 @@ async def get_system_diagnostics(request: Request) -> dict:
             ),
         },
     }
+    diagnostics["detection_funnel"] = build_detection_funnel_view(
+        active_pipeline=(
+            "rust"
+            if (settings.ingest_backend == "rust" and isinstance(dsp_status_raw, dict) and dsp_status_raw)
+            else "python"
+        ),
+        fusion_metrics=(fusion_status_for_funnel or {}).get("metrics"),
+        python_trigger_funnel=(fusion_status_for_funnel or {}).get("trigger_funnel"),
+        sidecar_dsp_status=dsp_status_raw if isinstance(dsp_status_raw, dict) else None,
+    )
     return diagnostics
 
 

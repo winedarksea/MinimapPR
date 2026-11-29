@@ -28,6 +28,8 @@ const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 pub(crate) struct SolveProvenanceInputs<'a> {
     pub(crate) solve_id: &'a str,
     pub(crate) attempt_kind: minimappr_core::localization_sensor_entry::SolveAttemptKind,
+    /// The family whose trigger opened the solve (`ComputePayload::detector_family`).
+    pub(crate) detector_family: minimappr_core::detector_families::DetectorFamily,
     pub(crate) active_sensor_indices: &'a [usize],
     /// The solve's pair admission exclusions (`SolvePairAdmission`).
     pub(crate) excluded_pairs: &'a [ExcludedSensorPair],
@@ -123,6 +125,9 @@ pub(crate) fn build_solve_provenance(
         window_center_time_ns: i64::try_from(inputs.window_center_time_ns).unwrap_or(i64::MAX),
         window_seconds: inputs.window_seconds,
         solve_sample_rate_hz: layout.solve_sample_rate_hz,
+        detector_family: inputs.detector_family,
+        // Set per cluster by the onset-cluster fan-out (plan 1B).
+        onset_cluster: None,
     }
 }
 
@@ -200,6 +205,7 @@ pub(crate) fn localization_manifest_payload(
             SolveProvenanceInputs {
                 solve_id: &payload.solve_id,
                 attempt_kind: payload.attempt_kind,
+                detector_family: payload.detector_family,
                 active_sensor_indices: &payload.active_channels,
                 excluded_pairs: payload.pair_admission.excluded_pairs(),
                 window_center_time_ns: payload.localization_window_center_time_ns,

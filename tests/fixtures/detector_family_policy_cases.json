@@ -1,0 +1,175 @@
+{
+  "description": "Detector family policy resolution: Settings localization_detector_family_policies (JSON, family -> partial override) + per-family enable flags -> one resolved policy per family. minimappr-core/src/detector_families/policy.rs and minimappr/core/detector_family_config.py must agree. expect_policies pins every family in full; expect_fields pins only the listed fields; expect_error_contains is a substring both languages' error messages contain.",
+  "cases": [
+    {
+      "name": "empty object resolves to the built-ins with every optional family off",
+      "policies": {},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_policies": {
+        "broadband": {
+          "enabled": true, "solve_span_policy": "fixed_window", "solve_window_seconds": null,
+          "max_solve_span_seconds": null, "cooldown_seconds": null, "cadence_seconds": null,
+          "classifier_clip_seconds": null, "classifier_clip_pre_onset_seconds": null,
+          "classifier_score_pooling": null, "may_start_track": true
+        },
+        "impulse": {
+          "enabled": false, "solve_span_policy": "onset_centred", "solve_window_seconds": 0.04,
+          "max_solve_span_seconds": null, "cooldown_seconds": 0.2, "cadence_seconds": null,
+          "classifier_clip_seconds": 1.0, "classifier_clip_pre_onset_seconds": 0.1,
+          "classifier_score_pooling": "max_over_frames", "may_start_track": true
+        },
+        "sustained_narrowband": {
+          "enabled": false, "solve_span_policy": "trigger_open_to_close", "solve_window_seconds": null,
+          "max_solve_span_seconds": 4.0, "cooldown_seconds": null, "cadence_seconds": null,
+          "classifier_clip_seconds": 3.0, "classifier_clip_pre_onset_seconds": 0.5,
+          "classifier_score_pooling": "mean", "may_start_track": true
+        },
+        "continuous_source": {
+          "enabled": false, "solve_span_policy": "fixed_window", "solve_window_seconds": 0.25,
+          "max_solve_span_seconds": null, "cooldown_seconds": null, "cadence_seconds": 0.5,
+          "classifier_clip_seconds": 2.0, "classifier_clip_pre_onset_seconds": 0.0,
+          "classifier_score_pooling": "per_segment", "may_start_track": false
+        }
+      }
+    },
+    {
+      "name": "enable flags switch families on; broadband is always on",
+      "policies": {},
+      "family_enables": {"impulse": true, "sustained_narrowband": false, "continuous_source": true},
+      "expect_fields": {
+        "broadband": {"enabled": true},
+        "impulse": {"enabled": true},
+        "sustained_narrowband": {"enabled": false},
+        "continuous_source": {"enabled": true}
+      }
+    },
+    {
+      "name": "a partial override keeps every unspecified built-in",
+      "policies": {"impulse": {"cooldown_seconds": 0.1}},
+      "family_enables": {"impulse": true, "sustained_narrowband": false, "continuous_source": false},
+      "expect_fields": {
+        "impulse": {"cooldown_seconds": 0.1, "solve_window_seconds": 0.04, "classifier_score_pooling": "max_over_frames", "enabled": true}
+      }
+    },
+    {
+      "name": "explicit null inherits the global Settings value",
+      "policies": {"impulse": {"solve_window_seconds": null, "classifier_score_pooling": null}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_fields": {
+        "impulse": {"solve_window_seconds": null, "classifier_score_pooling": null, "cooldown_seconds": 0.2}
+      }
+    },
+    {
+      "name": "broadband can be overridden too",
+      "policies": {"broadband": {"classifier_score_pooling": "max_over_frames", "may_start_track": false}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_fields": {
+        "broadband": {"classifier_score_pooling": "max_over_frames", "may_start_track": false, "enabled": true}
+      }
+    },
+    {
+      "name": "integer seconds are accepted",
+      "policies": {"continuous_source": {"cadence_seconds": 1, "solve_span_policy": "onset_centred"}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_fields": {
+        "continuous_source": {"cadence_seconds": 1.0, "solve_span_policy": "onset_centred"}
+      }
+    },
+    {
+      "name": "the policies value must be an object",
+      "policies": [],
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "must be a JSON object"
+    },
+    {
+      "name": "unknown family",
+      "policies": {"gunshot": {}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "unknown detector family"
+    },
+    {
+      "name": "unknown field",
+      "policies": {"impulse": {"cooldown_secs": 0.1}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse: unknown field"
+    },
+    {
+      "name": "enabled is not settable in the JSON (the per-family Settings flag is the switch)",
+      "policies": {"impulse": {"enabled": true}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse: unknown field"
+    },
+    {
+      "name": "unknown solve span policy",
+      "policies": {"impulse": {"solve_span_policy": "zigzag"}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse: unknown variant"
+    },
+    {
+      "name": "unknown score pooling",
+      "policies": {"broadband": {"classifier_score_pooling": "median"}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "broadband: unknown variant"
+    },
+    {
+      "name": "a string where seconds are expected",
+      "policies": {"impulse": {"cooldown_seconds": "fast"}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse: invalid type"
+    },
+    {
+      "name": "a boolean where seconds are expected",
+      "policies": {"impulse": {"cooldown_seconds": true}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse: invalid type"
+    },
+    {
+      "name": "a family value that is not an object",
+      "policies": {"impulse": 3},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse: invalid type"
+    },
+    {
+      "name": "non-positive solve window",
+      "policies": {"impulse": {"solve_window_seconds": -1}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse.solve_window_seconds must be a finite value > 0"
+    },
+    {
+      "name": "negative cooldown",
+      "policies": {"broadband": {"cooldown_seconds": -0.5}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "broadband.cooldown_seconds must be a finite value >= 0"
+    },
+    {
+      "name": "zero cooldown is allowed",
+      "policies": {"broadband": {"cooldown_seconds": 0}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_fields": {"broadband": {"cooldown_seconds": 0.0}}
+    },
+    {
+      "name": "open-to-close needs a span cap",
+      "policies": {"sustained_narrowband": {"max_solve_span_seconds": null}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "sustained_narrowband.max_solve_span_seconds is required"
+    },
+    {
+      "name": "cadence only on continuous_source",
+      "policies": {"impulse": {"cadence_seconds": 0.5}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse.cadence_seconds applies only to continuous_source"
+    },
+    {
+      "name": "continuous_source needs a cadence",
+      "policies": {"continuous_source": {"cadence_seconds": null}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "continuous_source.cadence_seconds is required"
+    },
+    {
+      "name": "clip pre-onset must be shorter than the clip",
+      "policies": {"impulse": {"classifier_clip_pre_onset_seconds": 1.0}},
+      "family_enables": {"impulse": false, "sustained_narrowband": false, "continuous_source": false},
+      "expect_error_contains": "impulse.classifier_clip_pre_onset_seconds must be < classifier_clip_seconds"
+    }
+  ]
+}

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_event_timing import (
     DerivedEventTiming,
     EventTimingConfig,

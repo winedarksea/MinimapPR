@@ -96,6 +96,15 @@ pub struct ClassifierRenderManifestPayload {
     pub alias_cutoff_hz: Option<f32>,
     #[serde(default)]
     pub steering_model: Option<String>,
+    /// What the audio is (use-case plan 0A); omitted = `survey`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_kind: Option<minimappr_core::detector_families::ClassifierClipKind>,
+    /// Family of the solve the clip belongs to; omitted = `broadband`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detector_family: Option<minimappr_core::detector_families::DetectorFamily>,
+    /// Packet-derived time of the clip's first sample; omitted = `render_start_ns`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_start_ns: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,6 +129,11 @@ pub struct BirdnetHybridProvenance {
     pub alias_cutoff_hz: Option<f32>,
     #[serde(default)]
     pub steering_model: Option<String>,
+    /// Helper protocol v2 per-segment rows, seconds from the render's first
+    /// sample (`classifier_render.clip_start_ns` / `render_start_ns`); absent
+    /// when the helper returned none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_rows: Option<Vec<crate::classifier_helper_protocol::ClassifierSegmentRow>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

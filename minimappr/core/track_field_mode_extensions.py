@@ -76,6 +76,9 @@ class FieldModeTrackExtensions:
         self.partial_binding_enabled = bool(
             getattr(cfg, "tracking_partial_constraint_binding_enabled", False)
         )
+        # Plan 2F's moving-track prediction belongs to bearing fusion: with it
+        # off, partial binding compares against last positions as before.
+        self._partial_binding_predicts_moving_tracks = bool(getattr(cfg, "multi_node_bearing_fusion_enabled", False))
         self._belief_label_categories = parse_label_category_set(
             getattr(cfg, "tracking_species_log_odds_label_categories", "wildlife")
         )
@@ -351,6 +354,12 @@ class FieldModeTrackExtensions:
                 position_m=np.asarray(track.position_m, dtype=np.float64),
                 last_seen_ns=track.last_seen_ns,
                 top_species_labels=self.track_top_species(track, top_k),
+                # Plan 2F: a moving track is predicted to the detection's emission time.
+                velocity_m_per_s=(
+                    np.asarray(track.velocity_mps, dtype=np.float64)
+                    if self._partial_binding_predicts_moving_tracks
+                    else None
+                ),
             )
             for track in tracks
             if track.status != TrackStatus.DROPPED.value

@@ -9,6 +9,10 @@ from typing import Any, Literal
 
 import numpy as np
 
+from minimappr.api.classifier_render_clip_contract import (
+    ClassifierClipKind,
+    parse_classifier_render_clip_fields,
+)
 from minimappr.api.journal_reader import JournalPayloadHandle
 from minimappr.api.rust_localization_solve_contract import RustLocalizationSolve
 from minimappr.api.rust_solve_contract_degradation import parse_rust_localization_solve_or_degrade
@@ -23,12 +27,15 @@ from minimappr.api.rust_manifest_value_coercion import (
     optional_nonnegative_float,
 )
 from minimappr.core.audio_buffer import AudioCoverageStats
+from minimappr.core.time_bound_label_fanout import CLASSIFIER_SEGMENT_ROWS_FEATURE_KEY
+from minimappr.core.detector_family_config import DetectorFamily
 from minimappr.models import (
     ClassificationResult,
     EnvironmentSampleIn,
     NodeSpec,
     TimeQuality,
 )
+from minimappr.utils.pcm_sample_codec import decode_pcm_samples, parse_pcm_sample_encoding
 
 
 @dataclass(slots=True)
@@ -68,6 +75,11 @@ class LocalizedClassifierRenderRequest:
     render_kind: str | None = None
     render_start_ns: int | None = None
     render_end_ns: int | None = None
+    # What the render's audio is (classifier_render_clip_contract.py); absent
+    # on the wire = a survey render of a broadband solve.
+    clip_kind: ClassifierClipKind = ClassifierClipKind.SURVEY
+    detector_family: DetectorFamily = DetectorFamily.BROADBAND
+    clip_start_ns: int | None = None
     fallback_reason: str | None = None
     audio_quality: AudioCoverageStats | None = None
     authoritative_classification: ClassificationResult | None = None
@@ -150,6 +162,7 @@ def load_localized_render_manifest_bundle(
         birdnet_payload = paired_classifier_manifest_payload.get("birdnet")
     birdnet_payload = birdnet_payload if isinstance(birdnet_payload, dict) else {}
     render_kind = optional_nonempty_string(classifier_render_payload.get("render_kind"))
+    clip_fields = parse_classifier_render_clip_fields(classifier_render_payload)
     fallback_reason = optional_nonempty_string(
         birdnet_payload.get("fallback_reason")
         or classifier_render_payload.get("fallback_reason")
@@ -231,6 +244,9 @@ def load_localized_render_manifest_bundle(
             ),
             render_start_ns=optional_int(classifier_render_payload.get("render_start_ns")),
             render_end_ns=optional_int(classifier_render_payload.get("render_end_ns")),
+            clip_kind=clip_fields.clip_kind,
+            detector_family=clip_fields.detector_family,
+            clip_start_ns=clip_fields.clip_start_ns,
             fallback_reason=fallback_reason,
             audio_quality=audio_quality,
             authoritative_classification=authoritative_classification,
@@ -340,6 +356,15 @@ def _load_authoritative_classification(
     helper_features = birdnet_payload.get("features")
     if isinstance(helper_features, dict):
         features.update(helper_features)
+    # Helper protocol v2 per-segment rows (times from the clip's first sample),
+    # already validated by the sidecar's protocol negotiation: several
+    # time-bound labels per render (core/time_bound_label_fanout.py).
+    segment_rows_payload = birdnet_payload.get("segment_rows")
+    if segment_rows_payload is not None:
+        if not isinstance(segment_rows_payload, list) or not all(isinstance(row, dict) for row in segment_rows_payload):
+            raise ValueError("Rust DSP manifest birdnet.segment_rows must be a list of objects")
+        if segment_rows_payload:
+            features[CLASSIFIER_SEGMENT_ROWS_FEATURE_KEY] = [dict(row) for row in segment_rows_payload]
     classifier_source_node = birdnet_payload.get("classifier_source_node")
     if classifier_source_node is not None:
         features["rust_classifier_source_node"] = str(classifier_source_node)
@@ -393,9 +418,8 @@ def _decode_classifier_render_audio(
     classifier_render_payload: dict[str, Any],
     raw_render_bytes_b64: str | None = None,
 ) -> np.ndarray:
-    sample_format = str(classifier_render_payload.get("sample_format") or "")
-    if sample_format != "pcm16le":
-        raise ValueError(f"Unsupported classifier render sample format {sample_format!r}")
+    # pcm16le (legacy) or f32le (`classifier_render_f32le_enabled`, plan 4E); unknown raises.
+    sample_encoding = parse_pcm_sample_encoding(str(classifier_render_payload.get("sample_format") or ""))
 
     channels = int(classifier_render_payload.get("channels") or 1)
     if channels < 1:
@@ -408,7 +432,7 @@ def _decode_classifier_render_audio(
         # Disk-backed path: read from the derived_handle segment file (spool consumer).
         raw_payload = derived_handle.read_bytes()
 
-    decoded = np.frombuffer(raw_payload, dtype="<i2").astype(np.float32) / 32768.0
+    decoded = decode_pcm_samples(raw_payload, sample_encoding)
     if decoded.size % channels != 0:
         raise ValueError("Classifier render payload length is not aligned to the channel count")
     if channels == 1:

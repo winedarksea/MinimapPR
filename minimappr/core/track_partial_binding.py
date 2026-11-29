@@ -18,6 +18,12 @@ Constraints (all residuals are dimensionless, 1.0 = one sigma / one margin):
 - ``SnrRankingConstraint`` the reporting node should be the nearest node, within a
   loose level margin (1/r spreading: margin_dB -> distance ratio 10^(dB/20)).
   Deliberately loose so faint, distant or shielded birds are never rejected on level.
+- ``PositionFixConstraint`` (``track_position_fix_constraint``) a two-node bearing
+  intersection whose range is poorly observed; residual = Mahalanobis distance.
+
+Moving sources: a candidate with a velocity is predicted forward to the detection's
+*emission* time (arrival minus propagation from the constraint's origin to the
+track), so a fast source is compared where it was when it made the sound.
 """
 
 from __future__ import annotations
@@ -26,6 +32,9 @@ import math
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from minimappr.core.track_position_fix_constraint import PositionFixConstraint
+from minimappr.core.sound_speed import LEGACY_ROUND_SOUND_SPEED_MPS
 
 # Below this length a vector has no usable direction.
 _MINIMUM_DIRECTION_NORM = 1e-9
@@ -121,7 +130,7 @@ class SnrRankingConstraint:
 
 # Field Mode W3-attribution adds MeasuredLevelGradientConstraint (track_level_gradient_constraint),
 # which honours the same protocol (kind, maximum_normalized_residual, normalized_residual, corrected_position).
-PartialConstraint = BearingConstraint | HyperbolaConstraint | SnrRankingConstraint
+PartialConstraint = BearingConstraint | HyperbolaConstraint | SnrRankingConstraint | PositionFixConstraint
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +140,10 @@ class PartialBindingConfig:
     species_top_k: int = 3
     soft_update_gain: float = 0.3
     ambiguity_score_ratio: float = 0.5
+    # Moving-source prediction: speed of sound for the emission-time correction and
+    # the longest a track's velocity is extrapolated (a stale velocity diverges).
+    sound_speed_mps: float = LEGACY_ROUND_SOUND_SPEED_MPS
+    maximum_velocity_extrapolation_seconds: float = 10.0
 
 
 @dataclass(slots=True)
@@ -139,6 +152,8 @@ class PartialBindingCandidate:
     position_m: np.ndarray
     last_seen_ns: int
     top_species_labels: list[str]
+    # Filtered velocity (m/s); ``None`` compares against the last position as-is.
+    velocity_m_per_s: np.ndarray | None = None
 
 
 @dataclass(slots=True)
@@ -172,25 +187,82 @@ def choose_track_for_partial_constraints(
             continue
         if not _species_overlap(detection_top_species_labels, candidate.top_species_labels):
             continue
-        residuals = [constraint.normalized_residual(candidate.position_m) for constraint in constraints]
+        predicted_position_m = predicted_candidate_position_m(
+            candidate, timestamp_ns=timestamp_ns, constraints=constraints, config=config
+        )
+        residuals = [constraint.normalized_residual(predicted_position_m) for constraint in constraints]
         if any(
             residual > _residual_gate(constraint, config)
             for residual, constraint in zip(residuals, constraints)
         ):
             continue
-        scored.append((float(np.mean(np.square(residuals))), candidate))
+        scored.append((float(np.mean(np.square(residuals))), candidate, predicted_position_m))
     if not scored:
         return None
     scored.sort(key=lambda item: item[0])
-    best_score, best = scored[0]
+    best_score, best, best_predicted_position_m = scored[0]
     if len(scored) > 1 and not best_score < config.ambiguity_score_ratio * scored[1][0]:
         return None
     return PartialBindingDecision(
         track_id=best.track_id,
         mean_squared_residual=best_score,
-        corrected_position_m=_soft_corrected_position(best.position_m, constraints, config.soft_update_gain),
+        corrected_position_m=_soft_corrected_position(
+            best_predicted_position_m, constraints, config.soft_update_gain
+        ),
         constraint_kinds=[constraint.kind for constraint in constraints],
     )
+
+
+def _propagation_origin_m(constraints: list[PartialConstraint]) -> np.ndarray | None:
+    """Where the sound was heard: the first constraint that names a receiving origin."""
+    for constraint in constraints:
+        if isinstance(constraint, BearingConstraint):
+            return constraint.origin_m
+        if isinstance(constraint, PositionFixConstraint) and constraint.receiver_centroid_m is not None:
+            return constraint.receiver_centroid_m
+        if isinstance(constraint, HyperbolaConstraint):
+            return constraint.reference_sensor_m
+    return None
+
+
+def predicted_candidate_position_m(
+    candidate: PartialBindingCandidate,
+    *,
+    timestamp_ns: int,
+    constraints: list[PartialConstraint],
+    config: PartialBindingConfig,
+) -> np.ndarray:
+    """Track position at the detection's emission time (constant velocity).
+
+    ``timestamp_ns`` and ``last_seen_ns`` are both arrival times, so the emission
+    interval is the arrival interval minus the change in propagation delay from the
+    receiving origin (the track's last fix is assumed heard from about the same
+    place). One fixed-point step suffices: the delay change is a small correction.
+    Without a velocity the last position is returned unchanged (stationary
+    assumption, the pre-existing behaviour).
+    """
+    position_m = np.asarray(candidate.position_m, dtype=np.float64)
+    if candidate.velocity_m_per_s is None:
+        return position_m
+    velocity = np.asarray(candidate.velocity_m_per_s, dtype=np.float64)
+    if velocity.shape != position_m.shape or not np.all(np.isfinite(velocity)):
+        return position_m
+    elapsed_ns = float(timestamp_ns - candidate.last_seen_ns)
+    origin_m = _propagation_origin_m(constraints)
+    if origin_m is not None and config.sound_speed_mps > 0.0:
+        arrival_prediction_m = position_m + velocity * elapsed_ns / 1e9
+        delay_change_s = (
+            float(np.linalg.norm(arrival_prediction_m - origin_m)) - float(np.linalg.norm(position_m - origin_m))
+        ) / config.sound_speed_mps
+        elapsed_ns -= delay_change_s * 1e9
+    elapsed_s = float(
+        np.clip(
+            elapsed_ns / 1e9,
+            -config.maximum_velocity_extrapolation_seconds,
+            config.maximum_velocity_extrapolation_seconds,
+        )
+    )
+    return position_m + velocity * elapsed_s
 
 
 def _residual_gate(constraint: PartialConstraint, config: PartialBindingConfig) -> float:

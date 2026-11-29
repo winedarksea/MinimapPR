@@ -6,6 +6,8 @@
 //! and in the WASM PWA. Logging is opt-in via the `tracing` feature.
 
 pub mod audio_payload;
+// Use-case plan 4A: MMB3 0x0040 sample-format / 0x0080 position-fix sections (Python twin api/binary_ingest_sections.py).
+pub mod binary_frame_sections;
 pub mod butterworth_biquad;
 pub mod dsp_math;
 pub mod gcc_phat;
@@ -17,7 +19,12 @@ pub mod packet_frame_timing;
 pub mod timestamp_step_detector;
 // Owner decision 2026-11-25: step re-anchor and drift slew of a node's buffer timeline.
 pub mod timeline_discipline;
+// Use-case plan 4F: fitted-rate buffer timeline (sample index <-> packet time).
+pub mod sample_timeline_mapping;
+pub mod timeline_rate_fit;
 pub mod range_projection;
+// Wave 4J: the single sound-speed model (Python mirror core/sound_speed.py).
+pub mod sound_speed;
 // Event span / coverage cap / same-event window derived from node geometry.
 pub mod localization_event_timing;
 // Localization overhaul R2: Python-identical site ENU projection + sensor rotation.
@@ -29,12 +36,16 @@ pub mod srp_layout;
 pub mod srp_phat;
 // Owner decision: a stated node position accuracy widens the solve error.
 pub mod tdoa_node_position_covariance;
+// Use-case plan 4E: f32le / pcm16le / packed pcm24le codec with TPDF dither (Python twin utils/pcm_sample_codec.py).
+pub mod pcm_sample_codec;
 // W2-core-codec-proto
 pub mod clip_codec;
 pub mod protocol;
 #[cfg(feature = "session-crypto")]
 pub mod session_crypto;
 pub mod stage1;
+// Use-case plan 0A: detector families, per-family policy, score pooling, clip kinds.
+pub mod detector_families;
 // Field app skeleton A: trigger → classification windows + BirdNET resampler (PWA + phone FFI).
 pub mod field_classification;
 // Field app usable M1: classifier routing schema v1 mirror + phone chain.

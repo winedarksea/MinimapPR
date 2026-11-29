@@ -22,8 +22,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::dsp_detection_funnel_counters::TriggerRejectionReason;
 use minimappr_core::stage1::noise_floor_relative_trigger::{
-    peak_short_block_rms, NoiseFloorRelativeTrigger, RelativeTriggerConfig,
+    peak_short_block_rms, short_block_samples, NoiseFloorRelativeTrigger, RelativeTriggerConfig,
+};
+use minimappr_core::stage1::short_block_excess_decision::{
+    short_block_onset_offset_seconds, ShortBlockExcessDecision,
 };
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1_000_000_000.0;
@@ -32,6 +36,17 @@ const NANOSECONDS_PER_SECOND_F64: f64 = 1_000_000_000.0;
 pub(crate) enum LocalizationTriggerSource {
     AbsoluteRms,
     NoiseFloorRelative,
+    /// Impulse family (`dsp_impulse_detector_family.rs`, plan 2A).
+    Impulse,
+    /// Sustained narrowband family (`dsp_sustained_narrowband_family.rs`, plan 2C).
+    #[allow(dead_code)]
+    SustainedNarrowband,
+    /// Continuous-source cadence solve (`dsp_continuous_source_cadence.rs`, plan 2D).
+    #[allow(dead_code)]
+    ContinuousSourceCadence,
+    /// An onset-cluster analysis window (`dsp_onset_cluster_window.rs`, plan 1A).
+    #[allow(dead_code)]
+    OnsetCluster,
 }
 
 impl LocalizationTriggerSource {
@@ -39,7 +54,17 @@ impl LocalizationTriggerSource {
         match self {
             Self::AbsoluteRms => SolveAttemptKind::EventTriggerAbsoluteRms,
             Self::NoiseFloorRelative => SolveAttemptKind::EventTriggerNoiseFloorRelative,
+            Self::Impulse => SolveAttemptKind::EventTriggerImpulse,
+            Self::SustainedNarrowband => SolveAttemptKind::EventTriggerSustainedNarrowband,
+            Self::ContinuousSourceCadence => SolveAttemptKind::ContinuousSourceCadence,
+            Self::OnsetCluster => SolveAttemptKind::OnsetCluster,
         }
+    }
+
+    /// Selects the family's dispatch-gate state (`detector_family_gate_key`)
+    /// and its policy; `broadband` for the original gates.
+    pub(crate) fn detector_family(self) -> DetectorFamily {
+        self.attempt_kind().detector_family()
     }
 }
 
@@ -50,6 +75,12 @@ pub(crate) struct LocalizationEventTrigger {
     /// `Some(block seconds)` when the short-block excess candidate is on
     /// (only consulted with the relative trigger on).
     short_block_seconds: Option<f64>,
+    /// `Some(block seconds)` while the impulse family is enabled: blocks are
+    /// measured for its sub-decision whatever the relative trigger does.
+    impulse_short_block_seconds: Option<f64>,
+    /// Per node: the newest frame's impulse sub-decision, taken once by
+    /// `impulse_family_trigger_opening` for that same frame.
+    impulse_frame_by_node: HashMap<String, ImpulseFrameEvidence>,
     node_noise_floors: NoiseFloorRelativeTrigger,
     last_dispatched_trigger_by_stream: HashMap<String, DispatchedTrigger>,
     /// Per node: the firmware boot session and receipt time of its last frame,
@@ -71,6 +102,17 @@ struct NodeFloorSession {
     last_heard_ns: u128,
 }
 
+/// The short-block sub-decision of a node's newest frame (impulse family).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ImpulseFrameEvidence {
+    /// The whole-frame decision fired (the broadband trigger's frame).
+    pub(crate) frame_triggered: bool,
+    pub(crate) short_block: ShortBlockExcessDecision,
+    /// Seconds from the frame's first sample to the first block at the block bar.
+    pub(crate) onset_offset_seconds: Option<f64>,
+    pub(crate) frame_seconds: f64,
+}
+
 /// What the reporter's newest frame says about an event.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct NodeFrameTrigger {
@@ -79,7 +121,15 @@ pub(crate) struct NodeFrameTrigger {
     /// Seconds from the frame's first sample to the event onset (the first
     /// short block that reaches the trigger level); set when `relatively_loud`.
     pub(crate) onset_offset_seconds: Option<f64>,
+    /// The impulse family's block onset, set only when its short-block
+    /// sub-decision fired on a frame the frame bar missed. Kept apart so it
+    /// places impulse windows only: an absolute-RMS or cadence trigger on the
+    /// same frame keeps its own placement (Python parity).
+    pub(crate) impulse_onset_offset_seconds: Option<f64>,
     pub(crate) frame_seconds: f64,
+    /// The relative trigger is on and the node's floor was still warming up
+    /// for this frame (it could not fire); funnel reason only.
+    pub(crate) relative_trigger_warming_up: bool,
 }
 
 impl LocalizationEventTrigger {
@@ -101,6 +151,12 @@ impl LocalizationEventTrigger {
                 .localization_solve
                 .localization_trigger_short_block_excess_enabled
                 .then_some(config.localization_solve.localization_trigger_short_block_seconds),
+            impulse_short_block_seconds: config
+                .detector_families
+                .policies
+                .is_enabled(DetectorFamily::Impulse)
+                .then_some(config.localization_solve.localization_trigger_short_block_seconds),
+            impulse_frame_by_node: HashMap::new(),
             node_noise_floors: NoiseFloorRelativeTrigger::new(relative_trigger_config),
             last_dispatched_trigger_by_stream: HashMap::new(),
             node_floor_sessions: HashMap::new(),
@@ -132,6 +188,7 @@ impl LocalizationEventTrigger {
             let stale = now_ns.saturating_sub(previous.last_heard_ns) >= stale_after_ns;
             if rebooted || stale {
                 self.node_noise_floors.forget_node(node_id);
+                self.impulse_frame_by_node.remove(node_id);
             }
         }
     }
@@ -141,10 +198,12 @@ impl LocalizationEventTrigger {
     /// when it returns.
     pub(crate) fn evict_stale_node_floors(&mut self, now_ns: u128, stale_after_ns: u128) {
         let node_floors = &mut self.node_noise_floors;
+        let impulse_frames = &mut self.impulse_frame_by_node;
         self.node_floor_sessions.retain(|node_id, session| {
             let keep = now_ns.saturating_sub(session.last_heard_ns) < stale_after_ns;
             if !keep {
                 node_floors.forget_node(node_id);
+                impulse_frames.remove(node_id);
             }
             keep
         });
@@ -172,27 +231,83 @@ impl LocalizationEventTrigger {
             .fold(0.0, f64::max);
         // The bar this frame is judged against, before the frame moves the floor.
         let trigger_level_rms = self.node_noise_floors.trigger_level_rms(node_id);
-        // Off (or relative off): `None`, so the floors evolve exactly as before.
-        let frame_peak_short_block_rms = self
+        let relative_trigger_warming_up =
+            self.noise_floor_relative_enabled && self.node_noise_floors.is_warming_up(node_id);
+        // Blocks are measured for the broadband short-block OR (relative on)
+        // and for the impulse family; neither: `None`, so the floors evolve
+        // exactly as before.
+        let broadband_short_block_seconds = self
             .short_block_seconds
-            .filter(|_| self.noise_floor_relative_enabled)
-            .map(|block_seconds| {
-                peak_short_block_rms(channels, f64::from(sample_rate_hz), block_seconds)
-            });
-        let relatively_loud = self.node_noise_floors.observe_with_short_blocks(
+            .filter(|_| self.noise_floor_relative_enabled);
+        let block_seconds = broadband_short_block_seconds.or(self.impulse_short_block_seconds);
+        let frame_peak_short_block_rms = block_seconds.map(|block_seconds| {
+            peak_short_block_rms(channels, f64::from(sample_rate_hz), block_seconds)
+        });
+        let observation = self.node_noise_floors.observe_with_decision(
             node_id,
             frame_rms,
             frame_seconds,
             frame_peak_short_block_rms,
-        ) && self.noise_floor_relative_enabled;
+        );
+        let frame_triggered = observation.is_some_and(|observed| observed.frame_triggered);
+        let short_block_fired = observation.is_some_and(|observed| observed.short_block_fired());
+        let relatively_loud = self.noise_floor_relative_enabled
+            && (frame_triggered
+                || (broadband_short_block_seconds.is_some() && short_block_fired));
         let onset_offset_seconds = trigger_level_rms
             .filter(|_| relatively_loud)
             .and_then(|level_rms| event_onset_offset_seconds(channels, sample_rate_hz, level_rms));
+        self.impulse_frame_by_node.remove(node_id);
+        let mut impulse_onset_for_placement = None;
+        if let (Some(block_seconds), Some(short_block)) = (
+            self.impulse_short_block_seconds,
+            observation.and_then(|observed| observed.short_block),
+        ) {
+            let impulse_onset_offset_seconds = short_block
+                .fired
+                .then(|| {
+                    short_block_onset_offset_seconds(
+                        channels,
+                        f64::from(sample_rate_hz),
+                        short_block_samples(f64::from(sample_rate_hz), block_seconds),
+                        short_block.trigger_level_rms(),
+                    )
+                })
+                .flatten();
+            // An impulse-only frame places impulse windows at the block onset.
+            if !frame_triggered {
+                impulse_onset_for_placement = impulse_onset_offset_seconds;
+            }
+            self.impulse_frame_by_node.insert(
+                node_id.to_string(),
+                ImpulseFrameEvidence {
+                    frame_triggered,
+                    short_block,
+                    onset_offset_seconds: impulse_onset_offset_seconds,
+                    frame_seconds,
+                },
+            );
+        }
         NodeFrameTrigger {
             relatively_loud,
             onset_offset_seconds,
+            impulse_onset_offset_seconds: impulse_onset_for_placement,
             frame_seconds,
+            relative_trigger_warming_up,
         }
+    }
+
+    /// The impulse sub-decision of `node_id`'s newest frame, once.
+    pub(crate) fn take_impulse_frame_evidence(&mut self, node_id: &str) -> Option<ImpulseFrameEvidence> {
+        self.impulse_frame_by_node.remove(node_id)
+    }
+
+    /// The last dispatched trigger under `gate_key` (a family gate key for a
+    /// non-broadband family): its audio time and trigger node.
+    pub(crate) fn last_dispatched_trigger(&self, gate_key: &str) -> Option<(u128, &str)> {
+        self.last_dispatched_trigger_by_stream
+            .get(gate_key)
+            .map(|last| (last.audio_ns, last.node_id.as_str()))
     }
 
     /// Which gate opens a solve on this buffer now, without starting the
@@ -200,6 +315,7 @@ impl LocalizationEventTrigger {
     /// change keeps its `attempt_kind`. `same_event_window_seconds(last_node)`
     /// is how far from the last trigger (either order) a trigger on
     /// `trigger_node_id` is still that event.
+    #[cfg(test)]
     pub(crate) fn evaluate(
         &self,
         stream_key: &str,
@@ -208,12 +324,36 @@ impl LocalizationEventTrigger {
         node_frame_relatively_loud: bool,
         same_event_window_seconds: impl Fn(&str) -> f64,
     ) -> Option<LocalizationTriggerSource> {
+        self.evaluate_with_rejection(
+            stream_key,
+            audio_ns,
+            windows,
+            NodeFrameLevel {
+                relatively_loud: node_frame_relatively_loud,
+                relative_trigger_warming_up: false,
+            },
+            same_event_window_seconds,
+        )
+        .ok()
+    }
+
+    /// `evaluate`, saying why no gate opened (detection funnel, plan 5B).
+    pub(crate) fn evaluate_with_rejection(
+        &self,
+        stream_key: &str,
+        audio_ns: u128,
+        windows: &[Vec<f32>],
+        node_frame: NodeFrameLevel,
+        same_event_window_seconds: impl Fn(&str) -> f64,
+    ) -> Result<LocalizationTriggerSource, TriggerRejectionReason> {
         let source = if self.absolute_gate_passes(windows) {
             LocalizationTriggerSource::AbsoluteRms
-        } else if node_frame_relatively_loud {
+        } else if node_frame.relatively_loud {
             LocalizationTriggerSource::NoiseFloorRelative
+        } else if node_frame.relative_trigger_warming_up {
+            return Err(TriggerRejectionReason::RelativeTriggerWarmUp);
         } else {
-            return None;
+            return Err(TriggerRejectionReason::BelowGate);
         };
         let same_event_as_last = self
             .last_dispatched_trigger_by_stream
@@ -224,7 +364,11 @@ impl LocalizationEventTrigger {
                     .round() as u128;
                 audio_ns.abs_diff(last.audio_ns) < window_ns
             });
-        (!same_event_as_last).then_some(source)
+        if same_event_as_last {
+            Err(TriggerRejectionReason::SameEvent)
+        } else {
+            Ok(source)
+        }
     }
 
     /// Starts the cooldown; call only once the triggered solve is dispatched
@@ -261,8 +405,18 @@ impl LocalizationEventTrigger {
         Arc::new(floors)
     }
 
+    /// Forgets the gate's trigger state and every detector family's under it.
     pub(crate) fn forget_stream(&mut self, stream_key: &str) {
-        self.last_dispatched_trigger_by_stream.remove(stream_key);
+        for family in DetectorFamily::ALL {
+            self.last_dispatched_trigger_by_stream
+                .remove(&detector_family_gate_key(stream_key, family));
+        }
+    }
+
+    /// Stands in for `observe_node_frame` when a test supplies the sub-decision.
+    #[cfg(test)]
+    pub(crate) fn set_impulse_frame_evidence(&mut self, node_id: &str, evidence: ImpulseFrameEvidence) {
+        self.impulse_frame_by_node.insert(node_id.to_string(), evidence);
     }
 
     #[cfg(test)]
@@ -290,12 +444,23 @@ impl LocalizationEventTrigger {
     }
 }
 
+/// The reporting node's newest frame against its relative floor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct NodeFrameLevel {
+    /// The frame stood above the node's noise floor (relative trigger on).
+    pub(crate) relatively_loud: bool,
+    /// See `NodeFrameTrigger::relative_trigger_warming_up`.
+    pub(crate) relative_trigger_warming_up: bool,
+}
+
 /// What the trigger decides on for one buffered frame.
 #[derive(Clone, Copy)]
 pub(crate) struct LocalizationTriggerEvidence<'frame> {
     pub(crate) windows: &'frame [Vec<f32>],
     /// The reporting node's new frame stood above its noise floor.
     pub(crate) node_frame_relatively_loud: bool,
+    /// Funnel reason only: the relative floor was still warming up.
+    pub(crate) node_frame_relative_trigger_warming_up: bool,
     /// The buffer's layout (its reporting node is the trigger node) and the
     /// sound speed, for the geometry-aware same-event window.
     pub(crate) layout: &'frame SolveSensorLayout,
@@ -304,18 +469,22 @@ pub(crate) struct LocalizationTriggerEvidence<'frame> {
 
 impl DspWorker {
     /// The trigger gate that opens a solve now, if the localization cadence
-    /// is also open. Commits nothing: see `commit_localization_trigger`.
+    /// is also open; else why not (detection funnel). Commits nothing: see
+    /// `commit_localization_trigger`.
     pub(crate) fn localization_trigger_opening(
         &self,
         stream_key: &str,
         audio_ns: u128,
         evidence: LocalizationTriggerEvidence<'_>,
-    ) -> Option<LocalizationTriggerSource> {
-        let source = self.localization_trigger.evaluate(
+    ) -> Result<LocalizationTriggerSource, TriggerRejectionReason> {
+        let source = self.localization_trigger.evaluate_with_rejection(
             stream_key,
             audio_ns,
             evidence.windows,
-            evidence.node_frame_relatively_loud,
+            NodeFrameLevel {
+                relatively_loud: evidence.node_frame_relatively_loud,
+                relative_trigger_warming_up: evidence.node_frame_relative_trigger_warming_up,
+            },
             |last_trigger_node_id| {
                 same_event_window_seconds(
                     evidence.layout,
@@ -337,7 +506,11 @@ impl DspWorker {
                 .last_localization_ns_by_stream
                 .get(stream_key)
                 .is_some_and(|last_ns| audio_ns.saturating_sub(*last_ns) < cadence_ns);
-        (!cadence_closed).then_some(source)
+        if cadence_closed {
+            Err(TriggerRejectionReason::CadenceClosed)
+        } else {
+            Ok(source)
+        }
     }
 
     /// Starts the trigger cooldown and the localization cadence once the

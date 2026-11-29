@@ -15,6 +15,8 @@ use std::time::Instant;
 
 use serde::Serialize;
 
+use crate::dsp_detection_funnel_counters::DspDetectionFunnelCounters;
+
 #[derive(Debug, Default)]
 pub struct IngestDiagnostics {
     overload_rejections: AtomicU64,
@@ -24,6 +26,10 @@ pub struct IngestDiagnostics {
     processing_sum_ms: AtomicU64,
     processing_count: AtomicU64,
     processing_max_ms: AtomicU64,
+    /// Per-reason trigger/solve/classification funnel (plan 5B), surfaced by
+    /// `/api/v1/dsp/status`; lives here because this struct already reaches
+    /// every stage that records it, lock-free.
+    detection_funnel: DspDetectionFunnelCounters,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -83,6 +89,10 @@ impl IngestDiagnostics {
             .fetch_add(processing_ms, Ordering::Relaxed);
         self.processing_count.fetch_add(1, Ordering::Relaxed);
         record_max(&self.processing_max_ms, processing_ms);
+    }
+
+    pub fn detection_funnel(&self) -> &DspDetectionFunnelCounters {
+        &self.detection_funnel
     }
 
     pub fn snapshot(&self) -> IngestDiagnosticsSnapshot {

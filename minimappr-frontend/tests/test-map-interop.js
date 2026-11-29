@@ -212,3 +212,28 @@ test("generic layer upserts while the style loads coalesce and keep the latest d
   assert.deepEqual(map.getSource("entity-a").data, second);
   interop._test.useMapForTest(null);
 });
+
+const trackColors = {
+  track: "#track",
+  trackCoasting: "#coasting",
+  trackDropped: "#dropped",
+  trackCategory: { aerial: "#aerial", vehicle: "#vehicle" },
+};
+
+test("track style uses the category colour for an active track", () => {
+  const style = globalThis.mapInterop._test.trackMarkerStyle("active", "aerial", false, trackColors);
+  assert.deepEqual(style, { color: "#aerial", opacity: 1.0, provisional: false });
+});
+
+test("track status colour outranks category and unknown category keeps default", () => {
+  const { trackMarkerStyle } = globalThis.mapInterop._test;
+  assert.equal(trackMarkerStyle("coasting", "aerial", false, trackColors).color, "#coasting");
+  assert.equal(trackMarkerStyle("active", "", false, trackColors).color, "#track");
+  assert.equal(trackMarkerStyle("active", "unheard_of", false, trackColors).color, "#track");
+});
+
+test("provisional track is dimmed", () => {
+  const style = globalThis.mapInterop._test.trackMarkerStyle("active", "aerial", true, trackColors);
+  assert.equal(style.provisional, true);
+  assert.ok(style.opacity < 1.0 && style.opacity > 0.0);
+});

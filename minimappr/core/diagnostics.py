@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from minimappr.classifiers.chaining import ChainedClassifier
+from minimappr.classifiers.clip_kind_routing import ClipKindRoutedClassifier
 from minimappr.audio_processing.profiles import (
     load_audio_processing_configuration,
     profile_fingerprint,
@@ -258,6 +259,10 @@ class DiagnosticsService:
 
     def _classifier_runtime(self) -> dict[str, Any]:
         classifier = self._classifier
+        # Plan 3E: the runtime classifier routes clip kinds to their own contexts;
+        # report the survey-render classifier it wraps, as before.
+        if isinstance(classifier, ClipKindRoutedClassifier):
+            classifier = classifier.default_classifier
         base = classifier
         stages: list[dict[str, str]] = []
         if isinstance(classifier, ChainedClassifier):

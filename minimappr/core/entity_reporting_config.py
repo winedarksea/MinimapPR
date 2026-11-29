@@ -65,6 +65,9 @@ class EntityReportingConfig:
     # The canonical row carries the entity's fused (tracked) position, not the raw fix.
     canonical_row_fused_position_enabled: bool = True
     # --- end Field Mode S-fixes tracking ---
+    # Wave 1 review: generic bird/animal labels join species entities
+    # (bird_entity_generic_labels); follows onset_attribution_enabled.
+    generic_label_absorption_enabled: bool = False
 
     def applies_to(self, label_category: str | None) -> bool:
         return self.enabled and (label_category or "").strip().lower() in self.label_categories
@@ -141,4 +144,5 @@ def entity_reporting_config_from_settings(settings) -> EntityReportingConfig:
         bearing_evidence_absorption_enabled=bool(settings.entity_bearing_evidence_absorption_enabled),
         canonical_row_fused_position_enabled=bool(settings.entity_canonical_row_fused_position_enabled),
         # --- end Field Mode S-fixes tracking ---
+        generic_label_absorption_enabled=bool(settings.onset_attribution_enabled),
     )
