@@ -118,7 +118,9 @@ def start_session_raw_store(
     writer_factory: RawStoreWriterFactory,
 ) -> RawRecordingStoreWriter:
     """Create + start the writer and point the record at it (raises on a bad map or start)."""
-    session_directory = raw_store_session_directory(config.raw_root_dir, record.session_id)
+    # Absolute: retention and cleanup may run from another cwd (a relative path there
+    # silently deletes nothing while the column is cleared).
+    session_directory = raw_store_session_directory(config.raw_root_dir, record.session_id).resolve()
     writer = writer_factory(
         session_id=record.session_id,
         session_directory=session_directory,

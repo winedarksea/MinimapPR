@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -31,16 +32,14 @@ from minimappr.core.capture_session_rows import (
 from minimappr.core.raw_store_orphan_sweep import run_raw_store_orphan_sweep
 from minimappr.core.speech_audio_orphan_sweep import run_speech_audio_orphan_sweep
 
+logger = logging.getLogger(__name__)
+
 NANOSECONDS_PER_SECOND = 1_000_000_000
 RECORDING_CAPTURE_KIND = "recording"
 
 
-def _is_recording_session(row: dict) -> bool:
-    return (row.get("capture_kind") or RECORDING_CAPTURE_KIND) == RECORDING_CAPTURE_KIND
-
-
 async def _expire_rendered_recording_sessions(storage, cutoff_ns: int, *, dry_run: bool) -> int:
-    expired = [row for row in await storage.list_capture_sessions_ended_before(cutoff_ns) if _is_recording_session(row)]
+    expired = await storage.list_capture_sessions_ended_before(cutoff_ns, capture_kind=RECORDING_CAPTURE_KIND)
     if dry_run:
         return len(expired)
     for row in expired:
@@ -52,17 +51,23 @@ async def _expire_rendered_recording_sessions(storage, cutoff_ns: int, *, dry_ru
 
 
 async def _expire_raw_recording_stores(storage, cutoff_ns: int, *, dry_run: bool) -> int:
-    candidates = [
-        row
-        for row in await storage.list_capture_sessions_ended_before(cutoff_ns)
-        if _is_recording_session(row) and row.get("raw_store_path")
-    ]
+    candidates = await storage.list_capture_sessions_ended_before(
+        cutoff_ns, capture_kind=RECORDING_CAPTURE_KIND, with_raw_store_only=True
+    )
     if dry_run:
         return len(candidates)
+    expired = 0
     for row in candidates:
-        await asyncio.to_thread(delete_capture_session_raw_store, row)
-        await storage.clear_capture_session_raw_store_path(row["session_id"])
-    return len(candidates)
+        deleted = await asyncio.to_thread(delete_capture_session_raw_store, row)
+        raw_store_path = Path(row["raw_store_path"])
+        # A relative path (pre-absolute rows) that does not resolve from this cwd may still
+        # exist elsewhere: keep the column so the orphan sweep / a later run can find it.
+        if deleted or (raw_store_path.is_absolute() and not raw_store_path.exists()):
+            await storage.clear_capture_session_raw_store_path(row["session_id"])
+            expired += int(deleted)
+        else:
+            logger.warning("raw store retention: %s not found from %s; path kept", raw_store_path, Path.cwd())
+    return expired
 
 
 def _unlink_files(paths: list[str]) -> None:

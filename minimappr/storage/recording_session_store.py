@@ -41,20 +41,33 @@ def recording_session_column_values(record: Any) -> tuple[object, ...]:
 
 
 class RecordingSessionStoreMixin:
-    async def list_capture_sessions_ended_before(self, cutoff_ns: int, *, limit: int = 500) -> list[dict]:
-        """Finished sessions whose end (or creation, if it never started) predates cutoff.
+    async def list_capture_sessions_ended_before(
+        self,
+        cutoff_ns: int,
+        *,
+        capture_kind: str,
+        with_raw_store_only: bool = False,
+        limit: int = 500,
+    ) -> list[dict]:
+        """Finished ``capture_kind`` sessions whose end (or creation) predates cutoff.
 
         Sessions still recording or rendering are excluded so retention never
-        deletes files under an active writer.
+        deletes files under an active writer. Kind and raw-store filters live in
+        SQL: filtering after the LIMIT let 500 rows retention never touches
+        (calibration captures, rows whose raw store already went) starve every
+        newer candidate forever. A NULL kind is a pre-kind ``recording`` row.
         """
         db = self._require_db()
+        raw_store_clause = "AND raw_store_path IS NOT NULL AND raw_store_path != '' " if with_raw_store_only else ""
         rows = await (
             await db.execute(
                 "SELECT * FROM capture_sessions "
                 "WHERE state IN ('completed', 'failed') "
+                "AND COALESCE(capture_kind, 'recording') = ? "
+                f"{raw_store_clause}"
                 "AND COALESCE(end_time_ns, created_ns) < ? "
                 "ORDER BY COALESCE(end_time_ns, created_ns) ASC LIMIT ?",
-                (cutoff_ns, limit),
+                (capture_kind, cutoff_ns, limit),
             )
         ).fetchall()
         return [dict(row) for row in rows]

@@ -89,3 +89,47 @@ def test_recording_duration_cap_from_config() -> None:
     assert resolve_recording_max_duration_seconds(settings, 3600.0) == 600.0
     with pytest.raises(HTTPException):
         resolve_recording_max_duration_seconds(settings, 0.0)
+
+
+def test_retention_is_not_starved_by_rows_it_never_touches(tmp_path) -> None:
+    """A full page of old rows retention skips (raw store already gone, calibration)
+    used to fill the query LIMIT and block every newer candidate forever."""
+    from minimappr.recording_objects_retention import (
+        _expire_raw_recording_stores,
+        _expire_rendered_recording_sessions,
+    )
+
+    page_size = 3
+    already_expired = [_record(tmp_path, f"raw-gone-{index}", ended_days_ago=40 + index) for index in range(page_size)]
+    calibrations = [
+        _record(tmp_path, f"calibration-{index}", ended_days_ago=200 + index, capture_kind="calibration")
+        for index in range(page_size)
+    ]
+    for record in already_expired:
+        record.raw_store_path = None
+    raw_candidate = _record(tmp_path, "raw-candidate", ended_days_ago=15)
+    rendered_candidate = _record(tmp_path, "rendered-candidate", ended_days_ago=100)
+
+    class _SmallPageStorage(Storage):
+        async def list_capture_sessions_ended_before(self, cutoff_ns, **kwargs):
+            return await super().list_capture_sessions_ended_before(cutoff_ns, **{**kwargs, "limit": page_size})
+
+    async def _run() -> tuple[int, int]:
+        storage = _SmallPageStorage(tmp_path / "db.sqlite")
+        await storage.initialize()
+        try:
+            for record in (*already_expired, *calibrations, raw_candidate, rendered_candidate):
+                await storage.upsert_capture_session(record)
+            raw_deleted = await _expire_raw_recording_stores(storage, NOW_NS - 14 * NANOSECONDS_PER_DAY, dry_run=False)
+            rendered_deleted = await _expire_rendered_recording_sessions(
+                storage, NOW_NS - 90 * NANOSECONDS_PER_DAY, dry_run=False
+            )
+            return raw_deleted, rendered_deleted
+        finally:
+            await storage.close()
+
+    raw_deleted, rendered_deleted = asyncio.run(_run())
+    assert not raw_candidate.raw_store_path.exists()
+    assert not rendered_candidate.work_dir.exists()
+    assert rendered_deleted == 1 and raw_deleted >= 1
+    assert all(record.raw_store_path.exists() for record in calibrations)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import shutil
 import time
 from dataclasses import replace
@@ -22,6 +23,8 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
+
+logger = logging.getLogger(__name__)
 
 
 _KNOWN_RUNTIME_CACHE_PATHS: tuple[Path, ...] = (
@@ -257,9 +260,13 @@ class CleanupService:
             for audio_path in audio_paths:
                 with contextlib.suppress(OSError):
                     Path(audio_path).unlink(missing_ok=True)
-        recording_objects_summary = await run_recording_objects_retention(
-            settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
-        )
+        try:
+            recording_objects_summary = await run_recording_objects_retention(
+                settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad row must not skip SQLite maintenance
+            logger.exception("recording-objects retention failed")
+            recording_objects_summary = {"error": f"{type(exc).__name__}: {exc}"}
         sqlite_maintenance_due = self._sqlite_maintenance_due(
             effective_now_ns,
             force=force_sqlite_maintenance,
@@ -299,12 +306,21 @@ class CleanupService:
             )
         )
         db_removed = bool(db_files[0]["removed"])
-        snippet_summary, speech_summary, artifact_summary, training_dataset_summary, spool_summary, cache_summaries = await asyncio.gather(
+        (
+            snippet_summary,
+            speech_summary,
+            artifact_summary,
+            training_dataset_summary,
+            spool_summary,
+            raw_recording_summary,
+            cache_summaries,
+        ) = await asyncio.gather(
             _remove_tree_async(self._settings.snippet_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.speech_audio_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.large_artifact_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.training_dataset_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.ingest_spool_dir, dry_run=dry_run),
+            _remove_tree_async(self._settings.object_recording_raw_root_dir, dry_run=dry_run),
             _remove_known_runtime_cache_paths(dry_run=dry_run),
         )
         return {
@@ -321,6 +337,7 @@ class CleanupService:
             "artifact_dir": artifact_summary,
             "training_dataset_dir": training_dataset_summary,
             "spool_dir": spool_summary,
+            "recording_raw_root_dir": raw_recording_summary,
             "cache_paths": cache_summaries,
         }
 
