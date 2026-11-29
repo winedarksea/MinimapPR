@@ -72,6 +72,7 @@ fn triggered_window_starts_at_the_onset_instead_of_ending_at_the_frame() {
         onset_offset_seconds: Some(0.0915),
         impulse_onset_offset_seconds: None,
         frame_seconds: 0.1,
+        relative_trigger_warming_up: false,
     };
     let center = event_window_center_time_ns(
         Some(LocalizationTriggerSource::NoiseFloorRelative),
@@ -103,6 +104,7 @@ fn triggered_window_starts_at_the_onset_instead_of_ending_at_the_frame() {
             onset_offset_seconds: None,
             impulse_onset_offset_seconds: None,
             frame_seconds: 0.1,
+            relative_trigger_warming_up: false,
         },
         frame_end_ns,
         buffered_center_ns,

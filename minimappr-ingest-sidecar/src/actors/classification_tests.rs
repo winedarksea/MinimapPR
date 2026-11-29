@@ -208,6 +208,7 @@ async fn event_clips_are_classified_first_with_their_v2_request() {
         rx,
         dsp_event_publisher: Some(publisher),
         state: state.clone(),
+        diagnostics: None,
     }
     .run_loop()
     .await;
@@ -294,6 +295,7 @@ async fn helper_segment_rows_are_published_on_the_render_manifest() {
         rx,
         dsp_event_publisher: Some(publisher),
         state: state.clone(),
+        diagnostics: None,
     }
     .run_loop()
     .await;
@@ -366,6 +368,7 @@ async fn labels_from_helper(script: &str, f32le_enabled: bool) -> Vec<(String, S
         rx,
         dsp_event_publisher: Some(publisher),
         state,
+        diagnostics: None,
     }
     .run_loop()
     .await;
@@ -403,4 +406,75 @@ async fn f32le_renders_negotiate_the_helper_sample_encoding() {
         labels_from_helper(PRE_4E_HELPER_SCRIPT, false).await,
         vec![legacy.clone(), legacy]
     );
+}
+
+fn render_result_for(source_id: &str) -> crate::dsp_render_output::RenderPublishResult {
+    let channels = vec![vec![0.1_f32; TEST_RENDER_SAMPLES]];
+    let config = DspWorkerConfig::default();
+    let (bytes, meta) = compute_render_bytes(RenderComputeRequest {
+        config: &config,
+        sound_speed_mps: config.sound_speed_mps,
+        channels: &channels,
+        mic_positions_m: &[[0.0, 0.0, 0.0]],
+        sample_rate_hz: TEST_SAMPLE_RATE_HZ,
+        localization: None,
+        fallback_reason: None,
+        render_start_ns: None,
+        render_end_ns: None,
+    });
+    build_render_result(
+        &source_manifest(source_id),
+        "node-a__audio_main",
+        bytes,
+        meta,
+        None,
+        Vec::new(),
+        1,
+        TEST_SAMPLE_RATE_HZ,
+    )
+}
+
+/// Plan 5B: a render handed to a full or closed ClassificationWorker channel
+/// is counted per reason in the detection funnel.
+#[tokio::test]
+async fn unlabelled_hand_offs_are_counted_per_reason_in_the_detection_funnel() {
+    use crate::dsp_worker::dispatch_classification_result_standalone;
+    let state = Arc::new(RwLock::new(crate::dsp_worker::DspWorkerState::default()));
+    let diagnostics = Arc::new(crate::diagnostics::IngestDiagnostics::default());
+    let (tx, rx) = flume::bounded(1);
+    let sender = Some(tx);
+    let queued = dispatch_classification_result_standalone(
+        render_result_for("queued"),
+        &sender,
+        &state,
+        None,
+        Some(&diagnostics),
+    )
+    .await;
+    assert!(queued.is_none(), "the first render is handed to the worker");
+    let full = dispatch_classification_result_standalone(
+        render_result_for("full"),
+        &sender,
+        &state,
+        None,
+        Some(&diagnostics),
+    )
+    .await;
+    assert!(full.is_some(), "a full channel returns the render unlabelled");
+    drop(rx);
+    dispatch_classification_result_standalone(
+        render_result_for("closed"),
+        &sender,
+        &state,
+        None,
+        Some(&diagnostics),
+    )
+    .await;
+    let funnel = diagnostics.detection_funnel().snapshot();
+    assert_eq!(funnel.classification_drops_by_reason.get("queue_full"), Some(&1));
+    assert_eq!(
+        funnel.classification_drops_by_reason.get("classifier_channel_closed"),
+        Some(&1)
+    );
+    assert_eq!(state.read().await.total_classification_drops, 1);
 }

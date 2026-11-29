@@ -732,3 +732,39 @@ shape is pinned by `tests/fixtures/classifier_helper_protocol_cases.json`
 (`minimappr-ingest-sidecar/src/classifier_helper_protocol.rs`,
 `minimappr/sidecar_classifier_helper_protocol.py`). The sidecar sends v2
 fields only when it needs them, so a default request is byte-identical to v1.
+
+## 14. Detection funnel counters (use-case plan 5B)
+
+Both ingest paths count where a frame stops, per reason, with one shared
+vocabulary (`tests/fixtures/detection_funnel_reason_vocabulary.json`, read by
+the Rust and Python tests). Sidecar: `GET /api/v1/dsp/status` field
+`detection_funnel` (`dsp_detection_funnel_counters.rs`, lock-free
+enum-indexed atomics). Python direct ingest: trigger stage in
+`IngestProcessor.trigger_funnel_snapshot()`
+(`core/ingest_trigger_funnel_counters.py`), later stages in
+`FusionMetrics.*_drops_by_reason`. `core/detection_funnel_view.py` merges
+them into one view per stage (trigger from whichever path ingests;
+localization/classification reasons summed by key; rules from Python).
+Reason maps omit zero counts on both paths (absent = 0).
+
+| Stage | Reason / kind | Rust sidecar | Python | Meaning |
+|---|---|---|---|---|
+| trigger opened | `event_trigger_*`, `continuous_source_cadence` | yes | yes | The `solve_provenance.attempt_kind` string. Sidecar counts at dispatch (or park); Python when the frame triggers (a full queue is `triggers_dropped_queue_full`). |
+| trigger rejected | `below_gate` | yes | yes | Neither the absolute RMS gate nor the relative trigger cleared. |
+| | `relative_trigger_warm_up` | yes | yes | As `below_gate`, while the node's relative floor was still warming up (relative trigger on). |
+| | `same_event` | yes | yes | Inside the geometry-aware same-event window of the last trigger. |
+| | `cadence_closed` | yes | no | Level opened but the buffer's localization cadence was closed (Python has no separate cadence). |
+| | `single_point_node` | yes | no | Buffer has < 4 solve-eligible sensors; no trigger is evaluated (omni render). |
+| | `receipt_time_buffer` | no | yes | Buffer timeline is server receipt time (no TDOA). |
+| solve | `localization_solves_attempted` / `_usable` | yes | no | Attempted SRP solves (same definition as `total_localization_attempts`) and those resolving `srp_phat` at or above `min_localization_confidence`. |
+| solve dropped | `no_window` | yes | yes | Same as Python `localization_drops_by_reason["no_window"]` (sidecar: also `total_window_underrun_drops`). |
+| | `srp_phat_degraded_*` | yes | no | The solver's `resolved_algorithm` (e.g. `srp_phat_degraded_low_energy`: reference channel under the energy floor). A test pins every degraded string `srp_phat.rs` emits. |
+| | `insufficient_channels`, `low_localization_confidence` | yes | no | The render `fallback_reason` strings of the same name. |
+| | `unmapped_solve_outcome` | yes | no | A `resolved_algorithm` the table does not know yet (visible, never dropped). |
+| | `position_out_of_range`, `buffer_lag_timeout`, ... | via Python | yes | Python's own localization drops; on the Rust path Python's render-localization gates still count here. |
+| coverage wait | `localization_coverage_wait_stop_reasons` | yes | yes | Already shared (section 12); the view sums both. |
+| classification | `queue_full`, `backlog_shed`, `classifier_channel_closed` | yes | no | Render handed off without labels: worker channel full, priority-queue shed, worker gone. Python's `classification_drops_by_reason` (e.g. `empty_classification`) is summed in. |
+
+Granularity differs by design: Python evaluates the trigger per ingested
+frame, the sidecar per buffered upload segment. Onset-cluster analysis
+windows are counted by their own stage, not here.

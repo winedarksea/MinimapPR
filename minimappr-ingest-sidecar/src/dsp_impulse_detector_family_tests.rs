@@ -51,6 +51,7 @@ fn evidence_for<'frame>(windows: &'frame [Vec<f32>], layout: &'frame SolveSensor
     LocalizationTriggerEvidence {
         windows,
         node_frame_relatively_loud: false,
+        node_frame_relative_trigger_warming_up: false,
         layout,
         sound_speed_mps: SOUND_SPEED_MPS,
     }
@@ -140,6 +141,7 @@ async fn family_sequences_match_the_python_reference() {
                     onset_offset_seconds: None,
                     impulse_onset_offset_seconds: onset_offset_seconds,
                     frame_seconds,
+                    relative_trigger_warming_up: false,
                 },
                 frame_end_ns,
                 0,
@@ -274,6 +276,7 @@ fn onset_centred_places_the_tight_window_on_the_onset_and_broadband_is_unchanged
         onset_offset_seconds: Some(0.005),
         impulse_onset_offset_seconds: Some(0.005),
         frame_seconds: 0.02,
+        relative_trigger_warming_up: false,
     };
     let frame_end_ns: i128 = 10_000_000_000;
     let impulse = family_event_solve_window_placement(
@@ -334,6 +337,7 @@ fn an_impulse_block_onset_does_not_move_an_absolute_or_cadence_window() {
         onset_offset_seconds: None,
         impulse_onset_offset_seconds: Some(0.005),
         frame_seconds: 0.02,
+        relative_trigger_warming_up: false,
     };
     let frame_end_ns: i128 = 10_000_000_000;
     let buffered_center_ns: i128 = 77;

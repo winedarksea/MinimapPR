@@ -36,6 +36,11 @@ from minimappr.core.ingest_relative_trigger import (
     broadband_relatively_loud,
     peak_short_block_rms,
 )
+from minimappr.core.ingest_trigger_funnel_counters import (
+    IngestTriggerFunnelCounters,
+    broadband_opened_kind,
+    frame_trigger_rejection_reason,
+)
 from minimappr.core.ingest_same_event_gate import IngestTrigger, SameEventTriggerGate, default_same_event_gate
 from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
 from minimappr.core.node_registry import NodeRegistry
@@ -239,6 +244,8 @@ class IngestProcessor:
         # Geometry-aware cooldown (core/ingest_same_event_gate.py).
         self._same_event_gate = same_event_gate or default_same_event_gate(localization_config)
         self._accepted_frame_count = 0
+        # Plan 5B: per-reason trigger funnel (the sidecar's detection_funnel twin).
+        self._trigger_funnel = IngestTriggerFunnelCounters()
         self._last_audio_summary_publish_ns_by_node: dict[str, int] = {}
         self._preprocess_locks_by_node: dict[str, asyncio.Lock] = {}
         self._position_kalman: dict[str, _NodePositionKalman] = {}
@@ -266,6 +273,10 @@ class IngestProcessor:
     @property
     def last_trigger_ns(self) -> int:
         return self._same_event_gate.last_trigger_ns
+
+    def trigger_funnel_snapshot(self) -> dict[str, dict[str, int]]:
+        """Trigger opened-by-kind / rejected-by-reason counts (plan 5B)."""
+        return self._trigger_funnel.snapshot()
 
     @property
     def accepted_frame_count(self) -> int:
@@ -701,6 +712,12 @@ class IngestProcessor:
             normalized_node.id, boot_session, server_received_ns
         ):
             self._forget_node_trigger_state(normalized_node.id)
+        # Read before the frame moves the floor: the state this frame is judged under.
+        relative_trigger_warming_up = (
+            self._relative_trigger is not None
+            and self._relative_trigger_opens_broadband
+            and self._relative_trigger.is_warming_up(normalized_node.id)
+        )
         relative_observation = (
             None
             if self._relative_trigger is None
@@ -761,6 +778,22 @@ class IngestProcessor:
             else:
                 trigger = detector_family_opening.trigger
                 response_triggered = True
+
+        if triggered:
+            self._trigger_funnel.record_trigger_opened(
+                attempt_kind
+                or broadband_opened_kind(
+                    frame_energy=frame_energy, trigger_rms=self._localization_config.trigger_rms
+                )
+            )
+        else:
+            self._trigger_funnel.record_trigger_rejected(
+                frame_trigger_rejection_reason(
+                    buffer_uses_receipt_time=buffer_uses_receipt_time,
+                    broadband_level_open=broadband_level_open,
+                    relative_trigger_warming_up=relative_trigger_warming_up,
+                )
+            )
 
         env_counts = EnvironmentCounts(
             ingested=1 if environment_sample is not None else 0,

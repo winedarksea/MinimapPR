@@ -16,6 +16,7 @@ mod detector_family_config;
 // Use-case plan 0A (2B extends): `detector-family-oracle` subcommand.
 mod detector_family_oracle;
 mod diagnostics;
+mod dsp_detection_funnel_counters;
 mod dsp_events;
 mod dsp_geometry_config;
 mod dsp_geometry_config_api;
@@ -1555,6 +1556,9 @@ struct DspStatusResponse {
     // Same names as the Python FusionMetrics coverage-wait counters.
     localization_coverage_wait_stop_reasons: HashMap<String, u64>,
     localization_coverage_wait_max_ms: f64,
+    /// Per-reason trigger/solve/classification funnel (plan 5B); reason
+    /// strings shared with Python (`detection_funnel_reason_vocabulary.json`).
+    detection_funnel: dsp_detection_funnel_counters::DspDetectionFunnelSnapshot,
     dsp_worker_running: bool,
 }
 
@@ -1588,6 +1592,7 @@ async fn dsp_status(State(state): State<AppState>) -> Response {
         total_stale_streams_evicted: st.total_stale_streams_evicted,
         localization_coverage_wait_stop_reasons: st.localization_coverage_wait_stop_reasons.clone(),
         localization_coverage_wait_max_ms: st.localization_coverage_wait_max_ms,
+        detection_funnel: state.diagnostics.detection_funnel().snapshot(),
         dsp_worker_running: st.worker_running,
     })
     .into_response()

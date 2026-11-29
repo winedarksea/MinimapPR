@@ -83,6 +83,11 @@ impl RaceHarness {
         }
     }
 
+    /// Shares `diagnostics` with the worker (detection funnel counters).
+    pub(super) fn attach_diagnostics(&mut self, diagnostics: Arc<IngestDiagnostics>) {
+        self.worker.diagnostics = Some(diagnostics);
+    }
+
     pub(super) fn advance_clock_ms(&self, milliseconds: u64) {
         self.clock_now_ns
             .fetch_add(milliseconds * 1_000_000, Ordering::AcqRel);
