@@ -166,6 +166,24 @@ time = packet audio time in ns.
   `_register_capture_rerender_handler(app)` registers it on that app's `app.state` at startup
   (`rerender_seam.register_recording_rerender_handler(handler, app_state=...)`), never process-wide.
 
+### Qualification and offline re-render (R15)
+
+- `minimappr/sim/separation/recording_export_scoring.py` scores what a user downloads against the
+  sim scene truth: `build_scene_source_truths(ground_truth, node_orientation)`,
+  `match_exported_objects_to_truth`, `score_exported_stems` (SI-SDR/SIR, stems re-projected to the
+  reference capsule at the true position), `score_third_order_object_direction` (order 3),
+  `score_first_order_bed_direction` (<= 3 kHz), `bed_band_energy_drop_db`, `third_octave_transfer_db`,
+  `score_adm_object_speakers` (EBU render), `adm_block_timing_max_gap_seconds`,
+  `probe_third_order_layouts`, `check_download_contents`.
+- `tests/qualification/`: acceptance 1-6 end to end (sim scene -> `MultiSensorBuffer` -> capture manager
+  from `_build_capture_manager` -> raw store + R13 render -> downloads via the routes); a declared node
+  yaw (body-frame capsule offsets) stands in for a rotated node. 30-minute session:
+  `MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`; numbers: `MINIMAPPR_QUALIFICATION_MEASUREMENTS_JSON=<path>`.
+- `scripts/rerender_recording_from_raw.py RAW_STORE_DIR --output-dir OUT [--config-override JSON]
+  [--db SQLITE | --node-geometry JSON]` runs `IamfPipeline.rerender` without a server (window = the
+  listener node's frame extent; `live_track` sources need `--db`).
+- Thresholds frozen at the plan values (see `docs/recording_objects_acceptance_report.md`).
+
 ### DAG
 
 Card `rec:site:object_render` (column `beamform`, lane `site`), edges from every `src:{node}:audio`.
