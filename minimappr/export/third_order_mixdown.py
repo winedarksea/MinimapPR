@@ -49,8 +49,10 @@ class ThirdOrderMixdownRenderConfig:
         multiple of the encoder's gain-interpolation block so block edges stay
         on the encoder's gain grid.
     apply_trajectory_activity_gain: False because the extractor already gates
-        stems with the same raised-cosine fades (``activity_fade_ms``); applying
-        the trajectory gain again would square the ramps.
+        stems (R4: raised-cosine fades *outside* each interval). The trajectory
+        gain (R5) ramps *inside* each interval and is 0 outside, so applying it
+        would cut R4's fade tails and attenuate the first/last
+        ``activity_fade_ms`` of every call. Leave False for extracted stems.
     """
 
     processing_block_samples: int = 131072
