@@ -1,0 +1,139 @@
+# M5 separation scene (single tetra, real field_audio clips, 48 kHz, open air with ground).
+# Probe C pins: per-mic SNR >= 20 dB, partial overlap (each source has solo spans),
+# birds 10 m out at node height so azimuth separation == angular separation.
+# One bird at 30 deg in a quasi-diffuse bed: 8 decorrelated segments of the forest ambience
+# clip on a 30 m ring (the sim's ambient_noise is spatially white, not diffuse).
+name = "sep_bird_diffuse_ambient"
+seed = 20261203
+duration_s = 4.0
+sample_rate_hz = 48000
+
+[site]
+origin_lat = 45.0
+origin_lon = -93.0
+origin_alt_m = 250.0
+start_time_ns = 1763700000000000000
+
+[environment]
+temperature_c = 18.0
+humidity_fraction = 0.6
+
+[ground]
+enabled = true
+reflection_coefficient = 0.4
+
+[ambient_noise]
+level_db_spl = 30.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [0.0, 0.0, 1.5]
+
+[[sources]]
+individual_id = "chsp-1"
+species = "Chipping Sparrow"
+label_category = "bird"
+position_m = [8.6603, 5.0, 1.5]
+
+[[sources.calls]]
+start_s = 0.8
+level_db_spl_at_1m = 90.0
+event_id = "chsp-1-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/chsp_trill_xc320440.wav", trim_start_s = 0.5, max_duration_s = 2.4 }
+
+[[sources]]
+individual_id = "ambience-0"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [27.7164, 11.4805, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-0-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 0.0, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-1"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [11.4805, 27.7164, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-1-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 3.5, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-2"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [-11.4805, 27.7164, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-2-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 7.0, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-3"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [-27.7164, 11.4805, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-3-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 10.5, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-4"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [-27.7164, -11.4805, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-4-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 14.0, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-5"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [-11.4805, -27.7164, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-5-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 17.5, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-6"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [11.4805, -27.7164, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-6-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 21.0, max_duration_s = 4.0 }
+
+[[sources]]
+individual_id = "ambience-7"
+species = "Soundscape"
+label_category = "ambience"
+position_m = [27.7164, -11.4805, 3.0]
+
+[[sources.calls]]
+start_s = 0.0
+level_db_spl_at_1m = 80.0
+event_id = "ambience-7-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/ambience_forest_breeze_xc980972.wav", trim_start_s = 24.5, max_duration_s = 4.0 }
