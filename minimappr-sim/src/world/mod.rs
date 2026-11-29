@@ -7,6 +7,7 @@ mod device_planning;
 mod emission_planning;
 mod knob_sources;
 pub mod motion;
+pub mod room_planning;
 
 use std::sync::Arc;
 

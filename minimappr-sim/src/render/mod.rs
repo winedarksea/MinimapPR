@@ -10,6 +10,7 @@
 pub mod absorption_filter;
 pub mod propagation;
 pub mod receiver_chain;
+pub mod room_impulse_response;
 pub mod stems;
 
 use rayon::prelude::*;

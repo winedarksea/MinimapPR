@@ -3,6 +3,7 @@
 
 pub mod chaos;
 pub mod devices;
+pub mod room;
 pub mod sources;
 
 use std::path::{Path, PathBuf};
