@@ -7,6 +7,7 @@ attributor it falls back to per utterance."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import numpy as np
@@ -186,3 +187,42 @@ async def test_node_only_attributor_uses_mean_sensor_position() -> None:
 
     unknown = await attributor.attribute(make_utterance(node_id="node-z"))
     assert unknown.zone_ids == () and unknown.position_m is None
+
+
+async def test_real_fusion_node_host_builds_the_track_overlap_attributor(tmp_path, stub_speech_modules) -> None:
+    """Production host (not a stub): the attributor builder reads FusionNode's real
+    tracker/storage/registry and an utterance with no live track resolves to node_only."""
+    from minimappr.classifiers.heuristic import HeuristicClassifier
+    from minimappr.core.audio_buffer import MultiSensorBuffer
+    from minimappr.core.fusion_node import FusionNode
+    from minimappr.core.geo import LocalCoordinateFrame
+    from minimappr.core.localization import LocalizationEngine
+    from minimappr.core.node_registry import NodeRegistry
+    from minimappr.core.tracking import TrackManager
+    from minimappr.core.zones import ZoneMatcher
+    from minimappr.models import GeoPoint
+    from minimappr.storage.db import Storage
+
+    settings = Settings(stt_enabled=True, db_path=tmp_path / "speech_host.db")
+    storage = Storage(settings.db_path)
+    await storage.initialize()
+    try:
+        node = FusionNode(
+            settings=settings,
+            registry=NodeRegistry(),
+            buffer=MultiSensorBuffer(max_duration_seconds=settings.max_sensor_buffer_seconds),
+            localizer=LocalizationEngine(max_tau_s=0.03),
+            classifier=HeuristicClassifier(),
+            tracker=TrackManager(settings),
+            storage=storage,
+            live_callback=lambda payload: asyncio.sleep(0, result=None),
+            coordinate_frame=LocalCoordinateFrame(origin=GeoPoint(lat=37.0, lon=-122.0, alt_m=0.0), mode="flat"),
+            zone_matcher=ZoneMatcher(storage=storage),
+        )
+        attributor = node.speech_pipeline._attributor  # noqa: SLF001
+        assert isinstance(attributor, TrackOverlapSpeechTrackAttributor)
+        attribution = await attributor.attribute(make_utterance())
+        assert attribution.tier is AttributionTier.NODE_ONLY and attribution.track_id is None
+        node.speech_pipeline.close()
+    finally:
+        await storage.close()
