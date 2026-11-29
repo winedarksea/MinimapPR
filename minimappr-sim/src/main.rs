@@ -87,13 +87,14 @@ fn run(cli: Cli) -> Result<(), String> {
             };
             write_bundle_with_options(&out, &scenario, &plan, &rendered, options)?;
             eprintln!(
-                "rendered {} devices, {} emissions, {:.1} s @ {} Hz: plan {:.1} ms, render {:.1} ms, write {:.1} ms -> {}",
+                "rendered {} devices, {} emissions, {:.1} s @ {} Hz: plan {:.1} ms, render {:.1} ms, write{} {:.1} ms -> {}",
                 plan.devices.len(),
                 plan.emissions.len(),
                 scenario.duration_s,
                 scenario.sample_rate_hz,
                 milliseconds(timing.planning),
                 milliseconds(timing.rendering),
+                if stems { " (incl. stem render)" } else { "" },
                 milliseconds(write_start.elapsed()),
                 out.display()
             );
