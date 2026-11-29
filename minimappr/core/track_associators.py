@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from minimappr.core.track_association_gate_floor import (
+    CategoryAssociationGateFloorConfig,
+    fix_pair_gate_rejects,
+)
 from minimappr.interfaces import AssociationContext
 from minimappr.models import TrackState, TrackStatus
 
@@ -32,6 +36,7 @@ class NearestNeighborAssociator:
         chi2_gate: float = 9.0,
         category_gate_enabled: bool = True,
         fingerprint_weight: float = 3.0,
+        category_gate_floor: CategoryAssociationGateFloorConfig | None = None,
     ) -> None:
         if association_distance_m <= 0.0:
             raise ValueError("association_distance_m must be > 0")
@@ -53,6 +58,11 @@ class NearestNeighborAssociator:
         # admit a match the geometry rejected nor widen a gate radius.
         self._category_gate_enabled = bool(category_gate_enabled)
         self._fingerprint_weight = max(0.0, float(fingerprint_weight))
+        # Per-category fix-pair gate (core/track_association_gate_floor.py): an
+        # extra rejection so birds metres apart keep separate tracks.
+        self._category_gate_floor = (
+            category_gate_floor if category_gate_floor is not None else CategoryAssociationGateFloorConfig()
+        )
 
     def associate(
         self,
@@ -114,6 +124,15 @@ class NearestNeighborAssociator:
             track_position = np.asarray(track.position_m, dtype=np.float64)
             residual = measurement - track_position
             distance = float(np.linalg.norm(residual))
+            if fix_pair_gate_rejects(
+                self._category_gate_floor,
+                detection_category=detection_category,
+                timestamp_ns=timestamp_ns,
+                track_last_seen_ns=track.last_seen_ns,
+                residual_m=residual,
+                measurement_covariance_m2=measurement_covariance,
+            ):
+                continue
 
             if distance < self._association_distance_m:
                 score = (distance * distance) / fallback_variance
