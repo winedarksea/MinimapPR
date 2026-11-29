@@ -770,6 +770,8 @@ _FRONT_END_FIDELITY_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Raw frames pcm24le", "raw_audio_frame_pcm24le_enabled", ""),
     ("Reported GPS position fix", "reported_position_fix_enabled", ""),
     ("GPS UERE (HDOP x)", "position_fix_gps_uere_m", " m"),
+    ("Stationary std floor", "position_fix_stationary_std_floor_m", " m"),
+    ("KDE admission max sigma", "position_fix_kde_admission_max_sigma_m", " m"),
 )
 _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Timeline rate fit", "localization_timeline_rate_fit_enabled", ""),

@@ -118,6 +118,7 @@ from minimappr.core.localization_uncertainty import (
 )
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
+from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
 from minimappr.core.range_projection import (
     LEGACY_PRIOR_PROJECTED,
@@ -559,6 +560,11 @@ class FusionNode:
             same_event_gate=same_event_gate,
             detector_family_dispatcher=build_python_ingest_detector_family_dispatcher(settings, same_event_gate),
             node_trigger_state_reset=NodeTriggerStateResetTracker(settings.dsp_stream_inactivity_evict_seconds),
+            # Plan 4G / 4I (core/front_end_fidelity_settings.py), both default off.
+            measured_timeline_residual_widens_timing=bool(
+                settings.localization_clock_measured_residual_uncertainty_enabled
+            ),
+            reported_position_fix_policy=ReportedPositionFixPolicy.from_settings(settings),
         )
         self._classification_orchestrator = ClassificationOrchestrator(
             classifier=classifier,
@@ -1593,7 +1599,8 @@ class FusionNode:
         if self._onset_srp_stage is not None:
             return await self._onset_srp_stage.localize_candidate(self, candidate)
         # --- end Field Mode W2-onset-srp ---
-        sensor_positions = await self.registry.sensor_positions()
+        # Plan 4I: unplaced (no-fix) nodes' placeholder positions never join a solve.
+        sensor_positions = await self.registry.solve_sensor_positions(candidate.source_node_id)
         clock_policy = ClockUncertaintyPolicy.from_settings(self.settings)
         sensor_timing_uncertainty_seconds = await self.registry.sensor_timing_uncertainty_seconds(clock_policy)
 

@@ -26,7 +26,6 @@ pub fn classifier_render_sample_encoding(f32le_enabled: bool) -> PcmSampleEncodi
     }
 }
 
-#[allow(dead_code)] // called once the integrator wires dsp_manifest_buffering.rs
 pub fn raw_audio_frame_sample_encoding(pcm24le_enabled: bool) -> PcmSampleEncoding {
     if pcm24le_enabled {
         PcmSampleEncoding::Pcm24Le

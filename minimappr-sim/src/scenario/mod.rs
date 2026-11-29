@@ -1,6 +1,7 @@
 //! Scenario description (serde / TOML). Everything that varies between
 //! test cases is a field here; the renderer has no hidden tunables.
 
+pub mod bundle_output;
 pub mod chaos;
 pub mod devices;
 pub mod sources;
@@ -13,6 +14,7 @@ use crate::physics::atmosphere::AtmosphericConditions;
 use crate::physics::constants::STANDARD_ATMOSPHERE_PRESSURE_KPA;
 use crate::physics::fractional_delay::FractionalDelayKernelConfig;
 use crate::physics::geometry::Vec3;
+pub use bundle_output::{BundleOutputConfig, PacketTimestampMode};
 pub use chaos::ChaosConfig;
 pub use devices::{DeviceConfig, DeviceKind};
 pub use sources::{CallConfig, ChirpScheduleConfig, SourceConfig};
@@ -221,6 +223,8 @@ pub struct Scenario {
     pub chirps: Option<ChirpScheduleConfig>,
     pub chaos: ChaosConfig,
     pub render: RenderConfig,
+    /// Receiver word size and packet-clock model written to the bundle (plan 4K).
+    pub bundle: BundleOutputConfig,
     /// Passed through verbatim as the bundle's expectations.json.
     pub expectations: Option<toml::Value>,
     /// Directory relative WAV paths resolve against (set by `from_path`).
@@ -245,6 +249,7 @@ impl Default for Scenario {
             chirps: None,
             chaos: ChaosConfig::default(),
             render: RenderConfig::default(),
+            bundle: BundleOutputConfig::default(),
             expectations: None,
             base_directory: PathBuf::from("."),
         }
@@ -300,6 +305,7 @@ impl Scenario {
             );
         }
         self.chaos.validate()?;
+        self.bundle.validate()?;
         let cutoff = self.render.kernel_cutoff_fraction_of_nyquist;
         if !(cutoff > 0.0 && cutoff <= 1.0) {
             return Err("render.kernel_cutoff_fraction_of_nyquist must be in (0, 1]".into());

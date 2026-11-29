@@ -145,14 +145,6 @@ pub(crate) async fn dispatch_classification_result_standalone(
     Some(fallback)
 }
 
-pub(super) async fn publish_raw_audio_frame_event(request: RawAudioFramePublishRequest<'_>) {
-    publish_raw_audio_frame_event_encoded(
-        request,
-        minimappr_core::pcm_sample_codec::PcmSampleEncoding::Pcm16Le,
-    )
-    .await;
-}
-
 /// `sample_encoding` = `raw_audio_frame_sample_encoding(config.raw_audio_frame_pcm24le_enabled)`
 /// (plan 4E); Python ingest decodes `raw_audio_frame.sample_format`.
 pub(super) async fn publish_raw_audio_frame_event_encoded(

@@ -10,6 +10,7 @@ pub mod echo_geometry;
 pub mod geo;
 pub mod ground_truth;
 pub mod manifest;
+pub mod packet_timing;
 pub mod wav;
 
 use std::fs::File;
@@ -21,7 +22,7 @@ use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
 use crate::render::RenderedDevice;
-use crate::scenario::Scenario;
+use crate::scenario::{PacketTimestampMode, Scenario};
 use crate::world::WorldPlan;
 use geo::{FlatLocalFrame, GeoPoint};
 
@@ -109,10 +110,34 @@ pub fn write_bundle(
     if let Some(expectations) = expectations_json(scenario)? {
         put("expectations.json", &pretty(&expectations)?)?;
     }
+    let output = &scenario.bundle;
     for device in rendered {
-        let wav_bytes = wav::encode_pcm16_wav(&device.channels, scenario.sample_rate_hz)
-            .map_err(|e| format!("{}: {e}", device.device_id))?;
+        let wav_bytes = wav::encode_pcm_wav(
+            &device.channels,
+            scenario.sample_rate_hz,
+            output.receiver_bits_per_sample,
+        )
+        .map_err(|e| format!("{}: {e}", device.device_id))?;
         put(&manifest::audio_file_name(&device.device_id), &wav_bytes)?;
+        if output.packet_timestamps == PacketTimestampMode::Disciplined {
+            let planned = plan
+                .devices
+                .iter()
+                .find(|planned| planned.device_id == device.device_id)
+                .ok_or_else(|| format!("{}: rendered device not in the plan", device.device_id))?;
+            let wav_sample_count = device.channels.iter().map(Vec::len).max().unwrap_or(0);
+            let table = packet_timing::disciplined_frame_timing_table(
+                planned,
+                scenario.sample_rate_hz,
+                scenario.site.start_time_ns,
+                wav_sample_count,
+                output.packet_frame_samples,
+            );
+            put(
+                &packet_timing::frame_timing_file_name(&device.device_id),
+                &pretty(&table)?,
+            )?;
+        }
     }
     put(
         "reference_audio/README.txt",

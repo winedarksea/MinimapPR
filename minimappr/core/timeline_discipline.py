@@ -55,8 +55,6 @@ logger = logging.getLogger(__name__)
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 PERCENT = 100.0
-RATE_FIT_ENABLED_SETTING_KEY = "localization_timeline_rate_fit_enabled"
-DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED = False
 
 
 def _seconds_to_ns(seconds: float) -> int:
@@ -79,11 +77,7 @@ class TimelineDisciplinePolicy:
     @classmethod
     def from_settings(cls, settings: Any) -> "TimelineDisciplinePolicy":
         hard_limit_seconds = float(settings.localization_cross_node_max_timeline_residual_seconds)
-        # Read with the module default until the integrator registers the
-        # Settings key (hot file); then this becomes a plain attribute read.
-        rate_fit_enabled = bool(
-            getattr(settings, RATE_FIT_ENABLED_SETTING_KEY, DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED)
-        )
+        rate_fit_enabled = bool(settings.localization_timeline_rate_fit_enabled)
         return cls(
             rate_fit=TimelineRateFitPolicy() if rate_fit_enabled else None,
             step_reanchor_enabled=bool(settings.localization_timeline_step_reanchor_enabled),

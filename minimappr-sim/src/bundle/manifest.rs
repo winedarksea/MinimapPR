@@ -4,10 +4,12 @@
 use serde_json::{json, Value};
 
 use super::geo::{FlatLocalFrame, COORDINATE_MODE_FLAT};
+use super::packet_timing::frame_timing_file_name;
 use super::{BUNDLE_KIND, BUNDLE_SCHEMA_VERSION, SIMULATOR_NAME};
 use crate::physics::constants::NANOSECONDS_PER_SECOND;
 use crate::scenario::devices::DeviceKind;
-use crate::scenario::Scenario;
+use crate::scenario::bundle_output::LEGACY_RECEIVER_BITS_PER_SAMPLE;
+use crate::scenario::{PacketTimestampMode, Scenario};
 use crate::world::{PlannedDevice, WorldPlan};
 
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -62,7 +64,7 @@ pub fn session_end_ns(scenario: &Scenario) -> i64 {
 fn node_manifest(device: &PlannedDevice, scenario: &Scenario, frame: &FlatLocalFrame) -> Value {
     let reported = device.reported_position_m;
     let geo = frame.local_to_geo(reported);
-    json!({
+    let mut node = json!({
         "node_id": device.device_id,
         "audio_file": audio_file_name(&device.device_id),
         "sample_rate_hz": scenario.sample_rate_hz,
@@ -79,7 +81,16 @@ fn node_manifest(device: &PlannedDevice, scenario: &Scenario, frame: &FlatLocalF
             DeviceKind::SirithTetra => "sirith_tetra",
             DeviceKind::Phone => "phone",
         },
-    })
+    });
+    // Plan 4K keys appear only off the defaults, so legacy bundles are unchanged.
+    let output = &scenario.bundle;
+    if output.receiver_bits_per_sample != LEGACY_RECEIVER_BITS_PER_SAMPLE {
+        node["audio_bits_per_sample"] = json!(output.receiver_bits_per_sample);
+    }
+    if output.packet_timestamps == PacketTimestampMode::Disciplined {
+        node["frame_timing_file"] = json!(frame_timing_file_name(&device.device_id));
+    }
+    node
 }
 
 pub fn build_manifest(plan: &WorldPlan, scenario: &Scenario, frame: &FlatLocalFrame) -> Value {

@@ -470,6 +470,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "shared_sound_speed_enabled": bool,
     "reported_position_fix_enabled": bool,
     "position_fix_gps_uere_m": float,
+    "position_fix_stationary_std_floor_m": float,
+    "position_fix_kde_admission_max_sigma_m": float,
     # --- end use-case Wave 4 ---
 }
 

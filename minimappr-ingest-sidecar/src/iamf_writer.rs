@@ -679,7 +679,6 @@ pub fn split_object_into_frames_with_dither_seed(
 }
 
 /// Dither seed of object `object_index` (`split_object_into_frames_with_dither_seed`).
-#[allow(dead_code)] // the IAMF export call site in main.rs adopts it via the integrator
 pub fn object_dither_seed(object_index: usize) -> u32 {
     IAMF_OBJECT_DITHER_SEED_BASE.wrapping_add(object_index as u32)
 }

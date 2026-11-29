@@ -171,6 +171,8 @@ pub struct DspWorkerState {
     /// once per node correction here (once per channel buffer in Python).
     pub total_timeline_step_reanchors: u64,
     pub total_timeline_drift_slews: u64,
+    /// Plan 4F: fitted-rate replacements of a node's buffer timeline.
+    pub total_timeline_rate_fits: u64,
     /// `compute_manifest_frame` returned None because the requested audio
     /// window fell outside the buffer's coverage. Mirrors the Python
     /// `localization_drops_by_reason["no_window"]` counter — both are the
@@ -615,6 +617,9 @@ impl DspWorker {
         st.total_timeline_drift_slews = st
             .total_timeline_drift_slews
             .saturating_add(u64::from(corrections.drift_slews));
+        st.total_timeline_rate_fits = st
+            .total_timeline_rate_fits
+            .saturating_add(u64::from(corrections.rate_fits));
     }
 
     /// Evict per-stream entries (buffers, audio state, cadence timestamps) for

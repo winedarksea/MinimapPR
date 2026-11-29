@@ -5718,6 +5718,9 @@ async def get_system_diagnostics(request: Request) -> dict:
                 "total_timeline_drift_slews": dsp_status_raw.get(
                     "total_timeline_drift_slews", 0
                 ),
+                "total_timeline_rate_fits": dsp_status_raw.get(
+                    "total_timeline_rate_fits", 0
+                ),
                 "total_window_underrun_drops": dsp_status_raw.get(
                     "total_window_underrun_drops", 0
                 ),

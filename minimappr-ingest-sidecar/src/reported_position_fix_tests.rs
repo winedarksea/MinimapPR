@@ -42,7 +42,7 @@ fn policy_from_case(policy: &Value) -> ReportedPositionFixPolicy {
 }
 
 /// `node_context.node` as the envelope builds it, with the decoded section
-/// stored under `metadata.position_fix`.
+/// stored under `metadata.reported_position_fix`.
 fn node_context(header: &Value, position_fix: &Value) -> Value {
     let mut metadata = json!({"gps": {"position_source": header["position_source"]}});
     if !position_fix.is_null() {
@@ -357,4 +357,70 @@ fn a_malformed_section_is_ignored_and_the_header_still_places_the_node() {
         ..ReportedPositionFixPolicy::default()
     };
     assert!(effective_reported_fix(&fix, &policy).is_some());
+}
+
+fn fixture_payload_bytes(hex: &str) -> Vec<u8> {
+    (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+        .collect()
+}
+
+/// End to end (mirrors `tests/test_reported_position_fix_end_to_end.py`): real
+/// firmware bytes -> envelope node JSON -> node-context parse -> placement
+/// policy, so the decoder's metadata key and the policy's key cannot drift.
+#[test]
+fn firmware_fixture_frames_reach_the_placement_policy() {
+    let fixture: Value = serde_json::from_str(FRAME_SECTION_CASES_JSON).unwrap();
+    let policy = ReportedPositionFixPolicy {
+        enabled: true,
+        ..ReportedPositionFixPolicy::default()
+    };
+    let mut cases_with_fix = 0;
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let Some(expected_fix) = case["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| &frame["position_fix"])
+            .find(|fix| !fix.is_null())
+        else {
+            continue;
+        };
+        cases_with_fix += 1;
+        let payload = fixture_payload_bytes(case["payload_hex"].as_str().unwrap());
+        let node = crate::envelope::extract_binary_node_json(&payload).expect("node json");
+        let fix = reported_node_fix_from_node_context(&node).expect("node fix");
+        assert!(
+            fix.position_fix_section.is_some(),
+            "{name}: the policy did not see the decoder's section"
+        );
+        let effective = effective_reported_fix(&fix, &policy);
+        match expected_fix["latitude_deg"].as_f64() {
+            None => assert!(
+                effective.is_none(),
+                "{name}: a no-fix section must leave the node unplaced"
+            ),
+            Some(expected_lat) => {
+                let effective = effective.expect("placed");
+                assert!((effective.lat_deg - expected_lat).abs() < 1e-12, "{name}");
+                let expected_lon = expected_fix["longitude_deg"].as_f64().unwrap();
+                assert!((effective.lon_deg - expected_lon).abs() < 1e-12, "{name}");
+                let expected_sigma_m = expected_fix["horizontal_accuracy_m"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .max(expected_fix["hdop"].as_f64().unwrap() * policy.gps_uere_m);
+                let sigma_m = effective.reported_accuracy_m.expect("sigma");
+                assert!(
+                    (sigma_m - expected_sigma_m).abs() < 1e-5,
+                    "{name}: sigma {sigma_m}"
+                );
+            }
+        }
+    }
+    assert!(
+        cases_with_fix >= 4,
+        "fixture cases with a section: {cases_with_fix}"
+    );
 }

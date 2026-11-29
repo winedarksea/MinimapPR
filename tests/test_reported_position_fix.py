@@ -20,6 +20,7 @@ from minimappr.core.ingest import IngestProcessor
 from minimappr.core.ingest_reported_position_fix import IngestReportedPositionFixStage
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.reported_position_fix import (
+    POSITION_FIX_METADATA_KEY,
     LegacyHeaderPosition,
     NodePositionAuthority,
     ReportedPositionFix,
@@ -140,12 +141,19 @@ def test_a_stated_has_fix_that_contradicts_lat_lon_is_rejected() -> None:
     assert ReportedPositionFix.from_section_mapping(SimpleNamespace(**SECTION_WITH_FIX, has_fix=True)).has_fix
 
 
-def test_policy_reads_settings_with_defaults_until_the_keys_are_registered() -> None:
-    assert ReportedPositionFixPolicy.from_settings(SimpleNamespace()) == ReportedPositionFixPolicy()
+def test_policy_reads_the_registered_settings() -> None:
+    assert ReportedPositionFixPolicy.from_settings(Settings()) == ReportedPositionFixPolicy()
     policy = ReportedPositionFixPolicy.from_settings(
-        SimpleNamespace(reported_position_fix_enabled=True, position_fix_gps_uere_m=3.0)
+        Settings(
+            reported_position_fix_enabled=True,
+            position_fix_gps_uere_m=3.0,
+            position_fix_stationary_std_floor_m=0.75,
+            position_fix_kde_admission_max_sigma_m=12.0,
+        )
     )
-    assert policy.enabled and policy.gps_uere_m == 3.0
+    assert policy == ReportedPositionFixPolicy(
+        enabled=True, gps_uere_m=3.0, stationary_position_std_floor_m=0.75, kde_admission_max_sigma_m=12.0
+    )
 
 
 def test_unplaced_nodes_are_kept_out_of_solves() -> None:
@@ -165,7 +173,7 @@ def test_unplaced_nodes_are_kept_out_of_solves() -> None:
 def _node(node_id: str, *, geo: GeoPoint, position_source: str, section: dict | None, offsets=None) -> NodeSpec:
     metadata: dict = {"gps": {"signal": "fix_3d", "position_source": position_source}}
     if section is not None:
-        metadata["position_fix"] = section
+        metadata[POSITION_FIX_METADATA_KEY] = section
     return NodeSpec(
         id=node_id,
         node_type=NodeType.SIRITH_TETRA,

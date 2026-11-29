@@ -11,9 +11,11 @@ overhaul key and lives in ``localization_overhaul_config.py`` instead.
 - ``localization_clock_measured_residual_uncertainty_enabled`` (4G): Python only;
   adds the measured timeline residual to ``pair_timing_uncertainty.py``.
 - ``shared_sound_speed_enabled`` (4J): one sound-speed model in both languages.
-- ``reported_position_fix_enabled`` / ``position_fix_gps_uere_m`` (4I): use the
-  MMB3 0x0080 section as the reported node position, sigma =
-  max(h_acc, HDOP x UERE). Forwarded so the sidecar's geometry config can read them.
+- ``reported_position_fix_enabled`` / ``position_fix_gps_uere_m`` /
+  ``position_fix_stationary_std_floor_m`` (4I): use the MMB3 0x0080 section as
+  the reported node position, sigma = max(h_acc, HDOP x UERE). Forwarded here
+  (the only forwarding path) to the sidecar's ``localization_solve_config.rs``
+  clap args. ``position_fix_kde_admission_max_sigma_m`` is Python only.
 """
 
 from __future__ import annotations
@@ -37,6 +39,13 @@ DEFAULT_REPORTED_POSITION_FIX_ENABLED = False
 # User-equivalent range error of a consumer GPS (m, 1 sigma); HDOP x UERE is
 # the horizontal sigma when the receiver states no accuracy of its own.
 DEFAULT_POSITION_FIX_GPS_UERE_M = 5.0
+# Floor on a stationary estimate's spread (m): the KDE reports ~0 for one
+# sample or identical quantised fixes; long-averaged consumer GNSS keeps a
+# multipath bias of this order.
+DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M = 0.5
+# Fixes with sigma above this (m) stay out of the stationary KDE (Python only:
+# the sidecar runs no estimator).
+DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M = 25.0
 
 # Forwarded by server_sample_encoding_sidecar_environment (4E's own module).
 _SAMPLE_ENCODING_SIDECAR_SETTING_DEFAULTS: dict[str, object] = {
@@ -48,11 +57,13 @@ _GENERIC_SIDECAR_SETTING_DEFAULTS: dict[str, object] = {
     "shared_sound_speed_enabled": DEFAULT_SHARED_SOUND_SPEED_ENABLED,
     "reported_position_fix_enabled": DEFAULT_REPORTED_POSITION_FIX_ENABLED,
     "position_fix_gps_uere_m": DEFAULT_POSITION_FIX_GPS_UERE_M,
+    "position_fix_stationary_std_floor_m": DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M,
 }
 _PYTHON_ONLY_SETTING_DEFAULTS: dict[str, object] = {
     "localization_clock_measured_residual_uncertainty_enabled": (
         DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED
     ),
+    "position_fix_kde_admission_max_sigma_m": DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M,
 }
 
 FRONT_END_FIDELITY_SETTING_DEFAULTS: dict[str, object] = {
@@ -82,11 +93,19 @@ def sidecar_front_end_fidelity_environment(settings) -> dict[str, str]:
     return environment
 
 
+_POSITIVE_FINITE_SETTING_KEYS: tuple[str, ...] = (
+    "position_fix_gps_uere_m",
+    "position_fix_stationary_std_floor_m",
+    "position_fix_kde_admission_max_sigma_m",
+)
+
+
 def front_end_fidelity_setting_errors(settings) -> list[str]:
     errors: list[str] = []
-    uere_m = settings.position_fix_gps_uere_m
-    if isinstance(uere_m, bool) or not isinstance(uere_m, (int, float)) or not math.isfinite(uere_m) or uere_m <= 0:
-        errors.append("position_fix_gps_uere_m must be a finite value > 0")
+    for setting_key in _POSITIVE_FINITE_SETTING_KEYS:
+        value = getattr(settings, setting_key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            errors.append(f"{setting_key} must be a finite value > 0")
     return errors
 
 
@@ -109,6 +128,8 @@ __all__ = [
     "DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED",
     "DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED",
     "DEFAULT_POSITION_FIX_GPS_UERE_M",
+    "DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M",
+    "DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M",
     "DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED",
     "DEFAULT_REPORTED_POSITION_FIX_ENABLED",
     "DEFAULT_SHARED_SOUND_SPEED_ENABLED",

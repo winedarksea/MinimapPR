@@ -2041,6 +2041,12 @@ class Settings:
     shared_sound_speed_enabled: bool = front_end_fidelity_defaults.DEFAULT_SHARED_SOUND_SPEED_ENABLED
     reported_position_fix_enabled: bool = front_end_fidelity_defaults.DEFAULT_REPORTED_POSITION_FIX_ENABLED
     position_fix_gps_uere_m: float = front_end_fidelity_defaults.DEFAULT_POSITION_FIX_GPS_UERE_M
+    position_fix_stationary_std_floor_m: float = (
+        front_end_fidelity_defaults.DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M
+    )
+    position_fix_kde_admission_max_sigma_m: float = (
+        front_end_fidelity_defaults.DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M
+    )
     # --- end use-case Wave 4 ---
 
     node_audio_overrides: dict = field(default_factory=dict)
@@ -3973,6 +3979,14 @@ class Settings:
             position_fix_gps_uere_m=_env_float(
                 "MINIMAPPR_POSITION_FIX_GPS_UERE_M",
                 front_end_fidelity_defaults.DEFAULT_POSITION_FIX_GPS_UERE_M,
+            ),
+            position_fix_stationary_std_floor_m=_env_float(
+                "MINIMAPPR_POSITION_FIX_STATIONARY_STD_FLOOR_M",
+                front_end_fidelity_defaults.DEFAULT_POSITION_FIX_STATIONARY_STD_FLOOR_M,
+            ),
+            position_fix_kde_admission_max_sigma_m=_env_float(
+                "MINIMAPPR_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M",
+                front_end_fidelity_defaults.DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M,
             ),
             # --- end use-case Wave 4 ---
         )

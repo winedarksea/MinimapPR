@@ -16,7 +16,8 @@ use crate::localization_solve_config::LocalizationSolveConfig;
 
 /// `node_context.node.metadata` key the frame decoder stores the section
 /// under, with the field names of `tests/fixtures/mmb3_frame_section_parity_cases.json`.
-pub const POSITION_FIX_NODE_CONTEXT_KEY: &str = "position_fix";
+/// The decoder's own constant, so writer and reader cannot drift apart.
+pub const POSITION_FIX_NODE_CONTEXT_KEY: &str = crate::envelope::REPORTED_POSITION_FIX_METADATA_KEY;
 
 /// One decoded `0x0080` section; `None` = that field's flag was clear.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -149,7 +150,7 @@ pub fn compose_body_to_world_quaternions_wxyz(outer: [f64; 4], inner: [f64; 4]) 
     ]
 }
 
-/// `node_context.node.metadata.position_fix`; `None` when absent. A section
+/// `node_context.node.metadata.reported_position_fix`; `None` when absent. A section
 /// that does not parse is a decoder bug: it is reported and treated as absent
 /// (the legacy header still places the node exactly as before the section).
 pub fn position_fix_section_from_node_context(

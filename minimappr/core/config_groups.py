@@ -35,6 +35,8 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "raw_audio_frame_pcm24le_enabled",
             "reported_position_fix_enabled",
             "position_fix_gps_uere_m",
+            "position_fix_stationary_std_floor_m",
+            "position_fix_kde_admission_max_sigma_m",
         ),
     ),
     (

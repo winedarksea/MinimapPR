@@ -21,11 +21,13 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from minimappr.api.binary_ingest_sections import REPORTED_POSITION_FIX_METADATA_KEY
 from minimappr.models import GeoPoint, NodeSpec, Vec3
 
 #: ``NodeSpec.metadata`` key the binary decoder stores the section under, as a
 #: mapping with the field names of ``tests/fixtures/mmb3_frame_section_parity_cases.json``.
-POSITION_FIX_METADATA_KEY = "position_fix"
+#: One name for decoder and consumer (sidecar: ``envelope::REPORTED_POSITION_FIX_METADATA_KEY``).
+POSITION_FIX_METADATA_KEY = REPORTED_POSITION_FIX_METADATA_KEY
 #: Header position source a node without a trusted position reports; the
 #: cross-node beamform, calibration checks and the sidecar treat it as untrusted.
 UNTRUSTED_FALLBACK_POSITION_SOURCE = "fallback_static"
@@ -113,17 +115,11 @@ class ReportedPositionFixPolicy:
 
     @classmethod
     def from_settings(cls, settings: Any) -> "ReportedPositionFixPolicy":
-        # getattr: the Settings keys are registered by plan package 4A.
-        defaults = cls()
         return cls(
-            enabled=bool(getattr(settings, "reported_position_fix_enabled", defaults.enabled)),
-            gps_uere_m=float(getattr(settings, "position_fix_gps_uere_m", defaults.gps_uere_m)),
-            stationary_position_std_floor_m=float(
-                getattr(settings, "position_fix_stationary_std_floor_m", defaults.stationary_position_std_floor_m)
-            ),
-            kde_admission_max_sigma_m=float(
-                getattr(settings, "position_fix_kde_admission_max_sigma_m", defaults.kde_admission_max_sigma_m)
-            ),
+            enabled=bool(settings.reported_position_fix_enabled),
+            gps_uere_m=float(settings.position_fix_gps_uere_m),
+            stationary_position_std_floor_m=float(settings.position_fix_stationary_std_floor_m),
+            kde_admission_max_sigma_m=float(settings.position_fix_kde_admission_max_sigma_m),
         )
 
 
