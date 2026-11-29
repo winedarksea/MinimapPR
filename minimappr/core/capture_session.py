@@ -260,6 +260,15 @@ class CaptureSessionManager:
         if auto_stop_task is not None and auto_stop_task is not asyncio.current_task():
             auto_stop_task.cancel()
 
+        # Leave RECORDING before the first await: an operator stop racing the
+        # auto-stop (or a double click) must not queue a second post-processing.
+        record.stop_reason = stop_reason.value
+        record.state = (
+            CaptureState.AWAITING_FINAL_TRACKS
+            if self._final_track_settle_seconds > 0.0
+            else CaptureState.PROCESSING
+        )
+
         cap = self._captures.pop(session_id, None)
         if cap is not None:
             try:
@@ -269,12 +278,6 @@ class CaptureSessionManager:
                 logger.warning("session %s: video stop error: %s", session_id, exc)
 
         record.end_time_ns = self._wall_clock_ns()
-        record.stop_reason = stop_reason.value
-        record.state = (
-            CaptureState.AWAITING_FINAL_TRACKS
-            if self._final_track_settle_seconds > 0.0
-            else CaptureState.PROCESSING
-        )
 
         # Detach the mirror first: no frame reaches the writer after this, so
         # close() in post-processing sees a complete, quiescent queue.
