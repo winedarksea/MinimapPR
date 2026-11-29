@@ -18,7 +18,7 @@ from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.speech_pipeline_factory import build_speech_pipeline
 from minimappr.core.speech_utterance_pipeline import SCANNER_STATE_RUNNING
 from minimappr.storage.db import Storage
-from tests.speech_pipeline_test_helpers import StubSpeechToTextEngine
+from tests.speech_pipeline_test_helpers import EmptyLiveTrackManager, StubSpeechToTextEngine
 from tests.speech_vad_test_support import load_silero_model_or_skip, load_talker_clip
 
 NODE_ID = "node-a"
@@ -87,6 +87,7 @@ async def test_enabled_pipeline_turns_talker_clip_into_one_transcript_row(tmp_pa
         buffer=buffer,
         storage=storage,
         registry=_SensorlessRegistry(),
+        tracker=EmptyLiveTrackManager(),
         coordinate_frame=None,
         zone_matcher=SimpleNamespace(),
         _on_transcript=_on_transcript,

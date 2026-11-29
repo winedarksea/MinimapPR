@@ -204,5 +204,6 @@ async def test_stt_result_violating_the_contract_is_an_stt_failure(tmp_path, sto
         tmp_path=tmp_path, storage=storage, engine=_ZeroConfidenceEngine()
     )
     assert await pipeline.process_utterance(make_utterance()) is None
-    assert pipeline.counters()["stt_failures"] == 1 and consumed == []
+    counters = pipeline.counters()
+    assert counters["stt_failures"] == 1 and counters["stt_contract_violations"] == 1 and consumed == []
     assert await storage.list_transcripts(since_ns=0, limit=10) == []

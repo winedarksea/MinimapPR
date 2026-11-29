@@ -342,6 +342,8 @@ class SpeechUtterancePipeline:
         try:
             result = await asyncio.to_thread(self._transcribe_blocking, extracted, speech_config.stt_language)
         except SpeechToTextResultContractError as exc:
+            # A contract violation is an STT failure; the sub-counter says which kind.
+            self._counters["stt_failures"] += 1
             self._counters["stt_contract_violations"] += 1
             logger.warning("speech-to-text result rejected for %s: %s", utterance.utterance_id, exc)
             return None

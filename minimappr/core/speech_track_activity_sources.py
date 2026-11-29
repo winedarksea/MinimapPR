@@ -8,7 +8,7 @@ one audio-time window:
   and a position at the utterance time.
 * :class:`LiveTrackManagerActivitySource` reads the live ``TrackManager``
   snapshot: a track's span from first to last detection, and its current
-  position. Needed because the C2 recorder is a no-op until M8 lands, and the
+  position. Covers tracks whose stored trajectory rows are not written yet: the
   speech pipeline runs seconds behind live, so the live snapshot still covers it.
 
 A position is "solved" only when its ``capability_tier`` is in
@@ -20,9 +20,9 @@ from the node instead of a zone-test position.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol, Sequence
+from typing import Any, Protocol
 
-from minimappr.core.source_trajectory import SourceTrajectoryPoint, SourceTrajectoryQuery, TrackActivityInterval
+from minimappr.core.source_trajectory import SourceTrajectoryPoint, SourceTrajectoryQuery
 from minimappr.object_render.types import ActivityInterval
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -67,23 +67,6 @@ class SpeechTrackActivitySource(Protocol):
     source_name: str
 
     async def candidates(self, *, node_id: str, start_ns: int, end_ns: int) -> list[SpeechTrackActivityCandidate]: ...
-
-
-class StorageSourceTrajectoryQuery:
-    """``SourceTrajectoryQuery`` over ``Storage``'s C2 methods (until M8's query module)."""
-
-    def __init__(self, storage: Any) -> None:
-        self._storage = storage
-
-    async def trajectory_points(
-        self, *, start_ns: int, end_ns: int, track_ids: Sequence[str] | None = None
-    ) -> list[SourceTrajectoryPoint]:
-        return await self._storage.query_source_trajectory_points(start_ns=start_ns, end_ns=end_ns, track_ids=track_ids)
-
-    async def activity_intervals(
-        self, *, start_ns: int, end_ns: int, track_ids: Sequence[str] | None = None
-    ) -> list[TrackActivityInterval]:
-        return await self._storage.query_track_activity_intervals(start_ns=start_ns, end_ns=end_ns, track_ids=track_ids)
 
 
 def _split_position(

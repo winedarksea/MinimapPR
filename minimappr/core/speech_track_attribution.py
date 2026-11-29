@@ -226,12 +226,9 @@ def build_track_overlap_speech_attributor(host: Any) -> TrackOverlapSpeechTrackA
     Source order = geometry precedence: stored trajectory points are matched to
     the utterance time, the live track position is "now" (seconds later).
     """
+    from minimappr.core.source_trajectory_query import StorageSourceTrajectoryQuery
     from minimappr.core.speech_node_array_geometry import RegistrySpeechNodeArrayGeometryProvider
-    from minimappr.core.speech_track_activity_sources import (
-        LiveTrackManagerActivitySource,
-        StorageSourceTrajectoryQuery,
-        StoredTrackActivitySource,
-    )
+    from minimappr.core.speech_track_activity_sources import LiveTrackManagerActivitySource, StoredTrackActivitySource
 
     def coordinate_frame_getter():
         # FusionNode rebinds its coordinate frame on site-origin changes.

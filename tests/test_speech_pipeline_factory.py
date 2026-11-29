@@ -1,8 +1,9 @@
 """S3 factory: disabled by default; enabled -> utterance pipeline wired to S1's
 scanner (built in ``start()``) and S2's engine builder (stubbed here) and
 ``host._on_transcript``; no live buffer -> explicit unavailable pipeline;
-missing VAD model -> error status, not a startup crash; plus the ``node_only``
-attributor the factory installs."""
+missing VAD model -> error status, not a startup crash; the track-overlap
+attributor and steered extractors the factory installs; plus the ``node_only``
+attributor it falls back to per utterance."""
 
 from __future__ import annotations
 
@@ -17,7 +18,6 @@ from minimappr.core.speech_node_only_attribution import NodeOnlySpeechTrackAttri
 from minimappr.core.speech_pipeline_factory import (
     SPEECH_PIPELINE_KIND_DISABLED,
     SPEECH_PIPELINE_KIND_UNAVAILABLE,
-    SpeechPipelineUnavailableError,
     build_speech_pipeline,
 )
 from minimappr.core.speech_utterance_pipeline import (
@@ -26,7 +26,13 @@ from minimappr.core.speech_utterance_pipeline import (
     SCANNER_STATE_STOPPED,
     SPEECH_PIPELINE_KIND_VAD_UTTERANCE,
 )
-from tests.speech_pipeline_test_helpers import StubPinnedBuffer, StubSpeechToTextEngine, make_utterance
+from minimappr.core.speech_track_attribution import TrackOverlapSpeechTrackAttributor
+from tests.speech_pipeline_test_helpers import (
+    EmptyLiveTrackManager,
+    StubPinnedBuffer,
+    StubSpeechToTextEngine,
+    make_utterance,
+)
 
 
 class _StubScanner:
@@ -77,6 +83,7 @@ def _host(settings: Settings, *, buffer=None, with_buffer: bool = True):
         buffer=(buffer or StubPinnedBuffer()) if with_buffer else None,
         storage=None,
         registry=SimpleNamespace(),
+        tracker=EmptyLiveTrackManager(),
         coordinate_frame=None,
         zone_matcher=SimpleNamespace(),
         _on_transcript=_on_transcript,
@@ -104,6 +111,7 @@ async def test_enabled_builds_utterance_pipeline_scanner_in_start_and_consumer(s
 
     assert pipeline.pipeline_kind == SPEECH_PIPELINE_KIND_VAD_UTTERANCE
     assert host._on_transcript in pipeline._consumers  # noqa: SLF001
+    assert isinstance(pipeline._attributor, TrackOverlapSpeechTrackAttributor)  # noqa: SLF001
     assert "scanner" not in stub_speech_modules  # built in start(), where the model loads off-loop
     assert "stt_engine" not in stub_speech_modules  # engine built lazily, in the worker thread
     await pipeline.start()
@@ -136,14 +144,14 @@ async def test_missing_vad_model_is_an_error_status_not_a_startup_crash(tmp_path
     pipeline.close()
 
 
-def test_enabled_with_unimplemented_extraction_method_raises(stub_speech_modules) -> None:
+@pytest.mark.parametrize("method_name", ["delay_and_sum_beam", "lcmv_beam"])
+def test_factory_registers_steered_beam_extractors(stub_speech_modules, method_name) -> None:
     from minimappr.core.speech_contracts import SpeechExtractionMethod
     from minimappr.core.speech_extraction import registered_speech_extraction_methods
 
-    if SpeechExtractionMethod.LCMV_BEAM in registered_speech_extraction_methods():
-        pytest.skip("lcmv_beam extractor registered (S5 merged)")
-    with pytest.raises(SpeechPipelineUnavailableError, match="lcmv_beam"):
-        build_speech_pipeline(_host(Settings(stt_enabled=True, speech_extraction_method="lcmv_beam")))
+    pipeline = build_speech_pipeline(_host(Settings(stt_enabled=True, speech_extraction_method=method_name)))
+    assert pipeline.pipeline_kind == SPEECH_PIPELINE_KIND_VAD_UTTERANCE
+    assert SpeechExtractionMethod(method_name) in registered_speech_extraction_methods()
 
 
 class _FlatFrame:

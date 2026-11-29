@@ -69,3 +69,11 @@ class StubSpeechToTextEngine:
     def transcribe(self, samples, sample_rate_hz, *, language):
         self.calls.append((int(samples.size), int(sample_rate_hz), language))
         return SpeechToTextResult(text=self.text, confidence=0.8, language=language, engine=self.engine_name)
+
+
+class EmptyLiveTrackManager:
+    """``FusionNode.tracker`` stand-in for factory hosts: no live tracks, so the
+    track-overlap attributor resolves every utterance to ``node_only``."""
+
+    async def snapshot(self) -> list:
+        return []

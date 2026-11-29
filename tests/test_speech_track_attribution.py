@@ -147,10 +147,10 @@ async def test_stored_source_uses_nearest_point_and_beats_live_position():
 
 
 class _EmptyTrajectoryStorage:
-    async def query_track_activity_intervals(self, *, start_ns, end_ns, track_ids=None):
+    async def query_track_activity_intervals(self, *, start_ns, end_ns, track_ids=None, limit=None):
         return []
 
-    async def query_source_trajectory_points(self, *, start_ns, end_ns, track_ids=None):
+    async def query_source_trajectory_points(self, *, start_ns, end_ns, track_ids=None, limit=None):
         return []
 
 

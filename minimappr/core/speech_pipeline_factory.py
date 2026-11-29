@@ -89,10 +89,12 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
         SpeechExtractionMethodUnavailableError,
         SpeechExtractorBuildContext,
     )
-    from minimappr.core.speech_node_only_attribution import NodeOnlySpeechTrackAttributor
+    from minimappr.core.speech_beam_extractors import register_speech_beam_extractors_for_host
+    from minimappr.core.speech_track_attribution import build_track_overlap_speech_attributor
     from minimappr.core.speech_segment_scanner import create_speech_segment_scanner, node_sensor_ids_from_registry
     from minimappr.core.speech_utterance_pipeline import SpeechUtterancePipeline
 
+    register_speech_beam_extractors_for_host(host)
     extractor_resolver = CachingSpeechExtractorResolver(
         SpeechExtractorBuildContext(audio_fetcher=PinnedBufferClipAudioFetcher(host.buffer))
     )
@@ -111,11 +113,7 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
 
     pipeline = SpeechUtterancePipeline(
         speech_config_provider=settings.speech_config,
-        attributor=NodeOnlySpeechTrackAttributor(
-            registry=host.registry,
-            coordinate_frame_getter=lambda: host.coordinate_frame,
-            zone_matcher=host.zone_matcher,
-        ),
+        attributor=build_track_overlap_speech_attributor(host),
         extractor_resolver=extractor_resolver,
         stt_engine_factory=lambda: build_speech_to_text_engine_from_config(speech_config),
         storage=host.storage,
