@@ -4,6 +4,13 @@ These buffers mirror incoming frame-sized chunks so the live rolling
 MultiSensorBuffer can keep pruning normally during a recording session.
 Pre-allocated flat arrays avoid per-frame heap allocation and eliminate
 GC pressure during long recordings.
+
+The in-memory mirror is bounded (``CaptureWriteThroughConfig.in_memory_capture_bound_seconds``)
+while a session may run longer: every frame is also forwarded to the
+session's raw write-through store (non-blocking enqueue), and the buffer
+counts what it could not hold. An incomplete buffer refuses ``extract_range``
+so a render can never silently use a truncated capture; it must read the raw
+store instead.
 """
 
 from __future__ import annotations
@@ -11,9 +18,35 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from minimappr.recording_store.raw_store_writer import RawRecordingStoreWriter
+
+
+class IncompleteInMemoryCaptureError(RuntimeError):
+    """The in-memory mirror lost samples (bound exceeded or timeline reset); render from the raw store."""
+
+
+@dataclass(frozen=True, slots=True)
+class InMemoryCaptureCompleteness:
+    """What the bounded in-memory mirror failed to hold, summed over sensors."""
+
+    bound_seconds: float
+    samples_beyond_bound: int
+    timeline_resets: int
+
+    @property
+    def complete(self) -> bool:
+        return self.samples_beyond_bound == 0 and self.timeline_resets == 0
+
+    def describe(self) -> str:
+        return (
+            f"in-memory capture (bound {self.bound_seconds:.1f} s) is incomplete: "
+            f"{self.samples_beyond_bound} samples past the bound, {self.timeline_resets} timeline resets"
+        )
 
 
 class CapturedFrameTiming(NamedTuple):
@@ -50,6 +83,10 @@ class _CapturedSensorStream:
     # may overlap (re-delivered uploads, frames placed by time outside the snap
     # tolerance); ``frame_timings_in_range`` resolves them like the samples.
     _frame_timings: list[tuple[int, int, int, str | None, int | None]] = field(init=False, default_factory=list)
+    # Samples that landed past the pre-allocated end (session longer than the bound).
+    samples_beyond_bound: int = field(init=False, default=0)
+    # Timestamp jumps larger than the bound wipe the buffer; each one loses audio.
+    timeline_resets: int = field(init=False, default=0)
 
     def __post_init__(self) -> None:
         self._max_samples = max(1, int(round(self.max_duration_seconds * self.sample_rate_hz)))
@@ -90,6 +127,7 @@ class _CapturedSensorStream:
             reset_threshold_ns = int(round(self.max_duration_seconds * 1_000_000_000))
             timestamp_correction_ns = abs(start_time_ns - expected_start_time_ns)
             if timestamp_correction_ns > reset_threshold_ns:
+                self.timeline_resets += 1
                 self._timeline_origin_ns = start_time_ns
                 self._timeline_origin_sample_index = start_sample_index or 0
                 self._samples[:] = 0
@@ -113,6 +151,7 @@ class _CapturedSensorStream:
         buf_offset = incoming_start_sample_index - self._buffer_start_sample_index
         write_start = max(0, buf_offset)
         write_end = min(self._max_samples, buf_offset + samples.size)
+        self.samples_beyond_bound += max(0, buf_offset + samples.size - max(self._max_samples, buf_offset))
         if write_start < write_end:
             src_start = write_start - buf_offset
             src_end = write_end - buf_offset
@@ -275,9 +314,21 @@ class ChunkedCaptureSessionBuffer:
         self._sensor_id_set = set(sensor_ids)
         self._max_duration_seconds = max_duration_seconds
         self._streams: dict[str, _CapturedSensorStream] = {}
+        self._raw_store_writer: RawRecordingStoreWriter | None = None
 
     def wants_sensor(self, sensor_id: str) -> bool:
         return sensor_id in self._sensor_id_set
+
+    def attach_raw_store_writer(self, writer: RawRecordingStoreWriter) -> None:
+        """Forward every accepted frame to ``writer`` (its append only copies + enqueues)."""
+        self._raw_store_writer = writer
+
+    def in_memory_completeness(self) -> InMemoryCaptureCompleteness:
+        return InMemoryCaptureCompleteness(
+            bound_seconds=self._max_duration_seconds,
+            samples_beyond_bound=sum(stream.samples_beyond_bound for stream in self._streams.values()),
+            timeline_resets=sum(stream.timeline_resets for stream in self._streams.values()),
+        )
 
     def append(
         self,
@@ -293,6 +344,17 @@ class ChunkedCaptureSessionBuffer:
     ) -> None:
         if sensor_id not in self._sensor_id_set:
             return
+        if self._raw_store_writer is not None:
+            # Before the in-memory write so a frame past the bound still reaches disk.
+            self._raw_store_writer.append_sensor_frame(
+                sensor_id=sensor_id,
+                sample_rate_hz=sample_rate_hz,
+                start_time_ns=start_time_ns,
+                samples=samples,
+                start_sample_index=start_sample_index,
+                time_quality=time_quality,
+                sequence=sequence,
+            )
         stream = self._streams.get(sensor_id)
         if stream is None:
             stream = _CapturedSensorStream(
@@ -327,6 +389,9 @@ class ChunkedCaptureSessionBuffer:
         start_ns: int,
         end_ns: int,
     ) -> tuple[np.ndarray, int, dict]:
+        completeness = self.in_memory_completeness()
+        if not completeness.complete:
+            raise IncompleteInMemoryCaptureError(completeness.describe() + "; render from the raw store")
         sample_rate_hz = 0
         actual_start_ns = start_ns
         actual_end_ns = start_ns
