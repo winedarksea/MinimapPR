@@ -2909,8 +2909,10 @@ def test_fusion_node_module_never_imports_iamf_pipeline_or_writes_wav() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported_modules.add(node.module)
 
-    assert not any("iamf_pipeline" in mod for mod in imported_modules), (
-        f"core/fusion_node.py must not import iamf_pipeline: {imported_modules}"
+    # The renderer moved from core/iamf_pipeline.py to the recording_render package.
+    forbidden_render_modules = ("iamf_pipeline", "recording_render")
+    assert not any(marker in mod for mod in imported_modules for marker in forbidden_render_modules), (
+        f"core/fusion_node.py must not import the recording renderer: {imported_modules}"
     )
 
     wav_write_markers = ("import wave", "write_wav", '.wav"', ".wav'")

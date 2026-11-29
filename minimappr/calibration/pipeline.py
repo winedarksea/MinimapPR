@@ -16,7 +16,7 @@ Runs after a `capture_kind == "calibration"` session stops:
   4. Register — promote the work dir to data/artifacts/{session_id}_calibration
                 and insert a large_artifacts row.
 
-Raw-audio disk contract (see minimappr/core/iamf_pipeline.py): the raw
+Raw-audio disk contract (see minimappr/recording_render/audio_extraction.py): the raw
 real-time audio path must never land on disk. Like the IAMF record path,
 this explicit-capture post-process is the sanctioned exception — audio is
 written only for the operator-initiated calibration window.
