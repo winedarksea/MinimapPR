@@ -154,9 +154,13 @@ def test_speech_audio_retention(tmp_path, retention_enabled) -> None:
             await storage.insert_transcript_record(
                 _record("new", start_ns=now_ns - 1, zone_ids=(), track_id=None, audio_path=str(new_audio))
             )
+            dry_run_summary = await run_recording_objects_retention(
+                settings=settings, storage=storage, now_ns=now_ns, dry_run=True
+            )
             summary = await run_recording_objects_retention(
                 settings=settings, storage=storage, now_ns=now_ns, dry_run=False
             )
+            assert dry_run_summary["speech_audio_files_deleted"] == summary["speech_audio_files_deleted"]
             return summary, await storage.get_transcript("old"), await storage.get_transcript("new")
         finally:
             await storage.close()

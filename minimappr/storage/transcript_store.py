@@ -145,6 +145,16 @@ class TranscriptStoreMixin:
             row.pop("audio_time_ns", None)
         return TranscriptPage(rows=tuple(page_rows), next_cursor=next_cursor)
 
+    async def count_transcript_audio_older_than(self, cutoff_ns: int) -> int:
+        """Rows ``clear_transcript_audio_older_than`` would clear (housekeeping dry run)."""
+        row = await (
+            await self._require_db().execute(
+                "SELECT COUNT(*) FROM transcripts WHERE created_ns < ? AND audio_path IS NOT NULL",
+                (cutoff_ns,),
+            )
+        ).fetchone()
+        return int(row[0])
+
     async def clear_transcript_audio_older_than(self, cutoff_ns: int) -> list[str]:
         """Null ``audio_path`` of rows created before cutoff; return the paths to unlink.
 

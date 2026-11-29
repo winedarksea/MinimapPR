@@ -91,7 +91,13 @@ def _add_trajectory_recorder_node(*, settings, add_node, add_edge, make_param, t
         label="applied solves",
         active=trajectory_config.recording_enabled,
     )
-    add_edge(TRAJECTORY_RECORDER_NODE_ID, OBJECT_RECORDING_NODE_ID, kind="metadata", label="trajectories")
+    add_edge(
+        TRAJECTORY_RECORDER_NODE_ID,
+        OBJECT_RECORDING_NODE_ID,
+        kind="metadata",
+        label="trajectories",
+        active=trajectory_config.recording_enabled,
+    )
 
 
 def _add_speech_pipeline_node(*, settings, add_node, add_edge, make_param, audio_source_node_ids, fusion_available) -> None:
