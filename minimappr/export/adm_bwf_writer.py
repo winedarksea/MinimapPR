@@ -74,7 +74,8 @@ class AdmBwfWriterConfig:
         a value enables distance_m / reference for observed-distance blocks.
     peak_limit: absolute sample ceiling; `ear` clips silently above 1.0, so any
         sample beyond this raises instead.
-    write_chunk_frames: frames encoded per write call (bounds encode memory).
+    write_chunk_frames: frames assembled and encoded per write call; the
+        interleaved programme is never materialised in full.
     """
 
     bits_per_sample: int = 24
@@ -297,27 +298,40 @@ def _validate_and_measure_inputs(
     return total_frames, bed_order
 
 
-def _assemble_interleaved_pcm(
-    bed_channels_by_samples: np.ndarray | None,
-    objects: Sequence[AdmObjectInput],
-    total_frames: int,
-    config: AdmBwfWriterConfig,
-) -> np.ndarray:
-    """Frames x channels float32, bed (ACN order) first, then objects; zero-padded."""
-    bed_channel_count = 0 if bed_channels_by_samples is None else bed_channels_by_samples.shape[0]
-    pcm = np.zeros((total_frames, bed_channel_count + len(objects)), dtype=np.float32)
-    if bed_channels_by_samples is not None:
-        pcm[: bed_channels_by_samples.shape[1], :bed_channel_count] = bed_channels_by_samples.T
-    for object_index, obj in enumerate(objects):
-        samples = np.asarray(obj.mono_samples, dtype=np.float32)
-        pcm[: len(samples), bed_channel_count + object_index] = samples
-    peak = float(np.max(np.abs(pcm))) if pcm.size else 0.0
+def _require_peak_within_limit(
+    bed_channels_by_samples: np.ndarray | None, objects: Sequence[AdmObjectInput], config: AdmBwfWriterConfig
+) -> None:
+    """Reject non-finite or over-limit samples before anything is written."""
+    sources = [] if bed_channels_by_samples is None else [bed_channels_by_samples]
+    sources += [obj.mono_samples for obj in objects]
+    peak = max((float(np.max(np.abs(source))) for source in sources if np.size(source)), default=0.0)
     if not math.isfinite(peak) or peak > config.peak_limit:
         raise ValueError(
             f"sample peak {peak:.4f} exceeds {config.peak_limit}; the BW64 encoder would clip silently. "
             "Apply gain before export."
         )
-    return pcm
+
+
+def _interleaved_pcm_chunk(
+    bed_channels_by_samples: np.ndarray | None,
+    objects: Sequence[AdmObjectInput],
+    chunk_start: int,
+    chunk_end: int,
+) -> np.ndarray:
+    """Frames x channels float32 for [chunk_start, chunk_end): bed (ACN) first, then objects.
+
+    Built per write chunk so a 30-minute 16-channel programme (or a memmapped
+    bed) is never duplicated in full in memory; short inputs are zero-padded.
+    """
+    bed_channel_count = 0 if bed_channels_by_samples is None else bed_channels_by_samples.shape[0]
+    chunk = np.zeros((chunk_end - chunk_start, bed_channel_count + len(objects)), dtype=np.float32)
+    if bed_channels_by_samples is not None:
+        bed_slice = bed_channels_by_samples[:, chunk_start:chunk_end]
+        chunk[: bed_slice.shape[1], :bed_channel_count] = bed_slice.T
+    for object_index, obj in enumerate(objects):
+        samples = np.asarray(obj.mono_samples[chunk_start:chunk_end], dtype=np.float32)
+        chunk[: samples.shape[0], bed_channel_count + object_index] = samples
+    return chunk
 
 
 def write_adm_bwf_file(
@@ -344,7 +358,9 @@ def write_adm_bwf_file(
         )
         for obj in objects
     }
-    pcm = _assemble_interleaved_pcm(bed_channels_by_samples, objects, total_frames, config)
+    _require_peak_within_limit(bed_channels_by_samples, objects, config)
+    bed_channel_count = 0 if bed_channels_by_samples is None else bed_channels_by_samples.shape[0]
+    channel_count = bed_channel_count + len(objects)
 
     builder = builder_module.ADMBuilder()
     builder.create_programme(
@@ -383,7 +399,7 @@ def write_adm_bwf_file(
     chna_module.populate_chna_chunk(chna_chunk, adm_document)
     format_info = chunks_module.FormatInfoChunk(
         formatTag=1,
-        channelCount=pcm.shape[1],
+        channelCount=channel_count,
         sampleRate=sample_rate_hz,
         bitsPerSample=config.bits_per_sample,
     )
@@ -392,7 +408,8 @@ def write_adm_bwf_file(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with fileio_module.openBw64(str(output_path), "w", chna=chna_chunk, formatInfo=format_info, axml=axml_bytes) as writer:
         for chunk_start in range(0, total_frames, config.write_chunk_frames):
-            writer.write(pcm[chunk_start : chunk_start + config.write_chunk_frames])
+            chunk_end = min(chunk_start + config.write_chunk_frames, total_frames)
+            writer.write(_interleaved_pcm_chunk(bed_channels_by_samples, objects, chunk_start, chunk_end))
 
     distance_policy = (
         DISTANCE_POLICY_UNIT
@@ -404,7 +421,7 @@ def write_adm_bwf_file(
         sample_rate_hz=sample_rate_hz,
         bits_per_sample=config.bits_per_sample,
         total_frames=total_frames,
-        channel_count=pcm.shape[1],
+        channel_count=channel_count,
         bed_ambisonic_order=bed_order,
         bed_track_indices=bed_track_indices,
         object_track_indices=object_track_indices,
