@@ -25,7 +25,17 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
         "ingest",
         "Ingest",
         PipelineStageKind.SOURCE,
-        ("ingest_backend", "ingest_base_url", "ingest_host", "ingest_port", "process_role"),
+        (
+            "ingest_backend",
+            "ingest_base_url",
+            "ingest_host",
+            "ingest_port",
+            "process_role",
+            # --- use-case Wave 4 --- raw frame encoding, reported node position (MMB3 0x0080)
+            "raw_audio_frame_pcm24le_enabled",
+            "reported_position_fix_enabled",
+            "position_fix_gps_uere_m",
+        ),
     ),
     (
         "preprocess",
@@ -222,6 +232,8 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_timeline_step_reanchor_enabled",
             "localization_timestamp_step_confirm_frames",
             "localization_timeline_drift_slew_fraction",
+            "localization_timeline_rate_fit_enabled",  # plan 4F
+            "localization_clock_measured_residual_uncertainty_enabled",  # plan 4G
             "localization_solver_floor_relative_db",
             "localization_sensor_registry_stale_seconds",
             "sidecar_geometry_push_estimate_move_threshold_m",
@@ -238,6 +250,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "beamformed_classification_confidence_margin",
             "mvdr_diagonal_loading",
             "classifier_render_high_band_reference_mic_enabled",
+            "classifier_render_f32le_enabled",  # plan 4E
         ),
     ),
     (
@@ -509,6 +522,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "cop",
             "default_temperature_c",
             "default_humidity",
+            "shared_sound_speed_enabled",  # plan 4J
             "environment_reading_max_age_seconds",
             "node_degraded_after_seconds",
             "node_offline_after_seconds",

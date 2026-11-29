@@ -6,6 +6,8 @@
 //! and in the WASM PWA. Logging is opt-in via the `tracing` feature.
 
 pub mod audio_payload;
+// Use-case plan 4A: MMB3 0x0040 sample-format / 0x0080 position-fix sections (Python twin api/binary_ingest_sections.py).
+pub mod binary_frame_sections;
 pub mod butterworth_biquad;
 pub mod dsp_math;
 pub mod gcc_phat;

@@ -200,7 +200,11 @@ def build_pipeline_graph(
                 modality="audio",
                 enabled=True,
                 node_type=node_type,
-                params=[_param("Mics", mic_count), _param("Type", node_type)],
+                params=[
+                    _param("Mics", mic_count),
+                    _param("Type", node_type),
+                    *_settings_params(settings, _FRONT_END_FIDELITY_SOURCE_PARAM_SPECS),
+                ],
                 status=_node_audio_status(node_id, sidecar_dsp_status, fusion_available),
                 link=lane_link,
             )
@@ -427,6 +431,7 @@ def build_pipeline_graph(
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _DETECTOR_FAMILY_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
+            *_settings_params(settings, _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS),
         ],
         status=_solve_status(metrics, fusion_available),
         link="/settings/config#localization",
@@ -520,6 +525,7 @@ def build_pipeline_graph(
                 bool(settings.classifier_render_high_band_reference_mic_enabled),
                 "classifier_render_high_band_reference_mic_enabled",
             ),
+            *_settings_params(settings, _FRONT_END_FIDELITY_BEAMFORM_PARAM_SPECS),
         ],
         status=(
             _beam_status(metrics, fusion_available)
@@ -758,6 +764,20 @@ _DETECTOR_FAMILY_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Sustained narrowband family", "localization_sustained_narrowband_family_enabled", ""),
     ("Continuous-source cadence", "localization_continuous_source_cadence_enabled", ""),
     ("Family policy overrides", "localization_detector_family_policies", ""),
+)
+# --- use-case Wave 4 --- front-end fidelity (core/front_end_fidelity_settings.py)
+_FRONT_END_FIDELITY_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Raw frames pcm24le", "raw_audio_frame_pcm24le_enabled", ""),
+    ("Reported GPS position fix", "reported_position_fix_enabled", ""),
+    ("GPS UERE (HDOP x)", "position_fix_gps_uere_m", " m"),
+)
+_FRONT_END_FIDELITY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Timeline rate fit", "localization_timeline_rate_fit_enabled", ""),
+    ("Measured residual uncertainty", "localization_clock_measured_residual_uncertainty_enabled", ""),
+    ("Shared sound speed", "shared_sound_speed_enabled", ""),
+)
+_FRONT_END_FIDELITY_BEAMFORM_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Render f32le", "classifier_render_f32le_enabled", ""),
 )
 # --- use-case Wave 2 integration --- omni relative gate (2E), node state reset
 _WAVE2_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (

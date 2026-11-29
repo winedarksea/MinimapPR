@@ -409,6 +409,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_timeline_step_reanchor_enabled": bool,
     "localization_timestamp_step_confirm_frames": int,
     "localization_timeline_drift_slew_fraction": float,
+    "localization_timeline_rate_fit_enabled": bool,  # plan 4F
     "localization_trigger_noise_floor_relative_enabled": bool,
     "localization_trigger_noise_floor_relative_db": float,
     "localization_trigger_short_block_excess_enabled": bool,
@@ -462,6 +463,14 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "classifier_continuous_clip_min_interval_seconds": float,
     "drone_head_min_winning_frame_count": int,
     # --- end use-case Wave 3 integration ---
+    # --- use-case Wave 4 (core/front_end_fidelity_settings.py) ---
+    "classifier_render_f32le_enabled": bool,
+    "raw_audio_frame_pcm24le_enabled": bool,
+    "localization_clock_measured_residual_uncertainty_enabled": bool,
+    "shared_sound_speed_enabled": bool,
+    "reported_position_fix_enabled": bool,
+    "position_fix_gps_uere_m": float,
+    # --- end use-case Wave 4 ---
 }
 
 

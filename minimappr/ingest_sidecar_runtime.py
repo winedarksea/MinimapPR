@@ -24,6 +24,7 @@ from minimappr.config import IngestSidecarProcessConfig, IngestSidecarStartupCon
 from minimappr.core.continuous_classifier_clip_settings import sidecar_continuous_classifier_clip_environment
 from minimappr.core.detector_family_settings import sidecar_detector_family_environment
 from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
+from minimappr.core.front_end_fidelity_settings import sidecar_front_end_fidelity_environment
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
 from minimappr.core.localization_overhaul_config import (
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -263,6 +264,10 @@ def build_ingest_sidecar_environment(
         # Wave 2: the stale-stream purge window, shared with Python ingest's trigger-state reset.
         **sidecar_faint_continuous_detection_environment(settings),
         **onset_clustering_sidecar_environment(settings),
+        # Use-case Wave 4: f32le render / pcm24le raw frames, shared sound speed,
+        # reported position fix (localization_timeline_rate_fit_enabled rides
+        # with the localization solve env above).
+        **sidecar_front_end_fidelity_environment(settings),
         # Attribution binds labels by classifier segment-row times, so the
         # sidecar asks its helper for rows on every render (plan 1F).
         "MINIMAPPR_ONSET_ATTRIBUTION_ENABLED": str(bool(getattr(settings, "onset_attribution_enabled", False))).lower(),

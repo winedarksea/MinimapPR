@@ -1,6 +1,10 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 
+use crate::binary_frame_sections::{
+    decode_audio_sample_format_section, decode_position_fix_section, AudioSampleFormat,
+    ReportedPositionFix, AUDIO_SAMPLE_FORMAT_SECTION_BIT, POSITION_FIX_SECTION_BIT,
+};
 use crate::localization_sensor_entry::NodeTimeQuality;
 use crate::packet_frame_timing::{time_quality_from_binary_wire_code, PacketFrameTiming};
 
@@ -20,6 +24,12 @@ pub struct DecodedAudioPayload {
     /// One entry per merged frame, in sample order (clock evidence only;
     /// `channels` is assembled exactly as before).
     pub frame_timing: Vec<PacketFrameTiming>,
+    /// Last 0x0040 section seen in this segment; `None` = legacy pcm16 (or a
+    /// store-forward payload). `channels` are already scaled by it.
+    pub audio_sample_format: Option<AudioSampleFormat>,
+    /// First 0x0080 section seen in this segment (firmware sends it on the
+    /// first frame of a batch, so later segments of a split batch carry none).
+    pub reported_position_fix: Option<ReportedPositionFix>,
 }
 
 struct BinaryReader<'a> {
@@ -150,7 +160,15 @@ fn decode_binary_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudioPayloa
             humidity_fraction: None,
             environment_source: None,
             frame_timing: Vec::new(),
+            audio_sample_format: None,
+            reported_position_fix: None,
         });
+        if frame.audio_sample_format.is_some() {
+            segment.audio_sample_format = frame.audio_sample_format;
+        }
+        if segment.reported_position_fix.is_none() {
+            segment.reported_position_fix = frame.reported_position_fix;
+        }
         segment.frame_timing.push(PacketFrameTiming {
             sample_offset: segment.channels.first().map_or(0, Vec::len),
             packet_timestamp_ns: (frame.start_time_ns > 0)
@@ -219,6 +237,8 @@ struct BinaryAudioFrame {
     environment_source: Option<String>,
     time_quality: NodeTimeQuality,
     reported_holdover_error_ns: Option<u64>,
+    audio_sample_format: Option<AudioSampleFormat>,
+    reported_position_fix: Option<ReportedPositionFix>,
 }
 
 fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryAudioFrame> {
@@ -246,11 +266,15 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
     let environment;
     let samples_per_channel;
     let mut reported_holdover_error_ns = None;
+    let mut audio_sample_format = None;
+    let mut reported_position_fix = None;
     if version3_source_type.is_some() {
         samples_per_channel = usize::try_from(reader.u32()?)?;
         let sections = read_binary_v3_sections(reader)?;
         environment = sections.environment;
         reported_holdover_error_ns = sections.reported_holdover_error_ns;
+        audio_sample_format = sections.audio_sample_format;
+        reported_position_fix = sections.reported_position_fix;
     } else {
         skip_binary_timing_diagnostics(reader)?;
         environment = read_binary_environment(reader)?;
@@ -263,23 +287,23 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
     if end_sample_index != expected_end {
         return Err("binary frame sample indices do not match samples_per_channel".into());
     }
-    let raw_audio = reader.read(
-        samples_per_channel
-            .saturating_mul(channels)
-            .saturating_mul(2),
-    )?;
+    let sample_format = audio_sample_format.unwrap_or(AudioSampleFormat::LEGACY_PCM16);
+    let raw_audio =
+        reader.read(sample_format.audio_payload_byte_count(samples_per_channel, channels))?;
     Ok(BinaryAudioFrame {
         sample_rate_hz,
         channels,
         start_time_ns,
         start_sample_index,
         end_sample_index,
-        samples: pcm16le_to_f32(raw_audio),
+        samples: sample_format.decode_interleaved_samples(raw_audio)?,
         temperature_c: environment.temperature_c,
         humidity_fraction: environment.humidity_fraction,
         environment_source: environment.source,
         time_quality,
         reported_holdover_error_ns,
+        audio_sample_format,
+        reported_position_fix,
     })
 }
 
@@ -287,6 +311,8 @@ fn read_binary_audio_frame(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryA
 struct BinaryV3Sections {
     environment: BinaryEnvironmentSample,
     reported_holdover_error_ns: Option<u64>,
+    audio_sample_format: Option<AudioSampleFormat>,
+    reported_position_fix: Option<ReportedPositionFix>,
 }
 
 const BINARY_V3_CLOCK_HOLDOVER_SECTION_BIT: u16 = 0x0010;
@@ -300,6 +326,8 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
         source: None,
     };
     let mut reported_holdover_error_ns = None;
+    let mut audio_sample_format = None;
+    let mut reported_position_fix = None;
     for bit_index in 0..16 {
         let section_bit = 1_u16 << bit_index;
         if section_flags & section_bit == 0 {
@@ -315,6 +343,18 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
             BINARY_V3_CLOCK_HOLDOVER_SECTION_BIT => {
                 reported_holdover_error_ns =
                     read_binary_clock_holdover_error_ns(&mut section_reader)?;
+            }
+            AUDIO_SAMPLE_FORMAT_SECTION_BIT => {
+                let remaining = section_reader.remaining();
+                audio_sample_format = Some(decode_audio_sample_format_section(
+                    section_reader.read(remaining)?,
+                )?);
+            }
+            POSITION_FIX_SECTION_BIT => {
+                let remaining = section_reader.remaining();
+                reported_position_fix = Some(decode_position_fix_section(
+                    section_reader.read(remaining)?,
+                )?);
             }
             _ => {
                 // Forward-compatibility: consume unknown/future sections (e.g.
@@ -336,6 +376,8 @@ fn read_binary_v3_sections(reader: &mut BinaryReader<'_>) -> BoxedResult<BinaryV
     Ok(BinaryV3Sections {
         environment,
         reported_holdover_error_ns,
+        audio_sample_format,
+        reported_position_fix,
     })
 }
 
@@ -553,6 +595,8 @@ fn decode_store_forward_audio(raw_payload: &[u8]) -> BoxedResult<Vec<DecodedAudi
             humidity_fraction: None,
             environment_source: None,
             frame_timing: Vec::new(),
+            audio_sample_format: None,
+            reported_position_fix: None,
         });
         segment.frame_timing.push(PacketFrameTiming {
             sample_offset: segment.channels.first().map_or(0, Vec::len),

@@ -27,6 +27,7 @@ from minimappr.core import continuous_classifier_clip_settings as continuous_cla
 from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
+from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
@@ -1892,6 +1893,7 @@ class Settings:
     localization_timeline_drift_slew_fraction: float = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION
     )
+    localization_timeline_rate_fit_enabled: bool = overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED
     localization_trigger_noise_floor_relative_enabled: bool = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED
     )
@@ -2029,6 +2031,17 @@ class Settings:
     live_track_removal_sweep_interval_seconds: float = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS
     live_track_publish_queue_max_items: int = fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS
     # --- end use-case Wave 3 integration ---
+    # --- use-case Wave 4 (front-end fidelity), all off until gated ---
+    # Meanings and defaults: core/front_end_fidelity_settings.py.
+    classifier_render_f32le_enabled: bool = front_end_fidelity_defaults.DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED
+    raw_audio_frame_pcm24le_enabled: bool = front_end_fidelity_defaults.DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED
+    localization_clock_measured_residual_uncertainty_enabled: bool = (
+        front_end_fidelity_defaults.DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED
+    )
+    shared_sound_speed_enabled: bool = front_end_fidelity_defaults.DEFAULT_SHARED_SOUND_SPEED_ENABLED
+    reported_position_fix_enabled: bool = front_end_fidelity_defaults.DEFAULT_REPORTED_POSITION_FIX_ENABLED
+    position_fix_gps_uere_m: float = front_end_fidelity_defaults.DEFAULT_POSITION_FIX_GPS_UERE_M
+    # --- end use-case Wave 4 ---
 
     node_audio_overrides: dict = field(default_factory=dict)
 
@@ -2592,6 +2605,9 @@ class Settings:
         continuous_clip_errors = continuous_classifier_clip_defaults.continuous_classifier_clip_setting_errors(self)
         if continuous_clip_errors:
             raise ValueError("; ".join(continuous_clip_errors))
+        front_end_fidelity_errors = front_end_fidelity_defaults.front_end_fidelity_setting_errors(self)
+        if front_end_fidelity_errors:
+            raise ValueError("; ".join(front_end_fidelity_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -3699,6 +3715,10 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION,
             ),
+            localization_timeline_rate_fit_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED",
+                overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED,
+            ),
             localization_trigger_noise_floor_relative_enabled=_env_bool(
                 "MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED,
@@ -3929,6 +3949,32 @@ class Settings:
                 fast_target_tracking_defaults.DEFAULT_LIVE_TRACK_PUBLISH_QUEUE_MAX_ITEMS,
             ),
             # --- end use-case Wave 3 integration ---
+            # --- use-case Wave 4 ---
+            classifier_render_f32le_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_RENDER_F32LE_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED,
+            ),
+            raw_audio_frame_pcm24le_enabled=_env_bool(
+                "MINIMAPPR_RAW_AUDIO_FRAME_PCM24LE_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED,
+            ),
+            localization_clock_measured_residual_uncertainty_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED,
+            ),
+            shared_sound_speed_enabled=_env_bool(
+                "MINIMAPPR_SHARED_SOUND_SPEED_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_SHARED_SOUND_SPEED_ENABLED,
+            ),
+            reported_position_fix_enabled=_env_bool(
+                "MINIMAPPR_REPORTED_POSITION_FIX_ENABLED",
+                front_end_fidelity_defaults.DEFAULT_REPORTED_POSITION_FIX_ENABLED,
+            ),
+            position_fix_gps_uere_m=_env_float(
+                "MINIMAPPR_POSITION_FIX_GPS_UERE_M",
+                front_end_fidelity_defaults.DEFAULT_POSITION_FIX_GPS_UERE_M,
+            ),
+            # --- end use-case Wave 4 ---
         )
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))

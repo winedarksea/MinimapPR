@@ -1847,6 +1847,8 @@ fn resolve_buffer_start_time_prefers_packet_toa_over_other_fallbacks() {
         humidity_fraction: None,
         environment_source: None,
         frame_timing: Vec::new(),
+        audio_sample_format: None,
+        reported_position_fix: None,
     };
     let handle = JournalPayloadHandle {
         journal_epoch: 1,
@@ -1881,6 +1883,8 @@ fn resolve_buffer_start_time_uses_tor_as_fallback() {
         humidity_fraction: None,
         environment_source: None,
         frame_timing: Vec::new(),
+        audio_sample_format: None,
+        reported_position_fix: None,
     };
     let handle = JournalPayloadHandle {
         journal_epoch: 1,
@@ -1915,6 +1919,8 @@ fn resolve_buffer_start_time_uses_now_as_fallback() {
         humidity_fraction: None,
         environment_source: None,
         frame_timing: Vec::new(),
+        audio_sample_format: None,
+        reported_position_fix: None,
     };
     let handle = JournalPayloadHandle {
         journal_epoch: 1,

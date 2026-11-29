@@ -51,6 +51,9 @@ DEFAULT_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS = 30.0
 DEFAULT_LOCALIZATION_TIMELINE_STEP_REANCHOR_ENABLED = True
 DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES = 3
 DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION = 0.5
+# Plan 4F: time each node's buffer on its fitted packet-clock rate; off until
+# the 20 ppm drift gate passes (the slew stays as the safety net either way).
+DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED = False
 DEFAULT_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED = True
 # Shared with the Python-ingest ``trigger_noise_floor_relative_snr_db`` so both
 # ingest paths admit the same events by default.
@@ -143,6 +146,7 @@ RUST_FORWARDED_LOCALIZATION_SETTING_KEYS: tuple[str, ...] = (
     "localization_timeline_step_reanchor_enabled",
     "localization_timestamp_step_confirm_frames",
     "localization_timeline_drift_slew_fraction",
+    "localization_timeline_rate_fit_enabled",
     "localization_trigger_noise_floor_relative_enabled",
     "localization_trigger_noise_floor_relative_db",
     "localization_trigger_short_block_excess_enabled",

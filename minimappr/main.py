@@ -82,6 +82,12 @@ from minimappr.core.fast_target_tracking_settings import (
     fast_target_tracking_flat_config_entries,
     fast_target_tracking_patch_errors,
 )
+from minimappr.core.front_end_fidelity_settings import (
+    FRONT_END_FIDELITY_SETTING_KEYS,
+    FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS,
+    front_end_fidelity_flat_config_entries,
+    front_end_fidelity_patch_errors,
+)
 from minimappr.core.localization_overhaul_config import (
     LOCALIZATION_OVERHAUL_SETTING_KEYS,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -3497,6 +3503,7 @@ async def get_config(request: Request) -> dict:
         **faint_continuous_detection_flat_config_entries(settings),
         **fast_target_tracking_flat_config_entries(settings),
         **continuous_classifier_clip_flat_config_entries(settings),
+        **front_end_fidelity_flat_config_entries(settings),  # use-case Wave 4
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -3641,6 +3648,8 @@ _SIDECAR_RESTART_REQUIRED_KEYS = {
     # Plan 3E: clip enable/interval forwarded at spawn; the drone-head rule is
     # read by the classifier helper the sidecar spawns.
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS),
+    # Use-case Wave 4: render/raw-frame encodings, shared sound speed, reported position fix.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS),
     *(
         key
         for key in CONFIG_PATCH_ALLOWLIST
@@ -3692,6 +3701,9 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FAST_TARGET_TRACKING_SETTING_KEYS)
     # Plan 3E: the clip gate is built in FusionNode.__init__, the drone-head rule with the classifier.
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
+    # Use-case Wave 4: read when ingest buffers / localization are built.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SETTING_KEYS)
+    keys.add("localization_timeline_rate_fit_enabled")
     # Use-case Wave 2: the ingest relative trigger, family dispatcher, omni scanner
     # and bearing-fusion store are built once in FusionNode.__init__ / start().
     keys.update(
@@ -4220,6 +4232,7 @@ async def patch_config(request: Request) -> dict:
     errors.extend(faint_continuous_detection_patch_errors(coerced, settings))
     errors.extend(fast_target_tracking_patch_errors(coerced, settings))
     errors.extend(continuous_classifier_clip_patch_errors(coerced, settings))
+    errors.extend(front_end_fidelity_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:
