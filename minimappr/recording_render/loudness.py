@@ -199,7 +199,13 @@ class StreamingIntegratedLoudnessMeter:
 
 
 class StreamingTruePeakMeter:
-    """Per-channel true peak (polyphase oversampled |x|) fed block by block."""
+    """Per-channel true peak (oversampled |x|) fed block by block.
+
+    Each block is interpolated with ``upfirdn`` (C polyphase, multichannel) after
+    prepending the previous block's last ``taps_per_phase`` samples, so every
+    oversampled output across a block boundary is computed from real history
+    and only fully-supported outputs are kept.
+    """
 
     def __init__(self, channel_count: int, config: LoudnessMeterConfig = DEFAULT_LOUDNESS_METER_CONFIG) -> None:
         from scipy.signal import firwin
@@ -209,22 +215,21 @@ class StreamingTruePeakMeter:
         self._channel_count = channel_count
         self._oversampling = int(config.true_peak_oversampling_factor)
         self._peaks = np.zeros(channel_count, dtype=np.float64)
-        self._phase_filters: list[NDArray[np.float64]] = []
-        self._phase_states: list[NDArray[np.float64]] = []
-        if self._oversampling > 1:
-            taps = self._oversampling * int(config.true_peak_filter_taps_per_phase)
-            prototype = firwin(taps, 1.0 / self._oversampling) * self._oversampling
-            for phase in range(self._oversampling):
-                phase_taps = prototype[phase :: self._oversampling]
-                self._phase_filters.append(phase_taps)
-                self._phase_states.append(np.zeros((channel_count, phase_taps.shape[0] - 1)))
+        taps_per_phase = int(config.true_peak_filter_taps_per_phase)
+        self._interpolation_filter = (
+            firwin(self._oversampling * taps_per_phase, 1.0 / self._oversampling) * self._oversampling
+            if self._oversampling > 1
+            else None
+        )
+        # Silence before the first sample is real signal history, so start from zeros.
+        self._history = np.zeros((channel_count, taps_per_phase), dtype=np.float64)
 
     @property
     def oversampling_factor(self) -> int:
         return self._oversampling
 
     def feed(self, channels_first: NDArray[np.floating]) -> None:
-        from scipy.signal import lfilter
+        from scipy.signal import upfirdn
 
         signal = np.asarray(channels_first, dtype=np.float64)
         if signal.ndim != 2 or signal.shape[0] != self._channel_count:
@@ -232,11 +237,15 @@ class StreamingTruePeakMeter:
         if signal.shape[1] == 0:
             return
         self._peaks = np.maximum(self._peaks, np.max(np.abs(signal), axis=1))
-        for phase, phase_taps in enumerate(self._phase_filters):
-            interpolated, self._phase_states[phase] = lfilter(
-                phase_taps, [1.0], signal, axis=-1, zi=self._phase_states[phase]
-            )
-            self._peaks = np.maximum(self._peaks, np.max(np.abs(interpolated), axis=1))
+        if self._interpolation_filter is None:
+            return
+        extended = np.concatenate([self._history, signal], axis=1)
+        interpolated = upfirdn(self._interpolation_filter, extended, up=self._oversampling, axis=-1)
+        first_supported = self._interpolation_filter.shape[0] - 1
+        last_supported = (extended.shape[1] - 1) * self._oversampling
+        supported = interpolated[:, first_supported : last_supported + 1]
+        self._peaks = np.maximum(self._peaks, np.max(np.abs(supported), axis=1))
+        self._history = extended[:, -self._history.shape[1] :]
 
     def per_channel_peak_linear(self) -> NDArray[np.float64]:
         return self._peaks.copy()

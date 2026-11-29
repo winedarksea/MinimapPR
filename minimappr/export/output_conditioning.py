@@ -252,7 +252,8 @@ def decide_common_gain(measurement: MixMeasurement, config: OutputConditioningCo
 
 def tpdf_dither_lsb(rng: np.random.Generator, shape: tuple[int, ...]) -> NDArray[np.float64]:
     """Triangular-PDF dither in LSB units, peak +-1 LSB (sum of two +-0.5 uniforms)."""
-    return rng.random(shape) - rng.random(shape)
+    # float32 draws: 24-bit LSB resolution is ample for dither and halves RNG cost.
+    return rng.random(shape, dtype=np.float32).astype(np.float64) - rng.random(shape, dtype=np.float32)
 
 
 def quantise_block_to_integer_codes(

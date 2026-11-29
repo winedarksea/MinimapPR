@@ -2,6 +2,10 @@
 
 ffmpeg is the IAMF writer; the hand-rolled OBU writers in ``core/iamf_writer``
 are off the production path.
+
+This module is the first-order (``ambisonic 1`` + mono object) path used by the
+current pipeline. The 16-channel third-order export (``ambisonic 3`` scene,
+objects encoded in) lives in :mod:`ffmpeg_third_order_iamf`.
 """
 
 from __future__ import annotations
