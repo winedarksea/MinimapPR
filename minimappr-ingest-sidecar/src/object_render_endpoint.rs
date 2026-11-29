@@ -9,17 +9,13 @@
 //! blocking pool so ingest handlers are never stalled. Errors are explicit
 //! HTTP statuses; the client never substitutes the Python extractor.
 //!
-//! Security: the sidecar listens on all interfaces (firmware nodes POST to
-//! it), and this route reads and writes caller-named paths. It therefore only
-//! serves loopback peers (the co-located Python client), refuses non-regular
-//! input files (e.g. `/dev/zero` would exhaust memory) and checks sizes from
-//! metadata before reading.
+//! Security: loopback peers only (`capture_route_guard`); non-regular input
+//! files (e.g. `/dev/zero` would exhaust memory) are refused and sizes are
+//! checked from metadata before reading.
 
 use std::io::Read;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use axum::extract::ConnectInfo;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -55,7 +51,6 @@ pub(crate) struct ObjectExtractionFileRequest {
 
 #[derive(Debug)]
 enum EndpointError {
-    Forbidden(String),
     BadRequest(String),
     Unprocessable(String),
     Internal(String),
@@ -64,7 +59,6 @@ enum EndpointError {
 impl IntoResponse for EndpointError {
     fn into_response(self) -> Response {
         let (status, detail) = match self {
-            Self::Forbidden(detail) => (StatusCode::FORBIDDEN, detail),
             Self::BadRequest(detail) => (StatusCode::BAD_REQUEST, detail),
             Self::Unprocessable(detail) => (StatusCode::UNPROCESSABLE_ENTITY, detail),
             Self::Internal(detail) => (StatusCode::INTERNAL_SERVER_ERROR, detail),
@@ -191,24 +185,7 @@ fn run_extraction(request: ObjectExtractionFileRequest) -> Result<serde_json::Va
     Ok(serde_json::json!({ "report": output.report }))
 }
 
-/// Only the co-located Python client may name filesystem paths; a missing peer
-/// address (router not served with connect info) is refused, not trusted.
-fn require_loopback_peer(peer: Option<SocketAddr>) -> Result<(), EndpointError> {
-    match peer {
-        Some(address) if address.ip().is_loopback() => Ok(()),
-        _ => Err(EndpointError::Forbidden(
-            "object extraction reads and writes server paths and is served to loopback clients only".to_string(),
-        )),
-    }
-}
-
-pub(crate) async fn object_extraction_endpoint(
-    connect_info: Option<ConnectInfo<SocketAddr>>,
-    Json(request): Json<ObjectExtractionFileRequest>,
-) -> Response {
-    if let Err(error) = require_loopback_peer(connect_info.map(|ConnectInfo(address)| address)) {
-        return error.into_response();
-    }
+pub(crate) async fn object_extraction_endpoint(Json(request): Json<ObjectExtractionFileRequest>) -> Response {
     match tokio::task::spawn_blocking(move || run_extraction(request)).await {
         Ok(Ok(body)) => (StatusCode::OK, Json(body)).into_response(),
         Ok(Err(error)) => error.into_response(),

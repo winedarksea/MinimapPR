@@ -94,15 +94,6 @@ fn channel_count_mismatch_is_reported_by_the_core() {
 }
 
 #[test]
-fn non_loopback_or_unknown_peer_is_forbidden() {
-    let lan_peer: SocketAddr = "192.168.1.20:5555".parse().unwrap();
-    let loopback_peer: SocketAddr = "127.0.0.1:5555".parse().unwrap();
-    assert!(matches!(require_loopback_peer(Some(lan_peer)), Err(EndpointError::Forbidden(_))));
-    assert!(matches!(require_loopback_peer(None), Err(EndpointError::Forbidden(_))));
-    assert!(require_loopback_peer(Some(loopback_peer)).is_ok());
-}
-
-#[test]
 fn non_regular_input_file_is_refused_before_reading() {
     let directory = tempfile::tempdir().unwrap();
     let result = read_exact_little_endian(directory.path(), 4, FLOAT32_BYTES);

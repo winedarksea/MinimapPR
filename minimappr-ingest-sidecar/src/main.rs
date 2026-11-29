@@ -5,6 +5,7 @@ use minimappr_core::{
     audio_payload, dsp_math, range_projection, sensor_stream_buffer as dsp, srp_phat,
 };
 mod attribution_oracle;
+mod capture_route_guard;
 mod birdnet_render;
 mod classifier_helper;
 mod deferred_localization;
@@ -1107,21 +1108,21 @@ fn app(state: AppState) -> Router {
             get(dsp_geometry_config_api::get_dsp_geometry)
                 .post(dsp_geometry_config_api::post_dsp_geometry),
         )
-        // Capture pipeline: MVDR beamforming
-        .route("/api/v1/capture/render/mvdr", post(render_mvdr_endpoint))
-        .route(
-            "/api/v1/capture/render/mvdr-file",
-            post(render_mvdr_file_endpoint),
-        )
-        .route(
-            "/api/v1/capture/render/ambisonics",
-            post(render_ambisonics_endpoint),
-        )
-        // Capture pipeline: IAMF encoding
-        .route("/api/v1/capture/encode/iamf", post(encode_iamf))
-        .route(object_render_endpoint::OBJECT_EXTRACTION_ENDPOINT, post(object_render_endpoint::object_extraction_endpoint))
+        // Capture pipeline (MVDR, ambisonics, IAMF, object extraction): file-path IPC,
+        // so loopback peers only (capture_route_guard).
+        .merge(capture_routes())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+fn capture_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/capture/render/mvdr", post(render_mvdr_endpoint))
+        .route("/api/v1/capture/render/mvdr-file", post(render_mvdr_file_endpoint))
+        .route("/api/v1/capture/render/ambisonics", post(render_ambisonics_endpoint))
+        .route("/api/v1/capture/encode/iamf", post(encode_iamf))
+        .route(object_render_endpoint::OBJECT_EXTRACTION_ENDPOINT, post(object_render_endpoint::object_extraction_endpoint))
+        .route_layer(axum::middleware::from_fn(capture_route_guard::loopback_peers_only))
 }
 
 async fn shutdown_signal(accepting_ingest: Arc<AtomicBool>) {
