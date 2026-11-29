@@ -42,8 +42,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from minimappr.core.capture_session import CaptureSessionRecord
-from minimappr.core.object_recording_config import ObjectExtractionConfig, ObjectRecordingConfig
+from minimappr.core.object_recording_config import (
+    OBJECT_RENDER_BACKEND_PYTHON,
+    ObjectExtractionConfig,
+    ObjectRecordingConfig,
+)
 from minimappr.object_render.extractor_tuning import default_object_extraction_config
+from minimappr.object_render.rust_sidecar_extractor_client import multi_source_extractor_for_backend
 from minimappr.recording_render.ambisonic_bed import _encode_ambisonic_bed
 from minimappr.recording_render.ambix_review_mux import _ambix_aac_mux
 from minimappr.recording_render.artifacts import (
@@ -140,6 +145,12 @@ class IamfPipeline(SidecarRenderClientMixin):
         self._extraction_config: ObjectExtractionConfig = (
             object_recording_config.extraction if object_recording_config is not None else default_object_extraction_config()
         )
+        # object_render_backend: rust_sidecar raises at render time if the sidecar is absent (no Python fallback).
+        self._object_extractor = multi_source_extractor_for_backend(
+            object_recording_config.render_backend if object_recording_config is not None else OBJECT_RENDER_BACKEND_PYTHON,
+            self._extraction_config,
+            sidecar_url=sidecar_url,
+        )
         self._trajectory_provider = trajectory_provider or LiveTrackSourceTrajectoryProvider(db_storage)
         self._object_render_settings = object_render_settings
 
@@ -198,6 +209,7 @@ class IamfPipeline(SidecarRenderClientMixin):
                 trajectories=trajectory_result.trajectories,
                 extraction_config=self._extraction_config,
                 settings=self._object_render_settings,
+                extractor=self._object_extractor,
             ),
         )
         stem_paths = _write_stems(work_dir / STEMS_DIRECTORY_NAME, object_render)
