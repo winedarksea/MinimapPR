@@ -164,3 +164,22 @@ def test_store_lives_in_the_directory_recording_retention_deletes(tmp_path):
     }
     assert delete_capture_session_raw_store({"raw_store_path": str(session_directory)}) is True
     assert not session_directory.exists()
+
+
+def test_rf64_header_carries_sizes_beyond_4_gib():
+    import io
+
+    from minimappr.recording_store.rf64_format import PCM_DATA_OFFSET_BYTES, UINT32_SIZE_SENTINEL, build_pcm_header
+
+    data_bytes = 5 * 2**30 + 8  # > 4 GiB, a whole number of 4-channel PCM16 frames
+    header = build_pcm_header(
+        channel_count=4, sample_rate_hz=SAMPLE_RATE_HZ, sample_format=RawSampleFormat.PCM16,
+        data_bytes=data_bytes, use_rf64=True,
+    )
+    assert header[:4] == b"RF64" and int.from_bytes(header[4:8], "little") == UINT32_SIZE_SENTINEL
+    assert int.from_bytes(header[20:28], "little") == PCM_DATA_OFFSET_BYTES - 8 + data_bytes  # ds64 riffSize
+    assert int.from_bytes(header[36:44], "little") == data_bytes // 8  # ds64 sampleCount (frames)
+    layout = read_pcm_file_layout(io.BytesIO(header))
+    assert layout.container == "RF64"
+    assert layout.declared_data_bytes == data_bytes
+    assert layout.data_offset_bytes == PCM_DATA_OFFSET_BYTES

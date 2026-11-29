@@ -66,7 +66,13 @@ def test_disk_full_moves_store_to_failed_state_with_recorded_error(tmp_path):
     rng = np.random.default_rng(1)
     writer = _writer(tmp_path, opener=lambda path, mode: _FileFailingAfterBytes(path, mode, byte_budget=20_000))
     for slot in range(4):
-        append_node_frame(writer, SENSORS, T0_NS + slot * FRAME_DURATION_NS, pcm16_exact_frame(rng, 4))
+        frame = pcm16_exact_frame(rng, 4)
+        for channel_index, sensor_id in enumerate(SENSORS):
+            # Not asserted: the writer may already have failed on frame 3 and stopped accepting.
+            writer.append_sensor_frame(
+                sensor_id=sensor_id, sample_rate_hz=48_000, start_time_ns=T0_NS + slot * FRAME_DURATION_NS,
+                samples=frame[channel_index],
+            )
     _wait_until(lambda: writer.status().state is RawStoreWriterState.FAILED)
     rejected = writer.append_sensor_frame(sensor_id=SENSORS[0], sample_rate_hz=48_000, start_time_ns=T0_NS, samples=np.zeros(960, np.float32))
     assert rejected is False
@@ -157,3 +163,26 @@ def test_lifecycle_misuse_is_explicit(tmp_path):
     writer.close(timeout_seconds=10)
     with pytest.raises(ValueError):
         RawRecordingStoreWriter(session_id="x", session_directory=tmp_path / "x", node_channel_map={"a": ["s"], "b": ["s"]})
+
+
+def test_close_timeout_bounds_a_stuck_writer_with_a_full_queue(tmp_path):
+    writer_may_proceed = threading.Event()
+
+    def stalling_opener(path, mode):
+        writer_may_proceed.wait(timeout=30)
+        return open(path, mode)  # noqa: SIM115
+
+    writer = _writer(tmp_path, RawStoreWriterConfig(max_queued_sensor_frames=4), stalling_opener)
+    frame = pcm16_exact_frame(np.random.default_rng(3), 4)
+    for slot in range(4):
+        for channel_index, sensor_id in enumerate(SENSORS):
+            writer.append_sensor_frame(
+                sensor_id=sensor_id, sample_rate_hz=48_000, start_time_ns=T0_NS + slot * FRAME_DURATION_NS,
+                samples=frame[channel_index],
+            )
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        writer.close(timeout_seconds=0.5)
+    assert time.monotonic() - started < 5.0
+    writer_may_proceed.set()
+    assert writer.close(timeout_seconds=30).state is RawStoreWriterState.CLOSED
