@@ -27,6 +27,7 @@ mod localization_coverage_wait;
 mod localization_solve_config;
 mod localization_solve_provenance;
 mod manifests;
+mod object_render_endpoint;
 mod onset_clustering_oracle;
 mod render_mvdr;
 mod runtime;
@@ -1118,6 +1119,7 @@ fn app(state: AppState) -> Router {
         )
         // Capture pipeline: IAMF encoding
         .route("/api/v1/capture/encode/iamf", post(encode_iamf))
+        .route(object_render_endpoint::OBJECT_EXTRACTION_ENDPOINT, post(object_render_endpoint::object_extraction_endpoint))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

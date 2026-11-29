@@ -37,8 +37,10 @@ OBJECT_RECORDING_EXPORT_FORMATS: tuple[str, ...] = (
 )
 
 OBJECT_RENDER_BACKEND_PYTHON = "python"
-# R16 (stretch) adds "rust_sidecar" here together with its implementation.
-OBJECT_RENDER_BACKENDS: frozenset[str] = frozenset({OBJECT_RENDER_BACKEND_PYTHON})
+# Rust port of the LCMV extractor served by the ingest sidecar (R16); selecting it
+# never falls back to Python: an unreachable sidecar fails the render explicitly.
+OBJECT_RENDER_BACKEND_RUST_SIDECAR = "rust_sidecar"
+OBJECT_RENDER_BACKENDS: frozenset[str] = frozenset({OBJECT_RENDER_BACKEND_PYTHON, OBJECT_RENDER_BACKEND_RUST_SIDECAR})
 
 # A 4-capsule tetra has 4 spatial degrees of freedom: one distortionless target
 # constraint leaves at most 3 nulls.
@@ -146,7 +148,7 @@ OBJECT_RECORDING_SETTING_SPECS: tuple[SettingSpec, ...] = (
     ),
     SettingSpec(
         "object_render_backend", str, DEFAULT_OBJECT_RENDER_BACKEND, True,
-        "Extractor/renderer implementation: python (reference). R16 may add rust_sidecar.",
+        "Object extractor: python (reference) or rust_sidecar (Rust port in the ingest sidecar; no fallback if unreachable).",
     ),
 )
 

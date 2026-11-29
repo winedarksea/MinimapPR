@@ -78,7 +78,7 @@ def test_default_object_recording_config() -> None:
         ("object_extraction_max_nulls", 4),
         ("object_extraction_postfilter_floor_db", 3.0),
         ("object_recording_export_formats", "adm,mp3"),
-        ("object_render_backend", "rust_sidecar"),
+        ("object_render_backend", "gpu"),
         ("object_recording_max_duration_seconds", 0.0),
     ],
 )
