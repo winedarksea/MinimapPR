@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS source_trajectory_points (
     contributing_node_ids_json TEXT NOT NULL DEFAULT '[]',
     solve_id TEXT,
     solve_origin TEXT,
-    capability_tier TEXT
+    capability_tier TEXT,
+    range_projection_mode TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_source_trajectory_points_track_time
     ON source_trajectory_points(track_id, time_ns);
@@ -78,6 +79,7 @@ def _point_from_row(row) -> SourceTrajectoryPoint:
         solve_id=row["solve_id"],
         solve_origin=row["solve_origin"],
         capability_tier=row["capability_tier"],
+        range_projection_mode=row["range_projection_mode"],
     )
 
 
@@ -96,6 +98,8 @@ def _interval_from_row(row) -> TrackActivityInterval:
 class SourceTrajectoryStoreMixin:
     async def _ensure_source_trajectory_tables(self) -> None:
         await self._require_db().executescript(SOURCE_TRAJECTORY_TABLES_DDL)
+        # M8 column, additive for tables created by the first C2 schema.
+        await self._ensure_columns("source_trajectory_points", {"range_projection_mode": "TEXT"})
 
     async def insert_source_trajectory_points(self, points: Sequence[SourceTrajectoryPoint]) -> int:
         """Batched insert (one transaction); returns the row count written."""
@@ -106,8 +110,8 @@ class SourceTrajectoryStoreMixin:
             await db.executemany(
                 "INSERT INTO source_trajectory_points ("
                 "track_id, time_ns, x_m, y_m, z_m, horizontal_major_std_m, vertical_std_m, covariance_json, "
-                "reporting_node_id, contributing_node_ids_json, solve_id, solve_origin, capability_tier"
-                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "reporting_node_id, contributing_node_ids_json, solve_id, solve_origin, capability_tier, "
+                "range_projection_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     (
                         point.track_id,
@@ -123,6 +127,7 @@ class SourceTrajectoryStoreMixin:
                         point.solve_id,
                         point.solve_origin,
                         point.capability_tier,
+                        point.range_projection_mode,
                     )
                     for point in points
                 ],

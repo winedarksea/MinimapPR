@@ -185,9 +185,9 @@ await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_traje
   `async flush()`; `close()`; `stats() -> dict`.
 - `SourceTrajectoryQuery` protocol: `async trajectory_points(*, start_ns, end_ns, track_ids=None)`,
   `async activity_intervals(*, start_ns, end_ns, track_ids=None)` (M8 implements in `core/source_trajectory_query.py`).
-- `NoOpSourceTrajectoryRecorder(*, reason)` (`NOOP_REASON_DISABLED` / `NOOP_REASON_NOT_IMPLEMENTED`), counts ignored calls.
-- `build_source_trajectory_recorder(settings, storage) -> SourceTrajectoryRecorder` — M8 replaces the
-  `NOT_IMPLEMENTED` branch with `TrackTrajectoryRecorder(config=..., storage=...)` (not a hot file).
+- `NoOpSourceTrajectoryRecorder(*, reason)` (`NOOP_REASON_DISABLED` / `NOOP_REASON_NO_STORAGE`), counts ignored calls.
+- `build_source_trajectory_recorder(settings, storage) -> SourceTrajectoryRecorder` — enabled + storage ->
+  `TrackTrajectoryRecorder(config=..., storage=..., observation_span_seconds=localization_window_seconds)` (M8).
 
 ### Wiring
 

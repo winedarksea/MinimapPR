@@ -29,8 +29,7 @@ drop, cross-reporter merge).
   none). An informative label applies it to that track unless the label gates
   reject it, then through the label-aware ``update``; an abstention, a
   classification that finds nothing trackable, or a label whose category is
-  not tracked, drops it; a classification
-  that never comes
+  not tracked, drops it; a classification that never comes
   (``release_held_position_without_classification``, ledger eviction, or the
   ``held_fix_max_wait_seconds`` deadline) applies it geometry-only.
 - An abstention never labels or reveals a track: it retracts a hidden track
@@ -56,6 +55,7 @@ from minimappr.core.source_trajectory import (
     NoOpSourceTrajectoryRecorder,
     SourceTrajectoryRecorder,
 )
+from minimappr.core.track_activity_intervals import record_classified_track_activity
 from minimappr.core.tracking_position_observation_methods import (
     TrackManagerPositionObservationMethods,
     classification_is_abstention,
@@ -382,12 +382,12 @@ class PositionObservationPipeline:
                 self._metrics_provider().position_observation_provisional_tracks_retracted += 1
             entry.started_track = False
 
-    async def track_for_classified_solve(
-        self,
-        *,
-        solve_id: str | None,
-        classified_update_kwargs: dict[str, Any],
-    ) -> "TrackState | None":
+    async def track_for_classified_solve(self, *, solve_id: str | None, classified_update_kwargs: dict[str, Any]):
+        track = await self._track_for_classified_solve(solve_id, classified_update_kwargs)
+        record_classified_track_activity(self.trajectory_recorder, track, classified_update_kwargs)
+        return track
+
+    async def _track_for_classified_solve(self, solve_id: str | None, classified_update_kwargs: dict[str, Any]) -> "TrackState | None":
         """The track a classified solve belongs to, its position applied exactly once.
 
         ``classified_update_kwargs`` are the ``TrackManager.update`` keywords the
@@ -439,6 +439,7 @@ class PositionObservationPipeline:
                 self._drop_held_entry(entry)
                 return None
             metrics.position_observations_held_applied_with_label += 1
+            self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=track.id)
             return track
         if entry.state is SolveLedgerState.APPLIED:
             if not abstention:
@@ -466,7 +467,10 @@ class PositionObservationPipeline:
                 return None
             return tracker.observed_track(entry.track_id) if entry.state is SolveLedgerState.APPLIED else None
         metrics.position_observation_classified_updates += 1
-        return await tracker.update_with_classification(**classified_update_kwargs)
+        track = await tracker.update_with_classification(**classified_update_kwargs)
+        if track is not None:  # the label-aware update put this solve's position on the track
+            self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=track.id)
+        return track
 
     async def _classify_evicted_solve(
         self, tracker: Any, solve_id: str, classified_update_kwargs: dict[str, Any], abstention: bool
