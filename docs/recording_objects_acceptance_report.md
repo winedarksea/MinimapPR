@@ -1,0 +1,106 @@
+# Recording objects: single-node acceptance report (R15, 2026-11-29)
+
+Simulation only (plan). Scenes: M5/M6 catalog rendered by `minimappr-sim render-bundle --stems`
+from the real clips in `tests/fixtures/field_audio` (one Sirith tetra, open air with a 0.4 ground
+reflection; plus the RT60 0.5 s shoebox room). Every number below is measured end to end by
+`tests/qualification/`: the scene is replayed frame by frame (960-sample GPS-stamped packets) into
+the live `MultiSensorBuffer` of a capture manager built by `runtime_bootstrap._build_capture_manager`
+(real SQLite, raw-store write-through, R13 pipeline with the default offline-localizer trajectory
+source), stopped, rendered, and every format is downloaded through the recording routes. Ground-truth
+rows re-render the same stored raw audio with injected true trajectories. Scoring:
+`minimappr/sim/separation/recording_export_scoring.py`.
+
+Run: `MINIMAPPR_SIM_BINARY=... pytest tests/qualification` (default: 25 tests, ~20 s; the 30-minute
+session adds `MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`).
+
+## Acceptance 1-6
+
+| # | Criterion (frozen threshold) | Measured | Result |
+|---|---|---|---|
+| 1 | Two birds 30 deg apart, 2-8 kHz, open air: SIR >= 20, SI-SDR >= 10, SIR >= 15 dB over delay-and-sum | Offline trajectories: robin SIR 58.3 / SI-SDR 24.5, tanager 55.1 / 26.7 dB. Ground truth: 59.5 / 33.2 and 53.9 / 33.4 dB. Delay-and-sum SIR 2.7 / 5.6 dB (gain >= 49 dB). No spurious objects. | PASS |
+| 1 | Reverberant room (60 deg, RT60 0.5 s): SIR >= 10 | Ground truth: 23.0 / 15.2 dB. Offline: 24.6 / **5.0 dB**, one spurious object, robin bearing 15 deg off (M7b: reverberant single-tetra localization). | PASS (truth) / XFAIL (offline) |
+| 2 | Lone bird stem within +-1 dB, 1-10 kHz (1/3 octave) | Tanager, offline trajectory: worst band -0.77 dB (8 kHz). Robin (bands with >= 10 dB SNR, 2-4 kHz): worst -0.49 dB. | PASS |
+| 3 | Bed energy in the bird band drops >= 10 dB; zero objects leave the bed unchanged | Drop 24.4 dB (tanager), 23.7 dB (robin). Zero objects: max deviation from the plain A-to-B of the stored capture 0.0 (24-bit). | PASS |
+| 4 | Bed and object bearings within 5 deg signed, incl. a rotated node | Order-3 objects / first-order bed (<= 3 kHz) from the downloaded 3OA, solo windows. Unrotated 30 deg scene, offline: objects az +0.73 / -0.59, el -1.86 / +1.14; bed az +0.27 / -0.29, el -2.55 / -0.58. Node yawed 40 deg (60 deg scene), offline: objects az 0.00 / +0.22, el -0.16 / +0.14; bed az 0.00 / +0.04, el -2.25 / -0.81. Ground truth: all az within 0.08, el within 2.25. Zero-object bed on the yawed node: az 0.00 / -0.01, el +3.2 / **-6.2** (reported, not gated: the bed then is the whole field incl. the ground image 17 deg below). | PASS |
+| 5 | ADM parses and renders in the EBU renderer; IAMF and AmbiX 16-ch third order; stems + trajectories download | All 6 formats + the MP4 download (HTTP 200); stems zip has every object + residual bed; trajectories for every object; AmbiX 16 ch sample-exact; ffprobe: IAMF and MP4 `ambisonic 3`, 16 streams. ADM parses (one object per stem, block gap 1e-28 s) but **the EBU renderer rejects it** ("overlapping blocks"): see Finding 1. | PARTIAL (ADM render: XFAIL until the R7 fix) |
+| 6 | 30-minute session renders without truncation; re-render from stored raw works | LONG_SESSION_ROW | LONG_SESSION_RESULT |
+
+Thresholds frozen at the plan values above (first scoreboard run + probe C): they hold with large
+margin in open air, and probe C showed the mismatch case still clears SIR >= 20 dB when the
+interferer is in the target-silent covariance (median null 37-50 dB at 2-8 kHz, 30 deg). The R4
+unit gates also stay as frozen: null >= 40 dB at 2/4/6/8 kHz, distortionless within 0.1 dB,
+synthetic two-source SIR >= 30 dB; mismatch row reported, not gated.
+
+## 30-minute simulated session
+
+LONG_SESSION_DETAIL
+
+## Findings
+
+1. **ADM block boundaries are not decimal-exact (R7 writer).** ADM AXML stores times as decimals.
+   Offline trajectories start blocks at arbitrary frames; k/48000 terminates only when k % 3 == 0,
+   so `ear` truncates the time, the next block's `rtime` lands 1e-28 s before the previous block's
+   end, and the EBU renderer refuses the file. Fix (verified by monkeypatch, strict render passes,
+   gap 0): in `export/adm_bwf_writer.quantize_trajectory_to_contiguous_blocks`, snap interior block
+   starts to multiples of `decimal_exact_frame_step(sample_rate_hz)` (the sample rate with its
+   factors of 2 and 5 removed: 3 frames at 48 kHz), ends = next start; then remove the strict `xfail`.
+2. **Masked onsets cost SI-SDR, not SIR.** On the 60 deg scene the tanager starts while the robin
+   sings; the offline localizer opens its activity at 1.79 s instead of 1.23 s, so the stem misses
+   the onset: SI-SDR 3.1 dB offline vs 33.6 dB with truth (SIR 71.5 dB). Existing M7 follow-up.
+3. **Lost packets under the in-memory mirror.** Sessions shorter than the 300 s bound render from
+   the capture mirror; a dropped packet there reported `uncovered_sample_count = 0` (the raw-store
+   source reports it exactly). To verify.
+
+## Separation scoreboard (final run, 2-8 kHz, `scripts/run_separation_scoreboard.py`, ratchet PASSED)
+
+Ground-truth directions; SIR / SI-SDR in dB.
+
+| Scene | LCMV extractor SIR / SI-SDR | Delay-and-sum SIR |
+|---|---|---|
+| two birds 15 deg (reported, not gated) | 58.4 / 27.6, 54.5 / 27.4 | -1.0, 2.8 |
+| two birds 30 deg | 58.5 / 33.3, 53.7 / 33.3 | 2.7, 5.6 |
+| two birds 60 deg | 59.1 / 32.4, 53.6 / 33.6 | 13.8, 29.8 |
+| two birds 120 deg | 60.6 / 29.9, 57.9 / 33.1 | 15.2, 17.2 |
+| three birds | 58.8 / 29.0, 43.4 / 28.6, 43.1 / 29.1 | 7.8, 14.8, 10.2 |
+| same species pair | 57.6 / 36.0, 58.6 / 35.3 | 10.5, 13.5 |
+| bird + diffuse ambient | 29.2 / 16.4 | 22.8 |
+| moving + perched | 44.6 / 24.2, 55.8 / 33.8 | 7.6, 15.6 |
+| two birds 60 deg, reverberant room | 23.0 / -0.7, 15.2 / -0.6 | 3.7, 3.6 |
+
+Reverberant SI-SDR is a dereverberation score (the reference image includes the room); only SIR is gated.
+
+## Speech qualification (S6, `tests/data/speech_sim_scenario_results.json`, Moonshine base)
+
+| Scene | VAD coverage of speech time | Attribution accuracy | WER by extraction (clearest / DAS / LCMV), track_position tier | Dry-clip WER |
+|---|---|---|---|---|
+| two talkers, room | 98.7% (a 98.4%, b 99.6%) | 1.0 | a 0.65 / 0.70 / 0.87; b 1.07 / 1.00 / 1.00 | a 0.04, b 0.20 |
+| talker + piano, room | 96.5% | 1.0 | 0.43 / 0.35 / 0.17 | 0.04 |
+
+Coverage gate (>= 90%) passes. Overlapping-talker WER stays high because each row transcribes the
+whole utterance clip (follow-up: trim per-row extraction to the track's activity).
+
+## Wave 0 probes (WAVE0_PROBES.md)
+
+- A. EBU `ear` 2.1.0: PASS, installed `--no-deps` (optional extra, lazily imported).
+- B. Third-order IAMF via ffmpeg 9.0.2: PASS (16-stream `ambisonic 3`; MP4 needs explicit stream groups; object elements rejected, so objects are encoded into the scene).
+- C. LCMV under capsule mismatch: nominal nulls exact; mismatch median 37-50 dB with the interferer in the covariance, 17-21 dB explicit null only; drove the default loading 1e-3 and the leak-robust 3e-2.
+- D. Offline onset localizer: RTF 0.063; one peak per frame + cross-span persistence (M7); grid not the bottleneck.
+- E. `_extract_audio` under Rust ingest: works in the combined role (sidecar republishes raw frames); api role has no buffer.
+- F. CC0 / public-domain room clips committed (`tests/fixtures/room_audio`).
+
+## Neural separation spike (M10): NO-GO
+
+Go needed >= 3 dB median gain over the beamformer on two thirds of the scenes, none > 1 dB worse,
+ONNX export working. Best case (bird MixIT 8 after LCMV): 0/8 bird scenes gain, median of scene
+medians -4.6 dB, worst -14.0 dB; MixIT 4 and Conv-TasNet (speech, 0/2) also lose. ONNX export works
+(fixed length only).
+
+## Live tests to request
+
+- Two loudspeakers at known bearings, alternating, to measure real SIR.
+- Tilted and rotated node pose; capsule gain/phase mismatch.
+- Dawn-chorus listening in Reaper/EAR and an IAMF player.
+- A 30-minute recording with real packet loss; wind.
+- Two-node nearest-node render with GPS-PPS.
+- Re-rendering a real raw capture from the Bluefin box (`scripts/rerender_recording_from_raw.py`).
+- Two talkers in a real room for speech coverage and attribution.
