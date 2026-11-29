@@ -171,15 +171,18 @@ async def test_empty_stt_text_and_failures_make_no_row(tmp_path, storage) -> Non
     assert await storage.list_transcripts(since_ns=0, limit=10) == []
 
 
-async def test_unimplemented_extraction_method_is_counted_not_substituted(tmp_path, storage) -> None:
+async def test_unregistered_extraction_method_is_counted_not_substituted(tmp_path, storage, monkeypatch) -> None:
+    from minimappr.core import speech_extraction
+    from minimappr.core.speech_contracts import SpeechExtractionMethod
+
+    # The registry is process-global (the factory registers the beam methods);
+    # a copy without lcmv_beam keeps this test independent of test order.
+    builders = dict(speech_extraction._SPEECH_EXTRACTOR_BUILDERS)
+    builders.pop(SpeechExtractionMethod.LCMV_BEAM, None)
+    monkeypatch.setattr(speech_extraction, "_SPEECH_EXTRACTOR_BUILDERS", builders)
     pipeline, buffer, engine, _consumed, _settings = _pipeline(
         tmp_path=tmp_path, storage=storage, settings_overrides={"speech_extraction_method": "lcmv_beam"}
     )
-    from minimappr.core.speech_contracts import SpeechExtractionMethod
-    from minimappr.core.speech_extraction import registered_speech_extraction_methods
-
-    if SpeechExtractionMethod.LCMV_BEAM in registered_speech_extraction_methods():
-        pytest.skip("lcmv_beam extractor registered (S5 merged)")
     utterance = make_utterance()
     assert await pipeline.process_utterance(utterance) is None
     assert pipeline.counters()["extraction_failures"] == 1 and engine.calls == []

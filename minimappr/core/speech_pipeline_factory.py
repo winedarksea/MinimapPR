@@ -13,7 +13,8 @@ pipeline reports ``scanner_state="error"`` / ``available=False`` in its status.
 An unknown extraction method is a configuration error and raises
 :class:`SpeechPipelineUnavailableError` at build time.
 
-Attribution is the explicit ``node_only`` tier until S5's track attributor lands.
+Attribution: S5's track-overlap attributor (``track_position | node_bearing |
+node_only`` tiers); the steered beam extractors are registered here.
 """
 
 from __future__ import annotations
@@ -47,6 +48,9 @@ class DisabledSpeechPipeline:
         return None
 
     def close(self) -> None:
+        return None
+
+    async def aclose(self) -> None:
         return None
 
     def status(self) -> dict[str, object]:

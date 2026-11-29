@@ -68,6 +68,9 @@ class SpeechExtractionScene:
     target: TrackAttribution
     interferers: tuple[TrackAttribution, ...] = ()
     activity_intervals_by_track_id: Mapping[str, tuple[ActivityInterval, ...]] = field(default_factory=dict)
+    # Interferers the capture policy skipped: nulled over the whole clip, not
+    # just their tracked activity, so track-activity gaps cannot leak them.
+    must_null_track_ids: frozenset[str] = frozenset()
 
 
 @runtime_checkable
@@ -184,16 +187,22 @@ class _SteeredSpeechExtractorBase:
         clip = await self._audio_fetcher.fetch(utterance)
         geometry = await self._dependencies.node_geometry_provider.geometry_for(utterance.node_id, clip.sensor_ids)
         config = self._dependencies.object_recording_config_provider()
-        samples, notes = await asyncio.to_thread(self._extract_blocking, utterance, scene, clip, geometry, config)
+        samples, notes, nulled_track_ids = await asyncio.to_thread(
+            self._extract_blocking, utterance, scene, clip, geometry, config
+        )
         return ExtractedSpeechAudio(
             samples=np.ascontiguousarray(samples, dtype=np.float32),
             sample_rate_hz=clip.sample_rate_hz,
             start_ns=clip.start_ns,
             method=self.method,
             notes=notes,
+            nulled_track_ids=nulled_track_ids,
         )
 
-    def _extract_blocking(self, utterance, scene, clip, geometry, config) -> tuple[NDArray[np.float32], tuple[str, ...]]:
+    def _extract_blocking(
+        self, utterance, scene, clip, geometry, config
+    ) -> tuple[NDArray[np.float32], tuple[str, ...], tuple[str, ...]]:
+        """Returns (samples, notes, nulled track ids)."""
         raise NotImplementedError
 
     @staticmethod
@@ -225,7 +234,7 @@ class DelayAndSumBeamSpeechExtractor(_SteeredSpeechExtractorBase):
             f"el={sample.node_local_elevation_deg:.1f} distance_m={sample.node_local_distance_m:.2f} "
             f"distance_observed={sample.distance_observed}"
         )
-        return samples, (note,)
+        return samples, (note,), ()  # delay-and-sum steers only; it nulls nothing
 
 
 class LcmvBeamSpeechExtractor(_SteeredSpeechExtractorBase):
@@ -249,12 +258,16 @@ class LcmvBeamSpeechExtractor(_SteeredSpeechExtractorBase):
             if not has_steering_direction(interferer):
                 notes.append(f"interferer_without_direction:{interferer.track_id}")
                 continue
-            known = scene.activity_intervals_by_track_id.get(interferer.track_id or "", ())
-            clipped = tuple(
-                ActivityInterval(max(item.start_ns, clip.start_ns), min(item.end_ns, clip_end_ns))
-                for item in known
-                if item.overlaps(clip.start_ns, clip_end_ns)
-            ) or (ActivityInterval(clip.start_ns, clip_end_ns),)
+            whole_clip = (ActivityInterval(clip.start_ns, clip_end_ns),)
+            if interferer.track_id in scene.must_null_track_ids:
+                clipped = whole_clip
+            else:
+                known = scene.activity_intervals_by_track_id.get(interferer.track_id or "", ())
+                clipped = tuple(
+                    ActivityInterval(max(item.start_ns, clip.start_ns), min(item.end_ns, clip_end_ns))
+                    for item in known
+                    if item.overlaps(clip.start_ns, clip_end_ns)
+                ) or whole_clip
             trajectories.append(
                 steering_trajectory(
                     interferer, geometry=geometry, time_ns=midpoint_ns, activity_intervals=clipped, object_recording_config=config
@@ -275,7 +288,13 @@ class LcmvBeamSpeechExtractor(_SteeredSpeechExtractorBase):
             f"nulled={','.join(summary.nulled_source_ids) or '-'} "
             f"dropped_nulls={','.join(f'{item.interferer_source_id}:{item.reason.value}' for item in summary.dropped_nulls) or '-'}",
         )
-        return result.stems[0].samples, tuple(notes)
+        nulled_source_ids = set(summary.nulled_source_ids)
+        nulled_track_ids = tuple(
+            trajectory.track_id
+            for trajectory in trajectories[1:]
+            if trajectory.track_id is not None and trajectory.source_id in nulled_source_ids
+        )
+        return result.stems[0].samples, tuple(notes), nulled_track_ids
 
 
 def register_speech_beam_extractors(dependencies: SpeechBeamExtractorDependencies) -> None:

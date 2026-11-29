@@ -231,7 +231,14 @@ await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_traje
 | `speech_attribution_min_overlap_fraction` | float | 0.5 | yes | Track activity share needed for `track_position` (S5). |
 | `speech_conversation_gap_seconds` | float | 10.0 | yes | Same-zone utterances closer than this share a `conversation_id` (S5). |
 
-Zone membership for the policy: attributed track position, else the node position. Accessor:
+Zone membership for the policy: attributed track position (`track_position` tier: a solve whose tier is
+`full_3d`/`2d` and, for stored points, whose `range_projection_mode` is observable), else the node position
+(`node_bearing` / `node_only`). Fan-out privacy rule (S5 review): every policy-skipped track overlapping the
+utterance, including tracks below `speech_attribution_min_overlap_fraction` (no row of their own,
+`SpeechTrackAttributionSet.sub_threshold_attributions`), must be in each kept row's
+`ExtractedSpeechAudio.nulled_track_ids` (only `lcmv_beam` nulls; it nulls policy-skipped interferers over the
+whole clip), else that row is dropped too (`rows_skipped_policy_skipped_talker_not_nulled`). With
+`clearest_channel` or `delay_and_sum_beam`, a skipped talker therefore suppresses the whole utterance. Accessor:
 `Settings.speech_config() -> SpeechConfig(enabled, vad: SpeechVadConfig, audio_retention_enabled,
 audio_retention_seconds, audio_dir, capture_policy: SpeechCapturePolicyConfig(policy, deny_zone_ids,
 allow_zone_ids, unzoned_action), extraction_method, stt_engine, stt_language, stt_model_id, stt_model_cache_dir,
@@ -335,9 +342,10 @@ Retention: `run_recording_objects_retention` clears speech audio (summary key `s
   after extraction, on a policy skip, on queue overflow, and for queued utterances on `close()`. The scanner
   releases pins of discarded runs and unemitted utterances in its own `stop()`. Note `pin` floors the start at
   wall-clock now - 5 min, so pins only protect audio whose packet time is near wall time (true for GPS/NTP time).
-- **Shutdown.** `close()` stays sync (FusionNode calls it from `stop()` without awaiting): it cancels the workers,
-  releases queued pins and schedules `scanner.stop()` as a task on the running loop. `async aclose()` does the
-  same and awaits that stop (tests; a future FusionNode change can await it). No FusionNode edit was needed.
+- **Shutdown.** `close()` stays sync: it cancels the workers, releases queued pins and schedules `scanner.stop()`
+  as a task on the running loop. `async aclose()` (on every `SpeechPipeline`, including disabled/unavailable)
+  does the same and awaits that stop and the cancelled workers. `FusionNode.stop()` still calls `close()`;
+  switching it to `await self.speech_pipeline.aclose()` is the pending one-line hot-file change.
 - **STT (S2).** `stt_engine_factory=lambda: build_speech_to_text_engine_from_config(speech_config)`, called lazily
   in the STT worker thread on the first utterance (a build failure is remembered in `stt_engine_error`). Every
   engine result passes `checked_speech_to_text_result(result, clip_start_ns=, clip_end_ns=)`; a violation is

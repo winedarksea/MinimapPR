@@ -110,6 +110,10 @@ class ExtractedSpeechAudio:
     start_ns: int
     method: SpeechExtractionMethod
     notes: tuple[str, ...] = ()
+    # Track ids this extraction actively nulled (LCMV); () for methods that null
+    # nothing. The pipeline only stores a row when every policy-skipped talker
+    # overlapping the utterance is in here (privacy, see speech_utterance_pipeline).
+    nulled_track_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +185,9 @@ class SpeechPipeline(Protocol):
         """Classifier-trigger seam (routing ``speech_capture`` action); scanner pipelines may ignore it."""
 
     def close(self) -> None: ...
+
+    async def aclose(self) -> None:
+        """``close()`` plus awaiting every task it stopped (scanner, workers); preferred at shutdown."""
 
     def status(self) -> dict[str, object]: ...
 

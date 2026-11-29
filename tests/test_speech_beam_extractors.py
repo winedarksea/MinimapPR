@@ -147,6 +147,7 @@ async def test_lcmv_nulls_the_other_track_far_beyond_delay_and_sum():
     lcmv_sir, das_sir = _sir_db(lcmv_out.samples, signals), _sir_db(das_out.samples, signals)
     assert lcmv_out.method is SpeechExtractionMethod.LCMV_BEAM
     assert "nulled=trk-i" in lcmv_out.notes[0]
+    assert lcmv_out.nulled_track_ids == ("trk-i",) and das_out.nulled_track_ids == ()
     assert lcmv_sir >= 20.0, (lcmv_sir, das_sir)
     assert lcmv_sir - das_sir >= 15.0, (lcmv_sir, das_sir)
 
@@ -159,6 +160,22 @@ async def test_lcmv_reports_interferer_without_direction():
         _utterance(), SpeechExtractionScene(target=_attribution("trk-t", TARGET_POSITION_M), interferers=(blind,))
     )
     assert "interferer_without_direction:trk-blind" in extracted.notes
+    assert extracted.nulled_track_ids == ()  # the pipeline drops the row if trk-blind was policy-skipped
+
+
+async def test_lcmv_nulls_a_must_null_interferer_without_known_activity():
+    # A policy-skipped talker is nulled over the whole clip even with no
+    # activity intervals for it (privacy: tracked activity can have gaps).
+    signals = _scene_signals()
+    lcmv, _ = _extractor(LcmvBeamSpeechExtractor, signals["mix"])
+    scene = SpeechExtractionScene(
+        target=_attribution("trk-t", TARGET_POSITION_M),
+        interferers=(_attribution("trk-i", INTERFERER_POSITION_M),),
+        must_null_track_ids=frozenset({"trk-i"}),
+    )
+    extracted = await lcmv.extract_in_scene(_utterance(), scene)
+    assert extracted.nulled_track_ids == ("trk-i",)
+    assert _sir_db(extracted.samples, signals) >= 20.0
 
 
 @pytest.mark.parametrize("extractor_class", [DelayAndSumBeamSpeechExtractor, LcmvBeamSpeechExtractor])
