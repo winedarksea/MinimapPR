@@ -150,13 +150,19 @@ class RawRecordingStoreWriter:
         if self._state is RawStoreWriterState.CREATED:
             self._state = RawStoreWriterState.CLOSED
             return self.status()
+        # The timeout bounds the whole close (real time, not the injectable refresh
+        # clock): a writer stuck on I/O with a full queue must not hang the caller here.
+        deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
         while self._thread.is_alive():
             try:
                 self._queue.put(_CLOSE_SENTINEL, timeout=self._config.queue_poll_interval_seconds)
                 break
             except queue.Full:
-                continue
-        self._thread.join(timeout_seconds)
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"raw store writer {self.session_id} queue stayed full for {timeout_seconds} s"
+                    ) from None
+        self._thread.join(None if deadline is None else max(0.0, deadline - time.monotonic()))
         if self._thread.is_alive():
             raise TimeoutError(f"raw store writer {self.session_id} did not finish within {timeout_seconds} s")
         return self.status()
