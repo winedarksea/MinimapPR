@@ -1,431 +1,499 @@
-/// Offline MVDR (Minimum Variance Distortionless Response) beamformer for
-/// the Sirith tetrahedral array.
+/// Offline MVDR beamformer for one node's mic array (tetra default, any geometry).
+/// Accepts a trajectory of `(sample_offset, [x,y,z])` waypoints in the same
+/// node-local frame as the mic positions. Processing is an STFT (Hann, 50 %
+/// overlap, weighted overlap-add) where, per frame and per positive bin:
+/// - R is the spatial covariance averaged over a sliding window of frames
+///   centred on the current frame (`covariance_window_s`), so interferers that
+///   are active anywhere in the window get nulled;
+/// - R is diagonally loaded by `diagonal_loading_trace_relative * tr(R) / M`;
+/// - w = R^-1 d / (d^H R^-1 d) with d the far-field steering vector toward the
+///   (slew-limited) trajectory direction at the bin's signed frequency;
+/// - the negative-frequency half is the conjugate mirror, so output is real.
 ///
-/// This module is intentionally placed alongside `gcc_phat.rs` and
-/// `srp_phat.rs` so its spatial filter computations stay consistent with
-/// the live localization pipeline and remain independently testable.
-///
-/// Accepts a trajectory of `(sample_offset, [x,y,z])` waypoints from track
-/// history, processes 50 % overlapping Hann-windowed blocks, applies a
-/// first-order IIR steering slew-rate limiter (~180°/s), crossfades at block
-/// boundaries, and returns a clean mono track.
-///
-/// Track handoff rules:
-/// - New tracks: 100 ms linear fade-in from silence.
-/// - Inactive / gap: 100 ms linear fade-out; no bridging across silent spans.
-use std::f32::consts::PI;
+/// Track handoff: linear fade-in / fade-out of `fade_samples` (default 100 ms).
+use std::collections::VecDeque;
+use std::fmt;
 
-use num_complex::Complex32;
+use num_complex::{Complex32, Complex64};
 use rustfft::{FftDirection, FftPlanner};
+use serde::{Deserialize, Serialize};
 
-use crate::dsp_math::{hann_window, norm3, scale3};
 use crate::dsp_worker::SIRITH_MIC_POSITIONS_M;
+use minimappr_core::dsp_math::hann_window;
 
-const SPEED_OF_SOUND_MPS: f32 = 343.2;
-const REGULARIZATION: f32 = 1e-3;
+#[path = "render_mvdr_weights.rs"]
+mod render_mvdr_weights;
+use render_mvdr_weights::{
+    apply_beam_weights, centroid_relative_positions, diagonally_loaded_covariance,
+    far_field_steering_vector, mvdr_weights, signed_bin_frequency_hz, SpatialCovarianceMatrix,
+};
 
-// ── public API types ──────────────────────────────────────────────────────────
+#[cfg(test)]
+#[path = "render_mvdr_tests.rs"]
+mod render_mvdr_tests;
 
-/// A single trajectory waypoint: (sample offset from recording start, xyz).
+// ── configuration ────────────────────────────────────────────────────────────
+
+/// Operational constants of the renderer. Request-level overrides live in
+/// `MvdrRenderOptions`; these are the documented defaults behind them.
+#[derive(Clone, Copy, Debug)]
+pub struct MvdrRenderConfig {
+    /// STFT frame length (samples); hop is half of it.
+    pub stft_frame_samples: usize,
+    pub speed_of_sound_mps: f64,
+    /// Default trace-relative loading. The covariance always contains the
+    /// target (no target-silent masking here), so the default sits at the
+    /// leak-robust end (Wave 0 probe C: 1e-3 cancels a leaking target under
+    /// steering mismatch; 1e-2..1e-1 does not).
+    pub default_diagonal_loading_trace_relative: f64,
+    /// Absolute loading floor; only reached for (near-)silent bins.
+    pub absolute_loading_floor: f64,
+    /// Default sliding covariance window length (seconds).
+    pub default_covariance_window_s: f64,
+    /// First-order steering slew-limiter cutoff and the clamp on its alpha.
+    pub steering_slew_cutoff_hz: f64,
+    pub steering_slew_alpha_min: f64,
+    pub steering_slew_alpha_max: f64,
+    /// Default fade-in / fade-out duration (seconds).
+    pub default_fade_s: f64,
+}
+
+pub const MVDR_RENDER_CONFIG: MvdrRenderConfig = MvdrRenderConfig {
+    stft_frame_samples: 512,
+    speed_of_sound_mps: 343.2,
+    default_diagonal_loading_trace_relative: 1e-2,
+    absolute_loading_floor: 1e-12,
+    default_covariance_window_s: 0.5,
+    steering_slew_cutoff_hz: 0.5,
+    steering_slew_alpha_min: 0.01,
+    steering_slew_alpha_max: 0.5,
+    default_fade_s: 0.1,
+};
+
+// ── public API types ─────────────────────────────────────────────────────────
+
+/// A single trajectory waypoint: (sample offset from recording start, xyz in
+/// the node-local frame of the mic positions).
 #[derive(Clone, Debug)]
 pub struct TrajectoryWaypoint {
     pub sample_offset: usize,
     pub position_m: [f32; 3],
 }
 
+/// Optional per-request overrides. All `None` reproduces the legacy wire
+/// contract (4-channel Sirith tetra) with the `MVDR_RENDER_CONFIG` defaults.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct MvdrRenderOptions {
+    /// Node-local mic positions (metres), one per channel, channel order.
+    /// Default: `SIRITH_MIC_POSITIONS_M` (requires exactly 4 channels).
+    pub mic_positions_m: Option<Vec<[f32; 3]>>,
+    /// Diagonal loading as a fraction of tr(R)/M. Default 1e-2.
+    pub diagonal_loading_trace_relative: Option<f64>,
+    /// Sliding covariance window (seconds). Default 0.5 s.
+    pub covariance_window_s: Option<f64>,
+}
+
 /// Input to the MVDR render.
 pub struct MvdrRenderRequest {
-    /// Four channels of raw PCM samples (MK1..MK4), float32 normalised ±1.0.
-    /// All four slices must be the same length.
-    pub channels: [Vec<f32>; 4],
+    /// M channels of PCM (float32, ±1.0), all the same length.
+    pub channels: Vec<Vec<f32>>,
     pub sample_rate_hz: u32,
     /// Ordered trajectory waypoints covering the signal window.
     pub trajectory: Vec<TrajectoryWaypoint>,
-    /// Fade duration in samples.  Defaults to ~100 ms.
+    /// Fade duration in samples. Defaults to `default_fade_s`.
     pub fade_samples: Option<usize>,
+    pub options: MvdrRenderOptions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicGeometrySource {
+    Request,
+    SirithTetraDefault,
+}
+
+/// What the render actually used, so callers can tell a defaulted geometry
+/// or a floor-loaded (silent) region from a normal render.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MvdrRenderDiagnostics {
+    pub mic_geometry_source: MicGeometrySource,
+    pub diagonal_loading_trace_relative: f64,
+    pub covariance_window_frames: usize,
+    pub frames_rendered: usize,
+    /// Bins where tr(R) was so small the absolute floor set the loading.
+    pub bins_on_absolute_loading_floor: usize,
 }
 
 /// Mono output, same length as the input channels.
 pub struct MvdrRenderOutput {
     pub samples: Vec<f32>,
     pub sample_rate_hz: u32,
+    pub diagnostics: MvdrRenderDiagnostics,
 }
 
-// ── entry point ───────────────────────────────────────────────────────────────
+#[derive(Clone, Debug, PartialEq)]
+pub enum MvdrRenderError {
+    InvalidRequest(String),
+    /// Loaded covariance was not positive definite (non-finite input).
+    NumericalFailure {
+        frame: usize,
+        bin: usize,
+    },
+}
 
-/// Render with the fixed Sirith tetrahedral geometry.
-///
-/// Delegates to `render_mvdr_n` using `SIRITH_MIC_POSITIONS_M` as mic positions.
-/// Use `render_mvdr_n` directly when mic geometry differs from the tetrahedral array.
-pub fn render_mvdr(request: MvdrRenderRequest) -> MvdrRenderOutput {
-    render_mvdr_n(MvdrRenderRequestN {
-        channels: request.channels.into_iter().collect(),
-        mic_positions_m: SIRITH_MIC_POSITIONS_M.to_vec(),
+impl fmt::Display for MvdrRenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRequest(reason) => write!(f, "invalid MVDR request: {reason}"),
+            Self::NumericalFailure { frame, bin } => write!(
+                f,
+                "MVDR covariance not positive definite at frame {frame}, bin {bin} (non-finite input?)"
+            ),
+        }
+    }
+}
+
+// ── entry point ──────────────────────────────────────────────────────────────
+
+pub fn render_mvdr(request: MvdrRenderRequest) -> Result<MvdrRenderOutput, MvdrRenderError> {
+    render_mvdr_with_config(request, &MVDR_RENDER_CONFIG)
+}
+
+pub fn render_mvdr_with_config(
+    request: MvdrRenderRequest,
+    config: &MvdrRenderConfig,
+) -> Result<MvdrRenderOutput, MvdrRenderError> {
+    let plan = MvdrRenderPlan::validate(&request, config)?;
+    let (samples, frames_rendered, bins_on_absolute_loading_floor) =
+        render_stft_mvdr(&plan, &request.channels, None, &request.trajectory)?;
+    Ok(MvdrRenderOutput {
+        samples,
         sample_rate_hz: request.sample_rate_hz,
-        trajectory: request.trajectory,
-        fade_samples: request.fade_samples,
+        diagnostics: MvdrRenderDiagnostics {
+            mic_geometry_source: plan.mic_geometry_source,
+            diagonal_loading_trace_relative: plan.diagonal_loading_trace_relative,
+            covariance_window_frames: plan.covariance_window_frames,
+            frames_rendered,
+            bins_on_absolute_loading_floor,
+        },
     })
 }
 
-// ── helpers ───────────────────────────────────────────────────────────────────
+// ── validated render plan ────────────────────────────────────────────────────
 
-fn normalise_vec3(v: [f32; 3]) -> [f32; 3] {
-    let len = norm3(v);
-    if len < 1e-9 {
-        return [1.0, 0.0, 0.0];
-    }
-    scale3(v, 1.0 / len)
+pub(crate) struct MvdrRenderPlan {
+    config: MvdrRenderConfig,
+    sample_rate_hz: f64,
+    mic_positions_m: Vec<[f32; 3]>,
+    mic_geometry_source: MicGeometrySource,
+    diagonal_loading_trace_relative: f64,
+    covariance_window_frames: usize,
+    fade_samples: usize,
 }
 
-fn iir_slew(current: [f32; 3], target: [f32; 3], alpha: f32) -> [f32; 3] {
-    let t = normalise_vec3(target);
-    let blended = [
-        (1.0 - alpha) * current[0] + alpha * t[0],
-        (1.0 - alpha) * current[1] + alpha * t[1],
-        (1.0 - alpha) * current[2] + alpha * t[2],
-    ];
-    normalise_vec3(blended)
+impl MvdrRenderPlan {
+    pub(crate) fn validate(
+        request: &MvdrRenderRequest,
+        config: &MvdrRenderConfig,
+    ) -> Result<Self, MvdrRenderError> {
+        let invalid = |reason: String| Err(MvdrRenderError::InvalidRequest(reason));
+        let channel_count = request.channels.len();
+        if channel_count == 0 {
+            return invalid("no channels".into());
+        }
+        let n_samples = request.channels[0].len();
+        if request.channels.iter().any(|ch| ch.len() != n_samples) {
+            return invalid("all channels must have equal length".into());
+        }
+        if request.sample_rate_hz == 0 {
+            return invalid("sample_rate_hz must be > 0".into());
+        }
+        let (mic_positions_m, mic_geometry_source) = match &request.options.mic_positions_m {
+            Some(positions) => (positions.clone(), MicGeometrySource::Request),
+            None => (
+                SIRITH_MIC_POSITIONS_M.to_vec(),
+                MicGeometrySource::SirithTetraDefault,
+            ),
+        };
+        if mic_positions_m.len() != channel_count {
+            return invalid(format!(
+                "{channel_count} channels but {} mic positions ({mic_geometry_source:?})",
+                mic_positions_m.len()
+            ));
+        }
+        if mic_positions_m.iter().flatten().any(|v| !v.is_finite()) {
+            return invalid("mic_positions_m must be finite".into());
+        }
+        let diagonal_loading_trace_relative = request
+            .options
+            .diagonal_loading_trace_relative
+            .unwrap_or(config.default_diagonal_loading_trace_relative);
+        if !(diagonal_loading_trace_relative > 0.0 && diagonal_loading_trace_relative.is_finite()) {
+            return invalid("diagonal_loading_trace_relative must be finite and > 0".into());
+        }
+        let covariance_window_s = request
+            .options
+            .covariance_window_s
+            .unwrap_or(config.default_covariance_window_s);
+        if !(covariance_window_s > 0.0 && covariance_window_s.is_finite()) {
+            return invalid("covariance_window_s must be finite and > 0".into());
+        }
+        if n_samples > 0 && request.trajectory.is_empty() {
+            return invalid("trajectory must contain at least one waypoint".into());
+        }
+        let sample_rate_hz = request.sample_rate_hz as f64;
+        let hop = (config.stft_frame_samples / 2) as f64;
+        let covariance_window_frames =
+            ((covariance_window_s * sample_rate_hz / hop).round() as usize).max(1);
+        let fade_samples = request
+            .fade_samples
+            .unwrap_or((config.default_fade_s * sample_rate_hz) as usize)
+            .max(1);
+        Ok(Self {
+            config: *config,
+            sample_rate_hz,
+            mic_positions_m,
+            mic_geometry_source,
+            diagonal_loading_trace_relative,
+            covariance_window_frames,
+            fade_samples,
+        })
+    }
 }
 
-/// Look up the steering direction at `sample` by linear interpolation between
-/// adjacent trajectory waypoints.
-fn waypoint_direction_at(traj: &[TrajectoryWaypoint], sample: usize) -> [f32; 3] {
-    if traj.is_empty() {
-        return [1.0, 0.0, 0.0];
+// ── trajectory helpers ───────────────────────────────────────────────────────
+
+fn unit_direction(v: [f64; 3]) -> Option<[f64; 3]> {
+    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    (length > 1e-9 && length.is_finite()).then(|| [v[0] / length, v[1] / length, v[2] / length])
+}
+
+/// Direction from the array centroid toward the trajectory position at
+/// `sample`, linearly interpolated between bracketing waypoints. A position
+/// sitting on the centroid has no direction (None); the caller keeps steering
+/// where it was.
+fn waypoint_direction_at(
+    trajectory: &[TrajectoryWaypoint],
+    sample: usize,
+    centroid: [f64; 3],
+) -> Option<[f64; 3]> {
+    let relative = |p: [f32; 3]| {
+        [
+            p[0] as f64 - centroid[0],
+            p[1] as f64 - centroid[1],
+            p[2] as f64 - centroid[2],
+        ]
+    };
+    let first = trajectory.first()?;
+    let last = trajectory.last()?;
+    if trajectory.len() == 1 || sample <= first.sample_offset {
+        return unit_direction(relative(first.position_m));
     }
-    if traj.len() == 1 || sample <= traj[0].sample_offset {
-        return normalise_vec3(traj[0].position_m);
+    if sample >= last.sample_offset {
+        return unit_direction(relative(last.position_m));
     }
-    if sample >= traj[traj.len() - 1].sample_offset {
-        return normalise_vec3(traj[traj.len() - 1].position_m);
-    }
-    // Binary search for bracketing waypoints.
-    let idx = traj.partition_point(|wp| wp.sample_offset <= sample);
-    let prev = &traj[idx - 1];
-    let next = &traj[idx];
-    let span = (next.sample_offset - prev.sample_offset) as f32;
-    let t = (sample - prev.sample_offset) as f32 / span.max(1.0);
-    let p = prev.position_m;
-    let n = next.position_m;
-    let interp = [
+    let idx = trajectory.partition_point(|wp| wp.sample_offset <= sample);
+    let (prev, next) = (&trajectory[idx - 1], &trajectory[idx]);
+    let span = (next.sample_offset - prev.sample_offset).max(1) as f64;
+    let t = (sample - prev.sample_offset) as f64 / span;
+    let (p, n) = (relative(prev.position_m), relative(next.position_m));
+    unit_direction([
         p[0] + t * (n[0] - p[0]),
         p[1] + t * (n[1] - p[1]),
         p[2] + t * (n[2] - p[2]),
+    ])
+}
+
+fn slew_toward(current: [f64; 3], target: [f64; 3], alpha: f64) -> [f64; 3] {
+    let blended = [
+        (1.0 - alpha) * current[0] + alpha * target[0],
+        (1.0 - alpha) * current[1] + alpha * target[1],
+        (1.0 - alpha) * current[2] + alpha * target[2],
     ];
-    normalise_vec3(interp)
+    // An exact reversal blends to zero; snap to the target in that case.
+    unit_direction(blended).unwrap_or(target)
 }
 
-// ── N-channel generalized API ──────────────────────────────────────────────────
+// ── STFT MVDR core ───────────────────────────────────────────────────────────
 
-/// Input to the N-channel MVDR render (M ≥ 1 mics, arbitrary geometry).
-///
-/// The existing `MvdrRenderRequest` / `render_mvdr()` API is preserved for the
-/// tetrahedral 4-mic case.  Use this struct when working with distributed node
-/// clusters or non-tetrahedral arrays.
-pub struct MvdrRenderRequestN {
-    /// M channels of raw PCM (float32, ±1.0), each the same length.
-    pub channels: Vec<Vec<f32>>,
-    /// Centroid-relative mic positions, one per channel.  Length == channels.len().
-    pub mic_positions_m: Vec<[f32; 3]>,
-    pub sample_rate_hz: u32,
-    pub trajectory: Vec<TrajectoryWaypoint>,
-    pub fade_samples: Option<usize>,
+/// Windowed spectrum of one frame, positive bins only, laid out [bin * M + ch].
+fn positive_bin_frame_spectrum(
+    channels: &[Vec<f32>],
+    frame_start: usize,
+    window: &[f32],
+    fft: &dyn rustfft::Fft<f32>,
+) -> Vec<Complex64> {
+    let frame_len = window.len();
+    let positive_bins = frame_len / 2 + 1;
+    let channel_count = channels.len();
+    let mut spectrum = vec![Complex64::new(0.0, 0.0); positive_bins * channel_count];
+    let mut buffer = vec![Complex32::new(0.0, 0.0); frame_len];
+    for (ch, samples) in channels.iter().enumerate() {
+        for (i, slot) in buffer.iter_mut().enumerate() {
+            let sample = samples.get(frame_start + i).copied().unwrap_or(0.0);
+            *slot = Complex32::new(sample * window[i], 0.0);
+        }
+        fft.process(&mut buffer);
+        for bin in 0..positive_bins {
+            let value = buffer[bin];
+            spectrum[bin * channel_count + ch] = Complex64::new(value.re as f64, value.im as f64);
+        }
+    }
+    spectrum
 }
 
-/// N-channel MVDR render using arbitrary mic geometry.
-///
-/// Produces the same mono output as `render_mvdr()` but accepts M mics instead
-/// of the fixed tetrahedral 4.  The tetrahedral case is the M=4 special case.
-pub fn render_mvdr_n(request: MvdrRenderRequestN) -> MvdrRenderOutput {
-    let m = request.channels.len().min(request.mic_positions_m.len());
-    if m == 0 {
-        return MvdrRenderOutput {
-            samples: vec![],
-            sample_rate_hz: request.sample_rate_hz,
-        };
-    }
-    let n_samples = request.channels[0].len();
-    for ch in &request.channels {
-        assert_eq!(ch.len(), n_samples, "all channels must have equal length");
-    }
+/// Core renderer. Weights come from the covariance of `covariance_channels`;
+/// they are applied to `render_channels` when given (tests use this to push
+/// target-only / interferer-only signals through mixture-derived weights),
+/// otherwise to `covariance_channels`. Returns (samples, frames, floor bins).
+pub(crate) fn render_stft_mvdr(
+    plan: &MvdrRenderPlan,
+    covariance_channels: &[Vec<f32>],
+    render_channels: Option<&[Vec<f32>]>,
+    trajectory: &[TrajectoryWaypoint],
+) -> Result<(Vec<f32>, usize, usize), MvdrRenderError> {
+    let n_samples = covariance_channels[0].len();
     if n_samples == 0 {
-        return MvdrRenderOutput {
-            samples: vec![],
-            sample_rate_hz: request.sample_rate_hz,
-        };
+        return Ok((Vec::new(), 0, 0));
     }
+    let config = &plan.config;
+    let frame_len = config.stft_frame_samples;
+    let hop = frame_len / 2;
+    let positive_bins = frame_len / 2 + 1;
+    let channel_count = covariance_channels.len();
+    let window = hann_window(frame_len);
+    let mut planner = FftPlanner::<f32>::new();
+    let fft = planner.plan_fft(frame_len, FftDirection::Forward);
+    let ifft = planner.plan_fft(frame_len, FftDirection::Inverse);
+    let (centered_positions, centroid) = centroid_relative_positions(&plan.mic_positions_m);
 
-    let sr = request.sample_rate_hz as f32;
-    let fade_len = request.fade_samples.unwrap_or((0.1 * sr) as usize).max(1);
-    let block_size = 512_usize;
-    let hop = block_size / 2;
+    let half_window = plan.covariance_window_frames / 2;
+    let frame_count = n_samples.div_ceil(hop);
+    let mut covariance_sums = vec![SpatialCovarianceMatrix::zeros(channel_count); positive_bins];
+    let mut frames_in_window: VecDeque<(usize, Vec<Complex64>)> = VecDeque::new();
+    let mut next_frame_to_add = 0usize;
+
+    let slew_alpha = (1.0
+        - (-2.0 * std::f64::consts::PI * config.steering_slew_cutoff_hz * hop as f64
+            / plan.sample_rate_hz)
+            .exp())
+    .clamp(
+        config.steering_slew_alpha_min,
+        config.steering_slew_alpha_max,
+    );
+    let mut current_direction = trajectory
+        .iter()
+        .find_map(|wp| waypoint_direction_at(std::slice::from_ref(wp), 0, centroid))
+        .ok_or_else(|| {
+            MvdrRenderError::InvalidRequest("every waypoint sits on the array centroid".into())
+        })?;
 
     let mut output = vec![0.0f32; n_samples];
-    let mut norm = vec![0.0f32; n_samples];
-    let window = hann_window(block_size);
+    let mut window_energy = vec![0.0f32; n_samples];
+    let mut bins_on_absolute_loading_floor = 0usize;
+    let mut full_spectrum = vec![Complex32::new(0.0, 0.0); frame_len];
+    let bin_slice = |bin: usize| bin * channel_count..(bin + 1) * channel_count;
 
-    thread_local! {
-        static PLANNER_N: std::cell::RefCell<FftPlanner<f32>> =
-            std::cell::RefCell::new(FftPlanner::new());
-    }
-    let (fft, ifft) = PLANNER_N.with(|planner| {
-        let mut p = planner.borrow_mut();
-        (
-            p.plan_fft(block_size, FftDirection::Forward),
-            p.plan_fft(block_size, FftDirection::Inverse),
-        )
-    });
-
-    let first_dir = if request.trajectory.is_empty() {
-        [1.0f32, 0.0, 0.0]
-    } else {
-        normalise_vec3(request.trajectory[0].position_m)
-    };
-    let mut current_dir = first_dir;
-    let alpha = (1.0 - (-2.0 * PI * 0.5 * (hop as f32 / sr)).exp()).clamp(0.01, 0.5);
-
-    let n_blocks = n_samples.div_ceil(hop);
-    for block_idx in 0..n_blocks {
-        let start = block_idx * hop;
-        let end = (start + block_size).min(n_samples);
-        let actual = end - start;
-
-        let target_dir = waypoint_direction_at(&request.trajectory, start + hop / 2);
-        current_dir = iir_slew(current_dir, target_dir, alpha);
-
-        let steering =
-            steering_vector_n(&current_dir, &request.mic_positions_m[..m], sr, block_size);
-
-        // Build frequency-domain multi-channel block [M × block_size].
-        let x_freq: Vec<Vec<Complex32>> = (0..m)
-            .map(|ch| {
-                let mut buf: Vec<Complex32> = (0..block_size)
-                    .map(|i| {
-                        let s = if start + i < n_samples {
-                            request.channels[ch][start + i] * window[i]
-                        } else {
-                            0.0
-                        };
-                        Complex32::new(s, 0.0)
-                    })
-                    .collect();
-                fft.process(&mut buf);
-                buf
-            })
-            .collect();
-
-        let mut beam_freq = vec![Complex32::ZERO; block_size];
-        for k in 0..block_size {
-            let x_k: Vec<Complex32> = (0..m).map(|ch| x_freq[ch][k]).collect();
-            let d_k: Vec<Complex32> = (0..m).map(|ch| steering[ch][k]).collect();
-            let w_k = mvdr_weight_scalar_n(&x_k, &d_k, REGULARIZATION);
-            beam_freq[k] = w_k
-                .iter()
-                .zip(x_k.iter())
-                .map(|(w, x)| w.conj() * x)
-                .fold(Complex32::ZERO, |a, v| a + v);
-        }
-
-        ifft.process(&mut beam_freq);
-        let scale = 1.0 / block_size as f32;
-        let is_first = block_idx == 0;
-        let is_last = block_idx + 1 >= n_blocks;
-        for i in 0..actual {
-            let mut sample = beam_freq[i].re * scale;
-            if is_first && i < fade_len {
-                sample *= i as f32 / fade_len as f32;
-            }
-            if is_last {
-                let rem = actual - i;
-                if rem < fade_len {
-                    sample *= rem as f32 / fade_len as f32;
-                }
-            }
-            output[start + i] += sample * window[i];
-            norm[start + i] += window[i] * window[i];
-        }
-    }
-
-    for (out, n) in output.iter_mut().zip(norm.iter()) {
-        if *n > 1e-6 {
-            *out /= n;
-        }
-    }
-    MvdrRenderOutput {
-        samples: output,
-        sample_rate_hz: request.sample_rate_hz,
-    }
-}
-
-/// Compute per-bin steering vectors d[channel][bin] for M mics with arbitrary geometry.
-fn steering_vector_n(
-    dir: &[f32; 3],
-    mic_positions: &[[f32; 3]],
-    sample_rate_hz: f32,
-    fft_size: usize,
-) -> Vec<Vec<Complex32>> {
-    mic_positions
-        .iter()
-        .map(|pos| {
-            let delay_s =
-                -(pos[0] * dir[0] + pos[1] * dir[1] + pos[2] * dir[2]) / SPEED_OF_SOUND_MPS;
-            let delay_samples = delay_s * sample_rate_hz;
-            (0..fft_size)
-                .map(|k| {
-                    let phase = -2.0 * PI * (k as f32 / fft_size as f32) * delay_samples;
-                    Complex32::new(phase.cos(), phase.sin())
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// Compute scalar MVDR weight vector for one frequency bin (M-channel generalisation).
-fn mvdr_weight_scalar_n(x: &[Complex32], d: &[Complex32], reg: f32) -> Vec<Complex32> {
-    let m = x.len().min(d.len());
-    if m == 0 {
-        return Vec::new();
-    }
-    let reg_inv = 1.0 / reg;
-    let xhd: Complex32 = x[..m]
-        .iter()
-        .zip(d[..m].iter())
-        .map(|(xi, di)| xi.conj() * di)
-        .sum();
-    let xhx_reg: Complex32 = x[..m]
-        .iter()
-        .map(|xi| reg_inv * xi.norm_sqr())
-        .fold(Complex32::ZERO, |a, v| a + Complex32::new(v, 0.0));
-    let denom_inv = 1.0 / (Complex32::new(1.0, 0.0) + xhx_reg);
-    let xhd_reg = reg_inv * xhd;
-    let mut r_inv_d: Vec<Complex32> = (0..m)
-        .map(|i| reg_inv * d[i] - x[i] * xhd_reg * denom_inv)
-        .collect();
-    let dhrid: Complex32 = d[..m]
-        .iter()
-        .zip(r_inv_d.iter())
-        .map(|(di, ri)| di.conj() * ri)
-        .sum();
-    let dhrid_safe = if dhrid.re.abs() < 1e-12 {
-        Complex32::new(1e-12, 0.0)
-    } else {
-        dhrid
-    };
-    for w in &mut r_inv_d {
-        *w /= dhrid_safe;
-    }
-    r_inv_d
-}
-
-// ── tests ─────────────────────────────────────────────────────────────────────
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn silence_channels(n: usize) -> [Vec<f32>; 4] {
-        std::array::from_fn(|_| vec![0.0f32; n])
-    }
-
-    fn tone_channels(freq_hz: f32, sr: u32, n: usize) -> [Vec<f32>; 4] {
-        let sr_f = sr as f32;
-        std::array::from_fn(|ch| {
-            let phase_offset = ch as f32 * 0.1;
-            (0..n)
-                .map(|i| (2.0 * PI * freq_hz * i as f32 / sr_f + phase_offset).sin() * 0.5)
-                .collect()
-        })
-    }
-
-    #[test]
-    fn empty_input_returns_empty() {
-        let result = render_mvdr(MvdrRenderRequest {
-            channels: silence_channels(0),
-            sample_rate_hz: 16_000,
-            trajectory: vec![],
-            fade_samples: None,
-        });
-        assert!(result.samples.is_empty());
-    }
-
-    #[test]
-    fn hann_window_matches_numpy_hanning_shape() {
-        let window = hann_window(8);
-        let expected = [
-            0.0_f32, 0.1882551, 0.6112605, 0.9504844, 0.9504844, 0.6112605, 0.1882551, 0.0,
-        ];
-
-        for (actual, expected) in window.iter().zip(expected.iter()) {
-            assert!(
-                (actual - expected).abs() < 1.0e-6,
-                "window sample mismatch: got {actual}, expected {expected}"
+    for frame in 0..frame_count {
+        let frame_start = frame * hop;
+        // Slide the covariance window to [frame - half, frame + half].
+        while next_frame_to_add < frame_count && next_frame_to_add <= frame + half_window {
+            let spectrum = positive_bin_frame_spectrum(
+                covariance_channels,
+                next_frame_to_add * hop,
+                &window,
+                fft.as_ref(),
             );
+            for (bin, sum) in covariance_sums.iter_mut().enumerate() {
+                sum.accumulate_outer_product(&spectrum[bin_slice(bin)], 1.0);
+            }
+            frames_in_window.push_back((next_frame_to_add, spectrum));
+            next_frame_to_add += 1;
+        }
+        while frames_in_window
+            .front()
+            .is_some_and(|(index, _)| index + half_window < frame)
+        {
+            let (_, spectrum) = frames_in_window.pop_front().expect("front checked");
+            for (bin, sum) in covariance_sums.iter_mut().enumerate() {
+                sum.accumulate_outer_product(&spectrum[bin_slice(bin)], -1.0);
+            }
+        }
+        let frames_averaged = frames_in_window.len() as f64;
+
+        if let Some(target) = waypoint_direction_at(trajectory, frame_start + hop / 2, centroid) {
+            current_direction = slew_toward(current_direction, target, slew_alpha);
+        }
+
+        let owned_render_spectrum;
+        let render_spectrum: &[Complex64] = match render_channels {
+            Some(channels) => {
+                owned_render_spectrum =
+                    positive_bin_frame_spectrum(channels, frame_start, &window, fft.as_ref());
+                &owned_render_spectrum
+            }
+            None => {
+                let offset = frame - frames_in_window.front().expect("window holds frame").0;
+                &frames_in_window[offset].1
+            }
+        };
+
+        for bin in 0..positive_bins {
+            let covariance = covariance_sums[bin].scaled(1.0 / frames_averaged);
+            let (loaded, floor_applied) = diagonally_loaded_covariance(
+                &covariance,
+                plan.diagonal_loading_trace_relative,
+                config.absolute_loading_floor,
+            );
+            bins_on_absolute_loading_floor += floor_applied as usize;
+            let frequency_hz = signed_bin_frequency_hz(bin, frame_len, plan.sample_rate_hz);
+            let steering = far_field_steering_vector(
+                current_direction,
+                &centered_positions,
+                frequency_hz,
+                config.speed_of_sound_mps,
+            );
+            let weights = mvdr_weights(&loaded, &steering)
+                .ok_or(MvdrRenderError::NumericalFailure { frame, bin })?;
+            let beam = apply_beam_weights(&weights, &render_spectrum[bin_slice(bin)]);
+            let beam32 = Complex32::new(beam.re as f32, beam.im as f32);
+            if bin == 0 || bin == frame_len / 2 {
+                // DC and Nyquist are their own mirror: real for a real signal.
+                full_spectrum[bin] = Complex32::new(beam32.re, 0.0);
+            } else {
+                full_spectrum[bin] = beam32;
+                full_spectrum[frame_len - bin] = beam32.conj();
+            }
+        }
+
+        ifft.process(&mut full_spectrum);
+        let inverse_scale = 1.0 / frame_len as f32;
+        let samples_in_frame = (n_samples - frame_start).min(frame_len);
+        for i in 0..samples_in_frame {
+            output[frame_start + i] += full_spectrum[i].re * inverse_scale * window[i];
+            window_energy[frame_start + i] += window[i] * window[i];
         }
     }
 
-    #[test]
-    fn silence_in_silence_out() {
-        let n = 4096;
-        let result = render_mvdr(MvdrRenderRequest {
-            channels: silence_channels(n),
-            sample_rate_hz: 16_000,
-            trajectory: vec![TrajectoryWaypoint {
-                sample_offset: 0,
-                position_m: [1.0, 0.0, 0.0],
-            }],
-            fade_samples: None,
-        });
-        assert_eq!(result.samples.len(), n);
-        let rms: f32 = (result.samples.iter().map(|s| s * s).sum::<f32>() / n as f32).sqrt();
-        assert!(rms < 1e-5, "silence in → near-silence out, got RMS {rms}");
-    }
-
-    #[test]
-    fn output_length_matches_input() {
-        for n in [512, 1024, 1600, 8000] {
-            let result = render_mvdr(MvdrRenderRequest {
-                channels: tone_channels(440.0, 16_000, n),
-                sample_rate_hz: 16_000,
-                trajectory: vec![
-                    TrajectoryWaypoint {
-                        sample_offset: 0,
-                        position_m: [1.0, 0.0, 0.0],
-                    },
-                    TrajectoryWaypoint {
-                        sample_offset: n / 2,
-                        position_m: [0.0, 1.0, 0.0],
-                    },
-                ],
-                fade_samples: Some(160),
-            });
-            assert_eq!(result.samples.len(), n, "output length mismatch for n={n}");
+    for (sample, energy) in output.iter_mut().zip(&window_energy) {
+        if *energy > 1e-6 {
+            *sample /= energy;
         }
     }
+    apply_track_fades(&mut output, plan.fade_samples);
+    Ok((output, frame_count, bins_on_absolute_loading_floor))
+}
 
-    #[test]
-    fn steering_slew_does_not_produce_nan() {
-        let n = 16_000;
-        // Waypoints that jump abruptly — should be smoothed by IIR.
-        let trajectory = (0..20)
-            .map(|i| TrajectoryWaypoint {
-                sample_offset: i * (n / 20),
-                position_m: if i % 2 == 0 {
-                    [1.0, 0.0, 0.0]
-                } else {
-                    [-1.0, 0.0, 0.0]
-                },
-            })
-            .collect();
-
-        let result = render_mvdr(MvdrRenderRequest {
-            channels: tone_channels(800.0, 16_000, n),
-            sample_rate_hz: 16_000,
-            trajectory,
-            fade_samples: None,
-        });
-        assert!(
-            result.samples.iter().all(|s| s.is_finite()),
-            "output contains NaN or Inf"
-        );
+/// Linear fade-in from silence and fade-out to silence at the render edges.
+fn apply_track_fades(samples: &mut [f32], fade_samples: usize) {
+    let total = samples.len();
+    for (i, sample) in samples.iter_mut().enumerate() {
+        if i < fade_samples {
+            *sample *= i as f32 / fade_samples as f32;
+        }
+        let remaining = total - i;
+        if remaining < fade_samples {
+            *sample *= remaining as f32 / fade_samples as f32;
+        }
     }
 }

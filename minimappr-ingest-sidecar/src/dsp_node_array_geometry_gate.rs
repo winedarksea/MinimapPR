@@ -6,7 +6,7 @@
 use super::*;
 use crate::srp_phat::HalfSpace;
 
-/// Largest mic array the spatial pipeline (SRP-PHAT / GCC-PHAT / render_mvdr_n)
+/// Largest mic array the spatial pipeline (SRP-PHAT / GCC-PHAT / render_mvdr)
 /// runs on. Sirith Planar (5 mics) fits; anything larger takes the omni fallback.
 pub(crate) const MAX_SPATIAL_CHANNELS: usize = 8;
 /// Minimum out-of-collinearity span (metres) a >4-mic array needs before the

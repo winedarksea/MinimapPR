@@ -69,7 +69,9 @@ use ingest_backend::{
 };
 use journal_reader::JournalPayloadHandle;
 use leases::{PinKind, PinLeaseRequest, PinTargetKind};
-use render_mvdr::{render_mvdr, MvdrRenderRequest, TrajectoryWaypoint};
+use render_mvdr::{
+    render_mvdr, MvdrRenderDiagnostics, MvdrRenderOptions, MvdrRenderRequest, TrajectoryWaypoint,
+};
 use serde::{Deserialize, Serialize};
 use spatial_audio::{encode_ambisonics, AmbisonicsProfile, AmbisonicsRenderRequest};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, RwLock, Semaphore};
@@ -1820,11 +1822,15 @@ fn replay_gap_sse_event(
 
 #[derive(Deserialize)]
 struct MvdrRequest {
-    /// Four channels, each a Vec<f32> of equal length (float32, ±1.0).
-    channels: [Vec<f32>; 4],
+    /// M channels (4 for the default tetra), equal length (float32, ±1.0).
+    channels: Vec<Vec<f32>>,
     sample_rate_hz: u32,
     trajectory: Vec<MvdrWaypointDto>,
     fade_samples: Option<usize>,
+    // Optional overrides; defaults documented on `MvdrRenderOptions`.
+    mic_positions_m: Option<Vec<[f32; 3]>>,
+    diagonal_loading_trace_relative: Option<f64>,
+    covariance_window_s: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -1837,6 +1843,7 @@ struct MvdrWaypointDto {
 struct MvdrResponse {
     samples: Vec<f32>,
     sample_rate_hz: u32,
+    diagnostics: MvdrRenderDiagnostics,
 }
 
 #[derive(Deserialize)]
@@ -1845,6 +1852,10 @@ struct MvdrFileRequest {
     output_wav_path: PathBuf,
     trajectory: Vec<MvdrWaypointDto>,
     fade_samples: Option<usize>,
+    // Optional overrides; defaults documented on `MvdrRenderOptions`.
+    mic_positions_m: Option<Vec<[f32; 3]>>,
+    diagonal_loading_trace_relative: Option<f64>,
+    covariance_window_s: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -1852,6 +1863,7 @@ struct MvdrFileResponse {
     output_wav_path: PathBuf,
     sample_rate_hz: u32,
     samples_per_channel: usize,
+    diagnostics: MvdrRenderDiagnostics,
 }
 
 #[derive(Deserialize)]
@@ -1883,34 +1895,33 @@ async fn render_mvdr_endpoint(Json(request): Json<MvdrRequest>) -> Response {
         })
         .collect();
 
-    let output = render_mvdr(MvdrRenderRequest {
+    let output = match render_mvdr(MvdrRenderRequest {
         channels: request.channels,
         sample_rate_hz: request.sample_rate_hz,
         trajectory: waypoints,
         fade_samples: request.fade_samples,
-    });
+        options: MvdrRenderOptions {
+            mic_positions_m: request.mic_positions_m,
+            diagonal_loading_trace_relative: request.diagonal_loading_trace_relative,
+            covariance_window_s: request.covariance_window_s,
+        },
+    }) {
+        Ok(output) => output,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
 
     Json(MvdrResponse {
         samples: output.samples,
         sample_rate_hz: output.sample_rate_hz,
+        diagnostics: output.diagnostics,
     })
     .into_response()
 }
 
 async fn render_mvdr_file_endpoint(Json(request): Json<MvdrFileRequest>) -> Response {
-    let (channels_vec, sample_rate_hz) = match read_wav_any_channels_f32(&request.input_wav_path) {
+    let (channels, sample_rate_hz) = match read_wav_any_channels_f32(&request.input_wav_path) {
         Ok(value) => value,
         Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
-    };
-    let channels: [Vec<f32>; 4] = match channels_vec.try_into() {
-        Ok(channels) => channels,
-        Err(channels) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                format!("MVDR expects 4 channels, got {}", channels.len()),
-            )
-                .into_response()
-        }
     };
     let waypoints = request
         .trajectory
@@ -1920,12 +1931,21 @@ async fn render_mvdr_file_endpoint(Json(request): Json<MvdrFileRequest>) -> Resp
             position_m: wp.position_m,
         })
         .collect();
-    let output = render_mvdr(MvdrRenderRequest {
+    // Channel count is validated against the (request or default) geometry.
+    let output = match render_mvdr(MvdrRenderRequest {
         channels,
         sample_rate_hz,
         trajectory: waypoints,
         fade_samples: request.fade_samples,
-    });
+        options: MvdrRenderOptions {
+            mic_positions_m: request.mic_positions_m,
+            diagonal_loading_trace_relative: request.diagonal_loading_trace_relative,
+            covariance_window_s: request.covariance_window_s,
+        },
+    }) {
+        Ok(output) => output,
+        Err(error) => return (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    };
     if let Err(error) = write_wav_mono_f32(
         &request.output_wav_path,
         &output.samples,
@@ -1941,6 +1961,7 @@ async fn render_mvdr_file_endpoint(Json(request): Json<MvdrFileRequest>) -> Resp
         output_wav_path: request.output_wav_path,
         sample_rate_hz: output.sample_rate_hz,
         samples_per_channel: output.samples.len(),
+        diagnostics: output.diagnostics,
     })
     .into_response()
 }
