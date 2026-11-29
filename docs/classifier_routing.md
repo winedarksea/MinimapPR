@@ -105,14 +105,20 @@ cadence solve also sends a short clip with `clip_kind = continuous`:
 
 - The clip is the continuous policy's `classifier_clip_seconds` (2 s). It ends
   at the end of the frame the cadence fired on, so its audio is already
-  buffered and the label is not held back.
+  buffered and the label is not held back. Both ingest paths centre the
+  cadence solve half the policy's `solve_window_seconds` (0.25 s) before that
+  frame end, so the clip ends where the solve window ends.
 - `classifier_continuous_clip_min_interval_seconds` (default 2 s) limits the
   rate to one clip per gate per interval. The helper sees one short clip per
   interval, not one per cadence solve.
 - The clip repeats the cadence solve (same `solve_id`). Its label attaches to
   the track the cadence fix updated, which turns the track from provisional to
-  labelled. A cadence fix never starts a track. If no track exists yet, the
-  labelled detection goes through the normal classified-detection path.
+  labelled. A cadence fix never starts a track, and neither does its clip's
+  label: if the fix reached no track, the label starts nothing (the
+  continuous family's `may_start_track` is false). Exception: with
+  `live_track_provisional_tracks_visible_enabled` a cadence fix may start a
+  provisional (hidden, unlabelled) track, which its clip's label then reveals
+  (`core/solve_track_start_policy.py`).
 - The classifier helper (Rust sidecar) and Python direct ingest both run these
   clips through the `continuous_clip` context
   (`minimappr/classifiers/clip_kind_routing.py`). Survey renders and event

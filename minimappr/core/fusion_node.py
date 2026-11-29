@@ -1990,8 +1990,11 @@ class FusionNode:
     async def _classify_and_attribute_localized(self, product: LocalizedCandidate) -> ClassifiedResult | None:
         """Beamformed classification of one localized product (a point network's
         aligned clearest-node clip instead, P7), then onset attribution."""
-        # The family's pooling (impulse: max_over_frames) covers the point-node clip too.
-        with product_score_pooling_override(product.classification_score_pooling_request):
+        # The family's pooling (impulse: max_over_frames) and the clip kind's routing
+        # context (plan 3E: continuous_clip) cover the point-node clip too.
+        with product_score_pooling_override(product.classification_score_pooling_request), classifier_clip_kind_scope(
+            python_direct_classifier_clip_kind(product)
+        ):
             localized = await classify_python_ingest_call(
                 self, product, default_classification=lambda: self._classify_beamformed_render(product)
             )
@@ -2019,9 +2022,7 @@ class FusionNode:
 
     async def _classify_beamformed_render(self, product: LocalizedCandidate) -> ClassifiedResult | None:
         branch = product.localization_branch
-        with product_score_pooling_override(product.classification_score_pooling_request), classifier_clip_kind_scope(
-            python_direct_classifier_clip_kind(product)
-        ):
+        with product_score_pooling_override(product.classification_score_pooling_request):
             localized = await self._classification_orchestrator.classify_beamformed_only(
                 sample_rate_hz=product.candidate.sample_rate_hz,
                 capability_tier=branch.capability_tier,

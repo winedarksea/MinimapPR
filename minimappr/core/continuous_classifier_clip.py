@@ -15,9 +15,8 @@ fixture ``tests/fixtures/continuous_classifier_clip_cases.json``):
 
 - span: the policy's ``classifier_clip_seconds`` ending at the end of the
   frame the cadence fired on: solve centre + half the window the centre was
-  placed with (Python ingest: the policy's ``solve_window_seconds``,
-  ``ContinuousSourceIngestFamily``; the sidecar: the global
-  ``localization_window_seconds``, its buffered placement). Trailing, unlike
+  placed with (both paths: the policy's ``solve_window_seconds``,
+  ``continuous_source_cadence_solve_center_time_ns``). Trailing, unlike
   an event clip: the source has been sounding since the cadence opened, so
   the newest audio is already buffered and the label is not held back
   waiting for a tail. The policy's ``classifier_clip_pre_onset_seconds`` does
@@ -81,7 +80,7 @@ class ContinuousClassifierClipConfig:
     enabled: bool
     min_interval_seconds: float
     # From the continuous-source policy (global Settings where it inherits);
-    # the Python cadence centres its solve half this window before the frame end.
+    # both cadences centre their solve half this window before the frame end.
     placement_window_seconds: float
     clip_seconds: float
     score_pooling: ClassifierScorePooling

@@ -19,6 +19,10 @@ retract, on the tracker dropping or reaping the track, or after
 ``stale_after_seconds`` with no update (the tracker only ages tracks when a new
 fix arrives, so a target that flew out of range would otherwise linger).
 
+Rate limit: an update inside ``publish_min_interval_seconds`` of the last one
+is held back, and the removal sweep publishes the track's latest state once
+the interval has passed, so the last fix of a burst still reaches the map.
+
 Never blocks the caller: ``publish_track`` builds the payload (the tracker
 mutates ``TrackState`` in place, so it must be captured now) and appends it to
 a bounded drop-oldest buffer; one background task awaits the hub broadcast,
@@ -92,6 +96,8 @@ class _PublishedTrackRecord:
     # Last time a solve touched the track (published or rate-limited): the stale clock.
     last_touched_monotonic_s: float
     last_update_ns: int
+    # A rate-limited update not yet sent: the sweep publishes the latest state.
+    has_unsent_update: bool = False
 
 
 @dataclass(slots=True)
@@ -169,6 +175,7 @@ class LiveTrackPublisher:
             record.last_update_ns = int(track.last_seen_ns)
             within_interval = now_s - record.last_published_monotonic_s < self._config.publish_min_interval_seconds
             if within_interval and record.published_signature == signature:
+                record.has_unsent_update = True
                 self.counters.track_updates_rate_limited += 1
                 return
         self._published_tracks[track_id] = _PublishedTrackRecord(
@@ -191,7 +198,8 @@ class LiveTrackPublisher:
         self.counters.track_removals_published += 1
 
     def sweep_published_tracks(self) -> None:
-        """Remove published tracks the tracker dropped/reaped or no solve touched lately."""
+        """Remove published tracks the tracker dropped/reaped or no solve touched
+        lately; publish the held-back latest state of rate-limited ones."""
         if not self._published_tracks:
             return
         tracker = self._tracker_provider()
@@ -202,6 +210,11 @@ class LiveTrackPublisher:
                 self._publish_removal(track_id, TrackRemovalReason.DROPPED)
             elif now_s - record.last_touched_monotonic_s > self._config.stale_after_seconds:
                 self._publish_removal(track_id, TrackRemovalReason.STALE)
+            elif (
+                record.has_unsent_update
+                and now_s - record.last_published_monotonic_s >= self._config.publish_min_interval_seconds
+            ):
+                self._publish_track_state(track_id)
 
     # -- delivery -------------------------------------------------------------------
 

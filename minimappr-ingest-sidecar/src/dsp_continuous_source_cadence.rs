@@ -26,7 +26,10 @@
 //! gets an event classifier clip; with `classifier_continuous_clip_enabled`
 //! a rate-limited cadence solve gets a continuous clip instead (plan 3E,
 //! `dsp_continuous_classifier_clip`). Python's position observation lets a
-//! cadence solve update a track but never start one.
+//! cadence solve update a track but not start one (a provisional one only
+//! with `live_track_provisional_tracks_visible_enabled`). The solve window is
+//! the policy's `solve_window_seconds` ending at the frame
+//! (`continuous_source_cadence_solve_center_time_ns`, as Python places it).
 
 use std::collections::HashMap;
 

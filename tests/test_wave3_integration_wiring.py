@@ -140,25 +140,18 @@ async def test_a_clipped_cadence_solve_classifies_the_trailing_clip(tmp_path: Pa
         await storage.close()
 
 
-async def test_beamformed_classification_runs_under_the_product_clip_kind(tmp_path: Path, monkeypatch) -> None:
+async def test_localized_classification_runs_under_the_product_clip_kind(tmp_path: Path, monkeypatch) -> None:
     fusion, storage = await _fusion(tmp_path)
     seen_clip_kinds: list[ClassifierClipKind] = []
 
-    async def classify_beamformed_only(**kwargs):
+    async def classify_call(host, product, *, default_classification):
         seen_clip_kinds.append(current_classifier_clip_kind())
         return None
 
-    monkeypatch.setattr(fusion._classification_orchestrator, "classify_beamformed_only", classify_beamformed_only)
+    monkeypatch.setattr("minimappr.core.fusion_node.classify_python_ingest_call", classify_call)
     try:
         for cadence in (True, False):
-            product = _product(cadence=cadence)
-            product.localization_branch = SimpleNamespace(
-                capability_tier=None, localization_position_m=(0.0, 0.0, 0.0), alias_cutoff_hz=None
-            )
-            try:
-                await fusion._classify_beamformed_render(product)
-            except (AttributeError, TypeError):
-                pass  # only the scope around the classifier call matters here
+            assert await fusion._classify_and_attribute_localized(_product(cadence=cadence)) is None
         assert seen_clip_kinds == [ClassifierClipKind.CONTINUOUS, ClassifierClipKind.SURVEY]
     finally:
         await storage.close()

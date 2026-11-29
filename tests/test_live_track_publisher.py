@@ -145,6 +145,30 @@ async def test_updates_for_one_track_are_rate_limited_by_config() -> None:
     harness.close()
 
 
+async def test_the_sweep_publishes_the_last_rate_limited_update_of_a_burst() -> None:
+    harness = _Harness(provisional_visible=True)
+    await harness.observe("evt-1", (10.0, 0.0, 2.0))
+    await harness.observe("evt-2", (10.1, 0.0, 2.0), event_time_ns=T0_NS + 100_000_000)
+    harness.clock.now_s += RATE_LIMIT_SECONDS / 2
+    await harness.observe("evt-3", (10.2, 0.0, 2.0), event_time_ns=T0_NS + 200_000_000)
+    assert len(harness.of_type("track_update")) == 2  # evt-3 held back
+
+    harness.publisher.sweep_published_tracks()  # still inside the interval: nothing
+    await harness.publisher.flush()
+    assert len(harness.of_type("track_update")) == 2
+
+    harness.clock.now_s += RATE_LIMIT_SECONDS
+    harness.publisher.sweep_published_tracks()
+    await harness.publisher.flush()
+    updates = harness.of_type("track_update")
+    assert len(updates) == 3
+    assert updates[-1]["last_update_ns"] == T0_NS + 200_000_000  # the held-back fix reached the map
+    harness.publisher.sweep_published_tracks()  # sent once only
+    await harness.publisher.flush()
+    assert len(harness.of_type("track_update")) == 3
+    harness.close()
+
+
 async def test_retracted_provisional_track_is_removed_from_the_live_map() -> None:
     harness = _Harness(provisional_visible=True)
     await harness.observe("evt-noise", (5.0, 5.0, 1.0))
