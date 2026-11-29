@@ -80,10 +80,12 @@ def test_catalog_matches_scenario_files_and_marks_special_scenes():
     on_disk = {path.stem for path in SEPARATION_SCENARIO_DIRECTORY.glob("*.toml")}
     assert on_disk == {scene.scene_id for scene in renderable_scenes()}
     assert scene_by_id("sep_two_birds_015deg").gating is SceneGating.REPORTED_NOT_GATED
+    assert scene_by_id("sep_two_birds_060deg_reverberant_room").gating is SceneGating.GATED
     pending = [scene for scene in SEPARATION_SCENE_CATALOG if scene.gating is SceneGating.PENDING]
-    assert pending and all(scene.pending_reason and not scene.scenario_path.exists() for scene in pending)
-    with pytest.raises(ValueError, match="pending"):
-        select_scenes((pending[0].scene_id,))
+    assert all(scene.pending_reason and not scene.scenario_path.exists() for scene in pending)
+    if pending:
+        with pytest.raises(ValueError, match="pending"):
+            select_scenes((pending[0].scene_id,))
 
 
 def test_rendered_stems_sum_to_the_recorded_mixture(tmp_path):
