@@ -146,8 +146,8 @@ async def _mark_session_stale(storage, row: dict, *, now_ns: int) -> None:
     record.error = stale_error
     record.render_errors["pipeline"] = stale_error
     record.state = CaptureState.FAILED
-    # CaptureStopReason has no STALE member yet (contract change requested); the error carries it.
-    record.stop_reason = record.stop_reason or CaptureStopReason.ERROR.value
+    # A session stopped before it got stuck (e.g. operator, then a dead render) keeps its real reason.
+    record.stop_reason = record.stop_reason or CaptureStopReason.STALE.value
     record.end_time_ns = record.end_time_ns or now_ns
     await storage.upsert_capture_session(record)
 

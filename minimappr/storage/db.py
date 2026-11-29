@@ -3215,8 +3215,8 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, Transcript
                     work_dir, video_path, ambix_path, iamf_path, object_path, visual_path, youtube_path,
                     error, created_ns, capture_kind, calibration_manifest_path,
                     raw_store_path, render_status_json, manifest_path, object_count,
-                    render_backend, render_errors_json, stop_reason
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    render_backend, render_errors_json, stop_reason, render_audio_source
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     record.session_id,

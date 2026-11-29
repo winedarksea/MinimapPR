@@ -77,6 +77,7 @@ Constants: `EXPORT_FORMAT_{ADM,AMBIX,IAMF,STEMS,TRAJECTORIES,RAW}`, `OBJECT_RECO
 | `render_backend` | TEXT | `render_backend: str \| None` |
 | `render_errors_json` | TEXT NOT NULL DEFAULT '{}' | `render_errors: dict[str, str]` (format or `"pipeline"` -> error) |
 | `stop_reason` | TEXT | `stop_reason: str \| None` (`CaptureStopReason` value) |
+| `render_audio_source` | TEXT | `render_audio_source: str \| None` (where the render reads audio: live capture buffer or raw store, chosen at stop) |
 
 The record is the single source of truth: set fields on the record and call
 `Storage.upsert_capture_session(record)` (INSERT OR REPLACE writes every column).
@@ -109,7 +110,7 @@ Support modules: `api/capture_route_support.py` (`capture_pipeline_status/availa
 Convention: AmbiX ACN/SN3D; listener frame +X front, +Y left, +Z up; azimuth from +X towards +Y;
 time = packet audio time in ns.
 
-- Enums: `RenderStatus{pending,rendering,completed,failed,skipped}`, `CaptureStopReason{operator,max_duration,error}`,
+- Enums: `RenderStatus{pending,rendering,completed,failed,skipped}`, `CaptureStopReason{operator,max_duration,error,stale}`,
   `TrajectoryOrigin{offline_onset_localizer,live_track}`, `CovarianceTier{target_silent_frames,
   target_silent_frames_leak_robust,spatially_white}`, `DroppedNullReason{null_budget_exceeded,too_close_to_target}`.
 - `SourceDirectionSample(time_ns, node_local_azimuth_deg, node_local_elevation_deg, node_local_distance_m,

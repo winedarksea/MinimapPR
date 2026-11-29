@@ -13,7 +13,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 from minimappr.core.capture_session import CaptureSessionRecord
+from minimappr.core.capture_write_through import CaptureRenderAudioSource
 from minimappr.recording_render.render_types import RecordingSource
+
+
+class RawStoreRenderNotWiredError(RuntimeError):
+    """The session's audio is only complete in its raw store, which this render cannot read yet."""
 
 
 async def extract_capture_audio(
@@ -27,7 +32,17 @@ async def extract_capture_audio(
     IAMF recording is the only raw-audio disk exception. The real-time Rust
     ingest/DSP path remains memory-only, so Rust journal extraction is not
     available here.
+
+    A session whose ``render_audio_source`` is ``raw_store`` (the in-memory
+    mirror is incomplete, or gone) fails loudly: reading the raw store is R13's
+    wiring, and neither the truncated mirror nor the live rolling buffer may
+    stand in for it. The session fails with its raw store kept for re-render.
     """
+    if record.render_audio_source == CaptureRenderAudioSource.RAW_STORE.value:
+        raise RawStoreRenderNotWiredError(
+            f"session {record.session_id} must render from its raw store ({record.raw_store_path}); "
+            "raw-store rendering is not wired yet, raw audio kept for re-render"
+        )
     if record.capture_audio_buffer is not None:
         capture_buf = record.capture_audio_buffer
         sensor_ids = record.channel_sensor_ids

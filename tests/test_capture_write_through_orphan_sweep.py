@@ -113,7 +113,7 @@ async def test_stale_session_failed_orphans_deleted_owned_stores_kept(tmp_path, 
     stuck_row = await storage.get_capture_session("stuck")
     assert stuck_row["state"] == "failed"
     assert stuck_row["error"].startswith("stale")
-    assert stuck_row["stop_reason"] == "error"
+    assert stuck_row["stop_reason"] == "stale"
     assert stuck_row["raw_store_path"] == str(stuck)
     assert (await storage.get_capture_session("active"))["state"] == "recording"
 

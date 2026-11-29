@@ -20,6 +20,7 @@ RECORDING_SESSION_COLUMNS: dict[str, str] = {
     "render_backend": "TEXT",
     "render_errors_json": "TEXT NOT NULL DEFAULT '{}'",
     "stop_reason": "TEXT",
+    "render_audio_source": "TEXT",
 }
 
 
@@ -35,6 +36,7 @@ def recording_session_column_values(record: Any) -> tuple[object, ...]:
         getattr(record, "render_backend", None),
         json.dumps(dict(getattr(record, "render_errors", None) or {}), sort_keys=True),
         getattr(record, "stop_reason", None),
+        getattr(record, "render_audio_source", None),
     )
 
 

@@ -152,6 +152,7 @@ def _build_capture_manager(
 ) -> CaptureSessionManager:
     capture_manager = CaptureSessionManager()
     capture_manager.set_final_track_settle_seconds(settings.capture_final_tracks_settle_seconds)
+    capture_manager.set_object_recording_config_provider(settings.object_recording_config)
     iamf_pipeline = IamfPipeline(
         sidecar_url=sidecar_url,
         db_storage=storage,

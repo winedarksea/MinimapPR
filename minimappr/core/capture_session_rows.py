@@ -65,6 +65,7 @@ def capture_session_record_from_row(row: dict) -> CaptureSessionRecord:
         render_backend=row.get("render_backend"),
         render_errors=_json_string_mapping(row.get("render_errors_json")),
         stop_reason=row.get("stop_reason"),
+        render_audio_source=row.get("render_audio_source"),
     )
 
 

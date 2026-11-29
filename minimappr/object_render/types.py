@@ -46,6 +46,8 @@ class CaptureStopReason(StrEnum):
     OPERATOR = "operator"
     MAX_DURATION = "max_duration"
     ERROR = "error"
+    # Found stuck recording/rendering with no live capture manager (raw store orphan sweep).
+    STALE = "stale"
 
 
 class TrajectoryOrigin(StrEnum):
