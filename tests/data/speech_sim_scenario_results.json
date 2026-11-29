@@ -1,0 +1,1755 @@
+{
+  "scenes": [
+    {
+      "conditions": {
+        "vad_gain_+0db": {
+          "passes": {
+            "node_bearing/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 4,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "node_bearing": 4
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 4,
+                  "tier_node_bearing": 4
+                },
+                "pipeline": {
+                  "stt_calls": 4,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.45925860896079235,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tube. I wonder what the ginger-less shrivels that would just come alive or fail.",
+                    "mean_confidence": 0.5413836946360727,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.7391304347826086
+                  },
+                  "talker_b": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tube. I wonder what the ginger-less shrivels that would just come alive or fail. When or when or?",
+                    "mean_confidence": 0.4181960661231522,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.037037037037037
+                  }
+                }
+              },
+              "wall_seconds": 0.993
+            },
+            "node_bearing/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 4,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "node_bearing": 4
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 4,
+                  "tier_node_bearing": 4
+                },
+                "pipeline": {
+                  "stt_calls": 4,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.6290470883813569,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I had for beauty, but was scarce adjusted in the tomb. I wondered what the entire church was playing, which was fun for my orphels.",
+                    "mean_confidence": 0.5106520048592406,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6086956521739131
+                  },
+                  "talker_b": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tomb. I wondered more than when he was a child. That would just come alive or fail soon. Well,",
+                    "mean_confidence": 0.688244630142415,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.0
+                  }
+                }
+              },
+              "wall_seconds": 1.466
+            },
+            "node_bearing/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 4,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 4,
+                "tier_counts": {
+                  "node_bearing": 4
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 4,
+                  "tier_node_bearing": 4
+                },
+                "pipeline": {
+                  "stt_calls": 4,
+                  "transcripts_stored": 4,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.5740247016093559,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "For beauty, what was scarce suggested in the tomb, and one girl, one who died as a true lion, was lame, and in a joining of her mind, old bales.",
+                    "mean_confidence": 0.6323489358683074,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.8695652173913043
+                  },
+                  "talker_b": {
+                    "hypothesis": "For beauty, foam scarce adjusted in the tomb, I wondered overly as a cloud that floats in high o'er bales. No. Well,",
+                    "mean_confidence": 0.5545832901897054,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 3,
+                    "wer": 1.0
+                  }
+                }
+              },
+              "wall_seconds": 3.235
+            },
+            "node_only/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": null,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 0,
+                "primary_attribution_accuracy": null,
+                "rows": 2,
+                "tier_counts": {
+                  "node_only": 3
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_only",
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.4181960661231522,
+                "row_to_talker_assignment": "oracle_dominant_talker",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tube. I wonder what the ginger-less shrivels that would just come alive or fail.",
+                    "mean_confidence": 0.5413836946360727,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.7391304347826086
+                  },
+                  "talker_b": {
+                    "hypothesis": "When or when or?",
+                    "mean_confidence": 0.2950084376102316,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 16,
+                    "rows": 1,
+                    "wer": 0.9375
+                  }
+                }
+              },
+              "wall_seconds": 0.727
+            },
+            "node_only/delay_and_sum_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 3
+                },
+                "pipeline": {
+                  "extraction_failures": 3,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 3
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "node_only/lcmv_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 3
+                },
+                "pipeline": {
+                  "extraction_failures": 3,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 3
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "track_position/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 4,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "track_position": 4
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 4,
+                  "tier_track_position": 4
+                },
+                "pipeline": {
+                  "stt_calls": 4,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.45925860896079235,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tube. I wonder what the ginger-less shrivels that would just come alive or fail.",
+                    "mean_confidence": 0.5413836946360727,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.7391304347826086
+                  },
+                  "talker_b": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tube. I wonder what the ginger-less shrivels that would just come alive or fail. When or when or?",
+                    "mean_confidence": 0.4181960661231522,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.037037037037037
+                  }
+                }
+              },
+              "wall_seconds": 1.05
+            },
+            "track_position/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 4,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "track_position": 4
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 4,
+                  "tier_track_position": 4
+                },
+                "pipeline": {
+                  "stt_calls": 4,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.6117591155665881,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I had for beauty, but was scarce adjusted in the tomb. I wondered what the entire history was like when it was found by Orphels.",
+                    "mean_confidence": 0.49878707560950997,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6086956521739131
+                  },
+                  "talker_b": {
+                    "hypothesis": "I had her beauty, but was scarce adjusted in the tomb. I wondered more than when he was a child. That would just come alive or fail soon. Well,",
+                    "mean_confidence": 0.6682451355451272,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.0
+                  }
+                }
+              },
+              "wall_seconds": 1.443
+            },
+            "track_position/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 4,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 4,
+                "tier_counts": {
+                  "track_position": 4
+                },
+                "utterances": 3,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 4,
+                  "tier_track_position": 4
+                },
+                "pipeline": {
+                  "stt_calls": 4,
+                  "transcripts_stored": 4,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.557069882079465,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "Purviewed him, but was scarce adjusted in the tomb, and one of the one who died of the true lies was lame, and in a joining of her life were veiled.",
+                    "mean_confidence": 0.6009689498911942,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.9130434782608695
+                  },
+                  "talker_b": {
+                    "hypothesis": "For beauty, foam scarce adjusted in the tomb, I wondered overly as a cloud that floats in the eye or bells. No. Well,",
+                    "mean_confidence": 0.5424368594755552,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 3,
+                    "wer": 1.0
+                  }
+                }
+              },
+              "wall_seconds": 2.25
+            }
+          },
+          "vad": {
+            "coverage": 0.8823777714790508,
+            "coverage_by_talker": {
+              "talker_a": 0.9172992984204541,
+              "talker_b": 0.9013157894736841
+            },
+            "coverage_with_rolls": 0.973570395906688,
+            "emitted_seconds_outside_talker_windows": 0.067,
+            "emitted_voiced_seconds": 9.344,
+            "speech_seconds": 9.84,
+            "utterances": [
+              {
+                "end_s": 10.019,
+                "start_s": 1.283
+              },
+              {
+                "end_s": 10.723,
+                "start_s": 10.435
+              },
+              {
+                "end_s": 12.067,
+                "start_s": 11.747
+              }
+            ]
+          },
+          "vad_input_gain_db": 0.0,
+          "vad_scanner": {
+            "node_counters": {
+              "audio_seconds_scanned": 14.8,
+              "buffer_overruns": 0,
+              "buffer_read_errors": 0,
+              "catch_up_skips": 0,
+              "cursor_ns": 1795939548882810000,
+              "gap_samples": 0,
+              "inference_cpu_ms_per_audio_second": 6.2219284459459425,
+              "inference_cpu_seconds": 0.09208454099999996,
+              "inference_errors": 0,
+              "missing_node_audio": 0,
+              "pins_released_discarded_run": 0,
+              "polls": 33,
+              "reads": 30,
+              "sink_errors": 0,
+              "stalled_node_flushes": 0,
+              "timeline_regressions": 0,
+              "utterances_emitted": 3,
+              "vad_sensor_id": "tetra-a:ch0",
+              "window_unavailable": 0
+            },
+            "segmenter": {
+              "max_length_splits": 0,
+              "segments_discarded_too_short": 0,
+              "segments_emitted": 3,
+              "stream_restarts_discontinuity": 0,
+              "stream_restarts_sample_rate_change": 0,
+              "windows_processed": 462
+            },
+            "tick_errors": 0
+          },
+          "vad_wall_seconds": 0.656
+        },
+        "vad_gain_+30db": {
+          "passes": {
+            "node_bearing/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5218650957108392,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wonder if one indigenous is alive and will join the tribe or bales and kills.",
+                    "mean_confidence": 0.5597178772757168,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6521739130434783
+                  },
+                  "talker_b": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wonder if one indigenous is alive and will join the tribe or bales and kills. When or when?",
+                    "mean_confidence": 0.5029387049284004,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.0740740740740742
+                  }
+                }
+              },
+              "wall_seconds": 1.04
+            },
+            "node_bearing/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.6031824553494185,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wondered why the entire city was late and enjoying the life of all males and girls.",
+                    "mean_confidence": 0.539527802126837,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6956521739130435
+                  },
+                  "talker_b": {
+                    "hypothesis": "I lied for beauty, but was scarce adjusted in the tomb. I wondered more than any guy's issue I was looking for. That would just come alive or bales and gills. Well,",
+                    "mean_confidence": 0.6350097819607092,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.1111111111111112
+                  }
+                }
+              },
+              "wall_seconds": 1.762
+            },
+            "node_bearing/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.5591355454547915,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wondered one who died as a child that would just go to lie or fails any girls.",
+                    "mean_confidence": 0.5986219968220428,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6521739130434783
+                  },
+                  "talker_b": {
+                    "hypothesis": "A guy for beauty, but was scarce adjusted in the tomb. I wondered lo and Lee as a cloud that blokes come high or bales and gills. Well,",
+                    "mean_confidence": 0.5393923197711659,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.037037037037037
+                  }
+                }
+              },
+              "wall_seconds": 2.645
+            },
+            "node_only/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": null,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 0,
+                "primary_attribution_accuracy": null,
+                "rows": 2,
+                "tier_counts": {
+                  "node_only": 2
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_only",
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "stt_calls": 2,
+                  "transcripts_stored": 2
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5029387049284004,
+                "row_to_talker_assignment": "oracle_dominant_talker",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wonder if one indigenous is alive and will join the tribe or bales and kills.",
+                    "mean_confidence": 0.5597178772757168,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6521739130434783
+                  },
+                  "talker_b": {
+                    "hypothesis": "When or when?",
+                    "mean_confidence": 0.44615953258108404,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 15,
+                    "rows": 1,
+                    "wer": 0.9333333333333333
+                  }
+                }
+              },
+              "wall_seconds": 0.571
+            },
+            "node_only/delay_and_sum_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "extraction_failures": 2,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 2
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "node_only/lcmv_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "extraction_failures": 2,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 2
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "track_position/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5218650957108392,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wonder if one indigenous is alive and will join the tribe or bales and kills.",
+                    "mean_confidence": 0.5597178772757168,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6521739130434783
+                  },
+                  "talker_b": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wonder if one indigenous is alive and will join the tribe or bales and kills. When or when?",
+                    "mean_confidence": 0.5029387049284004,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.0740740740740742
+                  }
+                }
+              },
+              "wall_seconds": 1.113
+            },
+            "track_position/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.6065069400889592,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wondered why the generous trials would play, and enjoy colorful life or veils and hills.",
+                    "mean_confidence": 0.4907778749097461,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.6956521739130435
+                  },
+                  "talker_b": {
+                    "hypothesis": "I died for beauty, but was scarce adjusted in the tomb. I wondered more than you guys' lives that would just come alive or bales and kills. Well,",
+                    "mean_confidence": 0.6643714726785658,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.0
+                  }
+                }
+              },
+              "wall_seconds": 1.963
+            },
+            "track_position/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 3,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "transcripts_stored": 3,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.5709018218528695,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty. Oh, scare suggested in two. I wondered one, and I never realized that what just fell in line were fails and heroes.",
+                    "mean_confidence": 0.5350244068870221,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.8695652173913043
+                  },
+                  "talker_b": {
+                    "hypothesis": "And I, for beauty, but was scarce adjusted in the tomb. I wondered willingly as a cloud that will just come high your bales and the hills. Well,",
+                    "mean_confidence": 0.5888405293357932,
+                    "reference_prefix_alignment": true,
+                    "reference_words_total": 27,
+                    "reference_words_used": 27,
+                    "rows": 2,
+                    "wer": 1.0
+                  }
+                }
+              },
+              "wall_seconds": 2.539
+            }
+          },
+          "vad": {
+            "coverage": 0.9867136023359665,
+            "coverage_by_talker": {
+              "talker_a": 0.9837681411504243,
+              "talker_b": 0.9964908841500081
+            },
+            "coverage_with_rolls": 1.0,
+            "emitted_seconds_outside_talker_windows": 0.099,
+            "emitted_voiced_seconds": 10.592,
+            "speech_seconds": 9.84,
+            "utterances": [
+              {
+                "end_s": 11.075,
+                "start_s": 0.835
+              },
+              {
+                "end_s": 12.099,
+                "start_s": 11.747
+              }
+            ]
+          },
+          "vad_input_gain_db": 30.0,
+          "vad_scanner": {
+            "node_counters": {
+              "audio_seconds_scanned": 14.8,
+              "buffer_overruns": 0,
+              "buffer_read_errors": 0,
+              "catch_up_skips": 0,
+              "cursor_ns": 1795939560705271000,
+              "gap_samples": 0,
+              "inference_cpu_ms_per_audio_second": 7.782911216216216,
+              "inference_cpu_seconds": 0.11518708600000001,
+              "inference_errors": 0,
+              "missing_node_audio": 0,
+              "pins_released_discarded_run": 0,
+              "polls": 33,
+              "reads": 30,
+              "sink_errors": 0,
+              "stalled_node_flushes": 0,
+              "timeline_regressions": 0,
+              "utterances_emitted": 2,
+              "vad_sensor_id": "tetra-a:ch0",
+              "window_unavailable": 0
+            },
+            "segmenter": {
+              "max_length_splits": 0,
+              "segments_discarded_too_short": 0,
+              "segments_emitted": 2,
+              "stream_restarts_discontinuity": 0,
+              "stream_restarts_sample_rate_change": 0,
+              "windows_processed": 462
+            },
+            "tick_errors": 0
+          },
+          "vad_wall_seconds": 0.934
+        }
+      },
+      "dry_clip_stt": {
+        "talker_a": {
+          "confidence": 0.9509551426942848,
+          "hypothesis": "I died for beauty, but was scarce adjusted in the tomb when one who died for truth was lame in an adjoining room.",
+          "reference_words_total": 23,
+          "reference_words_used": 23,
+          "wer": 0.043478260869565216
+        },
+        "talker_b": {
+          "confidence": 0.9094560772252732,
+          "hypothesis": "I wandered lonely as he cloud that floats on high or bales and hills when.",
+          "reference_words_total": 27,
+          "reference_words_used": 15,
+          "wer": 0.2
+        }
+      },
+      "duration_s": 12.8,
+      "scene_id": "room_two_talkers",
+      "sources": [
+        {
+          "label_category": "speech",
+          "source_id": "talker_a"
+        },
+        {
+          "label_category": "speech",
+          "source_id": "talker_b"
+        }
+      ],
+      "talkers": [
+        "talker_a",
+        "talker_b"
+      ]
+    },
+    {
+      "conditions": {
+        "vad_gain_+0db": {
+          "passes": {
+            "node_bearing/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 0.6666666666666666,
+                "attributions_to_non_talker_track": 1,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 0.5,
+                "rows": 1,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 2,
+                  "transcripts_stored": 1,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5287038339899924,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "And in a jointed room.",
+                    "mean_confidence": 0.5287038339899924,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.9130434782608695
+                  }
+                }
+              },
+              "wall_seconds": 0.18
+            },
+            "node_bearing/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.6666666666666666,
+                "attributions_to_non_talker_track": 1,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 0.5,
+                "rows": 1,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 2,
+                  "transcripts_stored": 1,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.7095292171353342,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "Earth was lame and an adjoining room.",
+                    "mean_confidence": 0.7095292171353342,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.8260869565217391
+                  }
+                }
+              },
+              "wall_seconds": 0.323
+            },
+            "node_bearing/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.6666666666666666,
+                "attributions_to_non_talker_track": 1,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 0.5,
+                "rows": 1,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 2,
+                  "transcripts_stored": 1,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.9100195887044605,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "Was laying in an adjoining room.",
+                    "mean_confidence": 0.9100195887044605,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.782608695652174
+                  }
+                }
+              },
+              "wall_seconds": 0.447
+            },
+            "node_only/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": null,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 0,
+                "primary_attribution_accuracy": null,
+                "rows": 1,
+                "tier_counts": {
+                  "node_only": 2
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "node_only",
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "stt_calls": 2,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5287038339899924,
+                "row_to_talker_assignment": "oracle_dominant_talker",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "And in a jointed room.",
+                    "mean_confidence": 0.5287038339899924,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.9130434782608695
+                  }
+                }
+              },
+              "wall_seconds": 0.137
+            },
+            "node_only/delay_and_sum_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "extraction_failures": 2,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 2
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "node_only/lcmv_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "extraction_failures": 2,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 2
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "track_position/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 0.6666666666666666,
+                "attributions_to_non_talker_track": 1,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 0.5,
+                "rows": 1,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 2,
+                  "transcripts_stored": 1,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5287038339899924,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "And in a jointed room.",
+                    "mean_confidence": 0.5287038339899924,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.9130434782608695
+                  }
+                }
+              },
+              "wall_seconds": 0.157
+            },
+            "track_position/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.6666666666666666,
+                "attributions_to_non_talker_track": 1,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 0.5,
+                "rows": 1,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 2,
+                  "transcripts_stored": 1,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.7100055357289049,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "Earth was lame and an adjoining room.",
+                    "mean_confidence": 0.7100055357289049,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.8260869565217391
+                  }
+                }
+              },
+              "wall_seconds": 0.326
+            },
+            "track_position/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.6666666666666666,
+                "attributions_to_non_talker_track": 1,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 0.5,
+                "rows": 1,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 0
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 2,
+                  "transcripts_stored": 1,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.9138465135975024,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "Was laying in an adjoining room.",
+                    "mean_confidence": 0.9138465135975024,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.782608695652174
+                  }
+                }
+              },
+              "wall_seconds": 0.456
+            }
+          },
+          "vad": {
+            "coverage": 0.3143319393700089,
+            "coverage_by_talker": {
+              "talker_a": 0.3143319393700089
+            },
+            "coverage_with_rolls": 0.42115686518603257,
+            "emitted_seconds_outside_talker_windows": 0.0,
+            "emitted_voiced_seconds": 2.464,
+            "speech_seconds": 6.74,
+            "utterances": [
+              {
+                "end_s": 3.811,
+                "start_s": 3.459
+              },
+              {
+                "end_s": 10.531,
+                "start_s": 8.419
+              }
+            ]
+          },
+          "vad_input_gain_db": 0.0,
+          "vad_scanner": {
+            "node_counters": {
+              "audio_seconds_scanned": 13.6,
+              "buffer_overruns": 0,
+              "buffer_read_errors": 0,
+              "catch_up_skips": 0,
+              "cursor_ns": 1795939572819475000,
+              "gap_samples": 0,
+              "inference_cpu_ms_per_audio_second": 7.219840588235293,
+              "inference_cpu_seconds": 0.09818983199999998,
+              "inference_errors": 0,
+              "missing_node_audio": 0,
+              "pins_released_discarded_run": 1,
+              "polls": 31,
+              "reads": 28,
+              "sink_errors": 0,
+              "stalled_node_flushes": 0,
+              "timeline_regressions": 0,
+              "utterances_emitted": 2,
+              "vad_sensor_id": "tetra-a:ch0",
+              "window_unavailable": 0
+            },
+            "segmenter": {
+              "max_length_splits": 0,
+              "segments_discarded_too_short": 1,
+              "segments_emitted": 2,
+              "stream_restarts_discontinuity": 0,
+              "stream_restarts_sample_rate_change": 0,
+              "windows_processed": 425
+            },
+            "tick_errors": 0
+          },
+          "vad_wall_seconds": 0.655
+        },
+        "vad_gain_+30db": {
+          "passes": {
+            "node_bearing/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 0.3333333333333333,
+                "attributions_to_non_talker_track": 2,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 2,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5391083555015683,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but I was scarce adjusted into the moment I knew I was lying for truth, and was laying in an adjoining room.",
+                    "mean_confidence": 0.5391083555015683,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.43478260869565216
+                  }
+                }
+              },
+              "wall_seconds": 1.007
+            },
+            "node_bearing/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.3333333333333333,
+                "attributions_to_non_talker_track": 2,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 2,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.7185566448277181,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but I was scarce adjusted into it. The one Bonnie who died for truth was lame and an adjoining room.",
+                    "mean_confidence": 0.7303895559731202,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.34782608695652173
+                  }
+                }
+              },
+              "wall_seconds": 1.37
+            },
+            "node_bearing/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.3333333333333333,
+                "attributions_to_non_talker_track": 2,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 2,
+                "tier_counts": {
+                  "node_bearing": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "node_bearing",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_node_bearing": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.6219016712873171,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "died for beauty, or was scarce adjusted in the tomb, and when one who died for truth was laid in an adjoining room.",
+                    "mean_confidence": 0.7778322823102225,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.17391304347826086
+                  }
+                }
+              },
+              "wall_seconds": 2.216
+            },
+            "node_only/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": null,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 0,
+                "primary_attribution_accuracy": null,
+                "rows": 1,
+                "tier_counts": {
+                  "node_only": 2
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "node_only",
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "stt_calls": 2,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5391083555015683,
+                "row_to_talker_assignment": "oracle_dominant_talker",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but I was scarce adjusted into the moment I knew I was lying for truth, and was laying in an adjoining room.",
+                    "mean_confidence": 0.5391083555015683,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.43478260869565216
+                  }
+                }
+              },
+              "wall_seconds": 0.501
+            },
+            "node_only/delay_and_sum_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "extraction_failures": 2,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 2
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "node_only/lcmv_beam": {
+              "counters": {
+                "attribution": {
+                  "tier_node_only_no_track": 2
+                },
+                "pipeline": {
+                  "extraction_failures": 2,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 2
+                }
+              },
+              "not_applicable": true,
+              "rows": 0
+            },
+            "track_position/clearest_channel": {
+              "attribution": {
+                "attribution_accuracy": 0.3333333333333333,
+                "attributions_to_non_talker_track": 2,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 2,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "clearest_channel",
+              "transcripts": {
+                "mean_confidence": 0.5391083555015683,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but I was scarce adjusted into the moment I knew I was lying for truth, and was laying in an adjoining room.",
+                    "mean_confidence": 0.5391083555015683,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.43478260869565216
+                  }
+                }
+              },
+              "wall_seconds": 0.929
+            },
+            "track_position/delay_and_sum_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.3333333333333333,
+                "attributions_to_non_talker_track": 2,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 2,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "delay_and_sum_beam",
+              "transcripts": {
+                "mean_confidence": 0.7152429390082737,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "I died for beauty, but I was scarce adjusted into it. The one Bonnie who died for truth was lame and an adjoining room.",
+                    "mean_confidence": 0.7453422051866713,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.34782608695652173
+                  }
+                }
+              },
+              "wall_seconds": 1.328
+            },
+            "track_position/lcmv_beam": {
+              "attribution": {
+                "attribution_accuracy": 0.3333333333333333,
+                "attributions_to_non_talker_track": 2,
+                "attributions_with_track": 3,
+                "primary_attribution_accuracy": 1.0,
+                "rows": 2,
+                "tier_counts": {
+                  "track_position": 3
+                },
+                "utterances": 2,
+                "utterances_without_talker_speech": 1
+              },
+              "attribution_mode": "track_position",
+              "counters": {
+                "attribution": {
+                  "candidates_from_s6_scene_ground_truth": 3,
+                  "tier_track_position": 3
+                },
+                "pipeline": {
+                  "stt_calls": 3,
+                  "stt_empty_text": 1,
+                  "transcripts_stored": 2,
+                  "utterances_fanned_out": 1
+                }
+              },
+              "extraction_method": "lcmv_beam",
+              "transcripts": {
+                "mean_confidence": 0.6350163097628162,
+                "row_to_talker_assignment": "attributed_track",
+                "talkers": {
+                  "talker_a": {
+                    "hypothesis": "died for beauty, or was scarce adjusted in the tomb, and when one who died for truth was laid in an adjoining room.",
+                    "mean_confidence": 0.768550520205926,
+                    "reference_prefix_alignment": false,
+                    "reference_words_total": 23,
+                    "reference_words_used": 23,
+                    "rows": 1,
+                    "wer": 0.17391304347826086
+                  }
+                }
+              },
+              "wall_seconds": 2.12
+            }
+          },
+          "vad": {
+            "coverage": 0.9653705150376647,
+            "coverage_by_talker": {
+              "talker_a": 0.9653705150376647
+            },
+            "coverage_with_rolls": 1.0,
+            "emitted_seconds_outside_talker_windows": 0.32,
+            "emitted_voiced_seconds": 8.224,
+            "speech_seconds": 6.74,
+            "utterances": [
+              {
+                "end_s": 0.963,
+                "start_s": 0.643
+              },
+              {
+                "end_s": 10.563,
+                "start_s": 2.659
+              }
+            ]
+          },
+          "vad_input_gain_db": 30.0,
+          "vad_scanner": {
+            "node_counters": {
+              "audio_seconds_scanned": 13.6,
+              "buffer_overruns": 0,
+              "buffer_read_errors": 0,
+              "catch_up_skips": 0,
+              "cursor_ns": 1795939575501475000,
+              "gap_samples": 0,
+              "inference_cpu_ms_per_audio_second": 7.691724926470589,
+              "inference_cpu_seconds": 0.104607459,
+              "inference_errors": 0,
+              "missing_node_audio": 0,
+              "pins_released_discarded_run": 0,
+              "polls": 31,
+              "reads": 28,
+              "sink_errors": 0,
+              "stalled_node_flushes": 0,
+              "timeline_regressions": 0,
+              "utterances_emitted": 2,
+              "vad_sensor_id": "tetra-a:ch0",
+              "window_unavailable": 0
+            },
+            "segmenter": {
+              "max_length_splits": 0,
+              "segments_discarded_too_short": 0,
+              "segments_emitted": 2,
+              "stream_restarts_discontinuity": 0,
+              "stream_restarts_sample_rate_change": 0,
+              "windows_processed": 425
+            },
+            "tick_errors": 0
+          },
+          "vad_wall_seconds": 0.652
+        }
+      },
+      "dry_clip_stt": {
+        "talker_a": {
+          "confidence": 0.9509551426942848,
+          "hypothesis": "I died for beauty, but was scarce adjusted in the tomb when one who died for truth was lame in an adjoining room.",
+          "reference_words_total": 23,
+          "reference_words_used": 23,
+          "wer": 0.043478260869565216
+        }
+      },
+      "duration_s": 11.6,
+      "scene_id": "room_talker_and_music",
+      "sources": [
+        {
+          "label_category": "speech",
+          "source_id": "talker_a"
+        },
+        {
+          "label_category": "music",
+          "source_id": "piano"
+        }
+      ],
+      "talkers": [
+        "talker_a"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "stt": "moonshine (onnx-community/moonshine-base-ONNX, local snapshot)",
+  "wall_seconds": 40.3,
+  "wer_scored": true
+}
