@@ -24,10 +24,10 @@
 /// the `/api/v1/capture/encode/iamf` endpoint backed by this writer; the
 /// shipped 2-element export (FOA bed + best-active-object mono, no embedded
 /// position automation) is produced ffmpeg-side via `_encode_iamf_ffmpeg()`
-/// in `minimappr/core/iamf_pipeline.py`. This writer is kept as a reference
-/// implementation for if/when ffmpeg and YouTube add OBJECT_BASED /
+/// in `minimappr/recording_render/ffmpeg_iamf.py`. This writer is kept as a
+/// reference implementation for if/when ffmpeg and YouTube add OBJECT_BASED /
 /// SINGLE_POSITION support; see `_ffmpeg_supports_iamf_object_based()` in
-/// `iamf_pipeline.py`.
+/// `minimappr/recording_render/ffmpeg_iamf.py`.
 use std::collections::HashMap;
 
 /// OBU type codes (5-bit field in the OBU header byte).
@@ -57,7 +57,7 @@ mod animation_type {
     pub const LINEAR: u8 = 1;
 }
 
-/// First-order ambisonics: W X Y Z (ACN order).
+/// First-order ambisonics: W Y Z X (ACN order).
 pub const FOA_CHANNEL_COUNT: u8 = 4;
 const BED_MIX_GAIN_PARAMETER_ID: u32 = 100;
 const OBJECT_MIX_GAIN_PARAMETER_ID: u32 = 101;

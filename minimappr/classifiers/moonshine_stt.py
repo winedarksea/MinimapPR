@@ -8,9 +8,8 @@ audio ingest path.
 Two surfaces:
 
 - :class:`MoonshineTranscriber` decodes greedily and keeps the log-probability
-  of every token it picked (:meth:`MoonshineTranscriber.decode`). The legacy
-  ``transcribe(samples, sample_rate_hz) -> str`` stays for
-  ``core/speech_capture.py`` until S3 deletes it.
+  of every token it picked (:meth:`MoonshineTranscriber.decode`); a text-only
+  ``transcribe(samples, sample_rate_hz) -> str`` convenience remains.
 - :class:`MoonshineSpeechToTextEngine` is the C3 ``SpeechToTextEngine``
   (``core/speech_contracts.py``) registered under ``"moonshine"`` in
   ``classifiers/speech_to_text_engines.py``.
@@ -176,7 +175,7 @@ class MoonshineTranscriber:
         return getattr(self, "_decode_config", None) or MoonshineDecodeConfig()
 
     def transcribe(self, samples: np.ndarray, sample_rate_hz: int) -> str:
-        """Legacy text-only surface (``core/speech_capture.py``); empty audio -> ``""``."""
+        """Text-only convenience over :meth:`decode`; empty audio -> ``""``."""
         if np.asarray(samples).size == 0:
             return ""
         return self.decode(samples, sample_rate_hz).text

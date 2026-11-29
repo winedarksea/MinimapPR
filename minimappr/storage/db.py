@@ -3425,7 +3425,7 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, Transcript
             await self._commit_if_needed(db)
         return cursor.rowcount > 0
 
-    # ── Track / detection range queries (for iamf_pipeline) ──────────────────
+    # ── Track / detection range queries (for recording_render) ──────────────────
 
     async def query_tracks_in_window(
         self, start_ns: int, end_ns: int

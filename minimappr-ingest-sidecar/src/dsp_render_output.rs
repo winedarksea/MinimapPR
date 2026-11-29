@@ -99,8 +99,8 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
 
     // Nearest-node omni source: always render the raw omni mix (no beamforming),
     // but preserve localization provenance so the Python side can pick the nearest
-    // node / stamp confidence. The distinct render_kind lets the IAMF pipeline
-    // treat it as a plain omni fallback (it only special-cases "birdnet_hybrid_*").
+    // node / stamp confidence. The distinct render_kind marks it as a plain omni
+    // render, not a beamformed one.
     if config.classification_audio_source == "nearest_node_omni" {
         let bytes = render_omni_pcm16le(channels);
         let meta = RenderMeta {

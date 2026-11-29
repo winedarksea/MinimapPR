@@ -2887,7 +2887,7 @@ def test_exception_counters_appear_in_status(tmp_path: Path) -> None:
     assert "rules_exceptions_by_type" in metrics
 
 
-def test_fusion_node_module_never_imports_iamf_pipeline_or_writes_wav() -> None:
+def test_fusion_node_module_never_imports_recording_render_or_writes_wav() -> None:
     """The live FusionNode pipeline (ingest/localize/classify/track/rules)
     must never produce raw recording audio. IamfPipeline.run() is only
     reachable from the capture-session start/stop flow
@@ -2909,8 +2909,8 @@ def test_fusion_node_module_never_imports_iamf_pipeline_or_writes_wav() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported_modules.add(node.module)
 
-    assert not any("iamf_pipeline" in mod for mod in imported_modules), (
-        f"core/fusion_node.py must not import iamf_pipeline: {imported_modules}"
+    assert not any("iamf_pipeline" in mod or "recording_render" in mod for mod in imported_modules), (
+        f"core/fusion_node.py must not import iamf_pipeline / recording_render: {imported_modules}"
     )
 
     wav_write_markers = ("import wave", "write_wav", '.wav"', ".wav'")
