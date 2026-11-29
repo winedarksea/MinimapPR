@@ -22,7 +22,7 @@ session adds `MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`).
 | 2 | Lone bird stem within +-1 dB, 1-10 kHz (1/3 octave) | Tanager, offline trajectory: worst band -0.77 dB (8 kHz). Robin (bands with >= 10 dB SNR, 2-4 kHz): worst -0.49 dB. | PASS |
 | 3 | Bed energy in the bird band drops >= 10 dB; zero objects leave the bed unchanged | Drop 24.4 dB (tanager), 23.7 dB (robin). Zero objects: max deviation from the plain A-to-B of the stored capture 0.0 (24-bit). | PASS |
 | 4 | Bed and object bearings within 5 deg signed, incl. a rotated node | Order-3 objects / first-order bed (<= 3 kHz) from the downloaded 3OA, solo windows. Unrotated 30 deg scene, offline: objects az +0.73 / -0.59, el -1.86 / +1.14; bed az +0.27 / -0.29, el -2.55 / -0.58. Node yawed 40 deg (60 deg scene), offline: objects az 0.00 / +0.22, el -0.16 / +0.14; bed az 0.00 / +0.04, el -2.25 / -0.81. Ground truth: all az within 0.08, el within 2.25. Zero-object bed on the yawed node: az 0.00 / -0.01, el +3.2 / **-6.2** (reported, not gated: the bed then is the whole field incl. the ground image 17 deg below). | PASS |
-| 5 | ADM parses and renders in the EBU renderer; IAMF and AmbiX 16-ch third order; stems + trajectories download | All 6 formats + the MP4 download (HTTP 200); stems zip has every object + residual bed; trajectories for every object; AmbiX 16 ch sample-exact; ffprobe: IAMF and MP4 `ambisonic 3`, 16 streams. ADM parses (one object per stem, block gap 1e-28 s) but **the EBU renderer rejects it** ("overlapping blocks"): see Finding 1. | PARTIAL (ADM render: XFAIL until the R7 fix) |
+| 5 | ADM parses and renders in the EBU renderer; IAMF and AmbiX 16-ch third order; stems + trajectories download | All 6 formats + the MP4 download (HTTP 200); stems zip has every object + residual bed; trajectories for every object; AmbiX 16 ch sample-exact; ffprobe: IAMF and MP4 `ambisonic 3`, 16 streams. ADM parses (one object per stem, 19 block pairs, block gap exactly 0 s) and renders in the EBU renderer (0+5+0) with timing warnings promoted to errors; each bird's solo window lands loudest in its expected speaker: unrotated 30 deg scene robin M+000 99.6%, tanager M+030 99.5%; node yawed 40 deg (60 deg scene) robin M-030 96.1%, tanager M+030 72.1% (gate: loudest + share >= 50%). Fixed after Finding 1. | PASS |
 | 6 | 30-minute session renders without truncation; re-render from stored raw works | 1800 s, 3 perched birds (real clips), 18 lost packets: every export (3OA, ADM, residual bed, 7 stems) exactly 86,400,000 frames; render read the raw store; uncovered samples 17,280 = 18 x 960 (holes, no splices); CLI re-render from the raw store completed, same 7 objects. **7 objects for 3 birds** (offline over-segmentation; was ~98 before M7b). | PASS (no truncation, re-render) / XFAIL (one object per bird) |
 
 Thresholds frozen at the plan values above (first scoreboard run + probe C): they hold with large
@@ -46,24 +46,29 @@ Run once on 2026-11-29 (`MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`, loa
 | Lowest free disk during the run | 55.2 GB (guard: abort below 10 GB); scratch deleted after |
 
 Peak memory is not bounded the way the memmapped input/bed suggests (6.6 GB for 30 min, ~1.3 GB at
-2 min): worth profiling before multi-hour field sessions (follow-up). Exports are dominated by the
+2 min): worth profiling before multi-hour field sessions (follow-up). Wave 3 review found one cause: the time-chunked
+extractor kept every chunk's stem in RAM (~2.4 GB for 7 sources x 30 min); removed, not yet re-measured. Exports are dominated by the
 16-channel 3OA, the ADM and seven full-length stems.
 
 ## Findings
 
-1. **ADM block boundaries are not decimal-exact (R7 writer).** ADM AXML stores times as decimals.
+1. **ADM block boundaries were not decimal-exact (R7 writer) - FIXED.** ADM AXML stores times as decimals.
    Offline trajectories start blocks at arbitrary frames; k/48000 terminates only when k % 3 == 0,
-   so `ear` truncates the time, the next block's `rtime` lands 1e-28 s before the previous block's
-   end, and the EBU renderer refuses the file. Fix (verified by monkeypatch, strict render passes,
-   gap 0): in `export/adm_bwf_writer.quantize_trajectory_to_contiguous_blocks`, snap interior block
-   starts to multiples of `decimal_exact_frame_step(sample_rate_hz)` (the sample rate with its
-   factors of 2 and 5 removed: 3 frames at 48 kHz), ends = next start; then remove the strict `xfail`.
+   so `ear` truncated the time, the next block's `rtime` landed 1e-28 s before the previous block's
+   end, and the EBU renderer refused the file. `export/adm_bwf_writer.quantize_trajectory_to_contiguous_blocks`
+   now snaps interior block starts to multiples of `decimal_exact_frame_step(sample_rate_hz)` (the sample
+   rate with its factors of 2 and 5 removed: 3 frames at 48 kHz, 441 at 44.1 kHz), ends = next start,
+   empty blocks dropped; the strict render test is no longer xfail (row 5).
 2. **Masked onsets cost SI-SDR, not SIR.** On the 60 deg scene the tanager starts while the robin
    sings; the offline localizer opens its activity at 1.79 s instead of 1.23 s, so the stem misses
    the onset: SI-SDR 3.1 dB offline vs 33.6 dB with truth (SIR 71.5 dB). Existing M7 follow-up.
-3. **Lost packets under the in-memory mirror.** Sessions shorter than the 300 s bound render from
-   the capture mirror; a dropped packet there reported `uncovered_sample_count = 0` (the raw-store
-   source reports it exactly). To verify.
+3. **Lost packets under the in-memory mirror - FIXED (reporting).** Sessions shorter than the 300 s bound
+   render from the capture mirror. The mirror already placed frames by sample index (a lost packet was
+   zeros at its own position, not a splice), but the render replaced its coverage with all-True, so
+   `uncovered_sample_count` read 0, the offline localizer could not reject gap-edge onsets, and gap edges
+   were hard cuts. The mirror now hands over its coverage and the render applies the raw store's 5 ms
+   gap fades; `tests/test_capture_buffer_lost_packet_coverage.py` checks the hole is counted and the
+   in-memory audio equals the raw-store read sample for sample (outside the recording's end fades).
 
 ## Separation scoreboard (final run, 2-8 kHz, `scripts/run_separation_scoreboard.py`, ratchet PASSED)
 
