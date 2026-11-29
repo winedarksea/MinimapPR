@@ -7,7 +7,9 @@ lost) and renders with the DEFAULT trajectory source (the offline localizer), th
 re-renders from the stored raw audio. Checked: every export spans the full session
 (sample-exact), both birds are found, and the process peak RSS is reported (input,
 bed and the A-to-B are memmap/chunk bounded; see ``raw_store_audio_source`` and
-``chunked_first_order_bed``). Needs ~10 GB of scratch disk for 30 minutes.
+``chunked_first_order_bed``). Disk: every stem is a full-length WAV, so scratch grows with
+objects x duration (the 2026-11-29 30-minute attempt found ~98 offline tracks and passed 28 GB;
+run it with >= 40 GB free until stems are cropped/compressed and M7 drops its spurious tracks).
 """
 
 from __future__ import annotations
