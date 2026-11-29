@@ -23,7 +23,7 @@ import json
 import logging
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -133,6 +133,9 @@ async def render_object_recording(
             )
         )
     summaries = {summary.source_id: summary for summary in single.extraction_report.stems}
+    for source_id, stem in multi.stems_by_source.items():
+        if source_id in summaries:  # the manifest's per-object notes then name the nodes the stem came from
+            summaries[source_id] = replace(summaries[source_id], gain_notes=stem.gain_notes)
     scene = RenderedObjectScene(
         session_id=request.session_id,
         listener_node_id=listener.node_id,

@@ -74,6 +74,13 @@ class SyntheticNode:
         pose = self.pose
         return np.asarray(world_to_node_local(site_position_m, np.asarray(pose.position_site_m), pose.orientation))
 
+    def centroid_relative_position(self, site_position_m) -> np.ndarray:
+        """Source position seen from the capsule centroid, body frame (what the capsules physically hear)."""
+        return self.node_local_position(site_position_m) - SIRITH_MIC_POSITIONS_M.mean(axis=0)
+
+    def centroid_distance_m(self, site_position_m) -> float:
+        return float(np.linalg.norm(self.centroid_relative_position(site_position_m)))
+
     def listener_direction_deg(self, site_position_m) -> tuple[float, float]:
         azimuth, elevation, _ = polar_from_cartesian(self.node_local_position(site_position_m))
         return azimuth, elevation
@@ -108,7 +115,7 @@ def render_node_capture(
         signal = dry[source.source_id]
         if delays_s:
             signal = fractional_delay(signal, delays_s[source.source_id] * SAMPLE_RATE_HZ)
-        capture += render_source_to_microphones(signal, node.node_local_position(source.site_position_m), CENTRED_POSITIONS_M)
+        capture += render_source_to_microphones(signal, node.centroid_relative_position(source.site_position_m), CENTRED_POSITIONS_M)
     return capture.astype(np.float32)
 
 
@@ -119,7 +126,13 @@ def fractional_delay(signal: np.ndarray, delay_samples: float) -> np.ndarray:
     return np.fft.irfft(spectrum * np.exp(-2j * np.pi * frequencies * delay_samples), n=fft_size)[: signal.size]
 
 
-def write_raw_store(raw_store_path: Path, captures: dict[str, np.ndarray], *, lost_frames: dict[str, set[int]] | None = None) -> None:
+def write_raw_store(
+    raw_store_path: Path,
+    captures: dict[str, np.ndarray],
+    *,
+    lost_frames: dict[str, set[int]] | None = None,
+    start_time_ns: int = SESSION_START_NS,
+) -> None:
     """Every node's capture as PCM16 960-sample GPS-stamped frames through the real writer."""
     node_channels = {node_id: sensor_ids_for_node(node_id, capture.shape[0]) for node_id, capture in captures.items()}
     writer = RawRecordingStoreWriter(session_id=raw_store_path.name, session_directory=raw_store_path, node_channel_map=node_channels)
@@ -128,7 +141,7 @@ def write_raw_store(raw_store_path: Path, captures: dict[str, np.ndarray], *, lo
         for slot in range(capture.shape[1] // FRAME_SAMPLES):
             if lost_frames and slot in lost_frames.get(node_id, set()):
                 continue
-            start_ns = SESSION_START_NS + slot * FRAME_SAMPLES * NANOSECONDS_PER_SECOND // SAMPLE_RATE_HZ
+            start_ns = start_time_ns + slot * FRAME_SAMPLES * NANOSECONDS_PER_SECOND // SAMPLE_RATE_HZ
             frame = capture[:, slot * FRAME_SAMPLES : (slot + 1) * FRAME_SAMPLES]
             append_node_frame(writer, node_channels[node_id], start_ns, frame, time_quality="gps_locked")
     status = writer.close(timeout_seconds=120)
@@ -198,10 +211,12 @@ def build_pipeline(storage, *, trajectories=None, settings: Settings | None = No
     )
 
 
-def raw_store_session_record(session_id: str, node_id: str, work_dir: Path, raw_store_path: Path, duration_s: float) -> CaptureSessionRecord:
+def raw_store_session_record(
+    session_id: str, node_id: str, work_dir: Path, raw_store_path: Path, duration_s: float, *, start_time_ns: int = SESSION_START_NS
+) -> CaptureSessionRecord:
     return CaptureSessionRecord(
         session_id=session_id, state=CaptureState.PROCESSING, stream_key=node_id, range_lease_id=None,
-        start_time_ns=SESSION_START_NS, end_time_ns=SESSION_START_NS + int(duration_s * NANOSECONDS_PER_SECOND),
+        start_time_ns=start_time_ns, end_time_ns=start_time_ns + int(duration_s * NANOSECONDS_PER_SECOND),
         first_frame_pts_ns=None, work_dir=work_dir, video_path=None, ambix_path=None, iamf_path=None,
         youtube_path=None, error=None, include_video=False, raw_store_path=raw_store_path,
         render_audio_source="raw_store",
