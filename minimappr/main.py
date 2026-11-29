@@ -3382,6 +3382,20 @@ def _is_field_mode_tracker_key(key: str) -> bool:
 # --- end Field Mode W2-tracker ---
 
 
+# Python components built once at startup whatever the ingest backend: the speech
+# pipeline (FusionNode.__init__), the recording trajectory provider and the track
+# trajectory recorder. Turning ``stt_enabled`` off is also enforced live per
+# utterance (privacy); turning it on needs the restart.
+_PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS = frozenset(
+    {
+        "stt_enabled",
+        "speech_vad_scanner_enabled",
+        "object_recording_trajectory_source",
+        "track_activity_merge_gap_seconds",
+    }
+)
+
+
 # Patched keys that only reach the Rust sidecar via spawn env — a running sidecar
 # must be restarted to pick them up (surfaced as ``restart_required`` in PATCH).
 _SIDECAR_RESTART_REQUIRED_KEYS = {
@@ -3413,6 +3427,7 @@ _SIDECAR_RESTART_REQUIRED_KEYS = {
     *(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key)),
     # Localization overhaul: forwarded to the sidecar as MINIMAPPR_<KEY> at spawn.
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS),
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in _PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS),
 }
 
 
@@ -3430,6 +3445,7 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     snapshot_fields = {field.name for field in dataclass_fields(LocalizationConfig)}
     snapshot_fields |= {field.name for field in dataclass_fields(FusionConfig)}
     keys = set(CONFIG_PATCH_ALLOWLIST) & snapshot_fields
+    keys.update(set(CONFIG_PATCH_ALLOWLIST) & _PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS)
     # Not a FusionConfig field name (it maps to ``worker_count``), and the worker
     # tasks are created in FusionNode.start().
     keys.add("fusion_worker_count")

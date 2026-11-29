@@ -35,7 +35,7 @@ import asyncio
 import logging
 import shutil
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 import numpy as np
@@ -109,6 +109,7 @@ class IamfPipeline(SidecarRenderClientMixin):
         artifact_dir: Optional[Path] = None,
         iamf_ambi_profile: str = "parametric_v2",
         object_recording_config: ObjectRecordingConfig | None = None,
+        object_recording_config_provider: Callable[[], ObjectRecordingConfig] | None = None,
         trajectory_provider: SourceTrajectoryProvider | None = None,
         trajectory_policy: RecordingTrajectorySourcePolicy | None = None,
         onset_clustering_config: OnsetSrpClusteringConfig | None = None,
@@ -124,11 +125,19 @@ class IamfPipeline(SidecarRenderClientMixin):
         # path always A-to-B's the residual linearly so bed + objects stay additive.
         self._iamf_ambi_profile = iamf_ambi_profile
         # Unwired callers (tests, CLI) get the documented Settings defaults.
-        defaults = None if object_recording_config is not None and onset_clustering_config is not None else Settings()
-        self._object_recording_config = object_recording_config or defaults.object_recording_config()
+        # A provider (``Settings.object_recording_config``) re-reads the live config per
+        # render so PATCHed extraction/export keys apply without a restart; a fixed
+        # config is for tests and the CLI. The trajectory source is bound once below.
+        has_config = object_recording_config is not None or object_recording_config_provider is not None
+        defaults = None if has_config and onset_clustering_config is not None else Settings()
+        if object_recording_config_provider is not None:
+            self._object_recording_config_provider = object_recording_config_provider
+        else:
+            fixed_config = object_recording_config or defaults.object_recording_config()
+            self._object_recording_config_provider = lambda: fixed_config
         # None = the configured ``object_recording_trajectory_source``.
         self._trajectory_provider = trajectory_provider or build_recording_trajectory_provider(
-            trajectory_policy or self._object_recording_config.trajectory_source,
+            trajectory_policy or self._object_recording_config_provider().trajectory_source,
             storage=db_storage,
             base_onset_clustering_config=onset_clustering_config or defaults.onset_srp_clustering_config(),
         )
@@ -137,7 +146,7 @@ class IamfPipeline(SidecarRenderClientMixin):
     @property
     def render_backend(self) -> str:
         """``object_render_backend`` the extractor runs on (``rust_sidecar`` raises if the sidecar is absent)."""
-        return self._object_recording_config.render_backend
+        return self._object_recording_config_provider().render_backend
 
     async def run(self, record: CaptureSessionRecord) -> ObjectRecordingRenderOutcome | None:
         """Render a stopped session; returns the outcome (None for the ambisonics-only path)."""
@@ -153,7 +162,7 @@ class IamfPipeline(SidecarRenderClientMixin):
             if not record.include_iamf:
                 await self._run_ambisonics_only(record, start_ns, end_ns)
                 return None
-            config = self._object_recording_config
+            config = self._object_recording_config_provider()
             audio, time_quality = await load_session_listener_audio(
                 record, self._multi_sensor_buffer, start_ns, end_ns, scratch_dir=scratch_dir
             )

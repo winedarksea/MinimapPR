@@ -174,7 +174,7 @@ def _build_capture_manager(
         multi_sensor_buffer=multi_sensor_buffer,
         artifact_dir=settings.large_artifact_dir,
         iamf_ambi_profile=settings.iamf_ambi_profile,
-        object_recording_config=settings.object_recording_config(),
+        object_recording_config_provider=settings.object_recording_config,
         trajectory_policy=settings.object_recording_config().trajectory_source,
         onset_clustering_config=settings.onset_srp_clustering_config(),
     )
