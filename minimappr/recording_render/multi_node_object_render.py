@@ -57,7 +57,7 @@ from minimappr.object_render.source_propagation_timing import (
     SourcePropagationModel,
     seconds_relative_to,
 )
-from minimappr.object_render.types import ActivityInterval, ExtractedStem, SourceTrajectory
+from minimappr.object_render.types import ActivityInterval, ExtractedStem, MultiSourceExtractor, SourceTrajectory
 from minimappr.recording_render.node_render_audio import NodeRenderAudio
 from minimappr.recording_render.node_render_geometry import NodeRenderGeometry
 from minimappr.recording_render.single_node_object_render import RenderedSourceObject
@@ -116,8 +116,12 @@ def render_multi_node_object_stems(
     listener_objects: Sequence[RenderedSourceObject],
     extraction_config: ObjectExtractionConfig,
     config: MultiNodeRenderConfig,
+    extractor: MultiSourceExtractor | None = None,
 ) -> MultiNodeObjectStems:
-    """Listener-timeline stems for every positioned source (blocking; run in a worker thread)."""
+    """Listener-timeline stems for every positioned source (blocking; run in a worker thread).
+
+    ``extractor`` extracts at the other nodes (the engine passes the time-chunked one); R4's
+    whole-signal extractor when omitted."""
     notes: list[str] = []
     usable = [node for node in other_nodes if node.geometry.node_pose is not None and node.time_quality is not None]
     notes += [f"node {node.node_id} skipped: no site pose or no raw-store timing" for node in other_nodes if node not in usable]
@@ -147,7 +151,7 @@ def render_multi_node_object_stems(
                                 listener_centre, node_centre)
             for obj in positioned
         )
-        extraction = LcmvMultiSourceExtractor(extraction_config).extract(
+        extraction = (extractor or LcmvMultiSourceExtractor(extraction_config)).extract(
             node_id=node.node_id,
             microphone_signals=node.audio.samples,
             sample_rate_hz=node.audio.sample_rate_hz,

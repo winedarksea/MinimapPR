@@ -4,9 +4,10 @@ Inputs are resolved by the caller (``pipeline.IamfPipeline``): the listener
 node's audio + geometry, any other nodes' audio from the raw store, and the
 trajectories chosen by the trajectory policy. Steps:
 
-1. Single-node extraction at the listener node (R8 ``render_single_node_objects``):
-   every stem kept, microphone-domain residual, residual A-to-B'd in chunks into
-   a scratch memmap (``chunked_first_order_bed``).
+1. Single-node extraction at the listener node (R8 ``render_single_node_objects``
+   with R4 run in crossfaded time chunks, ``time_chunked_extraction``): every stem
+   kept, microphone-domain residual, residual A-to-B'd in chunks into a scratch
+   memmap (``chunked_first_order_bed``). Long sessions stay memory-bounded.
 2. Multi-node (built, not gated): positioned sources re-rendered from their
    nearest node and aligned to the listener timeline (``multi_node_object_render``).
 3. Exports, each isolated (``object_recording_exports``).
@@ -56,12 +57,17 @@ from minimappr.recording_render.single_node_object_render import (
     SingleNodeObjectRenderSettings,
     render_single_node_objects,
 )
+from minimappr.recording_render.time_chunked_extraction import (
+    TimeChunkedExtractionConfig,
+    TimeChunkedMultiSourceExtractor,
+)
 from minimappr.recording_render.trajectories import TrajectoryProviderResult
 
 logger = logging.getLogger(__name__)
 
 OBJECT_RENDER_SUMMARY_FILE_SUFFIX = "_object_render.json"
 BED_SCRATCH_FILE_NAME = "residual_bed_foa.npy"
+EXTRACTION_SCRATCH_DIRECTORY_NAME = "extraction"
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +78,7 @@ class ObjectRecordingRenderSettings:
     bed: ChunkedFirstOrderBedConfig = field(default_factory=ChunkedFirstOrderBedConfig)
     multi_node: MultiNodeRenderConfig = field(default_factory=MultiNodeRenderConfig)
     exports: ObjectRecordingExportConfig = field(default_factory=ObjectRecordingExportConfig)
+    time_chunking: TimeChunkedExtractionConfig = field(default_factory=TimeChunkedExtractionConfig)
     extractor_tuning: LcmvExtractorTuning | None = None
 
 
@@ -103,6 +110,10 @@ async def render_object_recording(
     tag = request.session_id[:8]
     scratch_dir.mkdir(parents=True, exist_ok=True)
     bed_encoder = partial(_chunked_bed_encoder, output_path=scratch_dir / BED_SCRATCH_FILE_NAME, config=settings.bed)
+    extractor = TimeChunkedMultiSourceExtractor(
+        request.config.extraction, scratch_dir / EXTRACTION_SCRATCH_DIRECTORY_NAME,
+        tuning=settings.extractor_tuning, config=settings.time_chunking,
+    )
     logger.info("[%s] extracting %d objects at %s", tag, len(trajectory_result.trajectories), listener.node_id)
     single = await asyncio.to_thread(
         partial(
@@ -116,7 +127,7 @@ async def render_object_recording(
             trajectories=trajectory_result.trajectories,
             extraction_config=request.config.extraction,
             settings=settings.single_node,
-            extractor_tuning=settings.extractor_tuning,
+            extractor=extractor,
             residual_bed_encoder=bed_encoder,
         )
     )
@@ -131,6 +142,7 @@ async def render_object_recording(
                 listener_objects=single.objects,
                 extraction_config=request.config.extraction,
                 config=settings.multi_node,
+                extractor=extractor,
             )
         )
     summaries = {summary.source_id: summary for summary in single.extraction_report.stems}

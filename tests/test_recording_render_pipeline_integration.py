@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 import soundfile
 
+from minimappr.config import Settings
 from minimappr.core.object_recording_config import (
     EXPORT_FORMAT_ADM,
     EXPORT_FORMAT_AMBIX,
@@ -296,3 +297,40 @@ def test_raw_store_read_places_frames_and_marks_lost_ones(tmp_path):
     quantised = np.round(capture[:, fade : 10 * 960 - fade] * 32768.0) / 32768.0
     assert np.max(np.abs(np.asarray(audio.samples[:, fade : 10 * 960 - fade]) - quantised)) <= 1.0 / 32768.0 + 1e-7
     assert quality.all_frames_gps_pps
+
+
+def test_time_chunked_extraction_matches_the_whole_signal_extractor(tmp_path, capsys):
+    """Long-session path: chunked R4 with crossfades ~ whole-signal R4 (per-chunk covariance aside)."""
+    from minimappr.object_render.multi_source_extractor import LcmvMultiSourceExtractor
+    from minimappr.recording_render.time_chunked_extraction import (
+        TimeChunkedExtractionConfig,
+        TimeChunkedMultiSourceExtractor,
+    )
+    from tests.recording_render_integration_support import SESSION_START_NS
+
+    sources = (
+        SyntheticSource("chunk-a", (6.0, 3.0, 2.0), ((0.4, 2.6), (4.2, 6.6))),  # spans chunk boundaries
+        SyntheticSource("chunk-b", (-4.0, -7.0, 1.0), ((1.5, 5.0),)),
+    )
+    node = SyntheticNode("tetra-c", (0.0, 0.0, 1.5))
+    duration_s = 7.3
+    capture = render_node_capture(node, sources, dry_source_signals(sources, duration_s, seed=4), seed=4)
+    trajectories = tuple(site_positioned_trajectory(node, source, duration_s) for source in sources)
+    config = Settings().object_recording_config().extraction
+    arguments = dict(node_id=node.node_id, microphone_signals=capture, sample_rate_hz=SAMPLE_RATE_HZ,
+                     start_time_ns=SESSION_START_NS, microphone_positions_node_local_m=SIRITH_MIC_POSITIONS_M,
+                     trajectories=trajectories)
+    whole = LcmvMultiSourceExtractor(config).extract(**arguments)
+    chunked = TimeChunkedMultiSourceExtractor(
+        config, tmp_path, config=TimeChunkedExtractionConfig(chunk_seconds=2.0, overlap_seconds=0.25)
+    ).extract(**arguments)
+    assert isinstance(chunked.residual_microphone_signals, np.memmap)
+    assert any("time-chunked extraction: 4 chunks" in note for note in chunked.report.notes)
+    for whole_stem, chunked_stem in zip(whole.stems, chunked.stems, strict=True):
+        error = np.asarray(chunked_stem.samples) - whole_stem.samples
+        ratio_db = 10 * np.log10(np.sum(error**2) / np.sum(whole_stem.samples.astype(np.float64) ** 2))
+        with capsys.disabled():
+            print(f"\nR13 time-chunked vs whole extraction [{whole_stem.source_id}]: difference {ratio_db:.1f} dB")
+        assert ratio_db < -20.0, (whole_stem.source_id, ratio_db)
+    residual_error = np.asarray(chunked.residual_microphone_signals) - whole.residual_microphone_signals
+    assert np.sqrt(np.mean(residual_error**2)) < 0.1 * np.sqrt(np.mean(capture.astype(np.float64) ** 2))
