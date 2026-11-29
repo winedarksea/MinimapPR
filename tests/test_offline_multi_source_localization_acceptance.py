@@ -38,6 +38,7 @@ NANOSECONDS_PER_SECOND = 1e9
 PCM16_FULL_SCALE = 32767.0
 BLOCK_SAMPLE_COUNT = 4800
 RENDER_TIMEOUT_SECONDS = 300.0
+TRUTH_TRAJECTORY_STEP_SECONDS = 0.05
 MEDIAN_AZIMUTH_GATE_DEG = 5.0
 MEDIAN_GREAT_CIRCLE_GATE_DEG = 5.0
 GROUND_BIASED_ELEVATION_BOUND_DEG = 12.0
@@ -56,6 +57,22 @@ class SingleNodeScene:
     microphone_offsets_m: np.ndarray
     true_trajectories: dict[str, SourceDirectionTrajectory]
     sound_speed_mps: float
+
+
+def _event_emission_positions(event: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Emission times (ns) and positions across an event: its two ends for a static source, and
+    for a trajectory source (``sep_moving_and_perched``) every TRUTH_TRAJECTORY_STEP_SECONDS,
+    linearly between the waypoints (the simulator's interpolation)."""
+    geometry = event.get("geometry") or {}
+    if geometry.get("type") != "trajectory":
+        position = np.asarray(event["position_m"], dtype=np.float64)
+        return np.array([event["start_ns"], event["end_ns"]], dtype=np.float64), np.vstack([position, position])
+    waypoint_ns = np.array([point["t_ns"] for point in geometry["waypoints"]], dtype=np.float64)
+    waypoints = np.array([point["position_m"] for point in geometry["waypoints"]], dtype=np.float64)
+    step_ns = TRUTH_TRAJECTORY_STEP_SECONDS * NANOSECONDS_PER_SECOND
+    emission_ns = np.append(np.arange(event["start_ns"], event["end_ns"], step_ns), event["end_ns"])
+    positions = np.column_stack([np.interp(emission_ns, waypoint_ns, waypoints[:, axis]) for axis in range(3)])
+    return emission_ns, positions
 
 
 def load_single_node_scene(name: str, bundle_path: Path) -> SingleNodeScene:
@@ -78,13 +95,12 @@ def load_single_node_scene(name: str, bundle_path: Path) -> SingleNodeScene:
     for source_id, source_events in events.items():
         intervals, times, directions = [], [], []
         for event in sorted(source_events, key=lambda item: item["start_ns"]):
-            offset = np.asarray(event["position_m"], dtype=np.float64) - centroid
-            delay_s = float(np.linalg.norm(offset)) / sound_speed
-            start_s = (event["start_ns"] - audio_start_ns) / NANOSECONDS_PER_SECOND + delay_s
-            end_s = (event["end_ns"] - audio_start_ns) / NANOSECONDS_PER_SECOND + delay_s
-            intervals.append((start_s, end_s))
-            times += [start_s, end_s]
-            directions += [offset, offset]
+            emission_ns, positions = _event_emission_positions(event)
+            source_offsets = positions - centroid
+            arrival_s = (emission_ns - audio_start_ns) / NANOSECONDS_PER_SECOND + np.linalg.norm(source_offsets, axis=1) / sound_speed
+            intervals.append((float(arrival_s[0]), float(arrival_s[-1])))
+            times += list(arrival_s)
+            directions += list(source_offsets)
         trajectory = SourceDirectionTrajectory.from_enu_positions(
             np.asarray(times), np.asarray(directions), np.zeros(3), tuple(intervals)
         )
