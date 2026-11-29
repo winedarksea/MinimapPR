@@ -20,9 +20,8 @@ import tempfile
 import time
 import wave
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
-import httpx
 import numpy as np
 import pytest
 
@@ -35,7 +34,16 @@ from minimappr.recording_render.ffmpeg_iamf import (
     _ffmpeg_supports_iamf_object_based,
 )
 from minimappr.recording_render.pipeline import IamfPipeline
-from minimappr.recording_render.render_types import OUTPUT_RATE_HZ, TrackTrajectory
+from minimappr.object_render.listener_frame_trajectories import NodePose
+from minimappr.recording_render.render_types import OUTPUT_RATE_HZ
+from minimappr.recording_render.trajectories import (
+    ACTIVITY_SOURCE_PADDED_SAMPLE_SPAN,
+    ACTIVITY_SOURCE_REPORT_WINDOWS,
+    TRACK_SOURCE_DETECTION_WAYPOINTS,
+    LiveTrackSourceTrajectoryProvider,
+    TrajectoryRequest,
+)
+from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M
 from minimappr.recording_render.wav_io import _write_wav
 from minimappr.utils.audio import write_wav_mono
 
@@ -98,6 +106,26 @@ def _assert_two_element_iamf_groups(groups: list[dict]) -> None:
     assert mix_group["nb_streams"] == 5, mix_group
     submix = mix_group["components"][0]["subcomponents"][1]
     assert submix["nb_elements"] == 2, submix
+    layout = submix["pieces"][-1]
+    assert "integrated_loudness" in layout, submix
+    assert "digital_peak" in layout, submix
+
+
+def _assert_scene_only_iamf_groups(groups: list[dict]) -> None:
+    """Assert ffprobe stream_groups describe the interim object-render layout:
+    one 4-channel SCENE_BASED (ambisonic) element carrying the residual bed with
+    every object panned in, and a Mix Presentation with loudness_info.
+    """
+    element_groups = [g for g in groups if g["type"] == "IAMF Audio Element"]
+    mix_groups = [g for g in groups if g["type"] == "IAMF Mix Presentation"]
+    assert len(element_groups) == 1, groups
+    assert len(mix_groups) == 1, groups
+    scene_group = element_groups[0]
+    assert scene_group["components"][0]["audio_element_type"] == 1, scene_group
+    assert scene_group["nb_streams"] == 4, scene_group
+    assert scene_group["components"][0]["subcomponents"][0]["channel_layout"] == "ambisonic 1"
+    submix = mix_groups[0]["components"][0]["subcomponents"][1]
+    assert submix["nb_elements"] == 1, submix
     layout = submix["pieces"][-1]
     assert "integrated_loudness" in layout, submix
     assert "digital_peak" in layout, submix
@@ -171,6 +199,18 @@ def _make_session_record(
 class _StubStorage:
     """Minimal storage stub that satisfies IamfPipeline's DB queries."""
 
+    node_row: dict | None = None
+
+    async def get_node_by_id(self, node_id: str):
+        del node_id
+        return self.node_row
+
+    async def query_source_trajectory_points(self, *, start_ns: int, end_ns: int, track_ids=None, limit=100_000):
+        return []
+
+    async def query_track_activity_intervals(self, *, start_ns: int, end_ns: int, track_ids=None, limit=100_000):
+        return []
+
     async def query_tracks_in_window(self, start_ns: int, end_ns: int):
         return []
 
@@ -191,6 +231,12 @@ class _StubStorage:
 
 
 class _StubStorageWithTrack(_StubStorage):
+    node_row = {
+        "position_m": [0.0, 0.0, 0.0],
+        "orientation": {},
+        "sensor_offsets_m": SIRITH_MIC_POSITIONS_M.tolist(),
+    }
+
     def __init__(self, start_ns: int, end_ns: int) -> None:
         self._start_ns = start_ns
         self._end_ns = end_ns
@@ -313,183 +359,61 @@ class TestIamfPipelineE2E:
         return d
 
     @pytest.mark.asyncio
-    async def test_lagging_track_bracketing_detections_are_export_eligible(
-        self,
-        artifacts_dir: Path,
-    ):
+    async def test_lagging_track_bracketing_detections_become_live_trajectory(self):
         start_ns = 1_000_000_000_000
         end_ns = start_ns + 10_000_000_000
-        total_samples = 480_000
-        pipeline = IamfPipeline(
-            sidecar_url=None,
-            db_storage=_StubStorageWithLaggingTrack(start_ns, end_ns),
-            artifact_dir=artifacts_dir,
+        provider = LiveTrackSourceTrajectoryProvider(_StubStorageWithLaggingTrack(start_ns, end_ns))
+        result = await provider.source_trajectories(
+            TrajectoryRequest("test_node", NodePose("test_node", (0.0, 0.0, 0.0), None), start_ns, end_ns)
         )
 
-        trajectories = await pipeline._query_trajectories(
-            start_ns,
-            end_ns,
-            total_samples=total_samples,
-            capture_rate_hz=48_000,
-        )
-
-        assert len(trajectories) == 1
-        trajectory = trajectories[0]
-        assert trajectory.track_id == "trk-lagging"
-        assert trajectory.localization_confidence == pytest.approx(0.82)
-        assert trajectory.label_confidence == pytest.approx(0.755)
-        assert trajectory.waypoints[0][0] == 0
-        assert trajectory.waypoints[1][0] == 96_000
-        assert trajectory.waypoints[2][0] == 479_999
-
-    @pytest.mark.asyncio
-    async def test_single_detection_uses_report_window_span_for_export(
-        self,
-        artifacts_dir: Path,
-    ):
-        start_ns = 1_000_000_000_000
-        pipeline = IamfPipeline(
-            sidecar_url=None,
-            db_storage=_StubStorageWithSingleReportWindowDetection(start_ns),
-            artifact_dir=artifacts_dir,
-        )
-        trajectories = await pipeline._query_trajectories(
-            start_ns,
-            start_ns + 10_000_000_000,
-            total_samples=480_000,
-            capture_rate_hz=48_000,
-        )
-
-        assert len(trajectories) == 1
-        assert trajectories[0].waypoints == [
-            (96_000, (0.5, 1.0, 0.0)),
-            (143_999, (0.5, 1.0, 0.0)),
+        assert [t.source_id for t in result.trajectories] == ["trk-lagging"]
+        trajectory = result.trajectories[0]
+        assert trajectory.node_id == "test_node"
+        assert result.track_sources["trk-lagging"] == {
+            "positions": TRACK_SOURCE_DETECTION_WAYPOINTS,
+            "activity": ACTIVITY_SOURCE_REPORT_WINDOWS,
+        }
+        assert [(i.start_ns, i.end_ns) for i in trajectory.activity_intervals] == [
+            (start_ns + 2_000_000_000, end_ns + 2_000_000_000)
         ]
+        assert trajectory.samples[0].time_ns == start_ns - 2_000_000_000
+        assert trajectory.samples[0].node_local_azimuth_deg == pytest.approx(0.0, abs=1e-9)
 
     @pytest.mark.asyncio
-    async def test_mvdr_falls_back_to_python_when_rust_rpc_errors(
-        self,
-        artifacts_dir: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        pipeline = IamfPipeline(
-            sidecar_url="http://127.0.0.1:9999",
-            db_storage=_StubStorage(),
-            artifact_dir=artifacts_dir,
+    async def test_single_detection_uses_report_window_as_activity(self):
+        start_ns = 1_000_000_000_000
+        provider = LiveTrackSourceTrajectoryProvider(_StubStorageWithSingleReportWindowDetection(start_ns))
+        result = await provider.source_trajectories(
+            TrajectoryRequest(
+                "test_node", NodePose("test_node", (0.0, 0.0, 0.0), None), start_ns, start_ns + 10_000_000_000
+            )
         )
-        channels = _synthetic_4ch(duration_s=0.1)
-        trajectory = pipeline_track = None
-        trajectory = pipeline_track = __import__("minimappr.recording_render.render_types", fromlist=["TrackTrajectory"]).TrackTrajectory(
-            track_id="trk-fallback",
-            waypoints=[(0, (1.0, 0.0, 0.0)), (channels.shape[1] - 1, (1.0, 0.0, 0.0))],
-        )
-        expected = np.linspace(-0.25, 0.25, channels.shape[1], dtype=np.float32)
 
-        rust_mock = AsyncMock(side_effect=httpx.ReadError("socket closed"))
-        python_mock = MagicMock(return_value=expected)
-        monkeypatch.setattr(pipeline, "_mvdr_beamform_rust", rust_mock)
-        monkeypatch.setattr(pipeline, "_mvdr_beamform_python", python_mock)
-
-        result = await pipeline._mvdr_beamform(channels, trajectory, SAMPLE_RATE)
-
-        rust_mock.assert_awaited_once()
-        python_mock.assert_called_once()
-        np.testing.assert_allclose(result, expected)
-        await pipeline._http.aclose()
+        trajectory = result.trajectories[0]
+        assert [(i.start_ns, i.end_ns) for i in trajectory.activity_intervals] == [
+            (start_ns + 2_000_000_000, start_ns + 3_000_000_000)
+        ]
+        assert [sample.time_ns for sample in trajectory.samples] == [start_ns + 2_000_000_000, start_ns + 2_999_999_999]
+        assert trajectory.samples[0].node_local_azimuth_deg == pytest.approx(63.4349, abs=1e-3)
 
     @pytest.mark.asyncio
-    async def test_mvdr_rust_file_ipc_writes_and_reads_wav(
-        self,
-        tmp_path: Path,
-        artifacts_dir: Path,
-    ):
-        pipeline = IamfPipeline(
-            sidecar_url="http://sidecar",
-            db_storage=_StubStorage(),
-            artifact_dir=artifacts_dir,
+    async def test_live_tracks_without_node_pose_are_reported_not_rendered(self):
+        start_ns = 1_000_000_000_000
+        provider = LiveTrackSourceTrajectoryProvider(_StubStorageWithSingleReportWindowDetection(start_ns))
+        result = await provider.source_trajectories(TrajectoryRequest("test_node", None, start_ns, start_ns + 10**10))
+        assert result.trajectories == ()
+        assert "no site pose" in result.notes[0]
+
+    @pytest.mark.asyncio
+    async def test_track_without_activity_uses_padded_sample_span(self):
+        start_ns = 1_000_000_000_000
+        storage = _StubStorageWithTrack(start_ns, start_ns + 2_000_000_000)
+        provider = LiveTrackSourceTrajectoryProvider(storage)
+        result = await provider.source_trajectories(
+            TrajectoryRequest("test_node", NodePose("test_node", (0.0, 0.0, 0.0), None), start_ns, start_ns + 2 * 10**9)
         )
-        channels = _synthetic_4ch(duration_s=0.1)
-        trajectory = TrackTrajectory(
-            track_id="trk/file ipc",
-            waypoints=[(0, (1.0, 0.0, 0.0)), (channels.shape[1] - 1, (1.0, 0.0, 0.0))],
-        )
-        expected = np.linspace(-0.1, 0.1, channels.shape[1], dtype=np.float32)
-        seen_payloads: list[dict] = []
-
-        class _Response:
-            def __init__(self, payload: dict):
-                self._payload = payload
-
-            def raise_for_status(self) -> None:
-                return None
-
-            def json(self) -> dict:
-                return self._payload
-
-        class _FakeHttp:
-            async def post(self, url: str, *, json: dict):
-                seen_payloads.append({"url": url, "json": json})
-                assert "channels" not in json
-                input_path = Path(json["input_wav_path"])
-                assert input_path.exists()
-                output_path = Path(json["output_wav_path"])
-                write_wav_mono(output_path, expected, SAMPLE_RATE)
-                return _Response(
-                    {
-                        "output_wav_path": str(output_path),
-                        "sample_rate_hz": SAMPLE_RATE,
-                        "samples_per_channel": expected.shape[0],
-                    }
-                )
-
-        pipeline._http = _FakeHttp()  # type: ignore[assignment]
-        result = await pipeline._mvdr_beamform_rust_file(
-            channels,
-            trajectory,
-            SAMPLE_RATE,
-            tmp_path,
-        )
-
-        assert seen_payloads[0]["url"].endswith("/api/v1/capture/render/mvdr-file")
-        np.testing.assert_allclose(result, expected, atol=2.0 / 32767.0)
-
-    def test_python_mvdr_fallback_overlap_adds_block_changes(
-        self,
-        artifacts_dir: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        class _FakeMvdrBeamformer:
-            def __init__(self, diagonal_loading: float) -> None:
-                del diagonal_loading
-
-            def beamform(self, **kwargs) -> np.ndarray:
-                block_len = next(iter(kwargs["sensor_windows"].values())).size
-                steer_x = float(kwargs["steer_position_m"][0])
-                return np.full(block_len, steer_x, dtype=np.float32)
-
-        monkeypatch.setattr(
-            "minimappr.core.beamforming.MVDRBeamformer",
-            _FakeMvdrBeamformer,
-        )
-        pipeline = IamfPipeline(
-            sidecar_url=None,
-            db_storage=_StubStorage(),
-            artifact_dir=artifacts_dir,
-        )
-        n_samples = 2048
-        channels = np.ones((4, n_samples), dtype=np.float32)
-        trajectory = TrackTrajectory(
-            track_id="trk-ola",
-            waypoints=[(0, (0.0, 0.0, 0.0)), (n_samples - 1, (1.0, 0.0, 0.0))],
-        )
-
-        result = pipeline._mvdr_beamform_python(channels, trajectory, SAMPLE_RATE)
-
-        assert result.shape == (n_samples,)
-        assert result.dtype == np.float32
-        assert np.all(np.isfinite(result))
-        boundary_window = result[500:525]
-        assert float(np.max(np.abs(np.diff(boundary_window)))) < 0.01
+        assert result.track_sources["trk-review"]["activity"] == ACTIVITY_SOURCE_PADDED_SAMPLE_SPAN
 
     @pytest.mark.asyncio
     async def test_ffmpeg_mux_raises_when_iamf_mux_fails(
@@ -729,13 +653,12 @@ class TestIamfPipelineE2E:
         assert iamf_path.stat().st_size > 0, "IAMF file is empty"
 
     @pytest.mark.asyncio
-    async def test_full_pipeline_preserves_selected_object_review_wav(
+    async def test_full_pipeline_keeps_every_object_stem_and_summary(
         self,
         work_dir: Path,
         artifacts_dir: Path,
-        monkeypatch: pytest.MonkeyPatch,
     ):
-        """A selected IAMF object slot should save review WAV and visual MP4."""
+        """Each live track becomes its own stem; the summary records tier and provenance."""
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
 
@@ -751,86 +674,47 @@ class TestIamfPipelineE2E:
             end_ns=end_ns,
             sensor_ids=sensor_ids,
         )
-
         pipeline = IamfPipeline(
             sidecar_url=None,
             db_storage=_StubStorageWithTrack(start_ns, end_ns),
             multi_sensor_buffer=buffer,
             artifact_dir=artifacts_dir,
         )
-
-        async def _fake_visual_renderer(output_path: Path, *args, **kwargs) -> bool:
-            output_path.write_bytes(b"fake mp4")
-            return True
-
-        monkeypatch.setattr(
-            "minimappr.recording_render.pipeline.render_recording_visual_mp4",
-            _fake_visual_renderer,
-        )
-
-        async def _fake_rust_encoder(
-            self,
-            bed_path: Path,
-            object_path: Path | None,
-            positions_path: Path,
-            output_iamf_path: Path,
-            bed_loudness,
-            object_loudness,
-        ) -> bytes:
-            await _encode_iamf_ffmpeg(
-                bed_path,
-                object_path,
-                output_iamf_path,
-                bed_loudness,
-                object_loudness,
-            )
-            return output_iamf_path.read_bytes()
-
-        monkeypatch.setattr(IamfPipeline, "_encode_iamf_rust", _fake_rust_encoder)
-
         try:
-            await pipeline.run(record)
+            summary = await pipeline.run(record)
         finally:
             buffer.unpin("test_session_object")
 
-        object_files = list(artifacts_dir.glob("*_object.wav"))
-        assert len(object_files) == 1
-        object_path = object_files[0]
-        assert record.object_path == object_path
-        with wave.open(str(object_path), "rb") as w:
+        assert summary is not None
+        assert list(summary.stem_paths) == ["trk-review"]
+        with wave.open(str(summary.stem_paths["trk-review"]), "rb") as w:
             assert w.getnchannels() == 1
-            assert w.getframerate() == OUTPUT_RATE_HZ
+            assert w.getframerate() == SAMPLE_RATE
             assert w.getnframes() > 0
-
-        visual_files = list(artifacts_dir.glob("*_visual.mp4"))
-        assert len(visual_files) == 1
-        assert record.visual_path == visual_files[0]
-
-        # Object trajectory metadata (azimuth/elevation/distance per unit) is
-        # preserved as a durable artifact rather than discarded during cleanup.
+        payload = json.loads(summary.summary_path.read_text())
+        assert payload["microphone_geometry_source"] == "registered_sensor_offsets"
+        assert payload["trajectory_sources"]["trk-review"]["positions"] == TRACK_SOURCE_DETECTION_WAYPOINTS
+        (entry,) = payload["objects"]
+        assert entry["covariance_tier"] in {"target_silent_frames", "target_silent_frames_leak_robust", "spatially_white"}
+        assert entry["dropped_nulls"] == []
+        assert sum(entry["direction_provenance_counts"].values()) > 0
+        # The one-slot object WAV is gone; every object lives in the stems + positions sidecar.
+        assert record.object_path is None
         positions_files = list(artifacts_dir.glob("*_object_positions.json"))
         assert len(positions_files) == 1
-        assert record.positions_path == positions_files[0]
-        positions_data = json.loads(positions_files[0].read_text())
-        assert positions_data["sample_rate_hz"] == OUTPUT_RATE_HZ
-        assert positions_data["positions_per_unit"], "expected non-empty per-unit positions"
-        first_unit = next(iter(positions_data["positions_per_unit"][0].values()))
-        assert "azimuth_deg" in first_unit
-        assert "elevation_deg" in first_unit
-        assert "distance_norm" in first_unit
+        positions = json.loads(positions_files[0].read_text())
+        assert [obj["source_id"] for obj in positions["objects"]] == ["trk-review"]
+        assert positions["objects"][0]["listener_azimuth_deg"][0] == pytest.approx(0.0, abs=1e-6)
+        assert len(list(artifacts_dir.glob("*_audio.iamf"))) == 1
 
     @pytest.mark.asyncio
-    async def test_full_pipeline_rust_mvdr_path_produces_two_element_iamf(
+    async def test_full_pipeline_produces_scene_iamf_and_muxed_mp4(
         self,
         work_dir: Path,
         artifacts_dir: Path,
-        monkeypatch: pytest.MonkeyPatch,
     ):
-        """The Rust-sidecar MVDR path feeds the same _encode_iamf_ffmpeg /
-        _ffmpeg_mux as the Python fallback path (covered by
-        test_full_pipeline_preserves_selected_object_review_wav): both
-        produce a 2-element v1.0 IAMF and a muxed YouTube MP4.
-        """
+        """Objects are panned into the first-order scene: the IAMF carries one
+        4-stream ambisonic element, and the MP4 mux keeps it."""
         if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
             pytest.skip("ffmpeg/ffprobe not installed")
 
@@ -872,45 +756,18 @@ class TestIamfPipelineE2E:
         )
         record.video_path = video_path
 
-        # sidecar_url set => self._http is not None => _mvdr_beamform prefers
-        # the Rust RPC path (_mvdr_beamform_rust), mocked below.
         pipeline = IamfPipeline(
-            sidecar_url="http://127.0.0.1:9999",
+            sidecar_url=None,
             db_storage=_StubStorageWithTrack(start_ns, end_ns),
             multi_sensor_buffer=buffer,
             artifact_dir=artifacts_dir,
         )
-        assert pipeline._http is not None
-
-        async def _fake_visual_renderer(output_path: Path, *args, **kwargs) -> bool:
-            output_path.write_bytes(b"fake mp4")
-            return True
-
-        monkeypatch.setattr(
-            "minimappr.recording_render.pipeline.render_recording_visual_mp4",
-            _fake_visual_renderer,
-        )
-
-        async def _fake_rust_mvdr(
-            channels: np.ndarray,
-            traj: TrackTrajectory,
-            capture_rate_hz: int,
-            work_dir: Path | None = None,
-        ) -> np.ndarray:
-            del work_dir
-            return pipeline._mvdr_beamform_python(channels, traj, capture_rate_hz)
-
-        rust_mvdr_mock = AsyncMock(side_effect=_fake_rust_mvdr)
-        monkeypatch.setattr(pipeline, "_mvdr_beamform_rust", rust_mvdr_mock)
-
         try:
             await pipeline.run(record)
         finally:
             buffer.unpin("test_session_rust")
-            await pipeline._http.aclose()
 
         assert record.error is None, f"Pipeline failed: {record.error}"
-        rust_mvdr_mock.assert_awaited()
 
         iamf_files = list(artifacts_dir.glob("*_audio.iamf"))
         assert len(iamf_files) == 1
@@ -930,7 +787,7 @@ class TestIamfPipelineE2E:
         )
         assert iamf_probe.returncode == 0, iamf_probe.stderr
         assert iamf_probe.stderr == ""
-        _assert_two_element_iamf_groups(json.loads(iamf_probe.stdout)["stream_groups"])
+        _assert_scene_only_iamf_groups(json.loads(iamf_probe.stdout)["stream_groups"])
 
         mp4_files = list(artifacts_dir.glob("*_youtube.mp4"))
         assert len(mp4_files) == 1
@@ -950,7 +807,7 @@ class TestIamfPipelineE2E:
         )
         assert mp4_probe.returncode == 0, mp4_probe.stderr
         assert mp4_probe.stderr == ""
-        _assert_two_element_iamf_groups(json.loads(mp4_probe.stdout)["stream_groups"])
+        _assert_scene_only_iamf_groups(json.loads(mp4_probe.stdout)["stream_groups"])
 
     @pytest.mark.asyncio
     async def test_ambisonics_only_pipeline(self, work_dir: Path, artifacts_dir: Path):

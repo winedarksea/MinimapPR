@@ -158,8 +158,7 @@ def _build_capture_manager(
         multi_sensor_buffer=multi_sensor_buffer,
         artifact_dir=settings.large_artifact_dir,
         iamf_ambi_profile=settings.iamf_ambi_profile,
-        mvdr_diagonal_loading=settings.mvdr_diagonal_loading,
-        iamf_object_band_split_enabled=settings.iamf_object_band_split_enabled,
+        object_recording_config=settings.object_recording_config(),
     )
     calibration_pipeline: CalibrationPipeline | None = None
     if coordinate_frame is not None and environment_provider is not None:

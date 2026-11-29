@@ -2,8 +2,7 @@
 
 Covers:
 - FrequencyDomainDelayAndSumBeamformer correctness & speed vs time-domain DAS
-- Vectorised MVDRBeamformer equivalence with the original per-bin implementation
-- Recall-biased MVDR (higher diagonal loading → wider beam)
+- Recall-biased superdirective (higher diagonal loading → wider beam)
 - create_beamformer factory (all types including superdirective, gevd)
 - Superdirective beamformer: diffuse-noise model, coherence, directivity
 - GEVD/MaxSNR beamformer: eigendecomposition, SNR maximisation
@@ -28,7 +27,6 @@ from minimappr.core.beamforming import (
     DelayAndSumBeamformer,
     FrequencyDomainDelayAndSumBeamformer,
     GEVDBeamformer,
-    MVDRBeamformer,
     SuperdirectiveBeamformer,
     available_beamformers,
     create_beamformer,
@@ -364,62 +362,6 @@ class TestBandSplitDasRenderer:
 
 
 # ---------------------------------------------------------------------------
-# MVDRBeamformer (vectorised)
-# ---------------------------------------------------------------------------
-
-class TestVectorisedMVDR:
-    def test_single_sensor_passthrough(self) -> None:
-        positions = {"s0": np.array([0.0, 0.0, 0.0])}
-        signal = np.random.default_rng(9).normal(0, 0.1, 512).astype(np.float32)
-        out = MVDRBeamformer().beamform(
-            positions, {"s0": signal}, 16_000, (1.0, 0.0, 0.0),
-        )
-        np.testing.assert_allclose(out, signal, atol=1e-5)
-
-    def test_improves_target_correlation(self) -> None:
-        """MVDR should improve correlation with a multi-tone target signal."""
-        positions = _make_sensor_layout()
-        target = np.array([3.0, 0.5, 0.0])
-        sr = 16_000
-        n = 4096
-        sound_speed = 343.2
-        min_delay = min(float(np.linalg.norm(target - p)) / sound_speed for p in positions.values())
-        t = np.arange(n, dtype=np.float64) / sr
-        # Multi-tone target with richer spectral content for stable covariance estimation.
-        clean = (0.5 * np.sin(2 * np.pi * 650.0 * t) + 0.4 * np.sin(2 * np.pi * 1100.0 * t)).astype(np.float64)
-
-        rng = np.random.default_rng(77)
-        # Synthesise with explicit interferer for MVDR to null.
-        interferer_pos = np.array([0.8, 3.5, 0.0])
-        interferer = (0.7 * np.sin(2 * np.pi * 300.0 * t)).astype(np.float64)
-
-        windows: dict[str, np.ndarray] = {}
-        for sid, pos in positions.items():
-            t_delay = float(np.linalg.norm(target - pos)) / sound_speed
-            i_delay = float(np.linalg.norm(interferer_pos - pos)) / sound_speed
-            sig = np.interp(t - t_delay, t, clean, left=0.0, right=0.0)
-            sig += np.interp(t - i_delay, t, interferer, left=0.0, right=0.0)
-            sig += rng.normal(0.0, 0.03, size=n)
-            windows[sid] = sig.astype(np.float32)
-
-        clean_ref = np.interp(t - min_delay, t, clean, left=0.0, right=0.0).astype(np.float32)
-        # No abs() — MVDR suppresses the interferer which pushes raw correlation
-        # negative; the MVDR output should correlate less negatively (closer to
-        # the target), so raw signed correlation is the correct comparison.
-        raw_corr = _correlation(windows["s0"], clean_ref)
-        mvdr_out = MVDRBeamformer(diagonal_loading=5e-3).beamform(
-            positions, windows, sr,
-            (float(target[0]), float(target[1]), float(target[2])),
-        )
-        mvdr_corr = _correlation(mvdr_out, clean_ref)
-        assert mvdr_corr > raw_corr
-
-    def test_empty_input(self) -> None:
-        out = MVDRBeamformer().beamform({}, {}, 16_000, (0, 0, 0))
-        assert out.size == 0
-
-
-# ---------------------------------------------------------------------------
 # Recall-biased diagonal loading
 # ---------------------------------------------------------------------------
 
@@ -431,11 +373,11 @@ class TestRecallBiasedBeamforming:
         target = np.array([3.0, 1.0, 0.0])
         windows = _synthesise_windows(positions, target, noise_level=0.1, seed=55)
 
-        narrow = MVDRBeamformer(diagonal_loading=1e-4).beamform(
+        narrow = SuperdirectiveBeamformer(diagonal_loading=1e-4).beamform(
             positions, windows, 16_000,
             (float(target[0]), float(target[1]), float(target[2])),
         )
-        wide = MVDRBeamformer(diagonal_loading=1.0).beamform(
+        wide = SuperdirectiveBeamformer(diagonal_loading=1.0).beamform(
             positions, windows, 16_000,
             (float(target[0]), float(target[1]), float(target[2])),
         )
@@ -470,19 +412,9 @@ class TestBeamformerFactory:
         bf = create_beamformer("freq_domain_das")
         assert isinstance(bf, FrequencyDomainDelayAndSumBeamformer)
 
-    def test_mvdr(self) -> None:
-        bf = create_beamformer("mvdr", diagonal_loading=1e-3)
-        assert isinstance(bf, MVDRBeamformer)
-
-    def test_mvdr_recall_scale(self) -> None:
-        bf = create_beamformer(
-            "mvdr",
-            diagonal_loading=1e-3,
-            classifier_diagonal_loading_scale=10.0,
-        )
-        assert isinstance(bf, MVDRBeamformer)
-        # Effective loading should be 1e-3 * 10 = 0.01
-        assert abs(bf.diagonal_loading - 0.01) < 1e-9
+    def test_removed_mvdr_type_raises_clear_error(self) -> None:
+        with pytest.raises(ValueError, match="removed"):
+            create_beamformer("mvdr", diagonal_loading=1e-3)
 
     def test_unknown_type_falls_back_to_das(self) -> None:
         bf = create_beamformer("nonexistent")
@@ -565,7 +497,7 @@ class TestClassificationPreprocessor:
             localization_refine_confidence_threshold=0.45,
             localization_planar_half_space="upper",
             classification_audio_source="beamformed",
-            beamformer_type="mvdr",
+            beamformer_type="band_split_das",
             beamformed_classification_min_sensor_count=2,
             beamformed_classification_confidence_margin=0.0,
             mvdr_diagonal_loading=1e-3,
@@ -948,7 +880,7 @@ class TestBeamformerFactoryExtended:
         avail = available_beamformers()
         assert "delay_and_sum" in avail
         assert "das" in avail
-        assert "mvdr" in avail
+        assert "mvdr" not in avail
         assert "superdirective" in avail
         assert "gevd" in avail
         assert "freq_domain_das" in avail
@@ -1217,7 +1149,7 @@ class TestClassificationPreprocessorExtended:
             localization_refine_confidence_threshold=0.6,
             localization_planar_half_space="upper",
             classification_audio_source="beamformed",
-            beamformer_type="mvdr",
+            beamformer_type="band_split_das",
             beamformed_classification_min_sensor_count=3,
             beamformed_classification_confidence_margin=0.05,
             mvdr_diagonal_loading=0.001,
@@ -1257,7 +1189,7 @@ class TestClassificationPreprocessorExtended:
             localization_refine_confidence_threshold=0.6,
             localization_planar_half_space="upper",
             classification_audio_source="beamformed",
-            beamformer_type="mvdr",
+            beamformer_type="band_split_das",
             beamformed_classification_min_sensor_count=3,
             beamformed_classification_confidence_margin=0.05,
             mvdr_diagonal_loading=0.001,
@@ -1294,7 +1226,7 @@ class TestClassificationPreprocessorExtended:
             localization_refine_confidence_threshold=0.6,
             localization_planar_half_space="upper",
             classification_audio_source="beamformed",
-            beamformer_type="mvdr",
+            beamformer_type="band_split_das",
             beamformed_classification_min_sensor_count=3,
             beamformed_classification_confidence_margin=0.05,
             mvdr_diagonal_loading=0.001,

@@ -1,15 +1,18 @@
 """Beamforming primitives for localization and classification pipelines.
 
-Provides delay-and-sum and MVDR beamformers in both time-domain and
-frequency-domain variants.  The frequency-domain implementations are
+Provides delay-and-sum (time and frequency domain, band-split), superdirective
+and GEVD beamformers. The single-snapshot MVDR beamformer was removed: with a
+covariance estimated from the block being filtered it behaved as a level gate,
+not a spatial filter. Recording objects use the LCMV extractor in
+``minimappr.object_render``; live classification renders band-split DAS.  The frequency-domain implementations are
 preferred for the classification pipeline because they apply exact
 fractional delays (no interpolation artifacts) and run faster via
 vectorised numpy operations.
 
 Recall-biased beamforming: for classifier use, a wider main lobe
 captures more of the target energy at the cost of slightly more noise.
-MVDR diagonal loading directly controls this trade-off — higher loading
-widens the beam toward delay-and-sum behaviour.
+Diagonal loading of the superdirective / GEVD beamformers controls this
+trade-off: higher loading widens the beam toward delay-and-sum behaviour.
 """
 
 from __future__ import annotations
@@ -314,14 +317,14 @@ class BlockTrajectoryRenderer:
     """Hann overlap-add block loop driving any duck-typed beamformer along a
     per-block steer trajectory.
 
-    Extracted from the IAMF pipeline's offline MVDR loop; this is also the
+    Extracted from the former IAMF pipeline's offline beamform loop; this is also the
     per-track continuous-stream primitive (contract §8) — a live stream is the
     same loop driven by a track trajectory, so no separate streaming plumbing
     is built until needed.
 
     ``omni_blend_above_cutoff`` applies the contract's raised-cosine omni
     blend above the geometry-derived alias cutoff so rendered objects keep
-    full bandwidth (MVDR/DAS output is not physically steerable up there).
+    full bandwidth (steered output is not physically steerable up there).
     """
 
     beamformer: object  # duck-typed: anything with .beamform(...)
@@ -440,135 +443,6 @@ class BlockTrajectoryRenderer:
             output[fade_out_start:fade_out_end] *= ramp
 
         return output.astype(np.float32)
-
-
-# ---------------------------------------------------------------------------
-# MVDR (Minimum Variance Distortionless Response) — vectorised
-# ---------------------------------------------------------------------------
-
-@dataclass(slots=True)
-class MVDRBeamformer:
-    """Vectorised narrowband MVDR beamformer.
-
-    Computes per-frequency-bin covariance matrices and MVDR weights using
-    batched :func:`numpy.linalg.solve` — typically 10–50× faster than the
-    previous per-bin Python loop for typical array sizes (4–8 sensors).
-
-    *diagonal_loading* controls the regularisation added to each covariance
-    matrix.  Higher values widen the main lobe and improve robustness,
-    trading spatial selectivity for recall — useful when the beamformed
-    output feeds a classifier that benefits from capturing more of the
-    target signal.
-    """
-
-    diagonal_loading: float = 1e-3
-    freq_min_hz: float = 200.0
-    freq_max_hz: float = 5000.0
-
-    def beamform(
-        self,
-        sensor_positions: dict[str, np.ndarray],
-        sensor_windows: dict[str, np.ndarray],
-        sample_rate_hz: int,
-        steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
-        frequency_weights: np.ndarray | None = None,
-    ) -> np.ndarray:
-        sensor_ids = _ordered_sensor_ids(sensor_positions, sensor_windows)
-        if not sensor_ids:
-            return np.zeros(0, dtype=np.float32)
-        if len(sensor_ids) == 1:
-            return sensor_windows[sensor_ids[0]].astype(np.float32, copy=True)
-
-        num_sensors = len(sensor_ids)
-        x = np.vstack([sensor_windows[sid] for sid in sensor_ids]).astype(np.float64)
-        n_samples = x.shape[1]
-        if n_samples == 0:
-            return np.zeros(0, dtype=np.float32)
-
-        delays = _steering_delays_s(
-            sensor_positions=sensor_positions,
-            sensor_ids=sensor_ids,
-            steer_position_m=steer_position_m,
-            sound_speed_mps=sound_speed_mps,
-        )
-
-        spectra = np.fft.rfft(x, axis=1)  # (M, F)
-        freqs = np.fft.rfftfreq(n_samples, d=1.0 / sample_rate_hz)
-        y_spec = np.zeros(freqs.size, dtype=np.complex128)
-
-        # Identify in-band frequency bins for MVDR processing.
-        in_band_mask = (freqs > 0.0) & (freqs >= self.freq_min_hz) & (freqs <= self.freq_max_hz)
-        passthrough_mask = ~in_band_mask
-        in_band_indices = np.where(in_band_mask)[0]
-
-        # Pass-through bins: simple mean across sensors (DC, out-of-band).
-        y_spec[passthrough_mask] = np.mean(spectra[:, passthrough_mask], axis=0)
-
-        if in_band_indices.size > 0:
-            y_spec[in_band_indices] = self._mvdr_vectorised(
-                spectra=spectra,
-                freqs=freqs,
-                in_band_indices=in_band_indices,
-                delays=delays,
-                num_sensors=num_sensors,
-                frequency_weights=frequency_weights,
-            )
-
-        output = np.fft.irfft(y_spec, n=n_samples)
-        return output.astype(np.float32)
-
-    # -- internal ------------------------------------------------------------
-
-    def _mvdr_vectorised(
-        self,
-        *,
-        spectra: np.ndarray,
-        freqs: np.ndarray,
-        in_band_indices: np.ndarray,
-        delays: np.ndarray,
-        num_sensors: int,
-        frequency_weights: np.ndarray | None,
-    ) -> np.ndarray:
-        """Batch MVDR across all in-band frequency bins using numpy broadcast ops."""
-
-        f_rel = freqs[in_band_indices]  # (F_rel,)
-        x_rel = spectra[:, in_band_indices]  # (M, F_rel)
-        n_bins = f_rel.size
-
-        # Steering vectors: a[f, m] = exp(-j2πf·τ_m)  — standard convention.
-        steering = np.exp(-1j * 2.0 * np.pi * f_rel[:, None] * delays[None, :])  # (F_rel, M)
-
-        # Per-frequency covariance matrices: R[f] = x[:,f] x[:,f]^H + λI
-        # Using einsum: R[f, i, j] = x[i, f]·conj(x[j, f])
-        cov = np.einsum("if,jf->fij", x_rel, np.conj(x_rel))  # (F_rel, M, M)
-        loading = max(self.diagonal_loading, 1e-9)
-        cov += loading * np.eye(num_sensors, dtype=np.complex128)[None, :, :]
-
-        # Solve R @ w_raw = a for each frequency bin (batched).
-        try:
-            w_raw = np.linalg.solve(cov, steering[:, :, None]).squeeze(-1)  # (F_rel, M)
-        except np.linalg.LinAlgError:
-            # Graceful fallback to mean — singular matrices with loading are very rare.
-            logger.warning("MVDR batch solve encountered singular matrix; falling back to mean.")
-            return np.mean(x_rel, axis=0)
-
-        # Denominator: a^H R^{-1} a  per frequency.
-        denom = np.sum(np.conj(steering) * w_raw, axis=1)  # (F_rel,)
-        safe = np.abs(denom) >= EPSILON
-
-        # MVDR weights: w = (R^{-1} a) / (a^H R^{-1} a).
-        weights = np.zeros_like(w_raw)
-        weights[safe] = w_raw[safe] / denom[safe, None]
-        weights[~safe] = 1.0 / num_sensors  # uniform fallback for degenerate bins
-
-        # Output: y[f] = w^H x = sum_m conj(w[f,m])·x[m,f]
-        y_rel = np.sum(np.conj(weights) * x_rel.T, axis=1)  # (F_rel,)
-
-        if frequency_weights is not None and frequency_weights.size == freqs.size:
-            y_rel *= np.asarray(frequency_weights, dtype=np.float64)[in_band_indices]
-
-        return y_rel
 
 
 # ---------------------------------------------------------------------------
@@ -888,9 +762,13 @@ _BEAMFORMER_TYPES = {
     "das": "Time-domain delay-and-sum (linear interpolation)",
     "freq_domain_das": "FFT-based delay-and-sum (exact fractional delays)",
     "band_split_das": "Band-split delay-and-sum (steered below alias cutoff, omni elsewhere)",
-    "mvdr": "Minimum Variance Distortionless Response",
     "superdirective": "Superdirective (analytical diffuse-noise model)",
     "gevd": "Generalized Eigenvalue Decomposition / MaxSNR",
+}
+
+# Removed types -> why; selecting one is a configuration error.
+REMOVED_BEAMFORMER_TYPES = {
+    "mvdr": "single-snapshot MVDR acted as a level gate; use band_split_das for live classification",
 }
 
 _BEAMFORMER_TYPE_ALIASES = {
@@ -900,7 +778,6 @@ _BEAMFORMER_TYPE_ALIASES = {
     "freq_domain_das": "freq_domain_das",
     "band_split_das": "band_split_das",
     "band_split": "band_split_das",
-    "mvdr": "mvdr",
     "superdirective": "superdirective",
     "gevd": "gevd",
 }
@@ -918,30 +795,31 @@ def create_beamformer(
     classifier_diagonal_loading_scale: float = 1.0,
     freq_min_hz: float = 200.0,
     freq_max_hz: float = 5000.0,
-) -> "DelayAndSumBeamformer | FrequencyDomainDelayAndSumBeamformer | BandSplitDasRenderer | MVDRBeamformer | SuperdirectiveBeamformer | GEVDBeamformer":
+) -> "DelayAndSumBeamformer | FrequencyDomainDelayAndSumBeamformer | BandSplitDasRenderer | SuperdirectiveBeamformer | GEVDBeamformer":
     """Instantiate a beamformer by name.
 
     When *classifier_diagonal_loading_scale* > 1 the effective diagonal
-    loading for MVDR / superdirective / GEVD is increased, widening the
-    main lobe for higher recall — preferable when the output feeds a
-    classifier.
+    loading for superdirective / GEVD is increased, widening the main lobe
+    for higher recall — preferable when the output feeds a classifier.
 
     Available types: ``delay_and_sum``/``das``, ``freq_domain_das``,
-    ``mvdr``, ``superdirective``, ``gevd``.
+    ``band_split_das``, ``superdirective``, ``gevd``. ``mvdr`` was removed and
+    raises ``ValueError`` (Settings may still accept the value until its enum
+    is updated; failing loudly beats silently rendering something else).
     """
-    name = _BEAMFORMER_TYPE_ALIASES.get(beamformer_type.strip().lower())
+    requested = beamformer_type.strip().lower()
+    if requested in REMOVED_BEAMFORMER_TYPES:
+        raise ValueError(
+            f"beamformer type {requested!r} was removed ({REMOVED_BEAMFORMER_TYPES[requested]}); "
+            f"set MINIMAPPR_BEAMFORMER_TYPE to one of {sorted(_BEAMFORMER_TYPES)}"
+        )
+    name = _BEAMFORMER_TYPE_ALIASES.get(requested)
     effective_loading = diagonal_loading * max(classifier_diagonal_loading_scale, 1.0)
 
     if name == "freq_domain_das":
         return FrequencyDomainDelayAndSumBeamformer()
     if name == "band_split_das":
         return BandSplitDasRenderer()
-    if name == "mvdr":
-        return MVDRBeamformer(
-            diagonal_loading=effective_loading,
-            freq_min_hz=freq_min_hz,
-            freq_max_hz=freq_max_hz,
-        )
     if name == "superdirective":
         return SuperdirectiveBeamformer(
             diagonal_loading=effective_loading,

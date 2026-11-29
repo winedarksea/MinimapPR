@@ -13,7 +13,7 @@ from minimappr.config import Settings
 from minimappr.core.advanced_localization import EspritLocalizer, MusicLocalizer, SRPPhatLocalizer
 from minimappr.core.ambisonics import AmbisonicSpatialEncoder, SoundscapeRenderer, SpatialSourceFrame
 from minimappr.core.audio_buffer import MultiSensorBuffer
-from minimappr.core.beamforming import DelayAndSumBeamformer, MVDRBeamformer
+from minimappr.core.beamforming import DelayAndSumBeamformer
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.localization_dispatch import LocalizationDispatcher, build_localizer_from_settings
@@ -484,20 +484,10 @@ def test_beamformers_improve_target_correlation() -> None:
         steer_position_m=(float(target_pos[0]), float(target_pos[1]), float(target_pos[2])),
         sound_speed_mps=sound_speed,
     )
-    mvdr = MVDRBeamformer(diagonal_loading=5e-3).beamform(
-        sensor_positions=sensor_positions,
-        sensor_windows=windows,
-        sample_rate_hz=sample_rate_hz,
-        steer_position_m=(float(target_pos[0]), float(target_pos[1]), float(target_pos[2])),
-        sound_speed_mps=sound_speed,
-    )
-
     corr_ref = _corr(ref, target_ref)
     corr_das = _corr(das, target_ref)
-    corr_mvdr = _corr(mvdr, target_ref)
 
     assert corr_das > corr_ref
-    assert corr_mvdr > corr_ref
 
 
 def test_ambisonic_encoder_and_renderer_export(tmp_path: Path) -> None:
