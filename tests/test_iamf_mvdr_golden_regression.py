@@ -11,7 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from minimappr.core.iamf_pipeline import IamfPipeline, TrackTrajectory
+from minimappr.recording_render.pipeline import IamfPipeline
+from minimappr.recording_render.render_types import TrackTrajectory
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "mvdr_block_loop_golden_prerefactor.npz"
 CAPTURE_RATE_HZ = 16_000

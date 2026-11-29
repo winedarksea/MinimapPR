@@ -23,10 +23,10 @@ muxer/demuxer support for it as of 8.0.1, and real `.iamf` files produced by
 this writer fail to parse with ffmpeg's IAMF demuxer outright. The shipped
 2-element export (FOA bed + best-active-object mono, no embedded position
 automation) is produced by `_encode_iamf_ffmpeg()` in
-`minimappr/core/iamf_pipeline.py` via ffmpeg's native `-stream_group`
+`minimappr/recording_render/ffmpeg_iamf.py` via ffmpeg's native `-stream_group`
 support. These helpers are kept as a reference implementation for if/when
 ffmpeg and YouTube add OBJECT_BASED/SINGLE_POSITION support; see
-`_ffmpeg_supports_iamf_object_based()` in `iamf_pipeline.py`.
+`_ffmpeg_supports_iamf_object_based()` in `ffmpeg_iamf.py`.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 if TYPE_CHECKING:
-    from minimappr.core.iamf_pipeline import LoudnessMeasurement
+    from minimappr.recording_render.render_types import LoudnessMeasurement
 
 # ── OBU type constants (IAMF spec §3.2) ───────────────────────────────────────
 
@@ -469,7 +469,7 @@ def write_iamf(
 
     Experimental / future-spec-version — see module docstring. Not called
     from `IamfPipeline`; the shipped export path is
-    `_encode_iamf_ffmpeg()` in `minimappr/core/iamf_pipeline.py`.
+    `_encode_iamf_ffmpeg()` in `minimappr/recording_render/ffmpeg_iamf.py`.
 
     Parameters
     ----------

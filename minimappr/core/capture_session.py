@@ -31,7 +31,7 @@ import httpx
 if TYPE_CHECKING:
     from minimappr.core.audio_buffer import MultiSensorBuffer
     from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
-    from minimappr.core.iamf_pipeline import IamfPipeline
+    from minimappr.recording_render.pipeline import IamfPipeline
 
 logger = logging.getLogger(__name__)
 

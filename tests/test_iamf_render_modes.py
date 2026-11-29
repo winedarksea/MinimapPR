@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 from minimappr.core.ambi_atob import SIRITH_MIC_POSITIONS_M, foa_geometry_suitable
-from minimappr.core.iamf_pipeline import ClusterRenderResult, render_cluster_audio
+from minimappr.recording_render.cluster_render import ClusterRenderResult, render_cluster_audio
 from minimappr.core.iamf_writer import NMonoBundle, write_n_mono_substreams
 from minimappr.models import ClusterSpec, IamfRenderMode, NodeOrientation, NodeSpec, NodeType, SyncGrade
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
