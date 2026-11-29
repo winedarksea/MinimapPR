@@ -246,7 +246,7 @@ def build_ingest_sidecar_environment(
             getattr(settings, "max_sensor_buffer_seconds", 32.0)
         ),
         "MINIMAPPR_DSP_LOCALIZATION_RMS_GATE": str(
-            getattr(settings, "trigger_rms", 0.015)
+            getattr(settings, "trigger_rms", 0.001)
         ),
         "MINIMAPPR_TRIGGER_COOLDOWN_SECONDS": str(
             getattr(settings, "trigger_cooldown_seconds", 0.8)

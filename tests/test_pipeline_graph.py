@@ -51,7 +51,7 @@ def _build(settings=None, nodes=None, fusion_status=None, **kw) -> PipelineGraph
         routing=kw.pop("routing", None) or default_routing(),
         rules=kw.pop("rules", None) or default_rules(),
         fusion_status=fusion_status,
-        sidecar_dsp_status=None,
+        sidecar_dsp_status=kw.pop("sidecar_dsp_status", None),
         active_pipeline=kw.pop("active_pipeline", "python"),
         now_ns=time.time_ns(),
     )
@@ -153,6 +153,38 @@ class TestBuilderStatus:
     def test_fusion_present_available(self):
         g = _build(fusion_status={"metrics": {"localization_stage_out": 3}})
         assert g.fusion_available is True
+
+    def test_solve_card_shows_python_detection_funnel(self):
+        g = _build(
+            fusion_status={
+                "metrics": {"localization_drops_by_reason": {"too_few_sensors": 2}, "triggers_dropped_queue_full": 1},
+                "trigger_funnel": {"triggers_opened_by_kind": {"impulsive": 5}},
+            }
+        )
+        solve = next(n for n in g.nodes if n.id == "loc:site:solve")
+        funnel_metrics = {m.label: m.value for m in solve.status.metrics if m.label.startswith("Funnel:")}
+        assert funnel_metrics["Funnel: triggers opened (python_ingest)"] == "5"
+        assert funnel_metrics["Funnel: triggers dropped (queue full)"] == "1"
+        assert funnel_metrics["Funnel: localization drops"] == "2"
+        assert "Funnel: solves attempted" not in funnel_metrics
+
+    def test_solve_card_shows_sidecar_detection_funnel(self):
+        g = _build(
+            fusion_status={"metrics": {}},
+            sidecar_dsp_status={
+                "detection_funnel": {
+                    "triggers_opened_by_kind": {"impulsive": 7},
+                    "localization_solves_attempted": 4,
+                    "localization_solves_usable": 3,
+                }
+            },
+            active_pipeline="rust",
+        )
+        solve = next(n for n in g.nodes if n.id == "loc:site:solve")
+        funnel_metrics = {m.label: m.value for m in solve.status.metrics if m.label.startswith("Funnel:")}
+        assert funnel_metrics["Funnel: triggers opened (rust_sidecar)"] == "7"
+        assert funnel_metrics["Funnel: solves attempted"] == "4"
+        assert funnel_metrics["Funnel: solves usable"] == "3"
 
     def test_enabled_zero_work_site_stages_are_ok(self):
         g = _build(fusion_status={"metrics": {}})

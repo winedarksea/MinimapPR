@@ -33,6 +33,7 @@ from ..classifiers.routing import (
 from ..classifiers.birdnet_threshold_set import BIRDNET_V3_MODEL_VERSION
 from ..config import Settings, TrackingConfig
 from ..core.config_groups import EXPOSED_CONFIG_KEYS
+from ..core.pipeline_graph_detection_funnel import detection_funnel_for_graph, detection_funnel_status_metrics
 from ..core.rules import RuleDef
 from ..core.tracking_mode_config import TrackingMode, TrackingModeConfig
 from ..models import (
@@ -433,7 +434,13 @@ def build_pipeline_graph(
             *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
             *_settings_params(settings, _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS),
         ],
-        status=_solve_status(metrics, fusion_available),
+        status=_solve_status_with_detection_funnel(
+            _solve_status(metrics, fusion_available),
+            fusion_available=fusion_available,
+            active_pipeline=active_pipeline,
+            fusion_status=fusion_status,
+            sidecar_dsp_status=sidecar_dsp_status,
+        ),
         link="/settings/config#localization",
     )
     for doa_id in doa_ids:
@@ -1384,6 +1391,26 @@ def _tdoa_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:
             _param("Last pair count", int(metrics.get("last_cross_node_pair_count") or 0)),
         ],
     )
+
+
+def _solve_status_with_detection_funnel(
+    solve_status: PipelineStageStatus,
+    *,
+    fusion_available: bool,
+    active_pipeline: str,
+    fusion_status: dict | None,
+    sidecar_dsp_status: dict | None,
+) -> PipelineStageStatus:
+    """Plan 5B funnel totals (trigger → solve → classify → rules) on the solve card."""
+    if not fusion_available:
+        return solve_status
+    funnel_view = detection_funnel_for_graph(
+        active_pipeline=active_pipeline,
+        fusion_status=fusion_status,
+        sidecar_dsp_status=sidecar_dsp_status,
+    )
+    solve_status.metrics.extend(detection_funnel_status_metrics(funnel_view))
+    return solve_status
 
 
 def _solve_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:

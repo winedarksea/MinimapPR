@@ -61,6 +61,7 @@ from minimappr.classifiers.birdnet_threshold_set import birdnet_cutover_setting_
 from minimappr.classifiers.birdnet_v3_label_migration import birdnet_v3_rule_transform
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.config_groups import group_flat_config
+from minimappr.core.detection_funnel_view import build_detection_funnel_view
 from minimappr.core.continuous_classifier_clip_settings import (
     CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS,
     continuous_classifier_clip_flat_config_entries,
@@ -5624,8 +5625,11 @@ async def get_system_diagnostics(request: Request) -> dict:
         },
         "request_timeout_seconds": settings.ingest_request_timeout_seconds,
     }
+    fusion_status_for_funnel: dict | None = None
+    dsp_status_raw: object = None
     if hasattr(state, "fusion_node"):
         fusion_status = await state.fusion_node.status()
+        fusion_status_for_funnel = fusion_status
         diagnostics["pipeline"] = {
             "queue": fusion_status["queue"],
             "workers": fusion_status["workers"],
@@ -5724,6 +5728,7 @@ async def get_system_diagnostics(request: Request) -> dict:
                 "total_window_underrun_drops": dsp_status_raw.get(
                     "total_window_underrun_drops", 0
                 ),
+                "detection_funnel": dsp_status_raw.get("detection_funnel", {}),
             }
     diagnostics["sidecar"] = {
         "enabled": settings.ingest_sidecar_enabled,
@@ -5753,6 +5758,16 @@ async def get_system_diagnostics(request: Request) -> dict:
             ),
         },
     }
+    diagnostics["detection_funnel"] = build_detection_funnel_view(
+        active_pipeline=(
+            "rust"
+            if (settings.ingest_backend == "rust" and isinstance(dsp_status_raw, dict) and dsp_status_raw)
+            else "python"
+        ),
+        fusion_metrics=(fusion_status_for_funnel or {}).get("metrics"),
+        python_trigger_funnel=(fusion_status_for_funnel or {}).get("trigger_funnel"),
+        sidecar_dsp_status=dsp_status_raw if isinstance(dsp_status_raw, dict) else None,
+    )
     return diagnostics
 
 

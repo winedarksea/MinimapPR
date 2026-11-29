@@ -258,6 +258,12 @@ def test_http_ingest_and_cop_status(monkeypatch, tmp_path: Path) -> None:
         assert diagnostics["ingest"]["concurrency_limit"]["active"] == 0
         assert diagnostics["ingest"]["concurrency_limit"]["total_admissions"] >= 1
         assert diagnostics["ingest"]["concurrency_limit"]["total_shed"] == 0
+        # 5B funnel: one view, Python direct ingest counts the trigger stage.
+        funnel = diagnostics["detection_funnel"]
+        assert funnel["active_pipeline"] == "python"
+        assert funnel["trigger"]["counted_by"] == "python_ingest"
+        assert isinstance(funnel["trigger"]["triggers_opened_by_kind"], dict)
+        assert funnel["localization"]["solves_attempted"] is None
 
 
 def test_cop_detections_and_tracks_include_contributor_summaries(monkeypatch, tmp_path: Path) -> None:
@@ -972,6 +978,68 @@ def test_system_diagnostics_includes_sidecar_health(monkeypatch, tmp_path: Path)
         "status": "ok",
         "backend": {"storage_mode": "journal", "entry_count": 3},
     }
+
+
+def test_system_diagnostics_serves_sidecar_detection_funnel(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
+    monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", "api")
+    monkeypatch.setenv("MINIMAPPR_DIRECT_INGEST_ENABLED", "false")
+    monkeypatch.setenv("MINIMAPPR_INGEST_BACKEND", "rust")
+    monkeypatch.setenv("MINIMAPPR_INGEST_SIDECAR_ENABLED", "1")
+
+    class _FakeSidecarProcess:
+        pid = 1357
+        returncode = None
+
+        def terminate(self) -> None:
+            self.returncode = 0
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+        async def wait(self) -> int:
+            return self.returncode or 0
+
+    fake_process = _FakeSidecarProcess()
+
+    async def fake_start_ingest_sidecar(settings):
+        return fake_process
+
+    async def fake_supervise_ingest_sidecar(settings, initial_process, state):
+        return None
+
+    sidecar_detection_funnel = {
+        "triggers_opened_by_kind": {"impulsive": 4},
+        "trigger_rejections_by_reason": {"below_rms_gate": 2},
+        "localization_solves_attempted": 3,
+        "localization_solves_usable": 1,
+        "localization_drops_by_reason": {"insufficient_sensors": 2},
+    }
+
+    def fake_fetch_json_from_sidecar(base_url, path, *args, **kwargs):
+        if path == "/api/v1/dsp/status":
+            return {"total_failures": 0, "detection_funnel": sidecar_detection_funnel}
+        return {}
+
+    monkeypatch.setattr("minimappr.main._start_ingest_sidecar", fake_start_ingest_sidecar)
+    monkeypatch.setattr("minimappr.main._supervise_ingest_sidecar", fake_supervise_ingest_sidecar)
+    monkeypatch.setattr("minimappr.main._fetch_ingest_sidecar_health", lambda *args, **kwargs: {"status": "ok"})
+    monkeypatch.setattr("minimappr.main._fetch_json_from_sidecar", fake_fetch_json_from_sidecar)
+
+    with TestClient(app) as client:
+        response = client.get("/api/v1/system/diagnostics")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["sidecar"]["dsp_metrics"]["detection_funnel"] == sidecar_detection_funnel
+    funnel = payload["detection_funnel"]
+    assert funnel["active_pipeline"] == "rust"
+    assert funnel["trigger"]["counted_by"] == "rust_sidecar"
+    assert funnel["trigger"]["triggers_opened_by_kind"] == {"impulsive": 4}
+    assert funnel["trigger"]["trigger_rejections_by_reason"] == {"below_rms_gate": 2}
+    assert funnel["localization"]["solves_attempted"] == 3
+    assert funnel["localization"]["solves_usable"] == 1
+    assert funnel["localization"]["drops_by_reason"] == {"insufficient_sensors": 2}
 
 
 def test_system_diagnostics_reports_stream_consumer_state(monkeypatch, tmp_path: Path) -> None:

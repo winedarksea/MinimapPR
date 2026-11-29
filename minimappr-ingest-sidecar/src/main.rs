@@ -224,17 +224,20 @@ struct Args {
     )]
     min_localization_confidence: f64,
 
+    // Forwarded keys default to the Python Settings defaults so a standalone
+    // sidecar runs as deployed (tests/test_settings_default_drift.py).
+    // `<= 0` classification window / `< 0` cooldown still mean "derive".
     #[arg(
         long,
         env = "MINIMAPPR_LOCALIZATION_WINDOW_SECONDS",
-        default_value_t = 512.0 / 16_000.0
+        default_value_t = 0.08
     )]
     localization_window_seconds: f64,
 
     #[arg(
         long,
         env = "MINIMAPPR_CLASSIFICATION_WINDOW_SECONDS",
-        default_value_t = 0.0
+        default_value_t = 30.0
     )]
     classification_window_seconds: f64,
 
@@ -248,7 +251,7 @@ struct Args {
     #[arg(
         long,
         env = "MINIMAPPR_MAX_SENSOR_BUFFER_SECONDS",
-        default_value_t = 8.0
+        default_value_t = 32.0
     )]
     max_sensor_buffer_seconds: f64,
 
@@ -419,14 +422,14 @@ struct Args {
     #[arg(
         long,
         env = "MINIMAPPR_DSP_LOCALIZATION_RMS_GATE",
-        default_value_t = 0.0
+        default_value_t = 0.001
     )]
     dsp_localization_rms_gate: f32,
 
     #[arg(
         long,
         env = "MINIMAPPR_TRIGGER_COOLDOWN_SECONDS",
-        default_value_t = -1.0
+        default_value_t = 0.8
     )]
     trigger_cooldown_seconds: f64,
 

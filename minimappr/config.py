@@ -1067,7 +1067,7 @@ class Settings:
     cors_allow_origins: tuple[str, ...] = ("http://localhost:8080", "http://127.0.0.1:8080")
     cors_allow_credentials: bool = False
 
-    trigger_rms: float = 0.015
+    trigger_rms: float = 0.001
     trigger_cooldown_seconds: float = 0.8
     localization_window_seconds: float = 0.08
     classification_window_seconds: float = 30.0
@@ -1080,7 +1080,7 @@ class Settings:
     min_sensors_for_2d: int = 3
     localization_max_tau_seconds: float = 0.02
     localization_algorithm: str = "gcc_phat"
-    localization_strategy: str = "fixed"
+    localization_strategy: str = "geometry_aware"
     # GCC-PHAT band per pair type (core/localization_band_policy.py). 50 Hz keeps
     # wind rumble and DC drift out of every pair. Intra-array pairs stop at the
     # array's own spatial-alias ceiling c / (2 d_max) (tetra ~3266 Hz, planar

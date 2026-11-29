@@ -1158,6 +1158,7 @@ class FusionNode:
                 "rules_running": sum(1 for task in self._rules_workers if not task.done()),
             },
             "last_trigger_ns": self._ingest_processor.last_trigger_ns,
+            "trigger_funnel": self._ingest_processor.trigger_funnel_snapshot(),
             "last_error": self._last_error,
             "registered_nodes": len(nodes),
             "metrics": asdict(self._metrics),
