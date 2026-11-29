@@ -41,8 +41,8 @@ dependencies = [
     "tensorflow>=2.18,<3.0",
     "tf-keras>=2.18,<3.0",
     "onnxruntime>=1.18,<2.0",
-    # STT is enabled by default, so its runtime must be present in every
-    # standard server install rather than only in the optional extra.
+    # STT runtime (Moonshine) ships in every standard server install so
+    # enabling stt_enabled (default off) needs no extra install step.
     "huggingface-hub>=0.30,<1.0",
     "transformers>=4.48,<5.0",
     # RF64/WAV I/O for recording exports (third-order AmbiX mixdown, stems).
