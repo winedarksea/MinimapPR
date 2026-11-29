@@ -206,7 +206,7 @@ async def test_python_direct_relabels_with_the_time_bound_labels_before_attribut
         monkeypatch.setattr(fusion._onset_attributor, "attribute", fake_attribute)
         product = SimpleNamespace(
             onset_attribution_context=object(),
-            candidate=SimpleNamespace(event_time_ns=5 * NANOSECONDS_PER_SECOND),
+            candidate=SimpleNamespace(event_time_ns=5 * NANOSECONDS_PER_SECOND, detector_family_opening=None),
             extra_classification_features={},
             classification_low_priority_survey=False,
             # LocalizedCandidate's field: None = the configured pooling.

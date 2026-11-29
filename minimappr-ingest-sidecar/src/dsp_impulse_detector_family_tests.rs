@@ -337,11 +337,28 @@ fn an_impulse_block_onset_does_not_move_an_absolute_or_cadence_window() {
     };
     let frame_end_ns: i128 = 10_000_000_000;
     let buffered_center_ns: i128 = 77;
-    for trigger in [LocalizationTriggerSource::AbsoluteRms, LocalizationTriggerSource::ContinuousSourceCadence] {
-        let placement =
-            family_event_solve_window_placement(Some(trigger), node_frame, frame_end_ns, buffered_center_ns, &config, true);
-        assert_eq!(placement.center_time_ns, buffered_center_ns, "{trigger:?}");
-    }
+    let absolute = family_event_solve_window_placement(
+        Some(LocalizationTriggerSource::AbsoluteRms),
+        node_frame,
+        frame_end_ns,
+        buffered_center_ns,
+        &config,
+        true,
+    );
+    assert_eq!(absolute.center_time_ns, buffered_center_ns);
+    // A cadence window ends at its frame (the policy window), never at an onset.
+    let cadence = family_event_solve_window_placement(
+        Some(LocalizationTriggerSource::ContinuousSourceCadence),
+        node_frame,
+        frame_end_ns,
+        buffered_center_ns,
+        &config,
+        true,
+    );
+    assert_eq!(
+        cadence.center_time_ns,
+        continuous_source_cadence_solve_center_time_ns(frame_end_ns, cadence.window_seconds)
+    );
     let impulse = family_event_solve_window_placement(
         Some(LocalizationTriggerSource::Impulse),
         node_frame,
