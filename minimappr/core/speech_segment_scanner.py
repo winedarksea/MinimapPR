@@ -135,6 +135,8 @@ class SpeechSegmentScanner:
         self._executor: ThreadPoolExecutor | None = None
         self._task: asyncio.Task | None = None
         self._stop_event = asyncio.Event()
+        # Serializes polls: cursors and segmenter streams assume one poll at a time.
+        self._scan_lock = asyncio.Lock()
         self._tick_errors = 0
         self._tick_overruns = 0
         self._node_list_errors = 0
@@ -189,6 +191,10 @@ class SpeechSegmentScanner:
     # One poll
     # ------------------------------------------------------------------ #
     async def scan_once(self) -> None:
+        async with self._scan_lock:
+            await self._scan_all_nodes()
+
+    async def _scan_all_nodes(self) -> None:
         if self._executor is None:
             self._executor = ThreadPoolExecutor(max_workers=self._tuning.executor_worker_threads, thread_name_prefix="speech-vad")
         try:
