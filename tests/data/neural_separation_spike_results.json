@@ -1,0 +1,4937 @@
+{
+ "rows": [
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 26.62223985377303,
+   "sir_db": 57.82664090300347,
+   "sar_db": 26.625539388539305,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 26.662601350634645,
+   "sir_db": 50.3342631218767,
+   "sar_db": 26.681329104426005,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 27.530717030403235,
+   "sir_db": 58.34314658995233,
+   "sar_db": 27.534326865609135,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 27.440314639222017,
+   "sir_db": 54.52311644598197,
+   "sar_db": 27.448839966763124,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -2.0415468563064616,
+   "sir_db": -2.041500302736639,
+   "sar_db": 51.806708033661636,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.091379892725429,
+   "sir_db": 2.0914549136827247,
+   "sar_db": 51.806708033661636,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.087340391820397,
+   "sir_db": -2.0873294264450912,
+   "sar_db": 58.06845218978971,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.1404856422375436,
+   "sir_db": 2.140503509143881,
+   "sar_db": 58.06845218978971,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -1.6886731811579223,
+   "sir_db": -0.9158638531615655,
+   "sar_db": 9.681452697092247,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.1759405028287713,
+   "sir_db": 2.712001489154123,
+   "sar_db": 13.389554494329198,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -1.7354041364798243,
+   "sir_db": -0.9620668666717951,
+   "sar_db": 9.657601177849278,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.2250842896486427,
+   "sir_db": 2.7649816008005548,
+   "sar_db": 13.391202786010798,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 32.51944673021943,
+   "sir_db": 57.777734502769455,
+   "sar_db": 32.53241392608077,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 32.229394338417535,
+   "sir_db": 50.61073083512894,
+   "sar_db": 32.29293915059243,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 33.266505834443755,
+   "sir_db": 58.52522036537101,
+   "sar_db": 33.279470609471716,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 33.35624357523906,
+   "sir_db": 53.68931885794571,
+   "sar_db": 33.39667278877339,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -2.038924374198693,
+   "sir_db": -2.0388777892181063,
+   "sar_db": 51.80478752383688,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.091876236391757,
+   "sir_db": 2.091951295834134,
+   "sar_db": 51.804787523836865,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.084548409130337,
+   "sir_db": -2.084537465554616,
+   "sar_db": 58.078161671975224,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.1407837730569907,
+   "sir_db": 2.1408016008230133,
+   "sar_db": 58.078161671975224,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -0.8464306158976947,
+   "sir_db": 2.7078469433700523,
+   "sar_db": 3.544594451777326,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.894191358112673,
+   "sir_db": 5.519631389390959,
+   "sar_db": 7.40082581376821,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -0.8899437631879161,
+   "sir_db": 2.677704369026501,
+   "sar_db": 3.5010994070862105,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.9482304617137256,
+   "sir_db": 5.594476778077518,
+   "sar_db": 7.413652166822933,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 32.07690710646829,
+   "sir_db": 58.03120361589174,
+   "sar_db": 32.08795234883664,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 32.81119332019961,
+   "sir_db": 50.6471071305502,
+   "sar_db": 32.88330691642747,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 32.365430333057255,
+   "sir_db": 59.13674006233223,
+   "sar_db": 32.374579088122196,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 33.567857733628514,
+   "sir_db": 53.60022878263665,
+   "sar_db": 33.61119899176502,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -2.053655421973921,
+   "sir_db": -2.05360903799903,
+   "sar_db": 51.817905367086716,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.0833496182604656,
+   "sir_db": 2.083424360597487,
+   "sar_db": 51.817905367086716,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.0995726824204426,
+   "sir_db": -2.099561724901148,
+   "sar_db": 58.066894734565444,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.1321391785191848,
+   "sir_db": 2.132157030531019,
+   "sar_db": 58.066894734565444,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 2.172256467989447,
+   "sir_db": 13.98618412921265,
+   "sar_db": 2.6381992243555223,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.5525932364834425,
+   "sir_db": 30.75587175822828,
+   "sar_db": 5.569366300243008,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.143525636821218,
+   "sir_db": 13.778474734589487,
+   "sar_db": 2.6305322742538673,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.626857457119856,
+   "sir_db": 29.791924591335377,
+   "sar_db": 5.648087894697225,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 29.789225808771874,
+   "sir_db": 58.6055499004508,
+   "sar_db": 29.794939181973042,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 32.704960563067246,
+   "sir_db": 51.77265771813837,
+   "sar_db": 32.75915459882818,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 29.85457913883849,
+   "sir_db": 60.57458361737731,
+   "sar_db": 29.858263961247804,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 33.14276257759969,
+   "sir_db": 57.868570600667304,
+   "sar_db": 33.157422989990565,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -2.081186830735093,
+   "sir_db": -2.0811404512992135,
+   "sar_db": 51.807780617839995,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.0636967378599365,
+   "sir_db": 2.0637714457158993,
+   "sar_db": 51.807780617839974,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.1275204652937454,
+   "sir_db": -2.1275096083013914,
+   "sar_db": 58.09628265780731,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.1121201210717193,
+   "sir_db": 2.1121378021042316,
+   "sar_db": 58.09628265780731,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 11.24729852477473,
+   "sir_db": 15.188723862210212,
+   "sar_db": 13.620832645675405,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 14.133841339995367,
+   "sir_db": 17.137260597226543,
+   "sar_db": 17.234188957718747,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 11.29757077257932,
+   "sir_db": 15.153462101002898,
+   "sar_db": 13.730977765693272,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 14.309065077831216,
+   "sir_db": 17.184008862272265,
+   "sar_db": 17.54135004344687,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 28.827863945549502,
+   "sir_db": 57.12859672041212,
+   "sar_db": 28.83429971413047,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 28.083158067173144,
+   "sir_db": 43.14780159728145,
+   "sar_db": 28.220827956536453,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 28.67892446415815,
+   "sir_db": 43.20319318755318,
+   "sar_db": 28.83513564462833,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 28.97481170389055,
+   "sir_db": 58.97057290487584,
+   "sar_db": 28.97916657135863,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 28.575155876065672,
+   "sir_db": 43.4292528694892,
+   "sar_db": 28.719755556378757,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 29.077533574451483,
+   "sir_db": 43.30767799736597,
+   "sar_db": 29.24488406337055,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -5.084354719523466,
+   "sir_db": -5.084331582080852,
+   "sar_db": 53.907876504094176,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": -2.0670956372810085,
+   "sir_db": -2.0670670050278277,
+   "sar_db": 53.90787650409416,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "passthrough_reference_mic",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -2.1004369295868046,
+   "sir_db": -2.1004083812448933,
+   "sar_db": 53.90787650409416,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -5.14852496963777,
+   "sir_db": -5.148519534938792,
+   "sar_db": 60.18417446981271,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.0698335108546684,
+   "sir_db": -2.0698267636935213,
+   "sar_db": 60.18417446981271,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "passthrough_reference_mic",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.0471971145358063,
+   "sir_db": -2.047190353868,
+   "sar_db": 60.18417446981271,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 1.2854198250970483,
+   "sir_db": 7.9190992079823905,
+   "sar_db": 2.998357425827814,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.03236256631344,
+   "sir_db": 14.882054112801558,
+   "sar_db": 5.645836778870782,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 8.503935149709447,
+   "sir_db": 10.104662222407686,
+   "sar_db": 14.018929082613681,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 1.2489442790396545,
+   "sir_db": 7.805425342436626,
+   "sar_db": 2.9995149794192,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.099712727324474,
+   "sir_db": 14.836041496556875,
+   "sar_db": 5.727925745113432,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.619757846834126,
+   "sir_db": 10.182313057116847,
+   "sar_db": 14.214790900770849,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 34.15960735170146,
+   "sir_db": 54.555667909749914,
+   "sar_db": 34.19944868861635,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 33.86055082733011,
+   "sir_db": 54.42568141309199,
+   "sar_db": 33.89886526885182,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 35.896258717016714,
+   "sir_db": 57.61279522527278,
+   "sar_db": 35.925615511572445,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 35.3009861700849,
+   "sir_db": 58.575484202322826,
+   "sar_db": 35.32147352975575,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "passthrough_reference_mic",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -0.7332913811886782,
+   "sir_db": -0.7332485414836418,
+   "sar_db": 52.71848922187668,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "passthrough_reference_mic",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 0.2984241912303077,
+   "sir_db": 0.29847229099515027,
+   "sar_db": 52.718489221876666,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "passthrough_reference_mic",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -0.7320021154240051,
+   "sir_db": -0.7319920188396144,
+   "sar_db": 58.99580090510109,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "passthrough_reference_mic",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 0.2987895381292893,
+   "sir_db": 0.29880087336646133,
+   "sar_db": 58.99580090510109,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 4.588922015181324,
+   "sir_db": 10.522696372322907,
+   "sar_db": 6.236566117035399,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 5.938909261430398,
+   "sir_db": 13.554195297477715,
+   "sar_db": 6.952225256866633,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 4.595782551655247,
+   "sir_db": 10.502154167591144,
+   "sar_db": 6.2545249738923,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.944460487785199,
+   "sir_db": 13.533645160290257,
+   "sar_db": 6.964133242715723,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 15.700779202684537,
+   "sir_db": 26.36579412796503,
+   "sar_db": 16.100393786341854,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.397307863636563,
+   "sir_db": 29.209270507212626,
+   "sar_db": 16.635972918347214,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "passthrough_reference_mic",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 8.822208457482263,
+   "sir_db": 8.822606013690343,
+   "sar_db": 49.74143344673354,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "passthrough_reference_mic",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.98715538125939,
+   "sir_db": 16.98776961690654,
+   "sar_db": 55.56799501599528,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 8.735400678590938,
+   "sir_db": 9.6833478199925,
+   "sar_db": 16.25444490598873,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.23335411721948,
+   "sir_db": 22.808853340795608,
+   "sar_db": 18.664543720061147,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 24.219328028281417,
+   "sir_db": 44.6328384771593,
+   "sar_db": 24.259143169842844,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 33.268243882805216,
+   "sir_db": 51.42150476954828,
+   "sar_db": 33.33523308787333,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.201987432789785,
+   "sir_db": 44.58145369990209,
+   "sar_db": 24.242117954061047,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 33.80328160314515,
+   "sir_db": 55.777041417907924,
+   "sar_db": 33.830949152552826,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -2.1131443641016783,
+   "sir_db": -2.1130982958581037,
+   "sar_db": 51.824824611544,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.102164214000534,
+   "sir_db": 2.1022390374727062,
+   "sar_db": 51.824824611544,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "passthrough_reference_mic",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.1589814280596684,
+   "sir_db": -2.1589707026698495,
+   "sar_db": 58.1373212790665,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "passthrough_reference_mic",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.1507952390830534,
+   "sir_db": 2.150812850842349,
+   "sar_db": 58.1373212790665,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 4.753536127739674,
+   "sir_db": 7.694401606285095,
+   "sar_db": 8.516418531978182,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 12.891499094022738,
+   "sir_db": 15.553936980986903,
+   "sar_db": 16.39920760890729,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 4.743365021280494,
+   "sir_db": 7.5848988567971665,
+   "sar_db": 8.627361830914138,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 13.037154292453227,
+   "sir_db": 15.586304816134788,
+   "sar_db": 16.681816460987392,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 11.58711927087344,
+   "sir_db": 18.683619442027627,
+   "sar_db": 12.588336276656257,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 12.789864168536596,
+   "sir_db": 25.339520280092902,
+   "sar_db": 13.050962898952463,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 14.530364087872904,
+   "sir_db": 26.99134197621793,
+   "sar_db": 14.792731593316656,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 9.12794472140222,
+   "sir_db": 19.579431400135046,
+   "sar_db": 9.585717269492656,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.607717780058743,
+   "sir_db": 0.6093102699509289,
+   "sar_db": 37.681912031128604,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -0.7719363878126748,
+   "sir_db": -0.7705757795563302,
+   "sar_db": 37.681912031128604,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 6.180177668857592,
+   "sir_db": 6.264161397650211,
+   "sar_db": 24.2794617919103,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.19567775318275,
+   "sir_db": -9.17754438304584,
+   "sar_db": 24.279461791910293,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.7757350638539273,
+   "sir_db": 0.8656232230006471,
+   "sar_db": 20.26043930326527,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -0.8112870052407396,
+   "sir_db": -0.6681303369024726,
+   "sar_db": 17.43702284416625,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.88098370630448,
+   "sir_db": 16.98716932151944,
+   "sar_db": 9.696727145221695,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -7.758225497113422,
+   "sir_db": -3.784990005470223,
+   "sar_db": -0.2329136306403855,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 16.388338609647906,
+   "sir_db": 26.615947799452364,
+   "sar_db": 16.830800714029937,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 17.613329845770757,
+   "sir_db": 32.75063163216727,
+   "sar_db": 17.750777565506592,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 15.152124352420465,
+   "sir_db": 26.67343700309403,
+   "sar_db": 15.478719489598806,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "lcmv_multi_source_extractor",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.973581454929022,
+   "sir_db": 20.080760370997165,
+   "sar_db": 11.585133915059515,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.5492391871052136,
+   "sir_db": 0.5508140202362519,
+   "sar_db": 37.69914380601898,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -0.7181289758897967,
+   "sir_db": -0.716766055457755,
+   "sar_db": 37.699143806018974,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 6.17175458241659,
+   "sir_db": 6.255969208169244,
+   "sar_db": 24.26079743944458,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "passthrough_reference_mic",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.162294877619026,
+   "sir_db": -9.144068411014892,
+   "sar_db": 24.26079743944458,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.8404462471756501,
+   "sir_db": 1.1191279065505872,
+   "sar_db": 15.392486259741391,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -0.7075445533172982,
+   "sir_db": -0.2629090183599066,
+   "sar_db": 12.554421677274297,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.286798023398799,
+   "sir_db": 20.30887794974166,
+   "sar_db": 10.782187274727171,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "delay_and_sum_true_direction",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -5.976331025564376,
+   "sir_db": 9.411966211805222,
+   "sar_db": -5.378090901577432,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 13.566893552353127,
+   "sir_db": 38.419727141838784,
+   "sar_db": 13.581748650430258,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.545349788412913,
+   "sir_db": 40.19582780444388,
+   "sar_db": 18.575565562001742,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 13.534691052297807,
+   "sir_db": 38.70545396399776,
+   "sar_db": 13.548500314199476,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.714958356929333,
+   "sir_db": 40.278619320049955,
+   "sar_db": 18.745770123329887,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.61805783973525,
+   "sir_db": 30.826279972645754,
+   "sar_db": 16.7896570195871,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.661256866957935,
+   "sir_db": 38.2974398340066,
+   "sar_db": 18.709382550460926,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.627860180884117,
+   "sir_db": 30.84725298625586,
+   "sar_db": 16.799002052082198,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.78738498481492,
+   "sir_db": 39.37147963855997,
+   "sar_db": 18.826018037212396,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 25.833432389199164,
+   "sir_db": 67.04087306886501,
+   "sar_db": 25.83376214217177,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.842677692354643,
+   "sir_db": 53.011798002340285,
+   "sar_db": 5.842782743939976,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 26.138383263373637,
+   "sir_db": 63.5120371595918,
+   "sar_db": 26.139180365532418,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.822127732513166,
+   "sir_db": 51.19654002761329,
+   "sar_db": 5.822286697110501,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 12.8128549473934,
+   "sir_db": 38.87140634537121,
+   "sar_db": 12.824194341610882,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.192233797574044,
+   "sir_db": 39.948822551404454,
+   "sar_db": 18.22175215786242,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 12.773077088802879,
+   "sir_db": 39.23920102024625,
+   "sar_db": 12.783404351902117,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.347837355677242,
+   "sir_db": 39.847671484773265,
+   "sar_db": 18.379143355264848,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.261612099888076,
+   "sir_db": 29.08493217897893,
+   "sar_db": 16.49980192560464,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.338491135596346,
+   "sir_db": 37.61711849413537,
+   "sar_db": 18.390824812356758,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.265220506967214,
+   "sir_db": 29.081342788577984,
+   "sar_db": 16.50381152274756,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.452650602574188,
+   "sir_db": 38.360455612049044,
+   "sar_db": 18.49787341851669,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 26.051659949784856,
+   "sir_db": 66.02476381752608,
+   "sar_db": 26.05209804890807,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.893952648178865,
+   "sir_db": 53.8171443697074,
+   "sar_db": 5.894040740979473,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 26.80536805978377,
+   "sir_db": 58.682525867583834,
+   "sar_db": 26.808193684759143,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.873389704562486,
+   "sir_db": 49.72173750919922,
+   "sar_db": 5.8736150509368645,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 12.658672185978002,
+   "sir_db": 37.602883750389836,
+   "sar_db": 12.673359818249082,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 17.710400616093246,
+   "sir_db": 45.537574531126275,
+   "sar_db": 17.7176904113261,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 12.623699292577353,
+   "sir_db": 37.67013810903705,
+   "sar_db": 12.63805068269364,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.835842123551668,
+   "sir_db": 46.19487337980141,
+   "sar_db": 17.84228801630869,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 15.801548748345102,
+   "sir_db": 29.817062618881497,
+   "sar_db": 15.981865603560744,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 17.799270908492723,
+   "sir_db": 41.35530752199561,
+   "sar_db": 17.818781640613317,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 15.790549597729308,
+   "sir_db": 29.80027512610777,
+   "sar_db": 15.971123245448362,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.893389549130088,
+   "sir_db": 44.61265718403915,
+   "sar_db": 17.90279349519883,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 27.746760545256794,
+   "sir_db": 67.79975421749457,
+   "sar_db": 27.747190314555183,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.7649832842725,
+   "sir_db": 61.89680909212731,
+   "sar_db": 5.764996673213986,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 28.34176462430935,
+   "sir_db": 64.96806794116837,
+   "sar_db": 28.34271050615408,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.744455691156797,
+   "sir_db": 56.97697586808451,
+   "sar_db": 5.744497101482612,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 14.747547567122526,
+   "sir_db": 36.70486395031786,
+   "sar_db": 14.77623624670779,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.024412511641906,
+   "sir_db": 45.27585649959775,
+   "sar_db": 18.032726967399167,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 14.732928819911368,
+   "sir_db": 36.936572608239715,
+   "sar_db": 14.760033920717001,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.169815347239084,
+   "sir_db": 46.64840694133968,
+   "sar_db": 18.176078573528088,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.167186434115564,
+   "sir_db": 29.49677446864426,
+   "sar_db": 16.3786525049501,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.200860591829763,
+   "sir_db": 41.5705160631638,
+   "sar_db": 18.22119950978653,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.165488005073193,
+   "sir_db": 29.488036935740617,
+   "sar_db": 16.37730711707863,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.30613384906166,
+   "sir_db": 44.588361792924715,
+   "sar_db": 18.316519490039585,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 24.262755364798675,
+   "sir_db": 64.89802421459886,
+   "sar_db": 24.263131982327053,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 3.646659200081834,
+   "sir_db": 49.58676076525929,
+   "sar_db": 3.6468175709032784,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.789173802298397,
+   "sir_db": 62.62478130892879,
+   "sar_db": 24.789891098405054,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.6134549657152144,
+   "sir_db": 44.71383563121811,
+   "sar_db": 3.6139387566932237,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 3.581691057073835,
+   "sir_db": 10.397495302958111,
+   "sar_db": 4.97463258846162,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 4.738469836628928,
+   "sir_db": 11.619705409329125,
+   "sar_db": 6.024363174168563,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.5993696523480114,
+   "sir_db": 8.367661655262106,
+   "sar_db": 4.526647766265634,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.547763935753232,
+   "sir_db": 10.317525038712418,
+   "sar_db": 4.959635659818314,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 4.760662954232814,
+   "sir_db": 11.588856425245549,
+   "sar_db": 6.0623387254000285,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.6025838053140857,
+   "sir_db": 8.365144557363065,
+   "sar_db": 4.532249696605172,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 3.581691057073835,
+   "sir_db": 10.397495302958111,
+   "sar_db": 4.97463258846162,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.8154959522988325,
+   "sir_db": 7.913468506617576,
+   "sar_db": 5.07266896167626,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 4.738469836628928,
+   "sir_db": 11.619705409329125,
+   "sar_db": 6.024363174168563,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.547763935753232,
+   "sir_db": 10.317525038712418,
+   "sar_db": 4.959635659818314,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.8149939043224985,
+   "sir_db": 7.910428433309656,
+   "sar_db": 5.073726503104425,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 4.760662954232814,
+   "sir_db": 11.588856425245549,
+   "sar_db": 6.0623387254000285,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 26.666726050716413,
+   "sir_db": 67.14377036064438,
+   "sar_db": 26.667116023173456,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 11.713368384598423,
+   "sir_db": 53.24357854425706,
+   "sar_db": 11.71369430004023,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 13.746510623225781,
+   "sir_db": 44.23413746424545,
+   "sar_db": 13.750557874220618,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 27.002823289905322,
+   "sir_db": 66.42053017888655,
+   "sar_db": 27.00332091641773,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 11.747368169551981,
+   "sir_db": 53.214895776324454,
+   "sar_db": 11.747698660450464,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 13.821565382692642,
+   "sir_db": 44.194659172822554,
+   "sar_db": 13.825717954346594,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 0.29909530127078704,
+   "sir_db": 0.3048984688907799,
+   "sar_db": 31.90371439023439,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -24.078348823538715,
+   "sir_db": -7.24431173906908,
+   "sar_db": -15.99266190163207,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 0.3047098453289406,
+   "sir_db": 0.30529739914565746,
+   "sar_db": 41.85270361712643,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -22.171825445877946,
+   "sir_db": -6.839800862349313,
+   "sar_db": -14.38573831641526,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -24.078348823538715,
+   "sir_db": -7.24431173906908,
+   "sar_db": -15.99266190163207,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 0.29909530127078704,
+   "sir_db": 0.3048984688907799,
+   "sar_db": 31.90371439023439,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -22.171825445877946,
+   "sir_db": -6.839800862349313,
+   "sar_db": -14.38573831641526,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 0.3047098453289406,
+   "sir_db": 0.30529739914565746,
+   "sar_db": 41.85270361712643,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 29.607114991378637,
+   "sir_db": 64.90611004630217,
+   "sar_db": 29.60839857450089,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 28.299661983745544,
+   "sir_db": 69.05069602486196,
+   "sar_db": 28.30002786578488,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 32.890109852795334,
+   "sir_db": 60.89253252954244,
+   "sar_db": 32.89699810818323,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 31.010661774811336,
+   "sir_db": 65.29973346692019,
+   "sar_db": 31.01228098027994,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 24.521607738648687,
+   "sir_db": 37.66177711001746,
+   "sar_db": 24.738386850449313,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.737702529023295,
+   "sir_db": 30.023288872376245,
+   "sar_db": 26.26692289261761,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 24.521607738648687,
+   "sir_db": 37.66177711001746,
+   "sar_db": 24.738386850449313,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.737702529023295,
+   "sir_db": 30.023288872376245,
+   "sar_db": 26.26692289261761,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 16.627060316628086,
+   "sir_db": 43.976298014867524,
+   "sar_db": 16.63523729918008,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.656752700564553,
+   "sir_db": 36.48902222034255,
+   "sar_db": 16.70310310345108,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 12.868728946135974,
+   "sir_db": 37.49377000870521,
+   "sar_db": 12.884500163180055,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 17.541881583710893,
+   "sir_db": 34.646981167004796,
+   "sar_db": 17.628786771175214,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 12.828692379998607,
+   "sir_db": 37.71599106618699,
+   "sar_db": 12.843544720873208,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.680264681966968,
+   "sir_db": 34.606598366672934,
+   "sar_db": 17.77081010437094,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 15.435121257836027,
+   "sir_db": 28.148442070056987,
+   "sar_db": 15.680739430705028,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 17.580694174179087,
+   "sir_db": 33.39118593729688,
+   "sar_db": 17.698160048728727,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 15.424480136331066,
+   "sir_db": 28.129314303265737,
+   "sar_db": 15.670608187730991,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.66917367828491,
+   "sir_db": 33.60862469526447,
+   "sar_db": 17.78311992254657,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 23.53439417493736,
+   "sir_db": 48.60158228962825,
+   "sar_db": 23.54799796391608,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.11300063251597,
+   "sir_db": 53.38093826185939,
+   "sar_db": 5.11308528421385,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 23.621468358621907,
+   "sir_db": 48.45425941049339,
+   "sar_db": 23.63582652720404,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.088623386645562,
+   "sir_db": 52.32195096340827,
+   "sar_db": 5.088730952065834,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -10.738992842105127,
+   "sir_db": -4.735615517231404,
+   "sar_db": -3.4899198704627827,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 2.8826448881438056,
+   "sir_db": 4.437012280977878,
+   "sar_db": 9.434358920001278,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.350454052623862,
+   "sir_db": -7.060942748600311,
+   "sar_db": 2.365504068853887,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 7.932078573755358,
+   "sir_db": 11.051088765286432,
+   "sar_db": 11.164540270932225,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.6116301715192709,
+   "sir_db": 0.6510578935014067,
+   "sar_db": 23.74811512141256,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -10.738992842105127,
+   "sir_db": -4.735615517231404,
+   "sar_db": -3.4899198704627827,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.401757587907127,
+   "sir_db": 10.032817333746129,
+   "sar_db": 13.855891763167996,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.350454052623862,
+   "sir_db": -7.060942748600311,
+   "sar_db": 2.365504068853887,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 12.049003781935362,
+   "sir_db": 23.50802789762829,
+   "sar_db": 12.390344578152613,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -9.07699025201358,
+   "sir_db": 14.455131141991941,
+   "sar_db": -8.904723248059437,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.802786947278328,
+   "sir_db": 31.320740855317975,
+   "sar_db": 10.844708833921086,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.658248906827319,
+   "sir_db": 16.784479657475913,
+   "sar_db": 2.919645341162141,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -10.129703655080824,
+   "sir_db": -3.784689538228973,
+   "sar_db": -3.680785896345201,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 2.8755233685805894,
+   "sir_db": 4.440958746896797,
+   "sar_db": 9.400581848867324,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.264580006007833,
+   "sir_db": -6.936361003192511,
+   "sar_db": 2.292361380964209,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 7.896797061977531,
+   "sir_db": 10.785896309887805,
+   "sar_db": 11.37985391626432,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.5739354906268874,
+   "sir_db": 0.605764128731193,
+   "sar_db": 24.65747365746454,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -10.129703655080824,
+   "sir_db": -3.784689538228973,
+   "sar_db": -3.680785896345201,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.30970419332909,
+   "sir_db": 9.775215368458316,
+   "sar_db": 14.17467501230951,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.264580006007833,
+   "sir_db": -6.936361003192511,
+   "sar_db": 2.292361380964209,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 14.321021853512686,
+   "sir_db": 31.022554961514466,
+   "sar_db": 14.418276311008508,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -10.57226160840303,
+   "sir_db": 13.29682596496574,
+   "sar_db": -10.355737142173538,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 11.415688926580845,
+   "sir_db": 30.42800164477638,
+   "sar_db": 11.474487249763284,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_4@after_lcmv",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.588144285588638,
+   "sir_db": 17.550277566081498,
+   "sar_db": 2.8046183331912244,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 10.07407772663556,
+   "sir_db": 65.76714598832555,
+   "sar_db": 10.07409058549533,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 16.738053944537857,
+   "sir_db": 47.475808456004685,
+   "sar_db": 16.741797602284294,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.007378976228162,
+   "sir_db": 65.78940704237074,
+   "sar_db": 10.007391591821282,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.868314799595264,
+   "sir_db": 46.63050016533761,
+   "sar_db": 16.872998962597464,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.344299930609687,
+   "sir_db": 38.24680836386298,
+   "sar_db": 16.373065190683192,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.406006360865494,
+   "sir_db": 38.90235438604508,
+   "sar_db": 18.44547841059462,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.43728669640451,
+   "sir_db": 40.483374554641564,
+   "sar_db": 16.454816076271307,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.584353897813962,
+   "sir_db": 38.77885408442344,
+   "sar_db": 18.626656340486296,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 23.037908710455078,
+   "sir_db": 67.99023927808074,
+   "sar_db": 23.038048254250803,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 24.927190684285144,
+   "sir_db": 61.542252460518924,
+   "sar_db": 24.9281406756667,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 23.560399485820355,
+   "sir_db": 65.46754314622244,
+   "sar_db": 23.560680671247553,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 25.835959187254154,
+   "sir_db": 59.112011631373626,
+   "sar_db": 25.838007575929375,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 8.782960661069861,
+   "sir_db": 52.48639651786245,
+   "sar_db": 8.783170278359865,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 15.724325831743371,
+   "sir_db": 48.52175974991287,
+   "sar_db": 15.726668026371966,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.707407892477729,
+   "sir_db": 50.778428649728326,
+   "sar_db": 8.707713780230879,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 15.81971052099783,
+   "sir_db": 46.44839672778848,
+   "sar_db": 15.823568179504381,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.67164889646746,
+   "sir_db": 34.187750931907466,
+   "sar_db": 16.750938036479862,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.667089837121143,
+   "sir_db": 44.71049075890897,
+   "sar_db": 18.678050598892494,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.766052382500753,
+   "sir_db": 35.05020133743717,
+   "sar_db": 16.8323648264279,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.845920177716202,
+   "sir_db": 43.75081233093968,
+   "sar_db": 18.86016368818615,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 22.789604140956257,
+   "sir_db": 62.92920057855219,
+   "sar_db": 22.790026930530534,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 22.15121743462438,
+   "sir_db": 64.08889489715229,
+   "sar_db": 22.151497119377915,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 23.533685113847056,
+   "sir_db": 57.650124847232306,
+   "sar_db": 23.53537611856715,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 22.615004590605693,
+   "sir_db": 62.802533415520394,
+   "sar_db": 22.615422829115218,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 9.018725658204565,
+   "sir_db": 54.310239226310586,
+   "sar_db": 9.018870177731309,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 16.91417519065599,
+   "sir_db": 47.9124399371353,
+   "sar_db": 16.917697897198718,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.941874818927753,
+   "sir_db": 50.49900656640408,
+   "sar_db": 8.942216983564672,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.05140672413291,
+   "sir_db": 47.203628954373976,
+   "sar_db": 17.05568479252252,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 17.035381004358293,
+   "sir_db": 35.27872146936792,
+   "sar_db": 17.102241762302853,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 19.08928997858293,
+   "sir_db": 39.199786847927065,
+   "sar_db": 19.132358252569745,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.160716930472077,
+   "sir_db": 36.612314595654574,
+   "sar_db": 17.21122069932873,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 19.29768824806636,
+   "sir_db": 38.90819791922943,
+   "sar_db": 19.346012700982378,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 24.21881604031007,
+   "sir_db": 72.08808729107587,
+   "sar_db": 24.218887243855495,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 27.22128927169812,
+   "sir_db": 63.53857885723102,
+   "sar_db": 27.222305353488462,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.871564056981427,
+   "sir_db": 69.10939866159791,
+   "sar_db": 24.87172827518272,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 29.022314442244202,
+   "sir_db": 59.188398409590555,
+   "sar_db": 29.02650168691438,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 10.828807766215611,
+   "sir_db": 46.70177976175613,
+   "sar_db": 10.83002400061897,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 17.294831777820107,
+   "sir_db": 41.01622275086481,
+   "sar_db": 17.31364977637089,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.765899056872907,
+   "sir_db": 46.506403504064195,
+   "sar_db": 10.767154360871027,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.451760767341213,
+   "sir_db": 40.72735961259036,
+   "sar_db": 17.472604202772747,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.757503574217417,
+   "sir_db": 37.413754893832234,
+   "sar_db": 16.79579142529417,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.819479321589306,
+   "sir_db": 36.109130572789496,
+   "sar_db": 18.902371442244352,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.87121276721382,
+   "sir_db": 39.28877068153545,
+   "sar_db": 16.896686116154168,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 19.01777803754634,
+   "sir_db": 35.946995489302246,
+   "sar_db": 19.107864586015616,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 23.58876769596444,
+   "sir_db": 66.50642696594913,
+   "sar_db": 23.588990501488386,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 10.779771227118474,
+   "sir_db": 55.926915599148074,
+   "sar_db": 10.77991508405487,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.14589055909815,
+   "sir_db": 62.88612665501085,
+   "sar_db": 24.14647327684679,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.785520843481454,
+   "sir_db": 53.91744063301097,
+   "sar_db": 10.78574962057832,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 3.1555472633038444,
+   "sir_db": 28.04372238191951,
+   "sar_db": 3.176470801651049,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 2.3792205894121006,
+   "sir_db": 9.654807054624754,
+   "sar_db": 3.7261624718854076,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.267898742095892,
+   "sir_db": 12.283623337063405,
+   "sar_db": 6.479914714898944,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.1051441400992186,
+   "sir_db": 27.91215031477087,
+   "sar_db": 3.126543666751032,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.396346422541398,
+   "sir_db": 9.622787874032309,
+   "sar_db": 3.7578292890531726,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.278941362979689,
+   "sir_db": 12.268063912746412,
+   "sar_db": 6.498453378352918,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 3.1555472633038444,
+   "sir_db": 28.04372238191951,
+   "sar_db": 3.176470801651049,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 5.4946411356936276,
+   "sir_db": 11.758307470620444,
+   "sar_db": 6.946388371891904,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 3.1056606638766056,
+   "sir_db": 9.079173388791386,
+   "sar_db": 4.877045819608398,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.1051441400992186,
+   "sir_db": 27.91215031477087,
+   "sar_db": 3.126543666751032,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 5.5043183670861415,
+   "sir_db": 11.747418282479831,
+   "sar_db": 6.96313396231729,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.1256331590871627,
+   "sir_db": 9.064340022985203,
+   "sar_db": 4.910487343240834,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 23.542242606642635,
+   "sir_db": 61.482162827553786,
+   "sar_db": 23.542943648484915,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 25.44990651780829,
+   "sir_db": 46.00286030652386,
+   "sar_db": 25.48842231077166,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 13.129368159254032,
+   "sir_db": 44.02152463043561,
+   "sar_db": 13.133078096753355,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.0433999913426,
+   "sir_db": 59.430247741595636,
+   "sar_db": 24.044661442713796,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 26.550837229074965,
+   "sir_db": 45.78934397859712,
+   "sar_db": 26.603015341827373,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 13.200451595149385,
+   "sir_db": 43.980308310256184,
+   "sar_db": 13.204255887812007,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": -2.9585570890994006,
+   "sir_db": 9.084843685418043,
+   "sar_db": -2.1728520942285505,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -0.0033880553254587832,
+   "sir_db": 1.9704062594782719,
+   "sar_db": 6.5069187638018775,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.951105273027804,
+   "sir_db": 9.084249594316235,
+   "sar_db": -2.1647983553604497,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 0.0022275607087037254,
+   "sir_db": 1.9696515439602527,
+   "sar_db": 6.5239218025695,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -0.0033880553254587832,
+   "sir_db": 1.9704062594782719,
+   "sar_db": 6.5069187638018775,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": -2.9513618756013544,
+   "sir_db": 9.052852174568986,
+   "sar_db": -2.1595061337371684,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 0.0022275607087037254,
+   "sir_db": 1.9696515439602527,
+   "sar_db": 6.5239218025695,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -2.9484862357647708,
+   "sir_db": 9.080594084901666,
+   "sar_db": -2.1613581867205305,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 27.302950816282827,
+   "sir_db": 67.55496146577546,
+   "sar_db": 27.30336140885971,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 29.673075512864813,
+   "sir_db": 69.7451469590671,
+   "sar_db": 29.673503141223776,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 28.995961127360065,
+   "sir_db": 64.22015585778871,
+   "sar_db": 28.997267228732802,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 33.682708693929605,
+   "sir_db": 63.64872130701373,
+   "sar_db": 33.68708984129916,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 24.92042583007175,
+   "sir_db": 39.35124862811134,
+   "sar_db": 25.08038964638159,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 25.14090087267714,
+   "sir_db": 31.8773791718588,
+   "sar_db": 26.17850034596527,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 24.92042583007175,
+   "sir_db": 39.35124862811134,
+   "sar_db": 25.08038964638159,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 25.14090087267714,
+   "sir_db": 31.8773791718588,
+   "sar_db": 26.17850034596527,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 16.643064600936203,
+   "sir_db": 47.224704446295206,
+   "sar_db": 16.64694711773941,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.67939224325054,
+   "sir_db": 39.73316474416136,
+   "sar_db": 16.70140586619349,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 8.767514373101129,
+   "sir_db": 50.381027255484014,
+   "sar_db": 8.767853689750618,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 16.793757747896812,
+   "sir_db": 39.93347849115091,
+   "sar_db": 16.815327202275256,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.691564363688556,
+   "sir_db": 47.64455864960649,
+   "sar_db": 8.692191793735933,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.933189249946267,
+   "sir_db": 39.714432457886524,
+   "sar_db": 16.956604323507584,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 16.13480459452662,
+   "sir_db": 33.96963187483353,
+   "sar_db": 16.20863969921356,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 18.239118155819416,
+   "sir_db": 36.81806830542548,
+   "sar_db": 18.3006839656177,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 16.216378660317858,
+   "sir_db": 34.90684562082088,
+   "sar_db": 16.276895516931344,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.398360068559686,
+   "sir_db": 36.595979793322,
+   "sar_db": 18.465583230577476,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 22.238037885454798,
+   "sir_db": 45.39854597562698,
+   "sar_db": 22.259190522728865,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 27.071335321236653,
+   "sir_db": 65.30095089295591,
+   "sar_db": 27.071989515775368,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 22.506064034908377,
+   "sir_db": 45.28773915613745,
+   "sar_db": 22.52914156358038,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 28.774211586953065,
+   "sir_db": 63.07979063802671,
+   "sar_db": 28.775825508522782,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -41.50361017651457,
+   "sir_db": -26.931049327715577,
+   "sar_db": -14.409518403439023,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 3.5575548075837533,
+   "sir_db": 15.70416747473687,
+   "sar_db": 3.9461419351812173,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -7.34173972146475,
+   "sir_db": -0.9796636538140978,
+   "sar_db": -2.672764051980932,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.4876866903041597,
+   "sir_db": 21.373795816990917,
+   "sar_db": 2.575717209672918,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.5807740765250365,
+   "sir_db": 0.5928708876438519,
+   "sar_db": 28.861928727210792,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": -41.50361017651457,
+   "sir_db": -26.931049327715577,
+   "sar_db": -14.409518403439023,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.56518832909992,
+   "sir_db": 9.781513925432284,
+   "sar_db": 15.120760769998487,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -7.34173972146475,
+   "sir_db": -0.9796636538140978,
+   "sar_db": -2.672764051980932,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 12.340498004335753,
+   "sir_db": 26.591118385761284,
+   "sar_db": 12.516354621449612,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 11.668595247138775,
+   "sir_db": 29.366444277085858,
+   "sar_db": 11.748041781581547,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.445878719748523,
+   "sir_db": 32.668300846941825,
+   "sar_db": 8.464685001968563,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.023070370161513,
+   "sir_db": 24.96528255532968,
+   "sar_db": 2.05900622780333,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 3.7049919661724333,
+   "sir_db": 8.441884996086165,
+   "sar_db": 6.06422399358462,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 3.7025906964806987,
+   "sir_db": 15.708036657295889,
+   "sar_db": 4.100408019294009,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -7.418599715781722,
+   "sir_db": -2.393113836636257,
+   "sar_db": -1.4098017048821112,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.4872646837761683,
+   "sir_db": 20.86933535996021,
+   "sar_db": 2.5861671455821393,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 0.5464564769983715,
+   "sir_db": 0.5556968664853703,
+   "sar_db": 30.013349608990367,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 3.7049919661724333,
+   "sir_db": 8.441884996086165,
+   "sar_db": 6.06422399358462,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 8.139975217760114,
+   "sir_db": 8.688188966051648,
+   "sar_db": 17.95051028966071,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -7.418599715781722,
+   "sir_db": -2.393113836636257,
+   "sar_db": -1.4098017048821112,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 13.969753314649463,
+   "sir_db": 33.324620252431785,
+   "sar_db": 14.022451835013229,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 14.706747907542777,
+   "sir_db": 36.652866269979135,
+   "sar_db": 14.735519659326233,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 7.363410832377861,
+   "sir_db": 31.028975409108792,
+   "sar_db": 7.385550118310139,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "bird_mixit_8@after_lcmv",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.891568347116559,
+   "sir_db": 24.386886786910633,
+   "sar_db": 2.9382440205125997,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -10.48297371865237,
+   "sir_db": 13.21144376076392,
+   "sar_db": -10.261861009266898,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.2210636164984128,
+   "sir_db": 2.242614729691586,
+   "sar_db": 27.30714856487949,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -10.189326178493678,
+   "sir_db": 17.78909755804791,
+   "sar_db": -10.110741670973816,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.2766151556996252,
+   "sir_db": 2.294375812114243,
+   "sar_db": 28.181642321309724,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 18.133490086512264,
+   "sir_db": 64.7896054434309,
+   "sar_db": 18.133585322562283,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 23.11563264978301,
+   "sir_db": 55.5143459209133,
+   "sar_db": 23.118145413665733,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.213395977373658,
+   "sir_db": 64.31559678725422,
+   "sar_db": 18.213504139097036,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_015deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 23.72321378971522,
+   "sir_db": 55.08836694684136,
+   "sar_db": 23.72639993653346,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -10.595295307802528,
+   "sir_db": 11.454691264501735,
+   "sar_db": -10.268050113036995,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.2084359208757105,
+   "sir_db": 2.226411314940859,
+   "sar_db": 28.086709519687343,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -10.204440144256159,
+   "sir_db": 15.065327350033808,
+   "sar_db": -10.058293211139526,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.2629073227937884,
+   "sir_db": 2.2767209291937247,
+   "sar_db": 29.264038326851786,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 20.82375736955878,
+   "sir_db": 63.833791157569834,
+   "sar_db": 20.82397633194659,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 26.710683511500285,
+   "sir_db": 55.6794198102414,
+   "sar_db": 26.71620569487898,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 20.85455652801236,
+   "sir_db": 66.2312106283983,
+   "sar_db": 20.854683491190514,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_030deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 27.87236695762528,
+   "sir_db": 54.885570786214544,
+   "sar_db": 27.881028670698807,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -10.15134624764968,
+   "sir_db": 10.64822930650614,
+   "sar_db": -9.756232543557147,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.2593989142014266,
+   "sir_db": 2.2987713920842743,
+   "sar_db": 24.716252933764032,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.967399123975259,
+   "sir_db": 11.995563679134325,
+   "sar_db": -9.673686814287132,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.31477790893625,
+   "sir_db": 2.350140663430712,
+   "sar_db": 25.217125926535363,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 19.571067051993666,
+   "sir_db": 61.37535625742988,
+   "sar_db": 19.571356877815575,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 21.668118415402382,
+   "sir_db": 56.44504864274309,
+   "sar_db": 21.669574246163286,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 19.561379584980823,
+   "sir_db": 58.44305640444064,
+   "sar_db": 19.561947682000667,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_060deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 21.963571382058554,
+   "sir_db": 55.451078596026456,
+   "sar_db": 21.965529707225517,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -8.266892849417598,
+   "sir_db": 12.719672175793974,
+   "sar_db": -8.005967688738341,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.3437090508301,
+   "sir_db": 2.410493668986469,
+   "sar_db": 22.47832577158899,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -8.195515474499011,
+   "sir_db": 13.257094112826797,
+   "sar_db": -7.963867163678929,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.394657945019353,
+   "sir_db": 2.4561341534931054,
+   "sar_db": 22.869731298560147,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 19.161940692640215,
+   "sir_db": 61.97931440661989,
+   "sar_db": 19.162170462888298,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 22.7745111301029,
+   "sir_db": 57.79470070657997,
+   "sar_db": 22.7758855516247,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 19.148997195282632,
+   "sir_db": 60.96996684428965,
+   "sar_db": 19.149286231738976,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_two_birds_120deg",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 23.150539293331533,
+   "sir_db": 59.5192292248116,
+   "sar_db": 23.151546370118993,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -5.511264258873893,
+   "sir_db": 18.56626528039684,
+   "sar_db": -5.434246878398078,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": -1.6486293647393702,
+   "sir_db": -1.5057432373106574,
+   "sar_db": 17.0786646632716,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -1.8609153930233706,
+   "sir_db": -1.720843377547825,
+   "sar_db": 17.078664663271603,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -5.555761154890938,
+   "sir_db": 18.72190389017812,
+   "sar_db": -5.481609758488657,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -1.658217057605649,
+   "sir_db": -1.5227868894441674,
+   "sar_db": 17.308107999223324,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -1.815084894163296,
+   "sir_db": -1.6816341001776687,
+   "sar_db": 17.308107999223328,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 18.200844003321436,
+   "sir_db": 55.833387252963135,
+   "sar_db": 18.20160448662199,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 20.581995156374116,
+   "sir_db": 46.31910337673805,
+   "sar_db": 20.593701743421008,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 24.360531717641365,
+   "sir_db": 43.958645627789224,
+   "sar_db": 24.408609614139728,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 18.175918650508887,
+   "sir_db": 52.97013412506581,
+   "sar_db": 18.177380806624516,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 20.82798701326451,
+   "sir_db": 46.000905720325306,
+   "sar_db": 20.84131369569674,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_three_birds",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 24.598953724087234,
+   "sir_db": 43.96486874076783,
+   "sar_db": 24.64967763404189,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": -9.668848767933179,
+   "sir_db": 1.2807497227038167,
+   "sar_db": -6.88805990113896,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 0.31004726787173,
+   "sir_db": 0.40338882062511966,
+   "sar_db": 19.84701475067877,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -9.6230593702203,
+   "sir_db": 1.3280667656445986,
+   "sar_db": -6.862536035874581,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 0.3115475152329292,
+   "sir_db": 0.4031034209404287,
+   "sar_db": 19.93164800150703,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "full",
+   "si_sdr_db": 21.057505173648078,
+   "sir_db": 55.226803720412754,
+   "sar_db": 21.05918138213024,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "wtsp-2",
+   "band": "full",
+   "si_sdr_db": 20.848178765762214,
+   "sir_db": 50.28510206823624,
+   "sar_db": 20.853166405900545,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "wtsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 21.210196965808628,
+   "sir_db": 54.22500741170136,
+   "sar_db": 21.212383142648736,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_same_species_pair",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "wtsp-2",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 21.004962440183178,
+   "sir_db": 50.49419740045841,
+   "sar_db": 21.009888905455185,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 12.875533581511343,
+   "sir_db": 17.735194654703818,
+   "sar_db": 14.665437520082873,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 14.733100094590013,
+   "sir_db": 21.152849690455447,
+   "sar_db": 15.890370678212722,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "chsp-1",
+   "band": "full",
+   "si_sdr_db": 15.285060734648452,
+   "sir_db": 31.319072774050905,
+   "sar_db": 15.397875400381505,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "chsp-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 15.639205242876566,
+   "sir_db": 33.96178603043291,
+   "sar_db": 15.705327679494461,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": -8.178517036330247,
+   "sir_db": 16.796421448472636,
+   "sar_db": -8.074806583708996,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 2.3659172578171446,
+   "sir_db": 2.408050554055837,
+   "sar_db": 24.489635336007048,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": -7.970398850065368,
+   "sir_db": 20.49628378729231,
+   "sar_db": -7.925644720183033,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.4219881022009133,
+   "sir_db": 2.4594182709891608,
+   "sar_db": 25.038724710199105,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "full",
+   "si_sdr_db": 18.01887201530602,
+   "sir_db": 44.344010821887245,
+   "sar_db": 18.02916565081006,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "full",
+   "si_sdr_db": 25.988500370308955,
+   "sir_db": 57.047357577911846,
+   "sar_db": 25.99191356292644,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "amro-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 17.99944894638376,
+   "sir_db": 44.1756184799043,
+   "sar_db": 18.01010296211902,
+   "undefined": null
+  },
+  {
+   "scene_id": "sep_moving_and_perched",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "scta-1",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 26.839592395355346,
+   "sir_db": 57.92940154176676,
+   "sar_db": 26.84297982484039,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 17.239987597547962,
+   "sir_db": 29.543616389060887,
+   "sar_db": 17.50815226021063,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 16.61824997977672,
+   "sir_db": 28.49245569975782,
+   "sar_db": 16.916042718410605,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 11.272102869487288,
+   "sir_db": 14.540390392768751,
+   "sar_db": 14.188930122293954,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 2.9552743329463604,
+   "sir_db": 7.001711635751083,
+   "sar_db": 5.919451247553303,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 14.491975749850372,
+   "sir_db": 27.18157267374504,
+   "sar_db": 14.74059562991544,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 13.203616670958475,
+   "sir_db": 26.27531051084746,
+   "sar_db": 13.433400126102264,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 13.83806986775085,
+   "sir_db": 27.9038927065417,
+   "sar_db": 14.018825070416579,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_030deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 9.081861963636834,
+   "sir_db": 20.13159493616328,
+   "sar_db": 9.478972547347457,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 17.245065708773513,
+   "sir_db": 29.582939277403796,
+   "sar_db": 17.51105512857636,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 16.680655723666334,
+   "sir_db": 28.500152700499473,
+   "sar_db": 16.98226347252874,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 11.272728965791678,
+   "sir_db": 14.508633285894856,
+   "sar_db": 14.219694856472278,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 3.054879502657794,
+   "sir_db": 7.105910322990427,
+   "sar_db": 5.99891997188669,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-a",
+   "band": "full",
+   "si_sdr_db": 17.30070430969033,
+   "sir_db": 29.749197387717384,
+   "sar_db": 17.559748740773735,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-b",
+   "band": "full",
+   "si_sdr_db": 17.790799655334034,
+   "sir_db": 33.47165872791861,
+   "sar_db": 17.911776248420583,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-a",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 14.185818866974525,
+   "sir_db": 27.25061845312134,
+   "sar_db": 14.413904996681627,
+   "undefined": null
+  },
+  {
+   "scene_id": "spike_two_talkers_060deg_open_air",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "source_id": "talker-b",
+   "band": "2000-8000Hz",
+   "si_sdr_db": 10.50745928685248,
+   "sir_db": 20.29205134480154,
+   "sar_db": 11.030057811227753,
+   "undefined": null
+  }
+ ],
+ "notes": {
+  "sep_two_birds_015deg|lcmv_multi_source_extractor": {
+   "amro-1": "tier=target_silent_frames dropped_nulls=0",
+   "scta-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_two_birds_030deg|lcmv_multi_source_extractor": {
+   "amro-1": "tier=target_silent_frames dropped_nulls=0",
+   "scta-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_two_birds_060deg|lcmv_multi_source_extractor": {
+   "amro-1": "tier=target_silent_frames dropped_nulls=0",
+   "scta-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_two_birds_120deg|lcmv_multi_source_extractor": {
+   "amro-1": "tier=target_silent_frames dropped_nulls=0",
+   "scta-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_three_birds|lcmv_multi_source_extractor": {
+   "amro-1": "tier=target_silent_frames dropped_nulls=0",
+   "scta-1": "tier=target_silent_frames dropped_nulls=0",
+   "wtsp-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_same_species_pair|lcmv_multi_source_extractor": {
+   "wtsp-1": "tier=target_silent_frames dropped_nulls=0",
+   "wtsp-2": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_bird_diffuse_ambient|lcmv_multi_source_extractor": {
+   "chsp-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_moving_and_perched|lcmv_multi_source_extractor": {
+   "amro-1": "tier=target_silent_frames dropped_nulls=0",
+   "scta-1": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "spike_two_talkers_030deg_open_air|lcmv_multi_source_extractor": {
+   "talker-a": "tier=target_silent_frames dropped_nulls=0",
+   "talker-b": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "spike_two_talkers_060deg_open_air|lcmv_multi_source_extractor": {
+   "talker-a": "tier=target_silent_frames dropped_nulls=0",
+   "talker-b": "tier=target_silent_frames dropped_nulls=0"
+  },
+  "sep_same_species_pair|bird_mixit_4@mixture_group_sum": [
+   "wtsp-1: won no output; kept its Hungarian output"
+  ],
+  "spike_two_talkers_030deg_open_air|bird_mixit_4@mixture_group_sum": [
+   "talker-b: won no output; kept its Hungarian output"
+  ],
+  "spike_two_talkers_060deg_open_air|bird_mixit_4@mixture_group_sum": [
+   "talker-b: won no output; kept its Hungarian output"
+  ],
+  "spike_two_talkers_060deg_open_air|bird_mixit_8@mixture_group_sum": [
+   "talker-b: won no output; kept its Hungarian output"
+  ],
+  "sep_three_birds|convtasnet_libri2mix_16k@mixture_hungarian": [
+   "2 outputs < 3 sources: per-source argmax, outputs reused"
+  ]
+ },
+ "timings": {
+  "lcmv_multi_source_extractor": {
+   "inference_seconds": 10.803649373992812,
+   "audio_seconds": 54.2,
+   "real_time_factor": 0.1993293242434098
+  },
+  "bird_mixit_4": {
+   "model": "bird_mixit_4",
+   "load_seconds": 6.653043082988006,
+   "inference_seconds": 116.9295524150366,
+   "audio_seconds": 163.10000000000002,
+   "real_time_factor": 0.7169193894238908,
+   "clip_count": 30
+  },
+  "bird_mixit_8": {
+   "model": "bird_mixit_8",
+   "load_seconds": 6.424642541009234,
+   "inference_seconds": 86.91950083299889,
+   "audio_seconds": 163.10000000000002,
+   "real_time_factor": 0.5329215256468356,
+   "clip_count": 30
+  },
+  "convtasnet_libri2mix_16k": {
+   "model": "convtasnet_libri2mix_16k",
+   "load_seconds": 1.7214182919997256,
+   "inference_seconds": 28.083805208967533,
+   "audio_seconds": 163.10000000000002,
+   "real_time_factor": 0.17218764689740973,
+   "clip_count": 30
+  }
+ },
+ "onnx": {
+  "bird_mixit_4": {
+   "model": "bird_mixit_4",
+   "onnx_path": "/private/tmp/claude-501/-Users-colincatlin-Documents-NoCloud-MinimapPR/8fad0211-ab30-425b-aab5-459806b03772/scratchpad/rec/m10_work/full/bird_mixit_4.onnx",
+   "exported": true,
+   "onnxruntime_ok": true,
+   "onnx_ops": [
+    "Add",
+    "And",
+    "Cast",
+    "Concat",
+    "Conv",
+    "Div",
+    "Equal",
+    "Gather",
+    "Less",
+    "MatMul",
+    "Max",
+    "Min",
+    "Mul",
+    "Neg",
+    "Pad",
+    "Range",
+    "Reciprocal",
+    "ReduceMean",
+    "ReduceProd",
+    "ReduceSum",
+    "Relu",
+    "Reshape",
+    "Shape",
+    "Sigmoid",
+    "Size",
+    "Slice",
+    "Split",
+    "Sqrt",
+    "Squeeze",
+    "Sub",
+    "Transpose",
+    "Unsqueeze",
+    "Where"
+   ],
+   "onnx_megabytes": 38.381386,
+   "arbitrary_length_ok": false,
+   "arbitrary_length_error": "RuntimeException: e. Name:'sub' Status Message: /Users/cloudtest/vss/_work/1/s/onnxruntime/core/providers/cpu/math/element_wise_ops.h:540 void onnxruntime::BroadcastIterator::Init(ptrdiff_t, ptrdiff_t) axis == 1 || axis == largest was false. Attempting to broadcast an axis by a dimension other than 1. 44099 by 44100\n",
+   "padded_length_samples": 44176,
+   "padded_length_native_vs_onnx_snr_db": 85.58811998486256,
+   "padded_length_ok": true
+  },
+  "bird_mixit_8": {
+   "model": "bird_mixit_8",
+   "onnx_path": "/private/tmp/claude-501/-Users-colincatlin-Documents-NoCloud-MinimapPR/8fad0211-ab30-425b-aab5-459806b03772/scratchpad/rec/m10_work/full/bird_mixit_8.onnx",
+   "exported": true,
+   "onnxruntime_ok": true,
+   "onnx_ops": [
+    "Add",
+    "And",
+    "Cast",
+    "Concat",
+    "Conv",
+    "Div",
+    "Equal",
+    "Gather",
+    "Less",
+    "MatMul",
+    "Max",
+    "Min",
+    "Mul",
+    "Neg",
+    "Pad",
+    "Range",
+    "Reciprocal",
+    "ReduceMean",
+    "ReduceProd",
+    "ReduceSum",
+    "Relu",
+    "Reshape",
+    "Shape",
+    "Sigmoid",
+    "Size",
+    "Slice",
+    "Split",
+    "Sqrt",
+    "Squeeze",
+    "Sub",
+    "Transpose",
+    "Unsqueeze",
+    "Where"
+   ],
+   "onnx_megabytes": 39.433833,
+   "arbitrary_length_ok": false,
+   "arbitrary_length_error": "RuntimeException: e. Name:'sub' Status Message: /Users/cloudtest/vss/_work/1/s/onnxruntime/core/providers/cpu/math/element_wise_ops.h:540 void onnxruntime::BroadcastIterator::Init(ptrdiff_t, ptrdiff_t) axis == 1 || axis == largest was false. Attempting to broadcast an axis by a dimension other than 1. 44099 by 44100\n",
+   "padded_length_samples": 44176,
+   "padded_length_native_vs_onnx_snr_db": 94.2414434852845,
+   "padded_length_ok": true
+  },
+  "convtasnet_libri2mix_16k": {
+   "model": "convtasnet_libri2mix_16k",
+   "onnx_path": "/private/tmp/claude-501/-Users-colincatlin-Documents-NoCloud-MinimapPR/8fad0211-ab30-425b-aab5-459806b03772/scratchpad/rec/m10_work/full/convtasnet_libri2mix_16k.onnx",
+   "exported": true,
+   "onnxruntime_ok": true,
+   "onnx_ops": [
+    "Add",
+    "Cast",
+    "Concat",
+    "Constant",
+    "ConstantOfShape",
+    "Conv",
+    "ConvTranspose",
+    "Div",
+    "Equal",
+    "Gather",
+    "If",
+    "Mul",
+    "PRelu",
+    "Pad",
+    "ReduceMean",
+    "Relu",
+    "Reshape",
+    "Shape",
+    "Slice",
+    "Sqrt",
+    "Squeeze",
+    "Sub",
+    "Transpose",
+    "Unsqueeze"
+   ],
+   "onnx_megabytes": 20.154149,
+   "arbitrary_length_samples": 32000,
+   "arbitrary_length_native_vs_onnx_snr_db": 54.93228125350659,
+   "arbitrary_length_ok": true,
+   "padded_length_samples": 32032,
+   "padded_length_native_vs_onnx_snr_db": 59.98514966990807,
+   "padded_length_ok": true
+  }
+ },
+ "verdicts": [
+  {
+   "scope": "own_domain",
+   "separator": "bird_mixit_4@after_lcmv",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 8,
+   "worst_scene_gain_db": -17.297356474212286,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -11.505260336869224,
+    "sep_two_birds_030deg": -16.971995822668283,
+    "sep_two_birds_060deg": -15.923533875609811,
+    "sep_two_birds_120deg": -17.297356474212286,
+    "sep_three_birds": -15.255968191758841,
+    "sep_same_species_pair": -3.648236629747471,
+    "sep_bird_diffuse_ambient": 0.25944483692799025,
+    "sep_moving_and_perched": -14.647588645333734
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "bird_mixit_4@after_lcmv",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 10,
+   "worst_scene_gain_db": -17.297356474212286,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -11.505260336869224,
+    "sep_two_birds_030deg": -16.971995822668283,
+    "sep_two_birds_060deg": -15.923533875609811,
+    "sep_two_birds_120deg": -17.297356474212286,
+    "sep_three_birds": -15.255968191758841,
+    "sep_same_species_pair": -3.648236629747471,
+    "sep_bird_diffuse_ambient": 0.25944483692799025,
+    "sep_moving_and_perched": -14.647588645333734,
+    "spike_two_talkers_030deg_open_air": -5.098636477584738,
+    "spike_two_talkers_060deg_open_air": -6.060936297590002
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 8,
+   "worst_scene_gain_db": -46.53218024382531,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -9.777893251963107,
+    "sep_two_birds_030deg": -15.952439150070708,
+    "sep_two_birds_060deg": -16.124674459913187,
+    "sep_two_birds_120deg": -14.262859931151663,
+    "sep_three_birds": -25.427047768137317,
+    "sep_same_species_pair": -46.53218024382531,
+    "sep_bird_diffuse_ambient": 8.340394665386732,
+    "sep_moving_and_perched": -12.45580761065948
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "bird_mixit_4@mixture_group_sum",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 10,
+   "worst_scene_gain_db": -46.53218024382531,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -9.777893251963107,
+    "sep_two_birds_030deg": -15.952439150070708,
+    "sep_two_birds_060deg": -16.124674459913187,
+    "sep_two_birds_120deg": -14.262859931151663,
+    "sep_three_birds": -25.427047768137317,
+    "sep_same_species_pair": -46.53218024382531,
+    "sep_bird_diffuse_ambient": 8.340394665386732,
+    "sep_moving_and_perched": -12.45580761065948,
+    "spike_two_talkers_030deg_open_air": -12.30350263699593,
+    "spike_two_talkers_060deg_open_air": -13.540290810014115
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 8,
+   "worst_scene_gain_db": -46.53218024382531,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -11.360691130199054,
+    "sep_two_birds_030deg": -17.75091748260135,
+    "sep_two_birds_060deg": -17.736873325278374,
+    "sep_two_birds_120deg": -15.047298774643863,
+    "sep_three_birds": -25.427047768137317,
+    "sep_same_species_pair": -46.53218024382531,
+    "sep_bird_diffuse_ambient": 8.340394665386732,
+    "sep_moving_and_perched": -13.748155986984681
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "bird_mixit_4@mixture_hungarian",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 10,
+   "worst_scene_gain_db": -46.53218024382531,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -11.360691130199054,
+    "sep_two_birds_030deg": -17.75091748260135,
+    "sep_two_birds_060deg": -17.736873325278374,
+    "sep_two_birds_120deg": -15.047298774643863,
+    "sep_three_birds": -25.427047768137317,
+    "sep_same_species_pair": -46.53218024382531,
+    "sep_bird_diffuse_ambient": 8.340394665386732,
+    "sep_moving_and_perched": -13.748155986984681,
+    "spike_two_talkers_030deg_open_air": -12.538342144071814,
+    "spike_two_talkers_060deg_open_air": -13.746744375689895
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "bird_mixit_8@after_lcmv",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 8,
+   "worst_scene_gain_db": -14.032965156929288,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -2.787336498275371,
+    "sep_two_birds_030deg": -10.237029852615034,
+    "sep_two_birds_060deg": -6.01970478373007,
+    "sep_two_birds_120deg": -14.032965156929288,
+    "sep_three_birds": -4.931411712547948,
+    "sep_same_species_pair": -4.2592875329059705,
+    "sep_bird_diffuse_ambient": 0.2820843796139769,
+    "sep_moving_and_perched": -3.3624967070367475
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "bird_mixit_8@after_lcmv",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 10,
+   "worst_scene_gain_db": -14.032965156929288,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -2.787336498275371,
+    "sep_two_birds_030deg": -10.237029852615034,
+    "sep_two_birds_060deg": -6.01970478373007,
+    "sep_two_birds_120deg": -14.032965156929288,
+    "sep_three_birds": -4.931411712547948,
+    "sep_same_species_pair": -4.2592875329059705,
+    "sep_bird_diffuse_ambient": 0.2820843796139769,
+    "sep_moving_and_perched": -3.3624967070367475,
+    "spike_two_talkers_030deg_open_air": -6.594679859682544,
+    "spike_two_talkers_060deg_open_air": -7.9353633139275335
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 8,
+   "worst_scene_gain_db": -37.07175178107884,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -9.97469553770339,
+    "sep_two_birds_030deg": -15.505388424732931,
+    "sep_two_birds_060deg": -14.737441444073665,
+    "sep_two_birds_120deg": -13.55417545583901,
+    "sep_three_birds": -25.86966756379133,
+    "sep_same_species_pair": -37.07175178107884,
+    "sep_bird_diffuse_ambient": 8.743593009040577,
+    "sep_moving_and_perched": -11.695265153528696
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "bird_mixit_8@mixture_group_sum",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 10,
+   "worst_scene_gain_db": -37.07175178107884,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -9.97469553770339,
+    "sep_two_birds_030deg": -15.505388424732931,
+    "sep_two_birds_060deg": -14.737441444073665,
+    "sep_two_birds_120deg": -13.55417545583901,
+    "sep_three_birds": -25.86966756379133,
+    "sep_same_species_pair": -37.07175178107884,
+    "sep_bird_diffuse_ambient": 8.743593009040577,
+    "sep_moving_and_perched": -11.695265153528696,
+    "spike_two_talkers_030deg_open_air": -11.217430100819978,
+    "spike_two_talkers_060deg_open_air": -12.702165152685547
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 8,
+   "worst_scene_gain_db": -37.07306129971036,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -14.047668946900911,
+    "sep_two_birds_030deg": -21.04781549810363,
+    "sep_two_birds_060deg": -19.970003261812554,
+    "sep_two_birds_120deg": -17.38984094611203,
+    "sep_three_birds": -25.86966756379133,
+    "sep_same_species_pair": -37.07306129971036,
+    "sep_bird_diffuse_ambient": 8.743593009040577,
+    "sep_moving_and_perched": -16.190257711150057
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "bird_mixit_8@mixture_hungarian",
+   "go": false,
+   "scenes_meeting_gain": 1,
+   "scene_count": 10,
+   "worst_scene_gain_db": -37.07306129971036,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -14.047668946900911,
+    "sep_two_birds_030deg": -21.04781549810363,
+    "sep_two_birds_060deg": -19.970003261812554,
+    "sep_two_birds_120deg": -17.38984094611203,
+    "sep_three_birds": -25.86966756379133,
+    "sep_same_species_pair": -37.07306129971036,
+    "sep_bird_diffuse_ambient": 8.743593009040577,
+    "sep_moving_and_perched": -16.190257711150057,
+    "spike_two_talkers_030deg_open_air": -14.256180920217858,
+    "spike_two_talkers_060deg_open_air": -15.52852041967752
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 2,
+   "worst_scene_gain_db": -0.7162138267612406,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "spike_two_talkers_030deg_open_air": -0.3691884889437196,
+    "spike_two_talkers_060deg_open_air": -0.7162138267612406
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "convtasnet_libri2mix_16k@after_lcmv",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 10,
+   "worst_scene_gain_db": -14.491042740554903,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -6.517210951268186,
+    "sep_two_birds_030deg": -8.947912962022588,
+    "sep_two_birds_060deg": -12.204168549823196,
+    "sep_two_birds_120deg": -10.348902613912006,
+    "sep_three_birds": -7.747168862801161,
+    "sep_same_species_pair": -14.491042740554903,
+    "sep_bird_diffuse_ambient": -0.7581026207599972,
+    "sep_moving_and_perched": -6.5831138470979145,
+    "spike_two_talkers_030deg_open_air": -0.3691884889437196,
+    "spike_two_talkers_060deg_open_air": -0.7162138267612406
+   }
+  },
+  {
+   "scope": "own_domain",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 2,
+   "worst_scene_gain_db": -5.899048669450007,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "spike_two_talkers_030deg_open_air": -4.715465803420738,
+    "spike_two_talkers_060deg_open_air": -5.899048669450007
+   }
+  },
+  {
+   "scope": "all_scenes",
+   "separator": "convtasnet_libri2mix_16k@mixture_hungarian",
+   "go": false,
+   "scenes_meeting_gain": 0,
+   "scene_count": 10,
+   "worst_scene_gain_db": -40.25437837104449,
+   "onnx_ok": true,
+   "scene_median_gain_db": {
+    "sep_two_birds_015deg": -31.441871346209652,
+    "sep_two_birds_030deg": -37.2821411155726,
+    "sep_two_birds_060deg": -36.79295464086239,
+    "sep_two_birds_120deg": -34.399099622958914,
+    "sep_three_birds": -30.892618468614778,
+    "sep_same_species_pair": -40.25437837104449,
+    "sep_bird_diffuse_ambient": -1.6642077690465502,
+    "sep_moving_and_perched": -31.776839891899694,
+    "spike_two_talkers_030deg_open_air": -4.715465803420738,
+    "spike_two_talkers_060deg_open_air": -5.899048669450007
+   }
+  }
+ ]
+}
