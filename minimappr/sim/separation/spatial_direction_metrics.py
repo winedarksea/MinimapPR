@@ -17,8 +17,11 @@ reads as the antipode (~180 deg) instead of being silently absorbed.
   polarity flip maps exactly to the antipode.  Even degrees cross-correlated with
   W add a symmetric component that would mask such a flip.
 
-TODO(integrator): once ``minimappr/spatial_audio/ambisonic_convention.py`` (R2)
-lands, switch ``_real_sn3d_spherical_harmonics`` to its order-3 encoder.
+Angles, unit vectors and the SN3D harmonics come from the single convention module
+``minimappr.spatial_audio.ambisonic_convention`` (orders 0-3), so these metrics
+cannot drift from the encoder they score. The steered search evaluates harmonics
+from the unit vector of each (az, el) candidate, which keeps the refinement
+consistent when Nelder-Mead steps past the poles.
 """
 
 from __future__ import annotations
@@ -30,7 +33,12 @@ from enum import Enum
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import minimize
-from scipy.special import lpmv
+
+from minimappr.spatial_audio.ambisonic_convention import (
+    azimuth_elevation_from_unit_direction,
+    real_sn3d_spherical_harmonics_from_unit_direction,
+    unit_direction_from_azimuth_elevation,
+)
 
 
 class AmbisonicDirectionEstimatorMethod(str, Enum):
@@ -98,12 +106,9 @@ def direction_unit_vectors_from_azimuth_elevation_deg(
     elevation_deg: NDArray[np.float64] | float,
 ) -> NDArray[np.float64]:
     """Return unit vectors with shape ``(..., 3)`` in the listener frame."""
-    azimuth_rad = np.radians(np.asarray(azimuth_deg, dtype=np.float64))
-    elevation_rad = np.radians(np.asarray(elevation_deg, dtype=np.float64))
-    cos_elevation = np.cos(elevation_rad)
-    return np.stack(
-        [cos_elevation * np.cos(azimuth_rad), cos_elevation * np.sin(azimuth_rad), np.sin(elevation_rad)],
-        axis=-1,
+    return unit_direction_from_azimuth_elevation(
+        np.radians(np.asarray(azimuth_deg, dtype=np.float64)),
+        np.radians(np.asarray(elevation_deg, dtype=np.float64)),
     )
 
 
@@ -111,11 +116,8 @@ def azimuth_elevation_deg_from_direction_vectors(
     direction_vectors: NDArray[np.float64],
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Inverse of :func:`direction_unit_vectors_from_azimuth_elevation_deg` (vectors need not be unit)."""
-    vectors = np.asarray(direction_vectors, dtype=np.float64)
-    horizontal = np.hypot(vectors[..., 0], vectors[..., 1])
-    azimuth_deg = np.degrees(np.arctan2(vectors[..., 1], vectors[..., 0]))
-    elevation_deg = np.degrees(np.arctan2(vectors[..., 2], horizontal))
-    return azimuth_deg, elevation_deg
+    azimuth_rad, elevation_rad = azimuth_elevation_from_unit_direction(direction_vectors)
+    return np.degrees(azimuth_rad), np.degrees(elevation_rad)
 
 
 def wrap_angle_deg(angle_deg: NDArray[np.float64] | float) -> NDArray[np.float64]:
@@ -158,29 +160,6 @@ def ambisonic_order_from_channel_count(channel_count: int) -> int:
     if order < 1 or (order + 1) ** 2 != channel_count:
         raise ValueError(f"AmbiX channel count must be (N+1)^2 with N >= 1, got {channel_count}")
     return order
-
-
-def _real_sn3d_spherical_harmonics(
-    azimuth_rad: NDArray[np.float64], elevation_rad: NDArray[np.float64], order: int
-) -> NDArray[np.float64]:
-    """Real SN3D spherical harmonics in ACN order, shape ``(channels, directions)``.
-
-    scipy's ``lpmv`` includes the Condon-Shortley phase, which ambisonics omits,
-    hence the ``(-1)^m`` factor.
-    """
-    azimuth = np.atleast_1d(np.asarray(azimuth_rad, dtype=np.float64))
-    sin_elevation = np.sin(np.atleast_1d(np.asarray(elevation_rad, dtype=np.float64)))
-    harmonics = np.empty(((order + 1) ** 2, azimuth.size), dtype=np.float64)
-    for degree in range(order + 1):
-        for signed_m in range(-degree, degree + 1):
-            abs_m = abs(signed_m)
-            normalisation = math.sqrt(
-                (1.0 if abs_m == 0 else 2.0) * math.factorial(degree - abs_m) / math.factorial(degree + abs_m)
-            )
-            legendre = ((-1.0) ** abs_m) * lpmv(abs_m, degree, sin_elevation)
-            azimuthal = np.cos(abs_m * azimuth) if signed_m >= 0 else np.sin(abs_m * azimuth)
-            harmonics[degree * degree + degree + signed_m] = normalisation * legendre * azimuthal
-    return harmonics
 
 
 def _band_bin_mask(config: AmbisonicDirectionEstimatorConfig, sample_rate_hz: float) -> NDArray[np.bool_]:
@@ -299,25 +278,26 @@ def estimate_direction_signed_steered_response(
     cross_spectra = _pressure_referenced_cross_spectra(signals, sample_rate_hz, config)
     weighted_cross_spectra = _odd_degree_steering_weights(order) * cross_spectra
 
-    def steered_response(azimuth_rad: NDArray[np.float64], elevation_rad: NDArray[np.float64]) -> NDArray[np.float64]:
-        return weighted_cross_spectra @ _real_sn3d_spherical_harmonics(azimuth_rad, elevation_rad, order)
+    def steered_response(azimuth_deg: NDArray[np.float64], elevation_deg: NDArray[np.float64]) -> NDArray[np.float64]:
+        unit_vectors = direction_unit_vectors_from_azimuth_elevation_deg(azimuth_deg, elevation_deg)
+        return real_sn3d_spherical_harmonics_from_unit_direction(unit_vectors, order) @ weighted_cross_spectra
 
     step_deg = config.steered_grid_step_deg
     grid_azimuth_deg, grid_elevation_deg = np.meshgrid(
         np.arange(-180.0, 180.0, step_deg), np.linspace(-90.0, 90.0, int(round(180.0 / step_deg)) + 1)
     )
-    grid_response = steered_response(np.radians(grid_azimuth_deg.ravel()), np.radians(grid_elevation_deg.ravel()))
+    grid_response = steered_response(grid_azimuth_deg.ravel(), grid_elevation_deg.ravel())
     best_index = int(np.argmax(grid_response))
     best_azimuth_deg = float(grid_azimuth_deg.ravel()[best_index])
     best_elevation_deg = float(grid_elevation_deg.ravel()[best_index])
     peak_response = float(grid_response[best_index])
 
     if config.steered_refinement_enabled:
-        # Elevation beyond +-90 deg is harmless: the harmonics are evaluated from
-        # (az, el) directly and the result is re-normalised through a unit vector.
+        # Elevation beyond +-90 deg is harmless: the harmonics are evaluated at the
+        # candidate's unit vector, the same vector the result is re-normalised through.
         def negative_response(azimuth_elevation_deg: NDArray[np.float64]) -> float:
-            azimuth_rad, elevation_rad = np.radians(azimuth_elevation_deg)
-            return -float(steered_response(np.array([azimuth_rad]), np.array([elevation_rad]))[0])
+            azimuth_deg, elevation_deg = azimuth_elevation_deg
+            return -float(steered_response(np.array([azimuth_deg]), np.array([elevation_deg]))[0])
 
         result = minimize(
             negative_response,
