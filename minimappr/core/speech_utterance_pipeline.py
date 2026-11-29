@@ -51,6 +51,7 @@ from minimappr.core.speech_capture_policy import ZoneListSpeechCapturePolicy, de
 from minimappr.core.speech_config import SpeechConfig
 from minimappr.core.speech_conversation_grouping import ConversationRowKey, SpeechConversationGrouper
 from minimappr.core.speech_contracts import (
+    TRANSCRIPT_ID_PREFIX,
     CapturePolicyDecision,
     ExtractedSpeechAudio,
     SpeechExtractor,
@@ -68,7 +69,6 @@ from minimappr.utils.audio import write_wav_mono
 logger = logging.getLogger(__name__)
 
 SPEECH_PIPELINE_KIND_VAD_UTTERANCE = "vad_utterance"
-TRANSCRIPT_ID_PREFIX = "txt-"
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
 SCANNER_STATE_NOT_ATTACHED = "not_attached"  # no scanner factory (tests / manual submit)

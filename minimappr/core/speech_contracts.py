@@ -28,6 +28,10 @@ from numpy.typing import NDArray
 
 from minimappr.models import TranscriptRecord
 
+# Transcript ids (and the retained audio file stem, ``<id>.wav``) start with this;
+# the speech-audio orphan sweep deletes only files carrying it.
+TRANSCRIPT_ID_PREFIX = "txt-"
+
 
 class AttributionTier(StrEnum):
     # The utterance overlaps an active track with a position: zone from the track.

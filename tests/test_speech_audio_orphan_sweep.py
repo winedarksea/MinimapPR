@@ -38,12 +38,13 @@ def _settings(audio_dir: Path, *, retention_enabled: bool) -> Settings:
 async def _sweep_scenario(tmp_path: Path, *, retention_enabled: bool, dry_run: bool):
     audio_dir = tmp_path / "speech"
     audio_dir.mkdir()
-    referenced = _write_audio(audio_dir / "referenced.wav", mtime_ns=OLD_NS)
-    orphan_old = _write_audio(audio_dir / "orphan_old.wav", mtime_ns=OLD_NS)
-    orphan_fresh = _write_audio(audio_dir / "orphan_fresh.wav", mtime_ns=FRESH_NS)
+    referenced = _write_audio(audio_dir / "txt-referenced.wav", mtime_ns=OLD_NS)
+    orphan_old = _write_audio(audio_dir / "txt-orphan-old.wav", mtime_ns=OLD_NS)
+    orphan_fresh = _write_audio(audio_dir / "txt-orphan-fresh.wav", mtime_ns=FRESH_NS)
     foreign_suffix = _write_audio(audio_dir / "notes.txt", mtime_ns=OLD_NS)
+    foreign_name = _write_audio(audio_dir / "field_recording.wav", mtime_ns=OLD_NS)
     outside_target = _write_audio(tmp_path / "outside.wav", mtime_ns=OLD_NS)
-    (audio_dir / "link.wav").symlink_to(outside_target)
+    (audio_dir / "txt-link.wav").symlink_to(outside_target)
 
     storage = Storage(tmp_path / "db.sqlite")
     await storage.initialize()
@@ -69,7 +70,7 @@ async def _sweep_scenario(tmp_path: Path, *, retention_enabled: bool, dry_run: b
         await storage.close()
     files = {
         "referenced": referenced, "orphan_old": orphan_old, "orphan_fresh": orphan_fresh,
-        "foreign_suffix": foreign_suffix, "outside_target": outside_target, "link": audio_dir / "link.wav",
+        "foreign_suffix": foreign_suffix, "foreign_name": foreign_name, "outside_target": outside_target, "link": audio_dir / "txt-link.wav",
     }
     return result, rows, files
 
@@ -81,6 +82,7 @@ def test_sweep_with_retention_on_honours_grace_period(tmp_path: Path) -> None:
     assert files["orphan_fresh"].exists(), "younger than grace: its row may be about to land"
     assert files["referenced"].exists() and rows["has-file"]["audio_path"] == str(files["referenced"])
     assert files["foreign_suffix"].exists() and files["link"].is_symlink() and files["outside_target"].exists()
+    assert files["foreign_name"].exists(), "not txt-*.wav: not the pipeline's file to delete"
     assert rows["missing-old"]["audio_path"] is None and rows["missing-old"]["text"]
     assert rows["missing-fresh"]["audio_path"] is not None
     assert result.as_summary() == {
@@ -99,6 +101,7 @@ def test_sweep_with_retention_off_applies_no_grace(tmp_path: Path) -> None:
 
     assert not files["orphan_old"].exists() and not files["orphan_fresh"].exists()
     assert files["referenced"].exists(), "referenced audio is the retention pass's job, not the sweep's"
+    assert files["foreign_name"].exists() and files["foreign_suffix"].exists()
     assert rows["missing-old"]["audio_path"] is None and rows["missing-fresh"]["audio_path"] is None
     assert result.grace_seconds_applied == 0.0
     assert (result.orphan_files_deleted, result.dangling_rows_cleared) == (2, 2)
@@ -132,7 +135,7 @@ def test_missing_audio_dir_is_reported_not_an_error(tmp_path: Path) -> None:
 def test_housekeeping_retention_pass_runs_the_sweep(tmp_path: Path, retention_enabled: bool) -> None:
     audio_dir = tmp_path / "speech"
     audio_dir.mkdir()
-    orphan = _write_audio(audio_dir / "orphan.wav", mtime_ns=OLD_NS)
+    orphan = _write_audio(audio_dir / "txt-orphan.wav", mtime_ns=OLD_NS)
 
     async def _run():
         storage = Storage(tmp_path / "db.sqlite")

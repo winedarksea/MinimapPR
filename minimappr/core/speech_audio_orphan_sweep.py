@@ -14,8 +14,9 @@ here on every housekeeping cycle:
    ``has_audio`` stop advertising audio that does not exist. Rows younger than
    the grace are left alone (a writer may insert the row before the file lands).
 
-Only regular files (not symlinks) directly inside ``speech_audio_dir`` with an
-allowed suffix are ever deleted. Filesystem work runs in a worker thread.
+Only regular files (not symlinks) directly inside ``speech_audio_dir`` named the
+way the utterance pipeline names them (``txt-*.wav``) are ever deleted, so a
+mis-pointed ``speech_audio_dir`` cannot wipe someone else's audio. Filesystem work runs in a worker thread.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from minimappr.core.speech_contracts import TRANSCRIPT_ID_PREFIX
 from minimappr.storage.transcript_relay_queries import (
     clear_transcript_audio_paths,
     list_transcript_audio_references,
@@ -42,8 +44,9 @@ class SpeechAudioOrphanSweepConfig:
     # Age before an unreferenced file / a row with a missing file is treated as orphaned
     # while retention is on; covers the write-file / insert-row window of the utterance pipeline.
     orphan_grace_seconds: float = 300.0
-    # The utterance pipeline writes WAV; anything else in the directory is not ours to delete.
+    # The utterance pipeline writes ``<transcript id>.wav``; anything else in the directory is not ours to delete.
     audio_file_suffixes: tuple[str, ...] = (".wav",)
+    audio_file_name_prefixes: tuple[str, ...] = (TRANSCRIPT_ID_PREFIX,)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +76,9 @@ def _resolved(path: str | Path) -> str:
     return str(Path(path).expanduser().resolve())
 
 
-def _scan_audio_directory(audio_dir: Path, suffixes: tuple[str, ...], referenced_paths: list[str]) -> _AudioDirectoryScan:
+def _scan_audio_directory(
+    audio_dir: Path, suffixes: tuple[str, ...], name_prefixes: tuple[str, ...], referenced_paths: list[str]
+) -> _AudioDirectoryScan:
     existing_referenced_paths = frozenset(path for path in referenced_paths if os.path.isfile(path))
     if not audio_dir.is_dir():
         return _AudioDirectoryScan(False, {}, existing_referenced_paths)
@@ -84,6 +89,8 @@ def _scan_audio_directory(audio_dir: Path, suffixes: tuple[str, ...], referenced
             if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                 continue
             if Path(entry.name).suffix.lower() not in allowed_suffixes:
+                continue
+            if not entry.name.startswith(name_prefixes):
                 continue
             candidate_files_mtime_ns[_resolved(entry.path)] = entry.stat(follow_symlinks=False).st_mtime_ns
     return _AudioDirectoryScan(True, candidate_files_mtime_ns, existing_referenced_paths)
@@ -121,6 +128,7 @@ async def run_speech_audio_orphan_sweep(
         _scan_audio_directory,
         Path(speech_config.audio_dir),
         sweep_config.audio_file_suffixes,
+        sweep_config.audio_file_name_prefixes,
         list(resolved_reference_by_id.values()),
     )
 
