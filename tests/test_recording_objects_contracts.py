@@ -68,6 +68,20 @@ def test_default_object_recording_config() -> None:
     assert config.extraction.max_nulls == TETRA_MAX_LCMV_NULLS
     assert config.extraction.effective_diagonal_loading_trace_relative == pytest.approx(1e-3)
     assert config.raw_retention_seconds < config.rendered_retention_seconds
+    assert config.trajectory_source == "offline_onset_localizer"
+
+
+def test_configured_trajectory_source_reaches_the_recording_pipeline() -> None:
+    from minimappr.recording_render.pipeline import IamfPipeline
+
+    settings = Settings(object_recording_trajectory_source="live_track")
+    pipeline = IamfPipeline(
+        sidecar_url=None,
+        db_storage=None,
+        object_recording_config=settings.object_recording_config(),
+        onset_clustering_config=settings.onset_srp_clustering_config(),
+    )
+    assert pipeline._trajectory_provider.policy == "live_track"
 
 
 @pytest.mark.parametrize(
@@ -79,6 +93,7 @@ def test_default_object_recording_config() -> None:
         ("object_extraction_postfilter_floor_db", 3.0),
         ("object_recording_export_formats", "adm,mp3"),
         ("object_render_backend", "gpu"),
+        ("object_recording_trajectory_source", "guess"),
         ("object_recording_max_duration_seconds", 0.0),
     ],
 )
@@ -105,6 +120,7 @@ def test_object_recording_dag_card_links_config() -> None:
     assert {param.config_key for param in card.params} >= {
         "object_recording_max_duration_seconds",
         "object_render_backend",
+        "object_recording_trajectory_source",
     }
 
 

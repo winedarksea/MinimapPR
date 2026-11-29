@@ -22,12 +22,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from enum import StrEnum
 from typing import Any
 
 import numpy as np
 
 from minimappr.config import OnsetSrpClusteringConfig
+from minimappr.core.object_recording_config import RecordingTrajectorySourcePolicy
 from minimappr.core.offline_multi_source_localization import (
     OfflineMultiSourceLocalizationConfig,
     localize_offline_node_sources,
@@ -51,12 +51,6 @@ logger = logging.getLogger(__name__)
 PROVIDER_KIND_OFFLINE_ONSET_LOCALIZER = TrajectoryOrigin.OFFLINE_ONSET_LOCALIZER.value
 POSITION_TIER_NODE_LOCAL_BEARINGS = "offline_node_local_bearings"
 ACTIVITY_TIER_BAND_SNR_FOLLOWED = "offline_band_snr_followed"
-
-
-class RecordingTrajectorySourcePolicy(StrEnum):
-    OFFLINE_ONSET_LOCALIZER = "offline_onset_localizer"
-    LIVE_TRACK = "live_track"
-    LIVE_TRACK_ELSE_OFFLINE = "live_track_else_offline"
 
 
 @dataclass(frozen=True, slots=True)

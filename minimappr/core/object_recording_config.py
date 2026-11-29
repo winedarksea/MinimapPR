@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 from minimappr.core.setting_spec import SettingSpec, parse_comma_separated_names
@@ -42,6 +43,16 @@ OBJECT_RENDER_BACKEND_PYTHON = "python"
 OBJECT_RENDER_BACKEND_RUST_SIDECAR = "rust_sidecar"
 OBJECT_RENDER_BACKENDS: frozenset[str] = frozenset({OBJECT_RENDER_BACKEND_PYTHON, OBJECT_RENDER_BACKEND_RUST_SIDECAR})
 
+
+
+class RecordingTrajectorySourcePolicy(StrEnum):
+    """Where a recording render's source trajectories come from (``recording_render.recording_trajectory_sources``)."""
+
+    OFFLINE_ONSET_LOCALIZER = "offline_onset_localizer"  # offline localizer over the render audio
+    LIVE_TRACK = "live_track"  # positions solved live during the recording (stored trajectory points)
+    LIVE_TRACK_ELSE_OFFLINE = "live_track_else_offline"  # offline only when live yields nothing (recorded)
+
+
 # A 4-capsule tetra has 4 spatial degrees of freedom: one distortionless target
 # constraint leaves at most 3 nulls.
 TETRA_MAX_LCMV_NULLS = 3
@@ -67,6 +78,7 @@ DEFAULT_OBJECT_MIXDOWN_DITHER_ENABLED = True
 DEFAULT_OBJECT_MIXDOWN_TARGET_LOUDNESS_LUFS = -23.0
 DEFAULT_OBJECT_RECORDING_EXPORT_FORMATS = ",".join(OBJECT_RECORDING_EXPORT_FORMATS)
 DEFAULT_OBJECT_RENDER_BACKEND = OBJECT_RENDER_BACKEND_PYTHON
+DEFAULT_OBJECT_RECORDING_TRAJECTORY_SOURCE = RecordingTrajectorySourcePolicy.OFFLINE_ONSET_LOCALIZER.value
 
 OBJECT_RECORDING_SETTING_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -150,6 +162,11 @@ OBJECT_RECORDING_SETTING_SPECS: tuple[SettingSpec, ...] = (
         "object_render_backend", str, DEFAULT_OBJECT_RENDER_BACKEND, True,
         "Object extractor: python (reference) or rust_sidecar (Rust port in the ingest sidecar; no fallback if unreachable).",
     ),
+    SettingSpec(
+        "object_recording_trajectory_source", str, DEFAULT_OBJECT_RECORDING_TRAJECTORY_SOURCE, True,
+        "Where object trajectories come from: offline_onset_localizer (re-localize the recording), "
+        "live_track (live solved positions) or live_track_else_offline.",
+    ),
 )
 
 OBJECT_RECORDING_SETTING_KEYS: tuple[str, ...] = tuple(spec.key for spec in OBJECT_RECORDING_SETTING_SPECS)
@@ -192,6 +209,7 @@ class ObjectRecordingConfig:
     mixdown: ThirdOrderMixdownConfig
     export_formats: tuple[str, ...]
     render_backend: str
+    trajectory_source: RecordingTrajectorySourcePolicy
 
     def format_enabled(self, export_format: str) -> bool:
         return export_format in self.export_formats
@@ -224,6 +242,7 @@ def object_recording_config_from_settings(settings) -> ObjectRecordingConfig:
         ),
         export_formats=parse_comma_separated_names(settings.object_recording_export_formats),
         render_backend=str(settings.object_render_backend).strip().lower(),
+        trajectory_source=RecordingTrajectorySourcePolicy(str(settings.object_recording_trajectory_source).strip().lower()),
     )
 
 
@@ -274,5 +293,11 @@ def object_recording_setting_errors(values) -> list[str]:
     backend = str(getattr(values, "object_render_backend")).strip().lower()
     if backend not in OBJECT_RENDER_BACKENDS:
         errors.append(f"object_render_backend: must be one of {sorted(OBJECT_RENDER_BACKENDS)}")
+    trajectory_source = str(getattr(values, "object_recording_trajectory_source")).strip().lower()
+    if trajectory_source not in {policy.value for policy in RecordingTrajectorySourcePolicy}:
+        errors.append(
+            "object_recording_trajectory_source: must be one of "
+            f"{[policy.value for policy in RecordingTrajectorySourcePolicy]}"
+        )
     return errors
 

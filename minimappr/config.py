@@ -1946,6 +1946,7 @@ class Settings:
     )
     object_recording_export_formats: str = object_recording_defaults.DEFAULT_OBJECT_RECORDING_EXPORT_FORMATS
     object_render_backend: str = object_recording_defaults.DEFAULT_OBJECT_RENDER_BACKEND
+    object_recording_trajectory_source: str = object_recording_defaults.DEFAULT_OBJECT_RECORDING_TRAJECTORY_SOURCE
     # --- end recording objects contract ---
     # --- source trajectory contract (C2) --- meanings: core/source_trajectory_config.py.
     trajectory_recording_enabled: bool = source_trajectory_defaults.DEFAULT_TRAJECTORY_RECORDING_ENABLED

@@ -48,6 +48,7 @@ downstream packages need from the shared hot files (`config.py`, `models.py`,
 | `object_mixdown_target_loudness_lufs` | float | -23.0 | yes | Mixdown loudness target. |
 | `object_recording_export_formats` | str (comma list) | `adm,ambix,iamf,stems,trajectories,raw` | yes | Enabled formats (subset of `OBJECT_RECORDING_EXPORT_FORMATS`). |
 | `object_render_backend` | str | `python` | yes | `OBJECT_RENDER_BACKENDS = {"python","rust_sidecar"}`. `rust_sidecar` runs the LCMV extractor in the ingest sidecar (`POST /api/v1/capture/render/object-extraction`, `minimappr-core/src/object_render`); it raises (`RustSidecarUnavailableError` / `RustSidecarExtractionError`) when the sidecar is missing, unreachable or fails: never a silent Python fallback. |
+| `object_recording_trajectory_source` | str | `offline_onset_localizer` | yes | `RecordingTrajectorySourcePolicy` value (`offline_onset_localizer`, `live_track`, `live_track_else_offline`); passed to `IamfPipeline(trajectory_policy=...)` by `runtime_bootstrap`. |
 
 Accessor: `Settings.object_recording_config() -> ObjectRecordingConfig` (frozen):
 
@@ -55,7 +56,8 @@ Accessor: `Settings.object_recording_config() -> ObjectRecordingConfig` (frozen)
 ObjectRecordingConfig(max_duration_seconds, raw_write_through_enabled, raw_root_dir: Path,
     raw_retention_seconds, rendered_retention_seconds, extraction: ObjectExtractionConfig,
     single_node_nominal_distance_m, mixdown: ThirdOrderMixdownConfig,
-    export_formats: tuple[str, ...], render_backend: str)
+    export_formats: tuple[str, ...], render_backend: str,
+    trajectory_source: RecordingTrajectorySourcePolicy)
     .format_enabled(export_format) -> bool
 ObjectExtractionConfig(stft_size, stft_hop, diagonal_loading_trace_relative, leak_robust_enabled,
     leak_robust_diagonal_loading_trace_relative, max_nulls, postfilter_floor_db, activity_fade_ms)
@@ -64,7 +66,8 @@ ThirdOrderMixdownConfig(common_gain_db, dither_enabled, target_loudness_lufs)
 ```
 
 Constants: `EXPORT_FORMAT_{ADM,AMBIX,IAMF,STEMS,TRAJECTORIES,RAW}`, `OBJECT_RECORDING_EXPORT_FORMATS`,
-`OBJECT_RENDER_BACKEND_PYTHON`, `OBJECT_RENDER_BACKEND_RUST_SIDECAR`, `OBJECT_RENDER_BACKENDS`, `TETRA_MAX_LCMV_NULLS = 3`.
+`OBJECT_RENDER_BACKEND_PYTHON`, `OBJECT_RENDER_BACKEND_RUST_SIDECAR`, `OBJECT_RENDER_BACKENDS`, `TETRA_MAX_LCMV_NULLS = 3`,
+`RecordingTrajectorySourcePolicy` (StrEnum; re-exported by `recording_render.recording_trajectory_sources`).
 
 ### Session columns (`capture_sessions`, additive `_ensure_columns`)
 
@@ -410,3 +413,5 @@ Retention: `run_recording_objects_retention` clears speech audio (summary key `s
 - Non-hot shared files touched: `settings_store.py` (allowlist update), `cleanup_service.py` (retention call),
   `core/capture_session.py` (record fields), `core/position_observation_pipeline.py` and
   `core/localized_render_handoff_hooks.py` (recorder seam).
+- Wave 3 integrator: `config.py` gains one field (`object_recording_trajectory_source`) at the end of the
+  recording objects block.

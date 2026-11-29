@@ -46,6 +46,9 @@ def _add_object_recording_node(*, settings, add_node, add_edge, make_param, audi
             ),
             make_param("Formats", ",".join(recording_config.export_formats), "object_recording_export_formats"),
             make_param("Backend", recording_config.render_backend, "object_render_backend"),
+            make_param(
+                "Trajectories", recording_config.trajectory_source.value, "object_recording_trajectory_source"
+            ),
             make_param("Max nulls", int(settings.object_extraction_max_nulls), "object_extraction_max_nulls"),
             make_param(
                 "Diagonal loading",

@@ -110,7 +110,7 @@ class IamfPipeline(SidecarRenderClientMixin):
         iamf_ambi_profile: str = "parametric_v2",
         object_recording_config: ObjectRecordingConfig | None = None,
         trajectory_provider: SourceTrajectoryProvider | None = None,
-        trajectory_policy: RecordingTrajectorySourcePolicy = RecordingTrajectorySourcePolicy.OFFLINE_ONSET_LOCALIZER,
+        trajectory_policy: RecordingTrajectorySourcePolicy | None = None,
         onset_clustering_config: OnsetSrpClusteringConfig | None = None,
         render_settings: ObjectRecordingRenderSettings = DEFAULT_OBJECT_RECORDING_RENDER_SETTINGS,
     ) -> None:
@@ -126,8 +126,9 @@ class IamfPipeline(SidecarRenderClientMixin):
         # Unwired callers (tests, CLI) get the documented Settings defaults.
         defaults = None if object_recording_config is not None and onset_clustering_config is not None else Settings()
         self._object_recording_config = object_recording_config or defaults.object_recording_config()
+        # None = the configured ``object_recording_trajectory_source``.
         self._trajectory_provider = trajectory_provider or build_recording_trajectory_provider(
-            trajectory_policy,
+            trajectory_policy or self._object_recording_config.trajectory_source,
             storage=db_storage,
             base_onset_clustering_config=onset_clustering_config or defaults.onset_srp_clustering_config(),
         )

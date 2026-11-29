@@ -175,6 +175,7 @@ def _build_capture_manager(
         artifact_dir=settings.large_artifact_dir,
         iamf_ambi_profile=settings.iamf_ambi_profile,
         object_recording_config=settings.object_recording_config(),
+        trajectory_policy=settings.object_recording_config().trajectory_source,
         onset_clustering_config=settings.onset_srp_clustering_config(),
     )
     # Registered on app.state at startup (_register_capture_rerender_handler), never module-wide:
