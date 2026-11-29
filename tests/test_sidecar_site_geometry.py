@@ -162,6 +162,8 @@ def test_body_matches_the_contract_field_set() -> None:
         "position_std_m",
         "placement_source",
         "body_to_world_quaternion_wxyz",
+        # The rotation is the operator's: the sidecar undoes a firmware-baked heading (plan 4I).
+        "operator_orientation_override",
     }
 
 
@@ -172,7 +174,8 @@ def test_orientation_override_alone_pushes_an_orientation_only_placement() -> No
     placement = snapshot.to_push_body(2)["node_placements"]["planar-gps"]
 
     # No position keys: Rust keeps the node's packet GPS and applies this rotation.
-    assert set(placement) == {"placement_source", "body_to_world_quaternion_wxyz"}
+    assert set(placement) == {"placement_source", "body_to_world_quaternion_wxyz", "operator_orientation_override"}
+    assert placement["operator_orientation_override"] is True
     assert placement["placement_source"] == PLACEMENT_SOURCE_OPERATOR_OVERRIDE
     half_yaw = math.radians(35.0) / 2.0
     assert placement["body_to_world_quaternion_wxyz"] == pytest.approx(

@@ -59,6 +59,10 @@ class SiteNodePlacement:
     position_std_m: float | None
     placement_source: str
     body_to_world_quaternion_wxyz: tuple[float, float, float, float] | None
+    # The rotation is an operator orientation override (not the node's own
+    # report): the sidecar then undoes the heading firmware baked into the
+    # packet's offsets so it is not applied twice (plan 4I).
+    operator_orientation_override: bool = False
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {"placement_source": self.placement_source}
@@ -68,6 +72,9 @@ class SiteNodePlacement:
         # Key omitted means identity in the contract.
         if self.body_to_world_quaternion_wxyz is not None:
             wire["body_to_world_quaternion_wxyz"] = list(self.body_to_world_quaternion_wxyz)
+        # Key omitted means false in the contract.
+        if self.operator_orientation_override:
+            wire["operator_orientation_override"] = True
         return wire
 
 
@@ -123,6 +130,7 @@ class SiteGeometrySnapshot:
             if (
                 placement.placement_source != previous_placement.placement_source
                 or placement.body_to_world_quaternion_wxyz != previous_placement.body_to_world_quaternion_wxyz
+                or placement.operator_orientation_override != previous_placement.operator_orientation_override
             ):
                 return True
             if placement.placement_source == PLACEMENT_SOURCE_OPERATOR_OVERRIDE or placement.position_m is None:
@@ -146,14 +154,25 @@ def _orientation_quaternion(node_row: Mapping[str, Any]) -> tuple[float, float, 
     return body_to_world_quaternion_wxyz(NodeOrientation.model_validate(raw_orientation))
 
 
+def _node_overrides(node_row: Mapping[str, Any]) -> NodeOverrides | None:
+    raw_overrides = node_row.get("overrides")
+    if not isinstance(raw_overrides, dict) or not raw_overrides:
+        return None
+    return NodeOverrides.model_validate(raw_overrides)
+
+
+def _has_operator_orientation_override(node_row: Mapping[str, Any]) -> bool:
+    overrides = _node_overrides(node_row)
+    return overrides is not None and overrides.orientation is not None
+
+
 def _operator_placement(
     node_row: Mapping[str, Any],
     coordinate_frame: LocalCoordinateFrame,
 ) -> SiteNodePlacement | None:
-    raw_overrides = node_row.get("overrides")
-    if not isinstance(raw_overrides, dict) or not raw_overrides:
+    overrides = _node_overrides(node_row)
+    if overrides is None:
         return None
-    overrides = NodeOverrides.model_validate(raw_overrides)
     position_m = operator_override_position_m(overrides, coordinate_frame)
     if position_m is None:
         return None
@@ -162,6 +181,7 @@ def _operator_placement(
         position_std_m=operator_override_position_std_m(overrides),
         placement_source=PLACEMENT_SOURCE_OPERATOR_OVERRIDE,
         body_to_world_quaternion_wxyz=_orientation_quaternion(node_row),
+        operator_orientation_override=overrides.orientation is not None,
     )
 
 
@@ -185,22 +205,21 @@ def _stationary_estimate_placement(
         position_std_m=estimate.horizontal_std_m,
         placement_source=PLACEMENT_SOURCE_STATIONARY_ESTIMATE,
         body_to_world_quaternion_wxyz=_orientation_quaternion(node_row),
+        operator_orientation_override=_has_operator_orientation_override(node_row),
     )
 
 
 def _orientation_only_placement(node_row: Mapping[str, Any]) -> SiteNodePlacement | None:
     """An operator orientation override on a node with no pushed position."""
-    raw_overrides = node_row.get("overrides")
-    if not isinstance(raw_overrides, dict) or not raw_overrides:
-        return None
-    overrides = NodeOverrides.model_validate(raw_overrides)
-    if overrides.orientation is None:
+    overrides = _node_overrides(node_row)
+    if overrides is None or overrides.orientation is None:
         return None
     return SiteNodePlacement(
         position_m=None,
         position_std_m=None,
         placement_source=PLACEMENT_SOURCE_OPERATOR_OVERRIDE,
         body_to_world_quaternion_wxyz=body_to_world_quaternion_wxyz(overrides.orientation),
+        operator_orientation_override=True,
     )
 
 
