@@ -27,6 +27,7 @@ from minimappr.core.pair_timing_uncertainty import (
     sensors_spanning_two_nodes,
     solver_reference_time_std_seconds,
 )
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.tdoa_measurements import PairMeasurementStats
 from minimappr.models import LocalizationResult
 from minimappr.utils.audio import rms
@@ -58,11 +59,6 @@ def _node_position_uncertainty(
         sensor_node_ids={sensor_id: node_ids[sensor_id] for sensor_id in sensor_ids if sensor_id in node_ids},
         sensor_position_std_m={sensor_id: sensor_position_std_m.get(sensor_id) for sensor_id in sensor_ids},
     )
-
-
-def speed_of_sound_mps(temperature_c: float, humidity_fraction: float) -> float:
-    humidity_percent = max(0.0, min(1.0, humidity_fraction)) * 100.0
-    return 331.3 + (0.606 * temperature_c) + (0.0124 * humidity_percent)
 
 
 def dominant_frequency_hz(window: np.ndarray, sample_rate_hz: int) -> float:

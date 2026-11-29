@@ -3,9 +3,10 @@
 //! Python mirrors live in `minimappr/core/beamforming.py` and
 //! `minimappr/spatial_audio/geometry.py`.
 
-pub const SPEED_OF_SOUND_MPS: f32 = 343.2;
+/// Render/beamforming geometry default; the value lives in `sound_speed`.
+pub const SPEED_OF_SOUND_MPS: f32 = crate::sound_speed::LEGACY_FIXED_SOUND_SPEED_MPS as f32;
 #[allow(dead_code)]
-pub const SPEED_OF_SOUND_MPS_F64: f64 = 343.2;
+pub const SPEED_OF_SOUND_MPS_F64: f64 = crate::sound_speed::LEGACY_FIXED_SOUND_SPEED_MPS;
 
 #[allow(dead_code)]
 pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {

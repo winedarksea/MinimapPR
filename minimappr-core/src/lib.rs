@@ -18,6 +18,8 @@ pub mod timestamp_step_detector;
 // Owner decision 2026-11-25: step re-anchor and drift slew of a node's buffer timeline.
 pub mod timeline_discipline;
 pub mod range_projection;
+// Wave 4J: the single sound-speed model (Python mirror core/sound_speed.py).
+pub mod sound_speed;
 // Event span / coverage cap / same-event window derived from node geometry.
 pub mod localization_event_timing;
 // Localization overhaul R2: Python-identical site ENU projection + sensor rotation.

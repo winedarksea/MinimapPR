@@ -25,7 +25,7 @@ from typing import Any
 
 import numpy as np
 
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.track_level_gradient_constraint import measured_level_constraint
 from minimappr.core.track_partial_binding import (

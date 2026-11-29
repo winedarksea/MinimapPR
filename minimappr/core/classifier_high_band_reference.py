@@ -33,6 +33,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.spatial_audio.geometry import alias_cutoff_from_positions
+from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 
 # Delays within this of the minimum count as tied "nearest"; the lowest channel
 # index wins. 1 µs ≈ 0.34 mm of path, physically irrelevant, and above the f32
@@ -102,7 +103,7 @@ class UnsteeredBandSplitRenderConfig:
     crossover_fraction_of_alias_cutoff: float = 0.5
     crossover_width_min_hz: float = 400.0
     crossover_width_fraction: float = 0.15
-    sound_speed_mps: float = 343.2
+    sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS
 
 
 @dataclass(slots=True)

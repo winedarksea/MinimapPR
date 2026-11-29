@@ -125,7 +125,8 @@ impl Default for DspWorkerConfig {
             stream_inactivity_evict_seconds: 3600,
             default_temperature_c,
             default_humidity_fraction,
-            sound_speed_mps: 343.2,
+            // Legacy fixed value; main.rs overrides via `no_environment_sound_speed_mps`.
+            sound_speed_mps: minimappr_core::sound_speed::LEGACY_FIXED_SOUND_SPEED_MPS as f32,
             classifier_command_json: None,
             localization_cadence_ms: 250,
             localization_rms_gate: 0.015,

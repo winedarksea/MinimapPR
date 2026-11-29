@@ -15,8 +15,8 @@ from minimappr.core.localization import (
     LocalizationEngine,
     LocalizationError,
     dominant_frequency_hz,
-    speed_of_sound_mps,
 )
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_band_policy import band_policy_from_config
 from minimappr.core.localization_uncertainty import (
     apply_frequency_covariance_scaling,

@@ -242,7 +242,7 @@ pub(super) fn sample_index_to_relative_time_ns(sample_index: i64, sample_rate_hz
     i128::from(sample_index).saturating_mul(1_000_000_000) / i128::from(sample_rate_hz)
 }
 
+/// The shared model (`minimappr_core::sound_speed`, mirrored by Python).
 pub(super) fn speed_of_sound_mps(temperature_c: f32, humidity_fraction: f32) -> f32 {
-    let humidity_percent = humidity_fraction.clamp(0.0, 1.0) * 100.0;
-    331.3 + (0.606 * temperature_c) + (0.0124 * humidity_percent)
+    minimappr_core::sound_speed::speed_of_sound_mps_f32(temperature_c, humidity_fraction)
 }

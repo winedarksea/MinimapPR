@@ -21,7 +21,7 @@ use super::node_descriptor::NodeDescriptor;
 use super::robust_linear_algebra::invert_symmetric_positive_definite;
 use super::TdoaSolverError;
 
-pub const DEFAULT_SOUND_SPEED_MPS: f64 = 343.0;
+pub const DEFAULT_SOUND_SPEED_MPS: f64 = crate::sound_speed::LEGACY_ROUND_SOUND_SPEED_MPS;
 /// Ranges (m) along each DOA / bearing ray used as LM start points.
 pub const DEFAULT_RAY_START_RANGES_M: [f64; 3] = [5.0, 20.0, 80.0];
 /// Information-matrix condition above which the fix is declared unobservable.

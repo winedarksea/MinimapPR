@@ -22,6 +22,7 @@ from minimappr.models import (
     StoreForwardIngestResponse,
     TrackState,
 )
+from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 
 if TYPE_CHECKING:
     from minimappr.api.binary_ingest import BinaryIngestPayload
@@ -482,7 +483,7 @@ class Beamformer(Protocol):
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         ...

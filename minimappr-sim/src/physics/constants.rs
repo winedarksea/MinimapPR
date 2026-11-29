@@ -16,8 +16,8 @@ pub const CELSIUS_TO_KELVIN_OFFSET: f64 = 273.15;
 /// 0 dB SPL reference pressure (20 µPa).
 pub const REFERENCE_SOUND_PRESSURE_PA: f64 = 20e-6;
 
-/// Linear speed-of-sound model. Mirrors `speed_of_sound_mps` in
-/// `minimappr/core/localization.py` so simulated propagation uses exactly the
+/// Linear speed-of-sound model. Mirrors `minimappr_core::sound_speed` and
+/// `minimappr/core/sound_speed.py` so simulated propagation uses exactly the
 /// speed the server localizer assumes (otherwise every TDOA carries a bias
 /// that the simulator, not the system under test, introduced).
 pub const SPEED_OF_SOUND_AT_ZERO_CELSIUS_MPS: f64 = 331.3;

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from minimappr.core.track_position_fix_constraint import PositionFixConstraint
+from minimappr.core.sound_speed import LEGACY_ROUND_SOUND_SPEED_MPS
 
 # Below this length a vector has no usable direction.
 _MINIMUM_DIRECTION_NORM = 1e-9
@@ -141,7 +142,7 @@ class PartialBindingConfig:
     ambiguity_score_ratio: float = 0.5
     # Moving-source prediction: speed of sound for the emission-time correction and
     # the longest a track's velocity is extrapolated (a stale velocity diverges).
-    sound_speed_mps: float = 343.0
+    sound_speed_mps: float = LEGACY_ROUND_SOUND_SPEED_MPS
     maximum_velocity_extrapolation_seconds: float = 10.0
 
 

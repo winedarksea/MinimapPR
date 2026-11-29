@@ -30,7 +30,7 @@ import numpy as np
 
 from minimappr.config import OnsetClusterAttributionConfig, OnsetSrpClusteringConfig
 from minimappr.core.collinear_node_mirror_guard import fix_is_collinear_mirror_ambiguous
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.onset_cluster_attribution import ClusterAttributionContext, is_band_distinct_persistence_hold
 from minimappr.core.onset_cluster_echo_checks import SAME_BAND_MIN_OVERLAP_FRACTION
 from minimappr.core.onset_classification_node import classification_capable_cluster

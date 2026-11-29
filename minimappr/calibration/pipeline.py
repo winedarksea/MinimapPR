@@ -39,7 +39,7 @@ from minimappr.calibration.frame_timing import frame_timing_bundle_path, frame_t
 from minimappr.calibration.node_placement_record import calibration_node_placement_record
 from minimappr.core.capture_session import CaptureSessionRecord
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 
 logger = logging.getLogger(__name__)
 

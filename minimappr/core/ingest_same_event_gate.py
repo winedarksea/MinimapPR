@@ -188,6 +188,6 @@ def default_same_event_gate(localization_config) -> SameEventTriggerGate:
 
 
 def _default_sound_speed_mps(settings) -> float:
-    from minimappr.core.localization import speed_of_sound_mps
+    from minimappr.core.sound_speed import speed_of_sound_mps
 
     return speed_of_sound_mps(settings.default_temperature_c, settings.default_humidity)

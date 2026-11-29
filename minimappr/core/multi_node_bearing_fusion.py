@@ -57,9 +57,10 @@ from minimappr.core.bearing_fusion_timing import (
     site_maximum_propagation_delay_seconds,
 )
 from minimappr.core.localization_uncertainty import _stabilize_covariance
+from minimappr.core.sound_speed import LEGACY_ROUND_SOUND_SPEED_MPS
 
 EPSILON = 1e-9
-_SPEED_OF_SOUND_FALLBACK_MPS = 343.0
+_SPEED_OF_SOUND_FALLBACK_MPS = LEGACY_ROUND_SOUND_SPEED_MPS
 # Lateral variance floor (m²) inside the information weight.
 LATERAL_VARIANCE_FLOOR_M2 = 1e-4
 _MINIMUM_OBSERVATION_WEIGHT_CONFIDENCE = 0.05

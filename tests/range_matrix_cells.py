@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_overhaul_config import default_localization_clock_class_uncertainty_seconds
 from minimappr.models import GeoPoint, NodeType, TimeQuality
 from minimappr.sim.replay_gate_config import LABEL_MATCH_MODE_EXACT, TierScoringConfig

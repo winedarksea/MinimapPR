@@ -21,8 +21,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from minimappr.core.sound_speed import LEGACY_ROUND_SOUND_SPEED_MPS
+
 NANOSECONDS_PER_SECOND = 1_000_000_000
-DEFAULT_SOUND_SPEED_MPS = 343.0
+DEFAULT_SOUND_SPEED_MPS = LEGACY_ROUND_SOUND_SPEED_MPS
 
 
 @dataclass(frozen=True, slots=True)

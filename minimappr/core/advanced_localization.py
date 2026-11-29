@@ -11,7 +11,8 @@ from minimappr.core.cartesian_tdoa import (
     localization_result_from_cartesian_solve,
     solve_cartesian_tdoa,
 )
-from minimappr.core.localization import LocalizationError, gcc_phat, speed_of_sound_mps
+from minimappr.core.localization import LocalizationError, gcc_phat
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import (
