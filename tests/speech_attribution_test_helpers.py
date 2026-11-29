@@ -83,6 +83,8 @@ def make_track(
     last_seen_ns: int = 11 * NS_PER_SECOND,
     capability_tier: str = "full_3d",
     contributor_node_ids=(NODE_ID,),
+    label: str = "speech",
+    label_category: str = "human",
 ) -> TrackState:
     return TrackState(
         id=track_id,
@@ -91,8 +93,8 @@ def make_track(
         position_m=tuple(position_m),
         capability_tier=capability_tier,
         contributor_node_ids=list(contributor_node_ids),
-        label="speech",
-        label_category="human",
+        label=label,
+        label_category=label_category,
     )
 
 

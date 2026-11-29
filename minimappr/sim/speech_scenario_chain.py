@@ -146,6 +146,7 @@ class GroundTruthTrackActivitySource:
                     # The true position lies on the node->source ray: a valid range-unobserved ray point.
                     bearing_ray_point_site_m=None if self._positioned else source.position_site_m,
                     activity_source=self.source_name,
+                    label_category=source.label_category,
                 )
             )
         return found

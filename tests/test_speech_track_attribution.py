@@ -7,7 +7,7 @@ import pytest
 from minimappr.config import Settings
 from minimappr.core.source_trajectory import SourceTrajectoryPoint, TrackActivityInterval
 from minimappr.core.speech_contracts import AttributionTier
-from minimappr.core.speech_track_activity_sources import StoredTrackActivitySource
+from minimappr.core.speech_track_activity_sources import StoredTrackActivitySource, merged_label_category
 from minimappr.core.speech_track_attribution import activity_overlap_fraction, merge_activity_intervals
 from minimappr.object_render.types import ActivityInterval
 from tests.speech_attribution_test_helpers import (
@@ -202,3 +202,44 @@ async def test_another_nodes_bearing_ray_point_is_not_used_for_this_nodes_bearin
     attributor = build_attributor(settings=Settings(), zone_boxes=ZONES, extra_sources=(StoredTrackActivitySource(trajectory_query=query),))
     (attribution,) = (await attributor.attribute_all(_utterance())).attributions
     assert (attribution.tier, attribution.track_id, attribution.bearing_azimuth_deg) == (AttributionTier.NODE_ONLY, "trk-1", None)
+
+
+async def test_non_speech_category_track_is_an_interferer_not_a_row():
+    piano = make_track("trk-piano", position_m=(0.0, 3.0, 1.5), label="piano", label_category="music")
+    talker = make_track("trk-talker", first_seen_ns=int(10.3 * NS_PER_SECOND))
+    attributor = build_attributor(settings=Settings(), tracks=[piano, talker], zone_boxes=ZONES)
+    result = await attributor.attribute_all(_utterance())
+    assert [item.track_id for item in result.attributions] == ["trk-talker"]
+    assert [item.track_id for item in result.non_speech_interferer_attributions] == ["trk-piano"]
+    assert result.non_speech_interferer_attributions[0].bearing_azimuth_deg is not None  # steerable null
+    assert "trk-piano" in result.activity_intervals_by_track_id
+    assert attributor.stats()["tracks_excluded_label_category_music"] == 1
+
+
+async def test_only_non_speech_track_overlapping_gives_node_only_row_with_the_interferer():
+    piano = make_track("trk-piano", label="piano", label_category="music")
+    result = await build_attributor(settings=Settings(), tracks=[piano], zone_boxes=ZONES).attribute_all(_utterance())
+    assert [(item.tier, item.track_id) for item in result.attributions] == [(AttributionTier.NODE_ONLY, None)]
+    assert [item.track_id for item in result.non_speech_interferer_attributions] == ["trk-piano"]
+
+
+async def test_unknown_category_track_still_gets_speech():
+    track = make_track("trk-unclassified", label="unknown", label_category="unknown")
+    attribution = await build_attributor(settings=Settings(), tracks=[track], zone_boxes=ZONES).attribute(_utterance())
+    assert attribution.track_id == "trk-unclassified"
+
+
+async def test_stored_interval_categories_reach_the_candidate():
+    query = _StubTrajectoryQuery(
+        intervals=[
+            TrackActivityInterval("i1", "trk-1", 9 * NS_PER_SECOND, 10 * NS_PER_SECOND, None, "unknown", NODE_ID),
+            TrackActivityInterval("i2", "trk-1", 10 * NS_PER_SECOND, 12 * NS_PER_SECOND, "dog", "wildlife", NODE_ID),
+        ],
+        points=[],
+    )
+    (candidate,) = await StoredTrackActivitySource(trajectory_query=query).candidates(
+        node_id=NODE_ID, start_ns=9 * NS_PER_SECOND, end_ns=12 * NS_PER_SECOND
+    )
+    assert candidate.label_category == "wildlife"
+    assert merged_label_category([None, "unknown"]) == "unknown"
+    assert merged_label_category([None, ""]) is None

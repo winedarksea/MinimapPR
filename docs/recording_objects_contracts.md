@@ -271,7 +271,11 @@ utterance, including tracks below `speech_attribution_min_overlap_fraction` (no 
 `SpeechTrackAttributionSet.sub_threshold_attributions`), must be in each kept row's
 `ExtractedSpeechAudio.nulled_track_ids` (only `lcmv_beam` nulls; it nulls policy-skipped interferers over the
 whole clip), else that row is dropped too (`rows_skipped_policy_skipped_talker_not_nulled`). With
-`clearest_channel` or `delay_and_sum_beam`, a skipped talker therefore suppresses the whole utterance. Accessor:
+`clearest_channel` or `delay_and_sum_beam`, a skipped talker therefore suppresses the whole utterance.
+Label-category gate (Wave 3): `SpeechTrackActivityCandidate.label_category` (live track / stored intervals);
+only tracks whose category is in `SpeechTrackAttributionConfig.speech_attributable_label_categories`
+(`speech`, `human`, `person`, `unknown`; None counts as unknown) get rows or policy decisions. Others (a piano)
+go to `SpeechTrackAttributionSet.non_speech_interferer_attributions`: no row, but extraction nulls them. Accessor:
 `Settings.speech_config() -> SpeechConfig(enabled, vad: SpeechVadConfig, audio_retention_enabled,
 audio_retention_seconds, audio_dir, capture_policy: SpeechCapturePolicyConfig(policy, deny_zone_ids,
 allow_zone_ids, unzoned_action), extraction_method, stt_engine, stt_language, stt_model_id, stt_model_cache_dir,

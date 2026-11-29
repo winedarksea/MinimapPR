@@ -54,7 +54,7 @@
                   }
                 }
               },
-              "wall_seconds": 0.635
+              "wall_seconds": 0.631
             },
             "node_bearing/delay_and_sum_beam": {
               "attribution": {
@@ -106,7 +106,7 @@
                   }
                 }
               },
-              "wall_seconds": 1.124
+              "wall_seconds": 1.106
             },
             "node_bearing/lcmv_beam": {
               "attribution": {
@@ -158,7 +158,7 @@
                   }
                 }
               },
-              "wall_seconds": 1.677
+              "wall_seconds": 1.695
             },
             "node_only/clearest_channel": {
               "attribution": {
@@ -208,7 +208,7 @@
                   }
                 }
               },
-              "wall_seconds": 0.34
+              "wall_seconds": 0.333
             },
             "node_only/delay_and_sum_beam": {
               "counters": {
@@ -286,7 +286,7 @@
                   }
                 }
               },
-              "wall_seconds": 0.669
+              "wall_seconds": 0.637
             },
             "track_position/delay_and_sum_beam": {
               "attribution": {
@@ -338,7 +338,7 @@
                   }
                 }
               },
-              "wall_seconds": 1.095
+              "wall_seconds": 1.083
             },
             "track_position/lcmv_beam": {
               "attribution": {
@@ -390,7 +390,7 @@
                   }
                 }
               },
-              "wall_seconds": 1.67
+              "wall_seconds": 1.679
             }
           },
           "vad": {
@@ -421,10 +421,10 @@
               "buffer_overruns": 0,
               "buffer_read_errors": 0,
               "catch_up_skips": 0,
-              "cursor_ns": 1795943538142348000,
+              "cursor_ns": 1795943772285408000,
               "gap_samples": 0,
-              "inference_cpu_ms_per_audio_second": 4.65315587837838,
-              "inference_cpu_seconds": 0.06886670700000001,
+              "inference_cpu_ms_per_audio_second": 4.876663716216215,
+              "inference_cpu_seconds": 0.07217462299999998,
               "inference_errors": 0,
               "missing_node_audio": 0,
               "pins_released_discarded_run": 0,
@@ -447,7 +447,7 @@
             },
             "tick_errors": 0
           },
-          "vad_wall_seconds": 0.517
+          "vad_wall_seconds": 0.573
         }
       },
       "dry_clip_stt": {
@@ -489,13 +489,14 @@
           "passes": {
             "node_bearing/clearest_channel": {
               "attribution": {
-                "attribution_accuracy": 0.3333333333333333,
-                "attributions_to_non_talker_track": 2,
-                "attributions_with_track": 3,
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 1,
                 "primary_attribution_accuracy": 1.0,
-                "rows": 2,
+                "rows": 1,
                 "tier_counts": {
-                  "node_bearing": 3
+                  "node_bearing": 1,
+                  "node_only": 1
                 },
                 "utterances": 2,
                 "utterances_without_talker_speech": 1
@@ -504,13 +505,14 @@
               "counters": {
                 "attribution": {
                   "candidates_from_s6_scene_ground_truth": 3,
-                  "tier_node_bearing": 3
+                  "tier_node_bearing": 1,
+                  "tier_node_only_no_track": 1,
+                  "tracks_excluded_label_category_music": 2
                 },
                 "pipeline": {
-                  "stt_calls": 3,
+                  "stt_calls": 2,
                   "stt_empty_text": 1,
-                  "transcripts_stored": 2,
-                  "utterances_fanned_out": 1
+                  "transcripts_stored": 1
                 }
               },
               "extraction_method": "clearest_channel",
@@ -529,17 +531,18 @@
                   }
                 }
               },
-              "wall_seconds": 0.566
+              "wall_seconds": 0.287
             },
             "node_bearing/delay_and_sum_beam": {
               "attribution": {
-                "attribution_accuracy": 0.3333333333333333,
-                "attributions_to_non_talker_track": 2,
-                "attributions_with_track": 3,
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 1,
                 "primary_attribution_accuracy": 1.0,
-                "rows": 2,
+                "rows": 1,
                 "tier_counts": {
-                  "node_bearing": 3
+                  "node_bearing": 1,
+                  "node_only": 1
                 },
                 "utterances": 2,
                 "utterances_without_talker_speech": 1
@@ -548,18 +551,20 @@
               "counters": {
                 "attribution": {
                   "candidates_from_s6_scene_ground_truth": 3,
-                  "tier_node_bearing": 3
+                  "tier_node_bearing": 1,
+                  "tier_node_only_no_track": 1,
+                  "tracks_excluded_label_category_music": 2
                 },
                 "pipeline": {
-                  "stt_calls": 3,
-                  "stt_empty_text": 1,
-                  "transcripts_stored": 2,
-                  "utterances_fanned_out": 1
+                  "extraction_failures": 1,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 1,
+                  "stt_calls": 1,
+                  "transcripts_stored": 1
                 }
               },
               "extraction_method": "delay_and_sum_beam",
               "transcripts": {
-                "mean_confidence": 0.7185566448277181,
+                "mean_confidence": 0.7303895559731202,
                 "row_to_talker_assignment": "attributed_track",
                 "talkers": {
                   "talker_a": {
@@ -573,17 +578,18 @@
                   }
                 }
               },
-              "wall_seconds": 0.83
+              "wall_seconds": 0.406
             },
             "node_bearing/lcmv_beam": {
               "attribution": {
-                "attribution_accuracy": 0.3333333333333333,
-                "attributions_to_non_talker_track": 2,
-                "attributions_with_track": 3,
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 1,
                 "primary_attribution_accuracy": 1.0,
-                "rows": 2,
+                "rows": 1,
                 "tier_counts": {
-                  "node_bearing": 3
+                  "node_bearing": 1,
+                  "node_only": 1
                 },
                 "utterances": 2,
                 "utterances_without_talker_speech": 1
@@ -592,18 +598,20 @@
               "counters": {
                 "attribution": {
                   "candidates_from_s6_scene_ground_truth": 3,
-                  "tier_node_bearing": 3
+                  "tier_node_bearing": 1,
+                  "tier_node_only_no_track": 1,
+                  "tracks_excluded_label_category_music": 2
                 },
                 "pipeline": {
-                  "stt_calls": 3,
-                  "stt_empty_text": 1,
-                  "transcripts_stored": 2,
-                  "utterances_fanned_out": 1
+                  "extraction_failures": 1,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 1,
+                  "stt_calls": 1,
+                  "transcripts_stored": 1
                 }
               },
               "extraction_method": "lcmv_beam",
               "transcripts": {
-                "mean_confidence": 0.6219016712873171,
+                "mean_confidence": 0.7778322823102225,
                 "row_to_talker_assignment": "attributed_track",
                 "talkers": {
                   "talker_a": {
@@ -617,7 +625,7 @@
                   }
                 }
               },
-              "wall_seconds": 1.393
+              "wall_seconds": 0.642
             },
             "node_only/clearest_channel": {
               "attribution": {
@@ -659,7 +667,7 @@
                   }
                 }
               },
-              "wall_seconds": 0.291
+              "wall_seconds": 0.289
             },
             "node_only/delay_and_sum_beam": {
               "counters": {
@@ -689,13 +697,14 @@
             },
             "track_position/clearest_channel": {
               "attribution": {
-                "attribution_accuracy": 0.3333333333333333,
-                "attributions_to_non_talker_track": 2,
-                "attributions_with_track": 3,
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 1,
                 "primary_attribution_accuracy": 1.0,
-                "rows": 2,
+                "rows": 1,
                 "tier_counts": {
-                  "track_position": 3
+                  "node_only": 1,
+                  "track_position": 1
                 },
                 "utterances": 2,
                 "utterances_without_talker_speech": 1
@@ -704,13 +713,14 @@
               "counters": {
                 "attribution": {
                   "candidates_from_s6_scene_ground_truth": 3,
-                  "tier_track_position": 3
+                  "tier_node_only_no_track": 1,
+                  "tier_track_position": 1,
+                  "tracks_excluded_label_category_music": 2
                 },
                 "pipeline": {
-                  "stt_calls": 3,
+                  "stt_calls": 2,
                   "stt_empty_text": 1,
-                  "transcripts_stored": 2,
-                  "utterances_fanned_out": 1
+                  "transcripts_stored": 1
                 }
               },
               "extraction_method": "clearest_channel",
@@ -729,17 +739,18 @@
                   }
                 }
               },
-              "wall_seconds": 0.567
+              "wall_seconds": 0.288
             },
             "track_position/delay_and_sum_beam": {
               "attribution": {
-                "attribution_accuracy": 0.3333333333333333,
-                "attributions_to_non_talker_track": 2,
-                "attributions_with_track": 3,
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 1,
                 "primary_attribution_accuracy": 1.0,
-                "rows": 2,
+                "rows": 1,
                 "tier_counts": {
-                  "track_position": 3
+                  "node_only": 1,
+                  "track_position": 1
                 },
                 "utterances": 2,
                 "utterances_without_talker_speech": 1
@@ -748,18 +759,20 @@
               "counters": {
                 "attribution": {
                   "candidates_from_s6_scene_ground_truth": 3,
-                  "tier_track_position": 3
+                  "tier_node_only_no_track": 1,
+                  "tier_track_position": 1,
+                  "tracks_excluded_label_category_music": 2
                 },
                 "pipeline": {
-                  "stt_calls": 3,
-                  "stt_empty_text": 1,
-                  "transcripts_stored": 2,
-                  "utterances_fanned_out": 1
+                  "extraction_failures": 1,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 1,
+                  "stt_calls": 1,
+                  "transcripts_stored": 1
                 }
               },
               "extraction_method": "delay_and_sum_beam",
               "transcripts": {
-                "mean_confidence": 0.7152429390082737,
+                "mean_confidence": 0.7453422051866713,
                 "row_to_talker_assignment": "attributed_track",
                 "talkers": {
                   "talker_a": {
@@ -773,17 +786,18 @@
                   }
                 }
               },
-              "wall_seconds": 0.832
+              "wall_seconds": 0.414
             },
             "track_position/lcmv_beam": {
               "attribution": {
-                "attribution_accuracy": 0.3333333333333333,
-                "attributions_to_non_talker_track": 2,
-                "attributions_with_track": 3,
+                "attribution_accuracy": 1.0,
+                "attributions_to_non_talker_track": 0,
+                "attributions_with_track": 1,
                 "primary_attribution_accuracy": 1.0,
-                "rows": 2,
+                "rows": 1,
                 "tier_counts": {
-                  "track_position": 3
+                  "node_only": 1,
+                  "track_position": 1
                 },
                 "utterances": 2,
                 "utterances_without_talker_speech": 1
@@ -792,18 +806,20 @@
               "counters": {
                 "attribution": {
                   "candidates_from_s6_scene_ground_truth": 3,
-                  "tier_track_position": 3
+                  "tier_node_only_no_track": 1,
+                  "tier_track_position": 1,
+                  "tracks_excluded_label_category_music": 2
                 },
                 "pipeline": {
-                  "stt_calls": 3,
-                  "stt_empty_text": 1,
-                  "transcripts_stored": 2,
-                  "utterances_fanned_out": 1
+                  "extraction_failures": 1,
+                  "extraction_failures_SpeechExtractionDirectionUnavailableError": 1,
+                  "stt_calls": 1,
+                  "transcripts_stored": 1
                 }
               },
               "extraction_method": "lcmv_beam",
               "transcripts": {
-                "mean_confidence": 0.6350163097628162,
+                "mean_confidence": 0.768550520205926,
                 "row_to_talker_assignment": "attributed_track",
                 "talkers": {
                   "talker_a": {
@@ -817,7 +833,7 @@
                   }
                 }
               },
-              "wall_seconds": 1.373
+              "wall_seconds": 0.644
             }
           },
           "vad": {
@@ -847,10 +863,10 @@
               "buffer_overruns": 0,
               "buffer_read_errors": 0,
               "catch_up_skips": 0,
-              "cursor_ns": 1795943545114982000,
+              "cursor_ns": 1795943779266524000,
               "gap_samples": 0,
-              "inference_cpu_ms_per_audio_second": 4.757809338235291,
-              "inference_cpu_seconds": 0.06470620699999996,
+              "inference_cpu_ms_per_audio_second": 4.848171029411764,
+              "inference_cpu_seconds": 0.065935126,
               "inference_errors": 0,
               "missing_node_audio": 0,
               "pins_released_discarded_run": 0,
@@ -873,7 +889,7 @@
             },
             "tick_errors": 0
           },
-          "vad_wall_seconds": 0.511
+          "vad_wall_seconds": 0.487
         }
       },
       "dry_clip_stt": {
@@ -904,6 +920,6 @@
   ],
   "schema_version": 2,
   "stt": "moonshine (onnx-community/moonshine-base-ONNX, local snapshot)",
-  "wall_seconds": 16.5,
+  "wall_seconds": 13.3,
   "wer_scored": true
 }

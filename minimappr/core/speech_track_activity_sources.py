@@ -18,10 +18,15 @@ far-field range), which the attributor turns into a bearing from the node
 instead of a zone-test position: a fabricated range must never decide a
 capture-policy zone. Live ``TrackState`` carries no range mode, so a live
 position is judged by tier alone (the stored source comes first and wins).
+
+Each candidate carries the track's ``label_category`` (live track, or the stored
+intervals' categories via :func:`merged_label_category`) so the attributor can
+keep speech off non-speech tracks.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -34,6 +39,7 @@ ACTIVITY_SOURCE_STORED_INTERVALS = "stored_track_activity_intervals"
 ACTIVITY_SOURCE_LIVE_TRACKS = "live_track_manager"
 
 Vector3 = tuple[float, float, float]
+UNKNOWN_LABEL_CATEGORY = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +71,22 @@ class SpeechTrackActivityCandidate:
     # Range-unobserved placeholder on the bearing ray (site ENU), when no solved position.
     bearing_ray_point_site_m: Vector3 | None
     activity_source: str
+    # Taxonomy category of the track's label (None = the source did not say).
+    label_category: str | None = None
+
+
+def merged_label_category(categories: Iterable[str | None]) -> str | None:
+    """One category for a track from several observations: the first known
+    (non-``unknown``) one, else ``unknown`` if any said so, else None."""
+    seen_unknown = False
+    for category in categories:
+        normalized = (category or "").strip().lower()
+        if not normalized:
+            continue
+        if normalized != UNKNOWN_LABEL_CATEGORY:
+            return normalized
+        seen_unknown = True
+    return UNKNOWN_LABEL_CATEGORY if seen_unknown else None
 
 
 class SpeechTrackActivitySource(Protocol):
@@ -99,12 +121,14 @@ class StoredTrackActivitySource:
         # An interval without a node id is a track-level observation (the recorder
         # did not know the node); one tagged with another node was heard elsewhere.
         intervals_by_track: dict[str, list[ActivityInterval]] = {}
+        categories_by_track: dict[str, list[str | None]] = {}
         for interval in intervals:
             if interval.node_id is not None and interval.node_id != node_id:
                 continue
             intervals_by_track.setdefault(interval.track_id, []).append(
                 ActivityInterval(start_ns=int(interval.start_ns), end_ns=int(interval.end_ns))
             )
+            categories_by_track.setdefault(interval.track_id, []).append(interval.label_category)
         if not intervals_by_track:
             return []
         margin_ns = int(self._config.trajectory_point_search_margin_seconds * NANOSECONDS_PER_SECOND)
@@ -138,6 +162,7 @@ class StoredTrackActivitySource:
                     position_site_m=position,
                     bearing_ray_point_site_m=ray_point,
                     activity_source=self.source_name,
+                    label_category=merged_label_category(categories_by_track[track_id]),
                 )
             )
         return candidates
@@ -169,6 +194,7 @@ class LiveTrackManagerActivitySource:
                     position_site_m=solved,
                     bearing_ray_point_site_m=ray_point,
                     activity_source=self.source_name,
+                    label_category=merged_label_category((track.label_category,)),
                 )
             )
         return sorted(candidates, key=lambda candidate: candidate.track_id)

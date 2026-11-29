@@ -299,7 +299,11 @@ class SpeechUtterancePipeline:
             )
             if len(attribution_set.attributions) > 1:
                 self._counters["utterances_fanned_out"] += 1
-            all_tracks = (*attribution_set.attributions, *attribution_set.sub_threshold_attributions)
+            all_tracks = (
+                *attribution_set.attributions,
+                *attribution_set.sub_threshold_attributions,
+                *attribution_set.non_speech_interferer_attributions,
+            )
             for attribution in captured:
                 scene = SpeechExtractionScene(
                     target=attribution,
