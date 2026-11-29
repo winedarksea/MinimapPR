@@ -51,7 +51,7 @@ def _pipeline(
     queue_capacity: int = 16,
     engine: StubSpeechToTextEngine | None = None,
 ):
-    settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **(settings_overrides or {}))
+    settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **{"stt_enabled": True, **(settings_overrides or {})})
     buffer = StubPinnedBuffer({"node-a:ch0": 0.2, "node-a:ch1": 0.05})
     engine = engine or StubSpeechToTextEngine()
     consumed: list = []
@@ -210,3 +210,22 @@ async def test_stt_result_violating_the_contract_is_an_stt_failure(tmp_path, sto
     counters = pipeline.counters()
     assert counters["stt_failures"] == 1 and counters["stt_contract_violations"] == 1 and consumed == []
     assert await storage.list_transcripts(since_ns=0, limit=10) == []
+
+
+async def test_stt_disabled_at_runtime_stops_transcription_immediately(tmp_path, storage) -> None:
+    pipeline, buffer, engine, consumed, settings = _pipeline(
+        tmp_path=tmp_path, storage=storage, settings_overrides={"speech_audio_retention_enabled": True}
+    )
+    settings.stt_enabled = False  # operator PATCHes speech off while the pipeline runs
+    processed = make_utterance()
+    submitted = make_utterance()
+
+    assert await pipeline.process_utterance_rows(processed) == ()
+    pipeline.submit_utterance(submitted)
+
+    assert engine.calls == [] and buffer.extract_calls == [] and consumed == []
+    assert await storage.list_transcripts(since_ns=0, limit=10) == []
+    assert _audio_files(settings) == []
+    assert set(buffer.unpinned) == {processed.buffer_pin_id, submitted.buffer_pin_id}
+    assert pipeline.counters()["utterances_dropped_speech_disabled"] == 2
+    assert pipeline.status()["enabled"] is False

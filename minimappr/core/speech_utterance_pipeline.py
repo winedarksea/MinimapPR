@@ -234,6 +234,8 @@ class SpeechUtterancePipeline:
             self._counters["utterances_rejected_closed"] += 1
             self._release_pin(utterance)
             return
+        if self._dropped_because_speech_disabled(utterance):
+            return
         self._counters["utterances_received"] += 1
         if len(self._pending_utterances) >= self._config.utterance_queue_capacity:
             dropped = self._pending_utterances.popleft()
@@ -273,6 +275,8 @@ class SpeechUtterancePipeline:
     async def process_utterance_rows(self, utterance: SpeechUtterance) -> tuple[str, ...]:
         """Run one utterance end to end; one transcript id per stored row."""
         speech_config = self._speech_config_provider()
+        if self._dropped_because_speech_disabled(utterance):
+            return ()
         extractions: list[tuple[TrackAttribution, ExtractedSpeechAudio]] = []
         try:
             attribution_set = await self._attribute(utterance)
@@ -468,6 +472,14 @@ class SpeechUtterancePipeline:
                 logger.exception("transcript consumer failed for %s", transcript_id)
         return transcript_id
 
+    def _dropped_because_speech_disabled(self, utterance: SpeechUtterance) -> bool:
+        # stt_enabled PATCHed off must stop transcription at once (privacy), not at restart.
+        if self._speech_config_provider().enabled:
+            return False
+        self._counters["utterances_dropped_speech_disabled"] += 1
+        self._release_pin(utterance)
+        return True
+
     def _release_pin(self, utterance: SpeechUtterance) -> None:
         if utterance.buffer_pin_id is not None:
             self._buffer.unpin(utterance.buffer_pin_id)
@@ -480,7 +492,7 @@ class SpeechUtterancePipeline:
     def status(self) -> dict[str, object]:
         speech_config = self._speech_config_provider()
         return {
-            "enabled": True,
+            "enabled": speech_config.enabled,
             "pipeline_kind": self.pipeline_kind,
             "extraction_method": speech_config.extraction_method,
             "stt_engine": speech_config.stt_engine,

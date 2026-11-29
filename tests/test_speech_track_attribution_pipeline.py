@@ -50,7 +50,7 @@ def isolated_extractor_registry(monkeypatch):
 
 
 def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None):
-    settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **(settings_overrides or {}))
+    settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **{"stt_enabled": True, **(settings_overrides or {})})
     buffer = StubPinnedBuffer({sensor_id: 0.1 * (index + 1) for index, sensor_id in enumerate(SENSOR_IDS)})
     engine = StubSpeechToTextEngine()
     consumed: list = []
