@@ -93,6 +93,37 @@ labelled `wave4-integrator-flags-{off,on,soundspeed,ratefit}`.
 | `localization_clock_measured_residual_uncertainty_enabled` | none in the plan (Python only) | Python ladder unchanged (no Python ladder detections either way) | off |
 | `reported_position_fix_enabled` | no measurable gate | owner bench item | off |
 
+## Review 2 harness corrections (2026-11-29)
+
+The second whole-diff review fixed four harness defects; earlier rows were
+scored before these fixes:
+
+- **Ladder, sidecar:** solves counted for localized / bearing / cross-node /
+  position were every published SRP solve, including ones below
+  `min_localization_confidence` that the app demotes (Python direct counted
+  only stored localized detections). The sidecar now counts only SRP-resolved
+  solves at or above the threshold. Re-run of the best flags-on sidecar run
+  (`review2-impulse-sustained-cadence`, impulse + sustained + cadence on,
+  real classifiers): **still PASS** with the same criteria values (chips 0.75,
+  startup FT 6, single shot 2, howl xnode 1.0, rain 0); impulse detected 0.69 /
+  localized 0.63, bearing 2.2 deg, position 330 m; coyote 0.50 deg / 183 m;
+  howl 0.72 deg / 202 m. Shipped-default rows are unaffected (their affected
+  criteria were already 0).
+- **Drone and ladder environments** ran one fusion worker (the replay bridge
+  pins 1); they now restore `fusion_worker_count` (2) like the bird gate. The
+  drone rows (Python flags-on first track 11-42 s) were not re-run.
+- **Bird survey-recall baseline** now defaults to `final-shipped-defaults`
+  (current survey definition) instead of `wave0-baseline` (narrower Wave 0
+  definition, which set the bar too low).
+- **`+dirty`** no longer counts this document, which the runner rewrites after
+  every result; earlier `+dirty` stamps after a run's first row carry no
+  information.
+
+Still known: the ladder startup-FT and rain-FT criteria on `rust_sidecar`
+rows come from the Python offline trigger model, and the startup count is
+broadband + impulse (`offline_rain_startup_impulse_false_triggers` is the
+impulse-only count); rain FT/h resolves one trigger per 60 s scene (60/h).
+
 ## Results
 
 ### Before / after by wave (final runs 2026-11-29 UTC)
@@ -187,6 +218,7 @@ backends):
 | drone_flyby | gate_drone_flyby_ambient_only | python_direct | real | final-shipped-defaults | PASS | live_feed_recorder_without_errors 0 == 0; storage_polled 18 > 0; no_drone_track_on_ambient 0 <= 0 | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_ambient_only/20261129T073136Z_python_direct.json |
 | long_range_ladder | ladder_full | rust_sidecar | real | final-shipped-defaults | FAIL | impulse_chips_admitted 0.125 >= 0.75 FAIL; impulse_startup_false_triggers_30s 6 <= 6; impulse_single_shot_localized_and_clipped 0 >= 1 FAIL; howl_low_snr_cross_node_solve 0 >= 0.75 FAIL; rain_false_triggers_not_above_baseline 0 <= 0 | 00713de32b+dirty | 2026-11-29 07:42 | bench_results/use_case_gates/long_range_ladder/ladder_full/20261129T074248Z_rust_sidecar.json |
 | long_range_ladder | ladder_full | python_direct | real | final-shipped-defaults | FAIL | relative_trigger_quiet_admission 0 >= 0.69 FAIL; relative_trigger_rain_false_triggers_per_hour 27.7 <= 77; impulse_chips_admitted 0 >= 0.75 FAIL; impulse_startup_false_triggers_30s 0 <= 6; impulse_single_shot_localized_and_clipped 0 >= 1 FAIL; howl_low_snr_cross_node_solve 0 >= 0.75 FAIL; rain_false_triggers_not_above_baseline 60 <= 60 | 00713de32b+dirty | 2026-11-29 07:53 | bench_results/use_case_gates/long_range_ladder/ladder_full/20261129T075338Z_python_direct.json |
+| long_range_ladder | ladder_full | rust_sidecar | real | review2-impulse-sustained-cadence | PASS | impulse_chips_admitted 0.75 >= 0.75; impulse_startup_false_triggers_30s 6 <= 6; impulse_single_shot_localized_and_clipped 2 >= 1; howl_low_snr_cross_node_solve 1 >= 0.75; rain_false_triggers_not_above_baseline 0 <= 0 | 779a6d2fa2 | 2026-11-29 08:27 | /Users/colincatlin/Documents-NoCloud/MinimapPR/bench_results/use_case_gates/long_range_ladder/ladder_full/20261129T082707Z_rust_sidecar.json |
 <!-- use-case-gate-results:end -->
 
 ## Owner bench checklist
