@@ -81,6 +81,7 @@ OBJECT_BAND_HZ = (500.0, 6000.0)
 EXPECTED_SPEAKERS = {"bird-a": "M+030", "bird-b": "M-110"}
 MIN_EXPECTED_SPEAKER_ENERGY_SHARE = 0.5
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+BED_BLOCK_SIZE = ChunkedFirstOrderBedConfig().block_size
 
 
 def _render(tmp_path: Path, session_id: str, *, trajectories, render_settings=None, raw_store_path=None):
@@ -199,7 +200,8 @@ def test_zero_object_bed_is_the_plain_capture_and_points_right(rendered, capsys)
         scratch_dir=tmp_path / "scratch_compare",
     )
     plain = atob_foa(np.asarray(capture.samples), rate, mic_positions_m=SIRITH_MIC_POSITIONS_M)
-    assert np.max(np.abs(bed.T - plain)) < 2.0**-22  # unchanged up to 24-bit quantisation
+    # Unchanged up to 24-bit quantisation (after the first block, where atob_foa has its start transient).
+    assert np.max(np.abs(bed.T[:, BED_BLOCK_SIZE:] - plain[:, BED_BLOCK_SIZE:])) < 2.0**-22
     for source in SOURCES:
         _, error = _score(bed.T, source.source_id, AmbisonicDirectionEstimatorMethod.FIRST_ORDER_ACTIVE_INTENSITY, BED_VALID_BAND_HZ)
         assert abs(error.signed_azimuth_error_deg) <= DIRECTION_TOLERANCE_DEG, (source.source_id, error)
@@ -269,7 +271,11 @@ def test_chunked_first_order_bed_equals_the_whole_signal_a_to_b(tmp_path):
         config=ChunkedFirstOrderBedConfig(chunk_samples=20_000),
     )
     assert isinstance(chunked, np.memmap)
-    assert np.max(np.abs(np.asarray(chunked) - whole)) < 1e-6
+    chunked = np.asarray(chunked)
+    assert np.max(np.abs(chunked[:, BED_BLOCK_SIZE:] - whole[:, BED_BLOCK_SIZE:])) < 1e-6
+    # atob_foa's first samples are normalised by a vanishing window sum; the chunked bed has no transient.
+    interior_peak = np.max(np.abs(chunked[:, BED_BLOCK_SIZE:]))
+    assert np.max(np.abs(chunked[:, :BED_BLOCK_SIZE])) <= interior_peak
 
 
 def test_raw_store_read_places_frames_and_marks_lost_ones(tmp_path):

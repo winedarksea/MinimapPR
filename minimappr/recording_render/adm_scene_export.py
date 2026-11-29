@@ -107,9 +107,13 @@ def _close_run(blocks, directions, run_first, run_end, azimuths, elevations, sam
 
 
 def export_scene_to_adm_bwf(
-    scene: RenderedObjectScene, output_path: Path, config: AdmSceneExportConfig = AdmSceneExportConfig()
+    scene: RenderedObjectScene,
+    output_path: Path,
+    scratch_dir: Path,
+    config: AdmSceneExportConfig = AdmSceneExportConfig(),
 ) -> AdmSceneExportReport:
-    """Blocking (NumPy + file I/O); callers run it in a worker thread."""
+    """Blocking (NumPy + file I/O); callers run it in a worker thread. A gain-scaled copy of
+    the bed and stems, when needed, goes to memmaps in ``scratch_dir`` (removed afterwards)."""
     stems = {obj.source_id: scene.stem_on_timeline(obj) for obj in scene.objects}
     peak = max([_peak(scene.bed_first_order)] + [_peak(samples) for samples in stems.values()])
     if not math.isfinite(peak):
@@ -117,10 +121,16 @@ def export_scene_to_adm_bwf(
     gain = 1.0 if peak <= config.peak_headroom * config.writer.peak_limit else config.peak_headroom * config.writer.peak_limit / peak
     notes = ["object distance written as 1.0 (unit-distance policy)"]
     bed = scene.bed_first_order
+    scaled_paths: list[Path] = []
     if gain != 1.0:
         notes.append(f"common gain {20 * math.log10(gain):.2f} dB applied to bed and objects (peak {peak:.3f})")
-        bed = _scaled_copy(bed, gain, output_path.with_suffix(".bed_scaled.npy"))
-        stems = {source_id: (samples * np.float32(gain)).astype(np.float32) for source_id, samples in stems.items()}
+        Path(scratch_dir).mkdir(parents=True, exist_ok=True)
+        scaled_paths = [Path(scratch_dir) / f"adm_scaled_{index}.npy" for index in range(len(stems) + 1)]
+        bed = _scaled_copy(bed, gain, scaled_paths[0])
+        stems = {
+            source_id: _scaled_copy(samples, gain, path)
+            for (source_id, samples), path in zip(stems.items(), scaled_paths[1:], strict=True)
+        }
     objects = [
         AdmObjectInput(
             name=_adm_object_name(obj),
@@ -139,7 +149,9 @@ def export_scene_to_adm_bwf(
     try:
         result = write_adm_bwf_file(output_path, bed, objects, scene.sample_rate_hz, config.writer)
     finally:
-        output_path.with_suffix(".bed_scaled.npy").unlink(missing_ok=True)
+        del bed, stems, objects
+        for path in scaled_paths:
+            path.unlink(missing_ok=True)
     return AdmSceneExportReport(
         path=result.output_path,
         common_gain_db=20.0 * math.log10(gain),
@@ -160,8 +172,10 @@ def _peak(samples: np.ndarray, chunk_samples: int = 1 << 20) -> float:
     return max(float(np.max(np.abs(samples[..., i : i + chunk_samples]))) for i in range(0, flat_length, chunk_samples))
 
 
-def _scaled_copy(bed: np.ndarray, gain: float, scratch_path: Path, chunk_samples: int = 1 << 20) -> np.ndarray:
-    scaled = np.lib.format.open_memmap(scratch_path, mode="w+", dtype=np.float32, shape=bed.shape)
-    for first in range(0, bed.shape[1], chunk_samples):
-        scaled[:, first : first + chunk_samples] = bed[:, first : first + chunk_samples] * np.float32(gain)
+def _scaled_copy(samples: np.ndarray, gain: float, scratch_path: Path, chunk_samples: int = 1 << 20) -> np.ndarray:
+    """``samples * gain`` (1-D or 2-D, time last) into a memmap, chunk by chunk."""
+    scaled = np.lib.format.open_memmap(scratch_path, mode="w+", dtype=np.float32, shape=samples.shape)
+    for first in range(0, samples.shape[-1], chunk_samples):
+        scaled[..., first : first + chunk_samples] = samples[..., first : first + chunk_samples] * np.float32(gain)
+    scaled.flush()
     return scaled

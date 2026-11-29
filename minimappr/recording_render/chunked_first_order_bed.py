@@ -8,6 +8,13 @@ multiple of ``hop``, receives contributions from exactly the frames the whole-
 signal call would use: the chunked output equals ``atob_foa`` to float
 rounding. Memory is bounded by the chunk; the bed lands in a ``(4, n)`` float32
 ``np.memmap`` (or an ndarray when no path is given, for short renders/tests).
+
+One deliberate difference: ``atob_foa``'s first frame starts at sample 0, so the
+first few samples are normalised by a vanishing window-square sum and blow up to
+the clip level (measured: the bed hit 1.0 at sample 2 of a capture peaking at
+0.23, which then dragged the third-order mix's common gain down 6 dB). Here the
+signal is preceded by one block of zeros, so every sample has full overlap; from
+sample ``block_size`` on the output is identical to ``atob_foa``.
 """
 
 from __future__ import annotations
@@ -50,7 +57,7 @@ def chunked_first_order_bed(
     output_path: Path | None = None,
     config: ChunkedFirstOrderBedConfig = DEFAULT_CHUNKED_FIRST_ORDER_BED_CONFIG,
 ) -> NDArray[np.float32]:
-    """Equivalent of ``atob_foa(signals, rate, block_size=config.block_size, mic_positions_m=...)``."""
+    """``atob_foa(signals, rate, block_size=config.block_size, mic_positions_m=...)`` without its start transient."""
     signals = microphone_signals
     sample_count = int(signals.shape[1])
     hop = config.block_size // 2  # atob_foa's default hop
@@ -64,13 +71,13 @@ def chunked_first_order_bed(
         bed = np.lib.format.open_memmap(Path(output_path), mode="w+", dtype=np.float32, shape=shape)
     for chunk_start in range(0, sample_count, chunk):
         chunk_stop = min(chunk_start + chunk, sample_count)
-        context_start = max(0, chunk_start - margin)
+        context_start = chunk_start - margin  # negative for the first chunk: leading zeros
         context_stop = min(sample_count, chunk_stop + margin)
+        context = np.asarray(signals[:, max(0, context_start) : context_stop], dtype=np.float32)
+        if context_start < 0:
+            context = np.concatenate((np.zeros((context.shape[0], -context_start), dtype=np.float32), context), axis=1)
         encoded = atob_foa(
-            np.asarray(signals[:, context_start:context_stop], dtype=np.float32),
-            int(sample_rate_hz),
-            block_size=config.block_size,
-            mic_positions_m=microphone_positions_m,
+            context, int(sample_rate_hz), block_size=config.block_size, mic_positions_m=microphone_positions_m
         )
         bed[:, chunk_start:chunk_stop] = encoded[:, chunk_start - context_start : chunk_stop - context_start]
     if isinstance(bed, np.memmap):

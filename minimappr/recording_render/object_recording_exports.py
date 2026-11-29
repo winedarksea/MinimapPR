@@ -129,7 +129,7 @@ async def export_rendered_scene(
         return directory
 
     async def adm() -> Path:
-        report = await asyncio.to_thread(export_scene_to_adm_bwf, scene, paths[EXPORT_FORMAT_ADM], config.adm)
+        report = await asyncio.to_thread(export_scene_to_adm_bwf, scene, paths[EXPORT_FORMAT_ADM], Path(scratch_dir), config.adm)
         outcome.details["adm"] = {"common_gain_db": report.common_gain_db, "object_block_counts": report.object_block_counts}
         outcome.notes.extend(f"adm: {note}" for note in report.notes)
         return report.path
