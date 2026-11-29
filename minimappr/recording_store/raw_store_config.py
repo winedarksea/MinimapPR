@@ -72,10 +72,22 @@ class ListenerTimelinePlacementConfig:
     # same rule ChunkedCaptureSessionBuffer applies; farther away it is placed
     # by its timestamp, leaving a gap or overwriting (later frame wins).
     snap_tolerance_frame_fraction: float = 0.5
+    # Granularity of the block reader's out-of-order index (min placed start of every
+    # frame from a chunk onward): memory is 8 B per chunk, and at most one chunk of
+    # frames is read ahead (held in memory) beyond what the current block needs.
+    reorder_index_chunk_frames: int = 64
+    # Cap on frames read ahead and held while waiting for an earlier-stamped frame
+    # further on in the file. Bounds memory when that frame is a far-past outlier,
+    # which is then counted late (as without reordering) rather than buffered for.
+    reorder_max_pending_frames: int = 512
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.snap_tolerance_frame_fraction < 1.0:
             raise ValueError("snap_tolerance_frame_fraction must be in [0, 1)")
+        if self.reorder_index_chunk_frames <= 0:
+            raise ValueError("reorder_index_chunk_frames must be positive")
+        if self.reorder_max_pending_frames <= 0:
+            raise ValueError("reorder_max_pending_frames must be positive")
 
 
 @dataclass(frozen=True, slots=True)

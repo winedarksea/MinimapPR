@@ -109,12 +109,42 @@ def test_overlapping_frame_overwrites_earlier_audio_and_is_counted(tmp_path):
     assert reader.report.overwritten_sample_count == overlap_samples
 
 
-def test_frame_landing_before_emitted_audio_is_counted_late(tmp_path):
+def test_redelivered_frame_overwrites_as_the_later_write(tmp_path):
     starts = [T0_NS + slot * FRAME_DURATION_NS for slot in (0, 1, 2, 3)] + [T0_NS]  # a re-delivery of frame 0
-    node, _ = _store_with_frames(tmp_path, starts)
+    node, frames = _store_with_frames(tmp_path, starts)
     reader = TimelineBlockReader(node, timeline_start_time_ns=T0_NS, block_sample_count=FRAME_SAMPLES)
+    first_block = next(iter(reader.blocks()))
+    assert np.array_equal(first_block.samples, frames[4])
+    assert reader.report.overwritten_sample_count == FRAME_SAMPLES
+    assert reader.report.late_sample_count == 0
+
+
+def test_frame_beyond_the_reorder_cap_is_counted_late(tmp_path):
+    from minimappr.recording_store.raw_store_config import ListenerTimelinePlacementConfig
+
+    starts = [T0_NS + slot * FRAME_DURATION_NS for slot in (0, 1, 2, 3)] + [T0_NS]
+    node, _ = _store_with_frames(tmp_path, starts)
+    placement = ListenerTimelinePlacementConfig(reorder_max_pending_frames=1)
+    reader = TimelineBlockReader(
+        node, timeline_start_time_ns=T0_NS, block_sample_count=FRAME_SAMPLES, placement_config=placement
+    )
     list(reader.blocks())
     assert reader.report.late_sample_count == FRAME_SAMPLES
+
+
+def test_one_far_future_timestamp_does_not_discard_the_frames_behind_it(tmp_path):
+    frame_count = 50
+    starts = [T0_NS + slot * FRAME_DURATION_NS for slot in range(frame_count)]
+    starts[10] = T0_NS + 40 * FRAME_DURATION_NS  # clock glitch / corrupt stamp, written early in the file
+    node, _ = _store_with_frames(tmp_path, starts)
+    reader = TimelineBlockReader(
+        node, timeline_start_time_ns=T0_NS, block_sample_count=FRAME_SAMPLES * 4,
+        end_time_ns=T0_NS + frame_count * FRAME_DURATION_NS,
+    )
+    coverage = np.concatenate([block.coverage for block in reader.blocks()])
+    assert reader.report.late_sample_count == 0
+    # Only slot 10 itself is missing (its audio landed on slot 40, overwritten by the later write).
+    assert int(np.count_nonzero(~coverage)) == FRAME_SAMPLES
 
 
 def test_negative_fade_rejected():

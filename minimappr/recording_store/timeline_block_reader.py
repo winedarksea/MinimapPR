@@ -3,14 +3,19 @@
 Frames are streamed from disk in write order and placed by packet timestamp
 (``listener_timeline_placement``); only frames overlapping the current block
 (plus the fade margin) are held, so memory is bounded by the block size, not
-the recording length. Uncovered samples are zeros with ``coverage == False``
-and each block lists its gaps explicitly. Where frames overlap the later one
-wins (as in the capture buffer); a frame that lands before audio already
-emitted cannot be honoured by a streaming reader and is counted as late.
+the recording length. A first pass over the timing log only records, per chunk
+of frames, the earliest placed start from that chunk onward: intake keeps
+reading past a far-future frame (a clock glitch, a corrupt stamp) while later
+frames still belong to the current block, instead of stalling on it and then
+discarding every frame behind it as late. Uncovered samples are zeros with
+``coverage == False`` and each block lists its gaps explicitly. Where frames
+overlap the later write wins (as in the capture buffer); a frame that lands
+before audio already emitted is counted as late.
 """
 
 from __future__ import annotations
 
+import heapq
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -52,6 +57,7 @@ class TimelineBlockReadReport:
 
 class _PlacedFrame(NamedTuple):
     start_index: int
+    write_sequence: int  # file order; the later write wins where frames overlap
     samples: np.ndarray
 
     @property
@@ -76,14 +82,18 @@ class TimelineBlockReader:
         self.timeline = ListenerTimeline(timeline_start_time_ns, node_reader.sample_rate_hz)
         self._block_sample_count = block_sample_count
         self._end_index = None if end_time_ns is None else self.timeline.sample_index_for_time_ns(end_time_ns)
-        self._placer = FrameTimelinePlacer(self.timeline, placement_config or ListenerTimelinePlacementConfig())
+        self._placement_config = placement_config or ListenerTimelinePlacementConfig()
         self._fade_samples = 0 if crossfade_config is None else crossfade_config.fade_samples(self.timeline.sample_rate_hz)
         self.report = TimelineBlockReadReport()
 
     def blocks(self) -> Iterator[TimelineAudioBlock]:
+        chunk_frames = self._placement_config.reorder_index_chunk_frames
+        max_pending_frames = self._placement_config.reorder_max_pending_frames
+        earliest_start_from_chunk = self._earliest_start_from_each_chunk(chunk_frames)
         frames = self._placed_frames()
-        retained: list[_PlacedFrame] = []
         lookahead: _PlacedFrame | None = next(frames, None)
+        pending: list[tuple[int, int, _PlacedFrame]] = []  # heap by (start, write order)
+        retained: list[_PlacedFrame] = []
         emitted_end_index = 0
         block_start = 0
         channel_count = self._node_reader.channel_count
@@ -95,15 +105,27 @@ class TimelineBlockReader:
                 block_end = min(block_end, self._end_index)
             window_start = block_start - self._fade_samples
             window_end = block_end + self._fade_samples
-            while lookahead is not None and lookahead.start_index < window_end:
+            # Read on while the next frame, or (up to the pending cap) any frame after it in
+            # the file, starts in this window.
+            while lookahead is not None and (
+                lookahead.start_index < window_end
+                or (
+                    earliest_start_from_chunk[lookahead.write_sequence // chunk_frames] < window_end
+                    and len(pending) < max_pending_frames
+                )
+            ):
+                heapq.heappush(pending, (lookahead.start_index, lookahead.write_sequence, lookahead))
+                lookahead = next(frames, None)
+            while pending and pending[0][0] < window_end:
+                frame = heapq.heappop(pending)[2]
                 # Samples before the timeline start are out of range, not late.
-                late_samples = min(lookahead.end_index, emitted_end_index) - max(lookahead.start_index, 0)
+                late_samples = min(frame.end_index, emitted_end_index) - max(frame.start_index, 0)
                 if late_samples > 0:
                     self.report.late_sample_count += late_samples
-                retained.append(lookahead)
-                lookahead = next(frames, None)
+                retained.append(frame)
             retained = [frame for frame in retained if frame.end_index > window_start]
-            if self._end_index is None and lookahead is None and not any(f.end_index > block_start for f in retained):
+            no_more_frames = not pending and lookahead is None
+            if self._end_index is None and no_more_frames and not any(f.end_index > block_start for f in retained):
                 break
             window_samples, window_coverage = self._render_window(retained, window_start, window_end, channel_count)
             if self._fade_samples:
@@ -123,11 +145,28 @@ class TimelineBlockReader:
             block_start = block_end
         self._close_open_gap()
 
+    def _earliest_start_from_each_chunk(self, chunk_frames: int) -> np.ndarray:
+        """Per chunk of file frames: min placed start over that chunk and every later
+        frame. Conservative within a chunk (it includes frames already read), so intake
+        may read up to one chunk ahead, never too little."""
+        placer = FrameTimelinePlacer(self.timeline, self._placement_config)
+        chunk_minima: list[int] = []
+        for position, record in enumerate(self._node_reader.iter_frame_records()):
+            start_index = placer.place(record.start_time_ns, record.sample_count)
+            if position % chunk_frames == 0:
+                chunk_minima.append(start_index)
+            else:
+                chunk_minima[-1] = min(chunk_minima[-1], start_index)
+        suffix_minima = np.minimum.accumulate(np.asarray(chunk_minima, dtype=np.int64)[::-1])[::-1]
+        return suffix_minima
+
     def _placed_frames(self) -> Iterator[_PlacedFrame]:
-        for record, samples in self._node_reader.iter_frames():
-            start_index = self._placer.place(record.start_time_ns, record.sample_count)
+        # Same placer rule, same file order as the index pass: identical placements.
+        placer = FrameTimelinePlacer(self.timeline, self._placement_config)
+        for write_sequence, (record, samples) in enumerate(self._node_reader.iter_frames()):
+            start_index = placer.place(record.start_time_ns, record.sample_count)
             self.report.frames_placed += 1
-            yield _PlacedFrame(start_index, samples)
+            yield _PlacedFrame(start_index, write_sequence, samples)
 
     def _render_window(
         self, retained: list[_PlacedFrame], window_start: int, window_end: int, channel_count: int
@@ -138,7 +177,7 @@ class TimelineBlockReader:
         # Overwrites are counted once, inside the block proper (not the margins).
         counted_start = self._fade_samples
         counted_end = window_length - self._fade_samples
-        for frame in retained:  # write order: later frames overwrite earlier ones
+        for frame in sorted(retained, key=lambda frame: frame.write_sequence):  # later writes overwrite
             overlap_start = max(window_start, frame.start_index)
             overlap_end = min(window_end, frame.end_index)
             if overlap_start >= overlap_end:
