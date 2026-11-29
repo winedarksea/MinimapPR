@@ -36,6 +36,7 @@ from typing import NamedTuple, Protocol
 import numpy as np
 
 from minimappr.config import OnsetSrpClusteringConfig
+from minimappr.core.array_spatial_alias import ArraySpatialAliasModel
 from minimappr.core.offline_source_activity import BandSnrTimeline, BandSnrTimelineBuilder
 from minimappr.core.onset_detection import SubbandHistory, build_subband_history
 from minimappr.core.onset_srp_clustering import localize_onset_clusters
@@ -48,6 +49,7 @@ REJECTION_CLUSTER_STATUS = "cluster_status_not_accepted"
 REJECTION_ONSET_OWNED_BY_NEIGHBOUR_SPAN = "onset_owned_by_neighbour_span"
 REJECTION_GAP_EDGE_ONSET = "gap_edge_onset"
 REJECTION_BELOW_BAND_SNR = "below_band_snr"
+REJECTION_SPATIAL_ALIAS_AMBIGUOUS = "spatial_alias_ambiguous"
 SPAN_SKIP_MOSTLY_UNCOVERED = "span_mostly_uncovered"
 SPAN_SKIP_TAIL_TOO_SHORT = "tail_too_short"
 
@@ -65,7 +67,11 @@ class OfflineMultiSourceLocalizationConfig:
     whole span must not become the floor).
     ``gap_edge_guard_seconds``: onsets this close to uncovered audio are dropout artefacts.
     ``max_span_uncovered_fraction``: spans with more missing audio than this are skipped.
-    ``accepted_cluster_statuses``: echo clusters are reflections, never sources."""
+    ``accepted_cluster_statuses``: echo clusters are reflections, never sources.
+    ``reject_spatially_aliased_detections``: drop clusters whose whole band lies at or above the
+    reported direction's grating-lobe frequency (``core.array_spatial_alias``, from geometry):
+    their peak is indistinguishable from its alias twin (R13's narrowband 6-6.6 kHz frames on the
+    5 cm tetra repeatedly reported a phantom at ~130 deg az, -36 deg el)."""
 
     span_seconds: float = 1.5
     span_hop_seconds: float = 1.25
@@ -80,6 +86,7 @@ class OfflineMultiSourceLocalizationConfig:
     gap_edge_guard_seconds: float = 0.1
     max_span_uncovered_fraction: float = 0.5
     accepted_cluster_statuses: tuple[str, ...] = (CLUSTER_STATUS_ACCEPTED, CLUSTER_STATUS_TENTATIVE)
+    reject_spatially_aliased_detections: bool = True
 
     def __post_init__(self) -> None:
         if not (0.0 < self.span_hop_seconds <= self.span_seconds):
@@ -310,6 +317,9 @@ class _NodeSpanAnalyser:
         self.sensor_ids = [f"{node_id}:mic{channel}" for channel in range(microphone_positions_node_local_m.shape[0])]
         self.positions = {sid: microphone_positions_node_local_m[i] for i, sid in enumerate(self.sensor_ids)}
         self.centroid = microphone_positions_node_local_m.mean(axis=0)
+        self.alias_model = ArraySpatialAliasModel(
+            microphone_positions_node_local_m, sound_speed_mps=sound_speed_mps, max_frequency_hz=onset_config.band_max_hz
+        )
         self.floor = _NoiseFloorTracker(config.noise_floor_percentile, config.noise_floor_max_rise_db_per_span)
         self.frame_hops = 1
         self.guard_samples = int(round(config.gap_edge_guard_seconds * sample_rate_hz))
@@ -368,6 +378,10 @@ class _NodeSpanAnalyser:
             return None
         direction = np.asarray(cluster.position_m, dtype=np.float64) - self.centroid
         direction /= np.linalg.norm(direction)
+        if (self.config.reject_spatially_aliased_detections
+                and band[0] >= self.alias_model.spatial_alias_onset_frequency_hz(direction)):
+            rejections[REJECTION_SPATIAL_ALIAS_AMBIGUOUS] += 1
+            return None
         azimuth_deg, elevation_deg, _ = polar_from_cartesian(direction)
         onset_times_ns = tuple(
             timeline_start_ns + int(round((window.start_sample + sample) * NANOSECONDS_PER_SECOND / self.sample_rate_hz))
