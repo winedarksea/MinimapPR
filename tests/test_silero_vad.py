@@ -16,6 +16,7 @@ from minimappr.classifiers.silero_vad import (
     SILERO_VAD_DEFAULT_CONFIGURED_PATH,
     SILERO_VAD_MODEL_PATH_ENVIRONMENT_VARIABLE,
     SileroVadInferenceConfig,
+    SileroVadModel,
     SileroVadModelUnavailableError,
     StreamingRationalResampler,
     resolve_silero_vad_model_path,
@@ -122,6 +123,18 @@ def test_streams_keep_independent_state_and_chunking_does_not_matter():
     assert reference.size == (2 * 16_000) // 512
     assert np.all((reference >= 0.0) & (reference <= 1.0))
 
+
+
+def test_input_gain_is_applied_before_the_model():
+    """Default +input_gain_db on capture-level audio == no gain on the same audio pre-scaled."""
+    model = load_silero_model_or_skip()
+    gain_db = SileroVadInferenceConfig().input_gain_db
+    unity_model = SileroVadModel(model.model_path, SileroVadInferenceConfig(input_gain_db=0.0))
+    capture_level = (np.random.default_rng(9).standard_normal(48_000) * 1e-3).astype(np.float32)
+    gained = model.speech_probabilities(model.new_stream(48_000), capture_level).probabilities
+    pre_scaled = capture_level * np.float32(10.0 ** (gain_db / 20.0))
+    reference = unity_model.speech_probabilities(unity_model.new_stream(48_000), pre_scaled).probabilities
+    np.testing.assert_allclose(gained, reference, atol=1e-5)
 
 def test_fetch_script_pin_matches_resolved_model(monkeypatch):
     load_silero_model_or_skip()

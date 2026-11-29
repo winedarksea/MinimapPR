@@ -50,7 +50,6 @@ DEFAULT_MOONSHINE_CACHE_CANDIDATES = (REPO_ROOT / "data" / "models" / "huggingfa
 def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scenes", nargs="+", default=list(ROOM_SPEECH_SCENE_IDS), choices=ROOM_SPEECH_SCENE_IDS)
-    parser.add_argument("--vad-gains-db", nargs="+", type=float, default=list(SpeechScenarioMeasurementConfig().vad_input_gain_conditions_db))
     parser.add_argument("--attribution-modes", nargs="+", default=list(ATTRIBUTION_MODES), choices=ATTRIBUTION_MODES)
     parser.add_argument("--extraction-methods", nargs="+", default=list(EXTRACTION_METHODS), choices=EXTRACTION_METHODS)
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_SPEECH_SCENE_CACHE_DIRECTORY, help="rendered bundle cache")
@@ -72,7 +71,6 @@ async def run(arguments: argparse.Namespace) -> dict:
             stt_engine, score_wer = build_local_moonshine_engine(cache), True
             stt_description = f"moonshine ({Settings().stt_model_id}, local snapshot)"
     config = SpeechScenarioMeasurementConfig(
-        vad_input_gain_conditions_db=tuple(arguments.vad_gains_db),
         attribution_modes=tuple(arguments.attribution_modes),
         extraction_methods=tuple(arguments.extraction_methods),
     )

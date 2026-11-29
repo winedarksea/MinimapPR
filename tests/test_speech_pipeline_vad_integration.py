@@ -19,7 +19,7 @@ from minimappr.core.speech_pipeline_factory import build_speech_pipeline
 from minimappr.core.speech_utterance_pipeline import SCANNER_STATE_RUNNING
 from minimappr.storage.db import Storage
 from tests.speech_pipeline_test_helpers import EmptyLiveTrackManager, StubSpeechToTextEngine
-from tests.speech_vad_test_support import load_silero_model_or_skip, load_talker_clip
+from tests.speech_vad_test_support import CAPTURE_LEVEL_SCENE_GAIN_DB, load_silero_model_or_skip, load_talker_clip
 
 NODE_ID = "node-a"
 SENSOR_IDS = ("node-a:ch0", "node-a:ch1")
@@ -98,7 +98,8 @@ async def test_enabled_pipeline_turns_talker_clip_into_one_transcript_row(tmp_pa
         assert pipeline.status()["scanner_state"] == SCANNER_STATE_RUNNING
         scanner = pipeline._scanner  # noqa: SLF001
         full_clip, rate_hz = load_talker_clip("talker_a_coleman_i_died_for_beauty.wav")
-        talker = full_clip[: int(FIRST_PHRASE_END_SECONDS * rate_hz)]
+        # Studio clip brought down to tetra capture level (the VAD applies its input gain).
+        talker = full_clip[: int(FIRST_PHRASE_END_SECONDS * rate_hz)] * np.float32(10.0 ** (CAPTURE_LEVEL_SCENE_GAIN_DB / 20.0))
         lead_in = np.zeros(rate_hz, np.float32)
         tail = np.zeros(int(1.5 * rate_hz), np.float32)
         start_ns = time.time_ns() - AUDIO_TIME_BEHIND_WALL_CLOCK_NS

@@ -59,30 +59,6 @@ class SceneVadStageResult:
         return (time_ns - self.scene_start_ns) / NANOSECONDS_PER_SECOND
 
 
-class InputGainSpeechProbabilityModel:
-    """``SpeechProbabilityModel`` wrapper that scales the capture samples before the VAD.
-
-    Measurement condition, not production code: the simulated tetra (MEMS, 120 dB SPL full
-    scale) puts conversational speech near -55 dBFS, where Silero's probabilities collapse.
-    Running the scanner through this wrapper measures what an S1 input-gain stage would
-    buy while extraction and STT still read the untouched buffer. ``gain_db = 0`` is the
-    production chain as shipped. Scaled samples are clipped to full scale, as a fixed-point
-    gain stage would.
-    """
-
-    def __init__(self, model: Any, gain_db: float) -> None:
-        self._model = model
-        self.gain_db = float(gain_db)
-        self._linear_gain = np.float32(10.0 ** (self.gain_db / 20.0))
-
-    def new_stream(self, capture_sample_rate_hz: int):
-        return self._model.new_stream(capture_sample_rate_hz)
-
-    def speech_probabilities(self, stream, capture_samples):
-        scaled = np.clip(np.asarray(capture_samples, dtype=np.float32) * self._linear_gain, -1.0, 1.0)
-        return self._model.speech_probabilities(stream, scaled)
-
-
 class _CollectingUtteranceSink:
     def __init__(self) -> None:
         self.utterances: list[SpeechUtterance] = []

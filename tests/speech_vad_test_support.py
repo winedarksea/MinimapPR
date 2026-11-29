@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from minimappr.classifiers.silero_vad import (
+    SileroVadInferenceConfig,
     SileroVadModel,
     SileroVadModelUnavailableError,
     SpeechProbabilityWindows,
@@ -94,6 +95,11 @@ def measured_speech_bounds_seconds(samples: np.ndarray, sample_rate_hz: int) -> 
     return run_starts[0] * frame / sample_rate_hz, (run_starts[-1] + GROUND_TRUTH_MIN_RUN_FRAMES) * frame / sample_rate_hz
 
 
+# The talker clips are studio level; a tetra captures speech ~30 dB lower, and the shipped VAD
+# applies SileroVadInferenceConfig.input_gain_db to bring it back. Scenes are built at capture level.
+CAPTURE_LEVEL_SCENE_GAIN_DB = -SileroVadInferenceConfig().input_gain_db
+
+
 @dataclass(frozen=True)
 class SpeechInNoiseScene:
     samples: np.ndarray
@@ -103,10 +109,15 @@ class SpeechInNoiseScene:
 
 
 def build_speech_in_noise_scene(
-    *, signal_to_noise_db: float | None, lead_silence_seconds: float = 2.0, gap_seconds: float = 3.0, seed: int = 0
+    *,
+    signal_to_noise_db: float | None,
+    lead_silence_seconds: float = 2.0,
+    gap_seconds: float = 3.0,
+    seed: int = 0,
+    scene_gain_db: float = CAPTURE_LEVEL_SCENE_GAIN_DB,
 ) -> SpeechInNoiseScene:
     """Both talker clips (48 kHz) embedded in silence (``None``) or white noise
-    at ``signal_to_noise_db`` relative to the speech RMS."""
+    at ``signal_to_noise_db`` relative to the speech RMS, scaled by ``scene_gain_db``."""
     clips = [load_talker_clip(name) for name in TALKER_CLIP_FILE_NAMES]
     sample_rate_hz = clips[0][1]
     placements: list[int] = []
@@ -125,6 +136,7 @@ def build_speech_in_noise_scene(
         speech_rms = float(np.sqrt(np.mean(np.concatenate([samples for samples, _ in clips]) ** 2)))
         noise = np.random.default_rng(seed).standard_normal(scene.size) * speech_rms * 10 ** (-signal_to_noise_db / 20)
         scene += noise.astype(np.float32)
+    scene *= np.float32(10.0 ** (scene_gain_db / 20.0))
     return SpeechInNoiseScene(samples=scene, sample_rate_hz=sample_rate_hz, truth_spans_ns=tuple(truth))
 
 

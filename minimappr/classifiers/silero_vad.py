@@ -102,6 +102,9 @@ class SileroVadInferenceConfig:
     # Cutoff as a fraction of the lower Nyquist (transition band below it).
     resampler_cutoff_fraction_of_nyquist: float = 0.9
     resampler_kaiser_beta: float = 5.0
+    # MEMS tetra full scale ~120 dB SPL: ~60 dB SPL speech -> ~-60 dBFS; Silero expects ~-30 dBFS.
+    # Applied only to the VAD's copy (clipped to full scale); extraction and STT read the buffer.
+    input_gain_db: float = 30.0
 
 
 class StreamingRationalResampler:
@@ -230,8 +233,10 @@ class SileroVadModel:
         return SileroVadStream(capture_sample_rate_hz, self.config)
 
     def speech_probabilities(self, stream: SileroVadStream, capture_samples: NDArray[np.float32]) -> SpeechProbabilityWindows:
-        """Resample, then run every complete window; leftovers wait for the next call."""
-        model_rate = stream.resampler.process(capture_samples)
+        """Gain, resample, then run every complete window; leftovers wait for the next call."""
+        linear_gain = np.float32(10.0 ** (self.config.input_gain_db / 20.0))
+        gained_samples = np.clip(np.asarray(capture_samples, dtype=np.float32) * linear_gain, -1.0, 1.0)
+        model_rate = stream.resampler.process(gained_samples)
         pending = np.concatenate([stream.pending_model_rate_samples, model_rate]) if model_rate.size else stream.pending_model_rate_samples
         window_samples = self.config.window_samples
         window_count = pending.size // window_samples

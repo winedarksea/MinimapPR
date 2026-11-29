@@ -17,7 +17,7 @@ from minimappr.sim.speech_scenario_chain import (
     ATTRIBUTION_MODES,
     EXTRACTION_METHODS,
 )
-from minimappr.sim.speech_scenario_measurement import PROPOSED_VAD_INPUT_GAIN_DB, STEERED_EXTRACTION_METHODS
+from minimappr.sim.speech_scenario_measurement import STEERED_EXTRACTION_METHODS
 from minimappr.sim.speech_scenario_scenes import ROOM_SPEECH_SCENE_IDS
 from tests.speech_sim_test_support import measured_scene_condition, print_condition_table
 
@@ -25,7 +25,7 @@ DIRECTION_UNAVAILABLE_COUNTER = "extraction_failures_SpeechExtractionDirectionUn
 
 
 def _condition(scene_id: str) -> dict:
-    return measured_scene_condition(scene_id, PROPOSED_VAD_INPUT_GAIN_DB, modes=ATTRIBUTION_MODES, methods=EXTRACTION_METHODS)
+    return measured_scene_condition(scene_id, modes=ATTRIBUTION_MODES, methods=EXTRACTION_METHODS)
 
 
 @pytest.mark.parametrize("scene_id", ROOM_SPEECH_SCENE_IDS)

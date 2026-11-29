@@ -20,11 +20,11 @@ from minimappr.sim.separation.separation_scene_rendering import resolve_sim_bina
 from minimappr.sim.speech_scenario_chain import FixedTextSpeechToTextEngine
 from minimappr.sim.speech_scenario_measurement import (
     DEFAULT_SPEECH_SCENE_CACHE_DIRECTORY,
+    SHIPPED_VAD_CHAIN_CONDITION_KEY,
     SpeechScenarioMeasurementConfig,
     build_local_moonshine_engine,
     find_moonshine_cache_directory,
     format_speech_report_table,
-    gain_condition_key,
     measure_speech_scene,
 )
 from minimappr.sim.speech_scenario_scenes import render_and_load_room_scene
@@ -68,24 +68,24 @@ def moonshine_engine_or_skip():
 
 
 @functools.lru_cache(maxsize=None)
-def _measured_scene(scene_id: str, gain_db: float, modes: tuple[str, ...], methods: tuple[str, ...], with_moonshine: bool) -> dict:
+def _measured_scene(scene_id: str, modes: tuple[str, ...], methods: tuple[str, ...], with_moonshine: bool) -> dict:
     logging.getLogger("minimappr.core.audio_buffer").setLevel(logging.ERROR)
     scene = render_and_load_room_scene(scene_id, DEFAULT_SPEECH_SCENE_CACHE_DIRECTORY, resolve_sim_binary())
     engine = _moonshine_engine() if with_moonshine else FixedTextSpeechToTextEngine()
-    config = SpeechScenarioMeasurementConfig(vad_input_gain_conditions_db=(gain_db,), attribution_modes=modes, extraction_methods=methods)
+    config = SpeechScenarioMeasurementConfig(attribution_modes=modes, extraction_methods=methods)
     return asyncio.run(measure_speech_scene(scene, vad_model=_silero_model(), stt_engine=engine, score_wer=with_moonshine, config=config))
 
 
 def measured_scene_condition(
-    scene_id: str, gain_db: float, *, modes: tuple[str, ...] = (), methods: tuple[str, ...] = (), with_moonshine: bool = False
+    scene_id: str, *, modes: tuple[str, ...] = (), methods: tuple[str, ...] = (), with_moonshine: bool = False
 ) -> dict:
-    """The report's condition dict for one scene at one VAD input gain (skips on missing assets)."""
+    """The report's condition dict for one scene on the shipped VAD chain (skips on missing assets)."""
     silero_model_or_skip()
     if with_moonshine:
         moonshine_engine_or_skip()
     ensure_sim_binary("S6 speech room scenes")
-    report = _measured_scene(scene_id, float(gain_db), tuple(modes), tuple(methods), with_moonshine)
-    return report["conditions"][gain_condition_key(float(gain_db))] | {"_scene_report": report}
+    report = _measured_scene(scene_id, tuple(modes), tuple(methods), with_moonshine)
+    return report["conditions"][SHIPPED_VAD_CHAIN_CONDITION_KEY] | {"_scene_report": report}
 
 
 def print_condition_table(condition: dict) -> None:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from minimappr.sim.speech_scenario_chain import ATTRIBUTION_MODE_NODE_ONLY, ATTRIBUTION_MODE_TRACK_POSITION, EXTRACTION_METHODS
-from minimappr.sim.speech_scenario_measurement import PROPOSED_VAD_INPUT_GAIN_DB, STEERED_EXTRACTION_METHODS
+from minimappr.sim.speech_scenario_measurement import STEERED_EXTRACTION_METHODS
 from minimappr.sim.speech_scenario_scenes import ROOM_SPEECH_SCENE_IDS
 from tests.speech_sim_test_support import measured_scene_condition, print_condition_table
 
@@ -20,7 +20,7 @@ REPORTED_MODES = (ATTRIBUTION_MODE_TRACK_POSITION, ATTRIBUTION_MODE_NODE_ONLY)
 @pytest.mark.parametrize("scene_id", ROOM_SPEECH_SCENE_IDS)
 def test_wer_and_confidence_reported_per_extraction_method(scene_id: str) -> None:
     condition = measured_scene_condition(
-        scene_id, PROPOSED_VAD_INPUT_GAIN_DB, modes=REPORTED_MODES, methods=EXTRACTION_METHODS, with_moonshine=True
+        scene_id, modes=REPORTED_MODES, methods=EXTRACTION_METHODS, with_moonshine=True
     )
     print_condition_table(condition)
     for talker_id, dry in condition["_scene_report"]["dry_clip_stt"].items():

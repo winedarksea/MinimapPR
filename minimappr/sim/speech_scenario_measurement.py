@@ -1,6 +1,7 @@
-"""S6 orchestration: scene x VAD gain condition x attribution mode x extraction method -> report.
+"""S6 orchestration: scene x attribution mode x extraction method -> report, on the shipped chain.
 
-``measure_speech_scene`` runs the VAD stage once per gain condition and then every requested
+``measure_speech_scene`` runs the VAD stage once (S1 as shipped, including Silero's
+``input_gain_db``) and then every requested
 (attribution mode, extraction method) chain pass over the same utterances, scoring coverage,
 attribution, WER and confidence. ``format_speech_report_table`` renders the result.
 
@@ -34,13 +35,10 @@ from minimappr.sim.speech_scenario_metrics import (
     word_error_rate,
 )
 from minimappr.sim.speech_scenario_scenes import REPO_ROOT, RenderedSpeechScene, played_dry_clip
-from minimappr.sim.speech_scenario_vad_stage import (
-    InputGainSpeechProbabilityModel,
-    SpeechScenarioVadStageConfig,
-    run_vad_scanner_over_scene,
-)
+from minimappr.sim.speech_scenario_vad_stage import SpeechScenarioVadStageConfig, run_vad_scanner_over_scene
 
-REPORT_SCHEMA_VERSION = 1
+# 2: one condition (the shipped VAD chain); the measurement-only gain conditions are gone.
+REPORT_SCHEMA_VERSION = 2
 # Git-ignored (``data/*``); bundles are keyed by scenario/clip/binary hash, so stale ones are never reused.
 DEFAULT_SPEECH_SCENE_CACHE_DIRECTORY = REPO_ROOT / "data" / "sim_cache" / "speech_scenes"
 MOONSHINE_SNAPSHOT_DIRECTORY = "models--onnx-community--moonshine-base-ONNX"
@@ -49,26 +47,16 @@ STEERED_EXTRACTION_METHODS = frozenset(
 )
 
 
-# Simulated tetra full scale is 120 dB SPL (MEMS acoustic overload), so ~60 dB SPL speech at the
-# node lands near -60 dBFS; +30 dB puts it near -30 dBFS, the level Silero was trained on.
-PROPOSED_VAD_INPUT_GAIN_DB = 30.0
-SHIPPED_VAD_INPUT_GAIN_DB = 0.0
+# The report keeps a ``conditions`` map (one entry) so condition-keyed readers stay uniform.
+SHIPPED_VAD_CHAIN_CONDITION_KEY = "shipped_vad_chain"
 
 
 @dataclass(frozen=True, slots=True)
 class SpeechScenarioMeasurementConfig:
-    """``vad_input_gain_conditions_db``: 0 dB = production chain as shipped; the others run the
-    scanner through ``InputGainSpeechProbabilityModel`` (what an S1 input gain would buy)."""
-
-    vad_input_gain_conditions_db: tuple[float, ...] = (SHIPPED_VAD_INPUT_GAIN_DB, PROPOSED_VAD_INPUT_GAIN_DB)
     attribution_modes: tuple[str, ...] = ATTRIBUTION_MODES
     extraction_methods: tuple[str, ...] = EXTRACTION_METHODS
     vad_stage: SpeechScenarioVadStageConfig = SpeechScenarioVadStageConfig()
     scoring: SpeechScenarioScoringConfig = SpeechScenarioScoringConfig()
-
-
-def gain_condition_key(gain_db: float) -> str:
-    return f"vad_gain_{gain_db:+.0f}db"
 
 
 def find_moonshine_cache_directory(candidates: Sequence[Path]) -> Path | None:
@@ -116,43 +104,40 @@ async def measure_speech_scene(
     config: SpeechScenarioMeasurementConfig = SpeechScenarioMeasurementConfig(),
 ) -> dict:
     vad_config = Settings(stt_enabled=True).speech_config().vad
-    conditions = {}
-    for gain_db in config.vad_input_gain_conditions_db:
-        model = vad_model if gain_db == SHIPPED_VAD_INPUT_GAIN_DB else InputGainSpeechProbabilityModel(vad_model, gain_db)
-        started = time.perf_counter()
-        vad_stage = await run_vad_scanner_over_scene(scene, vad_model=model, vad_config=vad_config, config=config.vad_stage)
-        condition: dict = {
-            "vad_input_gain_db": gain_db,
-            "vad": score_vad_coverage(scene, vad_stage),
-            "vad_wall_seconds": round(time.perf_counter() - started, 3),
-            "vad_scanner": {
-                "node_counters": vad_stage.scanner_status.get("nodes", {}).get(scene.node_id, {}),
-                "segmenter": vad_stage.scanner_status.get("segmenter", {}),
-                "tick_errors": vad_stage.scanner_status.get("tick_errors"),
-            },
-            "passes": {},
-        }
-        try:
-            for mode in config.attribution_modes:
-                for method in config.extraction_methods:
-                    key = f"{mode}/{method}"
-                    if mode == ATTRIBUTION_MODE_NODE_ONLY and method in STEERED_EXTRACTION_METHODS:
-                        run = await run_chain_over_utterances(scene, vad_stage, attribution_mode=mode, extraction_method=method, stt_engine=stt_engine)
-                        condition["passes"][key] = {"not_applicable": True, "rows": len(run.records), "counters": chain_run_summary_counters(run)}
-                        continue
-                    started = time.perf_counter()
+    started = time.perf_counter()
+    vad_stage = await run_vad_scanner_over_scene(scene, vad_model=vad_model, vad_config=vad_config, config=config.vad_stage)
+    condition: dict = {
+        "vad_input_gain_db": vad_model.config.input_gain_db,
+        "vad": score_vad_coverage(scene, vad_stage),
+        "vad_wall_seconds": round(time.perf_counter() - started, 3),
+        "vad_scanner": {
+            "node_counters": vad_stage.scanner_status.get("nodes", {}).get(scene.node_id, {}),
+            "segmenter": vad_stage.scanner_status.get("segmenter", {}),
+            "tick_errors": vad_stage.scanner_status.get("tick_errors"),
+        },
+        "passes": {},
+    }
+    try:
+        for mode in config.attribution_modes:
+            for method in config.extraction_methods:
+                key = f"{mode}/{method}"
+                if mode == ATTRIBUTION_MODE_NODE_ONLY and method in STEERED_EXTRACTION_METHODS:
                     run = await run_chain_over_utterances(scene, vad_stage, attribution_mode=mode, extraction_method=method, stt_engine=stt_engine)
-                    condition["passes"][key] = {
-                        "attribution_mode": mode,
-                        "extraction_method": method,
-                        "attribution": score_attribution(scene, vad_stage, run, config.scoring),
-                        "transcripts": score_transcripts(scene, vad_stage, run, score_wer=score_wer),
-                        "counters": chain_run_summary_counters(run),
-                        "wall_seconds": round(time.perf_counter() - started, 3),
-                    }
-        finally:
-            release_scene_pins(vad_stage)
-        conditions[gain_condition_key(gain_db)] = condition
+                    condition["passes"][key] = {"not_applicable": True, "rows": len(run.records), "counters": chain_run_summary_counters(run)}
+                    continue
+                started = time.perf_counter()
+                run = await run_chain_over_utterances(scene, vad_stage, attribution_mode=mode, extraction_method=method, stt_engine=stt_engine)
+                condition["passes"][key] = {
+                    "attribution_mode": mode,
+                    "extraction_method": method,
+                    "attribution": score_attribution(scene, vad_stage, run, config.scoring),
+                    "transcripts": score_transcripts(scene, vad_stage, run, score_wer=score_wer),
+                    "counters": chain_run_summary_counters(run),
+                    "wall_seconds": round(time.perf_counter() - started, 3),
+                }
+    finally:
+        release_scene_pins(vad_stage)
+    conditions = {SHIPPED_VAD_CHAIN_CONDITION_KEY: condition}
     return {
         "scene_id": scene.scene_id,
         "duration_s": round(scene.duration_s, 3),
