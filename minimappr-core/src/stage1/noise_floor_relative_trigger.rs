@@ -143,6 +143,15 @@ impl NoiseFloorRelativeTrigger {
         Some(rms_from_db(state.floor_db + required_db))
     }
 
+    /// True while the node's next frame cannot trigger because its floor is
+    /// untracked (the first frame only seeds it) or still inside `warmup_seconds`.
+    /// Call before `observe*` to get the warm-up state that frame is judged under.
+    pub fn is_warming_up(&self, node_id: &str) -> bool {
+        self.floor_by_node
+            .get(node_id)
+            .is_none_or(|state| state.observed_seconds < self.config.warmup_seconds)
+    }
+
     /// Drops the node's floor so it re-learns (and re-warms) from its next
     /// frame: after a reboot or a purge its old floor describes another gain
     /// state or site.
@@ -292,6 +301,23 @@ mod tests {
         assert_eq!(trigger.tracked_node_count(), 0);
         // The first frame after forgetting seeds the floor and never triggers.
         assert!(!trigger.observe("n", 1.0, frame_seconds));
+    }
+
+    #[test]
+    fn warming_up_matches_the_state_the_next_frame_is_judged_under() {
+        let config = RelativeTriggerConfig::default();
+        let mut trigger = NoiseFloorRelativeTrigger::new(config);
+        let frame_seconds = 0.25;
+        assert!(trigger.is_warming_up("n"));
+        // 4 x 0.25 s = the 1 s warm-up: frames 1..=4 are judged while warming up.
+        for _ in 0..4 {
+            assert!(trigger.is_warming_up("n"));
+            assert!(!trigger.observe("n", 1e-4, frame_seconds));
+        }
+        assert!(!trigger.is_warming_up("n"));
+        assert!(trigger.observe("n", 1e-2, frame_seconds));
+        trigger.forget_node("n");
+        assert!(trigger.is_warming_up("n"));
     }
 
     #[test]

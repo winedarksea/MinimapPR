@@ -134,6 +134,13 @@ class NoiseFloorRelativeTrigger:
     def tracked_node_count(self) -> int:
         return len(self._floor_by_node)
 
+    def is_warming_up(self, node_id: str) -> bool:
+        """True while the node's next frame cannot trigger: its floor is
+        untracked (the first frame only seeds it) or inside ``warmup_seconds``.
+        Call before ``observe*`` (the sidecar's ``is_warming_up``)."""
+        state = self._floor_by_node.get(node_id)
+        return state is None or state.observed_seconds < self._config.warmup_seconds
+
     def forget_node(self, node_id: str) -> None:
         """Drop the node's floor (reboot or stream gap; the sidecar's ``forget_node``)."""
         self._floor_by_node.pop(node_id, None)

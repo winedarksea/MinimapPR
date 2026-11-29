@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use tracing::warn;
 
 use crate::{
+    dsp_detection_funnel_counters::record_detection_funnel,
     dsp_render_output::{
         compute_render_bytes, write_render_to_cache, RenderComputeRequest, RenderMeta,
     },
@@ -104,6 +105,17 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
 
     let pair_tdoas = localization_evaluation.pair_tdoas;
     let localization = localization_evaluation.localization;
+    // Same attempt definition as `total_localization_attempts`: a repeated
+    // event solve (event/continuous clip) is not a second attempt.
+    if payload.run_srp && !payload.repeats_published_event_solve() {
+        record_detection_funnel(payload.diagnostics.as_ref(), |funnel| {
+            funnel.record_solve_outcome(
+                &localization.resolved_algorithm,
+                localization.confidence,
+                payload.config.min_localization_confidence,
+            )
+        });
+    }
 
     let fallback_reason = if let Some(ref reason) = payload.omni_fallback_reason {
         Some(reason.clone())
@@ -296,6 +308,7 @@ async fn run_srp_io(result: SrpComputeMathResult) {
             &payload.classification_tx,
             &payload.state,
             raw_render_b64.clone(),
+            payload.diagnostics.as_ref(),
         )
         .await
     } else {

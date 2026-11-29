@@ -20,7 +20,7 @@ const QUIET_FRAMES: usize = 60;
 const CALL_FRAMES: usize = 8;
 const NOISE_SEED: u32 = 0x0a11_ce55;
 
-fn quiet_site_config(relative_trigger_enabled: bool) -> DspWorkerConfig {
+pub(super) fn quiet_site_config(relative_trigger_enabled: bool) -> DspWorkerConfig {
     let mut config = DspWorkerConfig {
         classifier_render_min_interval_seconds: 1.0e6,
         ..DspWorkerConfig::default()
@@ -72,10 +72,22 @@ async fn quiet_site_session(
     config: DspWorkerConfig,
     call_onset_sample: usize,
 ) -> (Vec<DspManifest>, Vec<DspManifest>) {
+    quiet_site_session_counted(config, call_onset_sample, None).await
+}
+
+/// `quiet_site_session`, recording into `diagnostics` when given.
+pub(super) async fn quiet_site_session_counted(
+    config: DspWorkerConfig,
+    call_onset_sample: usize,
+    diagnostics: Option<Arc<IngestDiagnostics>>,
+) -> (Vec<DspManifest>, Vec<DspManifest>) {
     let node = FixtureNode::tetra("tetra-quiet", [0.0, 0.0, 1.5]);
     let call = CoherentPointSource::new([6.0, 3.0, 2.0], QUIET_FRAMES + CALL_FRAMES);
     let call_gain = FAINT_CALL_RMS / FIXTURE_SOURCE_RMS;
     let mut harness = RaceHarness::new(config).await;
+    if let Some(diagnostics) = diagnostics {
+        harness.attach_diagnostics(diagnostics);
+    }
     let mut during_ambience = Vec::new();
     for frame_index in 0..QUIET_FRAMES + CALL_FRAMES {
         if frame_index == QUIET_FRAMES {

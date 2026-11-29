@@ -1,8 +1,12 @@
 use minimappr_core::pcm_sample_codec::PcmSampleEncoding;
 use tracing::warn;
 
+use std::sync::Arc;
+
 use crate::{
     classifier_helper::ManifestClassificationAnnotator,
+    diagnostics::IngestDiagnostics,
+    dsp_detection_funnel_counters::{record_detection_funnel, ClassificationDropReason},
     dsp_events::DspEventPublisher,
     dsp_worker::{ClassificationRequest, SharedDspState},
     manifests::DspManifest,
@@ -33,6 +37,8 @@ pub struct ClassificationWorker {
     /// A shed backlog request counts in `total_classification_drops`, like a
     /// full channel at `try_send` did before the priority queue drained it.
     pub state: SharedDspState,
+    /// Detection funnel (`backlog_shed`); `None` only in bare tests.
+    pub diagnostics: Option<Arc<IngestDiagnostics>>,
 }
 
 impl ClassificationWorker {
@@ -51,6 +57,9 @@ impl ClassificationWorker {
                 }
                 let max_backlog_per_kind = self.rx.capacity().unwrap_or(usize::MAX);
                 for shed in queue.shed_backlog_beyond(max_backlog_per_kind) {
+                    record_detection_funnel(self.diagnostics.as_ref(), |funnel| {
+                        funnel.record_classification_drop(ClassificationDropReason::BacklogShed)
+                    });
                     let drops = {
                         let mut st = self.state.write().await;
                         st.total_classification_drops += 1;

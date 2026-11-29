@@ -104,7 +104,9 @@ pub(crate) async fn dispatch_classification_result_standalone(
     classification_tx: &Option<flume::Sender<ClassificationRequest>>,
     state: &SharedDspState,
     raw_render_bytes: Option<String>,
+    diagnostics: Option<&Arc<IngestDiagnostics>>,
 ) -> Option<DspManifest> {
+    use crate::dsp_detection_funnel_counters::{record_detection_funnel, ClassificationDropReason};
     let pending = result.pending_manifest?;
     if let Some(tx) = classification_tx {
         let pcm_bytes = result.pcm_bytes.unwrap_or_default();
@@ -123,6 +125,9 @@ pub(crate) async fn dispatch_classification_result_standalone(
                 return None;
             }
             Err(flume::TrySendError::Full(_)) => {
+                record_detection_funnel(diagnostics, |funnel| {
+                    funnel.record_classification_drop(ClassificationDropReason::QueueFull)
+                });
                 let mut st = state.write().await;
                 st.total_classification_drops += 1;
                 warn!(
@@ -132,6 +137,9 @@ pub(crate) async fn dispatch_classification_result_standalone(
                 // No disk write — caller broadcasts via SSE without labels.
             }
             Err(flume::TrySendError::Disconnected(_)) => {
+                record_detection_funnel(diagnostics, |funnel| {
+                    funnel.record_classification_drop(ClassificationDropReason::ClassifierChannelClosed)
+                });
                 warn!(
                     "ClassificationWorker channel closed; returning manifest without BirdNET labels"
                 );

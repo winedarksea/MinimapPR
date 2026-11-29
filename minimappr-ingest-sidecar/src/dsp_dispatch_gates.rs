@@ -2,6 +2,7 @@
 //! gates and the `ComputePayload` they produce.
 
 use super::*;
+use crate::dsp_detection_funnel_counters::{record_detection_funnel, TriggerRejectionReason};
 
 pub(super) struct BufferedManifestTimingGates {
     /// The gate that opened an event solve on this frame (cooldown and
@@ -127,9 +128,10 @@ impl DspWorker {
     ) -> BufferedManifestTimingGates {
         // A buffer that cannot solve has no event trigger; its node stays
         // visible through the heartbeat cadence.
-        let event_trigger = if solve_eligible_sensor_count >= MIN_SRP_CHANNEL_COUNT {
-            let broadband_trigger =
+        let (event_trigger, broadband_rejection) = if solve_eligible_sensor_count >= MIN_SRP_CHANNEL_COUNT {
+            let broadband_outcome =
                 self.localization_trigger_opening(gate_key, audio_end_ns, trigger_evidence);
+            let broadband_trigger = broadband_outcome.ok();
             // Each enabled family sees every frame (its detector keeps state);
             // the broadband trigger, then earlier families, win a tie.
             let family_policies = &self.config.detector_families.policies;
@@ -173,13 +175,19 @@ impl DspWorker {
             {
                 self.discard_pending_sustained_narrowband_call(gate_key);
             }
-            broadband_trigger
+            let opened = broadband_trigger
                 .or(impulse_trigger)
                 .or(sustained_narrowband_trigger)
-                .or(continuous_source_trigger)
+                .or(continuous_source_trigger);
+            (opened, broadband_outcome.err())
         } else {
-            None
+            (None, Some(TriggerRejectionReason::SinglePointNode))
         };
+        if let (None, Some(reason)) = (event_trigger, broadband_rejection) {
+            record_detection_funnel(self.diagnostics.as_ref(), |funnel| {
+                funnel.record_trigger_rejected(reason)
+            });
+        }
         let on_localization_cadence = event_trigger.is_some();
         let run_classifier_render =
             self.should_publish_classifier_render(gate_key, audio_end_ns, pending_backlog_depth);
@@ -371,6 +379,7 @@ impl DspWorker {
             LocalizationTriggerEvidence {
                 windows: &windows,
                 node_frame_relatively_loud: node_frame.relatively_loud,
+                node_frame_relative_trigger_warming_up: node_frame.relative_trigger_warming_up,
                 layout: &owned.sensor_layout,
                 sound_speed_mps: owned.effective_sound_speed_mps,
             },
@@ -515,6 +524,9 @@ impl DspWorker {
         // Past the last early return: the triggered solve now either leaves
         // with this payload or parks for the coverage wait, so it counts.
         if let Some(trigger) = timing_gates.event_trigger {
+            record_detection_funnel(self.diagnostics.as_ref(), |funnel| {
+                funnel.record_trigger_opened(trigger.attempt_kind())
+            });
             // Each family's cooldown/cadence lives under its own gate key
             // (`broadband`: the plain gate key, as before).
             self.commit_localization_trigger(

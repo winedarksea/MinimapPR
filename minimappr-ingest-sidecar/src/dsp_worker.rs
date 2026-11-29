@@ -337,6 +337,7 @@ impl DspWorker {
 
     /// Wires the ManifestClassificationAnnotator to a dedicated `ClassificationWorker`
     /// task via a flume bounded channel (capacity 64, raised from legacy 16).
+    /// Call after `with_diagnostics` so the worker counts its shed renders.
     /// Returns `(self, Some(worker))` when classification is configured,
     /// `(self, None)` when no classifier command is set.
     pub fn with_classification_worker(
@@ -353,6 +354,7 @@ impl DspWorker {
             rx,
             dsp_event_publisher: self.dsp_event_publisher.clone(),
             state: self.state.clone(),
+            diagnostics: self.diagnostics.clone(),
         };
         (self, Some(worker))
     }
@@ -700,6 +702,14 @@ impl DspWorker {
     /// coverage. This is the single canonical "silent stall" signal — paired
     /// with `total_buffer_reanchors` it explains *why* the stall happened.
     async fn note_window_underrun_drop(&self) {
+        crate::dsp_detection_funnel_counters::record_detection_funnel(
+            self.diagnostics.as_ref(),
+            |funnel| {
+                funnel.record_localization_drop(
+                    crate::dsp_detection_funnel_counters::LocalizationDropReason::NoWindow,
+                )
+            },
+        );
         let mut st = self.state.write().await;
         st.total_window_underrun_drops = st.total_window_underrun_drops.saturating_add(1);
     }
@@ -799,3 +809,6 @@ mod dsp_worker_km_span_tests;
 #[cfg(test)]
 #[path = "dsp_worker_family_dispatch_tests.rs"]
 mod dsp_worker_family_dispatch_tests;
+#[cfg(test)]
+#[path = "dsp_worker_detection_funnel_tests.rs"]
+mod dsp_worker_detection_funnel_tests;

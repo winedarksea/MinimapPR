@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::dsp_detection_funnel_counters::TriggerRejectionReason;
 use minimappr_core::stage1::noise_floor_relative_trigger::{
     peak_short_block_rms, short_block_samples, NoiseFloorRelativeTrigger, RelativeTriggerConfig,
 };
@@ -126,6 +127,9 @@ pub(crate) struct NodeFrameTrigger {
     /// same frame keeps its own placement (Python parity).
     pub(crate) impulse_onset_offset_seconds: Option<f64>,
     pub(crate) frame_seconds: f64,
+    /// The relative trigger is on and the node's floor was still warming up
+    /// for this frame (it could not fire); funnel reason only.
+    pub(crate) relative_trigger_warming_up: bool,
 }
 
 impl LocalizationEventTrigger {
@@ -227,6 +231,8 @@ impl LocalizationEventTrigger {
             .fold(0.0, f64::max);
         // The bar this frame is judged against, before the frame moves the floor.
         let trigger_level_rms = self.node_noise_floors.trigger_level_rms(node_id);
+        let relative_trigger_warming_up =
+            self.noise_floor_relative_enabled && self.node_noise_floors.is_warming_up(node_id);
         // Blocks are measured for the broadband short-block OR (relative on)
         // and for the impulse family; neither: `None`, so the floors evolve
         // exactly as before.
@@ -287,6 +293,7 @@ impl LocalizationEventTrigger {
             onset_offset_seconds,
             impulse_onset_offset_seconds: impulse_onset_for_placement,
             frame_seconds,
+            relative_trigger_warming_up,
         }
     }
 
@@ -308,6 +315,7 @@ impl LocalizationEventTrigger {
     /// change keeps its `attempt_kind`. `same_event_window_seconds(last_node)`
     /// is how far from the last trigger (either order) a trigger on
     /// `trigger_node_id` is still that event.
+    #[cfg(test)]
     pub(crate) fn evaluate(
         &self,
         stream_key: &str,
@@ -316,12 +324,36 @@ impl LocalizationEventTrigger {
         node_frame_relatively_loud: bool,
         same_event_window_seconds: impl Fn(&str) -> f64,
     ) -> Option<LocalizationTriggerSource> {
+        self.evaluate_with_rejection(
+            stream_key,
+            audio_ns,
+            windows,
+            NodeFrameLevel {
+                relatively_loud: node_frame_relatively_loud,
+                relative_trigger_warming_up: false,
+            },
+            same_event_window_seconds,
+        )
+        .ok()
+    }
+
+    /// `evaluate`, saying why no gate opened (detection funnel, plan 5B).
+    pub(crate) fn evaluate_with_rejection(
+        &self,
+        stream_key: &str,
+        audio_ns: u128,
+        windows: &[Vec<f32>],
+        node_frame: NodeFrameLevel,
+        same_event_window_seconds: impl Fn(&str) -> f64,
+    ) -> Result<LocalizationTriggerSource, TriggerRejectionReason> {
         let source = if self.absolute_gate_passes(windows) {
             LocalizationTriggerSource::AbsoluteRms
-        } else if node_frame_relatively_loud {
+        } else if node_frame.relatively_loud {
             LocalizationTriggerSource::NoiseFloorRelative
+        } else if node_frame.relative_trigger_warming_up {
+            return Err(TriggerRejectionReason::RelativeTriggerWarmUp);
         } else {
-            return None;
+            return Err(TriggerRejectionReason::BelowGate);
         };
         let same_event_as_last = self
             .last_dispatched_trigger_by_stream
@@ -332,7 +364,11 @@ impl LocalizationEventTrigger {
                     .round() as u128;
                 audio_ns.abs_diff(last.audio_ns) < window_ns
             });
-        (!same_event_as_last).then_some(source)
+        if same_event_as_last {
+            Err(TriggerRejectionReason::SameEvent)
+        } else {
+            Ok(source)
+        }
     }
 
     /// Starts the cooldown; call only once the triggered solve is dispatched
@@ -408,12 +444,23 @@ impl LocalizationEventTrigger {
     }
 }
 
+/// The reporting node's newest frame against its relative floor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct NodeFrameLevel {
+    /// The frame stood above the node's noise floor (relative trigger on).
+    pub(crate) relatively_loud: bool,
+    /// See `NodeFrameTrigger::relative_trigger_warming_up`.
+    pub(crate) relative_trigger_warming_up: bool,
+}
+
 /// What the trigger decides on for one buffered frame.
 #[derive(Clone, Copy)]
 pub(crate) struct LocalizationTriggerEvidence<'frame> {
     pub(crate) windows: &'frame [Vec<f32>],
     /// The reporting node's new frame stood above its noise floor.
     pub(crate) node_frame_relatively_loud: bool,
+    /// Funnel reason only: the relative floor was still warming up.
+    pub(crate) node_frame_relative_trigger_warming_up: bool,
     /// The buffer's layout (its reporting node is the trigger node) and the
     /// sound speed, for the geometry-aware same-event window.
     pub(crate) layout: &'frame SolveSensorLayout,
@@ -422,18 +469,22 @@ pub(crate) struct LocalizationTriggerEvidence<'frame> {
 
 impl DspWorker {
     /// The trigger gate that opens a solve now, if the localization cadence
-    /// is also open. Commits nothing: see `commit_localization_trigger`.
+    /// is also open; else why not (detection funnel). Commits nothing: see
+    /// `commit_localization_trigger`.
     pub(crate) fn localization_trigger_opening(
         &self,
         stream_key: &str,
         audio_ns: u128,
         evidence: LocalizationTriggerEvidence<'_>,
-    ) -> Option<LocalizationTriggerSource> {
-        let source = self.localization_trigger.evaluate(
+    ) -> Result<LocalizationTriggerSource, TriggerRejectionReason> {
+        let source = self.localization_trigger.evaluate_with_rejection(
             stream_key,
             audio_ns,
             evidence.windows,
-            evidence.node_frame_relatively_loud,
+            NodeFrameLevel {
+                relatively_loud: evidence.node_frame_relatively_loud,
+                relative_trigger_warming_up: evidence.node_frame_relative_trigger_warming_up,
+            },
             |last_trigger_node_id| {
                 same_event_window_seconds(
                     evidence.layout,
@@ -455,7 +506,11 @@ impl DspWorker {
                 .last_localization_ns_by_stream
                 .get(stream_key)
                 .is_some_and(|last_ns| audio_ns.saturating_sub(*last_ns) < cadence_ns);
-        (!cadence_closed).then_some(source)
+        if cadence_closed {
+            Err(TriggerRejectionReason::CadenceClosed)
+        } else {
+            Ok(source)
+        }
     }
 
     /// Starts the trigger cooldown and the localization cadence once the

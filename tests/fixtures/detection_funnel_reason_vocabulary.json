@@ -1,0 +1,34 @@
+{
+  "description": "Plan 5B: the detection funnel's reason strings. Rust sidecar (/api/v1/dsp/status detection_funnel) and Python direct ingest (fusion status metrics) use these exact strings; `backends` says which path emits each. Both languages' tests read this file. See docs/localization_solve_contract.md (detection funnel counters).",
+  "trigger_opened_kinds": {
+    "event_trigger_absolute_rms": ["rust", "python"],
+    "event_trigger_noise_floor_relative": ["rust", "python"],
+    "event_trigger_impulse": ["rust", "python"],
+    "event_trigger_sustained_narrowband": ["rust", "python"],
+    "continuous_source_cadence": ["rust", "python"]
+  },
+  "trigger_rejection_reasons": {
+    "below_gate": ["rust", "python"],
+    "relative_trigger_warm_up": ["rust", "python"],
+    "same_event": ["rust", "python"],
+    "cadence_closed": ["rust"],
+    "single_point_node": ["rust"],
+    "receipt_time_buffer": ["python"]
+  },
+  "sidecar_localization_drop_reasons": {
+    "no_window": ["rust", "python"],
+    "insufficient_channels": ["rust"],
+    "srp_phat_degraded_partial_array": ["rust"],
+    "srp_phat_degraded_low_energy": ["rust"],
+    "srp_phat_degraded_no_reference_pairs": ["rust"],
+    "srp_phat_degraded_empty_grid": ["rust"],
+    "srp_phat_degraded_no_srp_peak": ["rust"],
+    "unmapped_solve_outcome": ["rust"],
+    "low_localization_confidence": ["rust"]
+  },
+  "sidecar_classification_drop_reasons": {
+    "queue_full": ["rust"],
+    "backlog_shed": ["rust"],
+    "classifier_channel_closed": ["rust"]
+  }
+}
