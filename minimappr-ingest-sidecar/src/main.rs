@@ -1056,7 +1056,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    let server_result = axum::serve(listener, app(state))
+    let server_result = axum::serve(listener, app(state).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal(accepting_ingest.clone()))
         .await;
     // The backend retains the manifest sender for its lifetime, so waiting

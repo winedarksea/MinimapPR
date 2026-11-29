@@ -8,9 +8,18 @@
 //! endpoint writes stems and residual next to them. The extraction runs on the
 //! blocking pool so ingest handlers are never stalled. Errors are explicit
 //! HTTP statuses; the client never substitutes the Python extractor.
+//!
+//! Security: the sidecar listens on all interfaces (firmware nodes POST to
+//! it), and this route reads and writes caller-named paths. It therefore only
+//! serves loopback peers (the co-located Python client), refuses non-regular
+//! input files (e.g. `/dev/zero` would exhaust memory) and checks sizes from
+//! metadata before reading.
 
+use std::io::Read;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use axum::extract::ConnectInfo;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -46,6 +55,7 @@ pub(crate) struct ObjectExtractionFileRequest {
 
 #[derive(Debug)]
 enum EndpointError {
+    Forbidden(String),
     BadRequest(String),
     Unprocessable(String),
     Internal(String),
@@ -54,6 +64,7 @@ enum EndpointError {
 impl IntoResponse for EndpointError {
     fn into_response(self) -> Response {
         let (status, detail) = match self {
+            Self::Forbidden(detail) => (StatusCode::FORBIDDEN, detail),
             Self::BadRequest(detail) => (StatusCode::BAD_REQUEST, detail),
             Self::Unprocessable(detail) => (StatusCode::UNPROCESSABLE_ENTITY, detail),
             Self::Internal(detail) => (StatusCode::INTERNAL_SERVER_ERROR, detail),
@@ -72,22 +83,44 @@ impl From<ObjectRenderError> for EndpointError {
 }
 
 fn read_exact_little_endian(path: &Path, expected_values: usize, value_bytes: usize) -> Result<Vec<u8>, EndpointError> {
-    let bytes = std::fs::read(path).map_err(|error| EndpointError::BadRequest(format!("read {}: {error}", path.display())))?;
-    if bytes.len() != expected_values * value_bytes {
+    let expected_bytes = expected_values
+        .checked_mul(value_bytes)
+        .ok_or_else(|| EndpointError::BadRequest("requested array size overflows".to_string()))?;
+    let mut file =
+        std::fs::File::open(path).map_err(|error| EndpointError::BadRequest(format!("open {}: {error}", path.display())))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| EndpointError::BadRequest(format!("stat {}: {error}", path.display())))?;
+    if !metadata.is_file() {
+        return Err(EndpointError::BadRequest(format!("{} is not a regular file", path.display())));
+    }
+    if metadata.len() != expected_bytes as u64 {
         return Err(EndpointError::BadRequest(format!(
-            "{} holds {} bytes, expected {} values of {value_bytes} bytes",
-            path.display(),
-            bytes.len(),
-            expected_values
+            "{} does not hold {expected_values} values of {value_bytes} bytes",
+            path.display()
         )));
     }
+    let mut bytes = Vec::with_capacity(expected_bytes);
+    file.by_ref()
+        .take(expected_bytes as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|error| EndpointError::BadRequest(format!("read {}: {error}", path.display())))?;
+    if bytes.len() != expected_bytes {
+        return Err(EndpointError::BadRequest(format!("{} changed size while reading", path.display())));
+    }
     Ok(bytes)
+}
+
+fn checked_array_len(first: usize, second: usize) -> Result<usize, EndpointError> {
+    first
+        .checked_mul(second)
+        .ok_or_else(|| EndpointError::BadRequest("requested array size overflows".to_string()))
 }
 
 fn build_core_request(request: ObjectExtractionFileRequest) -> Result<ObjectExtractionRequest, EndpointError> {
     let signal_bytes = read_exact_little_endian(
         &request.input_signals_path,
-        request.channel_count * request.sample_count,
+        checked_array_len(request.channel_count, request.sample_count)?,
         FLOAT32_BYTES,
     )?;
     let samples: Vec<f32> = signal_bytes
@@ -102,7 +135,7 @@ fn build_core_request(request: ObjectExtractionFileRequest) -> Result<ObjectExtr
     let frame_count = frame_count_for(&request.parameters, request.sample_count);
     let position_bytes = read_exact_little_endian(
         &request.source_positions_path,
-        request.sources.len() * frame_count * 3,
+        checked_array_len(checked_array_len(request.sources.len(), frame_count)?, 3)?,
         FLOAT64_BYTES,
     )?;
     let coordinates: Vec<f64> = position_bytes
@@ -158,7 +191,24 @@ fn run_extraction(request: ObjectExtractionFileRequest) -> Result<serde_json::Va
     Ok(serde_json::json!({ "report": output.report }))
 }
 
-pub(crate) async fn object_extraction_endpoint(Json(request): Json<ObjectExtractionFileRequest>) -> Response {
+/// Only the co-located Python client may name filesystem paths; a missing peer
+/// address (router not served with connect info) is refused, not trusted.
+fn require_loopback_peer(peer: Option<SocketAddr>) -> Result<(), EndpointError> {
+    match peer {
+        Some(address) if address.ip().is_loopback() => Ok(()),
+        _ => Err(EndpointError::Forbidden(
+            "object extraction reads and writes server paths and is served to loopback clients only".to_string(),
+        )),
+    }
+}
+
+pub(crate) async fn object_extraction_endpoint(
+    connect_info: Option<ConnectInfo<SocketAddr>>,
+    Json(request): Json<ObjectExtractionFileRequest>,
+) -> Response {
+    if let Err(error) = require_loopback_peer(connect_info.map(|ConnectInfo(address)| address)) {
+        return error.into_response();
+    }
     match tokio::task::spawn_blocking(move || run_extraction(request)).await {
         Ok(Ok(body)) => (StatusCode::OK, Json(body)).into_response(),
         Ok(Err(error)) => error.into_response(),

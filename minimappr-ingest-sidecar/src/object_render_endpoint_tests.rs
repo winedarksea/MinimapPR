@@ -80,7 +80,7 @@ fn truncated_signal_file_is_a_bad_request() {
     let request = file_request(directory.path());
     std::fs::write(&request.input_signals_path, [0u8; 12]).unwrap();
     match run_extraction(request) {
-        Err(EndpointError::BadRequest(detail)) => assert!(detail.contains("expected")),
+        Err(EndpointError::BadRequest(detail)) => assert!(detail.contains("does not hold")),
         other => panic!("expected BadRequest, got {other:?}"),
     }
 }
@@ -91,4 +91,25 @@ fn channel_count_mismatch_is_reported_by_the_core() {
     let mut request = file_request(directory.path());
     request.microphone_positions_m.pop();
     assert!(matches!(run_extraction(request), Err(EndpointError::BadRequest(_))));
+}
+
+#[test]
+fn non_loopback_or_unknown_peer_is_forbidden() {
+    let lan_peer: SocketAddr = "192.168.1.20:5555".parse().unwrap();
+    let loopback_peer: SocketAddr = "127.0.0.1:5555".parse().unwrap();
+    assert!(matches!(require_loopback_peer(Some(lan_peer)), Err(EndpointError::Forbidden(_))));
+    assert!(matches!(require_loopback_peer(None), Err(EndpointError::Forbidden(_))));
+    assert!(require_loopback_peer(Some(loopback_peer)).is_ok());
+}
+
+#[test]
+fn non_regular_input_file_is_refused_before_reading() {
+    let directory = tempfile::tempdir().unwrap();
+    let result = read_exact_little_endian(directory.path(), 4, FLOAT32_BYTES);
+    assert!(matches!(result, Err(EndpointError::BadRequest(detail)) if detail.contains("not a regular file")));
+}
+
+#[test]
+fn overflowing_array_size_is_a_bad_request() {
+    assert!(matches!(checked_array_len(usize::MAX, 2), Err(EndpointError::BadRequest(_))));
 }
