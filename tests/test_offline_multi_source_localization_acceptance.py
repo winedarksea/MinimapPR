@@ -34,10 +34,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OVERLAP_SCENARIO = REPO_ROOT / "minimappr-sim" / "scenarios" / "onset_single_tetra_overlap.toml"
 SEPARATION_SCENE_ID = "sep_two_birds_060deg"
 THREE_BIRD_SCENE_ID = "sep_three_birds"
+MOVING_AND_PERCHED_SCENE_ID = "sep_moving_and_perched"
+SAME_SPECIES_SCENE_ID = "sep_same_species_pair"
+# Held-out scenes whose activity IoU is gated (M7b); the others report it. same_species_pair's second
+# sparrow measures ~0.42: its first notes start under the first sparrow's identical song, so their
+# onsets are masked and activity only starts at its first unmasked note (onset-anchored activity).
+ACTIVITY_GATED_HELD_OUT_SCENES = {MOVING_AND_PERCHED_SCENE_ID}
 NANOSECONDS_PER_SECOND = 1e9
 PCM16_FULL_SCALE = 32767.0
 BLOCK_SAMPLE_COUNT = 4800
 RENDER_TIMEOUT_SECONDS = 300.0
+TRUTH_TRAJECTORY_STEP_SECONDS = 0.05
 MEDIAN_AZIMUTH_GATE_DEG = 5.0
 MEDIAN_GREAT_CIRCLE_GATE_DEG = 5.0
 GROUND_BIASED_ELEVATION_BOUND_DEG = 12.0
@@ -56,6 +63,22 @@ class SingleNodeScene:
     microphone_offsets_m: np.ndarray
     true_trajectories: dict[str, SourceDirectionTrajectory]
     sound_speed_mps: float
+
+
+def _event_emission_positions(event: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Emission times (ns) and positions across an event: its two ends for a static source, and
+    for a trajectory source (``sep_moving_and_perched``) every TRUTH_TRAJECTORY_STEP_SECONDS,
+    linearly between the waypoints (the simulator's interpolation)."""
+    geometry = event.get("geometry") or {}
+    if geometry.get("type") != "trajectory":
+        position = np.asarray(event["position_m"], dtype=np.float64)
+        return np.array([event["start_ns"], event["end_ns"]], dtype=np.float64), np.vstack([position, position])
+    waypoint_ns = np.array([point["t_ns"] for point in geometry["waypoints"]], dtype=np.float64)
+    waypoints = np.array([point["position_m"] for point in geometry["waypoints"]], dtype=np.float64)
+    step_ns = TRUTH_TRAJECTORY_STEP_SECONDS * NANOSECONDS_PER_SECOND
+    emission_ns = np.append(np.arange(event["start_ns"], event["end_ns"], step_ns), event["end_ns"])
+    positions = np.column_stack([np.interp(emission_ns, waypoint_ns, waypoints[:, axis]) for axis in range(3)])
+    return emission_ns, positions
 
 
 def load_single_node_scene(name: str, bundle_path: Path) -> SingleNodeScene:
@@ -78,13 +101,12 @@ def load_single_node_scene(name: str, bundle_path: Path) -> SingleNodeScene:
     for source_id, source_events in events.items():
         intervals, times, directions = [], [], []
         for event in sorted(source_events, key=lambda item: item["start_ns"]):
-            offset = np.asarray(event["position_m"], dtype=np.float64) - centroid
-            delay_s = float(np.linalg.norm(offset)) / sound_speed
-            start_s = (event["start_ns"] - audio_start_ns) / NANOSECONDS_PER_SECOND + delay_s
-            end_s = (event["end_ns"] - audio_start_ns) / NANOSECONDS_PER_SECOND + delay_s
-            intervals.append((start_s, end_s))
-            times += [start_s, end_s]
-            directions += [offset, offset]
+            emission_ns, positions = _event_emission_positions(event)
+            source_offsets = positions - centroid
+            arrival_s = (emission_ns - audio_start_ns) / NANOSECONDS_PER_SECOND + np.linalg.norm(source_offsets, axis=1) / sound_speed
+            intervals.append((float(arrival_s[0]), float(arrival_s[-1])))
+            times += list(arrival_s)
+            directions += list(source_offsets)
         trajectory = SourceDirectionTrajectory.from_enu_positions(
             np.asarray(times), np.asarray(directions), np.zeros(3), tuple(intervals)
         )
@@ -191,7 +213,23 @@ def test_three_bird_scene_tracks_every_source(render_directory: Path) -> None:
     single span, confirmed by its onsets alone. Directions are gated; activity IoU is not (the
     sparrow's measured 0.48 is a known activity-follow shortfall, reported in the M7 review)."""
     scene = load_single_node_scene(THREE_BIRD_SCENE_ID, render_separation_scene(render_directory, THREE_BIRD_SCENE_ID))
-    _, _, score = run_offline_localizer(scene)
+    _, linking, score = run_offline_localizer(scene)
     assert not score.unmatched_true_source_ids, score.unmatched_true_source_ids
+    assert len(linking.confirmed_tracks) == len(scene.true_trajectories)
     for pair in score.matched_pairs:
+        assert pair.score.median_absolute_azimuth_error_deg <= MEDIAN_AZIMUTH_GATE_DEG, (pair.true_source_id, pair.score)
         assert pair.score.median_great_circle_error_deg <= MEDIAN_GREAT_CIRCLE_GATE_DEG, (pair.true_source_id, pair.score)
+
+
+@pytest.mark.parametrize("scene_id", [MOVING_AND_PERCHED_SCENE_ID, SAME_SPECIES_SCENE_ID])
+def test_held_out_scene_tracks_every_source_once(render_directory: Path, scene_id: str) -> None:
+    """M7b: the tanager flying 120 -> 60 deg (~17 deg/s) stays one track (fragment stitching); the same-species
+    pair keeps two tracks. Truth for the moving bird follows its waypoints (``_event_emission_positions``)."""
+    scene = load_single_node_scene(scene_id, render_separation_scene(render_directory, scene_id))
+    _, linking, score = run_offline_localizer(scene)
+    assert not score.unmatched_true_source_ids, score.unmatched_true_source_ids
+    assert len(linking.confirmed_tracks) == len(scene.true_trajectories), linking.confirmed_tracks
+    for pair in score.matched_pairs:
+        assert pair.score.median_absolute_azimuth_error_deg <= MEDIAN_AZIMUTH_GATE_DEG, (pair.true_source_id, pair.score)
+        if scene_id in ACTIVITY_GATED_HELD_OUT_SCENES:
+            assert pair.score.activity_iou >= ACTIVITY_IOU_GATE, (pair.true_source_id, pair.score)

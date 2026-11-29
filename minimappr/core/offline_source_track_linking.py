@@ -27,6 +27,11 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from minimappr.core.offline_multi_source_localization import OfflineNodeLocalizationResult, OfflineSourceDetection
+from minimappr.core.offline_source_track_stitching import (
+    FragmentStitch,
+    TrackFragmentStitchingConfig,
+    stitch_track_fragments,
+)
 from minimappr.core.offline_source_activity import (
     NANOSECONDS_PER_SECOND,
     BandSnrTimeline,
@@ -72,7 +77,9 @@ class OfflineSourceTrackLinkingConfig:
     ``gate_elevation_weight``: elevation differences count this much in the gating angle: a single
     tetra's elevation carries a ground-image bias that varies call to call (probe D: up to ~9 deg on
     a sustained call over reflective ground) while azimuth stays within ~2 deg, so one bird's
-    first-note and mid-trill clusters must not split into two tracks over elevation alone."""
+    first-note and mid-trill clusters must not split into two tracks over elevation alone.
+    ``stitching``: re-joins fragments of one source after step linking (moving birds outrunning the
+    fixed gate, perched birds calling less often than the link gap); ``offline_source_track_stitching``."""
 
     association_gate_deg: float = 8.0
     max_link_gap_seconds: float = 8.0
@@ -82,6 +89,7 @@ class OfflineSourceTrackLinkingConfig:
     direction_update_weight: float = 0.5
     gate_elevation_weight: float = 0.5
     activity: SourceActivityFollowConfig = field(default_factory=SourceActivityFollowConfig)
+    stitching: TrackFragmentStitchingConfig = field(default_factory=TrackFragmentStitchingConfig)
 
     def __post_init__(self) -> None:
         if not 0.0 < self.association_gate_deg < 180.0:
@@ -111,6 +119,8 @@ class OfflineSourceTrack:
     mean_elevation_deg: float
     band_min_hz: float
     band_max_hz: float
+    # Step-linker fragments stitched into this track (its own id first when nothing was stitched).
+    fragment_track_ids: tuple[str, ...] = ()
 
     def site_bearings(self, node_pose: NodePose) -> tuple[TimedSiteBearing, ...]:
         """The same bearings as site ENU direction vectors (for multi-node association)."""
@@ -129,6 +139,7 @@ class OfflineSourceTrackLinkingResult:
     confirmed_tracks: tuple[OfflineSourceTrack, ...]
     rejected_tracks: tuple[OfflineSourceTrack, ...]
     detection_outcomes: dict[str, str]  # detection_id -> DETECTION_* reason
+    fragment_stitches: tuple[FragmentStitch, ...] = ()
 
 
 @dataclass
@@ -222,8 +233,32 @@ def _timed_bearings(detections: list[OfflineSourceDetection]) -> tuple[TimedNode
     )
 
 
+def _stitched_states(states: list[_TrackState], config: OfflineSourceTrackLinkingConfig,
+                     ) -> tuple[list[tuple[_TrackState, tuple[str, ...]]], list[FragmentStitch]]:
+    """Merge step-linker fragments per ``stitch_track_fragments``; each result keeps its fragment ids."""
+    chains, stitches = stitch_track_fragments(
+        [state.detections for state in states], [state.track_id for state in states], config.stitching,
+        lambda first, second: _gating_angle_deg(first, second, config.gate_elevation_weight),
+    )
+    merged = []
+    for chain in chains:
+        parts = [states[index] for index in chain]
+        head = parts[0]
+        merged.append((
+            _TrackState(
+                track_id=head.track_id,
+                direction=parts[-1].direction,
+                last_time_ns=max(part.last_time_ns for part in parts),
+                detections=[detection for part in parts for detection in part.detections],
+                end_reason=parts[-1].end_reason,
+            ),
+            tuple(part.track_id for part in parts),
+        ))
+    return merged, stitches
+
+
 def _finalise_track(state: _TrackState, node_id: str, timeline: BandSnrTimeline,
-                    config: OfflineSourceTrackLinkingConfig) -> OfflineSourceTrack:
+                    config: OfflineSourceTrackLinkingConfig, fragment_track_ids: tuple[str, ...]) -> OfflineSourceTrack:
     detections = state.detections
     onset_times = sorted({time_ns for detection in detections for time_ns in detection.onset_times_ns})
     reasons = []
@@ -260,6 +295,7 @@ def _finalise_track(state: _TrackState, node_id: str, timeline: BandSnrTimeline,
         mean_elevation_deg=mean_elevation_deg,
         band_min_hz=band_min_hz,
         band_max_hz=band_max_hz,
+        fragment_track_ids=fragment_track_ids,
     )
 
 
@@ -273,12 +309,15 @@ def link_offline_source_tracks(
         by_span.setdefault(detection.span_index, []).append(detection)
     for span_index in sorted(by_span):
         linker.step(by_span[span_index])
+    merged, stitches = _stitched_states(linker.finish(), config)
     tracks = [
-        _finalise_track(state, localization.node_id, localization.band_snr_timeline, config) for state in linker.finish()
+        _finalise_track(state, localization.node_id, localization.band_snr_timeline, config, fragment_ids)
+        for state, fragment_ids in merged
     ]
     return OfflineSourceTrackLinkingResult(
         node_id=localization.node_id,
         confirmed_tracks=tuple(track for track in tracks if track.status == TRACK_STATUS_CONFIRMED),
         rejected_tracks=tuple(track for track in tracks if track.status == TRACK_STATUS_REJECTED),
         detection_outcomes=linker.outcomes,
+        fragment_stitches=tuple(stitches),
     )

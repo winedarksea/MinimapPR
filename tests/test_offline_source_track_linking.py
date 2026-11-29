@@ -23,6 +23,7 @@ from minimappr.core.offline_source_track_linking import (
     OfflineSourceTrackLinkingConfig,
     link_offline_source_tracks,
 )
+from minimappr.core.offline_source_track_stitching import TrackFragmentStitchingConfig
 from minimappr.models import NodeOrientation
 from minimappr.object_render.listener_frame_trajectories import (
     NodePose,
@@ -116,7 +117,8 @@ def test_cross_span_persistence_confirms_a_bird_calling_every_five_seconds():
 
 
 def test_link_gap_ends_a_track_and_lone_detections_are_rejected_with_reasons():
-    config = OfflineSourceTrackLinkingConfig(max_link_gap_seconds=3.0)
+    # Stitching off: with it, the lone detection at the same bearing is re-identified (stitching tests).
+    config = OfflineSourceTrackLinkingConfig(max_link_gap_seconds=3.0, stitching=TrackFragmentStitchingConfig(enabled=False))
     detections = [_detection(0, 0.5, 10.0), _detection(1, 1.5, 10.0), _detection(8, 10.0, 10.0)]
     linked = link_offline_source_tracks(_result(detections), config)
     assert len(linked.confirmed_tracks) == 1
