@@ -19,6 +19,7 @@ Pure and synchronous (NumPy); callers run it in an executor.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,6 +42,9 @@ from minimappr.object_render.types import (
 from minimappr.spatial_audio.linear_atob import atob_foa
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
+
+# (residual_microphone_signals, sample_rate_hz, microphone_positions_m) -> (4, n) AmbiX bed.
+ResidualBedEncoder = Callable[[NDArray[np.float32], int, NDArray[np.float64]], NDArray[np.float32]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,8 +158,13 @@ def render_single_node_objects(
     settings: SingleNodeObjectRenderSettings = DEFAULT_SINGLE_NODE_OBJECT_RENDER_SETTINGS,
     extractor: MultiSourceExtractor | None = None,
     extractor_tuning: LcmvExtractorTuning | None = None,
+    residual_bed_encoder: ResidualBedEncoder | None = None,
 ) -> SingleNodeObjectRender:
-    """Extract all stems, A-to-B the microphone-domain residual, resample trajectories."""
+    """Extract all stems, A-to-B the microphone-domain residual, resample trajectories.
+
+    ``residual_bed_encoder`` replaces the whole-signal ``atob_foa`` call (R13 passes a
+    chunked, memmap-backed equivalent so long sessions stay memory-bounded).
+    """
     signals = np.asarray(microphone_signals, dtype=np.float32)
     positions = np.asarray(microphone_positions_node_local_m, dtype=np.float64)
     resolved_extractor = extractor or LcmvMultiSourceExtractor(extraction_config, extractor_tuning)
@@ -167,12 +176,15 @@ def render_single_node_objects(
         microphone_positions_node_local_m=positions,
         trajectories=tuple(trajectories),
     )
-    residual_bed = atob_foa(
-        extraction.residual_microphone_signals,
-        int(sample_rate_hz),
-        block_size=settings.bed_atob_block_size,
-        mic_positions_m=positions,
-    )
+    if residual_bed_encoder is None:
+        residual_bed = atob_foa(
+            extraction.residual_microphone_signals,
+            int(sample_rate_hz),
+            block_size=settings.bed_atob_block_size,
+            mic_positions_m=positions,
+        )
+    else:
+        residual_bed = residual_bed_encoder(extraction.residual_microphone_signals, int(sample_rate_hz), positions)
     block_times = direction_block_times_ns(
         signals.shape[1], int(sample_rate_hz), int(start_time_ns), settings.direction_block_samples
     )

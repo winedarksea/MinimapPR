@@ -1,5 +1,13 @@
 """Pull the captured multichannel window for a session and describe its sources.
 
+Where the audio comes from is decided at stop (R10, ``record.render_audio_source``)
+and is never substituted silently:
+
+* ``capture_buffer``: the session's complete in-memory mirror (short sessions).
+* ``raw_store``: the R6 per-node raw store (the mirror is incomplete or gone,
+  and always for re-render), streamed into a scratch-dir memmap
+  (``raw_store_audio_source``).
+
 IAMF recording is the only raw-audio disk exception; the real-time ingest/DSP
 path stays memory-only.
 """
@@ -7,6 +15,7 @@ path stays memory-only.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any, Optional
 
 import numpy as np
@@ -14,11 +23,53 @@ from numpy.typing import NDArray
 
 from minimappr.core.capture_session import CaptureSessionRecord
 from minimappr.core.capture_write_through import CaptureRenderAudioSource
+from minimappr.object_render.cross_node_alignment import NodeTimeQualitySummary
+from minimappr.recording_render.node_render_audio import NodeRenderAudio
+from minimappr.recording_render.raw_store_audio_source import (
+    read_node_audio_from_raw_store,
+    resolve_raw_store_node_id,
+)
 from minimappr.recording_render.render_types import RecordingSource
+from minimappr.recording_render.sensor_identifiers import _node_id_from_sensor_id
+
+RENDER_SCRATCH_DIRECTORY_NAME = "render_scratch"
 
 
-class RawStoreRenderNotWiredError(RuntimeError):
-    """The session's audio is only complete in its raw store, which this render cannot read yet."""
+async def load_session_listener_audio(
+    record: CaptureSessionRecord,
+    multi_sensor_buffer: Optional[Any],  # minimappr.core.audio_buffer.MultiSensorBuffer
+    start_ns: int,
+    end_ns: int,
+    *,
+    scratch_dir: Path,
+) -> tuple[NodeRenderAudio, NodeTimeQualitySummary | None]:
+    """The recording node's audio for [start_ns, end_ns] from the source chosen at stop."""
+    if record.render_audio_source == CaptureRenderAudioSource.RAW_STORE.value:
+        if record.raw_store_path is None:
+            raise RuntimeError(f"session {record.session_id} must render from its raw store, but has none")
+        node_id = resolve_raw_store_node_id(record.raw_store_path, record.stream_key)
+        return await asyncio.to_thread(
+            read_node_audio_from_raw_store,
+            record.raw_store_path,
+            node_id,
+            start_time_ns=start_ns,
+            end_time_ns=end_ns,
+            scratch_dir=scratch_dir,
+        )
+    channels, sample_rate_hz, sync_diag = await _extract_from_capture_buffer(record, multi_sensor_buffer, start_ns, end_ns)
+    audio = NodeRenderAudio(
+        node_id=_node_id_from_sensor_id(record.stream_key),
+        samples=np.asarray(channels, dtype=np.float32),
+        # The mirror reports coverage per channel only as ratios (sync_diag); it is
+        # complete by construction when this source is chosen.
+        coverage=np.ones(int(channels.shape[1]), dtype=np.bool_),
+        sample_rate_hz=int(sample_rate_hz),
+        start_time_ns=int(start_ns),
+        channel_sensor_ids=tuple(record.channel_sensor_ids),
+        audio_source=CaptureRenderAudioSource.CAPTURE_BUFFER.value,
+        diagnostics={"capture_buffer": sync_diag},
+    )
+    return audio, None
 
 
 async def extract_capture_audio(
@@ -29,32 +80,45 @@ async def extract_capture_audio(
 ) -> tuple[NDArray[np.float32], int, dict]:
     """Return (channels, capture_rate_hz, sync_diagnostics) for [start_ns, end_ns].
 
-    IAMF recording is the only raw-audio disk exception. The real-time Rust
-    ingest/DSP path remains memory-only, so Rust journal extraction is not
-    available here.
-
-    A session whose ``render_audio_source`` is ``raw_store`` (the in-memory
-    mirror is incomplete, or gone) fails loudly: reading the raw store is R13's
-    wiring, and neither the truncated mirror nor the live rolling buffer may
-    stand in for it. The session fails with its raw store kept for re-render.
+    Raw-store sessions are read into ``<work_dir>/render_scratch``.
     """
     if record.render_audio_source == CaptureRenderAudioSource.RAW_STORE.value:
-        raise RawStoreRenderNotWiredError(
-            f"session {record.session_id} must render from its raw store ({record.raw_store_path}); "
-            "raw-store rendering is not wired yet, raw audio kept for re-render"
+        audio, _ = await load_session_listener_audio(
+            record, multi_sensor_buffer, start_ns, end_ns, scratch_dir=record.work_dir / RENDER_SCRATCH_DIRECTORY_NAME
         )
+        coverage_ratio = 1.0 - audio.uncovered_sample_count / max(audio.sample_count, 1)
+        diag = {
+            "requested_start_ns": start_ns,
+            "requested_end_ns": end_ns,
+            "actual_audio_start_ns": start_ns,
+            "actual_audio_end_ns": end_ns,
+            "capture_rate_hz": audio.sample_rate_hz,
+            "n_samples": audio.sample_count,
+            "source": CaptureRenderAudioSource.RAW_STORE.value,
+            "coverage_ratio": coverage_ratio,
+            "coverage_warnings": [] if audio.uncovered_sample_count == 0 else [
+                f"raw store has {audio.uncovered_sample_count} uncovered samples (zeros, gap-faded)"
+            ],
+            **audio.diagnostics,
+        }
+        return audio.samples, audio.sample_rate_hz, diag
+    return await _extract_from_capture_buffer(record, multi_sensor_buffer, start_ns, end_ns)
+
+
+async def _extract_from_capture_buffer(
+    record: CaptureSessionRecord,
+    multi_sensor_buffer: Optional[Any],
+    start_ns: int,
+    end_ns: int,
+) -> tuple[NDArray[np.float32], int, dict]:
     if record.capture_audio_buffer is not None:
         capture_buf = record.capture_audio_buffer
         sensor_ids = record.channel_sensor_ids
-        return await asyncio.to_thread(
-            capture_buf.extract_range, sensor_ids, start_ns, end_ns
-        )
+        return await asyncio.to_thread(capture_buf.extract_range, sensor_ids, start_ns, end_ns)
     if record.use_python_ingest and multi_sensor_buffer is not None:
-        return await multi_sensor_buffer.extract_range(
-            record.channel_sensor_ids, start_ns, end_ns
-        )
+        return await multi_sensor_buffer.extract_range(record.channel_sensor_ids, start_ns, end_ns)
     raise RuntimeError(
-        "IAMF capture requires the dedicated recording buffer; Rust raw journal extraction is disabled"
+        "IAMF capture requires the dedicated recording buffer or a raw store; Rust raw journal extraction is disabled"
     )
 
 
@@ -67,12 +131,7 @@ def _build_recording_source_inventory(
     start_ns: int,
     end_ns: int,
 ) -> list[RecordingSource]:
-    """Describe timestamped sources available to the offline render.
-
-    v1 renders the Ambisonic scene from the primary Sirith stream. The inventory
-    keeps the interface explicit so cross-node object beamforming can add more
-    entries without changing the IAMF export contract.
-    """
+    """Describe timestamped sources available to the offline render (primary stream)."""
     requested_duration_s = max((end_ns - start_ns) / 1_000_000_000.0, 1e-9)
     observed_duration_s = n_samples / max(sample_rate_hz, 1)
     return [

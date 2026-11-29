@@ -16,7 +16,7 @@ from minimappr.core.capture_audio_buffer import IncompleteInMemoryCaptureError
 from minimappr.core.capture_session import CaptureSessionManager, CaptureStartRequest, CaptureState
 from minimappr.core.capture_session_rows import capture_session_record_from_row
 from minimappr.core.capture_write_through import CaptureWriteThroughConfig
-from minimappr.recording_render.audio_extraction import RawStoreRenderNotWiredError, extract_capture_audio
+from minimappr.recording_render.audio_extraction import extract_capture_audio
 from minimappr.recording_store import RawRecordingStoreReader, RawRecordingStoreWriter, RawStoreWriterConfig
 from minimappr.storage.db import Storage
 
@@ -138,11 +138,15 @@ async def test_session_past_in_memory_bound_is_complete_on_disk_and_auto_stops(t
     assert completeness.samples_beyond_bound > 0
     with pytest.raises(IncompleteInMemoryCaptureError):
         capture_buffer_seen[0].extract_range(SENSOR_IDS, T0_NS, T0_NS + int(cap_seconds * 1e9))
-    # The render pipeline's audio step refuses too, even with the mirror re-attached (R13 reads the raw store).
+    # The render pipeline reads the raw store instead, even with the mirror re-attached (R13).
     record.capture_audio_buffer = capture_buffer_seen[0]
-    with pytest.raises(RawStoreRenderNotWiredError, match="raw audio kept"):
-        await extract_capture_audio(record, None, T0_NS, T0_NS + int(cap_seconds * 1e9))
+    channels, rate, diag = await extract_capture_audio(record, None, T0_NS, T0_NS + int(cap_seconds * 1e9))
     record.capture_audio_buffer = None
+    assert rate == SAMPLE_RATE_HZ and diag["source"] == "raw_store"
+    assert channels.shape[1] == int(round(cap_seconds * SAMPLE_RATE_HZ))
+    full = np.concatenate(written_frames, axis=1)[:, : channels.shape[1]]
+    fade = 240  # R6 fades 5 ms into the timeline start (an uncovered edge)
+    assert np.array_equal(np.asarray(channels)[:, fade:], full[:, fade:])
 
     node = RawRecordingStoreReader(record.raw_store_path).open_node(NODE_ID)
     read_back = list(node.iter_frames())

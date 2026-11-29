@@ -35,6 +35,7 @@ from minimappr.recording_render.ffmpeg_iamf import (
 )
 from minimappr.recording_render.pipeline import IamfPipeline
 from minimappr.object_render.listener_frame_trajectories import NodePose
+from minimappr.recording_render.recording_trajectory_sources import RecordingTrajectorySourcePolicy
 from minimappr.recording_render.render_types import OUTPUT_RATE_HZ
 from minimappr.recording_render.trajectories import (
     ACTIVITY_SOURCE_PADDED_SAMPLE_SPAN,
@@ -106,26 +107,6 @@ def _assert_two_element_iamf_groups(groups: list[dict]) -> None:
     assert mix_group["nb_streams"] == 5, mix_group
     submix = mix_group["components"][0]["subcomponents"][1]
     assert submix["nb_elements"] == 2, submix
-    layout = submix["pieces"][-1]
-    assert "integrated_loudness" in layout, submix
-    assert "digital_peak" in layout, submix
-
-
-def _assert_scene_only_iamf_groups(groups: list[dict]) -> None:
-    """Assert ffprobe stream_groups describe the interim object-render layout:
-    one 4-channel SCENE_BASED (ambisonic) element carrying the residual bed with
-    every object panned in, and a Mix Presentation with loudness_info.
-    """
-    element_groups = [g for g in groups if g["type"] == "IAMF Audio Element"]
-    mix_groups = [g for g in groups if g["type"] == "IAMF Mix Presentation"]
-    assert len(element_groups) == 1, groups
-    assert len(mix_groups) == 1, groups
-    scene_group = element_groups[0]
-    assert scene_group["components"][0]["audio_element_type"] == 1, scene_group
-    assert scene_group["nb_streams"] == 4, scene_group
-    assert scene_group["components"][0]["subcomponents"][0]["channel_layout"] == "ambisonic 1"
-    submix = mix_groups[0]["components"][0]["subcomponents"][1]
-    assert submix["nb_elements"] == 1, submix
     layout = submix["pieces"][-1]
     assert "integrated_loudness" in layout, submix
     assert "digital_peak" in layout, submix
@@ -581,76 +562,32 @@ class TestIamfPipelineE2E:
 
     @pytest.mark.asyncio
     async def test_full_pipeline_with_python_buffer(self, work_dir: Path, artifacts_dir: Path):
-        """Run IamfPipeline.run() end-to-end with synthetic audio in a MultiSensorBuffer."""
+        """IamfPipeline.run() end to end from a MultiSensorBuffer: third-order exports + manifest."""
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
-
         start_ns = time.time_ns()
         await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
-
-        # Pin the buffer so extraction works.
         buffer.pin("test_session", start_ns)
-
         record = _make_session_record(
-            session_id="e2e_test_session",
-            work_dir=work_dir,
-            start_ns=start_ns,
-            end_ns=end_ns,
-            sensor_ids=sensor_ids,
+            session_id="e2e_test_session", work_dir=work_dir, start_ns=start_ns, end_ns=end_ns, sensor_ids=sensor_ids
         )
-
-        # Patch ARTIFACTS_DIR so the pipeline writes to our temp dir.
-        import minimappr.recording_render.pipeline as iamf_mod
-        original_artifacts_dir = iamf_mod.ARTIFACTS_DIR
-        iamf_mod.ARTIFACTS_DIR = artifacts_dir
-
-        storage = _StubStorage()
-        pipeline = IamfPipeline(
-            sidecar_url=None,
-            db_storage=storage,
-            multi_sensor_buffer=buffer,
-        )
-
-        async def _fake_rust_encoder(
-            self,
-            bed_path: Path,
-            object_path: Path | None,
-            positions_path: Path,
-            output_iamf_path: Path,
-            bed_loudness,
-            object_loudness,
-        ) -> bytes:
-            await _encode_iamf_ffmpeg(
-                bed_path,
-                object_path,
-                output_iamf_path,
-                bed_loudness,
-                object_loudness,
-            )
-            return output_iamf_path.read_bytes()
-
-        monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(IamfPipeline, "_encode_iamf_rust", _fake_rust_encoder)
-
+        pipeline = IamfPipeline(sidecar_url=None, db_storage=_StubStorage(), multi_sensor_buffer=buffer)
         try:
-            await pipeline.run(record)
+            outcome = await pipeline.run(record)
         finally:
-            monkeypatch.undo()
-            iamf_mod.ARTIFACTS_DIR = original_artifacts_dir
             buffer.unpin("test_session")
 
-        # Verify the pipeline completed successfully.
         assert record.error is None, f"Pipeline failed: {record.error}"
-
-        # Verify ambix.wav was written (intermediate, may be cleaned up).
-        # The final artifact should be in the artifacts dir.
-        iamf_files = list(artifacts_dir.glob("*_audio.iamf"))
-        assert len(iamf_files) >= 1, f"Expected IAMF file in {artifacts_dir}, found: {list(artifacts_dir.iterdir())}"
-
-        # Verify the IAMF file is non-empty.
-        iamf_path = iamf_files[0]
-        assert iamf_path.stat().st_size > 0, "IAMF file is empty"
+        assert outcome is not None and record.manifest_path is not None and record.manifest_path.is_file()
+        for export_format in ("adm", "ambix", "stems", "trajectories"):
+            assert record.render_status[export_format] == "completed", (export_format, record.render_errors)
+        assert "raw" not in record.render_status  # no raw store: that status belongs to the write-through
+        with wave.open(str(record.ambix_path), "rb") as w:
+            assert w.getnchannels() == 16
+        if shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None:
+            assert record.render_status["iamf"] == "completed", record.render_errors
+            assert record.iamf_path is not None and record.iamf_path.stat().st_size > 0
 
     @pytest.mark.asyncio
     async def test_full_pipeline_keeps_every_object_stem_and_summary(
@@ -658,109 +595,75 @@ class TestIamfPipelineE2E:
         work_dir: Path,
         artifacts_dir: Path,
     ):
-        """Each live track becomes its own stem; the summary records tier and provenance."""
+        """Live-track policy: each live track becomes its own stem; the summary records tier and provenance."""
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
-
         start_ns = time.time_ns()
         await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
         buffer.pin("test_session_object", start_ns)
-
         record = _make_session_record(
-            session_id="e2e_object_session",
-            work_dir=work_dir,
-            start_ns=start_ns,
-            end_ns=end_ns,
-            sensor_ids=sensor_ids,
+            session_id="e2e_object_session", work_dir=work_dir, start_ns=start_ns, end_ns=end_ns, sensor_ids=sensor_ids
         )
         pipeline = IamfPipeline(
             sidecar_url=None,
             db_storage=_StubStorageWithTrack(start_ns, end_ns),
             multi_sensor_buffer=buffer,
             artifact_dir=artifacts_dir,
+            trajectory_policy=RecordingTrajectorySourcePolicy.LIVE_TRACK,
         )
         try:
-            summary = await pipeline.run(record)
+            outcome = await pipeline.run(record)
         finally:
             buffer.unpin("test_session_object")
 
-        assert summary is not None
-        assert list(summary.stem_paths) == ["trk-review"]
-        with wave.open(str(summary.stem_paths["trk-review"]), "rb") as w:
+        assert outcome is not None
+        assert list(outcome.exports.stem_paths) == ["trk-review"]
+        with wave.open(str(outcome.exports.stem_paths["trk-review"]), "rb") as w:
             assert w.getnchannels() == 1
             assert w.getframerate() == SAMPLE_RATE
             assert w.getnframes() > 0
-        payload = json.loads(summary.summary_path.read_text())
-        assert payload["microphone_geometry_source"] == "registered_sensor_offsets"
+        payload = json.loads(outcome.summary_path.read_text())
+        assert payload["single_node"]["microphone_geometry_source"] == "registered_sensor_offsets"
         assert payload["trajectory_sources"]["trk-review"]["positions"] == TRACK_SOURCE_DETECTION_WAYPOINTS
-        (entry,) = payload["objects"]
+        assert payload["render_context"]["trajectory_provider"] == "live_track"
+        (entry,) = payload["single_node"]["objects"]
         assert entry["covariance_tier"] in {"target_silent_frames", "target_silent_frames_leak_robust", "spatially_white"}
         assert entry["dropped_nulls"] == []
         assert sum(entry["direction_provenance_counts"].values()) > 0
-        # The one-slot object WAV is gone; every object lives in the stems + positions sidecar.
-        assert record.object_path is None
-        positions_files = list(artifacts_dir.glob("*_object_positions.json"))
-        assert len(positions_files) == 1
-        positions = json.loads(positions_files[0].read_text())
-        assert [obj["source_id"] for obj in positions["objects"]] == ["trk-review"]
-        assert positions["objects"][0]["listener_azimuth_deg"][0] == pytest.approx(0.0, abs=1e-6)
-        assert len(list(artifacts_dir.glob("*_audio.iamf"))) == 1
+        # The one-slot object WAV is gone; every object lives in the stems + trajectory files.
+        assert record.object_path is None and record.positions_path is None
+        document = json.loads(outcome.exports.trajectory_paths["trk-review"].read_text())
+        assert document["direction_samples"][0]["listener_azimuth_deg"] == pytest.approx(0.0, abs=1e-6)
+        assert record.object_count == 1
 
     @pytest.mark.asyncio
-    async def test_full_pipeline_produces_scene_iamf_and_muxed_mp4(
+    async def test_full_pipeline_produces_third_order_iamf_and_mp4(
         self,
         work_dir: Path,
         artifacts_dir: Path,
     ):
-        """Objects are panned into the first-order scene: the IAMF carries one
-        4-stream ambisonic element, and the MP4 mux keeps it."""
+        """Objects are encoded into the third-order scene: the IAMF and its MP4 carry one
+        16-stream ``ambisonic 3`` element (R13; video muxing with third-order IAMF is a follow-up)."""
         if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
             pytest.skip("ffmpeg/ffprobe not installed")
+        from minimappr.recording_render.ffmpeg_third_order_iamf import probe_iamf_audio_element_layouts
 
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
-
         start_ns = time.time_ns()
         await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
         buffer.pin("test_session_rust", start_ns)
-
         record = _make_session_record(
-            session_id="e2e_rust_session",
-            work_dir=work_dir,
-            start_ns=start_ns,
-            end_ns=end_ns,
-            sensor_ids=sensor_ids,
+            session_id="e2e_rust_session", work_dir=work_dir, start_ns=start_ns, end_ns=end_ns, sensor_ids=sensor_ids
         )
-
-        video_path = work_dir / "video.mp4"
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                f"testsrc2=size=320x240:rate=30:duration={DURATION_S}",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                str(video_path),
-            ],
-            check=True,
-        )
-        record.video_path = video_path
-
         pipeline = IamfPipeline(
             sidecar_url=None,
             db_storage=_StubStorageWithTrack(start_ns, end_ns),
             multi_sensor_buffer=buffer,
             artifact_dir=artifacts_dir,
+            trajectory_policy=RecordingTrajectorySourcePolicy.LIVE_TRACK,
         )
         try:
             await pipeline.run(record)
@@ -768,46 +671,9 @@ class TestIamfPipelineE2E:
             buffer.unpin("test_session_rust")
 
         assert record.error is None, f"Pipeline failed: {record.error}"
-
-        iamf_files = list(artifacts_dir.glob("*_audio.iamf"))
-        assert len(iamf_files) == 1
-        iamf_probe = subprocess.run(
-            [
-                "ffprobe",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-show_stream_groups",
-                "-of",
-                "json",
-                str(iamf_files[0]),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert iamf_probe.returncode == 0, iamf_probe.stderr
-        assert iamf_probe.stderr == ""
-        _assert_scene_only_iamf_groups(json.loads(iamf_probe.stdout)["stream_groups"])
-
-        mp4_files = list(artifacts_dir.glob("*_youtube.mp4"))
-        assert len(mp4_files) == 1
-        mp4_probe = subprocess.run(
-            [
-                "ffprobe",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-show_stream_groups",
-                "-of",
-                "json",
-                str(mp4_files[0]),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert mp4_probe.returncode == 0, mp4_probe.stderr
-        assert mp4_probe.stderr == ""
-        _assert_scene_only_iamf_groups(json.loads(mp4_probe.stdout)["stream_groups"])
+        assert record.iamf_path.suffix == ".iamf" and record.youtube_path.suffix == ".mp4"
+        for path in (record.iamf_path, record.youtube_path):
+            assert ("ambisonic 3", 16) in await probe_iamf_audio_element_layouts(path), path
 
     @pytest.mark.asyncio
     async def test_ambisonics_only_pipeline(self, work_dir: Path, artifacts_dir: Path):
