@@ -2,9 +2,11 @@
 
 Same paths and response shapes as before. ``/api/v1/capture/*`` is the raw
 capture API; ``/api/v1/recordings*`` adapts it to the frontend's
-RecordingSession / RecordingLibraryEntry shapes. Downstream packages (R12:
-downloads for adm/ambix/iamf/stems/trajectories/raw and the re-render route)
-extend this router; ``main.py`` only includes it.
+RecordingSession / RecordingLibraryEntry shapes. Object-recording
+exports (R12: manifest, ``/download/{format}`` for adm/ambix/iamf/stems/
+trajectories/raw, render status, re-render) live in
+``api/recording_export_routes.py`` and are included below; ``main.py`` only
+includes this router.
 
 Session length is capped by ``object_recording_max_duration_seconds``
 (``Settings.object_recording_config().max_duration_seconds``); calibration
@@ -24,6 +26,7 @@ from minimappr.api.capture_route_support import (
     capture_pipeline_available,
     capture_pipeline_unavailable_reason,
 )
+from minimappr.api.recording_export_routes import recording_export_router
 from minimappr.api.recording_session_views import (
     broadcast_recording_status,
     capture_state_to_recording_status,
@@ -487,3 +490,5 @@ async def recordings_download(session_id: str, format: str = Query(...), request
         raise HTTPException(status_code=400, detail=f"Unknown format: {format}. Use ambisonics, object, iamf, visual, or video.")
 
 
+# Object-recording exports (manifest, per-format downloads, render status, re-render).
+recording_router.include_router(recording_export_router)
