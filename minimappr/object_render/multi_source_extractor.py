@@ -348,3 +348,13 @@ def _validate_inputs(node_id, signals, geometry, trajectories, components) -> No
     for name, component in components.items():
         if name == "" or np.shape(component) != signals.shape:
             raise ValueError(f"component {name!r} must be non-empty-named with shape {signals.shape}")
+
+
+def scoreboard_separator(mixture: np.ndarray, ground_truth) -> dict[str, np.ndarray]:
+    """Separation-scoreboard entry point (``lcmv_multi_source_extractor``, M5 registry):
+    ``SceneSeparator(mixture, SeparationSceneGroundTruth) -> {source_id: estimate}`` using the
+    ground-truth trajectories and the default ``ObjectExtractionConfig``. The adapter is imported
+    lazily so the production extractor never depends on ``minimappr.sim``-shaped inputs."""
+    from minimappr.object_render.separation_scoreboard_adapter import lcmv_scoreboard_separation
+
+    return lcmv_scoreboard_separation(mixture, ground_truth)

@@ -334,9 +334,7 @@
    "target_solo_seconds": 2.32
   }
  ],
- "unavailable_separators": {
-  "lcmv_multi_source_extractor": "lcmv_multi_source_extractor: cannot import minimappr.object_render.multi_source_extractor (No module named 'minimappr.object_render.multi_source_extractor')"
- },
+ "unavailable_separators": {},
  "reports": [
   {
    "schema_version": 1,
@@ -659,6 +657,88 @@
      "sdr_db": 2.2250842896486005,
      "sir_db": 2.7649816008005548,
      "sar_db": 13.391202786010798,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_two_birds_015deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_015deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 26.634670419204646,
+     "sdr_db": 26.634670419204646,
+     "sir_db": 57.849145594276976,
+     "sar_db": 26.637962285752575,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_015deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 26.661258527416777,
+     "sdr_db": 26.661258527416777,
+     "sir_db": 50.323893419375125,
+     "sar_db": 26.680025344033062,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_two_birds_015deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_015deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 27.545736099938146,
+     "sdr_db": 27.545736099938075,
+     "sir_db": 58.39399802202213,
+     "sar_db": 27.54931624002176,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_015deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 27.438490278199552,
+     "sdr_db": 27.43849027819964,
+     "sir_db": 54.50304707693913,
+     "sar_db": 27.447051538300396,
      "distortion_filter_taps": 1,
      "residual_counted_as_interference": true,
      "undefined_reason": null,
@@ -996,6 +1076,88 @@
   },
   {
    "schema_version": 1,
+   "scene_id": "sep_two_birds_030deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_030deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 32.54963192671867,
+     "sdr_db": 32.54963192671866,
+     "sir_db": 57.78291946044084,
+     "sar_db": 32.56267404566158,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_030deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 32.20540871350884,
+     "sdr_db": 32.20540871350884,
+     "sir_db": 50.60613069909482,
+     "sar_db": 32.268668653726834,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_two_birds_030deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_030deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 33.30166997042559,
+     "sdr_db": 33.30166997042561,
+     "sir_db": 58.54381502635042,
+     "sar_db": 33.31468432884209,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_030deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 33.32474975294927,
+     "sdr_db": 33.32474975294926,
+     "sir_db": 53.68117860488589,
+     "sar_db": 33.364961276095485,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
    "scene_id": "sep_two_birds_060deg",
    "separator_name": "passthrough_reference_mic",
    "results": [
@@ -1324,6 +1486,88 @@
   },
   {
    "schema_version": 1,
+   "scene_id": "sep_two_birds_060deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_060deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 32.08804502299407,
+     "sdr_db": 32.08804502299407,
+     "sir_db": 58.02848445421961,
+     "sar_db": 32.09912559126639,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_060deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 32.79670787794154,
+     "sdr_db": 32.79670787794154,
+     "sir_db": 50.64623773794317,
+     "sar_db": 32.86859398482301,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_two_birds_060deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_060deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 32.37708040023042,
+     "sdr_db": 32.37708040023044,
+     "sir_db": 59.12835393511883,
+     "sar_db": 32.38627149111564,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_060deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 33.55047535382496,
+     "sdr_db": 33.550475353824794,
+     "sir_db": 53.59894605185634,
+     "sar_db": 33.593655516372365,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
    "scene_id": "sep_two_birds_120deg",
    "separator_name": "passthrough_reference_mic",
    "results": [
@@ -1643,6 +1887,88 @@
      "sdr_db": 14.30906507783136,
      "sir_db": 17.184008862272265,
      "sar_db": 17.54135004344687,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_two_birds_120deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_120deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 29.78508144928858,
+     "sdr_db": 29.78508144928858,
+     "sir_db": 58.605544155281436,
+     "sar_db": 29.790789382658012,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_120deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 32.70118845862104,
+     "sdr_db": 32.70118845862104,
+     "sir_db": 51.77255733007254,
+     "sar_db": 32.755336434400554,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_two_birds_120deg",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_two_birds_120deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 29.850382764952816,
+     "sdr_db": 29.85038276495288,
+     "sir_db": 60.571447836450744,
+     "sar_db": 29.85406669089584,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_two_birds_120deg",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 33.13860418423297,
+     "sdr_db": 33.13860418423332,
+     "sir_db": 57.86974832135459,
+     "sar_db": 33.15324657108332,
      "distortion_filter_taps": 1,
      "residual_counted_as_interference": true,
      "undefined_reason": null,
@@ -2116,6 +2442,122 @@
   },
   {
    "schema_version": 1,
+   "scene_id": "sep_three_birds",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_three_birds",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 28.84516294423715,
+     "sdr_db": 28.84516294423715,
+     "sir_db": 56.9990463241607,
+     "sar_db": 28.851820183188806,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_three_birds",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 28.138472250490135,
+     "sdr_db": 28.138472250490135,
+     "sir_db": 43.0767629450881,
+     "sar_db": 28.280270436563136,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_three_birds",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "wtsp-1",
+     "label": "White-throated Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 28.65586514391095,
+     "sdr_db": 28.65586514391095,
+     "sir_db": 43.04609597869812,
+     "sar_db": 28.817065579624735,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_three_birds",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_three_birds",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 28.99267036075898,
+     "sdr_db": 28.99267036075909,
+     "sir_db": 58.77698414275143,
+     "sar_db": 28.997242592896903,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_three_birds",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 28.637611419590115,
+     "sdr_db": 28.637611419590108,
+     "sir_db": 43.35396542183865,
+     "sar_db": 28.786948698673164,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_three_birds",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "wtsp-1",
+     "label": "White-throated Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 29.052328466610227,
+     "sdr_db": 29.05232846661033,
+     "sir_db": 43.143951140796474,
+     "sar_db": 29.225213104466125,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
    "scene_id": "sep_same_species_pair",
    "separator_name": "passthrough_reference_mic",
    "results": [
@@ -2444,6 +2886,88 @@
   },
   {
    "schema_version": 1,
+   "scene_id": "sep_same_species_pair",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_same_species_pair",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "wtsp-1",
+     "label": "White-throated Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 34.20079617549049,
+     "sdr_db": 34.20079617549049,
+     "sir_db": 54.567132797023525,
+     "sar_db": 34.24091225137755,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_same_species_pair",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "wtsp-2",
+     "label": "White-throated Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 33.837414363224994,
+     "sdr_db": 33.837414363224994,
+     "sir_db": 54.420530845549244,
+     "sar_db": 33.87556984353712,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_same_species_pair",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_same_species_pair",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "wtsp-1",
+     "label": "White-throated Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 35.95744220526965,
+     "sdr_db": 35.95744220526961,
+     "sir_db": 57.64095234674437,
+     "sar_db": 35.987023756047996,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_same_species_pair",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "wtsp-2",
+     "label": "White-throated Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 35.26837982876301,
+     "sdr_db": 35.268379828762896,
+     "sir_db": 58.56559280831231,
+     "sar_db": 35.288760107116126,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
    "scene_id": "sep_bird_diffuse_ambient",
    "separator_name": "passthrough_reference_mic",
    "results": [
@@ -2627,6 +3151,54 @@
      "sdr_db": 17.233354117219527,
      "sir_db": 22.808853340795608,
      "sar_db": 18.664543720061147,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_bird_diffuse_ambient",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "chsp-1",
+     "label": "Chipping Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 15.693690392152504,
+     "sdr_db": 15.693690392152504,
+     "sir_db": 26.368729538386162,
+     "sar_db": 16.092358577232638,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_bird_diffuse_ambient",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_bird_diffuse_ambient",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "chsp-1",
+     "label": "Chipping Sparrow",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 16.38859655550743,
+     "sdr_db": 16.38859655550749,
+     "sir_db": 29.213234906788315,
+     "sar_db": 16.626557900630964,
      "distortion_filter_taps": 1,
      "residual_counted_as_interference": true,
      "undefined_reason": null,
@@ -2955,6 +3527,88 @@
      "sdr_db": 13.037154292453163,
      "sir_db": 15.586304816134788,
      "sar_db": 16.681816460987392,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_moving_and_perched",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_moving_and_perched",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 24.216116961372393,
+     "sdr_db": 24.216116961372393,
+     "sir_db": 44.60259710724651,
+     "sar_db": 24.256181936164335,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_moving_and_perched",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "full",
+     "si_sdr_db": 33.25435573869512,
+     "sdr_db": 33.25435573869512,
+     "sir_db": 51.42299147557348,
+     "sar_db": 33.32110648149576,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    }
+   ]
+  },
+  {
+   "schema_version": 1,
+   "scene_id": "sep_moving_and_perched",
+   "separator_name": "lcmv_multi_source_extractor",
+   "results": [
+    {
+     "scene_id": "sep_moving_and_perched",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "amro-1",
+     "label": "American Robin",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 24.19864419949494,
+     "sdr_db": 24.19864419949505,
+     "sir_db": 44.55094797450906,
+     "sar_db": 24.239027781987165,
+     "distortion_filter_taps": 1,
+     "residual_counted_as_interference": true,
+     "undefined_reason": null,
+     "silent_interferers_excluded": 0
+    },
+    {
+     "scene_id": "sep_moving_and_perched",
+     "separator_name": "lcmv_multi_source_extractor",
+     "source_id": "scta-1",
+     "label": "Scarlet Tanager",
+     "node_id": "tetra-a",
+     "reference_channel": 0,
+     "band_label": "2000-8000Hz",
+     "si_sdr_db": 33.787562111768366,
+     "sdr_db": 33.787562111768295,
+     "sir_db": 55.783638381593626,
+     "sar_db": 33.815087446108635,
      "distortion_filter_taps": 1,
      "residual_counted_as_interference": true,
      "undefined_reason": null,
