@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from http import HTTPStatus
 import json
 import logging
 import urllib.parse
@@ -58,6 +59,8 @@ class LiveEventRelayClient:
         self.republish_error_count = 0
         self.ingest_restart_count = 0
         self.last_error: str | None = None
+        # One warning per streak of 404s, re-armed by a successful handshake.
+        self._warned_relay_not_served = False
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -90,11 +93,26 @@ class LiveEventRelayClient:
                 self.last_error = "ingest closed the live event stream"
             except asyncio.CancelledError:
                 raise
+            except httpx.HTTPStatusError as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                if exc.response.status_code == HTTPStatus.NOT_FOUND and not self._warned_relay_not_served:
+                    # This process stopped polling stored detections/tracks for the
+                    # relay; a 404 means ingest is not serving it (different
+                    # live_track_publishing_enabled, or not restarted after a PATCH),
+                    # so live clients get nothing until both processes agree.
+                    self._warned_relay_not_served = True
+                    logger.warning(
+                        "live event relay is not served by ingest (%s): live detections and tracks "
+                        "will not reach WebSocket clients until both processes run with "
+                        "live_track_publishing_enabled",
+                        self.stream_url(),
+                    )
             except Exception as exc:  # noqa: BLE001 - any transport failure means reconnect
                 self.last_error = f"{type(exc).__name__}: {exc}"
             finally:
                 self.connected = False
             if hello_received:
+                self._warned_relay_not_served = False
                 reconnect_backoff_seconds = self._config.client_initial_reconnect_backoff_seconds
             else:
                 self.failed_connection_attempt_count += 1

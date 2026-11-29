@@ -180,3 +180,28 @@ async def test_client_backs_off_while_ingest_is_absent(ingest_port: int) -> None
         assert client.last_error is not None
     finally:
         await client.stop()
+
+
+async def test_client_warns_once_when_ingest_does_not_serve_the_relay(caplog) -> None:
+    # The API process stops polling stored detections/tracks while the relay is on,
+    # so an ingest without the relay (settings mismatch) must not fail silently.
+    import httpx
+
+    client = LiveEventRelayClient(
+        ingest_base_url="http://127.0.0.1:9", republish=LiveEventHub().broadcast, config=FAST_RELAY_CONFIG
+    )
+
+    async def ingest_without_relay() -> bool:
+        request = httpx.Request("GET", client.stream_url())
+        response = httpx.Response(404, request=request)
+        raise httpx.HTTPStatusError("not found", request=request, response=response)
+
+    client._connect_and_consume = ingest_without_relay  # type: ignore[method-assign]
+    with caplog.at_level("WARNING", logger="minimappr.api.live_event_relay_client"):
+        client.start()
+        try:
+            await _wait_until(lambda: client.failed_connection_attempt_count >= 3, "repeated 404s")
+        finally:
+            await client.stop()
+    warnings = [record for record in caplog.records if "not served by ingest" in record.getMessage()]
+    assert len(warnings) == 1
