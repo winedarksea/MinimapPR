@@ -1,0 +1,166 @@
+"""S5 acceptance through the S3 utterance pipeline and real storage:
+two overlapping tracks -> two rows (distinct track_id + zone); no track -> one
+``node_only`` row; steered methods fan out per track and refuse direction-less rows;
+conversation ids group an exchange and split after the gap."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from minimappr.config import Settings
+from minimappr.core import speech_extraction
+from minimappr.core.speech_beam_extractors import SpeechBeamExtractorDependencies, register_speech_beam_extractors
+from minimappr.core.speech_contracts import TranscriptQuery
+from minimappr.core.speech_extraction import (
+    CachingSpeechExtractorResolver,
+    PinnedBufferClipAudioFetcher,
+    SpeechExtractorBuildContext,
+)
+from minimappr.core.speech_node_array_geometry import RegistrySpeechNodeArrayGeometryProvider
+from minimappr.core.speech_utterance_pipeline import SpeechUtterancePipeline
+from minimappr.storage.db import Storage
+from tests.speech_attribution_test_helpers import (
+    NODE_ID,
+    NS_PER_SECOND,
+    SENSOR_IDS,
+    StubNodeRegistry,
+    build_attributor,
+    make_track,
+)
+from tests.speech_pipeline_test_helpers import StubPinnedBuffer, StubSpeechToTextEngine, make_utterance
+
+ZONES = {"zone-node": (-1.0, 1.0, -1.0, 1.0), "zone-east": (2.0, 4.0, -1.0, 1.0), "zone-north": (-1.0, 1.0, 2.0, 4.0)}
+TWO_TALKERS = (make_track("trk-east", position_m=(3.0, 0.0, 1.5)), make_track("trk-north", position_m=(0.0, 3.0, 1.5)))
+
+
+@pytest.fixture
+async def storage(tmp_path: Path):
+    store = Storage(tmp_path / "speech.db")
+    await store.initialize()
+    yield store
+    await store.close()
+
+
+@pytest.fixture
+def isolated_extractor_registry(monkeypatch):
+    monkeypatch.setattr(speech_extraction, "_SPEECH_EXTRACTOR_BUILDERS", dict(speech_extraction._SPEECH_EXTRACTOR_BUILDERS))
+
+
+def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None):
+    settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **(settings_overrides or {}))
+    buffer = StubPinnedBuffer({sensor_id: 0.1 * (index + 1) for index, sensor_id in enumerate(SENSOR_IDS)})
+    engine = StubSpeechToTextEngine()
+    consumed: list = []
+
+    async def _consumer(record) -> None:
+        consumed.append(record)
+
+    pipeline = SpeechUtterancePipeline(
+        speech_config_provider=settings.speech_config,
+        attributor=build_attributor(settings=settings, tracks=tracks, zone_boxes=ZONES),
+        extractor_resolver=CachingSpeechExtractorResolver(
+            SpeechExtractorBuildContext(audio_fetcher=PinnedBufferClipAudioFetcher(buffer))
+        ),
+        stt_engine_factory=lambda: engine,
+        storage=storage,
+        buffer=buffer,
+    )
+    pipeline.add_consumer(_consumer)
+    return pipeline, buffer, engine, consumed, settings
+
+
+def _utterance(utterance_id="utt-1", start_s=10.0, duration_s=1.0):
+    return make_utterance(
+        utterance_id,
+        node_id=NODE_ID,
+        sensor_ids=SENSOR_IDS,
+        start_ns=int(start_s * NS_PER_SECOND),
+        duration_ns=int(duration_s * NS_PER_SECOND),
+        buffer_pin_id=f"pin-{utterance_id}",
+    )
+
+
+async def _rows(storage):
+    rows = (await storage.query_transcripts(TranscriptQuery())).rows
+    return tuple({**row, "zone_ids": json.loads(row["zone_ids_json"])} for row in rows)
+
+
+async def test_two_overlapping_tracks_write_two_rows_with_distinct_track_and_zone(storage, tmp_path):
+    pipeline, buffer, engine, consumed, _ = _pipeline(storage=storage, tmp_path=tmp_path, tracks=TWO_TALKERS)
+    transcript_ids = await pipeline.process_utterance_rows(_utterance())
+    assert len(transcript_ids) == 2
+    rows = await _rows(storage)
+    assert sorted((row["track_id"], tuple(row["zone_ids"]), row["attribution_tier"]) for row in rows) == [
+        ("trk-east", ("zone-east",), "track_position"),
+        ("trk-north", ("zone-north",), "track_position"),
+    ]
+    assert len(engine.calls) == 2 and len(consumed) == 2
+    assert buffer.unpinned == ["pin-utt-1"]  # one pin, released once after both extractions
+    assert pipeline.counters()["utterances_fanned_out"] == 1
+
+
+async def test_no_track_writes_one_node_only_row(storage, tmp_path):
+    pipeline, _, _, _, _ = _pipeline(storage=storage, tmp_path=tmp_path)
+    assert len(await pipeline.process_utterance_rows(_utterance())) == 1
+    (row,) = await _rows(storage)
+    assert row["attribution_tier"] == "node_only" and row["track_id"] is None
+    assert row["zone_ids"] == ["zone-node"]
+
+
+async def test_policy_applies_per_track(storage, tmp_path):
+    pipeline, _, engine, _, _ = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=TWO_TALKERS, settings_overrides={"speech_capture_deny_zone_ids": "zone-north"}
+    )
+    await pipeline.process_utterance_rows(_utterance())
+    assert [row["track_id"] for row in await _rows(storage)] == ["trk-east"]
+    assert len(engine.calls) == 1
+    assert pipeline.counters()["policy_skip_deny_zone"] == 1
+
+
+async def test_steered_method_extracts_each_row_towards_its_track(storage, tmp_path, isolated_extractor_registry):
+    pipeline, _, _, _, settings = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=TWO_TALKERS, settings_overrides={"speech_extraction_method": "lcmv_beam"}
+    )
+    register_speech_beam_extractors(
+        SpeechBeamExtractorDependencies(
+            node_geometry_provider=RegistrySpeechNodeArrayGeometryProvider(registry=StubNodeRegistry()),
+            object_recording_config_provider=settings.object_recording_config,
+        )
+    )
+    assert len(await pipeline.process_utterance_rows(_utterance())) == 2
+    rows = await _rows(storage)
+    assert {row["extraction_method"] for row in rows} == {"lcmv_beam"}
+    assert {row["track_id"] for row in rows} == {"trk-east", "trk-north"}
+
+
+async def test_steered_method_refuses_node_only_row_without_fallback(storage, tmp_path, isolated_extractor_registry):
+    pipeline, buffer, engine, _, settings = _pipeline(
+        storage=storage, tmp_path=tmp_path, settings_overrides={"speech_extraction_method": "delay_and_sum_beam"}
+    )
+    register_speech_beam_extractors(
+        SpeechBeamExtractorDependencies(
+            node_geometry_provider=RegistrySpeechNodeArrayGeometryProvider(registry=StubNodeRegistry()),
+            object_recording_config_provider=settings.object_recording_config,
+        )
+    )
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert await _rows(storage) == ()
+    assert engine.calls == [] and buffer.extract_calls == []
+    assert pipeline.counters()["extraction_failures_SpeechExtractionDirectionUnavailableError"] == 1
+    assert buffer.unpinned == ["pin-utt-1"]
+
+
+async def test_conversation_ids_group_an_exchange_and_split_after_the_gap(storage, tmp_path):
+    # One talker track in zone-east across the exchange; the last utterance follows 25 s of silence.
+    talker = make_track("trk-east", position_m=(3.0, 0.0, 1.5), first_seen_ns=0, last_seen_ns=60 * NS_PER_SECOND)
+    pipeline, _, _, _, _ = _pipeline(storage=storage, tmp_path=tmp_path, tracks=(talker,))
+    for index, start_s in enumerate((10.0, 13.0, 17.0, 43.0)):
+        await pipeline.process_utterance_rows(_utterance(f"utt-{index}", start_s=start_s, duration_s=2.0))
+    rows = await _rows(storage)
+    conversation_ids = [row["conversation_id"] for row in rows]
+    assert len(set(conversation_ids[:3])) == 1 and conversation_ids[0] is not None
+    assert conversation_ids[3] != conversation_ids[0]
+    assert (await storage.query_transcripts(TranscriptQuery(conversation_id=conversation_ids[0]))).rows[2]["utterance_start_ns"] == 17 * NS_PER_SECOND

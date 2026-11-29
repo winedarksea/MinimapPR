@@ -1,10 +1,19 @@
 """VAD-scanner utterance pipeline (C3 ``SpeechPipeline``, kind ``vad_utterance``).
 
     scanner (S1, own task) --submit_utterance--> bounded queue (drop-oldest, counted)
-      -> worker: attribute -> capture policy -> [skip: release pin, no STT/row/file]
-         -> extract from the pinned buffer window (pin released right after)
-         -> STT in a worker thread -> optional audio file (retention on only)
-         -> TranscriptRecord -> Storage.insert_transcript_record -> consumers
+      -> worker: attribute (one attribution per overlapping track, S5)
+         -> per attribution: capture policy -> [skip: no STT/row/file for it]
+         -> per captured attribution: extract from the pinned buffer window,
+            steered at its track with the utterance's other tracks as
+            interferers (pin released after the last extraction)
+         -> per extraction: STT in a worker thread -> conversation id (S5)
+            -> optional audio file (retention on only)
+            -> TranscriptRecord -> Storage.insert_transcript_record -> consumers
+
+Fan-out: two tracks overlapping one utterance give two rows (distinct
+``track_id``, zones, extraction); one track or none gives one row. Attributors
+exposing ``attribute_all`` (``TrackOverlapSpeechTrackAttributor``) drive the
+fan-out; a plain C3 ``attribute`` is treated as a one-attribution set.
 
 Nothing here runs on the ingest path: the scanner polls the buffer on its own
 schedule and hands finished utterances over through a non-blocking enqueue.
@@ -37,8 +46,10 @@ from minimappr.classifiers.speech_to_text_engines import (
     SpeechToTextResultContractError,
     checked_speech_to_text_result,
 )
+from minimappr.core.speech_beam_extractors import SceneAwareSpeechExtractor, SpeechExtractionScene
 from minimappr.core.speech_capture_policy import ZoneListSpeechCapturePolicy, decide_speech_audio_retention
 from minimappr.core.speech_config import SpeechConfig
+from minimappr.core.speech_conversation_grouping import ConversationRowKey, SpeechConversationGrouper
 from minimappr.core.speech_contracts import (
     CapturePolicyDecision,
     ExtractedSpeechAudio,
@@ -51,6 +62,7 @@ from minimappr.core.speech_contracts import (
     TranscriptConsumer,
     transcript_record_from_utterance,
 )
+from minimappr.core.speech_track_attribution import SpeechTrackAttributionSet
 from minimappr.utils.audio import write_wav_mono
 
 logger = logging.getLogger(__name__)
@@ -117,6 +129,7 @@ class SpeechUtterancePipeline:
         scanner_factory: SpeechSegmentScannerFactory | None = None,
         config: SpeechUtterancePipelineConfig = SpeechUtterancePipelineConfig(),
         wall_clock_ns: Callable[[], int] = time.time_ns,
+        conversation_grouper: SpeechConversationGrouper | None = None,
     ) -> None:
         self._speech_config_provider = speech_config_provider
         self._attributor = attributor
@@ -128,6 +141,9 @@ class SpeechUtterancePipeline:
         self._buffer = buffer
         self._config = config
         self._wall_clock_ns = wall_clock_ns
+        self._conversation_grouper = conversation_grouper or SpeechConversationGrouper(
+            speech_config_provider=speech_config_provider
+        )
         self._consumers: list[TranscriptConsumer] = []
         self._pending_utterances: deque[SpeechUtterance] = deque()
         self._utterance_available = asyncio.Event()
@@ -228,7 +244,7 @@ class SpeechUtterancePipeline:
                 await self._utterance_available.wait()
             utterance = self._pending_utterances.popleft()
             try:
-                await self.process_utterance(utterance)
+                await self.process_utterance_rows(utterance)
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 — a stage bug must not kill the worker
@@ -238,30 +254,58 @@ class SpeechUtterancePipeline:
     # -- per utterance -------------------------------------------------------------
 
     async def process_utterance(self, utterance: SpeechUtterance) -> str | None:
-        """Run one utterance end to end; returns the transcript id or None."""
+        """First transcript id of :meth:`process_utterance_rows` (single-row callers)."""
+        transcript_ids = await self.process_utterance_rows(utterance)
+        return transcript_ids[0] if transcript_ids else None
+
+    async def process_utterance_rows(self, utterance: SpeechUtterance) -> tuple[str, ...]:
+        """Run one utterance end to end; one transcript id per stored row."""
         speech_config = self._speech_config_provider()
+        extractions: list[tuple[TrackAttribution, ExtractedSpeechAudio]] = []
         try:
-            attribution = await self._attribute(utterance)
-            if attribution is None:
-                return None
-            decision = ZoneListSpeechCapturePolicy(speech_config.capture_policy).decide(attribution)
-            if not decision.capture:
-                self._record_skip(utterance, decision)
-                return None
-            extracted = await self._extract(utterance, attribution, speech_config)
+            attribution_set = await self._attribute(utterance)
+            if attribution_set is None:
+                return ()
+            policy = ZoneListSpeechCapturePolicy(speech_config.capture_policy)
+            captured: list[TrackAttribution] = []
+            for attribution in attribution_set.attributions:
+                decision = policy.decide(attribution)
+                if decision.capture:
+                    captured.append(attribution)
+                else:
+                    self._record_skip(utterance, decision)
+            if len(attribution_set.attributions) > 1:
+                self._counters["utterances_fanned_out"] += 1
+            for attribution in captured:
+                scene = SpeechExtractionScene(
+                    target=attribution,
+                    # Policy-skipped tracks stay interferers: nulling them is wanted too.
+                    interferers=tuple(other for other in attribution_set.attributions if other is not attribution),
+                    activity_intervals_by_track_id=attribution_set.activity_intervals_by_track_id,
+                )
+                extracted = await self._extract(utterance, scene, speech_config)
+                if extracted is not None:
+                    extractions.append((attribution, extracted))
         finally:
             # Extraction is the last reader of the pinned window.
             self._release_pin(utterance)
-        if extracted is None:
-            return None
-        stt_result = await self._transcribe(utterance, extracted, speech_config)
-        if stt_result is None:
-            return None
-        return await self._persist_and_publish(utterance, attribution, extracted, stt_result, speech_config)
+        transcript_ids = []
+        for attribution, extracted in extractions:
+            stt_result = await self._transcribe(utterance, extracted, speech_config)
+            if stt_result is None:
+                continue
+            transcript_id = await self._persist_and_publish(utterance, attribution, extracted, stt_result, speech_config)
+            if transcript_id is not None:
+                transcript_ids.append(transcript_id)
+        return tuple(transcript_ids)
 
-    async def _attribute(self, utterance: SpeechUtterance) -> TrackAttribution | None:
+    async def _attribute(self, utterance: SpeechUtterance) -> SpeechTrackAttributionSet | None:
         try:
-            return await self._attributor.attribute(utterance)
+            attribute_all = getattr(self._attributor, "attribute_all", None)
+            if attribute_all is not None:
+                return await attribute_all(utterance)
+            attribution = await self._attributor.attribute(utterance)
+            return SpeechTrackAttributionSet(utterance_id=utterance.utterance_id, attributions=(attribution,))
         except Exception:  # noqa: BLE001
             self._counters["attribution_failures"] += 1
             logger.exception("speech attribution failed for %s", utterance.utterance_id)
@@ -272,14 +316,20 @@ class SpeechUtterancePipeline:
         logger.debug("speech utterance %s skipped: %s", utterance.utterance_id, decision.reason)
 
     async def _extract(
-        self, utterance: SpeechUtterance, attribution: TrackAttribution, speech_config: SpeechConfig
+        self, utterance: SpeechUtterance, scene: SpeechExtractionScene, speech_config: SpeechConfig
     ) -> ExtractedSpeechAudio | None:
         try:
             extractor = self._extractor_resolver.resolve(speech_config.extraction_method)
-            extracted = await extractor.extract(utterance, attribution)
+            if isinstance(extractor, SceneAwareSpeechExtractor):
+                extracted = await extractor.extract_in_scene(utterance, scene)
+            else:
+                extracted = await extractor.extract(utterance, scene.target)
         except Exception as exc:  # noqa: BLE001
             self._counters["extraction_failures"] += 1
-            logger.warning("speech extraction failed for %s: %s", utterance.utterance_id, exc)
+            self._counters[f"extraction_failures_{type(exc).__name__}"] += 1
+            logger.warning(
+                "speech extraction failed for %s (track %s): %s", utterance.utterance_id, scene.target.track_id, exc
+            )
             return None
         if extracted.samples.size == 0:
             self._counters["extraction_empty"] += 1
@@ -347,7 +397,15 @@ class SpeechUtterancePipeline:
             attribution=attribution,
             extraction_method=extracted.method,
             stt_result=stt_result,
-            conversation_id=None,  # S5 conversation grouping
+            conversation_id=self._conversation_grouper.assign(
+                ConversationRowKey(
+                    node_id=utterance.node_id,
+                    track_id=attribution.track_id,
+                    zone_ids=attribution.zone_ids,
+                    utterance_start_ns=utterance.utterance_start_ns,
+                    utterance_end_ns=utterance.utterance_end_ns,
+                )
+            ),
             audio_path=audio_path,
             created_ns=self._wall_clock_ns(),
         )
@@ -393,5 +451,7 @@ class SpeechUtterancePipeline:
             "scanner_state": self._scanner_state,
             "scanner_error": self._scanner_error,
             "scanner": self._scanner.status() if self._scanner is not None else None,
+            "open_conversations": self._conversation_grouper.open_conversation_count(),
+            "attributor_stats": self._attributor.stats() if hasattr(self._attributor, "stats") else None,
             "counters": self.counters(),
         }
