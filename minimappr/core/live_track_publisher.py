@@ -50,7 +50,7 @@ from minimappr.core.fast_target_tracking_settings import (
     DEFAULT_LIVE_TRACK_REMOVAL_SWEEP_INTERVAL_SECONDS,
     DEFAULT_LIVE_TRACK_STALE_AFTER_SECONDS,
 )
-from minimappr.models import TrackStatus
+from minimappr.models import GeoPoint, TrackStatus
 
 logger = logging.getLogger(__name__)
 
@@ -117,12 +117,17 @@ class LiveTrackPublisher:
         *,
         config: LiveTrackPublisherConfig,
         tracker_provider: Callable[[], Any],
+        local_to_geo: Callable[[tuple[float, float, float]], GeoPoint],
         broadcast: LiveBroadcast,
         monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._config = config
         # Read per call: tests and runtime rebinding may replace the tracker.
         self._tracker_provider = tracker_provider
+        # The tracker fills TrackState.position_geo only in the periodic
+        # housekeeping pass (never for hidden tracks), so each live update
+        # converts its own fresh position_m.
+        self._local_to_geo = local_to_geo
         self._broadcast = broadcast
         self._monotonic_clock = monotonic_clock
         self._published_tracks: dict[str, _PublishedTrackRecord] = {}
@@ -184,7 +189,9 @@ class LiveTrackPublisher:
             last_touched_monotonic_s=now_s,
             last_update_ns=int(track.last_seen_ns),
         )
-        self._enqueue_broadcast(build_track_update_event(track, provisional=provisional))
+        x_m, y_m, z_m = (float(axis_m) for axis_m in track.position_m)
+        track_with_fresh_geo = track.model_copy(update={"position_geo": self._local_to_geo((x_m, y_m, z_m))})
+        self._enqueue_broadcast(build_track_update_event(track_with_fresh_geo, provisional=provisional))
         self.counters.track_updates_published += 1
 
     def _publish_removal(self, track_id: str, reason: TrackRemovalReason) -> None:

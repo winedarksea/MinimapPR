@@ -157,6 +157,8 @@ def build_localization_seam_collaborators(host: "FusionNode") -> LocalizationSea
             live_track_publisher=LiveTrackPublisher(
                 config=live_track_publisher_config_from_settings(host.settings),
                 tracker_provider=lambda: host.tracker,
+                # Read per call: the site origin can be re-set at runtime.
+                local_to_geo=lambda position_m: host.coordinate_frame.local_to_geo(position_m),
                 broadcast=lambda payload: host.live_callback(payload),
             ),
         ),

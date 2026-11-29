@@ -12,6 +12,7 @@ import pytest
 
 from minimappr.config import Settings
 from minimappr.core.fusion_node import FusionMetrics
+from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.live_track_publisher import (
     LiveTrackPublisher,
     LiveTrackPublisherConfig,
@@ -21,10 +22,11 @@ from minimappr.core.localized_render_handoff_hooks import SOLVE_ORIGIN_PYTHON_IN
 from minimappr.core.position_observation_config import position_observation_config_from_settings
 from minimappr.core.position_observation_pipeline import PositionObservationPipeline
 from minimappr.core.tracking import TrackManager
-from minimappr.models import TrackStatus
+from minimappr.models import GeoPoint, TrackStatus
 from tests.test_position_observation_pipeline import T0_NS, _classified_kwargs, _localized_product
 
 RATE_LIMIT_SECONDS = 0.25
+SITE_FRAME = LocalCoordinateFrame(origin=GeoPoint(lat=40.0, lon=-105.0, alt_m=1600.0), mode="flat")
 
 
 class _ManualClock:
@@ -53,6 +55,7 @@ class _Harness:
                 **config,
             ),
             tracker_provider=lambda: self.tracker,
+            local_to_geo=SITE_FRAME.local_to_geo,
             broadcast=broadcast or record,
             monotonic_clock=self.clock,
         )
@@ -122,6 +125,22 @@ async def test_provisional_track_is_published_flagged_then_confirmed_by_its_labe
     first, labelled = harness.of_type("track_update")
     assert labelled["track_id"] == first["track_id"]
     assert labelled["provisional"] is False
+    harness.close()
+
+
+async def test_live_updates_carry_the_fresh_geo_position_of_each_fix() -> None:
+    # The tracker only fills position_geo in the 15 s housekeeping pass (and
+    # never for hidden tracks), so the publisher converts position_m itself.
+    harness = _Harness(provisional_visible=True)
+    await harness.observe("evt-1", (10.0, 0.0, 2.0))
+    harness.clock.now_s += 1.0
+    await harness.observe("evt-2", (12.0, 0.0, 2.0), event_time_ns=T0_NS + 1_000_000_000)
+    first, moved = harness.of_type("track_update")
+    assert first["track_id"] == moved["track_id"]
+    for update in (first, moved):
+        expected = SITE_FRAME.local_to_geo(tuple(update["position_m"])).model_dump(mode="json")
+        assert update["position_geo"] == expected
+    assert moved["position_geo"]["lon"] > first["position_geo"]["lon"]
     harness.close()
 
 
