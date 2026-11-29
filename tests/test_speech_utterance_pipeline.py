@@ -1,0 +1,193 @@
+"""S3 utterance pipeline acceptance: deny zone -> no STT/row/file; retention off ->
+text-only row; retention on -> file + audio_path; queue overflow counted."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from minimappr.config import Settings
+from minimappr.core.speech_contracts import AttributionTier
+from minimappr.core.speech_extraction import (
+    CachingSpeechExtractorResolver,
+    PinnedBufferClipAudioFetcher,
+    SpeechExtractorBuildContext,
+)
+from minimappr.core.speech_utterance_pipeline import SpeechUtterancePipeline, SpeechUtterancePipelineConfig
+from minimappr.storage.db import Storage
+from tests.speech_pipeline_test_helpers import (
+    StubPinnedBuffer,
+    StubSpeechToTextEngine,
+    make_node_only_attribution,
+    make_utterance,
+)
+
+
+class _FixedZoneAttributor:
+    def __init__(self, zone_ids: tuple[str, ...] = ()) -> None:
+        self.zone_ids = zone_ids
+
+    async def attribute(self, utterance):
+        return make_node_only_attribution(self.zone_ids)
+
+
+@pytest.fixture
+async def storage(tmp_path: Path):
+    store = Storage(tmp_path / "speech.db")
+    await store.initialize()
+    yield store
+    await store.close()
+
+
+def _pipeline(
+    *,
+    tmp_path: Path,
+    storage,
+    zone_ids=(),
+    settings_overrides=None,
+    queue_capacity: int = 16,
+    engine: StubSpeechToTextEngine | None = None,
+):
+    settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **(settings_overrides or {}))
+    buffer = StubPinnedBuffer({"node-a:ch0": 0.2, "node-a:ch1": 0.05})
+    engine = engine or StubSpeechToTextEngine()
+    consumed: list = []
+
+    async def _consumer(record) -> None:
+        consumed.append(record)
+
+    pipeline = SpeechUtterancePipeline(
+        speech_config_provider=settings.speech_config,
+        attributor=_FixedZoneAttributor(zone_ids),
+        extractor_resolver=CachingSpeechExtractorResolver(
+            SpeechExtractorBuildContext(audio_fetcher=PinnedBufferClipAudioFetcher(buffer))
+        ),
+        stt_engine_factory=lambda: engine,
+        storage=storage,
+        buffer=buffer,
+        config=SpeechUtterancePipelineConfig(utterance_queue_capacity=queue_capacity),
+    )
+    pipeline.add_consumer(_consumer)
+    return pipeline, buffer, engine, consumed, settings
+
+
+def _audio_files(settings) -> list[Path]:
+    return sorted(Path(settings.speech_audio_dir).glob("*")) if Path(settings.speech_audio_dir).exists() else []
+
+
+async def test_deny_zone_makes_no_stt_call_row_or_file(tmp_path, storage) -> None:
+    pipeline, buffer, engine, consumed, settings = _pipeline(
+        tmp_path=tmp_path,
+        storage=storage,
+        zone_ids=("restroom",),
+        settings_overrides={"speech_capture_deny_zone_ids": "restroom", "speech_audio_retention_enabled": True},
+    )
+    utterance = make_utterance()
+
+    assert await pipeline.process_utterance(utterance) is None
+
+    assert engine.calls == [] and buffer.extract_calls == []
+    assert await storage.list_transcripts(since_ns=0, limit=10) == []
+    assert _audio_files(settings) == [] and consumed == []
+    assert buffer.unpinned == [utterance.buffer_pin_id]
+    assert pipeline.counters()["policy_skip_deny_zone"] == 1
+
+
+async def test_retention_off_stores_text_only_row(tmp_path, storage) -> None:
+    pipeline, buffer, engine, consumed, settings = _pipeline(tmp_path=tmp_path, storage=storage, zone_ids=("aisle-3",))
+    utterance = make_utterance()
+
+    transcript_id = await pipeline.process_utterance(utterance)
+
+    row = await storage.get_transcript(transcript_id)
+    assert row["text"] == "help me please" and row["audio_path"] is None
+    assert row["attribution_tier"] == AttributionTier.NODE_ONLY.value and row["track_id"] is None
+    assert json.loads(row["zone_ids_json"]) == ["aisle-3"]
+    assert row["extraction_method"] == "clearest_channel" and row["stt_engine"] == "stub_stt"
+    assert row["utterance_start_ns"] == utterance.utterance_start_ns and row["start_ns"] == utterance.clip_start_ns
+    assert row["sensor_id"] == "node-a:ch0" and row["language"] == "en"
+    assert _audio_files(settings) == []
+    assert len(engine.calls) == 1 and engine.calls[0][2] == "en"
+    assert [record.id for record in consumed] == [transcript_id]
+    assert buffer.unpinned == [utterance.buffer_pin_id]
+
+
+async def test_retention_on_writes_file_and_sets_audio_path(tmp_path, storage) -> None:
+    pipeline, _buffer, _engine, consumed, settings = _pipeline(
+        tmp_path=tmp_path, storage=storage, settings_overrides={"speech_audio_retention_enabled": True}
+    )
+    transcript_id = await pipeline.process_utterance(make_utterance())
+
+    row = await storage.get_transcript(transcript_id)
+    files = _audio_files(settings)
+    assert len(files) == 1 and row["audio_path"] == str(files[0])
+    assert files[0].name == f"{transcript_id}.wav" and files[0].stat().st_size > 44
+    assert consumed[0].audio_path == str(files[0])
+    assert pipeline.counters()["audio_files_written"] == 1
+
+
+async def test_queue_overflow_drops_oldest_counts_and_releases_pin(tmp_path, storage) -> None:
+    pipeline, buffer, engine, _consumed, _settings = _pipeline(tmp_path=tmp_path, storage=storage, queue_capacity=2)
+    utterances = [make_utterance(f"utt-{index}", buffer_pin_id=f"pin-{index}") for index in range(5)]
+
+    for utterance in utterances:  # workers not started: everything queues
+        pipeline.submit_utterance(utterance)
+
+    counters = pipeline.counters()
+    assert counters["utterances_received"] == 5 and counters["utterances_dropped_queue_full"] == 3
+    assert buffer.unpinned == ["pin-0", "pin-1", "pin-2"]
+    assert pipeline.status()["queue_depth"] == 2
+
+    await pipeline.start()
+    for _ in range(200):
+        if pipeline.counters().get("transcripts_stored", 0) == 2:
+            break
+        await asyncio.sleep(0.01)
+    pipeline.close()
+    assert pipeline.counters()["transcripts_stored"] == 2
+    assert len(engine.calls) == 2
+    assert sorted(buffer.unpinned) == ["pin-0", "pin-1", "pin-2", "pin-3", "pin-4"]
+
+
+async def test_empty_stt_text_and_failures_make_no_row(tmp_path, storage) -> None:
+    pipeline, _buffer, _engine, consumed, _settings = _pipeline(
+        tmp_path=tmp_path, storage=storage, engine=StubSpeechToTextEngine(text="   ")
+    )
+    assert await pipeline.process_utterance(make_utterance()) is None
+    assert pipeline.counters()["stt_empty_text"] == 1 and consumed == []
+
+    def _broken_factory():
+        raise RuntimeError("model missing")
+
+    pipeline._stt_engine_factory = _broken_factory  # noqa: SLF001 — exercise the lazy-build failure path
+    pipeline._stt_engine = None  # noqa: SLF001
+    assert await pipeline.process_utterance(make_utterance()) is None
+    assert await pipeline.process_utterance(make_utterance()) is None
+    assert pipeline.counters()["stt_failures"] == 2
+    assert "model missing" in pipeline.status()["stt_engine_error"]
+    assert await storage.list_transcripts(since_ns=0, limit=10) == []
+
+
+async def test_unimplemented_extraction_method_is_counted_not_substituted(tmp_path, storage) -> None:
+    pipeline, buffer, engine, _consumed, _settings = _pipeline(
+        tmp_path=tmp_path, storage=storage, settings_overrides={"speech_extraction_method": "lcmv_beam"}
+    )
+    from minimappr.core.speech_contracts import SpeechExtractionMethod
+    from minimappr.core.speech_extraction import registered_speech_extraction_methods
+
+    if SpeechExtractionMethod.LCMV_BEAM in registered_speech_extraction_methods():
+        pytest.skip("lcmv_beam extractor registered (S5 merged)")
+    utterance = make_utterance()
+    assert await pipeline.process_utterance(utterance) is None
+    assert pipeline.counters()["extraction_failures"] == 1 and engine.calls == []
+    assert buffer.unpinned == [utterance.buffer_pin_id]
+
+
+async def test_classifier_triggers_are_ignored_and_counted(tmp_path, storage) -> None:
+    pipeline, *_ = _pipeline(tmp_path=tmp_path, storage=storage)
+    await pipeline.maybe_trigger(node_id="node-a", sensor_id="node-a:ch0", event_time_ns=1, speech_confidence=0.9)
+    assert pipeline.counters()["classifier_triggers_ignored"] == 1
+    assert pipeline.status()["pipeline_kind"] == "vad_utterance"

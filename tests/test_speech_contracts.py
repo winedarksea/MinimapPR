@@ -25,7 +25,6 @@ from minimappr.core.speech_contracts import (
 )
 from minimappr.core.speech_pipeline_factory import (
     SPEECH_PIPELINE_KIND_DISABLED,
-    SPEECH_PIPELINE_KIND_LEGACY_TRIGGERED,
     build_speech_pipeline,
 )
 from minimappr.recording_objects_retention import run_recording_objects_retention
@@ -175,21 +174,11 @@ def test_speech_audio_retention(tmp_path, retention_enabled) -> None:
         assert new_row["audio_path"] is None and not new_audio.exists()
 
 
-def test_factory_builds_disabled_or_legacy_pipeline() -> None:
-    async def _consumer(_record) -> None:
-        return None
-
+def test_factory_builds_disabled_pipeline_by_default() -> None:
     disabled = build_speech_pipeline(SimpleNamespace(settings=Settings()))
     assert disabled.pipeline_kind == SPEECH_PIPELINE_KIND_DISABLED
     asyncio.run(disabled.maybe_trigger(node_id="n", sensor_id="n:ch0", event_time_ns=1, speech_confidence=0.9))
-
-    host = SimpleNamespace(
-        settings=Settings(stt_enabled=True), buffer=SimpleNamespace(), storage=None, _on_transcript=_consumer
-    )
-    legacy = build_speech_pipeline(host)
-    assert legacy.pipeline_kind == SPEECH_PIPELINE_KIND_LEGACY_TRIGGERED
-    assert legacy.status() == {"enabled": True, "pipeline_kind": SPEECH_PIPELINE_KIND_LEGACY_TRIGGERED}
-    legacy.close()
+    # The enabled branch is covered by tests/test_speech_pipeline_factory.py.
 
 
 def test_extracted_speech_audio_dtype_contract() -> None:
