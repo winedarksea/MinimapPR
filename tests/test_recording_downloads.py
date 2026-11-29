@@ -189,3 +189,15 @@ def test_legacy_download_route_unchanged(tmp_path: Path) -> None:
     with _client_for(session) as client:
         response = client.get("/api/v1/recordings/rec-1/download?format=iamf")
     assert response.status_code == 404 and response.json()["detail"] == "IAMF file not available"
+
+
+def test_recordings_list_and_detail_report_the_stop_reason(tmp_path: Path) -> None:
+    session = build_fake_rendered_session(tmp_path)
+    session.record.stop_reason = "max_duration"
+    with _client_for(session) as client:
+        listing = client.get("/api/v1/recordings")
+        detail = client.get("/api/v1/recordings/rec-1")
+    assert listing.status_code == 200, listing.text
+    assert [row["stop_reason"] for row in listing.json() if row["session_id"] == "rec-1"] == ["max_duration"]
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["stop_reason"] == "max_duration"

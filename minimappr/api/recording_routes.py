@@ -389,6 +389,7 @@ async def recordings_list(request: Request):
             "size_bytes": None,
             "status": capture_state_to_recording_status(CaptureState(row["state"])),
             "error_message": row.get("error"),
+            "stop_reason": row.get("stop_reason"),
         })
 
     return results

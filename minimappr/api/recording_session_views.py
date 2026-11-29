@@ -48,6 +48,7 @@ def session_record_to_recording_session(record: CaptureSessionRecord) -> dict:
         "visual_ready": record.visual_path is not None and record.visual_path.exists() if record.visual_path else False,
         "video_ready": record.youtube_path is not None and record.youtube_path.exists() if record.youtube_path else False,
         "error_message": record.error,
+        "stop_reason": record.stop_reason,
     }
 
 
