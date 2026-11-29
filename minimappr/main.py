@@ -3474,7 +3474,6 @@ _BEAMFORMER_TYPES = {
     "freq_domain_das",
     "band_split_das",
     "band_split",
-    "mvdr",
     "superdirective",
     "gevd",
 }

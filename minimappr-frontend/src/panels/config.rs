@@ -548,7 +548,7 @@ fn ClassificationGroup(
                 {num_input("BirdNET Geo Confidence", birdnet_geo, gs, 0.0, 1.0, 0.01)}
                 {num_input("YAMNet Min Confidence", yamnet, gs, 0.0, 1.0, 0.01)}
                 {num_input("Detection Min Confidence", detection, gs, 0.0, 1.0, 0.01)}
-                {select_input("Beamformer", beamform, gs, &["delay_and_sum", "freq_domain_das", "band_split_das", "mvdr", "superdirective", "gevd"])}
+                {select_input("Beamformer", beamform, gs, &["delay_and_sum", "freq_domain_das", "band_split_das", "superdirective", "gevd"])}
             </div>
             {group_footer(gs, save)}
         </div>

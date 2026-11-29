@@ -885,6 +885,10 @@ class TestBeamformerFactoryExtended:
         assert "gevd" in avail
         assert "freq_domain_das" in avail
 
+    def test_settings_reject_removed_mvdr_type(self) -> None:
+        with pytest.raises(ValueError, match="MINIMAPPR_BEAMFORMER_TYPE"):
+            Settings(beamformer_type="mvdr")
+
     def test_unknown_type_falls_back_to_das(self) -> None:
         bf = create_beamformer("nonexistent_type_xyz")
         assert isinstance(bf, DelayAndSumBeamformer)

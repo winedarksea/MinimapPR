@@ -1037,9 +1037,6 @@ class Settings:
     # Hard cap enforced at session start rather than silently truncating.
     calibration_max_duration_s: float = 120.0
     iamf_ambi_profile: str = "parametric_v2"
-    # Raised-cosine omni blend above the alias cutoff for IAMF object renders
-    # so objects keep full bandwidth (contract §7 rung 2 semantics, offline).
-    iamf_object_band_split_enabled: bool = True
     cors_allow_origins: tuple[str, ...] = ("http://localhost:8080", "http://127.0.0.1:8080")
     cors_allow_credentials: bool = False
 
@@ -2238,7 +2235,6 @@ class Settings:
             "freq_domain_das",
             "band_split_das",
             "band_split",
-            "mvdr",
             "superdirective",
             "gevd",
         }
@@ -2836,7 +2832,6 @@ class Settings:
                 30.0,
             ),
             iamf_ambi_profile=_env_str("MINIMAPPR_IAMF_AMBI_PROFILE", "parametric_v2"),
-            iamf_object_band_split_enabled=_env_bool("MINIMAPPR_IAMF_OBJECT_BAND_SPLIT_ENABLED", True),
             cors_allow_origins=_env_list(
                 "MINIMAPPR_CORS_ALLOW_ORIGINS",
                 ("http://localhost:8080", "http://127.0.0.1:8080"),

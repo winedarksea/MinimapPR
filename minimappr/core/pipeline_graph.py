@@ -508,7 +508,7 @@ def build_pipeline_graph(
         enabled=beam_active,
         params=[
             _param("Type", settings.beamformer_type, "beamformer_type"),
-            _param("MVDR loading", float(settings.mvdr_diagonal_loading), "mvdr_diagonal_loading"),
+            _param("Diagonal loading", float(settings.mvdr_diagonal_loading), "mvdr_diagonal_loading"),
             _param("Cross-node beam", bool(settings.cross_node_beam_enabled), "cross_node_beam_enabled"),
         ],
         status=(
