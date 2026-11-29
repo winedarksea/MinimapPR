@@ -398,3 +398,49 @@ Built: YAMNet "Speech" trigger → `core/speech_capture.py` (pre-roll, per-node 
 - [ ] Detect background lighting (e.g. lighting hum/flicker; clarify).
 - [ ] Extract Doppler curves from moving sources.
 
+
+## Recording objects + speech foundation (2026-11)
+
+Plan: ambisonic + object recording made to work (single-node qualified, multi-node built not gated) and in-store speech foundations. Contracts: `docs/recording_objects_contracts.md`; qualification numbers: `docs/recording_objects_acceptance_report.md`.
+
+### Done
+- [x] **Contracts (C1-C3)** — `ObjectRecordingConfig` / source-trajectory / speech settings via `SettingSpec` registry; session columns; trajectory + transcript tables; recording, speech and transcript routers moved out of `main.py`.
+- [x] **Measurement (M1-M5, M11)** — sim per-source stems (`--stems`) and shoebox room; SI-SDR / SIR / SAR and signed direction metrics (`minimappr/sim/separation/`); 10-scene separation catalog, oracle baselines, committed scoreboard + pytest ratchet (`scripts/run_separation_scoreboard.py`); export scoring of rendered recordings (`separation/recording_export_scoring.py`).
+- [x] **Extraction (R2-R5, R8)** — AmbiX convention module, order-3 encode, A-to-B order/sign fix (Python + Rust parity); Rust MVDR repair; LCMV extractor with target-silent covariance, up to 3 nulls, floor-limited post-filter, mic-domain residual bed; listener-frame trajectories; single-node pipeline keeps every stem. `MVDRBeamformer` and live `mvdr` beamformer type removed.
+- [x] **Recording pipeline (R1, R6, R7, R9-R13)** — `core/iamf_pipeline.py` split into `recording_render/`; raw store (RF64 + frame timing) with write-through capture, configurable cap + auto-stop; ADM BWF writer + EBU reference render; third-order mixdown (16-ch IAMF + AmbiX); nearest-node selection + cross-node alignment; session manifest, downloads (`adm`, `ambix`, `iamf`, `stems`, `trajectories`, `raw`), re-render route; offline localizer (M7/M7b) as the default trajectory source; time-chunked extraction for long sessions.
+- [x] **Frontend (R14)** — recording object list and the new downloads.
+- [x] **Rust extractor port (R16, stretch)** — `minimappr-core/src/object_render`, `object_render_backend = python | rust_sidecar` (raises when the sidecar is missing; no silent fallback).
+- [x] **Speech foundations (S1-S6)** — Silero VAD continuous scanner (off the hot path), STT seam (Moonshine), extraction seam + capture policy, utterance pipeline, track attribution tiers (`track_position | node_bearing | node_only`), conversation grouping, transcript cursor API + split-process relay; S6 room-scene qualification (coverage 98.7% / 96.5%).
+- [x] **Neural separation spike (M10)** — NO-GO (`tests/data/neural_separation_spike_results.json`): no model met >= 3 dB median gain over the beamformer on two thirds of the scenes.
+- [x] **Qualification (R15)** — `tests/qualification/` replays sim scenes through a production-built capture manager, downloads every format and checks acceptance 1-6 (30-minute session opt-in via `MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`); `scripts/rerender_recording_from_raw.py` re-renders a raw store without a server.
+
+### Open follow-ups
+- [ ] **ADM block boundaries must be decimal-exact (R7, found by R15)** — AXML stores times as decimals; a block starting at frame k/48000 with k % 3 != 0 does not terminate, `ear` truncates it, and the EBU renderer rejects the file ("overlapping blocks") whenever offline trajectories start blocks off a 3-frame grid. Fix in `export/adm_bwf_writer.quantize_trajectory_to_contiguous_blocks`: snap interior boundaries to multiples of `sample_rate / (2^a 5^b part)` (3 frames at 48 kHz). Verified by monkeypatch: strict render passes, block gap 0. Then drop the `xfail` in `tests/qualification/test_qualification_direction_and_files.py`.
+- [ ] **M9 Rust wildlife parity for the fix-pair association gate** — Python and Rust associators diverge until the per-category gate floor is ported.
+- [ ] **M9 Settings exposure** — per-category association gate floor is module config only.
+- [ ] **M7 reverberant / precedence handling** — reverberant room scene with offline trajectories: robin 15 deg off, one spurious object, tanager stem SIR 5.0 dB (ground truth: 15.2 dB). Needs a precedence (first-arrival) weighting.
+- [ ] **M7 masked-onset activity for overlapping same-band songs** — a song starting while another bird sings is picked up late (060 deg scene: tanager activity from 1.79 s vs 1.23 s true), so its stem misses the onset: offline SI-SDR 3.1 dB vs 33.6 dB with ground truth (SIR is unaffected).
+- [ ] **Capsule mismatch** — sim nulls are optimistic: probe C measured 17-21 dB explicit-null depth and ~37-50 dB with the interferer in the covariance under +-1 dB / +-5 deg / +-2 mm mismatch. Needs the live two-loudspeaker test and capsule calibration.
+- [ ] **R3 end-to-end MVDR null ~20 dB** — end to end the repaired Rust MVDR nulls ~20 dB; reaching the 30 dB of its unit gate needs a target-silent covariance.
+- [ ] **R10 raw-root ownership claim safety + stale sweep** — make the raw-root ownership claim safe, and sweep stale leftovers of sessions recorded with write-through off.
+- [ ] **Calibration captures > 300 s refuse to start** — the configurable cap / write-through applies to recordings only.
+- [ ] **R12 stem file-name collisions** — `stem_file_name` sanitizes source ids; two ids that sanitize alike fail the stems export (raised, not silent).
+- [ ] **R5 activity_gain vs R4 gate placement** — mismatch is metadata only today (manifest `activity_gain`), but the two should share one definition.
+- [ ] **Speech: diarization, sentiment, LLM wiring** — deferred by plan.
+- [ ] **Speech: node_bearing zones use the node position** — policy call: a bearing-only utterance is zoned at the node, not along the bearing.
+- [ ] **Speech: LCMV nulling as the privacy bar** — a policy-skipped talker is only protected when `lcmv_beam` nulls it; with the other methods the whole utterance is dropped. Decide whether that is the intended bar.
+- [ ] **Speech: conversation duration cap** — grouping has a gap rule but no maximum conversation length.
+- [ ] **Speech: fan-out cap / identical-audio rows** — one utterance fanned to several tracks with `clearest_channel` stores identical audio per row; cap the fan-out or share the audio.
+- [ ] **Speech: trim per-row extraction to the track's activity** — rows carry the whole utterance clip (S6: talker_b WER ~1.0 because the clip is dominated by talker_a).
+- [ ] **TrackState lacks `range_projection_mode`** — only stored trajectory points carry it, so live-track attribution cannot check range observability.
+- [ ] **Silero VAD input gain fixed at +30 dB** — make it a calibrated / configured gain.
+- [ ] **api process role has no audio buffer** — speech and recording need the combined role; document or relay.
+- [ ] **`MultiSensorBuffer.pin` floor uses wall clock** — pins only protect audio whose packet time is near wall time.
+- [ ] **Frontend bundle rebuild after merge** — run `scripts/build_frontend.sh` (R14 changed the recording pages).
+- [ ] **Persisted `beamformer_type: mvdr` now fails at startup** — check every live box's config before deploying.
+- [ ] **Dolby-profile ADM variant** — deferred by plan.
+- [ ] **Hand-rolled IAMF OBU writers** — still in the tree, off the production path (ffmpeg writes IAMF); remove or revive.
+- [ ] **24-bit capture** — raw store and sim are PCM16.
+- [ ] **Live sidecar multi-source localization** — the offline localizer runs after a recording stops; live onset clustering in the sidecar is deferred.
+- [ ] **Capture-buffer render reports no uncovered samples for a lost frame (R15 observation)** — with the in-memory mirror as render source (sessions shorter than the 300 s bound) a dropped packet showed `uncovered_sample_count = 0`; the raw-store source reports it exactly. Verify whether the mirror zero-fills silently.
+- [ ] **Export size** — the third-order AmbiX and full-length stems dominate disk (see the 30-minute numbers in the acceptance report); crop stems to activity or compress before long field sessions.
