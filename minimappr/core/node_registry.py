@@ -15,6 +15,7 @@ from minimappr.core.pair_timing_uncertainty import (
     NodeClockEvidence,
     node_timing_uncertainty_seconds,
 )
+from minimappr.core.reported_position_fix import solve_sensor_positions_excluding_unplaced
 from minimappr.core.sensor_world_position import sensor_world_position_m
 from minimappr.models import NodeOverrides, NodeSpec, SyncGrade, Vec3
 
@@ -92,6 +93,9 @@ class NodeRegistry:
         # from it (core/pair_timing_uncertainty.py).
         self._node_clock_evidence: dict[str, NodeClockEvidence] = {}
         self._overrides: dict[str, NodeOverrides] = {}
+        # Nodes whose placement authority resolved to untrusted (plan 4I): their
+        # registration position is a placeholder no cross-node solve may use.
+        self._unplaced_node_ids: set[str] = set()
         self._lock = asyncio.Lock()
 
     def set_coordinate_frame(self, coordinate_frame: LocalCoordinateFrame) -> None:
@@ -186,6 +190,35 @@ class NodeRegistry:
         explicit_filter = override.position_filter if override else None
         return mobility, explicit_filter or ("kalman" if mobility == "mobile" else "kde")
 
+    def has_operator_position_override(self, node_id: str) -> bool:
+        """Whether an operator pinned this node's position (no I/O; read before normalization)."""
+        override = self._overrides.get(node_id)
+        return override is not None and (override.position_m is not None or override.position_geo is not None)
+
+    def has_operator_orientation_override(self, node_id: str) -> bool:
+        override = self._overrides.get(node_id)
+        return override is not None and override.orientation is not None
+
+    async def set_node_unplaced(self, node_id: str, unplaced: bool) -> None:
+        async with self._lock:
+            if unplaced:
+                self._unplaced_node_ids.add(node_id)
+            else:
+                self._unplaced_node_ids.discard(node_id)
+
+    async def solve_sensor_positions(self, source_node_id: str) -> dict[str, np.ndarray]:
+        """``sensor_positions`` without unplaced nodes' placeholders (an unplaced source keeps its own array)."""
+        async with self._lock:
+            positions = {sensor_id: descriptor.position_m.copy() for sensor_id, descriptor in self._sensors.items()}
+            if not self._unplaced_node_ids:
+                return positions
+            return solve_sensor_positions_excluding_unplaced(
+                positions,
+                {sensor_id: descriptor.node_id for sensor_id, descriptor in self._sensors.items()},
+                frozenset(self._unplaced_node_ids),
+                source_node_id,
+            )
+
     async def delete_node(self, node_id: str) -> None:
         """Drop a node and its sensors from the in-memory registry.
 
@@ -195,6 +228,7 @@ class NodeRegistry:
         async with self._lock:
             self._nodes.pop(node_id, None)
             self._node_clock_evidence.pop(node_id, None)
+            self._unplaced_node_ids.discard(node_id)
             stale_sensor_ids = [
                 sensor_id
                 for sensor_id, descriptor in self._sensors.items()

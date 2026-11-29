@@ -379,6 +379,12 @@ pub struct NodePlacement {
     /// position = position_m + R * sensor_offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_to_world_quaternion_wxyz: Option<[f64; 4]>,
+    /// The rotation is an operator orientation override rather than the
+    /// node's own report: firmware that baked its heading into the packet's
+    /// sensor offsets has that heading undone first, so it is not applied
+    /// twice (plan 4I; acted on only with `reported_position_fix_enabled`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operator_orientation_override: bool,
 }
 
 /// `POST /api/v1/dsp/geometry` body and `MINIMAPPR_SITE_GEOMETRY_JSON` value.

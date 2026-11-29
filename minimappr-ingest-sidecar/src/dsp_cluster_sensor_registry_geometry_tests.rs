@@ -52,6 +52,7 @@ fn geometry_push_replaces_every_member_in_the_site_frame_and_bumps_the_revision(
                         position_std_m: Some(0.05),
                         placement_source: NodePlacementSource::OperatorOverride,
                         body_to_world_quaternion_wxyz: None,
+                        operator_orientation_override: false,
                     },
                 ),
                 (
@@ -61,6 +62,7 @@ fn geometry_push_replaces_every_member_in_the_site_frame_and_bumps_the_revision(
                         position_std_m: None,
                         placement_source: NodePlacementSource::OperatorOverride,
                         body_to_world_quaternion_wxyz: Some(quarter_turn_wxyz),
+                        operator_orientation_override: false,
                     },
                 ),
             ],

@@ -143,6 +143,7 @@ fn run_resolve_placements_case(case: ResolvePlacementsCase) -> OracleResult<Valu
                 position_source: fix.position_source,
                 reported_accuracy_m: None,
                 reported_body_to_world_quaternion_wxyz: None,
+                position_fix_section: None,
             });
             match state.resolve_node_placement(&node.node_id, fix.as_ref()) {
                 NodePlacementResolution::Placed {

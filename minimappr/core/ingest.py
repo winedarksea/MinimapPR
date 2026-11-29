@@ -42,6 +42,8 @@ from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.node_position_estimator import StationaryKdeState, compute_stationary_kde
 from minimappr.core.pair_timing_uncertainty import node_clock_evidence_from_frame
 from minimappr.core.preprocessing import NodePreprocessorFactory
+from minimappr.core.ingest_reported_position_fix import IngestReportedPositionFixStage
+from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.site_origin import node_has_trusted_gps_position
 from minimappr.interfaces import AudioPreprocessor, StorageBackend
 from minimappr.models import (
@@ -178,6 +180,7 @@ class IngestProcessor:
         detector_family_dispatcher: IngestDetectorFamilyDispatcher | None = None,
         node_trigger_state_reset: NodeTriggerStateResetTracker | None = None,
         measured_timeline_residual_widens_timing: bool = False,
+        reported_position_fix_policy: ReportedPositionFixPolicy | None = None,
     ) -> None:
         self._localization_config = localization_config
         # Field Mode W3-attribution: optional noise-floor-relative trigger, OR'd with trigger_rms.
@@ -204,6 +207,10 @@ class IngestProcessor:
         self._measured_timeline_residual_widens_timing = measured_timeline_residual_widens_timing
         self._fusion_config = fusion_config
         self._registry = registry
+        # Plan 4I (flag-gated): placement from the firmware's 0x0080 position_fix section.
+        self._reported_position_fix = IngestReportedPositionFixStage(
+            reported_position_fix_policy or ReportedPositionFixPolicy(), registry
+        )
         self._buffer = buffer
         self._storage = storage
         self._coordinate_frame = coordinate_frame
@@ -407,11 +414,17 @@ class IngestProcessor:
         raw_node = request.node
         mobility, position_filter = self._registry.position_policy_for(raw_node.id, raw_node.mobility)
         raw_node = raw_node.model_copy(update={"mobility": mobility})
+        raw_node, reported_position_fix = self._reported_position_fix.prepare_node_spec(raw_node)
         # Anchor before projecting: _normalize_node_spec converts geo to ENU against
         # the current frame, so adopting the origin afterwards would bake one frame's
         # worth of pre-anchor coordinates into the estimators.
         await self._maybe_anchor_site_origin(raw_node)
         normalized_node, geo_position = self._normalize_node_spec(raw_node, position_filter=position_filter)
+        normalized_node = await self._reported_position_fix.resolve_placement(
+            normalized_node,
+            reported_position_fix,
+            has_retained_estimate=self._has_retained_position_estimate(normalized_node.id),
+        )
         server_received_ns = time.time_ns()
         runtime = await self._registry.upsert(normalized_node, server_received_ns)
         frame_sync_grade = sync_grade_from_time_quality(frame.time_quality)
@@ -849,6 +862,13 @@ class IngestProcessor:
         k = p / (p + r)
         return x + k * (z - x), p * (1.0 - k)
 
+    def _has_retained_position_estimate(self, node_id: str) -> bool:
+        kde_state = self._position_kde.get(node_id)
+        kalman_state = self._position_kalman.get(node_id)
+        return (kde_state is not None and kde_state.estimate is not None) or (
+            kalman_state is not None and kalman_state.initialized
+        )
+
     def _is_gps_outlier(
         self, state: "_NodePositionKalman", raw_local: tuple[float, float, float]
     ) -> bool:
@@ -937,6 +957,15 @@ class IngestProcessor:
                 self._position_filter_by_node[spec.id] = effective_filter
                 if effective_filter == "raw":
                     local_pos = raw_local
+                elif (
+                    effective_filter == "kde"
+                    and isinstance(gps_metadata, dict)
+                    and gps_metadata.get("kde_admitted") is False
+                ):
+                    # Plan 4I: a poor-geometry fix places the node only until the
+                    # estimate settles and never enters the averaged reservoir.
+                    kde_state = self._position_kde.get(spec.id)
+                    local_pos = kde_state.estimate if kde_state and kde_state.estimate is not None else raw_local
                 elif effective_filter == "kde":
                     local_pos = self._update_stationary_kde(spec.id, raw_local)
                 else:
@@ -1025,7 +1054,9 @@ class IngestProcessor:
             if state is not None:
                 state.estimate, state.horizontal_std_m = estimate, std
                 state.last_evaluated_seen_count, state.last_evaluated_monotonic_s = state.seen_count, time.monotonic()
-                await self._registry.set_node_position_std_m(node_id, std)
+                await self._registry.set_node_position_std_m(
+                    node_id, self._reported_position_fix.stationary_position_std_m(std)
+                )
                 self._maybe_checkpoint_kde(node_id, state, time.monotonic(), force=True)
         finally:
             self._kde_evaluation_tasks.pop(node_id, None)

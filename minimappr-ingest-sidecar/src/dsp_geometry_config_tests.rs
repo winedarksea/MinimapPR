@@ -24,6 +24,7 @@ fn gps_fix_at_site_enu(position_enu_m: [f64; 3]) -> ReportedNodeFix {
         position_source: SensorPositionSource::ReportedGps,
         reported_accuracy_m: Some(3.0),
         reported_body_to_world_quaternion_wxyz: None,
+        position_fix_section: None,
     }
 }
 
@@ -47,6 +48,7 @@ fn push_with_placements(
                         position_std_m: Some(0.05),
                         placement_source: *placement_source,
                         body_to_world_quaternion_wxyz: None,
+                        operator_orientation_override: false,
                     },
                 )
             })
@@ -309,6 +311,7 @@ fn orientation_only_placement_keeps_gps_position_and_pins_the_rotation() {
             position_std_m: None,
             placement_source: NodePlacementSource::OperatorOverride,
             body_to_world_quaternion_wxyz: Some(PINNED_YAW_QUATERNION_WXYZ),
+            operator_orientation_override: false,
         },
     );
     let mut state = SiteGeometryState::from_push(push).unwrap();
