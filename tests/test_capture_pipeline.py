@@ -151,9 +151,11 @@ class TestAmbiAtob:
         assert bformat.min() >= -1.0
         assert bformat.max() <= 1.0
 
+    # AmbiX ACN rows: 1 = Y, 2 = Z, 3 = X. The velocity row must dominate AND
+    # be in phase with W (a 180 deg sign flip used to pass the magnitude check).
     @pytest.mark.parametrize(
         ("direction_xyz", "dominant_channel"),
-        [((1.0, 0.0, 0.0), 1), ((0.0, 1.0, 0.0), 2), ((0.0, 0.0, 1.0), 3)],
+        [((1.0, 0.0, 0.0), 3), ((0.0, 1.0, 0.0), 1), ((0.0, 0.0, 1.0), 2)],
     )
     def test_atob_far_field_directional_component_dominates(
         self,
@@ -164,17 +166,18 @@ class TestAmbiAtob:
         bformat = atob_foa(channels, SAMPLE_RATE)
         xyz_rms = np.sqrt(np.mean(bformat[1:4] ** 2, axis=1))
         assert int(np.argmax(xyz_rms)) + 1 == dominant_channel
+        assert float(np.mean(bformat[0] * bformat[dominant_channel])) > 0.0
 
     def test_encode_mono_to_bformat_shape(self):
         mono = _sine(440.0, 0.5)
         bfmt = encode_mono_to_bformat(mono, (1.0, 0.0, 0.0))
         assert bfmt.shape == (4, len(mono))
 
-    def test_encode_mono_w_equals_signal_scaled(self):
+    def test_encode_mono_w_equals_signal_sn3d(self):
         mono = _sine(1000.0, 0.1)
         bfmt = encode_mono_to_bformat(mono, (1.0, 0.0, 0.0))
-        expected_w = mono / math.sqrt(2)
-        np.testing.assert_allclose(bfmt[0], expected_w, atol=1e-5)
+        np.testing.assert_allclose(bfmt[0], mono, atol=1e-5)  # SN3D W
+        np.testing.assert_allclose(bfmt[3], mono, atol=1e-5)  # ACN 3 = X
 
 
 # ── iamf_pipeline DSP tests ───────────────────────────────────────────────────

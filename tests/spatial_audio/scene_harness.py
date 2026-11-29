@@ -10,6 +10,12 @@ from numpy.typing import NDArray
 
 from minimappr.core.ambi_atob import encode_mono_to_bformat
 from minimappr.spatial_audio import encode_ambisonics
+from minimappr.spatial_audio.ambisonic_convention import (
+    ACN_W,
+    FIRST_ORDER_ACN_ROWS_FOR_XYZ,
+    ambisonic_encoding_gains_for_direction_vector,
+    estimate_direction_from_first_order_intensity,
+)
 from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M, centroid_corrected_positions
 from minimappr.spatial_audio.objects import subtract_rendered_object_bed_stft
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M, synthesize_delayed_array_channels
@@ -121,14 +127,16 @@ def evaluate_foa_metrics(
     w_energy = float(np.mean(segment[0] ** 2)) + 1e-12
     xyz_energy = float(np.mean(segment[1:4] ** 2)) + 1e-12
     xyz_to_w_db = 10.0 * math.log10(xyz_energy / w_energy)
-    ideal_xyz_to_w_db = 10.0 * math.log10(2.0 / 3.0)
+    # SN3D plane wave: mean of the three velocity rows is |u|^2 / 3 of W.
+    ideal_xyz_to_w_db = 10.0 * math.log10(1.0 / 3.0)
 
     corr = np.corrcoef(segment)
     off_diag = corr - np.eye(corr.shape[0])
     max_corr = float(np.max(np.abs(off_diag[np.isfinite(off_diag)])))
 
-    estimated_direction = _estimate_foa_direction(segment)
-    doa_error_deg = _bidirectional_angle_deg(estimated_direction, source_direction)
+    estimated_direction = estimate_direction_from_first_order_intensity(segment)
+    # Signed: a 180 deg polarity/sign flip must read as 180 deg, not 0.
+    doa_error_deg = _angle_deg(estimated_direction, source_direction)
     directivity_db = virtual_speaker_directivity_db(segment, source_direction)
     click_count = spectral_flux_click_count(foa, sample_rate_hz)
     return FoaMetrics(
@@ -213,13 +221,9 @@ def decode_virtual_speaker(
     foa_segment: NDArray[np.float64],
     direction: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    unit_direction = _unit(np.asarray(direction, dtype=np.float64))
-    return (
-        (foa_segment[0] / math.sqrt(2.0))
-        + (unit_direction[0] * foa_segment[1])
-        + (unit_direction[1] * foa_segment[2])
-        + (unit_direction[2] * foa_segment[3])
-    )
+    """Basic (max-rE-free) first-order AmbiX decode toward ``direction``."""
+    gains = ambisonic_encoding_gains_for_direction_vector(direction, 1)
+    return gains @ foa_segment[:4]
 
 
 def build_two_object_bed(
@@ -250,21 +254,11 @@ def build_weak_directional_foa(
     ).astype(np.float32)
     unit_direction = _unit(np.asarray(direction, dtype=np.float64))
     foa = np.zeros((4, n_samples), dtype=np.float32)
-    foa[0] = mono / math.sqrt(2.0)
-    foa[1:4] = (0.08 * unit_direction[:, np.newaxis] * mono[np.newaxis, :]).astype(np.float32)
+    foa[ACN_W] = mono
+    foa[list(FIRST_ORDER_ACN_ROWS_FOR_XYZ)] = (
+        0.08 * unit_direction[:, np.newaxis] * mono[np.newaxis, :]
+    ).astype(np.float32)
     return foa, unit_direction, sample_rate_hz
-
-
-def _estimate_foa_direction(segment: NDArray[np.float64]) -> NDArray[np.float64]:
-    intensity = np.asarray(
-        [
-            float(np.mean(segment[0] * segment[1])),
-            float(np.mean(segment[0] * segment[2])),
-            float(np.mean(segment[0] * segment[3])),
-        ],
-        dtype=np.float64,
-    )
-    return _unit(intensity)
 
 
 def _stable_slice(n_samples: int, sample_rate_hz: int) -> slice:
@@ -287,7 +281,3 @@ def _unit(vector: NDArray[np.float64]) -> NDArray[np.float64]:
 def _angle_deg(left: NDArray[np.float64], right: NDArray[np.float64]) -> float:
     dot = float(np.clip(np.dot(_unit(left), _unit(right)), -1.0, 1.0))
     return math.degrees(math.acos(dot))
-
-
-def _bidirectional_angle_deg(left: NDArray[np.float64], right: NDArray[np.float64]) -> float:
-    return min(_angle_deg(left, right), _angle_deg(left, -right))
