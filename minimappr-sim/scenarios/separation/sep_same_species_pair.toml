@@ -1,0 +1,54 @@
+# M5 separation scene (single tetra, real field_audio clips, 48 kHz, open air with ground).
+# Probe C pins: per-mic SNR >= 20 dB, partial overlap (each source has solo spans),
+# birds 10 m out at node height so azimuth separation == angular separation.
+# Two White-throated Sparrows singing the same song type 1 s apart (countersinging), 60 deg apart, equal level.
+name = "sep_same_species_pair"
+seed = 20261202
+duration_s = 4.2
+sample_rate_hz = 48000
+
+[site]
+origin_lat = 45.0
+origin_lon = -93.0
+origin_alt_m = 250.0
+start_time_ns = 1763700000000000000
+
+[environment]
+temperature_c = 18.0
+humidity_fraction = 0.6
+
+[ground]
+enabled = true
+reflection_coefficient = 0.4
+
+[ambient_noise]
+level_db_spl = 30.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [0.0, 0.0, 1.5]
+
+[[sources]]
+individual_id = "wtsp-1"
+species = "White-throated Sparrow"
+label_category = "bird"
+position_m = [10.0, 0.0, 1.5]
+
+[[sources.calls]]
+start_s = 0.3
+level_db_spl_at_1m = 90.0
+event_id = "wtsp-1-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/wtsp_whistle_xc569523.wav", trim_start_s = 2.6, max_duration_s = 2.0 }
+
+[[sources]]
+individual_id = "wtsp-2"
+species = "White-throated Sparrow"
+label_category = "bird"
+position_m = [5.0, 8.6603, 1.5]
+
+[[sources.calls]]
+start_s = 1.3
+level_db_spl_at_1m = 90.0
+event_id = "wtsp-2-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/wtsp_whistle_xc569523.wav", trim_start_s = 2.6, max_duration_s = 2.3 }
