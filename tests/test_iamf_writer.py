@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from minimappr.core.iamf_pipeline import LoudnessMeasurement
+from minimappr.recording_render.render_types import LoudnessMeasurement
 from minimappr.core.iamf_writer import (
     _OBJECT_POSITION_PARAMETER_ID,
     _codec_config,

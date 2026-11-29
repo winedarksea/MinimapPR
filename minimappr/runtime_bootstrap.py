@@ -35,7 +35,7 @@ from minimappr.core.fusion_node import FusionNode
 from minimappr.core.hass.bridge import HassBridge
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.calibration.pipeline import CalibrationPipeline
-from minimappr.core.iamf_pipeline import IamfPipeline
+from minimappr.recording_render.pipeline import IamfPipeline
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.site_origin import load_or_resolve_site_origin
 from minimappr.core.cluster_registry import ClusterRegistry

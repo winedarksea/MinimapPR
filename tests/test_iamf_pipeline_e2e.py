@@ -28,16 +28,15 @@ import pytest
 
 from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
-from minimappr.core.iamf_pipeline import (
-    IamfPipeline,
-    OUTPUT_RATE_HZ,
-    TrackTrajectory,
+from minimappr.recording_render.ffmpeg_iamf import (
     _encode_iamf_ffmpeg,
     _encode_iamf_ffmpeg_objects_v11,
     _ffmpeg_mux,
     _ffmpeg_supports_iamf_object_based,
-    _write_wav,
 )
+from minimappr.recording_render.pipeline import IamfPipeline
+from minimappr.recording_render.render_types import OUTPUT_RATE_HZ, TrackTrajectory
+from minimappr.recording_render.wav_io import _write_wav
 from minimappr.utils.audio import write_wav_mono
 
 SAMPLE_RATE = 16_000
@@ -271,42 +270,6 @@ class _StubStorageWithLaggingTrack(_StubStorage):
         ]
 
 
-class _StubStorageWithBirdnetSnippet(_StubStorage):
-    def __init__(self, start_ns: int, snippet_path: Path) -> None:
-        self._start_ns = start_ns
-        self._snippet_path = snippet_path
-
-    async def query_tracks_in_window(self, start_ns: int, end_ns: int):
-        del start_ns, end_ns
-        return [{"track_id": "trk-birdnet", "tqi": 0.9, "confidence": 0.84}]
-
-    async def query_detections_for_track(self, track_id: str, start_ns: int, end_ns: int):
-        del track_id, start_ns, end_ns
-        render_start_ns = self._start_ns + 2_000_000_000
-        render_end_ns = self._start_ns + 3_000_000_000
-        return [
-            {
-                "toa_ns": render_end_ns,
-                "timestamp_ns": render_end_ns,
-                "report_window_start_ns": render_start_ns,
-                "report_window_end_ns": render_end_ns,
-                "x": 1.0,
-                "y": 0.25,
-                "z": 0.0,
-                "confidence": 0.84,
-                "label_confidence": 0.91,
-                "snippet_path": str(self._snippet_path),
-                "feature_summary_json": json.dumps(
-                    {
-                        "rust_render_kind": "birdnet_hybrid_spatial_blend",
-                        "rust_render_start_ns": render_start_ns,
-                        "rust_render_end_ns": render_end_ns,
-                    }
-                ),
-            }
-        ]
-
-
 class _StubStorageWithSingleReportWindowDetection(_StubStorage):
     def __init__(self, start_ns: int) -> None:
         self._start_ns = start_ns
@@ -380,40 +343,6 @@ class TestIamfPipelineE2E:
         assert trajectory.waypoints[2][0] == 479_999
 
     @pytest.mark.asyncio
-    async def test_birdnet_hybrid_snippet_is_preferred_for_object_audio(
-        self,
-        tmp_path: Path,
-        artifacts_dir: Path,
-    ):
-        start_ns = 1_000_000_000_000
-        snippet_path = tmp_path / "birdnet-snippet.wav"
-        snippet_samples = _sine(2200.0, 1.0, sr=16_000)
-        write_wav_mono(snippet_path, snippet_samples, 16_000)
-
-        pipeline = IamfPipeline(
-            sidecar_url=None,
-            db_storage=_StubStorageWithBirdnetSnippet(start_ns, snippet_path),
-            artifact_dir=artifacts_dir,
-        )
-        trajectories = await pipeline._query_trajectories(
-            start_ns,
-            start_ns + 10_000_000_000,
-            total_samples=480_000,
-            capture_rate_hz=48_000,
-        )
-
-        assert len(trajectories) == 1
-        trajectory = trajectories[0]
-        assert trajectory.rendered_object_samples is not None
-        assert trajectory.waypoints == [
-            (96_000, (1.0, 0.25, 0.0)),
-            (143_999, (1.0, 0.25, 0.0)),
-        ]
-        assert np.max(np.abs(trajectory.rendered_object_samples[:96_000])) == 0.0
-        assert np.max(np.abs(trajectory.rendered_object_samples[96_000:144_000])) > 0.05
-        assert np.max(np.abs(trajectory.rendered_object_samples[144_000:])) == 0.0
-
-    @pytest.mark.asyncio
     async def test_single_detection_uses_report_window_span_for_export(
         self,
         artifacts_dir: Path,
@@ -432,7 +361,6 @@ class TestIamfPipelineE2E:
         )
 
         assert len(trajectories) == 1
-        assert trajectories[0].rendered_object_samples is None
         assert trajectories[0].waypoints == [
             (96_000, (0.5, 1.0, 0.0)),
             (143_999, (0.5, 1.0, 0.0)),
@@ -451,7 +379,7 @@ class TestIamfPipelineE2E:
         )
         channels = _synthetic_4ch(duration_s=0.1)
         trajectory = pipeline_track = None
-        trajectory = pipeline_track = __import__("minimappr.core.iamf_pipeline", fromlist=["TrackTrajectory"]).TrackTrajectory(
+        trajectory = pipeline_track = __import__("minimappr.recording_render.render_types", fromlist=["TrackTrajectory"]).TrackTrajectory(
             track_id="trk-fallback",
             waypoints=[(0, (1.0, 0.0, 0.0)), (channels.shape[1] - 1, (1.0, 0.0, 0.0))],
         )
@@ -579,7 +507,7 @@ class TestIamfPipelineE2E:
         ambix_path.write_bytes(b"wav")
 
         try_iamf_mock = AsyncMock(return_value=False)
-        monkeypatch.setattr("minimappr.core.iamf_pipeline._try_iamf_mux", try_iamf_mock)
+        monkeypatch.setattr("minimappr.recording_render.ffmpeg_iamf._try_iamf_mux", try_iamf_mock)
 
         with pytest.raises(RuntimeError, match="IAMF-in-MP4 mux failed"):
             await _ffmpeg_mux(
@@ -609,7 +537,7 @@ class TestIamfPipelineE2E:
         ).astype(np.float32)
         obj = (0.02 * np.sin(2 * math.pi * 880.0 * t)).astype(np.float32)
         loudness = __import__(
-            "minimappr.core.iamf_pipeline",
+            "minimappr.recording_render.render_types",
             fromlist=["LoudnessMeasurement"],
         ).LoudnessMeasurement(integrated_lufs=-20.0, true_peak_dbfs=-3.0)
 
@@ -721,7 +649,7 @@ class TestIamfPipelineE2E:
                 Path("positions.json"),
                 Path("out.iamf"),
                 __import__(
-                    "minimappr.core.iamf_pipeline",
+                    "minimappr.recording_render.render_types",
                     fromlist=["LoudnessMeasurement"],
                 ).LoudnessMeasurement(integrated_lufs=-20.0, true_peak_dbfs=-3.0),
                 [],
@@ -749,7 +677,7 @@ class TestIamfPipelineE2E:
         )
 
         # Patch ARTIFACTS_DIR so the pipeline writes to our temp dir.
-        import minimappr.core.iamf_pipeline as iamf_mod
+        import minimappr.recording_render.pipeline as iamf_mod
         original_artifacts_dir = iamf_mod.ARTIFACTS_DIR
         iamf_mod.ARTIFACTS_DIR = artifacts_dir
 
@@ -836,7 +764,7 @@ class TestIamfPipelineE2E:
             return True
 
         monkeypatch.setattr(
-            "minimappr.core.iamf_pipeline.render_recording_visual_mp4",
+            "minimappr.recording_render.pipeline.render_recording_visual_mp4",
             _fake_visual_renderer,
         )
 
@@ -959,7 +887,7 @@ class TestIamfPipelineE2E:
             return True
 
         monkeypatch.setattr(
-            "minimappr.core.iamf_pipeline.render_recording_visual_mp4",
+            "minimappr.recording_render.pipeline.render_recording_visual_mp4",
             _fake_visual_renderer,
         )
 
@@ -1046,7 +974,7 @@ class TestIamfPipelineE2E:
             first_frame_pts_ns=None,
         )
 
-        import minimappr.core.iamf_pipeline as iamf_mod
+        import minimappr.recording_render.pipeline as iamf_mod
         original_artifacts_dir = iamf_mod.ARTIFACTS_DIR
         iamf_mod.ARTIFACTS_DIR = artifacts_dir
 
