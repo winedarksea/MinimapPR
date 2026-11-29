@@ -33,6 +33,8 @@ class SourceActivityFollowConfig:
     (kept low so faint distant birds still produce activity).
     ``activity_decay_from_onset_db``: activity also ends once the band falls this far below its level
     at the onset, so a loud call's tail is not extended by a quieter bird sharing part of the band.
+    ``activity_takeover_rise_db``: cells this far *above* the onset level belong to a louder source
+    that started later (a weak blended onset must not inherit a loud neighbour's call).
     ``onset_level_seconds``: window after the onset whose peak band SNR is the onset level.
     ``activity_hangover_seconds``: inactive run tolerated inside one song (syllable gaps run
     50-300 ms); also carries a phrase whose own onset was masked by a louder bird.
@@ -42,13 +44,14 @@ class SourceActivityFollowConfig:
 
     activity_snr_threshold_db: float = 6.0
     activity_decay_from_onset_db: float = 20.0
+    activity_takeover_rise_db: float = 15.0
     onset_level_seconds: float = 0.08
     activity_hangover_seconds: float = 0.3
     max_follow_seconds: float = 1.0
     activity_merge_gap_seconds: float = 0.35
 
     def __post_init__(self) -> None:
-        for name in ("activity_snr_threshold_db", "activity_decay_from_onset_db", "onset_level_seconds",
+        for name in ("activity_snr_threshold_db", "activity_decay_from_onset_db", "activity_takeover_rise_db", "onset_level_seconds",
                      "activity_hangover_seconds", "activity_merge_gap_seconds"):
             if not (math.isfinite(getattr(self, name)) and getattr(self, name) >= 0.0):
                 raise ValueError(f"{name} must be finite and >= 0")
@@ -156,7 +159,8 @@ def follow_activity_from_onset(
 
     Per hop, the active bands are the above-threshold runs within one sub-band of the previous
     hop's active bands, so a frequency sweep or a note change is followed out of the onset band.
-    Threshold = max(noise threshold, onset level - decay allowance). Inactive runs up to the
+    A cell counts when max(noise threshold, onset level - decay allowance) <= SNR <= onset level +
+    takeover rise. Inactive runs up to the
     hangover are bridged. An onset whose own hop is already inactive yields one hop of activity:
     the detection itself proves the source was there at that instant.
     """
@@ -169,6 +173,7 @@ def follow_activity_from_onset(
     level_hops = max(1, int(round(config.onset_level_seconds * NANOSECONDS_PER_SECOND / timeline.hop_duration_ns)))
     onset_level_db = float(snr_db[:level_hops][:, onset_bands].max()) if snr_db.size else 0.0
     threshold_db = max(config.activity_snr_threshold_db, onset_level_db - config.activity_decay_from_onset_db)
+    takeover_db = onset_level_db + config.activity_takeover_rise_db
     carried = onset_bands
     last_active = 0
     inactive_run = 0
@@ -176,7 +181,8 @@ def follow_activity_from_onset(
         reach = carried.copy()
         reach[1:] |= carried[:-1]
         reach[:-1] |= carried[1:]
-        current = _contiguous_runs_touching(row >= threshold_db, reach)
+        own_level = (row >= threshold_db) & (row <= takeover_db)
+        current = _contiguous_runs_touching(own_level, reach)
         if current.any():
             carried, last_active, inactive_run = current, offset, 0
         else:
