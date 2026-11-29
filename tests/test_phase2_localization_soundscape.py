@@ -519,7 +519,10 @@ def test_ambisonic_encoder_and_renderer_export(tmp_path: Path) -> None:
     assert result.bformat.shape == (4, n)
     assert result.rendered_sources == 1
     assert result.suppressed_sources == 1
-    assert float(np.mean(result.bformat[1])) != 0.0
+    # AmbiX ACN [W, Y, Z, X], SN3D: a front (+X) source has W == X, Y == Z == 0.
+    w, y, z, x = result.bformat.astype(np.float64)
+    assert np.allclose(x, w, atol=1e-6) and float(np.max(np.abs(w))) > 0.0
+    assert np.allclose(y, 0.0, atol=1e-6) and np.allclose(z, 0.0, atol=1e-6)
 
     bformat_path = tmp_path / "soundscape_bformat.wav"
     surround_path = tmp_path / "soundscape_surround.wav"
@@ -533,6 +536,24 @@ def test_ambisonic_encoder_and_renderer_export(tmp_path: Path) -> None:
     with wave.open(str(surround_path), "rb") as wav:
         assert wav.getnchannels() == 6
         assert wav.getframerate() == sr
+
+
+def test_ambisonic_encoder_emits_ambix_acn_sn3d_and_5_1_decodes_left_source_left() -> None:
+    from minimappr.core.ambisonics import foa_to_5_1
+    from minimappr.spatial_audio.ambisonic_convention import ambisonic_encoding_gains
+
+    n = 256
+    tone = (0.2 * np.sin(2 * np.pi * np.arange(n) / 32.0)).astype(np.float32)
+    # Left = +Y, raised 30 degrees; distance 1 m so the distance gain is 1.
+    position = (0.0, float(np.cos(np.radians(30.0))), float(np.sin(np.radians(30.0))))
+    bed = AmbisonicSpatialEncoder().encode_sources([SpatialSourceFrame(samples=tone, position_m=position)])
+    expected_gains = ambisonic_encoding_gains(np.radians(90.0), np.radians(30.0), 1)
+    peak_sample = int(np.argmax(np.abs(tone)))
+    assert np.allclose(bed[:, peak_sample] / tone[peak_sample], expected_gains, atol=1e-5)
+
+    left, right, _center, _lfe, surround_left, surround_right = foa_to_5_1(bed).astype(np.float64)
+    assert np.sum(left**2) > 4.0 * np.sum(right**2)
+    assert np.sum(surround_left**2) > 4.0 * np.sum(surround_right**2)
 
 
 class _RmsDrivenClassifier(AudioClassifier):

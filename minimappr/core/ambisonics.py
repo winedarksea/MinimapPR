@@ -1,18 +1,33 @@
-"""First-order ambisonic encoding and offline soundscape rendering."""
+"""First-order ambisonic encoding and offline soundscape rendering (``/soundscape``).
+
+Emits and consumes AmbiX first order: ACN order ``[W, Y, Z, X]``, SN3D (W = 1 for a unit
+plane wave), via ``spatial_audio.ambisonic_convention`` (the repo-wide convention). The
+listener frame is the site ENU frame translated to the listener (+X east = front,
++Y north = left, +Z up); no listener orientation is applied.
+"""
 
 from __future__ import annotations
 
 import io
-import math
 import wave
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from minimappr.spatial_audio.ambisonic_convention import (
+    ambisonic_encoding_gains_for_direction_vector,
+    ambisonic_channel_count_for_order,
+    ambix_first_order_to_fuma,
+)
+
 
 EPSILON = 1e-12
-FOA_CHANNELS = 4
+FIRST_ORDER = 1
+FOA_CHANNELS = ambisonic_channel_count_for_order(FIRST_ORDER)
+# A source this close to the listener has no direction: it is encoded omni (W only),
+# which is what a source at the listening position physically sounds like.
+DIRECTIONLESS_SOURCE_DISTANCE_M = 1e-9
 ENCODE_PEAK_TARGET = 0.98
 
 
@@ -52,18 +67,11 @@ class AmbisonicSpatialEncoder:
 
             relative = np.asarray(source.position_m, dtype=np.float64) - listener
             distance = float(np.linalg.norm(relative))
-            if distance < self.min_distance_m:
-                distance = self.min_distance_m
-
-            azimuth = float(math.atan2(relative[1], relative[0]))
-            horizontal = float(np.hypot(relative[0], relative[1]))
-            elevation = float(math.atan2(relative[2], max(horizontal, EPSILON)))
-
-            # SN3D first-order B-format basis.
-            w = 1.0 / math.sqrt(2.0)
-            x = math.cos(azimuth) * math.cos(elevation)
-            y = math.sin(azimuth) * math.cos(elevation)
-            z = math.sin(elevation)
+            if distance <= DIRECTIONLESS_SOURCE_DISTANCE_M:
+                acn_gains = np.zeros(FOA_CHANNELS, dtype=np.float64)
+                acn_gains[0] = 1.0
+            else:
+                acn_gains = ambisonic_encoding_gains_for_direction_vector(relative, FIRST_ORDER)
 
             distance_gain = min(
                 self.max_distance_gain,
@@ -71,19 +79,20 @@ class AmbisonicSpatialEncoder:
             )
             source_gain = float(source.gain) * distance_gain
 
-            bformat[0] += source_gain * w * padded
-            bformat[1] += source_gain * x * padded
-            bformat[2] += source_gain * y * padded
-            bformat[3] += source_gain * z * padded
+            bformat += (source_gain * acn_gains)[:, np.newaxis] * padded[np.newaxis, :]
 
         return _scale_for_encode(bformat)
 
 
 def foa_to_5_1(foa_channels_first: np.ndarray) -> np.ndarray:
+    """AmbiX first-order bed ``[W, Y, Z, X]`` (SN3D) -> 5.1 ``[L, R, C, LFE, Ls, Rs]``.
+
+    The decode coefficients were tuned on FuMa W (-3 dB), so the bed is converted to FuMa
+    first; a given sound field decodes exactly as before the AmbiX switch.
+    """
     if foa_channels_first.ndim != 2 or foa_channels_first.shape[0] != FOA_CHANNELS:
-        raise ValueError("Expected FOA channels-first array with shape (4, n)")
-    w, x, y, z = foa_channels_first
-    del z
+        raise ValueError("Expected AmbiX first-order channels-first array with shape (4, n)")
+    w, x, y, _z = ambix_first_order_to_fuma(foa_channels_first)
     left = (0.707 * w) + (0.45 * x) + (0.45 * y)
     right = (0.707 * w) + (0.45 * x) - (0.45 * y)
     center = (0.707 * w) + (0.55 * x)
