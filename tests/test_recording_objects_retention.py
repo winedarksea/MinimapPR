@@ -45,7 +45,11 @@ def _record(tmp_path, session_id: str, *, ended_days_ago: float, capture_kind: s
 
 
 def test_raw_and_rendered_retention(tmp_path) -> None:
-    settings = Settings(object_recording_raw_retention_days=14.0, object_recording_rendered_retention_days=90.0)
+    settings = Settings(
+        object_recording_raw_retention_days=14.0,
+        object_recording_rendered_retention_days=90.0,
+        object_recording_raw_root_dir=tmp_path / "raw",
+    )
     fresh = _record(tmp_path, "fresh", ended_days_ago=1)
     raw_expired = _record(tmp_path, "raw-expired", ended_days_ago=30)
     fully_expired = _record(tmp_path, "fully-expired", ended_days_ago=120)
@@ -74,6 +78,8 @@ def test_raw_and_rendered_retention(tmp_path) -> None:
     assert not fully_expired.work_dir.exists() and not fully_expired.raw_store_path.exists()
     assert fresh.raw_store_path.exists()
     assert calibration.raw_store_path.exists()
+    # Fake stores carry no raw-store manifest: the orphan sweep never touches them.
+    assert summary["recording_raw_store_orphan_sweep"]["orphan_directories_deleted"] == 0
 
 
 def test_recording_duration_cap_from_config() -> None:

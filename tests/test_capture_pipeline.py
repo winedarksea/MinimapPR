@@ -517,19 +517,54 @@ class TestWavHelpers:
 # ── CaptureSessionManager unit tests ─────────────────────────────────────────
 
 class TestCaptureSessionManager:
+    @staticmethod
+    def _buffer_backed_request(tmp_path, *, record_video: bool = True) -> CaptureStartRequest:
+        return CaptureStartRequest(
+            stream_key="mic-array-1",
+            sidecar_url=None,
+            multi_sensor_buffer=MultiSensorBuffer(max_duration_seconds=5.0),
+            channel_sensor_ids=[f"mic-array-1:ch{i}" for i in range(4)],
+            work_dir=tmp_path,
+            max_duration_s=30.0,
+            record_video=record_video,
+        )
+
+    @staticmethod
+    def _patched_video_capture(tmp_path):
+        from contextlib import ExitStack
+
+        from minimappr.core.video_capture import VideoCaptureResult
+
+        fake_capture_result = VideoCaptureResult(
+            output_path=tmp_path / "output_raw.mp4",
+            first_frame_pts_ns=time.time_ns(),
+            process_start_ns=time.time_ns(),
+        )
+        stack = ExitStack()
+        stack.enter_context(patch("minimappr.core.video_capture.VideoCapture.start", new_callable=AsyncMock))
+        stack.enter_context(
+            patch(
+                "minimappr.core.video_capture.VideoCapture.stop",
+                new_callable=AsyncMock,
+                return_value=fake_capture_result,
+            )
+        )
+        return stack
+
     @pytest.mark.asyncio
-    async def test_start_failed_on_bad_sidecar(self, tmp_path):
-        """If the Rust sidecar is unreachable, start() returns FAILED."""
+    async def test_range_lease_capture_is_refused_loudly(self, tmp_path):
+        """The Rust range-lease branch is unreachable from the routes (probe E): refuse it explicitly."""
         manager = CaptureSessionManager()
         req = CaptureStartRequest(
             stream_key="test-stream",
-            sidecar_url="http://127.0.0.1:19999",  # nothing listening here
+            sidecar_url="http://127.0.0.1:19999",
             work_dir=tmp_path,
             max_duration_s=30.0,
         )
         record = await manager.start(req)
         assert record.state == CaptureState.FAILED
-        assert record.error is not None
+        assert "range-lease" in (record.error or "")
+        assert record.stop_reason == "error"
 
     @pytest.mark.asyncio
     async def test_get_returns_none_for_unknown(self):
@@ -544,90 +579,29 @@ class TestCaptureSessionManager:
 
     @pytest.mark.asyncio
     async def test_successful_start_and_stop(self, tmp_path):
-        """Full start → stop cycle with mocked sidecar and VideoCapture."""
+        """Full start → stop cycle with a mocked VideoCapture."""
         manager = CaptureSessionManager()
-
-        # Mock the range-lease HTTP calls and VideoCapture.
-        fake_lease = {
-            "lease_id": "srl-test-lease-001",
-            "start_ns": time.time_ns(),
-            "end_ns": time.time_ns() + 60_000_000_000,
-            "heartbeat_deadline_ns": time.time_ns() + 30_000_000_000,
-        }
-
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.json = MagicMock(return_value=fake_lease)
-
-        from minimappr.core.video_capture import VideoCaptureResult
-
-        fake_capture_result = VideoCaptureResult(
-            output_path=tmp_path / "output_raw.mp4",
-            first_frame_pts_ns=time.time_ns(),
-            process_start_ns=time.time_ns(),
-        )
-
-        with (
-            patch(
-                "minimappr.core.capture_session.httpx.AsyncClient.post",
-                new_callable=AsyncMock,
-                return_value=mock_response,
-            ),
-            patch(
-                "minimappr.core.capture_session.httpx.AsyncClient.delete",
-                new_callable=AsyncMock,
-                return_value=mock_response,
-            ),
-            patch(
-                "minimappr.core.video_capture.VideoCapture.start",
-                new_callable=AsyncMock,
-            ),
-            patch(
-                "minimappr.core.video_capture.VideoCapture.stop",
-                new_callable=AsyncMock,
-                return_value=fake_capture_result,
-            ),
-        ):
-            req = CaptureStartRequest(
-                stream_key="mic-array-1",
-                sidecar_url="http://localhost:8081",
-                work_dir=tmp_path,
-                max_duration_s=30.0,
-            )
-            record = await manager.start(req)
+        with self._patched_video_capture(tmp_path):
+            record = await manager.start(self._buffer_backed_request(tmp_path))
             assert record.state == CaptureState.RECORDING
-            assert record.range_lease_id == "srl-test-lease-001"
+            assert record.range_lease_id is None
+            assert record.max_duration_seconds == 30.0
 
             stop_record = await manager.stop(record.session_id, "http://localhost:8081")
             assert stop_record.state == CaptureState.PROCESSING
             assert stop_record.end_time_ns is not None
+            assert stop_record.stop_reason == "operator"
 
     @pytest.mark.asyncio
     async def test_buffer_backed_capture_starts_without_range_lease(self, tmp_path):
         """Memory-only sidecar mode uses Python's mirrored buffer, not range leases."""
         manager = CaptureSessionManager()
-        audio_buffer = MultiSensorBuffer(max_duration_seconds=5.0)
-        req = CaptureStartRequest(
-            stream_key="sirith-memory-only",
-            sidecar_url=None,
-            multi_sensor_buffer=audio_buffer,
-            channel_sensor_ids=[f"sirith-memory-only:ch{i}" for i in range(4)],
-            work_dir=tmp_path,
-            max_duration_s=30.0,
-            record_video=False,
-        )
-
-        with patch(
-            "minimappr.core.capture_session.httpx.AsyncClient.post",
-            new_callable=AsyncMock,
-        ) as post_mock:
-            record = await manager.start(req)
+        record = await manager.start(self._buffer_backed_request(tmp_path, record_video=False))
 
         assert record.state == CaptureState.RECORDING
         assert record.range_lease_id is None
         assert record.use_python_ingest is True
         assert record.capture_audio_buffer is not None
-        post_mock.assert_not_called()
 
         stopped = await manager.stop(record.session_id)
         assert stopped.state == CaptureState.PROCESSING
@@ -642,59 +616,16 @@ class TestCaptureSessionManager:
             persisted_states.append(record.state)
 
         manager.set_session_update_callback(persist)
-
-        fake_lease = {
-            "lease_id": "srl-test-lease-002",
-            "start_ns": time.time_ns(),
-        }
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.json = MagicMock(return_value=fake_lease)
-
-        from minimappr.core.video_capture import VideoCaptureResult
-
-        fake_capture_result = VideoCaptureResult(
-            output_path=tmp_path / "output_raw.mp4",
-            first_frame_pts_ns=time.time_ns(),
-            process_start_ns=time.time_ns(),
-        )
-
-        with (
-            patch(
-                "minimappr.core.capture_session.httpx.AsyncClient.post",
-                new_callable=AsyncMock,
-                return_value=mock_response,
-            ),
-            patch(
-                "minimappr.core.capture_session.httpx.AsyncClient.delete",
-                new_callable=AsyncMock,
-                return_value=mock_response,
-            ),
-            patch(
-                "minimappr.core.video_capture.VideoCapture.start",
-                new_callable=AsyncMock,
-            ),
-            patch(
-                "minimappr.core.video_capture.VideoCapture.stop",
-                new_callable=AsyncMock,
-                return_value=fake_capture_result,
-            ),
-        ):
-            req = CaptureStartRequest(
-                stream_key="mic-array-1",
-                sidecar_url="http://localhost:8081",
-                work_dir=tmp_path,
-                max_duration_s=30.0,
-            )
-            record = await manager.start(req)
+        with self._patched_video_capture(tmp_path):
+            record = await manager.start(self._buffer_backed_request(tmp_path))
             await manager.stop(record.session_id, "http://localhost:8081")
-
-            for _ in range(20):
+            for _ in range(50):
                 if persisted_states:
                     break
                 await asyncio.sleep(0.01)
 
         assert persisted_states == [CaptureState.COMPLETED]
+        assert record.render_audio_source == "capture_buffer"
 
     @pytest.mark.asyncio
     async def test_final_track_settle_state_is_persisted_before_processing(self, tmp_path):
@@ -706,55 +637,11 @@ class TestCaptureSessionManager:
             persisted_states.append(record.state)
 
         manager.set_session_update_callback(persist)
-
-        fake_lease = {
-            "lease_id": "srl-test-lease-003",
-            "start_ns": time.time_ns(),
-        }
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.json = MagicMock(return_value=fake_lease)
-
-        from minimappr.core.video_capture import VideoCaptureResult
-
-        fake_capture_result = VideoCaptureResult(
-            output_path=tmp_path / "output_raw.mp4",
-            first_frame_pts_ns=time.time_ns(),
-            process_start_ns=time.time_ns(),
-        )
-
-        with (
-            patch(
-                "minimappr.core.capture_session.httpx.AsyncClient.post",
-                new_callable=AsyncMock,
-                return_value=mock_response,
-            ),
-            patch(
-                "minimappr.core.capture_session.httpx.AsyncClient.delete",
-                new_callable=AsyncMock,
-                return_value=mock_response,
-            ),
-            patch(
-                "minimappr.core.video_capture.VideoCapture.start",
-                new_callable=AsyncMock,
-            ),
-            patch(
-                "minimappr.core.video_capture.VideoCapture.stop",
-                new_callable=AsyncMock,
-                return_value=fake_capture_result,
-            ),
-        ):
-            req = CaptureStartRequest(
-                stream_key="mic-array-1",
-                sidecar_url="http://localhost:8081",
-                work_dir=tmp_path,
-                max_duration_s=30.0,
-            )
-            record = await manager.start(req)
+        with self._patched_video_capture(tmp_path):
+            record = await manager.start(self._buffer_backed_request(tmp_path))
             stop_record = await manager.stop(record.session_id, "http://localhost:8081")
             assert stop_record.state == CaptureState.AWAITING_FINAL_TRACKS
-
-            for _ in range(20):
+            for _ in range(50):
                 if persisted_states == [CaptureState.PROCESSING, CaptureState.COMPLETED]:
                     break
                 await asyncio.sleep(0.01)
@@ -763,6 +650,8 @@ class TestCaptureSessionManager:
 
     @pytest.mark.asyncio
     async def test_post_processing_failure_uses_exception_class_when_message_empty(self, tmp_path):
+        from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
+
         manager = CaptureSessionManager()
         session_id = "failed-postprocess"
         record = CaptureSessionRecord(
@@ -779,6 +668,7 @@ class TestCaptureSessionManager:
             iamf_path=None,
             youtube_path=None,
             error=None,
+            capture_audio_buffer=ChunkedCaptureSessionBuffer(["mic-array-1:ch0"], max_duration_seconds=1.0),
         )
         record.work_dir.mkdir(parents=True, exist_ok=True)
         manager._sessions[session_id] = record
@@ -788,7 +678,7 @@ class TestCaptureSessionManager:
 
         manager.set_post_process_callback(failing_post_process)
 
-        await manager._run_post_processing(session_id, "")
+        await manager._run_post_processing(session_id)
 
         assert record.state == CaptureState.FAILED
         assert record.error == "ReadError"

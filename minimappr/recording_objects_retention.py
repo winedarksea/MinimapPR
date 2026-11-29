@@ -4,7 +4,9 @@ Recording sessions (C1): a finished ``recording`` session older than
 ``object_recording_rendered_retention_days`` loses its row, work dir, artifacts
 and raw store; a younger one older than ``object_recording_raw_retention_days``
 loses only its raw write-through store. Calibration captures are training data
-with their own lifecycle and are left alone.
+with their own lifecycle and are left alone. After that pass, the raw-root
+orphan sweep (``core/raw_store_orphan_sweep``) fails sessions stuck
+non-terminal and deletes raw stores no row owns.
 
 Source trajectories (C2): points and activity intervals older than
 ``trajectory_retention_seconds`` are deleted.
@@ -26,6 +28,7 @@ from minimappr.core.capture_session_rows import (
     delete_capture_session_raw_store,
     delete_capture_session_rendered_files,
 )
+from minimappr.core.raw_store_orphan_sweep import run_raw_store_orphan_sweep
 from minimappr.core.speech_audio_orphan_sweep import run_speech_audio_orphan_sweep
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -85,6 +88,10 @@ async def run_recording_objects_retention(*, settings, storage, now_ns: int, dry
     raw_cutoff_ns = now_ns - int(recording_config.raw_retention_seconds * NANOSECONDS_PER_SECOND)
     sessions_deleted = await _expire_rendered_recording_sessions(storage, rendered_cutoff_ns, dry_run=dry_run)
     raw_stores_deleted = await _expire_raw_recording_stores(storage, raw_cutoff_ns, dry_run=dry_run)
+    # After retention, so a store it just expired is not double-counted as orphaned.
+    raw_store_orphans = await run_raw_store_orphan_sweep(
+        settings=settings, storage=storage, now_ns=now_ns, dry_run=dry_run
+    )
     trajectory_cutoff_ns = now_ns - int(settings.source_trajectory_config().retention_seconds * NANOSECONDS_PER_SECOND)
     trajectory_summary = (
         {"source_trajectory_points_deleted": 0, "track_activity_intervals_deleted": 0}
@@ -99,6 +106,7 @@ async def run_recording_objects_retention(*, settings, storage, now_ns: int, dry
     return {
         "recording_sessions_deleted": sessions_deleted,
         "recording_raw_stores_deleted": raw_stores_deleted,
+        "recording_raw_store_orphan_sweep": raw_store_orphans.as_summary(),
         **trajectory_summary,
         "speech_audio_files_deleted": speech_audio_files_deleted,
         "speech_audio_orphan_sweep": speech_audio_orphans.as_summary(),
