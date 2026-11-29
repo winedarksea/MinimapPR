@@ -1,6 +1,6 @@
 """S6: WER and confidence per extraction method on the simulated room scenes (Moonshine; skipped
-when the snapshot is absent). Reported, not gated: WER here moves by +-0.3 between VAD gain
-conditions and methods (one reverberant utterance re-segmented changes Moonshine's whole
+when the snapshot is absent). Reported, not gated: WER here moves by +-0.3 between VAD
+segmentations and methods (one reverberant utterance re-segmented changes Moonshine's whole
 output), so only the result contract is asserted. The printed table is the measurement; the
 full sweep is ``scripts/measure_speech_scenarios.py``.
 """

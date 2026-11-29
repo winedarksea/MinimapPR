@@ -164,6 +164,31 @@ async def test_sub_threshold_deny_zone_talker_still_blocks_unnulled_rows(storage
     assert counters["rows_skipped_policy_skipped_talker_not_nulled"] == 1
 
 
+async def test_mislabelled_non_speech_track_in_deny_zone_blocks_the_node_only_row(storage, tmp_path):
+    # A deny-zone talker whose track is labelled "vehicle" gets no row of its own; the
+    # no-track node_only row (node zone not denied) would carry its words, so it is dropped.
+    mislabelled = make_track("trk-north", position_m=(0.0, 3.0, 1.5), label="engine", label_category="vehicle")
+    pipeline, buffer, engine, _, _ = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=(mislabelled,), settings_overrides={"speech_capture_deny_zone_ids": "zone-north"}
+    )
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert await _rows(storage) == () and engine.calls == []
+    counters = pipeline.counters()
+    assert counters["policy_skipped_non_speech_interferers"] == 1
+    assert counters["rows_skipped_policy_skipped_talker_not_nulled"] == 1
+    assert buffer.unpinned == ["pin-utt-1"]
+
+
+async def test_non_speech_track_outside_deny_zones_does_not_block_rows(storage, tmp_path):
+    piano = make_track("trk-north", position_m=(0.0, 3.0, 1.5), label="piano", label_category="music")
+    pipeline, _, _, _, _ = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=(TWO_TALKERS[0], piano), settings_overrides={"speech_capture_deny_zone_ids": "zone-west"}
+    )
+    assert len(await pipeline.process_utterance_rows(_utterance())) == 1
+    assert [row["track_id"] for row in await _rows(storage)] == ["trk-east"]
+    assert "policy_skipped_non_speech_interferers" not in pipeline.counters()
+
+
 async def test_steered_method_extracts_each_row_towards_its_track(storage, tmp_path, isolated_extractor_registry):
     pipeline, _, _, _, settings = _pipeline(
         storage=storage, tmp_path=tmp_path, tracks=TWO_TALKERS, settings_overrides={"speech_extraction_method": "lcmv_beam"}

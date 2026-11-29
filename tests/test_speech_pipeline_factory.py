@@ -134,6 +134,21 @@ async def test_sync_close_schedules_scanner_stop(stub_speech_modules) -> None:
     assert stub_speech_modules["scanner"].stopped
 
 
+async def test_aclose_counts_a_failing_scanner_stop_and_still_awaits_workers(stub_speech_modules) -> None:
+    # FusionNode.stop only tolerates a timeout from aclose: a scanner stop error must not escape.
+    pipeline = build_speech_pipeline(_host(Settings(stt_enabled=True)))
+    await pipeline.start()
+    workers = list(pipeline._worker_tasks)  # noqa: SLF001
+
+    async def failing_stop() -> None:
+        raise RuntimeError("scanner stop failed")
+
+    stub_speech_modules["scanner"].stop = failing_stop
+    await pipeline.aclose()
+    assert pipeline.counters()["scanner_stop_failures"] == 1
+    assert workers and all(task.done() for task in workers)
+
+
 async def test_missing_vad_model_is_an_error_status_not_a_startup_crash(tmp_path) -> None:
     settings = Settings(stt_enabled=True, speech_vad_model_path=tmp_path / "absent_silero_vad.onnx")
     pipeline = build_speech_pipeline(_host(settings))
