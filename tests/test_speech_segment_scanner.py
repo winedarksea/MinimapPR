@@ -263,3 +263,34 @@ async def test_registry_adapter_maps_node_ids_to_sensor_ids():
             ]
 
     assert await node_sensor_ids_from_registry(FakeRegistry())() == {"node-a": ("node-a:ch0", "node-a:ch1")}
+
+
+async def test_stalled_node_flushes_open_pin_and_waiting_utterances():
+    """A node that stops sending mid-utterance must not hold buffer pins until the 5 min TTL."""
+    harness = Harness(tuning=replace(NO_HOLDBACK, stalled_node_pin_release_seconds=0.0))
+    await harness.append(_pattern(("q", 100)))
+    await harness.scanner.scan_once()
+    await _stream(harness, _pattern(("q", 500), ("s", 600)))
+    assert harness.buffer._pins  # run open, audio stops here
+    await harness.scanner.scan_once()  # no new audio: stalled
+    assert harness.buffer._pins == {}
+    assert harness.node_status()["stalled_node_flushes"] == 1
+    # Audio resumes: the node scans normally again.
+    await _stream(harness, _pattern(("q", 500), ("s", 1000), ("q", 1500)))
+    assert len(harness.utterances) == 1
+
+
+async def test_stalled_node_emits_utterance_still_waiting_for_post_roll():
+    harness = Harness(tuning=replace(NO_HOLDBACK, stalled_node_pin_release_seconds=0.0))
+    # A max-length cut closes a run whose post-roll is not read yet when the audio stops.
+    harness.scanner._vad_config_provider = lambda: replace(VAD_CONFIG, max_utterance_ms=1000.0)
+    await harness.append(_pattern(("q", 100)))
+    await harness.scanner.scan_once()
+    await harness.append(_pattern(("q", 300), ("s", 1100)))
+    await harness.scanner.scan_once()
+    assert harness.utterances == [] and harness.scanner._nodes[NODE_ID].waiting_for_post_roll
+    await harness.scanner.scan_once()  # stalled
+    assert len(harness.utterances) == 1
+    # The emitted utterance keeps its pin (the sink owns it); the open run's pin is released.
+    assert set(harness.buffer._pins) == {harness.utterances[0].buffer_pin_id}
+    assert harness.node_status()["stalled_node_flushes"] == 1
