@@ -58,6 +58,20 @@
 - [x] Keep optional LIS2 auto-orientation and GPS setup integrated in thin node entrypoint wiring.
 - [x] Update CMake target to compile modular sources and shared audio library source/include paths.
 
+## Phase 7: Front-end fidelity (use-case plan Wave 4, 2026-11-28)
+Details: `firmware/README.md` ("Wire sample format and server compatibility"); bench steps in
+`docs/use_case_gate_results.md` ("Owner bench checklist").
+- [x] MMB3 sections `0x0040 audio_sample_format` and `0x0080 position_fix` (4B), bytes equal the shared
+      fixture `tests/fixtures/mmb3_frame_section_parity_cases.json` (`tests/host/test_node_protocol_sections.cpp`).
+- [x] Wire mode 1: pcm16 + gain shift + TPDF dither (4C); wire mode 2: packed pcm24le (4D). Build macros
+      `MMPR_NODECFG_WIRE_SAMPLE_MODE` / `MMPR_NODECFG_WIRE_GAIN_SHIFT_BITS`; default stays mode 0.
+- [x] GPS: double lat/lon, GGA HDOP / satellites / fix quality (`mmpr/NmeaSentenceParse`), baud scan pinned by a host test (4H).
+- [ ] Hardware-in-the-loop: mode 1 tone at known SPL + quiet-room floor; mode 2 10 min frame loss at field RSSI + low-byte histogram.
+- [ ] Hardware-in-the-loop: 9600-baud carrier board locks; no-fix node shows unplaced; clap at a known bearing with a heading override.
+- [ ] Pick the default wire mode after the bench.
+- [ ] Enable GST or UBX on the GNSS module so `h_acc_m` is filled (default NMEA gives only HDOP).
+- [ ] Heading: confirm the firmware/server yaw sign convention with a known-bearing clap.
+
 
 ## Testing
 ```bash
