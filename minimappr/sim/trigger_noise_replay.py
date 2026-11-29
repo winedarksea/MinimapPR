@@ -70,6 +70,12 @@ class TriggerNoiseReplayResult:
     def steady_false_triggers_per_hour(self) -> float:
         return self.steady_false_triggers * SECONDS_PER_HOUR / (self.replay_seconds - NOISE_REPLAY_STARTUP_SECONDS)
 
+    @property
+    def steady_broadband_false_triggers_per_hour(self) -> float:
+        """The broadband trigger's own steady rate (absolute OR relative), impulse openings excluded."""
+        broadband = self.steady_false_triggers - self.steady_impulse_false_triggers
+        return broadband * SECONDS_PER_HOUR / (self.replay_seconds - NOISE_REPLAY_STARTUP_SECONDS)
+
 
 def replay_python_trigger_on_noise(
     candidate: str,

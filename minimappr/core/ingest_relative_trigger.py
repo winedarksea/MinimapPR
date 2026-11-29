@@ -32,7 +32,10 @@ does. The floor itself always follows the whole-frame level. Same semantics as
 itself is ``core/short_block_excess_decision.py`` (use-case plan 2A):
 ``observe_with_decision`` reports it separately, so the impulse family
 (``core/impulse_detector_family.py``) can open on it alone; its fluctuation
-allowance is seeded by a running mean during warm-up (see that module).
+allowance is seeded by a running mean during warm-up (see that module). The
+frame allowance (``mean_excess_db``) is deliberately not seeded: seeding it cut
+cold-start rain triggers (gate rain scene 600 -> 180/h) but halved the
+sidecar's fixes on a drone flying past right after start (Wave 2 review, 7 -> 3).
 
 O(1) per frame, no I/O, no per-frame allocation beyond Python floats: safe on
 the ingest hot path (``peak_short_block_rms`` is one O(N) numpy pass).
@@ -189,9 +192,14 @@ class NoiseFloorRelativeTrigger:
         step_seconds = max(frame_seconds, 0.0)
         time_constant = config.fall_seconds if excess_db < 0.0 else config.rise_seconds
         state.floor_db += one_pole_smoothing(step_seconds, time_constant) * excess_db
-        if not (frame_triggered or (short_block is not None and short_block.fired)):
+        # Each allowance learns from the frames its own test did not fire on: a
+        # frame where only a short block fired is still quiet for the frame
+        # statistic (skipping it let measuring blocks alone, impulse family on,
+        # move the broadband bar).
+        if not frame_triggered:
             excess_smoothing = one_pole_smoothing(step_seconds, config.rise_seconds)
             state.mean_excess_db += excess_smoothing * (max(excess_db, 0.0) - state.mean_excess_db)
+        if not (frame_triggered or (short_block is not None and short_block.fired)):
             if short_block is not None:
                 state.short_block_excess_fed_seconds += step_seconds
                 block_smoothing = bootstrapped_excess_smoothing(

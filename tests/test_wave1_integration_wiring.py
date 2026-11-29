@@ -209,6 +209,8 @@ async def test_python_direct_relabels_with_the_time_bound_labels_before_attribut
             candidate=SimpleNamespace(event_time_ns=5 * NANOSECONDS_PER_SECOND),
             extra_classification_features={},
             classification_low_priority_survey=False,
+            # LocalizedCandidate's field: None = the configured pooling.
+            classification_score_pooling_request=None,
         )
         localized = await fusion._classify_and_attribute_localized(product)
         assert attributed == ["Wren"], "attribution sees the time-bound label"

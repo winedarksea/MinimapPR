@@ -137,13 +137,17 @@ class IngestDetectorFamilyDispatcher:
         """Feeds the frame to every family; returns the first admitted
         opening unless broadband already triggered on this frame."""
         opening: DetectorFamilyTriggerOpening | None = None
-        frame = dataclasses.replace(frame, broadband_triggered=broadband_triggered)
+        frame = dataclasses.replace(
+            frame, broadband_triggered=broadband_triggered, earlier_solve_opened=broadband_triggered
+        )
         for family in self._families:
+            if opening is not None and not frame.earlier_solve_opened:
+                frame = dataclasses.replace(frame, earlier_solve_opened=True)
             candidate = family.observe_frame(frame)
             if family.detector_family is DetectorFamily.SUSTAINED_NARROWBAND and isinstance(
                 family, SustainedNarrowbandIngestFamily
             ):
-                frame = dataclasses.replace(frame, sustained_narrowband_call_open=family.call_is_open(frame.node_id))
+                frame = dataclasses.replace(frame, sustained_narrowband_call_open=family.call_is_open(None))
             if candidate is None or opening is not None or broadband_triggered:
                 continue
             opening = self._admit(frame, candidate)

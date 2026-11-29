@@ -118,9 +118,13 @@ pub(crate) struct NodeFrameTrigger {
     /// The frame stood above the node's floor and the relative trigger is on.
     pub(crate) relatively_loud: bool,
     /// Seconds from the frame's first sample to the event onset (the first
-    /// short block that reaches the trigger level); set when `relatively_loud`,
-    /// or when the impulse family's sub-decision opens on the frame.
+    /// short block that reaches the trigger level); set when `relatively_loud`.
     pub(crate) onset_offset_seconds: Option<f64>,
+    /// The impulse family's block onset, set only when its short-block
+    /// sub-decision fired on a frame the frame bar missed. Kept apart so it
+    /// places impulse windows only: an absolute-RMS or cadence trigger on the
+    /// same frame keeps its own placement (Python parity).
+    pub(crate) impulse_onset_offset_seconds: Option<f64>,
     pub(crate) frame_seconds: f64,
 }
 
@@ -244,10 +248,11 @@ impl LocalizationEventTrigger {
         let relatively_loud = self.noise_floor_relative_enabled
             && (frame_triggered
                 || (broadband_short_block_seconds.is_some() && short_block_fired));
-        let mut onset_offset_seconds = trigger_level_rms
+        let onset_offset_seconds = trigger_level_rms
             .filter(|_| relatively_loud)
             .and_then(|level_rms| event_onset_offset_seconds(channels, sample_rate_hz, level_rms));
         self.impulse_frame_by_node.remove(node_id);
+        let mut impulse_onset_for_placement = None;
         if let (Some(block_seconds), Some(short_block)) = (
             self.impulse_short_block_seconds,
             observation.and_then(|observed| observed.short_block),
@@ -263,10 +268,9 @@ impl LocalizationEventTrigger {
                     )
                 })
                 .flatten();
-            // The broadband onset (frame bar) wins; an impulse-only frame
-            // places its window at the block onset.
-            if onset_offset_seconds.is_none() && !frame_triggered {
-                onset_offset_seconds = impulse_onset_offset_seconds;
+            // An impulse-only frame places impulse windows at the block onset.
+            if !frame_triggered {
+                impulse_onset_for_placement = impulse_onset_offset_seconds;
             }
             self.impulse_frame_by_node.insert(
                 node_id.to_string(),
@@ -281,6 +285,7 @@ impl LocalizationEventTrigger {
         NodeFrameTrigger {
             relatively_loud,
             onset_offset_seconds,
+            impulse_onset_offset_seconds: impulse_onset_for_placement,
             frame_seconds,
         }
     }

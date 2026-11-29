@@ -127,9 +127,14 @@ pub(crate) fn family_event_solve_window_placement(
         center_time_ns: buffered_center_time_ns,
         window_seconds,
     };
+    let family_onset_offset_seconds = if family == DetectorFamily::Impulse {
+        node_frame.impulse_onset_offset_seconds
+    } else {
+        node_frame.onset_offset_seconds
+    };
     let (Some(_), Some(onset_offset_seconds), true) = (
         trigger,
-        node_frame.onset_offset_seconds,
+        family_onset_offset_seconds,
         coverage_wait_enabled,
     ) else {
         return buffered;

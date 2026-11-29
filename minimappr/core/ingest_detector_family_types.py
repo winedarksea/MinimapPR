@@ -38,9 +38,10 @@ class IngestDetectorFamilyFrame:
     frame_end_time_ns: int
     node_position_m: tuple[float, float, float] | None
     time_quality: str | None
-    # Whether a sustained-narrowband call is open on this node after the
+    # Whether a sustained-narrowband call is open on any node after the
     # sustained family saw this frame (set by the dispatcher for the families
-    # that run after it: plan 2D solves only while one is).
+    # that run after it: plan 2D solves only while one is; site-wide like the
+    # cadence and the sidecar's `call_is_open(family_gate_key)`).
     sustained_narrowband_call_open: bool = False
     # The relative trigger's view of this frame (None: no relative trigger),
     # with the short-block sub-decision apart (plan 2A impulse opens on it).
@@ -49,6 +50,10 @@ class IngestDetectorFamilyFrame:
     broadband_level_open: bool = False
     # The broadband trigger opened a solve on this frame (set by the dispatcher).
     broadband_triggered: bool = False
+    # Broadband or an earlier family (precedence order) opened a solve on this
+    # frame (set by the dispatcher): the cadence re-phases on that fix instead
+    # of spending its slot on a solve that loses the frame.
+    earlier_solve_opened: bool = False
 
 
 @dataclass(frozen=True, slots=True)

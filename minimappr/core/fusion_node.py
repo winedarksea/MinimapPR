@@ -85,6 +85,8 @@ from minimappr.core.python_ingest_detector_family_solve import (
     family_classification_features,
     family_classification_score_pooling_request,
     family_classifier_clip_span,
+    family_node_local_window_seconds,
+    family_solve_reads_every_covered_sensor,
     family_solve_window,
 )
 from minimappr.core.python_ingest_event_span import python_ingest_event_timing, required_coverage_deadline_seconds
@@ -1602,7 +1604,9 @@ class FusionNode:
             )
             return None
 
-        node_local_window_seconds = self.localization_config.localization_window_seconds
+        node_local_window_seconds = family_node_local_window_seconds(
+            candidate, self.localization_config.localization_window_seconds
+        )
         # Cross-node: the span and wait follow the largest baseline / c, so a
         # km-spread cluster's far node is read (core/localization_event_timing.py).
         event_timing = await python_ingest_event_timing(
@@ -1692,6 +1696,8 @@ class FusionNode:
         energies = {sensor_id: rms(sig) for sensor_id, sig in windows.items()}
         threshold = self.localization_config.trigger_rms * self.fusion_config.sensor_energy_threshold_multiplier
         selected_ids = [sid for sid, energy in energies.items() if energy > threshold]
+        if family_solve_reads_every_covered_sensor(candidate):
+            selected_ids = list(energies)
         # If thresholding under-selects, keep the strongest sensors needed for a localization attempt.
         if len(selected_ids) < min_localization_sensors and len(energies) >= min_localization_sensors:
             ranked = sorted(energies.items(), key=lambda item: item[1], reverse=True)
@@ -1963,9 +1969,11 @@ class FusionNode:
     async def _classify_and_attribute_localized(self, product: LocalizedCandidate) -> ClassifiedResult | None:
         """Beamformed classification of one localized product (a point network's
         aligned clearest-node clip instead, P7), then onset attribution."""
-        localized = await classify_python_ingest_call(
-            self, product, default_classification=lambda: self._classify_beamformed_render(product)
-        )
+        # The family's pooling (impulse: max_over_frames) covers the point-node clip too.
+        with product_score_pooling_override(product.classification_score_pooling_request):
+            localized = await classify_python_ingest_call(
+                self, product, default_classification=lambda: self._classify_beamformed_render(product)
+            )
         if localized is None:
             return None
         if product.classification_low_priority_survey:

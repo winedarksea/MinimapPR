@@ -70,6 +70,7 @@ fn triggered_window_starts_at_the_onset_instead_of_ending_at_the_frame() {
     let node_frame = NodeFrameTrigger {
         relatively_loud: true,
         onset_offset_seconds: Some(0.0915),
+        impulse_onset_offset_seconds: None,
         frame_seconds: 0.1,
     };
     let center = event_window_center_time_ns(
@@ -100,6 +101,7 @@ fn triggered_window_starts_at_the_onset_instead_of_ending_at_the_frame() {
         NodeFrameTrigger {
             relatively_loud: false,
             onset_offset_seconds: None,
+            impulse_onset_offset_seconds: None,
             frame_seconds: 0.1,
         },
         frame_end_ns,

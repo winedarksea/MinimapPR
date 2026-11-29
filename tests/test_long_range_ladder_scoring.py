@@ -348,6 +348,8 @@ def test_criteria_follow_the_wave2_flip_bars_per_backend():
     sidecar = {criterion.name: criterion for criterion in gate_criteria(IngestBackend.RUST_SIDECAR, criteria)}
     assert direct["relative_trigger_quiet_admission"].threshold == 0.69
     assert direct["relative_trigger_rain_false_triggers_per_hour"].threshold == 77.0
+    # The relative bar reads the broadband trigger's own rate (impulse openings excluded).
+    assert direct["relative_trigger_rain_false_triggers_per_hour"].metric == "offline_rain_steady_broadband_false_triggers_per_hour"
     assert direct["impulse_chips_admitted"].threshold == 0.75
     assert direct["impulse_startup_false_triggers_30s"].threshold == 6
     assert direct["rain_false_triggers_not_above_baseline"].threshold == 20.0

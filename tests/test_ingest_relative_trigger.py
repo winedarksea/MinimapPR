@@ -90,6 +90,28 @@ def test_gusty_ambience_does_not_trigger_every_cooldown_but_calls_still_do() -> 
     assert call_hit_rate is not None and call_hit_rate > 0.9
 
 
+def test_measuring_short_blocks_leaves_the_frame_decisions_unchanged() -> None:
+    """Frames where only a block fired still teach the frame allowance, so
+    passing blocks (impulse family on, broadband OR off) cannot lower the
+    broadband bar in clicky rain."""
+    rng = np.random.default_rng(7)
+    frame_samples = 1024
+    without_blocks, with_blocks = _trigger(), _trigger()
+    block_fired_frames = 0
+    for _ in range(int(60.0 / FRAME_SECONDS)):
+        frame = rng.normal(0.0, FLOOR_RMS * 10 ** (rng.normal(0.0, 3.0) / 20), frame_samples)
+        if rng.random() < 0.05:  # a raindrop click inside the frame
+            start = int(rng.integers(0, frame_samples - 64))
+            frame[start : start + 64] += rng.normal(0.0, FLOOR_RMS * 6, 64)
+        frame_rms = float(np.sqrt(np.mean(frame**2)))
+        block_rms = float(np.sqrt(np.max(np.mean(frame[: frame_samples // 64 * 64].reshape(-1, 64) ** 2, axis=1))))
+        plain = without_blocks.observe_with_decision("a", frame_rms, FRAME_SECONDS)
+        blocked = with_blocks.observe_with_decision("a", frame_rms, FRAME_SECONDS, block_rms)
+        assert blocked.frame_triggered == plain.frame_triggered
+        block_fired_frames += blocked.short_block_fired and not blocked.frame_triggered
+    assert block_fired_frames > 0
+
+
 def test_steady_noise_keeps_the_bare_bar_for_faint_birds() -> None:
     trigger = _trigger()
     _feed_noise(trigger, seconds=30.0)

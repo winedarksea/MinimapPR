@@ -157,3 +157,33 @@ def test_fused_fix_with_poor_range_becomes_a_position_fix_and_a_good_one_stays_a
     assert partial_constraints_from_bearing_fusion(
         reference_observation=reference, contributing_observations=[reference], fusion_outcome=good, config=config
     ) == []
+
+
+def test_moving_track_prediction_follows_the_bearing_fusion_flag(monkeypatch) -> None:
+    """With multi-node bearing fusion off, partial binding keeps comparing
+    against last positions (pre-2F behaviour of tracking_partial_constraint_binding_enabled)."""
+    from types import SimpleNamespace
+
+    import minimappr.core.track_field_mode_extensions as extensions_module
+    from minimappr.config import Settings
+
+    seen_candidates = []
+    monkeypatch.setattr(
+        extensions_module,
+        "choose_track_for_partial_constraints",
+        lambda **kwargs: seen_candidates.extend(kwargs["candidates"]),
+    )
+    track = SimpleNamespace(
+        id="drone", position_m=[1000.0, 0.0, 0.0], last_seen_ns=T0_NS, velocity_mps=[0.0, 25.0, 0.0], status="confirmed"
+    )
+    for bearing_fusion_enabled in (False, True):
+        extensions = extensions_module.FieldModeTrackExtensions(
+            Settings(
+                tracking_partial_constraint_binding_enabled=True,
+                multi_node_bearing_fusion_enabled=bearing_fusion_enabled,
+            )
+        )
+        extensions.track_top_species = lambda track, top_k: ["drone"]
+        extensions.choose_partial_binding(timestamp_ns=T0_NS, evidence={"drone": 0.9}, constraints=[], tracks=[track])
+    assert seen_candidates[0].velocity_m_per_s is None
+    assert np.allclose(seen_candidates[1].velocity_m_per_s, [0.0, 25.0, 0.0])

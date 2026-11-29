@@ -20,6 +20,9 @@
 //! `short_block_excess_decision` (plan 2A): `observe_with_decision` reports it
 //! apart from the frame decision so the impulse family can open on it alone,
 //! and its fluctuation allowance is seeded by a running mean during warm-up.
+//! The frame allowance is deliberately not seeded: seeding it cut cold-start
+//! rain triggers but raised the early bar enough to halve the sidecar's fixes
+//! on a drone flying past right after start (Wave 2 review, 7 -> 3).
 
 use std::collections::BTreeMap;
 
@@ -224,9 +227,16 @@ impl NoiseFloorRelativeTrigger {
         let time_constant = if excess_db < 0.0 { config.fall_seconds } else { config.rise_seconds };
         state.floor_db += one_pole_smoothing(step_seconds, time_constant) * excess_db;
         let short_block_fired = short_block.is_some_and(|decision| decision.fired);
-        if !(frame_triggered || short_block_fired) {
+        // Each allowance learns from the frames its own test did not fire on:
+        // a frame whose only a short block fired is still a quiet frame for
+        // the frame statistic. Skipping it there (as before) left rain clicks
+        // out of the frame fluctuation, so merely measuring blocks (impulse
+        // family on) moved the broadband bar.
+        if !frame_triggered {
             let excess_smoothing = one_pole_smoothing(step_seconds, config.rise_seconds);
             state.mean_excess_db += excess_smoothing * (excess_db.max(0.0) - state.mean_excess_db);
+        }
+        if !(frame_triggered || short_block_fired) {
             if let Some(decision) = short_block {
                 state.short_block_excess_fed_seconds += step_seconds;
                 let block_smoothing = bootstrapped_excess_smoothing(

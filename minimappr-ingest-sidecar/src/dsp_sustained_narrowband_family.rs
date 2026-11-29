@@ -79,9 +79,12 @@ impl NodeDetectorFeed {
 pub(crate) struct SustainedNarrowbandFamilyState {
     /// Keyed by (family gate key, node id).
     feeds: HashMap<(String, String), NodeDetectorFeed>,
-    /// The last call that opened a solve, per family gate key.
+    /// The last call whose solve the dispatch took, per family gate key.
     last_admitted_call_by_gate: HashMap<String, SustainedNarrowbandCall>,
     /// Admitted calls the dispatch has not taken yet, per family gate key.
+    /// A call becomes the same-event anchor only when taken: one that lost
+    /// its frame to an earlier source was never solved, so the same call
+    /// closing on another node must still open a solve (Python parity).
     pending_call_by_gate: HashMap<String, SustainedNarrowbandCall>,
 }
 
@@ -183,8 +186,8 @@ impl SustainedNarrowbandFamilyState {
     /// again (on another node, or re-detected): the gap between the two spans
     /// is under `same_event_window_seconds(last node)`. The next segment of a
     /// call capped at `max_solve_span_seconds` on the same node is always
-    /// admitted. An admitted call waits for `take_pending_call`. Python's
-    /// `SameEventTriggerGate` applies the same rule.
+    /// admitted. An admitted call waits for `take_pending_call`, which makes
+    /// it the anchor. Python's `SameEventTriggerGate` applies the same rule.
     pub(crate) fn admit_call(
         &mut self,
         family_gate_key: &str,
@@ -209,18 +212,25 @@ impl SustainedNarrowbandFamilyState {
         if same_event_as_last {
             return false;
         }
-        self.last_admitted_call_by_gate
-            .insert(family_gate_key.to_string(), call.clone());
         self.pending_call_by_gate
             .insert(family_gate_key.to_string(), call);
         true
     }
 
+    /// The pending call, now solved: it becomes the gate's same-event anchor.
     pub(crate) fn take_pending_call(
         &mut self,
         family_gate_key: &str,
     ) -> Option<SustainedNarrowbandCall> {
-        self.pending_call_by_gate.remove(family_gate_key)
+        let call = self.pending_call_by_gate.remove(family_gate_key)?;
+        self.last_admitted_call_by_gate
+            .insert(family_gate_key.to_string(), call.clone());
+        Some(call)
+    }
+
+    /// Drops a pending call whose frame an earlier source won (never solved).
+    pub(crate) fn discard_pending_call(&mut self, family_gate_key: &str) {
+        self.pending_call_by_gate.remove(family_gate_key);
     }
 
     /// A call is open on any node of this family gate key.
@@ -435,6 +445,15 @@ impl DspWorker {
         Some(active_channels)
     }
 
+    /// Drops this rate gate's pending sustained call (its frame went to an
+    /// earlier source; see `discard_pending_call`).
+    pub(super) fn discard_pending_sustained_narrowband_call(&mut self, gate_key: &str) {
+        self.sustained_narrowband_family.discard_pending_call(&detector_family_gate_key(
+            gate_key,
+            DetectorFamily::SustainedNarrowband,
+        ));
+    }
+
     /// Whether a sustained call is open on any node of this rate gate key
     /// (OR'd into plan 2D's continuous-source cadence open evidence).
     pub(super) fn sustained_narrowband_call_is_open(&self, gate_key: &str) -> bool {
@@ -456,16 +475,7 @@ fn family_same_event_window_seconds(
     last_trigger_node_id: &str,
     node_clock_uncertainty_seconds: impl Fn(&str) -> f64,
 ) -> f64 {
-    if family_cooldown_seconds == config.trigger_cooldown_seconds {
-        return same_event_window_seconds(
-            layout,
-            config,
-            sound_speed_mps,
-            last_trigger_node_id,
-            &layout.reporting_node_id,
-            node_clock_uncertainty_seconds,
-        );
-    }
+    // Cloned once per closed call (rare), not per frame.
     let family_config = DspWorkerConfig {
         trigger_cooldown_seconds: family_cooldown_seconds,
         ..config.clone()

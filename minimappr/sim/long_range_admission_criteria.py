@@ -109,6 +109,9 @@ def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, re
             impulse_family=impulse_family,
         )
         metrics[f"offline_{background.name}_steady_false_triggers_per_hour"] = replay.steady_false_triggers_per_hour
+        metrics[f"offline_{background.name}_steady_broadband_false_triggers_per_hour"] = (
+            replay.steady_broadband_false_triggers_per_hour
+        )
         metrics[f"offline_{background.name}_startup_false_triggers"] = replay.startup_false_triggers
         metrics[f"offline_{background.name}_startup_impulse_false_triggers"] = replay.startup_impulse_false_triggers
         metrics[f"offline_{background.name}_steady_impulse_false_triggers"] = replay.steady_impulse_false_triggers
