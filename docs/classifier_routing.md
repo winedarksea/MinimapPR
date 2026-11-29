@@ -92,10 +92,13 @@ eval-report intermediates are gitignored.
 
 ## Speech capture / STT retention
 
-Moonshine (ONNX) transcribes utterances captured by `SpeechCaptureManager`
-whenever a routing `speech_capture` trigger fires. Each utterance is written to
-`data/speech/{id}.wav` plus a `transcripts` DB row (pre-roll + continuation,
-capped by `stt_max_utterance_seconds`). Rows and audio older than
+Speech is off by default (`stt_enabled=false`). When enabled, a continuous
+per-node VAD scanner cuts utterances in audio time and hands them to the
+utterance pipeline (`core/speech_utterance_pipeline.py`): attribution (explicit
+tier) -> zone capture policy (`core/speech_capture_policy.py`; a deny zone means
+no STT call, no row, no file) -> extraction (`core/speech_extraction.py`) -> STT
+-> `transcripts` row. Utterance audio is written to `data/speech/{id}.wav` only
+when `speech_audio_retention_enabled` is on (default: text only). Rows older than
 `transcript_retention_seconds` (default 1 week) are deleted by the cleanup
 service's housekeeping cycle — this is a flat retention policy, not tiered like
 detection/track data, since transcripts are privacy-sensitive by nature.
@@ -104,4 +107,4 @@ detection/track data, since transcripts are privacy-sensitive by nature.
 and a `{"type":"transcript",...}` WS push cover read access. A `help_me_alert`
 rule (`scope: "transcript"`, `transcript_contains: ["help me"]`) fires a
 critical alert; the wake-word→LLM path is a future consumer of the same
-`SpeechCaptureManager.add_consumer()` seam.
+`SpeechUtterancePipeline.add_consumer()` seam.
