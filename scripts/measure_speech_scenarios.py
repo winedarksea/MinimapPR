@@ -29,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from minimappr.config import Settings  # noqa: E402
 from minimappr.classifiers.silero_vad import SileroVadModel, resolve_silero_vad_model_path  # noqa: E402
 from minimappr.sim.separation.separation_scene_rendering import resolve_sim_binary  # noqa: E402
 from minimappr.sim.speech_scenario_chain import ATTRIBUTION_MODES, EXTRACTION_METHODS, FixedTextSpeechToTextEngine  # noqa: E402
@@ -67,7 +68,9 @@ async def run(arguments: argparse.Namespace) -> dict:
         if cache is None:
             stt_description = "stub (no Moonshine snapshot found)"
         else:
-            stt_engine, score_wer, stt_description = build_local_moonshine_engine(cache), True, f"moonshine ({cache})"
+            # The report names the model, not the local cache path (the JSON may be committed).
+            stt_engine, score_wer = build_local_moonshine_engine(cache), True
+            stt_description = f"moonshine ({Settings().stt_model_id}, local snapshot)"
     config = SpeechScenarioMeasurementConfig(
         vad_input_gain_conditions_db=tuple(arguments.vad_gains_db),
         attribution_modes=tuple(arguments.attribution_modes),
@@ -85,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
     # The scanner's onset pins trip MultiSensorBuffer's "buffer will grow" warning once per
     # utterance; it is expected here (short scenes) and drowns the table.
     logging.getLogger("minimappr.core.audio_buffer").setLevel(logging.ERROR)
+    # node_only x steered method passes fail by design (no direction); the report lists them as n/a.
+    logging.getLogger("minimappr.core.speech_utterance_pipeline").setLevel(logging.ERROR)
     arguments = parse_arguments(argv)
     started = time.perf_counter()
     report = asyncio.run(run(arguments))
