@@ -191,3 +191,18 @@ async def test_classifier_triggers_are_ignored_and_counted(tmp_path, storage) ->
     await pipeline.maybe_trigger(node_id="node-a", sensor_id="node-a:ch0", event_time_ns=1, speech_confidence=0.9)
     assert pipeline.counters()["classifier_triggers_ignored"] == 1
     assert pipeline.status()["pipeline_kind"] == "vad_utterance"
+
+
+async def test_stt_result_violating_the_contract_is_an_stt_failure(tmp_path, storage) -> None:
+    from minimappr.core.speech_contracts import SpeechToTextResult
+
+    class _ZeroConfidenceEngine(StubSpeechToTextEngine):
+        def transcribe(self, samples, sample_rate_hz, *, language):
+            return SpeechToTextResult(text="hello", confidence=0.0, language=language, engine=self.engine_name)
+
+    pipeline, _buffer, _engine, consumed, _settings = _pipeline(
+        tmp_path=tmp_path, storage=storage, engine=_ZeroConfidenceEngine()
+    )
+    assert await pipeline.process_utterance(make_utterance()) is None
+    assert pipeline.counters()["stt_failures"] == 1 and consumed == []
+    assert await storage.list_transcripts(since_ns=0, limit=10) == []

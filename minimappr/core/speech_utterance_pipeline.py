@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from minimappr.classifiers.speech_to_text_engines import checked_speech_to_text_result
 from minimappr.core.speech_capture_policy import ZoneListSpeechCapturePolicy, decide_speech_audio_retention
 from minimappr.core.speech_config import SpeechConfig
 from minimappr.core.speech_contracts import (
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 SPEECH_PIPELINE_KIND_VAD_UTTERANCE = "vad_utterance"
 TRANSCRIPT_ID_PREFIX = "txt-"
+NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,7 +260,11 @@ class SpeechUtterancePipeline:
             except Exception as exc:
                 self._stt_engine_error = f"{type(exc).__name__}: {exc}"
                 raise
-        return self._stt_engine.transcribe(extracted.samples, extracted.sample_rate_hz, language=language)
+        result = self._stt_engine.transcribe(extracted.samples, extracted.sample_rate_hz, language=language)
+        # Enforce the C3 result contract here, so a misbehaving engine is an
+        # stt_failure rather than a malformed transcript row.
+        clip_end_ns = extracted.start_ns + int(round(extracted.samples.size * NANOSECONDS_PER_SECOND / extracted.sample_rate_hz))
+        return checked_speech_to_text_result(result, clip_start_ns=extracted.start_ns, clip_end_ns=clip_end_ns)
 
     async def _persist_and_publish(
         self,
