@@ -69,7 +69,6 @@ class TimeChunkedExtractionConfig:
 class _SourceAccumulator:
     samples: NDArray[np.float32]
     summaries: list[StemExtractionSummary] = field(default_factory=list)
-    stems: list[ExtractedStem] = field(default_factory=list)
 
 
 class TimeChunkedMultiSourceExtractor:
@@ -152,8 +151,9 @@ class TimeChunkedMultiSourceExtractor:
             summaries = {summary.source_id: summary for summary in result.report.stems}
             for stem in result.stems:
                 accumulator = sources[stem.source_id]
+                # Only the summary is kept per chunk: holding the chunk stems would keep every
+                # source's full-length audio in RAM, which is what the memmaps avoid.
                 accumulator.samples[window_start:window_stop] += stem.samples * weights
-                accumulator.stems.append(stem)
                 accumulator.summaries.append(summaries[stem.source_id])
         residual.flush()
         stems, summaries = [], []
