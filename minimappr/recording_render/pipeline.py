@@ -193,7 +193,7 @@ class IamfPipeline(SidecarRenderClientMixin):
             logger.info("[%s] object render complete (%d objects)", record.session_id[:8], outcome.result.object_count)
             return outcome
         finally:
-            shutil.rmtree(scratch_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, scratch_dir, ignore_errors=True)  # GB-sized memmaps
 
     async def rerender(self, request: RecordingRenderRequest) -> RecordingRenderResult:
         """Re-render handler (R12 seam): every node's audio from the session's raw store."""
@@ -219,7 +219,7 @@ class IamfPipeline(SidecarRenderClientMixin):
             )
             return outcome.result
         finally:
-            shutil.rmtree(scratch_dir, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, scratch_dir, ignore_errors=True)  # GB-sized memmaps
 
     def render(self, request: RecordingRenderRequest) -> RecordingRenderResult:
         """C1 ``RecordingRenderer`` (blocking): for callers without an event loop, e.g. a CLI.
