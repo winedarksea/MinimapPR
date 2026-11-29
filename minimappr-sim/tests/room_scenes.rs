@@ -378,3 +378,36 @@ fn room_ground_truth_and_validation() {
     too_many_moving.render.room_moving_path_max_reflection_order = 13;
     assert!(too_many_moving.validate().is_err());
 }
+
+/// Same scenario + seed => bit-identical room render: the late tails are
+/// seeded per (emission, device) and planned once, and the parallel render
+/// must not make accumulation order (hence f32 rounding) run-dependent.
+#[test]
+fn room_render_is_bit_identical_for_the_same_seed() {
+    let scenario = scenario("scenarios/separation/sep_two_birds_060deg_reverberant_room.toml");
+    let first = render_world(&plan_world(&scenario).unwrap());
+    let second = render_world(&plan_world(&scenario).unwrap());
+    assert_eq!(first.len(), second.len());
+    for (first_device, second_device) in first.iter().zip(&second) {
+        for (first_channel, second_channel) in
+            first_device.channels.iter().zip(&second_device.channels)
+        {
+            assert_eq!(first_channel.len(), second_channel.len());
+            assert!(
+                first_channel
+                    .iter()
+                    .zip(second_channel)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{}: room render differs between identical runs",
+                first_device.device_id
+            );
+        }
+    }
+    let mut reseeded = scenario.clone();
+    reseeded.seed += 1;
+    let other_seed = render_world(&plan_world(&reseeded).unwrap());
+    assert_ne!(
+        first[0].channels[0], other_seed[0].channels[0],
+        "the late tail must depend on the scenario seed"
+    );
+}
