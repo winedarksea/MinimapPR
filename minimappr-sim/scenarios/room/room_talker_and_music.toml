@@ -1,0 +1,55 @@
+# M6 room scene: one talker and a piano (Goldberg Aria, Musopen CC0) in a 6 x 5 x 3 m shoebox
+# room (RT60 0.5 s, Sabine), one Sirith tetra near the room centre. Music plays throughout
+# (0.2-8.2 s); talker A speaks 2.0-11.1 s. Talker ~1.9 m at 32 deg, piano ~2.4 m at -124 deg.
+name = "room_talker_and_music"
+seed = 20261302
+duration_s = 11.6
+sample_rate_hz = 48000
+
+[environment]
+temperature_c = 21.0
+humidity_fraction = 0.45
+
+# The room floor is a wall: the open-air ground image must be off.
+[ground]
+enabled = false
+
+[room]
+dimensions_m = [6.0, 5.0, 3.0]
+origin_m = [-3.0, -2.5, 0.0]
+[room.absorption]
+rt60_target_s = 0.5
+
+[ambient_noise]
+level_db_spl = 25.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [0.0, 0.0, 1.2]
+
+[[sources]]
+individual_id = "talker_a"
+species = "Human speech"
+label = "Speech"
+label_category = "speech"
+position_m = [1.6, 1.0, 1.6]
+
+[[sources.calls]]
+start_s = 2.0
+level_db_spl_at_1m = 65.0
+event_id = "talker_a-utterance"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/room_audio/talker_a_coleman_i_died_for_beauty.wav" }
+
+[[sources]]
+individual_id = "piano"
+species = "Music"
+label = "Music"
+label_category = "music"
+position_m = [-1.3, -1.9, 1.0]
+
+[[sources.calls]]
+start_s = 0.2
+level_db_spl_at_1m = 70.0
+event_id = "piano-aria"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/room_audio/music_goldberg_aria_katz.wav" }
