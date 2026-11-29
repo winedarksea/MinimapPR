@@ -5,6 +5,9 @@ Recording sessions (C1): a finished ``recording`` session older than
 and raw store; a younger one older than ``object_recording_raw_retention_days``
 loses only its raw write-through store. Calibration captures are training data
 with their own lifecycle and are left alone.
+
+Source trajectories (C2): points and activity intervals older than
+``trajectory_retention_seconds`` are deleted.
 """
 
 from __future__ import annotations
@@ -57,7 +60,14 @@ async def run_recording_objects_retention(*, settings, storage, now_ns: int, dry
     raw_cutoff_ns = now_ns - int(recording_config.raw_retention_seconds * NANOSECONDS_PER_SECOND)
     sessions_deleted = await _expire_rendered_recording_sessions(storage, rendered_cutoff_ns, dry_run=dry_run)
     raw_stores_deleted = await _expire_raw_recording_stores(storage, raw_cutoff_ns, dry_run=dry_run)
+    trajectory_cutoff_ns = now_ns - int(settings.source_trajectory_config().retention_seconds * NANOSECONDS_PER_SECOND)
+    trajectory_summary = (
+        {"source_trajectory_points_deleted": 0, "track_activity_intervals_deleted": 0}
+        if dry_run
+        else await storage.delete_source_trajectories_older_than(trajectory_cutoff_ns)
+    )
     return {
         "recording_sessions_deleted": sessions_deleted,
         "recording_raw_stores_deleted": raw_stores_deleted,
+        **trajectory_summary,
     }

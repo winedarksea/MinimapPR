@@ -51,6 +51,11 @@ from minimappr.core.localization_overhaul_config import POSITION_OBSERVATION_POL
 from minimappr.core.localized_render_handoff_hooks import SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION
 from minimappr.core.position_observation import PositionObservation, position_observation_from_localized_product
 from minimappr.core.position_observation_config import PositionObservationConfig
+from minimappr.core.source_trajectory import (
+    NOOP_REASON_DISABLED,
+    NoOpSourceTrajectoryRecorder,
+    SourceTrajectoryRecorder,
+)
 from minimappr.core.tracking_position_observation_methods import (
     TrackManagerPositionObservationMethods,
     classification_is_abstention,
@@ -124,8 +129,11 @@ class PositionObservationPipeline:
         config: PositionObservationConfig,
         tracker_provider: Callable[[], Any],
         metrics_provider: Callable[[], Any],
+        trajectory_recorder: SourceTrajectoryRecorder | None = None,
     ) -> None:
         self._config = config
+        # C2: applied solves go to the recorder (buffer-only, never blocks the drain).
+        self.trajectory_recorder = trajectory_recorder or NoOpSourceTrajectoryRecorder(reason=NOOP_REASON_DISABLED)
         # Read per call: tests and runtime rebinding may replace the tracker.
         self._tracker_provider = tracker_provider
         self._metrics_provider = metrics_provider
@@ -215,6 +223,7 @@ class PositionObservationPipeline:
             await asyncio.shield(self._drain_task)
         if self._queue or self._held_release_queue:
             await self._drain_queue()
+        await self.trajectory_recorder.flush()
 
     def close(self) -> None:
         """Stop the drain task and every held-fix deadline (shutdown)."""
@@ -223,6 +232,7 @@ class PositionObservationPipeline:
         for entry in self._ledger.values():
             entry.cancel_held_deadline()
         self._held_release_queue.clear()
+        self.trajectory_recorder.close()
 
     def queued_count(self) -> int:
         return len(self._queue)
@@ -274,6 +284,7 @@ class PositionObservationPipeline:
         entry.track_id = outcome.track_id
         entry.started_track = outcome.started_track
         metrics.position_observations_applied += 1
+        self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=outcome.track_id)
 
     def _may_start_track(self, observation: PositionObservation) -> bool:
         return (

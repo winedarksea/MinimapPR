@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterable
 from minimappr.models import PipelineStageKind, PipelineStageStatus
 
 OBJECT_RECORDING_NODE_ID = "rec:site:object_render"
+TRAJECTORY_RECORDER_NODE_ID = "track:site:trajectory_recorder"
 
 
 def _health(fusion_available: bool) -> str:
@@ -58,6 +59,40 @@ def _add_object_recording_node(*, settings, add_node, add_edge, make_param, audi
         add_edge(source_node_id, OBJECT_RECORDING_NODE_ID, kind="audio", label="raw capture")
 
 
+def _add_trajectory_recorder_node(*, settings, add_node, add_edge, make_param, track_node_id, fusion_available) -> None:
+    trajectory_config = settings.source_trajectory_config()
+    add_node(
+        id=TRAJECTORY_RECORDER_NODE_ID,
+        stage=PipelineStageKind.TRACKING,
+        column="track",
+        lane="site",
+        title="Trajectory Recorder",
+        subtitle="applied solves + activity",
+        modality="audio",
+        enabled=trajectory_config.recording_enabled,
+        params=[
+            make_param("Enabled", trajectory_config.recording_enabled, "trajectory_recording_enabled"),
+            make_param(
+                "Flush interval",
+                trajectory_config.flush_interval_seconds,
+                "trajectory_recording_flush_interval_seconds",
+                suffix=" s",
+            ),
+            make_param("Retention", trajectory_config.retention_seconds, "trajectory_retention_seconds", suffix=" s"),
+        ],
+        status=PipelineStageStatus(health=_health(fusion_available) if trajectory_config.recording_enabled else "off"),
+        link="/settings/config#source_trajectories",
+    )
+    add_edge(
+        track_node_id,
+        TRAJECTORY_RECORDER_NODE_ID,
+        kind="metadata",
+        label="applied solves",
+        active=trajectory_config.recording_enabled,
+    )
+    add_edge(TRAJECTORY_RECORDER_NODE_ID, OBJECT_RECORDING_NODE_ID, kind="metadata", label="trajectories")
+
+
 def add_recording_objects_pipeline_nodes(
     *,
     settings,
@@ -68,11 +103,20 @@ def add_recording_objects_pipeline_nodes(
     track_node_id: str,
     fusion_available: bool,
 ) -> None:
+    audio_source_node_ids = list(audio_source_node_ids)
     _add_object_recording_node(
         settings=settings,
         add_node=add_node,
         add_edge=add_edge,
         make_param=make_param,
-        audio_source_node_ids=list(audio_source_node_ids),
+        audio_source_node_ids=audio_source_node_ids,
+        fusion_available=fusion_available,
+    )
+    _add_trajectory_recorder_node(
+        settings=settings,
+        add_node=add_node,
+        add_edge=add_edge,
+        make_param=make_param,
+        track_node_id=track_node_id,
         fusion_available=fusion_available,
     )

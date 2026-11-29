@@ -66,7 +66,8 @@ def test_raw_and_rendered_retention(tmp_path) -> None:
             await storage.close()
 
     summary, rows = asyncio.run(_run())
-    assert summary == {"recording_sessions_deleted": 1, "recording_raw_stores_deleted": 1}
+    assert summary["recording_sessions_deleted"] == 1
+    assert summary["recording_raw_stores_deleted"] == 1
     assert set(rows) == {"fresh", "raw-expired", "calibration"}
     assert rows["raw-expired"]["raw_store_path"] is None
     assert not raw_expired.raw_store_path.exists() and raw_expired.work_dir.exists()

@@ -27,6 +27,8 @@ from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
 from minimappr.core import object_recording_config as object_recording_defaults
 from minimappr.core.object_recording_config import ObjectRecordingConfig, object_recording_config_from_settings
+from minimappr.core import source_trajectory_config as source_trajectory_defaults
+from minimappr.core.source_trajectory_config import SourceTrajectoryConfig, source_trajectory_config_from_settings
 from minimappr.core.recording_objects_settings_registry import (
     normalize_recording_objects_setting_types,
     recording_objects_setting_errors,
@@ -1944,6 +1946,17 @@ class Settings:
     object_recording_export_formats: str = object_recording_defaults.DEFAULT_OBJECT_RECORDING_EXPORT_FORMATS
     object_render_backend: str = object_recording_defaults.DEFAULT_OBJECT_RENDER_BACKEND
     # --- end recording objects contract ---
+    # --- source trajectory contract (C2) --- meanings: core/source_trajectory_config.py.
+    trajectory_recording_enabled: bool = source_trajectory_defaults.DEFAULT_TRAJECTORY_RECORDING_ENABLED
+    trajectory_recording_flush_interval_seconds: float = (
+        source_trajectory_defaults.DEFAULT_TRAJECTORY_RECORDING_FLUSH_INTERVAL_SECONDS
+    )
+    trajectory_recording_max_buffered_points: int = (
+        source_trajectory_defaults.DEFAULT_TRAJECTORY_RECORDING_MAX_BUFFERED_POINTS
+    )
+    trajectory_retention_seconds: float = source_trajectory_defaults.DEFAULT_TRAJECTORY_RETENTION_SECONDS
+    track_activity_merge_gap_seconds: float = source_trajectory_defaults.DEFAULT_TRACK_ACTIVITY_MERGE_GAP_SECONDS
+    # --- end source trajectory contract ---
 
     node_audio_overrides: dict = field(default_factory=dict)
 
@@ -4032,6 +4045,9 @@ class Settings:
 
     def object_recording_config(self) -> ObjectRecordingConfig:  # recording objects contract (C1)
         return object_recording_config_from_settings(self)
+
+    def source_trajectory_config(self) -> SourceTrajectoryConfig:  # source trajectory contract (C2)
+        return source_trajectory_config_from_settings(self)
 
     def fusion_config(self) -> FusionConfig:
         return FusionConfig(

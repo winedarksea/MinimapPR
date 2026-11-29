@@ -141,6 +141,7 @@ def build_localization_seam_collaborators(host: "FusionNode") -> LocalizationSea
     from minimappr.core.localized_handoff_solution import SnapshotGeometrySolutionResolver
     from minimappr.core.position_observation_config import position_observation_config_from_settings
     from minimappr.core.position_observation_pipeline import PositionObservationPipeline
+    from minimappr.core.source_trajectory import build_source_trajectory_recorder
 
     return LocalizationSeamCollaborators(
         geometry_resolver=ManifestSolveGeometryResolver(
@@ -152,5 +153,6 @@ def build_localization_seam_collaborators(host: "FusionNode") -> LocalizationSea
             config=position_observation_config_from_settings(host.settings),
             tracker_provider=lambda: host.tracker,
             metrics_provider=lambda: host._metrics,
+            trajectory_recorder=build_source_trajectory_recorder(host.settings, getattr(host, "storage", None)),
         ),
     )

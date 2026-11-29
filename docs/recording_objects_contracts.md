@@ -135,3 +135,67 @@ time = packet audio time in ns.
 ### DAG
 
 Card `rec:site:object_render` (column `beamform`, lane `site`), edges from every `src:{node}:audio`.
+
+## C2: source trajectories contract
+
+### Settings keys (`minimappr/core/source_trajectory_config.py`, group `source_trajectories`)
+
+| Key | Type | Default | Patchable | Meaning |
+|---|---|---|---|---|
+| `trajectory_recording_enabled` | bool | True | no (restart) | Gates the live recorder factory. |
+| `trajectory_recording_flush_interval_seconds` | float | 1.0 | no | Batch flush period. |
+| `trajectory_recording_max_buffered_points` | int | 4096 | no | Bounded drain->DB buffer, drop-oldest (counted). |
+| `trajectory_retention_seconds` | float | 2_592_000 (30 d) | yes | Housekeeping deletes older points/intervals. |
+| `track_activity_merge_gap_seconds` | float | 3.0 | yes | Activity observations of one track+label closer than this extend one interval (M8). |
+
+Accessor: `Settings.source_trajectory_config() -> SourceTrajectoryConfig(recording_enabled,
+flush_interval_seconds, max_buffered_points, retention_seconds, activity_merge_gap_seconds)`.
+
+### Tables (`minimappr/storage/source_trajectory_store.py`, created in `Storage.initialize`)
+
+- `source_trajectory_points(id INTEGER PK AUTOINCREMENT, track_id, time_ns, x_m, y_m, z_m` (site ENU)`,
+  horizontal_major_std_m, vertical_std_m, covariance_json, reporting_node_id, contributing_node_ids_json,
+  solve_id, solve_origin, capability_tier)`; indexes `(track_id, time_ns)`, `(time_ns)`.
+- `track_activity_intervals(interval_id TEXT PK, track_id, start_ns, end_ns, label, label_category, node_id)`;
+  indexes `(track_id, start_ns)`, `(end_ns)`.
+
+Storage methods (mixin `SourceTrajectoryStoreMixin`):
+
+```python
+await storage.insert_source_trajectory_points(points: Sequence[SourceTrajectoryPoint]) -> int   # one executemany
+await storage.query_source_trajectory_points(*, start_ns, end_ns, track_ids=None, limit=100_000)
+    -> list[SourceTrajectoryPoint]       # start_ns <= time_ns < end_ns, ordered track_id, time_ns; track_ids=[] -> []
+await storage.upsert_track_activity_intervals(intervals: Sequence[TrackActivityInterval]) -> int
+    # ON CONFLICT(interval_id): start=min, end=max, label/category/node replaced
+await storage.query_track_activity_intervals(*, start_ns, end_ns, track_ids=None, limit=100_000)
+    -> list[TrackActivityInterval]       # overlapping [start_ns, end_ns)
+await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_trajectory_points_deleted",
+    "track_activity_intervals_deleted"}  # called by run_recording_objects_retention
+```
+
+### Module `minimappr/core/source_trajectory.py`
+
+- `SourceTrajectoryPoint(track_id, time_ns, x_m, y_m, z_m, horizontal_major_std_m, vertical_std_m,
+  covariance_m2: tuple[3x3] | None, reporting_node_id, contributing_node_ids: tuple[str, ...], solve_id,
+  solve_origin, capability_tier)`
+- `TrackActivityInterval(interval_id, track_id, start_ns, end_ns, label, label_category, node_id=None)`
+- `source_trajectory_point_from_observation(observation: PositionObservation, track_id) -> SourceTrajectoryPoint`
+- `SourceTrajectoryRecorder` protocol: `recorder_kind: str`; `record_applied_solve(*, observation, track_id)`
+  (sync, buffer-only); `record_track_activity(*, track_id, time_ns, label, label_category, node_id)`;
+  `async flush()`; `close()`; `stats() -> dict`.
+- `SourceTrajectoryQuery` protocol: `async trajectory_points(*, start_ns, end_ns, track_ids=None)`,
+  `async activity_intervals(*, start_ns, end_ns, track_ids=None)` (M8 implements in `core/source_trajectory_query.py`).
+- `NoOpSourceTrajectoryRecorder(*, reason)` (`NOOP_REASON_DISABLED` / `NOOP_REASON_NOT_IMPLEMENTED`), counts ignored calls.
+- `build_source_trajectory_recorder(settings, storage) -> SourceTrajectoryRecorder` — M8 replaces the
+  `NOT_IMPLEMENTED` branch with `TrackTrajectoryRecorder(config=..., storage=...)` (not a hot file).
+
+### Wiring
+
+- `localized_render_handoff_hooks.build_localization_seam_collaborators` passes
+  `trajectory_recorder=build_source_trajectory_recorder(host.settings, host.storage)` to
+  `PositionObservationPipeline(..., trajectory_recorder=None)` (public attr `trajectory_recorder`).
+- Hook: `_record_position_outcome` APPLIED branch calls `record_applied_solve(observation=entry.observation,
+  track_id=outcome.track_id)`; `drain()` awaits `flush()`; `close()` calls `close()`.
+  Not yet hooked (M8, < 10 lines in `position_observation_pipeline.py`): `_resolve_classified_entry`'s
+  `apply_held_position_with_label` path and track activity from classifications.
+- DAG card `track:site:trajectory_recorder` (column `track`), edges `track:site -> recorder -> rec:site:object_render`.
