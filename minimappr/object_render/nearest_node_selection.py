@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import enum
 import math
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -80,10 +81,13 @@ class NodeCoverage:
     covered_intervals_ns: tuple[tuple[int, int], ...]
 
     def covers(self, start_ns: int, end_ns: int) -> bool:
-        for interval_start, interval_end in self.covered_intervals_ns:
-            if interval_start <= start_ns and end_ns <= interval_end:
-                return True
-        return False
+        # Bisect, not a scan: a lossy node over a long session has thousands of
+        # spans and this runs once per node per 10 ms decision step.
+        index = bisect_right(self.covered_intervals_ns, (start_ns, math.inf)) - 1
+        if index < 0:
+            return False
+        interval_start, interval_end = self.covered_intervals_ns[index]
+        return interval_start <= start_ns and end_ns <= interval_end
 
 
 def node_coverage_from_timeline_blocks(

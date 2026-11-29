@@ -27,7 +27,8 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from minimappr.core.object_recording_config import ObjectRecordingConfig
-from minimappr.core.source_trajectory import SourceTrajectoryPoint, TrackActivityInterval
+from minimappr.core.source_trajectory import TrackActivityInterval
+from minimappr.core.source_trajectory_query import timed_site_position_from_trajectory_point
 from minimappr.object_render.listener_frame_trajectories import (
     NodePose,
     TimedSitePosition,
@@ -51,18 +52,19 @@ class LiveTrajectorySourceConfig:
       interval, it is treated as active from its first to its last position
       sample widened by this much on each side (a lone detection still covers
       one BirdNET-scale window).
-    - ``minimum_contributing_nodes_for_observed_distance``: a solve from one
-      tetra observes bearing only, so its range is flagged unobserved.
+
+    ``distance_observed`` of a stored point is M8's rule
+    (``source_trajectory_query.trajectory_point_distance_observed``: the solve's
+    ``range_projection_mode``), not a node count, so the render and the
+    trajectory query agree (a near-field single-tetra solve can refine range; a
+    multi-node far-field solve can still be bearing-projected).
     """
 
     activity_padding_seconds: float = 1.5
-    minimum_contributing_nodes_for_observed_distance: int = 2
 
     def __post_init__(self) -> None:
         if self.activity_padding_seconds < 0.0:
             raise ValueError("activity_padding_seconds must be >= 0")
-        if self.minimum_contributing_nodes_for_observed_distance < 1:
-            raise ValueError("minimum_contributing_nodes_for_observed_distance must be >= 1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +173,7 @@ class LiveTrackSourceTrajectoryProvider:
         tracks: dict[str, _TrackPositions] = {}
         for point in points:
             entry = tracks.setdefault(point.track_id, _TrackPositions([], TRACK_SOURCE_TRAJECTORY_POINTS))
-            entry.positions.append(self._timed_position(point))
+            entry.positions.append(timed_site_position_from_trajectory_point(point))
         for row in await self._storage.query_tracks_in_window(start_ns, end_ns):
             track_id = str(row["track_id"])
             if track_id in tracks:
@@ -184,14 +186,6 @@ class LiveTrackSourceTrajectoryProvider:
                 waypoint_track.label = str(row.get("label") or "") or None
                 tracks[track_id] = waypoint_track
         return tracks
-
-    def _timed_position(self, point: SourceTrajectoryPoint) -> TimedSitePosition:
-        observed = len(point.contributing_node_ids) >= self._config.minimum_contributing_nodes_for_observed_distance
-        return TimedSitePosition(
-            time_ns=int(point.time_ns),
-            position_site_m=(float(point.x_m), float(point.y_m), float(point.z_m)),
-            distance_observed=observed,
-        )
 
     def _activity_for_track(
         self, track: _TrackPositions, stored: list[TrackActivityInterval]
@@ -209,11 +203,12 @@ def _track_from_detections(detections: Sequence[dict[str, Any]]) -> _TrackPositi
     """Detection rows -> site positions at their report-window edges (or TOA) + report windows."""
     track = _TrackPositions([], TRACK_SOURCE_DETECTION_WAYPOINTS)
     for detection in detections:
-        position = (
-            float(detection.get("x") or 0.0),
-            float(detection.get("y") or 0.0),
-            float(detection.get("z") or 0.0),
-        )
+        # An unlocalized detection has no position; placing it at the site
+        # origin would render a fabricated direction, so it contributes nothing.
+        if detection.get("x") is None or detection.get("y") is None:
+            continue
+        # z None = a 2-D solve (ground plane), the COP convention.
+        position = (float(detection["x"]), float(detection["y"]), float(detection.get("z") or 0.0))
         window_start = _optional_int(detection.get("report_window_start_ns"))
         window_end = _optional_int(detection.get("report_window_end_ns"))
         if window_start is not None and window_end is not None and window_end > window_start:

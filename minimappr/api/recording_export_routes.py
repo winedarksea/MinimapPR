@@ -274,7 +274,8 @@ async def recordings_rerender(session_id: str, request: Request, body: _Rerender
     handler = resolve_recording_rerender_handler(state)
     if handler is None:
         raise HTTPException(status_code=503, detail="re-render pipeline not registered in this process")
-    jobs: dict[str, asyncio.Task] = _rerender_jobs(state)
+    # session_id -> running task (None while the pending status is being persisted).
+    jobs: dict[str, asyncio.Task | None] = _rerender_jobs(state)
     if session_id in jobs:
         raise HTTPException(status_code=409, detail="a re-render of this session is already running")
 
@@ -291,8 +292,14 @@ async def recordings_rerender(session_id: str, request: Request, body: _Rerender
         config=config,
         is_rerender=True,
     )
-    mark_render_formats(record, export_formats, RenderStatus.PENDING.value)
-    await state.storage.upsert_capture_session(record)
+    # Claim the slot before the first await so a concurrent request gets 409, not a second job.
+    jobs[session_id] = None
+    try:
+        mark_render_formats(record, export_formats, RenderStatus.PENDING.value)
+        await state.storage.upsert_capture_session(record)
+    except BaseException:
+        jobs.pop(session_id, None)
+        raise
     jobs[session_id] = asyncio.create_task(_run_rerender_job(state, record, render_request, handler))
     return {
         "session_id": session_id,
