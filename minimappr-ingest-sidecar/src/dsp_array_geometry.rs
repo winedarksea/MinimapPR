@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// A partial reading fills the gap from the forwarded Settings defaults. With no
+/// reading at all the worker's configured speed stands: main.rs sets it from
+/// `minimappr_core::sound_speed::no_environment_sound_speed_mps`, i.e. the model
+/// at the forwarded defaults when `shared_sound_speed_enabled`, else legacy 343.2.
 pub(super) fn resolve_effective_sound_speed_mps(
     config: &DspWorkerConfig,
     temperature_c: Option<f32>,
@@ -77,4 +81,47 @@ pub(super) fn resolve_buffer_end_time_ns(
                 .and_then(|buffer| buffer.time_for_sample_index(sample_index))
         })
         .unwrap_or(fallback_end_time_ns)
+}
+
+#[cfg(test)]
+mod effective_sound_speed_tests {
+    use super::*;
+    use minimappr_core::sound_speed::{no_environment_sound_speed_mps, LEGACY_FIXED_SOUND_SPEED_MPS};
+
+    fn config_with_flag(shared_sound_speed_enabled: bool) -> DspWorkerConfig {
+        let mut config = DspWorkerConfig::default();
+        config.sound_speed_mps = no_environment_sound_speed_mps(
+            shared_sound_speed_enabled,
+            f64::from(config.default_temperature_c),
+            f64::from(config.default_humidity_fraction),
+        ) as f32;
+        config
+    }
+
+    #[test]
+    fn default_config_keeps_the_legacy_no_environment_constant() {
+        let config = DspWorkerConfig::default();
+        assert_eq!(config.sound_speed_mps, LEGACY_FIXED_SOUND_SPEED_MPS as f32);
+        assert_eq!(config.sound_speed_mps, config_with_flag(false).sound_speed_mps);
+        assert_eq!(resolve_effective_sound_speed_mps(&config, None, None), 343.2_f32);
+    }
+
+    #[test]
+    fn shared_flag_makes_no_environment_branch_match_python_default() {
+        let config = config_with_flag(true);
+        let no_environment = resolve_effective_sound_speed_mps(&config, None, None);
+        // Python direct ingest evaluates the model at Settings defaults (20 °C, 0.5).
+        let partial_reading = resolve_effective_sound_speed_mps(&config, Some(20.0), None);
+        assert_eq!(no_environment, partial_reading);
+        assert!((no_environment - 344.04).abs() < 1e-4);
+    }
+
+    #[test]
+    fn live_reading_uses_the_shared_model_regardless_of_flag() {
+        for flag in [false, true] {
+            let config = config_with_flag(flag);
+            let actual = resolve_effective_sound_speed_mps(&config, Some(35.0), Some(0.9));
+            assert_eq!(actual, minimappr_core::sound_speed::speed_of_sound_mps_f32(35.0, 0.9));
+        }
+    }
 }

@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from minimappr.calibration.bundle import CalibrationBundle, load_bundle
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.sim.fixture_audio_scenarios import (
     NODE_HEIGHT_M,
     SIM_ENVIRONMENT,

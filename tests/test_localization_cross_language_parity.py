@@ -19,7 +19,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from minimappr.core.localization import LocalizationEngine, speed_of_sound_mps
+from minimappr.core.localization import LocalizationEngine
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.range_projection import normalize_range_mode, range_mode_is_unobservable
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M, synthesize_delayed_array_channels
 from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available

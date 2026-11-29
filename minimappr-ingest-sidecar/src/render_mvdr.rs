@@ -21,7 +21,7 @@ use rustfft::{FftDirection, FftPlanner};
 use crate::dsp_math::{hann_window, norm3, scale3};
 use crate::dsp_worker::SIRITH_MIC_POSITIONS_M;
 
-const SPEED_OF_SOUND_MPS: f32 = 343.2;
+const SPEED_OF_SOUND_MPS: f32 = crate::dsp_math::SPEED_OF_SOUND_MPS;
 const REGULARIZATION: f32 = 1e-3;
 
 // ── public API types ──────────────────────────────────────────────────────────

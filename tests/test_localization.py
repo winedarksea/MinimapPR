@@ -7,7 +7,8 @@ import pytest
 
 import minimappr.core.cartesian_tdoa as cartesian_tdoa
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
-from minimappr.core.localization import LocalizationEngine, LocalizationError, speed_of_sound_mps
+from minimappr.core.localization import LocalizationEngine, LocalizationError
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, measure_pair_tdoas
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M, shift_signal, synthesize_delayed_array_channels
 

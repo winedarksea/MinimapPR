@@ -27,6 +27,7 @@ from minimappr.spatial_audio.geometry import (
     alias_cutoff_from_positions,
     orientation_rotation_matrix,
 )
+from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 
 # Sync grades trusted for multi-node use. FREE-running clocks are excluded
 # from cross-node geometry only — they still contribute omni evidence.
@@ -51,7 +52,7 @@ class CrossNodeBeamConfig:
     max_range_m: float = 75.0
     # Caps classifier-subprocess cost per event.
     max_nodes: int = 3
-    sound_speed_mps: float = 343.2
+    sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS
     render_config: BandSplitRenderConfig = field(default_factory=BandSplitRenderConfig)
     # "beamformed" (default) runs multi-node band-split late fusion; "nearest_node_omni"
     # classifies only the nearest node's raw omni mix (no beam, no late fusion).
@@ -93,7 +94,7 @@ class FusedLabelResult:
 def propagation_delay_s(
     node_position_m: np.ndarray,
     source_position_m: tuple[float, float, float],
-    sound_speed_mps: float = 343.2,
+    sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
 ) -> float:
     """Window alignment term: |p_src − p_node| / c (millisecond-class)."""
     distance = float(np.linalg.norm(np.asarray(source_position_m, dtype=np.float64) - np.asarray(node_position_m, dtype=np.float64)))

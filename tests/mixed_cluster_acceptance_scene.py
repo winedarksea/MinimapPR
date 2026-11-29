@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.core.localization import speed_of_sound_mps
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.main import app
 from minimappr.models import GeoPoint, NodeOrientation, NodeType
 from minimappr.sim.binary_ingest_encoder import (

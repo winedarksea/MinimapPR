@@ -7,17 +7,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.interfaces import EnvironmentProvider, EnvironmentReading
 
 _logger = logging.getLogger(__name__)
 
 # Rate limit for the "running on assumed conditions" warning.
 _FALLBACK_LOG_INTERVAL_NS = 3_600 * 1_000_000_000
-
-
-def _speed_of_sound(temperature_c: float, humidity_fraction: float) -> float:
-    humidity_percent = max(0.0, min(1.0, humidity_fraction)) * 100.0
-    return 331.3 + (0.606 * temperature_c) + (0.0124 * humidity_percent)
 
 
 @dataclass(slots=True)
@@ -27,7 +23,7 @@ class StaticEnvironmentProvider(EnvironmentProvider):
 
     def get_speed_of_sound(self, location_m: tuple[float, float, float] | None = None) -> float:
         del location_m
-        return _speed_of_sound(self.temperature_c, self.humidity_fraction)
+        return speed_of_sound_mps(self.temperature_c, self.humidity_fraction)
 
     def get_conditions(self, location_m: tuple[float, float, float] | None = None) -> EnvironmentReading:
         del location_m
@@ -107,7 +103,7 @@ class LiveEnvironmentProvider(EnvironmentProvider):
 
     def get_speed_of_sound(self, location_m: tuple[float, float, float] | None = None) -> float:
         conditions = self.get_conditions(location_m=location_m)
-        return _speed_of_sound(conditions.temperature_c, conditions.humidity_fraction)
+        return speed_of_sound_mps(conditions.temperature_c, conditions.humidity_fraction)
 
     def get_conditions(self, location_m: tuple[float, float, float] | None = None) -> EnvironmentReading:
         now_ns = time.time_ns()

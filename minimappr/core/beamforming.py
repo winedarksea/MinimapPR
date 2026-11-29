@@ -25,6 +25,7 @@ from minimappr.core.classifier_high_band_reference import (
     steered_render_complement_spectrum,
 )
 from minimappr.spatial_audio.geometry import alias_cutoff_from_positions
+from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ class DelayAndSumBeamformer:
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         del frequency_weights
@@ -134,7 +135,7 @@ class FrequencyDomainDelayAndSumBeamformer:
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         sensor_ids = _ordered_sensor_ids(sensor_positions, sensor_windows)
@@ -220,7 +221,7 @@ class BandSplitRenderConfig:
     low_crossover_width_hz: float = 100.0
     high_crossover_width_min_hz: float = 400.0
     high_crossover_width_fraction: float = 0.15
-    sound_speed_mps: float = 343.2
+    sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS
     # Contract §2a flag: True = reference mic above the alias cutoff, False =
     # legacy unsteered channel mean (comb-filters high bird song). Default off
     # until the bird chorus gate passes: it lets above-cutoff interferers
@@ -257,7 +258,7 @@ class BandSplitDasRenderer:
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         sensor_ids = _ordered_sensor_ids(sensor_positions, sensor_windows)
@@ -354,7 +355,7 @@ class BlockTrajectoryRenderer:
     omni_blend_above_cutoff: bool = False
     high_crossover_width_min_hz: float = 400.0
     high_crossover_width_fraction: float = 0.15
-    sound_speed_mps: float = 343.2
+    sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS
 
     def render(
         self,
@@ -495,7 +496,7 @@ class MVDRBeamformer:
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         sensor_ids = _ordered_sensor_ids(sensor_positions, sensor_windows)
@@ -634,7 +635,7 @@ class SuperdirectiveBeamformer:
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         sensor_ids = _ordered_sensor_ids(sensor_positions, sensor_windows)
@@ -778,7 +779,7 @@ class GEVDBeamformer:
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
         steer_position_m: tuple[float, float, float],
-        sound_speed_mps: float = 343.2,
+        sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS,
         frequency_weights: np.ndarray | None = None,
     ) -> np.ndarray:
         sensor_ids = _ordered_sensor_ids(sensor_positions, sensor_windows)
