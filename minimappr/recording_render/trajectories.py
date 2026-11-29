@@ -1,161 +1,236 @@
-"""Build capture-sample-domain object trajectories from stored tracks + detections."""
+"""Where a recording render's source trajectories come from (injectable).
+
+The renderer asks a ``SourceTrajectoryProvider`` for node-local
+``SourceTrajectory`` objects; it never reads tracks itself. Providers:
+
+* ``LiveTrackSourceTrajectoryProvider``: live tracker output stored during the
+  recording. Per track, positions come from C2's ``source_trajectory_points``
+  (tier ``source_trajectory_points``) or, for tracks that have no persisted
+  points (sessions recorded before the trajectory recorder), from the track's
+  detection waypoints (tier ``detection_waypoints``). Activity comes from
+  ``track_activity_intervals``, else from detection report windows, else from
+  the padded span of the position samples. Every choice is recorded per track
+  in ``TrajectoryProviderResult.track_sources``; nothing is silently dropped
+  (skipped tracks are listed in ``notes``).
+* ``InjectedSourceTrajectoryProvider``: fixed trajectories (tests inject ground
+  truth; R13 plugs M7's offline localizer in through the same protocol).
+
+Site ENU positions become node-local through R5
+(``source_trajectory_from_site_positions``); the listener is the node itself.
+"""
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
-import numpy as np
+from minimappr.core.object_recording_config import ObjectRecordingConfig
+from minimappr.core.source_trajectory import SourceTrajectoryPoint, TrackActivityInterval
+from minimappr.object_render.listener_frame_trajectories import (
+    NodePose,
+    TimedSitePosition,
+    source_trajectory_from_site_positions,
+)
+from minimappr.object_render.types import ActivityInterval, SourceTrajectory, TrajectoryOrigin
 
-from minimappr.recording_render.render_types import TrackTrajectory
+NANOSECONDS_PER_SECOND = 1_000_000_000
+TRACK_SOURCE_TRAJECTORY_POINTS = "source_trajectory_points"
+TRACK_SOURCE_DETECTION_WAYPOINTS = "detection_waypoints"
+ACTIVITY_SOURCE_ACTIVITY_INTERVALS = "track_activity_intervals"
+ACTIVITY_SOURCE_REPORT_WINDOWS = "detection_report_windows"
+ACTIVITY_SOURCE_PADDED_SAMPLE_SPAN = "padded_sample_span"
 
-logger = logging.getLogger(__name__)
+
+@dataclass(frozen=True, slots=True)
+class LiveTrajectorySourceConfig:
+    """Constants of the live-track trajectory provider.
+
+    - ``activity_padding_seconds``: when a track has no stored activity
+      interval, it is treated as active from its first to its last position
+      sample widened by this much on each side (a lone detection still covers
+      one BirdNET-scale window).
+    - ``minimum_contributing_nodes_for_observed_distance``: a solve from one
+      tetra observes bearing only, so its range is flagged unobserved.
+    """
+
+    activity_padding_seconds: float = 1.5
+    minimum_contributing_nodes_for_observed_distance: int = 2
+
+    def __post_init__(self) -> None:
+        if self.activity_padding_seconds < 0.0:
+            raise ValueError("activity_padding_seconds must be >= 0")
+        if self.minimum_contributing_nodes_for_observed_distance < 1:
+            raise ValueError("minimum_contributing_nodes_for_observed_distance must be >= 1")
 
 
-async def query_track_trajectories(
-    db_storage: Any,  # minimappr.storage.db.Storage
-    start_ns: int,
-    end_ns: int,
-    total_samples: int,
-    capture_rate_hz: int,
-) -> list[TrackTrajectory]:
-    """Query the DB for tracks eligible for object rendering."""
-    if db_storage is None:
-        return []
-    try:
-        rows = await db_storage.query_tracks_in_window(start_ns, end_ns)
-    except Exception as exc:
-        logger.warning("trajectory query failed: %s", exc)
-        return []
+@dataclass(frozen=True, slots=True)
+class TrajectoryRequest:
+    node_id: str
+    node_pose: NodePose | None
+    start_time_ns: int
+    end_time_ns: int
+    object_recording_config: ObjectRecordingConfig | None = None
 
-    trajectories: list[TrackTrajectory] = []
-    for row in rows:
-        track_id = row["track_id"]
-        detections = await db_storage.query_detections_for_track(track_id, start_ns, end_ns)
-        waypoints: list[tuple[int, tuple[float, float, float]]] = []
-        label_confidences: list[float] = []
-        localization_confidences: list[float] = []
-        track_confidence = float(row.get("confidence") or 0.0)
-        for det in detections:
-            pos = _detection_position_m(det)
-            waypoints.extend(
-                _detection_waypoints_for_export(
-                    det,
-                    start_ns,
-                    end_ns,
-                    total_samples,
-                    capture_rate_hz,
-                    pos,
-                )
+
+@dataclass(frozen=True, slots=True)
+class TrajectoryProviderResult:
+    provider_kind: str
+    trajectories: tuple[SourceTrajectory, ...]
+    # source_id -> {"positions": tier, "activity": tier}
+    track_sources: dict[str, dict[str, str]] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
+
+
+class SourceTrajectoryProvider(Protocol):
+    provider_kind: str
+
+    async def source_trajectories(self, request: TrajectoryRequest) -> TrajectoryProviderResult: ...
+
+
+class InjectedSourceTrajectoryProvider:
+    """Returns fixed node-local trajectories (ground truth, offline localizer output)."""
+
+    provider_kind = "injected"
+
+    def __init__(self, trajectories: Sequence[SourceTrajectory]) -> None:
+        self._trajectories = tuple(trajectories)
+
+    async def source_trajectories(self, request: TrajectoryRequest) -> TrajectoryProviderResult:
+        own = tuple(t for t in self._trajectories if t.node_id == request.node_id)
+        foreign = len(self._trajectories) - len(own)
+        notes = (f"{foreign} injected trajectories belong to other nodes and were not rendered",) if foreign else ()
+        return TrajectoryProviderResult(self.provider_kind, own, notes=notes)
+
+
+@dataclass(slots=True)
+class _TrackPositions:
+    positions: list[TimedSitePosition]
+    position_source: str
+    report_windows: list[ActivityInterval] = field(default_factory=list)
+    label: str | None = None
+
+
+class LiveTrackSourceTrajectoryProvider:
+    """Live tracker output stored during the recording -> node-local trajectories."""
+
+    provider_kind = "live_track"
+
+    def __init__(self, storage: Any, config: LiveTrajectorySourceConfig | None = None) -> None:
+        self._storage = storage
+        self._config = config or LiveTrajectorySourceConfig()
+
+    async def source_trajectories(self, request: TrajectoryRequest) -> TrajectoryProviderResult:
+        if self._storage is None:
+            return TrajectoryProviderResult(self.provider_kind, (), notes=("no storage: no live tracks",))
+        tracks = await self._track_positions(request.start_time_ns, request.end_time_ns)
+        if not tracks:
+            return TrajectoryProviderResult(self.provider_kind, ())
+        if request.node_pose is None:
+            return TrajectoryProviderResult(
+                self.provider_kind,
+                (),
+                notes=(f"node {request.node_id!r} has no site pose; {len(tracks)} live tracks not rendered",),
             )
-            label_confidences.append(float(det.get("label_confidence") or 0.0))
-            localization_confidences.append(float(det.get("confidence") or 0.0))
-        if waypoints:
-            waypoints = _dedupe_sorted_waypoints(waypoints)
-            detection_localization_confidence = (
-                float(np.mean(localization_confidences))
-                if localization_confidences
-                else 0.0
-            )
-            trajectories.append(
-                TrackTrajectory(
+        stored_intervals = await self._storage.query_track_activity_intervals(
+            start_ns=request.start_time_ns, end_ns=request.end_time_ns
+        )
+        intervals_by_track: dict[str, list[TrackActivityInterval]] = defaultdict(list)
+        for interval in stored_intervals:
+            intervals_by_track[interval.track_id].append(interval)
+
+        trajectories: list[SourceTrajectory] = []
+        track_sources: dict[str, dict[str, str]] = {}
+        notes: list[str] = []
+        for track_id, track in sorted(tracks.items()):
+            stored = intervals_by_track.get(track_id, [])
+            activity, activity_source = self._activity_for_track(track, stored)
+            label = track.label or next((i.label for i in stored if i.label), None)
+            category = next((i.label_category for i in stored if i.label_category), None)
+            try:
+                trajectory = source_trajectory_from_site_positions(
+                    source_id=track_id,
                     track_id=track_id,
-                    waypoints=waypoints,
-                    label=str(row.get("label") or ""),
-                    tqi=float(row.get("tqi") or 0.0),
-                    label_confidence=(
-                        float(np.mean(label_confidences))
-                        if label_confidences
-                        else track_confidence
-                    ),
-                    localization_confidence=max(
-                        detection_localization_confidence,
-                        track_confidence,
-                    ),
+                    origin=TrajectoryOrigin.LIVE_TRACK,
+                    positions=track.positions,
+                    activity_intervals=activity,
+                    node_pose=request.node_pose,
+                    label=label,
+                    label_category=category,
                 )
-            )
+            except ValueError as exc:
+                notes.append(f"track {track_id!r} not rendered: {exc}")
+                continue
+            trajectories.append(trajectory)
+            track_sources[track_id] = {"positions": track.position_source, "activity": activity_source}
+        return TrajectoryProviderResult(self.provider_kind, tuple(trajectories), track_sources, tuple(notes))
 
-    return trajectories
+    async def _track_positions(self, start_ns: int, end_ns: int) -> dict[str, _TrackPositions]:
+        points = await self._storage.query_source_trajectory_points(start_ns=start_ns, end_ns=end_ns)
+        tracks: dict[str, _TrackPositions] = {}
+        for point in points:
+            entry = tracks.setdefault(point.track_id, _TrackPositions([], TRACK_SOURCE_TRAJECTORY_POINTS))
+            entry.positions.append(self._timed_position(point))
+        for row in await self._storage.query_tracks_in_window(start_ns, end_ns):
+            track_id = str(row["track_id"])
+            if track_id in tracks:
+                if not tracks[track_id].label:
+                    tracks[track_id].label = str(row.get("label") or "") or None
+                continue
+            detections = await self._storage.query_detections_for_track(track_id, start_ns, end_ns)
+            waypoint_track = _track_from_detections(detections)
+            if waypoint_track.positions:
+                waypoint_track.label = str(row.get("label") or "") or None
+                tracks[track_id] = waypoint_track
+        return tracks
 
-
-def _detection_position_m(det: dict[str, Any]) -> tuple[float, float, float]:
-    return (
-        float(det.get("x") or 0.0),
-        float(det.get("y") or 0.0),
-        float(det.get("z") or 0.0),
-    )
-
-
-def _detection_waypoints_for_export(
-    det: dict[str, Any],
-    start_ns: int,
-    end_ns: int,
-    total_samples: int,
-    capture_rate_hz: int,
-    pos: tuple[float, float, float],
-) -> list[tuple[int, tuple[float, float, float]]]:
-    report_start_ns = _optional_detection_int(det.get("report_window_start_ns"))
-    report_end_ns = _optional_detection_int(det.get("report_window_end_ns"))
-    if (
-        report_start_ns is not None
-        and report_end_ns is not None
-        and report_end_ns >= start_ns
-        and report_start_ns <= end_ns
-    ):
-        span_start_sample = _ns_to_capture_sample(
-            max(start_ns, report_start_ns), start_ns, total_samples, capture_rate_hz
+    def _timed_position(self, point: SourceTrajectoryPoint) -> TimedSitePosition:
+        observed = len(point.contributing_node_ids) >= self._config.minimum_contributing_nodes_for_observed_distance
+        return TimedSitePosition(
+            time_ns=int(point.time_ns),
+            position_site_m=(float(point.x_m), float(point.y_m), float(point.z_m)),
+            distance_observed=observed,
         )
-        span_end_sample = _ns_to_capture_sample_exclusive(
-            min(end_ns, report_end_ns), start_ns, total_samples, capture_rate_hz
+
+    def _activity_for_track(
+        self, track: _TrackPositions, stored: list[TrackActivityInterval]
+    ) -> tuple[tuple[ActivityInterval, ...], str]:
+        if stored:
+            return tuple(ActivityInterval(i.start_ns, i.end_ns) for i in stored), ACTIVITY_SOURCE_ACTIVITY_INTERVALS
+        if track.report_windows:
+            return tuple(track.report_windows), ACTIVITY_SOURCE_REPORT_WINDOWS
+        padding_ns = round(self._config.activity_padding_seconds * NANOSECONDS_PER_SECOND)
+        times = [position.time_ns for position in track.positions]
+        return (ActivityInterval(min(times) - padding_ns, max(times) + padding_ns),), ACTIVITY_SOURCE_PADDED_SAMPLE_SPAN
+
+
+def _track_from_detections(detections: Sequence[dict[str, Any]]) -> _TrackPositions:
+    """Detection rows -> site positions at their report-window edges (or TOA) + report windows."""
+    track = _TrackPositions([], TRACK_SOURCE_DETECTION_WAYPOINTS)
+    for detection in detections:
+        position = (
+            float(detection.get("x") or 0.0),
+            float(detection.get("y") or 0.0),
+            float(detection.get("z") or 0.0),
         )
-        if span_end_sample > span_start_sample:
-            return [
-                (span_start_sample, pos),
-                (max(span_start_sample, span_end_sample - 1), pos),
-            ]
+        window_start = _optional_int(detection.get("report_window_start_ns"))
+        window_end = _optional_int(detection.get("report_window_end_ns"))
+        if window_start is not None and window_end is not None and window_end > window_start:
+            track.report_windows.append(ActivityInterval(window_start, window_end))
+            track.positions.append(TimedSitePosition(window_start, position, distance_observed=True))
+            track.positions.append(TimedSitePosition(window_end - 1, position, distance_observed=True))
+            continue
+        arrival_ns = _optional_int(detection.get("toa_ns")) or _optional_int(detection.get("timestamp_ns"))
+        if arrival_ns is not None:
+            track.positions.append(TimedSitePosition(arrival_ns, position, distance_observed=True))
+    return track
 
-    det_ns = int(det.get("toa_ns") or det.get("timestamp_ns") or start_ns)
-    return [(_ns_to_capture_sample(det_ns, start_ns, total_samples, capture_rate_hz), pos)]
 
-
-
-def _optional_detection_int(value: Any) -> int | None:
+def _optional_int(value: Any) -> int | None:
     if value is None:
         return None
     try:
         return int(value)
     except (TypeError, ValueError):
         return None
-
-
-def _ns_to_capture_sample(
-    value_ns: int,
-    start_ns: int,
-    total_samples: int,
-    capture_rate_hz: int,
-) -> int:
-    if total_samples <= 0:
-        return 0
-    sample = int(round((value_ns - start_ns) * capture_rate_hz / 1_000_000_000))
-    return max(0, min(total_samples - 1, sample))
-
-
-def _ns_to_capture_sample_exclusive(
-    value_ns: int,
-    start_ns: int,
-    total_samples: int,
-    capture_rate_hz: int,
-) -> int:
-    if total_samples <= 0:
-        return 0
-    sample = int(round((value_ns - start_ns) * capture_rate_hz / 1_000_000_000))
-    return max(0, min(total_samples, sample))
-
-
-def _dedupe_sorted_waypoints(
-    waypoints: list[tuple[int, tuple[float, float, float]]]
-) -> list[tuple[int, tuple[float, float, float]]]:
-    deduped: dict[int, tuple[float, float, float]] = {}
-    for sample_offset, pos in waypoints:
-        deduped[int(sample_offset)] = pos
-    return sorted(deduped.items(), key=lambda item: item[0])

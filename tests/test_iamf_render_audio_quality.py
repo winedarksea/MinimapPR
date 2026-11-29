@@ -1,8 +1,10 @@
-"""Objective audio-quality guards for the BlockTrajectoryRenderer / MVDR path.
+"""Objective audio-quality guards for the BlockTrajectoryRenderer block loop.
 
 These don't replace a human listening pass, but catch the failure modes that
 produce audible pops, clicks, and blow-ups: block-boundary discontinuities,
-ill-conditioned MVDR covariance spikes, NaN/Inf propagation, and runaway gain.
+NaN/Inf propagation, and runaway gain. (The recording object path now uses the
+LCMV extractor in ``object_render``; the MVDR-specific guards went with
+``MVDRBeamformer``.)
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import numpy as np
 import pytest
 
 from minimappr.core.ambi_atob import SIRITH_MIC_POSITIONS_M
-from minimappr.core.beamforming import BlockTrajectoryRenderer, DelayAndSumBeamformer, MVDRBeamformer
+from minimappr.core.beamforming import BlockTrajectoryRenderer, DelayAndSumBeamformer
 
 SAMPLE_RATE_HZ = 16_000
 N_SAMPLES = 16_000
@@ -40,7 +42,7 @@ def _max_sample_jump(signal: np.ndarray, guard_samples: int = 32) -> float:
 
 def test_output_has_no_nan_or_inf() -> None:
     channels = _propagated_tone(800.0, STEER_POS)
-    renderer = BlockTrajectoryRenderer(beamformer=MVDRBeamformer(), block_size=512)
+    renderer = BlockTrajectoryRenderer(beamformer=DelayAndSumBeamformer(), block_size=512)
     output = renderer.render(
         channels, MIC_POSITIONS, SAMPLE_RATE_HZ, lambda s: STEER_POS, active_range=(0, N_SAMPLES)
     )
@@ -63,7 +65,7 @@ def test_static_tone_das_output_has_no_block_boundary_clicks() -> None:
     assert worst_jump < 8.0 * max(typical_jump, 1e-6)
 
 
-def test_moving_trajectory_mvdr_output_has_no_block_boundary_clicks() -> None:
+def test_moving_trajectory_das_output_has_no_block_boundary_clicks() -> None:
     """Steering position changes abruptly at each block boundary (fast-moving
     track). Weighted OLA should smooth the transition instead of producing a
     click at the seam."""
@@ -73,7 +75,7 @@ def test_moving_trajectory_mvdr_output_has_no_block_boundary_clicks() -> None:
         # Alternate steering target every block to stress-test seam smoothing.
         return STEER_POS if (sample_mid // 512) % 2 == 0 else (5.0, 3.0, 1.0)
 
-    renderer = BlockTrajectoryRenderer(beamformer=MVDRBeamformer(), block_size=512)
+    renderer = BlockTrajectoryRenderer(beamformer=DelayAndSumBeamformer(), block_size=512)
     output = renderer.render(
         channels, MIC_POSITIONS, SAMPLE_RATE_HZ, steer_for_sample, active_range=(0, N_SAMPLES)
     )
@@ -84,41 +86,11 @@ def test_moving_trajectory_mvdr_output_has_no_block_boundary_clicks() -> None:
     assert worst_jump < 12.0 * max(typical_jump, 1e-6)
 
 
-def test_mvdr_rank_deficient_covariance_does_not_blow_up() -> None:
-    """Identical signal on every mic (fully coherent, rank-1 covariance) is the
-    classic MVDR ill-conditioning case. Diagonal loading should keep the
-    output bounded rather than producing a spike."""
-    mono = 0.3 * np.sin(2.0 * np.pi * 800.0 * np.arange(N_SAMPLES) / SAMPLE_RATE_HZ)
-    channels = np.tile(mono, (MIC_POSITIONS.shape[0], 1)).astype(np.float32)
-
-    renderer = BlockTrajectoryRenderer(beamformer=MVDRBeamformer(diagonal_loading=1e-3), block_size=512)
-    output = renderer.render(
-        channels, MIC_POSITIONS, SAMPLE_RATE_HZ, lambda s: STEER_POS, active_range=(0, N_SAMPLES)
-    )
-    assert np.all(np.isfinite(output))
-    # Bounded relative to input amplitude — MVDR is unity-gain toward the
-    # steering direction, so output shouldn't blow past a modest multiple of
-    # the input even under rank deficiency.
-    assert float(np.max(np.abs(output))) < 5.0 * 0.3
-
-
-def test_mvdr_silent_input_does_not_blow_up() -> None:
-    """All-zero covariance (silence) is another degenerate MVDR case —
-    guards against division-by-near-zero producing spikes."""
-    channels = np.zeros((MIC_POSITIONS.shape[0], N_SAMPLES), dtype=np.float32)
-    renderer = BlockTrajectoryRenderer(beamformer=MVDRBeamformer(), block_size=512)
-    output = renderer.render(
-        channels, MIC_POSITIONS, SAMPLE_RATE_HZ, lambda s: STEER_POS, active_range=(0, N_SAMPLES)
-    )
-    assert np.all(np.isfinite(output))
-    assert float(np.max(np.abs(output))) < 1e-3
-
-
 def test_output_gain_stays_bounded_relative_to_input() -> None:
-    """MVDR/DAS beamforming toward the true source direction should not
+    """DAS beamforming toward the true source direction should not
     amplify a moderate-level input into clipping territory."""
     channels = _propagated_tone(800.0, STEER_POS, amplitude=0.5)
-    for beamformer in (DelayAndSumBeamformer(), MVDRBeamformer()):
+    for beamformer in (DelayAndSumBeamformer(),):
         renderer = BlockTrajectoryRenderer(beamformer=beamformer, block_size=512)
         output = renderer.render(
             channels, MIC_POSITIONS, SAMPLE_RATE_HZ, lambda s: STEER_POS, active_range=(0, N_SAMPLES)

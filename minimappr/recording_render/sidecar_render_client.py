@@ -21,16 +21,18 @@ from minimappr.recording_render.render_types import (
     OUTPUT_RATE_HZ,
     SAMPLES_PER_FRAME,
     LoudnessMeasurement,
-    TrackTrajectory,
 )
 from minimappr.recording_render.wav_io import _read_wav_channels, _write_wav
-from minimappr.utils.audio import read_wav_mono
 
 logger = logging.getLogger(__name__)
 
 
 class SidecarRenderClientMixin:
-    """Rust sidecar ambisonics / MVDR / IAMF RPCs (file-path and JSON IPC)."""
+    """Rust sidecar ambisonics / IAMF RPCs (file-path IPC).
+
+    Object extraction no longer goes through the sidecar: the Python LCMV
+    extractor (``object_render``) is the reference; a Rust port is R16.
+    """
 
     _http: Optional[httpx.AsyncClient]
     _sidecar_url: Optional[str]
@@ -64,91 +66,6 @@ class SidecarRenderClientMixin:
         if sample_rate_hz != capture_rate_hz:
             raise ValueError("ambisonics sidecar WAV has a mismatched sample rate")
         return channels
-
-    async def _mvdr_beamform_rust(
-        self,
-        channels: NDArray[np.float32],
-        traj: TrackTrajectory,
-        capture_rate_hz: int,
-        work_dir: Path | None = None,
-    ) -> NDArray[np.float32]:
-        """Call the Rust MVDR endpoint for one track trajectory."""
-        assert self._http is not None
-        if work_dir is not None:
-            try:
-                return await self._mvdr_beamform_rust_file(
-                    channels,
-                    traj,
-                    capture_rate_hz,
-                    work_dir,
-                )
-            except (httpx.HTTPError, KeyError, ValueError, OSError) as exc:
-                logger.warning(
-                    "MVDR rust file render failed for track %s; falling back to JSON RPC: %s",
-                    traj.track_id,
-                    str(exc) or exc.__class__.__name__,
-                )
-
-        n_samples = channels.shape[1]
-        estimated_json_mb = n_samples * 4 * 8 / 1_000_000  # ~8 bytes per float in JSON
-        if estimated_json_mb > 50:
-            logger.warning(
-                "MVDR payload ~%.0f MB; consider file-based IPC for long sessions",
-                estimated_json_mb,
-            )
-
-        waypoints_dto = [
-            {"sample_offset": s, "position_m": list(pos)}
-            for s, pos in traj.waypoints
-        ]
-        payload = {
-            "channels": [ch.tolist() for ch in channels],
-            "sample_rate_hz": capture_rate_hz,
-            "trajectory": waypoints_dto,
-        }
-        resp = await self._http.post(
-            f"{self._sidecar_url}/api/v1/capture/render/mvdr",
-            json=payload,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return np.asarray(data["samples"], dtype=np.float32)
-
-    async def _mvdr_beamform_rust_file(
-        self,
-        channels: NDArray[np.float32],
-        traj: TrackTrajectory,
-        capture_rate_hz: int,
-        work_dir: Path,
-    ) -> NDArray[np.float32]:
-        assert self._http is not None
-        safe_track_id = "".join(
-            ch if ch.isalnum() or ch in {"-", "_"} else "_"
-            for ch in traj.track_id
-        )[:80] or "track"
-        input_path = work_dir / f"mvdr_input_{safe_track_id}.wav"
-        output_path = work_dir / f"mvdr_object_{safe_track_id}.wav"
-        _write_wav(input_path, channels, capture_rate_hz)
-        waypoints_dto = [
-            {"sample_offset": s, "position_m": list(pos)}
-            for s, pos in traj.waypoints
-        ]
-        response = await self._http.post(
-            f"{self._sidecar_url}/api/v1/capture/render/mvdr-file",
-            json={
-                "input_wav_path": str(input_path),
-                "output_wav_path": str(output_path),
-                "trajectory": waypoints_dto,
-            },
-        )
-        response.raise_for_status()
-        data = response.json()
-        if int(data.get("sample_rate_hz", 0)) != int(capture_rate_hz):
-            raise ValueError("MVDR sidecar returned a mismatched sample rate")
-        mono, sample_rate_hz = read_wav_mono(output_path)
-        if sample_rate_hz != capture_rate_hz:
-            raise ValueError("MVDR sidecar WAV has a mismatched sample rate")
-        return mono.astype(np.float32, copy=False)
 
     async def _encode_iamf_rust(
         self,

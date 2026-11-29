@@ -5,11 +5,13 @@ Split out of the former ``core/iamf_pipeline.py``. Module map:
 - ``pipeline``                 — ``IamfPipeline`` orchestrator (step order lives here)
 - ``render_types``             — shared data shapes + render rate constants
 - ``audio_extraction``         — capture-buffer extraction + source inventory
-- ``trajectories``             — DB tracks/detections -> sample-domain waypoints
+- ``trajectories``             — injectable source-trajectory providers (live tracks, injected)
+- ``node_render_geometry``     — capsule offsets + site pose of the recording node
+- ``single_node_object_render``— LCMV stems (all sources) + residual A-to-B bed
+- ``first_order_object_encoding`` — interim scene: residual bed + panned stems
 - ``trajectory_geometry``      — waypoint interpolation, rate scaling, polar coords
-- ``object_beamforming``       — per-track object beamform dispatch (Rust/Python)
 - ``sidecar_render_client``    — Rust sidecar HTTP render/encode endpoints
-- ``ambisonic_bed``            — A-to-B bed encode + object subtraction
+- ``ambisonic_bed``            — A-to-B bed encode (ambisonics-only render)
 - ``cluster_render``           — FOA-bed vs N-mono cluster render selection
 - ``sensor_identifiers``       — ``node:chN`` sensor id parsing
 - ``sample_conform``           — resampling, duration conform, encode headroom
@@ -17,7 +19,7 @@ Split out of the former ``core/iamf_pipeline.py``. Module map:
 - ``loudness``                 — BS.1770-4 loudness / true peak
 - ``ffmpeg_iamf``              — ffmpeg IAMF encode, stream-group probe, MP4 mux
 - ``ambix_review_mux``         — AmbiX -> AAC review MP4 mux
-- ``object_positions_sidecar`` — per-unit object position JSON
+- ``object_positions_sidecar`` — every object's listener-frame trajectory JSON
 - ``artifacts``                — move finals into the artifact dir + DB registration
 - ``wav_io``                   — PCM16 WAV read/write
 
