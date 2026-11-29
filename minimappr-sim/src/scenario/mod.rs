@@ -16,6 +16,7 @@ use crate::physics::fractional_delay::FractionalDelayKernelConfig;
 use crate::physics::geometry::Vec3;
 pub use chaos::ChaosConfig;
 pub use devices::{DeviceConfig, DeviceKind};
+pub use room::RoomSpec;
 pub use sources::{CallConfig, ChirpScheduleConfig, SourceConfig};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,6 +175,11 @@ pub struct RenderConfig {
     /// differ by less than this much attenuation at the emission's band top
     /// (99.9 % energy frequency). 0 = exact filter per path.
     pub absorption_sharing_tolerance_db: f64,
+    /// Room scenes: image orders 1..=N are exact moving paths (Doppler,
+    /// per-sample geometry); higher orders and the late tail are one static
+    /// IR per (emission, mic) at mid-emission positions. Early reflections
+    /// carry the direction cues that matter, and order N = 2 is 25 paths.
+    pub room_moving_path_max_reflection_order: u32,
 }
 
 impl Default for RenderConfig {
@@ -190,6 +196,7 @@ impl Default for RenderConfig {
             gate_crossfade_s: 0.005,
             chain_segment_warmup_s: 0.1,
             absorption_sharing_tolerance_db: 0.1,
+            room_moving_path_max_reflection_order: 2,
         }
     }
 }
@@ -216,6 +223,9 @@ pub struct Scenario {
     pub environment: EnvironmentConfig,
     pub ground: GroundConfig,
     pub reflectors: ReflectorsConfig,
+    /// Optional shoebox room enclosing every device and source. Its floor is
+    /// a wall, so `ground.enabled` must be false when a room is present.
+    pub room: Option<RoomSpec>,
     pub ambient_noise: AmbientNoiseConfig,
     pub devices: Vec<DeviceConfig>,
     pub sources: Vec<SourceConfig>,
@@ -240,6 +250,7 @@ impl Default for Scenario {
             environment: EnvironmentConfig::default(),
             ground: GroundConfig::default(),
             reflectors: ReflectorsConfig::default(),
+            room: None,
             ambient_noise: AmbientNoiseConfig::default(),
             devices: vec![],
             sources: vec![],
@@ -301,6 +312,21 @@ impl Scenario {
             );
         }
         self.chaos.validate()?;
+        if let Some(room) = &self.room {
+            room.validate()?;
+            if self.ground.enabled {
+                return Err(
+                    "a room scene must set ground.enabled = false (the room floor is a wall)"
+                        .into(),
+                );
+            }
+            if self.render.room_moving_path_max_reflection_order > room.max_reflection_order {
+                return Err(format!(
+                    "render.room_moving_path_max_reflection_order {} exceeds room.max_reflection_order {}",
+                    self.render.room_moving_path_max_reflection_order, room.max_reflection_order
+                ));
+            }
+        }
         let cutoff = self.render.kernel_cutoff_fraction_of_nyquist;
         if !(cutoff > 0.0 && cutoff <= 1.0) {
             return Err("render.kernel_cutoff_fraction_of_nyquist must be in (0, 1]".into());

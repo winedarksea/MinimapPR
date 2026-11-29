@@ -3,8 +3,10 @@
 The TOMLs are the source of truth for geometry and timing; this catalog says how each scene is
 scored: which sources are targets, whether the scene gates or is only reported, and whether it
 is equal-level (the pass-through acceptance applies). All scenes: one Sirith tetra at the origin
-(``tetra-a``, 1.5 m up), real ``tests/fixtures/field_audio`` clips, 48 kHz, open air with a
-ground reflection, birds 10 m out at node height so azimuth separation equals angular separation.
+(``tetra-a``, 1.5 m up), real ``tests/fixtures/field_audio`` clips, 48 kHz, birds at node height
+so azimuth separation equals angular separation. Open-air scenes: ground reflection, birds 10 m
+out. The reverberant scene: a shoebox room (RT60 0.5 s, diffuse late tail coherent across the
+tetra's capsules), birds 2.5 m out; its target stems include their own reverberation.
 """
 
 from __future__ import annotations
@@ -93,11 +95,10 @@ SEPARATION_SCENE_CATALOG: tuple[SeparationSceneSpec, ...] = (
     ),
     SeparationSceneSpec(
         scene_id="sep_two_birds_060deg_reverberant_room",
-        description="two birds 60 deg apart inside a shoebox room (plan acceptance: SIR >= 10 dB)",
+        description="robin 0 deg + tanager 60 deg, 2.5 m out in a 6 x 5 x 3 m room, RT60 0.5 s (plan: SIR >= 10 dB)",
         scored_source_ids=("amro-1", "scta-1"),
-        gating=SceneGating.PENDING,
+        gating=SceneGating.GATED,
         angular_separation_deg=60.0,
-        pending_reason="waits for M6 to wire the shoebox room (M2 library) into scenario rendering",
     ),
 )
 

@@ -1,0 +1,61 @@
+# M6 reverberant separation scene: sep_two_birds_060deg moved into a 6 x 5 x 3 m shoebox room
+# (RT60 0.5 s, Sabine; image orders 1-2 exact moving paths, orders 3-12 + diffuse late tail
+# static, late tail coherent across the tetra's capsules). Single tetra, real field_audio
+# clips, 48 kHz. Birds 2.5 m out at node height, robin 0 deg, tanager 60 deg, equal level;
+# overlap 1.2-2.1 s (plus reverberant tails). Plan acceptance: stem SIR >= 10 dB.
+name = "sep_two_birds_060deg_reverberant_room"
+seed = 20261310
+duration_s = 5.0
+sample_rate_hz = 48000
+
+[site]
+origin_lat = 45.0
+origin_lon = -93.0
+origin_alt_m = 250.0
+start_time_ns = 1763700000000000000
+
+[environment]
+temperature_c = 18.0
+humidity_fraction = 0.6
+
+# The room floor is a wall: the open-air ground image must be off.
+[ground]
+enabled = false
+
+[room]
+dimensions_m = [6.0, 5.0, 3.0]
+origin_m = [-2.0, -1.5, 0.0]
+[room.absorption]
+rt60_target_s = 0.5
+
+[ambient_noise]
+level_db_spl = 30.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [0.0, 0.0, 1.5]
+
+[[sources]]
+individual_id = "amro-1"
+species = "American Robin"
+label_category = "bird"
+position_m = [2.5, 0.0, 1.5]
+
+[[sources.calls]]
+start_s = 0.3
+level_db_spl_at_1m = 90.0
+event_id = "amro-1-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/amro_song_xc132864.wav", trim_start_s = 0.3, max_duration_s = 1.8 }
+
+[[sources]]
+individual_id = "scta-1"
+species = "Scarlet Tanager"
+label_category = "bird"
+position_m = [1.25, 2.1651, 1.5]
+
+[[sources.calls]]
+start_s = 1.2
+level_db_spl_at_1m = 90.0
+event_id = "scta-1-call"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/field_audio/scta_song_xc795439.wav", trim_start_s = 0.4, max_duration_s = 3.0 }

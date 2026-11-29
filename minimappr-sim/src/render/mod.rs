@@ -11,6 +11,7 @@ pub mod absorption_filter;
 pub mod propagation;
 pub mod receiver_chain;
 pub mod room_impulse_response;
+pub mod room_reverberation;
 pub mod stems;
 
 use rayon::prelude::*;
@@ -22,6 +23,7 @@ use crate::world::{PlannedEmission, WorldPlan};
 use absorption_filter::{AbsorptionFilterBank, PreparedEmission};
 use propagation::{accumulate_path, PathKind, PropagationSettings, ReceiverGeometry};
 use receiver_chain::{apply_dropouts, finish_channel, ReceiverChainStage};
+use room_reverberation::{accumulate_static_room_response, StaticRoomResponseConvolver};
 
 /// One device's captured audio: `channels[i]` is mic i, full-scale f32.
 #[derive(Clone, Debug)]
@@ -33,7 +35,9 @@ pub struct RenderedDevice {
 /// Every propagation path from `emission` to a device mic. Nothing is
 /// special-cased: a phone's own chirp reaches its own mics through the same
 /// direct path as any other sound (at d_ii), plus the body-conduction
-/// precursor that only same-device pairs have.
+/// precursor that only same-device pairs have. In a room scene the early
+/// image sources (orders 1..=K) are moving paths too; the rest of the room
+/// response is the static IR added by `accumulate_emission`.
 pub fn paths_for(
     plan: &WorldPlan,
     emission: &PlannedEmission,
@@ -46,6 +50,9 @@ pub fn paths_for(
             height_m,
             reflection_coefficient,
         });
+    }
+    if let Some(room) = &plan.room {
+        paths.extend(room.moving_paths());
     }
     paths.extend(plan.reflectors.iter().map(|r| PathKind::Reflector {
         position_m: r.position_m,
@@ -101,10 +108,11 @@ fn accumulate_emission(
     plan: &WorldPlan,
     emission: &PlannedEmission,
     prepared: &PreparedEmission,
-    filters: &AbsorptionFilterBank,
+    context: &EmissionRenderContext,
     settings: &PropagationSettings,
     channel: &mut ChannelBuffer,
 ) {
+    let filters = &context.filters;
     let device = &plan.devices[channel.device_index];
     let receiver = ReceiverGeometry {
         trajectory: &device.trajectory,
@@ -129,6 +137,30 @@ fn accumulate_emission(
             settings,
         );
     }
+    let Some(room) = &plan.room else {
+        return;
+    };
+    let static_response = room
+        .static_response(
+            &emission.emission_id,
+            channel.device_index,
+            channel.mic_index,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+    if let Some(response) = static_response {
+        let filtered = filters.filtered_for_path(prepared, response.air_absorption_path_length_m);
+        accumulate_static_room_response(
+            &mut channel.samples,
+            &filtered,
+            prepared.offset,
+            emission,
+            response,
+            &receiver,
+            output_gain,
+            settings,
+            &context.room_convolver,
+        );
+    }
 }
 
 /// Plan-wide render resources (delay kernel, absorption FFT/table caches),
@@ -137,6 +169,7 @@ pub struct EmissionRenderContext {
     kernel: FractionalDelayKernel,
     filters: AbsorptionFilterBank,
     guard_samples: usize,
+    room_convolver: StaticRoomResponseConvolver,
 }
 
 impl EmissionRenderContext {
@@ -159,6 +192,7 @@ impl EmissionRenderContext {
             kernel,
             filters,
             guard_samples,
+            room_convolver: StaticRoomResponseConvolver::default(),
         }
     }
 
@@ -209,7 +243,7 @@ pub fn render_acoustic_channels(
                 plan,
                 emission,
                 prepared_emission,
-                &context.filters,
+                context,
                 &settings,
                 channel,
             )

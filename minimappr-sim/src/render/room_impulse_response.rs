@@ -3,14 +3,18 @@
 //! per (source, mic) impulse response in the same units as the renderer's
 //! paths (pressure relative to the 1 m source level, 1/r spreading).
 //!
-//! Not wired into `render_world` yet. Every image is an affine copy of the
-//! source (`ImageSource::position_for`) whose gain depends only on how many
-//! times it hit each wall, so the same set can drive either a static IR
-//! (this module) or per-image exact moving paths in `propagation.rs`.
+//! Every image is an affine copy of the source (`ImageSource::position_for`)
+//! whose gain depends only on how many times it hit each wall, so the same
+//! set drives both the exact moving early paths (`PathKind::RoomImage` in
+//! `propagation.rs`) and the static late IR (this module) of a room scene.
+//! A device's late tails are synthesised jointly so they keep the diffuse
+//! field's sinc(kd) inter-mic coherence (`diffuse_coherent_noise`).
 //!
 //! Wall order in every `[f64; 6]` wall array: x_min, x_max, y_min, y_max,
 //! z_min (floor), z_max (ceiling), in room-local axes (= ENU axes).
 
+mod device_impulse_responses;
+mod diffuse_coherent_noise;
 mod image_sources;
 mod impulse_synthesis;
 mod schroeder_decay;
@@ -20,12 +24,18 @@ use std::f64::consts::LN_10;
 use serde::{Deserialize, Serialize};
 
 use crate::physics::geometry::Vec3;
+pub use device_impulse_responses::synthesize_device_room_impulse_responses;
+pub use diffuse_coherent_noise::{
+    diffuse_field_coherence, generate_diffuse_coherent_noise, DiffuseCoherentNoiseRequest,
+    DiffuseFieldCoherenceConfig,
+};
 pub use image_sources::{
     enumerate_image_sources, enumerate_image_sources_in_order_range, ImageSource,
 };
 pub use impulse_synthesis::{
-    synthesize_room_impulse_response, ImageArrival, LateReverberationTailConfig, LateTailOutcome,
-    RoomImpulseResponse, RoomImpulseResponseConfig,
+    synthesize_room_impulse_response, synthesize_room_impulse_response_with_tail_noise,
+    ImageArrival, LateReverberationTailConfig, LateTailNoise, LateTailOutcome, RoomImpulseResponse,
+    RoomImpulseResponseConfig,
 };
 pub use schroeder_decay::{
     measure_reverberation_time, schroeder_energy_decay_curve_db, ReverberationTimeEstimate,

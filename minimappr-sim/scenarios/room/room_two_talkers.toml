@@ -1,0 +1,56 @@
+# M6 room scene: two read-speech talkers in a 6 x 5 x 3 m shoebox room (RT60 0.5 s, Sabine),
+# one Sirith tetra near the room centre. Real tests/fixtures/room_audio clips (LibriVox PD).
+# Talker A (female) speaks 0.3-9.4 s, talker B (male) 4.0-12.0 s: 5.4 s of overlap, solo spans
+# either side. Talkers ~1.9 m from the node, 86 deg apart in azimuth.
+name = "room_two_talkers"
+seed = 20261301
+duration_s = 12.8
+sample_rate_hz = 48000
+
+[environment]
+temperature_c = 21.0
+humidity_fraction = 0.45
+
+# The room floor is a wall: the open-air ground image must be off.
+[ground]
+enabled = false
+
+[room]
+dimensions_m = [6.0, 5.0, 3.0]
+origin_m = [-3.0, -2.5, 0.0]
+[room.absorption]
+rt60_target_s = 0.5
+
+[ambient_noise]
+level_db_spl = 25.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [0.0, 0.0, 1.2]
+
+[[sources]]
+individual_id = "talker_a"
+species = "Human speech"
+label = "Speech"
+label_category = "speech"
+position_m = [1.6, 1.0, 1.6]
+
+[[sources.calls]]
+start_s = 0.3
+level_db_spl_at_1m = 65.0
+event_id = "talker_a-utterance"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/room_audio/talker_a_coleman_i_died_for_beauty.wav" }
+
+[[sources]]
+individual_id = "talker_b"
+species = "Human speech"
+label = "Speech"
+label_category = "speech"
+position_m = [-1.0, 1.6, 1.7]
+
+[[sources.calls]]
+start_s = 4.0
+level_db_spl_at_1m = 65.0
+event_id = "talker_b-utterance"
+generator = { kind = "wav_file", path = "../../../tests/fixtures/room_audio/talker_b_hynes_daffodils.wav", max_duration_s = 8.0 }
