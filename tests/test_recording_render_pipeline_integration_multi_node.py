@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-import numpy as np
 
 from minimappr.recording_render.session_manifest import load_session_manifest
 from minimappr.spatial_audio.geometry import SPEED_OF_SOUND_MPS

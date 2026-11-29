@@ -174,11 +174,15 @@ async def export_rendered_scene(
             outcome.notes.append(f"iamf: MP4 mux failed ({type(exc).__name__}: {exc}); the .iamf export is complete")
 
     async def raw() -> Path:
-        if raw_store_path is None or not Path(raw_store_path).is_dir():
+        if not Path(raw_store_path).is_dir():
             raise FileNotFoundError(f"raw store not on disk: {raw_store_path}")
         return Path(raw_store_path)
 
-    outcome.artifacts[EXPORT_FORMAT_RAW] = await run_export_stage(EXPORT_FORMAT_RAW, EXPORT_FORMAT_RAW in wanted, raw)
+    if raw_store_path is None:
+        # Never written (write-through off or failed to start): the session's raw status is R10's.
+        outcome.notes.append("raw: no raw store for this session; its status is the write-through's")
+    else:
+        outcome.artifacts[EXPORT_FORMAT_RAW] = await run_export_stage(EXPORT_FORMAT_RAW, EXPORT_FORMAT_RAW in wanted, raw)
     if omit_unrequested:
         outcome.artifacts = {name: artifact for name, artifact in outcome.artifacts.items() if name in wanted}
     return outcome
