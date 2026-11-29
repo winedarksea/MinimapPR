@@ -163,3 +163,22 @@ async def test_sweep_runs_inside_recording_retention(tmp_path, storage):
     sweep_summary = summary["recording_raw_store_orphan_sweep"]
     assert sweep_summary["orphan_directories_deleted"] == 1
     assert not orphan.exists() and kept.exists()
+
+
+async def test_stuck_session_without_a_raw_store_is_recovered_too(tmp_path, storage):
+    raw_root = tmp_path / "recordings_raw"  # never created: write-through was off
+    config = RawStoreOrphanSweepConfig(stale_session_grace_seconds=21_600.0)
+    await storage.upsert_capture_session(
+        _session(tmp_path, "stuck-no-raw", CaptureState.PROCESSING, started_ns=NOW_NS - 30 * HOUR_NS, raw_store_path=None)
+    )
+    await storage.upsert_capture_session(
+        _session(tmp_path, "live-no-raw", CaptureState.RECORDING, started_ns=NOW_NS - HOUR_NS, raw_store_path=None)
+    )
+
+    result = await run_raw_store_orphan_sweep(
+        settings=_settings(raw_root), storage=storage, now_ns=NOW_NS, dry_run=False, config=config
+    )
+
+    assert result.stale_sessions_marked_failed == 1
+    assert (await storage.get_capture_session("stuck-no-raw"))["state"] == "failed"
+    assert (await storage.get_capture_session("live-no-raw"))["state"] == "recording"

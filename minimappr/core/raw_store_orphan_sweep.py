@@ -168,11 +168,15 @@ async def run_raw_store_orphan_sweep(
     rows_by_directory: dict[str, dict | None] = {
         name: await storage.get_capture_session(name) for name in scan.store_directories_mtime_ns
     }
+    # Every non-terminal row, not only raw-store owners: a session whose raw store never
+    # started (write-through off, or start failed) can crash mid-flight too, and is
+    # never retained (nor its work dir freed) until it is terminal.
+    candidate_rows = {row["session_id"]: row for row in await storage.list_nonterminal_capture_sessions()}
+    candidate_rows.update({row["session_id"]: row for row in rows_by_directory.values() if row is not None})
     stale_rows = [
         row
-        for row in rows_by_directory.values()
-        if row is not None
-        and CaptureState(row["state"]) not in TERMINAL_CAPTURE_STATES
+        for row in candidate_rows.values()
+        if CaptureState(row["state"]) not in TERMINAL_CAPTURE_STATES
         and _session_is_stale(
             row,
             now_ns=now_ns,

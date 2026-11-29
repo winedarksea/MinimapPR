@@ -72,6 +72,18 @@ class RecordingSessionStoreMixin:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    async def list_nonterminal_capture_sessions(self, *, limit: int = 500) -> list[dict]:
+        """Sessions not completed/failed, oldest first (stale-session recovery)."""
+        db = self._require_db()
+        rows = await (
+            await db.execute(
+                "SELECT * FROM capture_sessions WHERE state NOT IN ('completed', 'failed') "
+                "ORDER BY COALESCE(start_time_ns, created_ns) ASC LIMIT ?",
+                (limit,),
+            )
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     async def clear_capture_session_raw_store_path(self, session_id: str) -> None:
         """Retention removed the raw store: forget its path so re-render reports it missing.
 
