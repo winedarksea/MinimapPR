@@ -49,6 +49,10 @@ pub struct LocalizationSolveConfig {
     /// Drift slew once the windowed residual passes this fraction of
     /// `localization_cross_node_max_timeline_residual_seconds`; 0 disables.
     pub localization_timeline_drift_slew_fraction: f64,
+    /// Fit each node's sample rate against its packet clock and time its
+    /// buffers on the fitted line (`minimappr_core::timeline_rate_fit`, plan
+    /// 4F); the drift slew stays as a safety net. Off = nominal rate.
+    pub localization_timeline_rate_fit_enabled: bool,
     pub localization_trigger_noise_floor_relative_enabled: bool,
     pub localization_trigger_noise_floor_relative_db: f32,
     /// Also judge each frame's loudest `localization_trigger_short_block_seconds`
@@ -94,6 +98,7 @@ impl Default for LocalizationSolveConfig {
             localization_timeline_step_reanchor_enabled: true,
             localization_timestamp_step_confirm_frames: 3,
             localization_timeline_drift_slew_fraction: 0.5,
+            localization_timeline_rate_fit_enabled: false,
             localization_trigger_noise_floor_relative_enabled: true,
             localization_trigger_noise_floor_relative_db: 8.0,
             localization_trigger_short_block_excess_enabled: false,
@@ -206,6 +211,14 @@ pub struct LocalizationSolveArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    localization_timeline_rate_fit_enabled: bool,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED",
         default_value_t = true,
         action = clap::ArgAction::Set
@@ -308,6 +321,7 @@ impl LocalizationSolveArgs {
                 .localization_timestamp_step_confirm_frames,
             localization_timeline_drift_slew_fraction: self
                 .localization_timeline_drift_slew_fraction,
+            localization_timeline_rate_fit_enabled: self.localization_timeline_rate_fit_enabled,
             localization_trigger_noise_floor_relative_enabled: self
                 .localization_trigger_noise_floor_relative_enabled,
             localization_trigger_noise_floor_relative_db: self

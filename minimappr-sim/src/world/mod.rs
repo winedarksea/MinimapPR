@@ -38,7 +38,25 @@ impl ClockTruth {
     pub fn sample_of_true_time(&self, true_time_s: f64, nominal_rate_hz: f64) -> f64 {
         (true_time_s - self.offset_s) * self.effective_sample_rate_hz(nominal_rate_hz)
     }
+
+    /// Packet timestamp a GPS/PPS-disciplined node stamps on the frame that
+    /// starts at `sample_index`: the true time of that sample, so a drifting
+    /// crystal shows up as packet time running off the nominal sample count
+    /// (what the server's fitted-rate timeline, plan 4F, must absorb). The
+    /// bundle's single `audio_start_time_ns` instead models a node whose packet
+    /// clock is its sample clock.
+    pub fn disciplined_packet_timestamp_ns(
+        &self,
+        sample_index: u64,
+        nominal_rate_hz: f64,
+        session_start_ns: i64,
+    ) -> i128 {
+        let true_time_s = self.true_time_of_sample(sample_index as f64, nominal_rate_hz);
+        i128::from(session_start_ns) + (true_time_s * NANOSECONDS_PER_SECOND_F64).round() as i128
+    }
 }
+
+const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DropoutCause {

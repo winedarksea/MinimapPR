@@ -4,8 +4,10 @@ Owner decision: weak clocks admit every pair and widen the error; clock class
 never excludes a pair. The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
 ``dsp_solve_pair_admission.rs``) so a site behaves the same on either path:
 
-- node timing uncertainty = the larger of its clock-class default and its
-  reported holdover predicted error. A class missing from the configured map,
+- node timing uncertainty = the largest of its clock-class default, its
+  reported holdover predicted error and the magnitude of its buffer's measured
+  timeline residual (plan 4G; the sidecar's ``NodeClockAssessment`` takes the
+  same max). A class missing from the configured map,
   or no reported class, takes ``localization_clock_unknown_uncertainty_seconds``
   (the map replaces the defaults; it does not merge, same as Rust).
 - pair timing uncertainty = 0 for a same-node pair (one clock cancels out),
@@ -20,9 +22,10 @@ never excludes a pair. The rules mirror the sidecar's (``dsp_node_clock_assessme
   the published covariance widens by the timing variance with no extra step.
 
 Only a *measured* timeline residual over the hard limit drops a pair, and only
-the sidecar measures one; the Python ingest path has no such gate. Neither path
-consults a cluster's declared sync grade: uncertainty comes from what each node
-reports (the sidecar also adds its measured residual and step penalty).
+the sidecar gates on it; the Python ingest path widens by its measured residual
+but has no such gate. Neither path consults a cluster's declared sync grade:
+uncertainty comes from what each node reports and measures (the sidecar also
+adds a post-step penalty).
 """
 
 from __future__ import annotations
@@ -69,16 +72,26 @@ class ClockUncertaintyPolicy:
 
 @dataclass(frozen=True, slots=True)
 class NodeClockEvidence:
-    """What a node last reported about its clock."""
+    """What a node last reported about its clock, plus what its buffer measured."""
 
     time_quality: str | None
     holdover_predicted_error_seconds: float | None = None
+    # Windowed packet-vs-timeline residual of the node's buffer (signed, s;
+    # ``SensorStreamBuffer.windowed_timeline_residual_ns``). A GPS class claims
+    # 1 us while a nominal-rate timeline saws up to the 5 ms slew threshold; the
+    # measurement keeps the claim honest, as the sidecar's assessment does.
+    measured_timeline_residual_seconds: float | None = None
 
 
-def node_clock_evidence_from_frame(time_quality: Any, timing_diagnostics: Mapping[str, Any] | None) -> NodeClockEvidence:
+def node_clock_evidence_from_frame(
+    time_quality: Any,
+    timing_diagnostics: Mapping[str, Any] | None,
+    measured_timeline_residual_seconds: float | None = None,
+) -> NodeClockEvidence:
     return NodeClockEvidence(
         time_quality=_time_quality_value(time_quality),
         holdover_predicted_error_seconds=holdover_predicted_error_seconds(timing_diagnostics),
+        measured_timeline_residual_seconds=measured_timeline_residual_seconds,
     )
 
 
@@ -102,6 +115,8 @@ def node_timing_uncertainty_seconds(evidence: NodeClockEvidence | None, policy: 
     uncertainty_seconds = policy.class_uncertainty_for(evidence.time_quality)
     if evidence.holdover_predicted_error_seconds is not None:
         uncertainty_seconds = max(uncertainty_seconds, evidence.holdover_predicted_error_seconds)
+    if evidence.measured_timeline_residual_seconds is not None:
+        uncertainty_seconds = max(uncertainty_seconds, abs(evidence.measured_timeline_residual_seconds))
     return uncertainty_seconds
 
 

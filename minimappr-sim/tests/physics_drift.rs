@@ -89,6 +89,36 @@ fn drift_stretch_matches_ppm() {
     }
 }
 
+/// A disciplined node stamps true time: at +20 ppm, one nominal minute of
+/// samples (960 000 at 16 kHz) is stamped 1.2 ms short of a minute, because
+/// the fast crystal counts them early; offset shifts every stamp.
+#[test]
+fn disciplined_packet_timestamps_carry_the_crystal_drift() {
+    use minimappr_sim::world::ClockTruth;
+    let session_start_ns = 1_764_000_000_000_000_000_i64;
+    let clock = ClockTruth {
+        offset_s: 0.0,
+        drift_ppm: 20.0,
+    };
+    assert_eq!(
+        clock.disciplined_packet_timestamp_ns(0, 16_000.0, session_start_ns),
+        i128::from(session_start_ns)
+    );
+    let minute_ns = clock.disciplined_packet_timestamp_ns(960_000, 16_000.0, session_start_ns)
+        - i128::from(session_start_ns);
+    // 60 s / (1 + 20e-6) = 59.998 800 024 s.
+    assert_eq!(minute_ns, 59_998_800_024);
+    let offset_clock = ClockTruth {
+        offset_s: 0.004_2,
+        ..clock
+    };
+    assert_eq!(
+        offset_clock.disciplined_packet_timestamp_ns(960_000, 16_000.0, session_start_ns)
+            - i128::from(session_start_ns),
+        59_998_800_024 + 4_200_000
+    );
+}
+
 /// In-clip stretch: a 60 ppm clock fed a 2 s tone sees its frequency scaled
 /// by 1/(1 + α) in sample-index terms.
 #[test]
