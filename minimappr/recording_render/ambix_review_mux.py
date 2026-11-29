@@ -22,7 +22,7 @@ async def _ambix_aac_mux(
         "-i", str(video_path),
         *itsoffset_args,
         "-i", str(ambix_wav),
-        "-filter:a", "pan=stereo|c0=0.707*c0+0.5*c1+0.5*c2|c1=0.707*c0-0.5*c1+0.5*c2",
+        "-filter:a", "pan=stereo|c0=0.707*c0+0.5*c1|c1=0.707*c0-0.5*c1",
         "-c:v", "copy",
         "-c:a", "aac", "-b:a", "320k",
         "-map", "0:v:0", "-map", "1:a:0",

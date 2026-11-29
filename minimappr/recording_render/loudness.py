@@ -103,7 +103,8 @@ def k_weighting_filter_coefficients(
     b0h = 1.0 / (1 + K2 / Q_hp + K2 ** 2)
     a1h = 2 * (K2 ** 2 - 1) * b0h
     a2h = (1 - K2 / Q_hp + K2 ** 2) * b0h
-    return ([b0, b1, b2], [1.0, a1, a2]), ([b0h, -2 * b0h, b0h], [1.0, a1h, a2h])
+    # BS.1770-4 tabulates the RLB high-pass numerator as exactly [1, -2, 1] (unnormalised).
+    return ([b0, b1, b2], [1.0, a1, a2]), ([1.0, -2.0, 1.0], [1.0, a1h, a2h])
 
 
 @dataclass(frozen=True, slots=True)

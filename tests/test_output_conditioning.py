@@ -54,7 +54,7 @@ def test_integrated_loudness_reads_the_bs1770_sine_reference_and_streams_identic
     for start in range(0, sine.shape[0], 7777):
         streamed.feed(sine[np.newaxis, start : start + 7777])
     loudness, gated_blocks = one_shot.integrated_loudness()
-    assert loudness == pytest.approx(-23.01, abs=0.1)
+    assert loudness == pytest.approx(-23.01, abs=0.02)
     assert gated_blocks > 0
     assert streamed.integrated_loudness()[0] == pytest.approx(loudness, abs=1e-9)
 
