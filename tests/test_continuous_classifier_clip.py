@@ -26,6 +26,10 @@ from minimappr.core.continuous_classifier_clip_settings import (
     continuous_classifier_clip_setting_errors,
     sidecar_continuous_classifier_clip_environment,
 )
+from minimappr.core.continuous_source_cadence import (
+    IngestContinuousSourceCadence,
+    continuous_source_cadence_solve_center_time_ns,
+)
 from minimappr.core.detector_family_config import (
     DetectorFamily,
     DetectorFamilyEnables,
@@ -33,7 +37,8 @@ from minimappr.core.detector_family_config import (
 )
 from minimappr.core.fusion_stage_carriers import EventCandidate, LocalizedCandidate
 from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening
-from minimappr.core.ingest_detector_family_types import DetectorFamilyCandidate
+from minimappr.core.ingest_detector_family_adapters import ContinuousSourceIngestFamily
+from minimappr.core.ingest_detector_family_types import DetectorFamilyCandidate, IngestDetectorFamilyFrame
 from minimappr.core.python_ingest_continuous_classifier_clip import (
     CLASSIFIER_CLIP_END_FEATURE_KEY,
     CLASSIFIER_CLIP_KIND_FEATURE_KEY,
@@ -61,6 +66,46 @@ def test_clip_span_matches_the_shared_fixture(case: dict) -> None:
         clip_seconds=case["clip_seconds"],
     )
     assert (span.start_ns, span.end_ns) == (case["expected_clip_start_ns"], case["expected_clip_end_ns"])
+
+
+@pytest.mark.parametrize("case", _fixture()["cadence_solve_centre_cases"], ids=lambda case: case["name"])
+def test_cadence_solve_centre_matches_the_shared_fixture(case: dict) -> None:
+    """Both paths centre a cadence solve half the policy window before the frame end."""
+    assert (
+        continuous_source_cadence_solve_center_time_ns(case["frame_end_time_ns"], case["solve_window_seconds"])
+        == case["expected_solve_center_time_ns"]
+    )
+
+
+def test_the_python_cadence_family_places_its_solve_by_the_shared_rule() -> None:
+    settings = Settings(localization_continuous_source_cadence_enabled=True)
+    policy_set = settings.detector_family_policy_set()
+    family = ContinuousSourceIngestFamily(
+        IngestContinuousSourceCadence.from_policy_set(policy_set),
+        solve_window_seconds=policy_set.policy(DetectorFamily.CONTINUOUS_SOURCE).effective_solve_window_seconds(
+            settings.localization_window_seconds
+        ),
+    )
+    frame_seconds = 0.032
+    due: list[tuple[int, int]] = []
+    for frame_index in range(64):  # ~2 s of open evidence
+        frame_end_time_ns = SOLVE_CENTER_NS + round(frame_index * frame_seconds * NANOSECONDS_PER_SECOND)
+        candidate = family.observe_frame(
+            IngestDetectorFamilyFrame(
+                node_id="tetra-a",
+                channels=np.zeros((4, 512), dtype=np.float32),
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                frame_end_time_ns=frame_end_time_ns,
+                node_position_m=None,
+                time_quality="gps_locked",
+                broadband_level_open=True,
+            )
+        )
+        if candidate is not None:
+            due.append((frame_end_time_ns, candidate.event_time_ns))
+    assert due
+    # The shipped policy window (0.25 s): the window ends at the frame end.
+    assert all(event_time_ns == frame_end_ns - NANOSECONDS_PER_SECOND // 8 for frame_end_ns, event_time_ns in due)
 
 
 @pytest.mark.parametrize("case", _fixture()["rate_limit_cases"], ids=lambda case: case["name"])

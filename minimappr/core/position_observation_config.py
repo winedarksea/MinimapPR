@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from minimappr.core.solve_track_start_policy import track_start_denied_attempt_kinds
+from minimappr.core.solve_track_start_policy import (
+    provisional_track_start_attempt_kinds,
+    track_start_denied_attempt_kinds,
+)
 
 # The ledger remembers which track each solve updated until that solve's
 # classification arrives (possibly seconds later, behind a classification
@@ -47,6 +50,9 @@ class PositionObservationConfig:
     held_fix_max_wait_seconds: float = DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS
     # Attempt kinds whose detector-family policy has may_start_track false (plan 2D).
     track_start_denied_attempt_kinds: frozenset[str] = frozenset()
+    # Exceptions to the two rules above while provisional tracks are visible
+    # (solve_track_start_policy.py): cadence fixes may start a provisional track.
+    provisional_track_start_attempt_kinds: frozenset[str] = frozenset()
 
 
 def position_observation_config_from_settings(settings) -> PositionObservationConfig:
@@ -57,6 +63,9 @@ def position_observation_config_from_settings(settings) -> PositionObservationCo
         solve_id_memory_max_entries=int(settings.position_observation_solve_id_memory_max_entries),
         held_fix_max_wait_seconds=float(settings.position_observation_held_fix_max_wait_seconds),
         track_start_denied_attempt_kinds=track_start_denied_attempt_kinds(settings.detector_family_policy_set()),
+        provisional_track_start_attempt_kinds=provisional_track_start_attempt_kinds(
+            provisional_tracks_visible=bool(settings.live_track_provisional_tracks_visible_enabled)
+        ),
     )
 
 

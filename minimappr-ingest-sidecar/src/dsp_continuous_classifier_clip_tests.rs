@@ -47,6 +47,19 @@ fn clip_bounds_and_rate_limit_match_the_shared_python_fixture() {
         };
         assert_eq!(bounds, expected, "{name}");
     }
+    let centre_cases = document["cadence_solve_centre_cases"].as_array().unwrap();
+    assert!(!centre_cases.is_empty());
+    for case in centre_cases {
+        let name = case["name"].as_str().unwrap();
+        assert_eq!(
+            continuous_source_cadence_solve_center_time_ns(
+                i128::from(case["frame_end_time_ns"].as_i64().unwrap()),
+                case["solve_window_seconds"].as_f64().unwrap(),
+            ),
+            i128::from(case["expected_solve_center_time_ns"].as_i64().unwrap()),
+            "{name}"
+        );
+    }
     let rate_limit_cases = document["rate_limit_cases"].as_array().unwrap();
     assert!(!rate_limit_cases.is_empty());
     for case in rate_limit_cases {
@@ -189,9 +202,17 @@ async fn rate_limited_cadence_solves_get_a_trailing_clip_bound_to_their_solve() 
             (clip_duration_seconds - TEST_CLIP_SECONDS).abs() <= FIXTURE_FRAME_SECONDS,
             "clip lasts {clip_duration_seconds} s"
         );
+        let policy_window_seconds = solve
+            .config
+            .detector_families
+            .policies
+            .policy(DetectorFamily::ContinuousSource)
+            .effective_solve_window_seconds(solve.config.window_seconds);
+        // The cadence solve reads the policy window, not the global one.
+        assert_eq!(solve.localization_window_seconds, policy_window_seconds);
         let expected = continuous_classifier_clip_bounds(
             solve.localization_window_center_time_ns,
-            solve.config.window_seconds,
+            policy_window_seconds,
             TEST_CLIP_SECONDS,
         );
         assert!(

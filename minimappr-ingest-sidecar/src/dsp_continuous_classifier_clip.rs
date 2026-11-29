@@ -17,10 +17,10 @@
 //! the cadence fired on (solve centre + half the window the centre was placed
 //! with), so its audio is already buffered and the clip is cut at once (no
 //! pending tail); per dispatch gate, one clip per
-//! `classifier_continuous_clip_min_interval_seconds` of clip-end time. The
-//! sidecar places a cadence solve's centre half the global
-//! `localization_window_seconds` before the frame end (the buffered
-//! placement); Python ingest half the policy's `solve_window_seconds`.
+//! `classifier_continuous_clip_min_interval_seconds` of clip-end time. Both
+//! paths place a cadence solve's centre half the policy's
+//! `solve_window_seconds` before the frame end
+//! (`continuous_source_cadence_solve_center_time_ns`).
 
 use super::*;
 
@@ -58,20 +58,18 @@ pub(crate) fn continuous_classifier_clip_bounds(
 }
 
 impl DspWorker {
-    /// A cadence solve's clip: buffered placement (global window), the
+    /// A cadence solve's clip: the policy's solve window placement, the
     /// continuous policy's clip length (global event-clip length if it inherits).
     pub(crate) fn continuous_classifier_clip_bounds_of(
         &self,
         solve_payload: &ComputePayload,
     ) -> ContinuousClassifierClipBounds {
         let families = &self.config.detector_families;
+        let policy = families.policies.policy(DetectorFamily::ContinuousSource);
         continuous_classifier_clip_bounds(
             solve_payload.localization_window_center_time_ns,
-            self.config.window_seconds,
-            families
-                .policies
-                .policy(DetectorFamily::ContinuousSource)
-                .effective_classifier_clip_seconds(families.classifier_event_clip.clip_seconds),
+            policy.effective_solve_window_seconds(self.config.window_seconds),
+            policy.effective_classifier_clip_seconds(families.classifier_event_clip.clip_seconds),
         )
     }
 }

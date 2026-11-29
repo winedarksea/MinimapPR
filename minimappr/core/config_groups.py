@@ -278,6 +278,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "drone_head_min_frame_fraction",
             "drone_head_ambient_margin",
             "drone_head_min_mean_confidence",
+            "drone_head_min_winning_frame_count",  # use-case plan 3E
             "stt_enabled",
             "stt_model_id",
             "stt_model_cache_dir",
@@ -307,6 +308,9 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "classifier_event_clip_pre_onset_seconds",
             "classifier_event_clip_min_interval_seconds",
             "classifier_score_pooling",
+            # --- use-case plan 3E --- continuous-source clips
+            "classifier_continuous_clip_enabled",
+            "classifier_continuous_clip_min_interval_seconds",
         ),
     ),
     (

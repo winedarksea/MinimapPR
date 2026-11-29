@@ -13,6 +13,7 @@ and validation (the 0A pattern, ``detector_family_settings.py``). The two
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 from minimappr.classifiers.routing_continuous_clip_context import DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT
 from minimappr.core.localization_overhaul_config import (
@@ -35,6 +36,13 @@ CONTINUOUS_CLASSIFIER_CLIP_SETTING_DEFAULTS: dict[str, object] = {
     "drone_head_min_winning_frame_count": DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT,
 }
 CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS: tuple[str, ...] = tuple(CONTINUOUS_CLASSIFIER_CLIP_SETTING_DEFAULTS)
+CONTINUOUS_CLASSIFIER_CLIP_SIDECAR_SETTING_KEYS: tuple[str, ...] = tuple(
+    CONTINUOUS_CLASSIFIER_CLIP_SIDECAR_SETTING_DEFAULTS
+)
+# Settings value type per key, for the PATCH allowlist / overrides file.
+CONTINUOUS_CLASSIFIER_CLIP_SETTING_TYPES: dict[str, type] = {
+    key: type(default) for key, default in CONTINUOUS_CLASSIFIER_CLIP_SETTING_DEFAULTS.items()
+}
 
 
 def sidecar_continuous_classifier_clip_environment(settings) -> dict[str, str]:
@@ -59,12 +67,31 @@ def continuous_classifier_clip_setting_errors(settings) -> list[str]:
     return errors
 
 
+def continuous_classifier_clip_flat_config_entries(settings) -> dict[str, object]:
+    """Entries for the flat ``GET /api/v1/config`` surface."""
+    return {key: getattr(settings, key) for key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS}
+
+
+def continuous_classifier_clip_patch_errors(coerced: dict[str, object], settings) -> list[str]:
+    """Validate the PATCH-merged view so a persisted override cannot fail the next startup."""
+    if not any(key in coerced for key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS):
+        return []
+    merged_view = SimpleNamespace(
+        **{key: coerced.get(key, getattr(settings, key)) for key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS}
+    )
+    return continuous_classifier_clip_setting_errors(merged_view)
+
+
 __all__ = [
     "CONTINUOUS_CLASSIFIER_CLIP_SETTING_DEFAULTS",
     "CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS",
+    "CONTINUOUS_CLASSIFIER_CLIP_SETTING_TYPES",
     "CONTINUOUS_CLASSIFIER_CLIP_SIDECAR_SETTING_DEFAULTS",
+    "CONTINUOUS_CLASSIFIER_CLIP_SIDECAR_SETTING_KEYS",
     "DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_ENABLED",
     "DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS",
+    "continuous_classifier_clip_flat_config_entries",
+    "continuous_classifier_clip_patch_errors",
     "continuous_classifier_clip_setting_errors",
     "sidecar_continuous_classifier_clip_environment",
 ]

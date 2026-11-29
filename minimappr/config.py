@@ -23,6 +23,7 @@ from minimappr.core.entity_reporting_config import (
     entity_reporting_setting_errors,
 )
 # --- end Field Mode W3-entity ---
+from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
 from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
@@ -1964,6 +1965,18 @@ class Settings:
         detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES
     )
     # --- end use-case plan 0A ---
+    # --- use-case plan 3E: continuous-source classifier clips, drone-head short-clip rule ---
+    # Meanings and defaults: core/continuous_classifier_clip_settings.py.
+    classifier_continuous_clip_enabled: bool = (
+        continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_ENABLED
+    )
+    classifier_continuous_clip_min_interval_seconds: float = (
+        continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS
+    )
+    drone_head_min_winning_frame_count: int = (
+        continuous_classifier_clip_defaults.DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT
+    )
+    # --- end use-case plan 3E ---
     # --- use-case Wave 2 integration (plans 2E/2F) ---
     # Meanings and defaults: core/faint_continuous_detection_settings.py.
     omni_scan_noise_floor_relative_enabled: bool = (
@@ -2576,6 +2589,9 @@ class Settings:
         fast_target_tracking_errors = fast_target_tracking_defaults.fast_target_tracking_setting_errors(self)
         if fast_target_tracking_errors:
             raise ValueError("; ".join(fast_target_tracking_errors))
+        continuous_clip_errors = continuous_classifier_clip_defaults.continuous_classifier_clip_setting_errors(self)
+        if continuous_clip_errors:
+            raise ValueError("; ".join(continuous_clip_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -3809,6 +3825,20 @@ class Settings:
                 detector_family_defaults.DEFAULT_LOCALIZATION_RECENT_EVENT_SOLVE_LEDGER_MAX_ENTRIES,
             ),
             # --- end use-case plan 0A ---
+            # --- use-case plan 3E ---
+            classifier_continuous_clip_enabled=_env_bool(
+                "MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_ENABLED",
+                continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_ENABLED,
+            ),
+            classifier_continuous_clip_min_interval_seconds=_env_float(
+                "MINIMAPPR_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS",
+                continuous_classifier_clip_defaults.DEFAULT_CLASSIFIER_CONTINUOUS_CLIP_MIN_INTERVAL_SECONDS,
+            ),
+            drone_head_min_winning_frame_count=_env_int(
+                "MINIMAPPR_DRONE_HEAD_MIN_WINNING_FRAME_COUNT",
+                continuous_classifier_clip_defaults.DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT,
+            ),
+            # --- end use-case plan 3E ---
             # --- use-case Wave 2 integration ---
             omni_scan_noise_floor_relative_enabled=_env_bool(
                 "MINIMAPPR_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED",

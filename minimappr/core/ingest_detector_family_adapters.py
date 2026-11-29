@@ -11,7 +11,7 @@ ingest has one family path (Wave 2 integration).
   with the sidecar's open rule: the broadband level condition (cooldown
   ignored) or a sustained-narrowband call open on any node; a solve opened
   on the frame by broadband or an earlier family re-phases the grid. A due solve is centred on the
-  newest ``solve_window_seconds`` of audio (the sidecar's buffered placement).
+  newest ``solve_window_seconds`` of audio (the sidecar places it the same way).
 
 ``build_python_ingest_detector_family_dispatcher`` builds the dispatcher with
 both registered, from Settings.
@@ -22,6 +22,7 @@ from __future__ import annotations
 from minimappr.core.continuous_source_cadence import (
     CONTINUOUS_SOURCE_SITE_GATE_KEY,
     IngestContinuousSourceCadence,
+    continuous_source_cadence_solve_center_time_ns,
 )
 from minimappr.core.detector_family_config import DetectorFamily
 from minimappr.core.impulse_detector_family import (
@@ -87,7 +88,7 @@ class ContinuousSourceIngestFamily:
         if not solve_window_seconds > 0.0:
             raise ValueError(f"continuous-source solve_window_seconds must be > 0, got {solve_window_seconds}")
         self._cadence = cadence
-        self._half_solve_window_ns = seconds_to_nanoseconds(0.5 * solve_window_seconds)
+        self._solve_window_seconds = solve_window_seconds
 
     def observe_frame(self, frame: IngestDetectorFamilyFrame) -> DetectorFamilyCandidate | None:
         due = self._cadence.observe_frame(
@@ -100,7 +101,9 @@ class ContinuousSourceIngestFamily:
             return None
         return DetectorFamilyCandidate(
             detector_family=self.detector_family,
-            event_time_ns=frame.frame_end_time_ns - self._half_solve_window_ns,
+            event_time_ns=continuous_source_cadence_solve_center_time_ns(
+                frame.frame_end_time_ns, self._solve_window_seconds
+            ),
         )
 
     def commit(self, candidate: DetectorFamilyCandidate) -> None:

@@ -24,6 +24,7 @@ import json
 from typing import Any, Iterable
 
 from ..classifiers.routing import (
+    CONTEXT_CONTINUOUS_CLIP,
     CONTEXT_DETECTION_TRIGGER,
     CONTEXT_LOCALIZED_RENDER,
     CONTEXT_OMNI_CONTINUOUS,
@@ -781,6 +782,10 @@ _DETECTOR_FAMILY_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = 
     ("Event clip pre-onset", "classifier_event_clip_pre_onset_seconds", " s"),
     ("Event clip min interval", "classifier_event_clip_min_interval_seconds", " s"),
     ("Score pooling", "classifier_score_pooling", ""),
+    # Use-case plan 3E (core/continuous_classifier_clip_settings.py).
+    ("Continuous clips", "classifier_continuous_clip_enabled", ""),
+    ("Continuous clip min interval", "classifier_continuous_clip_min_interval_seconds", " s"),
+    ("Drone head min winning frames", "drone_head_min_winning_frame_count", ""),
 )
 # --- use-case plan 0B --- fast-target tracking + live track publishing
 # (core/fast_target_tracking_settings.py)
@@ -995,7 +1000,7 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
     health = "ok" if fusion_available else "unknown"
     source_label = settings.classification_audio_source
 
-    ctx_order = [CONTEXT_DETECTION_TRIGGER, CONTEXT_LOCALIZED_RENDER, CONTEXT_OMNI_CONTINUOUS]
+    ctx_order = [CONTEXT_DETECTION_TRIGGER, CONTEXT_LOCALIZED_RENDER, CONTEXT_OMNI_CONTINUOUS, CONTEXT_CONTINUOUS_CLIP]
 
     # Members (deduped across contexts). The phone-only field_phone context is
     # never executed by the server, so its members get no server cards.
@@ -1083,6 +1088,16 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
                         label=label,
                         edge_id=f"{gate_id}->{target}:omni_continuous",
                     )
+            elif ctx_name == CONTEXT_CONTINUOUS_CLIP:
+                # Plan 3E: short clips cut beside continuous-source cadence solves.
+                add_edge(
+                    beam_id,
+                    target,
+                    kind="audio",
+                    label=label,
+                    active=bool(settings.classifier_continuous_clip_enabled),
+                    edge_id=f"{beam_id}->{target}:continuous_clip",
+                )
 
     # Chain edges (embedding).
     for chain in routing.chains:

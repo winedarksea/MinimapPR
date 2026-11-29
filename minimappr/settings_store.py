@@ -457,6 +457,10 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "live_track_stale_after_seconds": float,
     "live_track_removal_sweep_interval_seconds": float,
     "live_track_publish_queue_max_items": int,
+    # use-case plan 3E (core/continuous_classifier_clip_settings.py)
+    "classifier_continuous_clip_enabled": bool,
+    "classifier_continuous_clip_min_interval_seconds": float,
+    "drone_head_min_winning_frame_count": int,
     # --- end use-case Wave 3 integration ---
 }
 

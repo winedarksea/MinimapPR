@@ -127,6 +127,16 @@ pub(crate) fn family_event_solve_window_placement(
         center_time_ns: buffered_center_time_ns,
         window_seconds,
     };
+    if family == DetectorFamily::ContinuousSource && trigger.is_some() {
+        // A cadence solve reads the policy window ending at its frame (no onset).
+        return EventSolveWindowPlacement {
+            center_time_ns: continuous_source_cadence_solve_center_time_ns(
+                frame_end_time_ns,
+                window_seconds,
+            ),
+            window_seconds,
+        };
+    }
     let family_onset_offset_seconds = if family == DetectorFamily::Impulse {
         node_frame.impulse_onset_offset_seconds
     } else {

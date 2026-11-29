@@ -248,10 +248,25 @@ class PositionObservationPipeline:
         return True
 
     def _may_start_track(self, observation: PositionObservation) -> bool:
+        provisional_start_allowed = observation.attempt_kind in self._config.provisional_track_start_attempt_kinds
         return (
-            observation.event_triggered
-            and observation.attempt_kind not in self._config.track_start_denied_attempt_kinds
+            (
+                provisional_start_allowed
+                or (
+                    observation.event_triggered
+                    and observation.attempt_kind not in self._config.track_start_denied_attempt_kinds
+                )
+            )
             and self._config.unclassified_track_policy == POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
+        )
+
+    def _classification_may_start_track(self, observation: PositionObservation) -> bool:
+        """A label whose fix reached no track starts one only if the fix's family may
+        (plan 3E: a continuous clip's cadence fix may not, unless provisional
+        tracks are visible)."""
+        return (
+            observation.attempt_kind not in self._config.track_start_denied_attempt_kinds
+            or observation.attempt_kind in self._config.provisional_track_start_attempt_kinds
         )
 
     # -- held fixes -----------------------------------------------------------------
@@ -434,6 +449,8 @@ class PositionObservationPipeline:
                 self._drop_held_entry(entry)
                 return None
             return tracker.observed_track(entry.track_id) if entry.state is SolveLedgerState.APPLIED else None
+        if not self._classification_may_start_track(entry.observation):
+            return None
         metrics.position_observation_classified_updates += 1
         return await tracker.update_with_classification(**classified_update_kwargs)
 

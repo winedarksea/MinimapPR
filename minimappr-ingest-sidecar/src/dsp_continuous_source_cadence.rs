@@ -54,6 +54,19 @@ impl ContinuousSourceCadenceState {
     }
 }
 
+/// Centre of a cadence solve's window: half the continuous policy's
+/// `solve_window_seconds` before the end of the frame the cadence fired on.
+/// A continuous source has no onset, so the window holds the newest audio;
+/// Python ingest places it the same way (`ContinuousSourceIngestFamily`,
+/// shared fixture `continuous_classifier_clip_cases.json`
+/// `cadence_solve_centre_cases`).
+pub(crate) fn continuous_source_cadence_solve_center_time_ns(
+    frame_end_time_ns: i128,
+    solve_window_seconds: f64,
+) -> i128 {
+    frame_end_time_ns - (0.5 * solve_window_seconds * 1.0e9).round() as i128
+}
+
 /// The broadband trigger's level condition, cooldown ignored.
 pub(crate) fn continuous_source_trigger_open_evidence(
     absolute_rms_gate: f32,

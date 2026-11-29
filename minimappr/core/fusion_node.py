@@ -30,6 +30,7 @@ import numpy as np
 
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.clip_kind_routing import classifier_clip_kind_scope
 from minimappr.classifiers.score_pooling import product_score_pooling_override
 from minimappr.classifiers.birdnet_two_threshold import detection_is_below_display_threshold
 from minimappr.config import Settings
@@ -80,6 +81,10 @@ from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger  # 
 from minimappr.core.ingest_same_event_gate import same_event_gate_from_settings
 from minimappr.core.ingest_detector_family_adapters import build_python_ingest_detector_family_dispatcher
 from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
+from minimappr.core.python_ingest_continuous_classifier_clip import (
+    PythonIngestContinuousClassifierClips,
+    python_direct_classifier_clip_kind,
+)
 from minimappr.core.python_ingest_detector_family_solve import (
     candidate_is_continuous_source_cadence,
     family_classification_features,
@@ -458,6 +463,8 @@ class FusionNode:
         self.beamformer = beamformer or self._create_beamformer()
         self.classification_preprocessor = create_classification_preprocessor(self.localization_config)
         self.localization_preprocessor = create_localization_preprocessor(self.localization_config)
+        # Plan 3E: rate-limited continuous-source clips on cadence solves (off by default).
+        self._continuous_classifier_clips = PythonIngestContinuousClassifierClips.from_settings(settings)
         # --- coverage race fix --- remembers per-sensor buffer progress across coverage waits.
         self._sensor_stream_activity = SensorStreamActivityTracker()
         # --- Field Mode W2-onset-srp ---
@@ -1286,9 +1293,23 @@ class FusionNode:
                         solve_origin=SOLVE_ORIGIN_PYTHON_INGEST,
                     )
                     if candidate_is_continuous_source_cadence(product.candidate):
-                        # Plan 2D: a cadence fix updates tracks only (no helper load).
-                        await self._release_held_position_without_classification(product)
-                        continue
+                        # Plan 2D: a cadence fix updates tracks only; plan 3E: a
+                        # rate-limited one also classifies a short trailing clip.
+                        clip_span = self._continuous_classifier_clips.admit(product)
+                        if clip_span is None:
+                            await self._release_held_position_without_classification(product)
+                            continue
+                        try:
+                            product = await self._continuous_classifier_clips.clip_product(
+                                product,
+                                clip_span,
+                                buffer=self.buffer,
+                                await_window_coverage=self._await_window_coverage,
+                                coverage_wait_seconds=self.localization_config.localization_buffer_wait_max_seconds,
+                            )
+                        except Exception:
+                            await self._release_held_position_without_classification(product)
+                            raise
                     enqueued = False
                     try:
                         # P7: remembered before classification so an earlier point-network clip can see it.
@@ -1998,7 +2019,9 @@ class FusionNode:
 
     async def _classify_beamformed_render(self, product: LocalizedCandidate) -> ClassifiedResult | None:
         branch = product.localization_branch
-        with product_score_pooling_override(product.classification_score_pooling_request):
+        with product_score_pooling_override(product.classification_score_pooling_request), classifier_clip_kind_scope(
+            python_direct_classifier_clip_kind(product)
+        ):
             localized = await self._classification_orchestrator.classify_beamformed_only(
                 sample_rate_hz=product.candidate.sample_rate_hz,
                 capability_tier=branch.capability_tier,

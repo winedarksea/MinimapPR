@@ -48,9 +48,8 @@ from minimappr.api.entity_routes import (  # Field Mode W3-entity
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
 from minimappr.classifiers.availability import probe_backends
-from minimappr.classifiers.factory import create_context_classifier
+from minimappr.classifiers.clip_kind_routing import create_clip_kind_routed_classifier
 from minimappr.classifiers.routing import (
-    CONTEXT_LOCALIZED_RENDER,
     load_routing,
     load_routing_file,
     parse_routing_document,
@@ -62,6 +61,11 @@ from minimappr.classifiers.birdnet_threshold_set import birdnet_cutover_setting_
 from minimappr.classifiers.birdnet_v3_label_migration import birdnet_v3_rule_transform
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.config_groups import group_flat_config
+from minimappr.core.continuous_classifier_clip_settings import (
+    CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS,
+    continuous_classifier_clip_flat_config_entries,
+    continuous_classifier_clip_patch_errors,
+)
 from minimappr.core.detector_family_settings import (
     DETECTOR_FAMILY_SETTING_KEYS,
     detector_family_flat_config_entries,
@@ -401,7 +405,9 @@ def _default_sidecar_classifier_command_json(settings: "Settings") -> str | None
 
 
 def _build_runtime_classifier(settings: Settings):
-    return create_context_classifier(settings, CONTEXT_LOCALIZED_RENDER)
+    # localized_render for survey renders/event clips; continuous_clip for
+    # continuous-source clips (plan 3E, classifier_clip_kind_scope).
+    return create_clip_kind_routed_classifier(settings)
 
 
 def _parse_window_ns(window: str) -> int:
@@ -3490,6 +3496,7 @@ async def get_config(request: Request) -> dict:
         **detector_family_flat_config_entries(settings),
         **faint_continuous_detection_flat_config_entries(settings),
         **fast_target_tracking_flat_config_entries(settings),
+        **continuous_classifier_clip_flat_config_entries(settings),
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -3631,6 +3638,9 @@ _SIDECAR_RESTART_REQUIRED_KEYS = {
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in DETECTOR_FAMILY_SETTING_KEYS),
     # Wave 2: the stale-stream purge window.
     *(key for key in CONFIG_PATCH_ALLOWLIST if key in SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS),
+    # Plan 3E: clip enable/interval forwarded at spawn; the drone-head rule is
+    # read by the classifier helper the sidecar spawns.
+    *(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS),
     *(
         key
         for key in CONFIG_PATCH_ALLOWLIST
@@ -3680,6 +3690,8 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key))
     # Use-case plan 0B: TrackManager config and the live track publisher are built at startup.
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FAST_TARGET_TRACKING_SETTING_KEYS)
+    # Plan 3E: the clip gate is built in FusionNode.__init__, the drone-head rule with the classifier.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
     # Use-case Wave 2: the ingest relative trigger, family dispatcher, omni scanner
     # and bearing-fusion store are built once in FusionNode.__init__ / start().
     keys.update(
@@ -4207,6 +4219,7 @@ async def patch_config(request: Request) -> dict:
     errors.extend(detector_family_patch_errors(coerced, settings))
     errors.extend(faint_continuous_detection_patch_errors(coerced, settings))
     errors.extend(fast_target_tracking_patch_errors(coerced, settings))
+    errors.extend(continuous_classifier_clip_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:

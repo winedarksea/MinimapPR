@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from minimappr.config import IngestSidecarProcessConfig, IngestSidecarStartupConfig, Settings
+from minimappr.core.continuous_classifier_clip_settings import sidecar_continuous_classifier_clip_environment
 from minimappr.core.detector_family_settings import sidecar_detector_family_environment
 from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
@@ -257,6 +258,8 @@ def build_ingest_sidecar_environment(
         # Use-case plan 0A: detector-family policies / enables, event clips,
         # score pooling, and the onset_* Settings as one JSON variable.
         **sidecar_detector_family_environment(settings),
+        # Plan 3E: rate-limited continuous-source clips on cadence solves.
+        **sidecar_continuous_classifier_clip_environment(settings),
         # Wave 2: the stale-stream purge window, shared with Python ingest's trigger-state reset.
         **sidecar_faint_continuous_detection_environment(settings),
         **onset_clustering_sidecar_environment(settings),

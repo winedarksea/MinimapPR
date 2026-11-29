@@ -7,6 +7,12 @@ event-triggered attempt kinds; this adds the policy on top, so an operator's
 ``localization_detector_family_policies`` override (e.g. impulse
 ``may_start_track: false``) is honoured. ``continuous_source`` defaults to
 false and its cadence solves are not event-triggered either.
+
+Provisional exception (Wave 3 review): with
+``live_track_provisional_tracks_visible_enabled`` an operator has asked to see
+untrusted tracks, so a continuous-source cadence fix may start a provisional
+(hidden, unlabelled) track, and a continuous clip's label may start a labelled
+one (plan 3E). Off, cadence fixes and their clips only update tracks.
 """
 
 from __future__ import annotations
@@ -25,6 +31,17 @@ DETECTOR_FAMILY_BY_ATTEMPT_KIND: dict[SolveAttemptKind, DetectorFamily] = {
     SolveAttemptKind.EVENT_TRIGGER_SUSTAINED_NARROWBAND: DetectorFamily.SUSTAINED_NARROWBAND,
     SolveAttemptKind.CONTINUOUS_SOURCE_CADENCE: DetectorFamily.CONTINUOUS_SOURCE,
 }
+
+
+# Attempt kinds that may start a provisional track when provisional tracks are visible.
+PROVISIONAL_TRACK_START_ATTEMPT_KINDS: frozenset[str] = frozenset(
+    {SolveAttemptKind.CONTINUOUS_SOURCE_CADENCE.value}
+)
+
+
+def provisional_track_start_attempt_kinds(*, provisional_tracks_visible: bool) -> frozenset[str]:
+    """Non-event attempt kinds allowed to start a provisional track (empty when hidden)."""
+    return PROVISIONAL_TRACK_START_ATTEMPT_KINDS if provisional_tracks_visible else frozenset()
 
 
 def track_start_denied_attempt_kinds(policy_set: DetectorFamilyPolicySet) -> frozenset[str]:

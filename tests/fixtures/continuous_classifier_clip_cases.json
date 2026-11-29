@@ -1,6 +1,6 @@
 {
   "schema": "continuous_classifier_clip_cases_v1",
-  "description": "Plan 3E continuous-source classifier clip rule, read by tests/test_continuous_classifier_clip.py and the sidecar's dsp_continuous_classifier_clip_tests.rs. Span: clip_seconds ending at solve centre + half the window the centre was placed with (ns rounded half away from zero). Rate limit: admitted when no clip yet, or the clip end is strictly later than the last admitted end by at least min_interval.",
+  "description": "Plan 3E continuous-source classifier clip rule, read by tests/test_continuous_classifier_clip.py and the sidecar's dsp_continuous_classifier_clip_tests.rs. Span: clip_seconds ending at solve centre + half the window the centre was placed with (ns rounded half away from zero). Rate limit: admitted when no clip yet, or the clip end is strictly later than the last admitted end by at least min_interval. Cadence solve centre (both paths): frame end minus half the continuous policy's solve_window_seconds (ns rounded half away from zero).",
   "bounds_cases": [
     {
       "name": "default_policy_quarter_second_window",
@@ -99,6 +99,26 @@
         false,
         true
       ]
+    }
+  ],
+  "cadence_solve_centre_cases": [
+    {
+      "name": "default_policy_quarter_second_window",
+      "frame_end_time_ns": 1795900000123456789,
+      "solve_window_seconds": 0.25,
+      "expected_solve_center_time_ns": 1795899999998456789
+    },
+    {
+      "name": "tenth_second_window",
+      "frame_end_time_ns": 10000000000,
+      "solve_window_seconds": 0.1,
+      "expected_solve_center_time_ns": 9950000000
+    },
+    {
+      "name": "half_nanosecond_rounds_away_from_zero",
+      "frame_end_time_ns": 100,
+      "solve_window_seconds": 3e-09,
+      "expected_solve_center_time_ns": 98
     }
   ]
 }

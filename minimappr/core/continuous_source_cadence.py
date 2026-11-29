@@ -53,6 +53,15 @@ CONTINUOUS_SOURCE_SITE_GATE_KEY = "site"
 _NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
+def continuous_source_cadence_solve_center_time_ns(frame_end_time_ns: int, solve_window_seconds: float) -> int:
+    """Centre of a cadence solve's window: half the continuous policy's
+    ``solve_window_seconds`` before the end of the frame the cadence fired on
+    (a continuous source has no onset). Rust mirror:
+    ``dsp_continuous_source_cadence::continuous_source_cadence_solve_center_time_ns``;
+    shared fixture ``continuous_classifier_clip_cases.json`` ``cadence_solve_centre_cases``."""
+    return int(frame_end_time_ns) - _seconds_to_ns(0.5 * solve_window_seconds)
+
+
 def _seconds_to_ns(seconds: float) -> int:
     """Half away from zero, like Rust ``f64::round``."""
     return max(0, int(math.floor(float(seconds) * _NANOSECONDS_PER_SECOND + 0.5)))
