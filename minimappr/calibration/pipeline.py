@@ -40,6 +40,7 @@ from minimappr.calibration.node_placement_record import calibration_node_placeme
 from minimappr.core.capture_session import CaptureSessionRecord
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.localization import speed_of_sound_mps
+from minimappr.recording_store.raw_store_layout import SessionDirectoryLayout, node_audio_relative_path
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,8 @@ class CalibrationPipeline:
         if start_ns is None or end_ns is None:
             raise RuntimeError("calibration session is missing its time window")
 
-        audio_dir = record.work_dir / "audio"
+        # Same directory layout as raw recording stores (recording_store/raw_store_layout.py).
+        work_layout = SessionDirectoryLayout(record.work_dir)
         # The same placement inputs the sidecar geometry push reads, so the
         # bundle records the geometry the live solve used.
         estimator_states_by_node_id = await self._storage.list_node_position_estimator_states()
@@ -109,7 +111,7 @@ class CalibrationPipeline:
                 )
                 continue
 
-            wav_path = audio_dir / f"{node_id}.wav"
+            wav_path = work_layout.node_audio_path(node_id)
             await asyncio.to_thread(write_multichannel_wav, wav_path, channels, sample_rate_hz)
             # Every channel of a node arrives in the same frames, so the first
             # sensor's packet timing is the node's.
@@ -119,7 +121,7 @@ class CalibrationPipeline:
                 record.capture_audio_buffer.frame_timings_in_range(sensor_ids[0], start_ns, end_ns),
                 total_samples=int(channels.shape[1]),
             )
-            frame_timing_path = record.work_dir / frame_timing_bundle_path(node_id)
+            frame_timing_path = work_layout.node_frame_timing_table_path(node_id)
             frame_timing_path.parent.mkdir(parents=True, exist_ok=True)
             frame_timing_path.write_text(json.dumps(frame_timing_table.to_json_payload()))
             node_manifests.append(
@@ -136,20 +138,19 @@ class CalibrationPipeline:
             raise RuntimeError("calibration session captured no audio from any node")
 
         manifest = self._build_manifest(record, node_manifests, start_ns=start_ns, end_ns=end_ns)
-        manifest_path = record.work_dir / "manifest.json"
-        manifest_path.write_text(json.dumps(manifest, indent=2))
+        work_layout.manifest_path.write_text(json.dumps(manifest, indent=2))
 
         detections = await self._storage.list_detections(
             limit=10_000, since_ns=start_ns, until_ns=end_ns
         )
-        (record.work_dir / "detections.json").write_text(
+        work_layout.detections_path.write_text(
             json.dumps({"schema_version": SCHEMA_VERSION, "detections": detections}, indent=2)
         )
 
         final_dir = self._artifact_dir / f"{record.session_id}_calibration"
         await asyncio.to_thread(self._promote_work_dir, record.work_dir, final_dir)
         record.work_dir = final_dir
-        record.calibration_manifest_path = final_dir / "manifest.json"
+        record.calibration_manifest_path = SessionDirectoryLayout(final_dir).manifest_path
 
         await self._storage.insert_large_artifact(
             artifact_type="calibration",
@@ -196,7 +197,7 @@ class CalibrationPipeline:
         return {
             "node_id": node_id,
             "node_type": node_row.get("node_type") if node_row is not None else None,
-            "audio_file": f"audio/{node_id}.wav",
+            "audio_file": node_audio_relative_path(node_id),
             "frame_timing_file": frame_timing_bundle_path(node_id),
             "sample_rate_hz": int(sample_rate_hz),
             "audio_start_time_ns": int(sync_diag.get("requested_start_ns") or 0),
