@@ -61,6 +61,7 @@ from minimappr.spatial_audio.objects import (
     subtract_objects_from_bed,
 )
 from minimappr.utils.audio import read_wav_mono
+from minimappr.utils.pcm_sample_codec import listening_pcm16le_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -1751,13 +1752,11 @@ def _spherical_to_unit_xyz(azimuth_deg: float, elevation_deg: float) -> tuple[fl
 
 def _write_wav(path: Path, channels_first: NDArray, sample_rate_hz: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    interleaved = np.clip(channels_first.T, -1.0, 1.0)
-    pcm = (interleaved * 32767.0).astype("<i2")
     with wave.open(str(path), "wb") as w:
         w.setnchannels(int(channels_first.shape[0]))
         w.setsampwidth(2)
         w.setframerate(int(sample_rate_hz))
-        w.writeframes(pcm.tobytes())
+        w.writeframes(listening_pcm16le_bytes(channels_first))
 
 
 def _write_wav_mono(path: Path, samples: NDArray, sample_rate_hz: int) -> None:

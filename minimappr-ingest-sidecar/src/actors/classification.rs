@@ -1,3 +1,4 @@
+use minimappr_core::pcm_sample_codec::PcmSampleEncoding;
 use tracing::warn;
 
 use crate::{
@@ -75,15 +76,20 @@ impl ClassificationWorker {
     async fn classify(&mut self, request: ClassificationRequest) -> DspManifest {
         let mut manifest = request.pending_manifest;
         manifest.raw_render_bytes = request.raw_render_bytes.clone();
-        match self
-            .annotator
-            .classify_render_with_options(
-                &request.pcm_bytes,
-                request.sample_rate_hz,
-                request.helper_options.as_ref(),
-            )
-            .await
-        {
+        let classification = match render_sample_encoding(&manifest) {
+            Ok(render_encoding) => {
+                self.annotator
+                    .classify_render_with_options(
+                        &request.pcm_bytes,
+                        render_encoding,
+                        request.sample_rate_hz,
+                        request.helper_options.as_ref(),
+                    )
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        match classification {
             Ok(Some(cls)) => {
                 if let Some(bn) = manifest.birdnet.as_mut() {
                     bn.label = Some(cls.label);
@@ -106,6 +112,17 @@ impl ClassificationWorker {
         if let Some(ref publisher) = self.dsp_event_publisher {
             let _ = publisher.publish(manifest).await;
         }
+    }
+}
+
+/// Encoding of the render bytes (`classifier_render.sample_format`, plan 4E).
+/// Every render manifest carries the payload; a request without one predates
+/// 4E, when renders were always pcm16le.
+fn render_sample_encoding(manifest: &DspManifest) -> Result<PcmSampleEncoding, String> {
+    match manifest.classifier_render.as_ref() {
+        Some(render) => PcmSampleEncoding::from_wire_name(&render.sample_format)
+            .map_err(|error| error.to_string()),
+        None => Ok(PcmSampleEncoding::Pcm16Le),
     }
 }
 

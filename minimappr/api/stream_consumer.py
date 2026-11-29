@@ -24,7 +24,12 @@ from minimappr.api.rust_dsp_manifests import (
 from minimappr.api.rust_event_localization_manifest import load_event_localization_request
 from minimappr.interfaces import IngestTransport
 from minimappr.models import EnvironmentSampleIn, NodeSpec
-from minimappr.utils.audio import decode_pcm16le_b64, rms
+from minimappr.utils.audio import rms
+from minimappr.utils.pcm_sample_codec import (
+    PcmSampleEncoding,
+    decode_interleaved_channels_b64,
+    parse_pcm_sample_encoding,
+)
 
 if TYPE_CHECKING:
     from minimappr.core.audio_buffer import MultiSensorBuffer
@@ -441,9 +446,13 @@ class IngestStreamConsumer:
         # consumer serves every node, so running it inline head-of-line blocks
         # all nodes under multi-node load. Offload to a worker thread, mirroring
         # the ingest path (core/ingest.py decode/trigger_rms).
+        # pcm16le (legacy) or packed pcm24le (`raw_audio_frame_pcm24le_enabled`, plan 4E).
         try:
+            sample_encoding = parse_pcm_sample_encoding(
+                str(frame_payload.get("sample_format") or PcmSampleEncoding.PCM16LE.value)
+            )
             channels_first = await asyncio.to_thread(
-                decode_pcm16le_b64, raw_audio_bytes, channel_count
+                decode_interleaved_channels_b64, raw_audio_bytes, channel_count, sample_encoding
             )
         except ValueError as exc:
             logger.warning("raw_audio_frame PCM decode failed: %s", exc)

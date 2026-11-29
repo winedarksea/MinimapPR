@@ -65,10 +65,17 @@ fn classification_request(
     source_id: &str,
     clip: ClassifierRenderClipFields,
 ) -> ClassificationRequest {
-    let config = DspWorkerConfig::default();
+    classification_request_with_config(source_id, clip, &DspWorkerConfig::default())
+}
+
+fn classification_request_with_config(
+    source_id: &str,
+    clip: ClassifierRenderClipFields,
+    config: &DspWorkerConfig,
+) -> ClassificationRequest {
     let channels = vec![vec![0.1_f32; TEST_RENDER_SAMPLES]];
     let (bytes, meta) = compute_render_bytes(RenderComputeRequest {
-        config: &config,
+        config,
         sound_speed_mps: config.sound_speed_mps,
         channels: &channels,
         mic_positions_m: &[[0.0, 0.0, 0.0]],
@@ -298,4 +305,102 @@ async fn helper_segment_rows_are_published_on_the_render_manifest() {
     assert_eq!(rows[1].start_seconds, 3.0);
     let wire = serde_json::to_value(&rows).unwrap();
     assert_eq!(wire[0]["end_seconds"], 3.0);
+}
+
+/// A 4E helper: answers the capabilities query and labels each request with
+/// the encoding and sample count it received.
+const SAMPLE_ENCODING_HELPER_SCRIPT: &str = r#"
+import base64, json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if request.get("capabilities_query"):
+        print(json.dumps({"request_id": request["request_id"],
+                          "sample_encodings": ["pcm16le", "f32le"]}), flush=True)
+        continue
+    encoding = request.get("sample_encoding", "pcm16le")
+    audio = base64.b64decode(request.get("samples_b64") or request.get("pcm16le_b64"))
+    width = 4 if encoding == "f32le" else 2
+    print(json.dumps({"request_id": request["request_id"], "label": f"{encoding}:{len(audio) // width}",
+                      "label_confidence": 0.5, "scores": {}}), flush=True)
+"#;
+
+/// A pre-4E helper: no capabilities query, so it answers the query with an
+/// error (as the real pre-4E helper does on the missing `sample_rate_hz`).
+const PRE_4E_HELPER_SCRIPT: &str = r#"
+import base64, json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    try:
+        audio = base64.b64decode(request["pcm16le_b64"])
+        print(json.dumps({"request_id": request["request_id"], "label": f"pcm16le:{len(audio) // 2}",
+                          "label_confidence": 0.5, "scores": {}}),
+              flush=True)
+    except KeyError as exc:
+        print(json.dumps({"request_id": request["request_id"], "error": f"KeyError: {exc}"}), flush=True)
+"#;
+
+async fn labels_from_helper(script: &str, f32le_enabled: bool) -> Vec<(String, String)> {
+    let command_json = serde_json::to_string(&["python3", "-c", script]).unwrap();
+    let annotator = ManifestClassificationAnnotator::from_command_json(Some(&command_json))
+        .unwrap()
+        .unwrap();
+    let state = Arc::new(RwLock::new(crate::dsp_worker::DspWorkerState::default()));
+    let publisher = DspEventPublisher::new(state.clone(), 64, 64, 50);
+    let mut published = publisher.subscribe();
+    let (tx, rx) = flume::bounded(TEST_CHANNEL_CAPACITY);
+    let config = DspWorkerConfig {
+        classifier_render_f32le_enabled: f32le_enabled,
+        ..DspWorkerConfig::default()
+    };
+    for source_id in ["r1", "r2"] {
+        tx.send(classification_request_with_config(
+            source_id,
+            ClassifierRenderClipFields::default(),
+            &config,
+        ))
+        .unwrap();
+    }
+    drop(tx);
+    ClassificationWorker {
+        annotator,
+        rx,
+        dsp_event_publisher: Some(publisher),
+        state,
+    }
+    .run_loop()
+    .await;
+    std::iter::from_fn(|| published.try_recv().ok())
+        .map(|event| {
+            let manifest = event.manifest;
+            let sample_format = manifest.classifier_render.unwrap().sample_format;
+            let label = manifest.birdnet.and_then(|birdnet| birdnet.label).unwrap_or_default();
+            (sample_format, label)
+        })
+        .collect()
+}
+
+/// Plan 4E: an f32le render reaches a 4E helper as f32le, a pre-4E helper as
+/// the legacy pcm16le bytes, and the flag-off render is unchanged.
+#[tokio::test]
+async fn f32le_renders_negotiate_the_helper_sample_encoding() {
+    if !python3_available() {
+        eprintln!("python3 not on PATH; skipping the sample-encoding helper test");
+        return;
+    }
+    let samples = TEST_RENDER_SAMPLES;
+    let f32le = ("f32le".to_string(), format!("f32le:{samples}"));
+    assert_eq!(
+        labels_from_helper(SAMPLE_ENCODING_HELPER_SCRIPT, true).await,
+        vec![f32le.clone(), f32le]
+    );
+    let converted = ("f32le".to_string(), format!("pcm16le:{samples}"));
+    assert_eq!(
+        labels_from_helper(PRE_4E_HELPER_SCRIPT, true).await,
+        vec![converted.clone(), converted]
+    );
+    let legacy = ("pcm16le".to_string(), format!("pcm16le:{samples}"));
+    assert_eq!(
+        labels_from_helper(PRE_4E_HELPER_SCRIPT, false).await,
+        vec![legacy.clone(), legacy]
+    );
 }

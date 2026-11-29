@@ -35,6 +35,7 @@ from minimappr.models import (
     NodeSpec,
     TimeQuality,
 )
+from minimappr.utils.pcm_sample_codec import decode_pcm_samples, parse_pcm_sample_encoding
 
 
 @dataclass(slots=True)
@@ -417,9 +418,8 @@ def _decode_classifier_render_audio(
     classifier_render_payload: dict[str, Any],
     raw_render_bytes_b64: str | None = None,
 ) -> np.ndarray:
-    sample_format = str(classifier_render_payload.get("sample_format") or "")
-    if sample_format != "pcm16le":
-        raise ValueError(f"Unsupported classifier render sample format {sample_format!r}")
+    # pcm16le (legacy) or f32le (`classifier_render_f32le_enabled`, plan 4E); unknown raises.
+    sample_encoding = parse_pcm_sample_encoding(str(classifier_render_payload.get("sample_format") or ""))
 
     channels = int(classifier_render_payload.get("channels") or 1)
     if channels < 1:
@@ -432,7 +432,7 @@ def _decode_classifier_render_audio(
         # Disk-backed path: read from the derived_handle segment file (spool consumer).
         raw_payload = derived_handle.read_bytes()
 
-    decoded = np.frombuffer(raw_payload, dtype="<i2").astype(np.float32) / 32768.0
+    decoded = decode_pcm_samples(raw_payload, sample_encoding)
     if decoded.size % channels != 0:
         raise ValueError("Classifier render payload length is not aligned to the channel count")
     if channels == 1:

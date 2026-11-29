@@ -59,6 +59,7 @@ impl Default for BandSplitRenderConfig {
 }
 
 /// Output of the band-split render: PCM bytes plus provenance per contract §6.
+#[cfg(test)]
 pub struct BandSplitRenderOutput {
     pub pcm_bytes: Vec<u8>,
     pub effective_spatial_band: [f32; 2],
@@ -73,6 +74,7 @@ pub struct BandSplitRenderSamples {
     pub samples: Vec<f32>,
     pub effective_spatial_band: [f32; 2],
     pub alias_cutoff_hz: f32,
+    #[allow(dead_code)] // provenance; read by tests and the oracle harness
     pub high_band_reference_channel: Option<usize>,
 }
 
@@ -94,6 +96,7 @@ pub fn render_band_split_pcm16le(
     )
 }
 
+#[cfg(test)]
 pub fn render_band_split_pcm16le_with_high_band_source(
     channels: &[Vec<f32>],
     steer_position_m: [f32; 3],
@@ -290,13 +293,13 @@ pub struct ClassifierRenderPayload {
 
 /// No-localization classifier render with the reference mic above half the
 /// alias cutoff (`high_band_reference::render_unsteered_band_split_f32`);
-/// returns the PCM and the reference channel index.
-pub fn render_unsteered_band_split_pcm16le(
+/// returns the samples and the reference channel index.
+pub fn render_unsteered_band_split_samples(
     channels: &[Vec<f32>],
     mic_positions_m: &[[f32; 3]],
     sample_rate_hz: u32,
     sound_speed_mps: f32,
-) -> (Vec<u8>, usize) {
+) -> (Vec<f32>, usize) {
     let render = high_band_reference::render_unsteered_band_split_f32(
         channels,
         mic_positions_m,
@@ -306,15 +309,17 @@ pub fn render_unsteered_band_split_pcm16le(
             ..Default::default()
         },
     );
-    (f32_to_pcm16le(&render.samples), render.reference_channel_index)
+    (render.samples, render.reference_channel_index)
 }
 
+#[cfg(test)]
 pub fn render_omni_pcm16le(channels: &[Vec<f32>]) -> Vec<u8> {
-    let mono = omni_mix(channels);
+    let mono = render_omni_samples(channels);
     f32_to_pcm16le(&mono)
 }
 
-fn omni_mix(channels: &[Vec<f32>]) -> Vec<f32> {
+/// Unsteered channel mean, truncated to the shortest channel.
+pub fn render_omni_samples(channels: &[Vec<f32>]) -> Vec<f32> {
     let frame_count = channels.iter().map(Vec::len).min().unwrap_or(0);
     if frame_count == 0 || channels.is_empty() {
         return Vec::new();
@@ -329,13 +334,9 @@ fn omni_mix(channels: &[Vec<f32>]) -> Vec<f32> {
     mono
 }
 
+#[cfg(test)]
 fn f32_to_pcm16le(samples: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for sample in samples {
-        let pcm = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-        bytes.extend_from_slice(&pcm.to_le_bytes());
-    }
-    bytes
+    crate::dsp_render_output::classifier_render_sample_encoding::legacy_pcm16le(samples)
 }
 
 #[cfg(test)]
