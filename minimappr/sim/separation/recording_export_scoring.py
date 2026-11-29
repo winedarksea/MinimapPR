@@ -422,7 +422,8 @@ def adm_block_timing_max_gap_seconds(adm_path: Path) -> tuple[int, float]:
     """(block pairs checked, largest |rtime + duration - next rtime|) over every object channel format.
 
     The AXML stores times as decimals; a frame time k/48000 with k not divisible by 3 does not
-    terminate, so ``ear`` truncates it and its strict check flags the (tiny) mismatch.
+    terminate, so ``ear`` would truncate it and its strict check would flag the (tiny) mismatch.
+    The writer snaps interior boundaries to decimal-exact frames, so this should read 0.
     """
     from minimappr.export.adm_bwf_writer import import_ear_module
 

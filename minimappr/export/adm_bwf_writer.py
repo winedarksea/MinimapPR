@@ -19,6 +19,13 @@ is extended to the programme end. Object audio is expected to be silent outside
 its observed blocks, so the held positions are inaudible. Overlapping blocks are
 rejected rather than reconciled.
 
+ADM AXML stores times as decimals, and k / sample_rate terminates only when k is a
+multiple of `decimal_exact_frame_step` (3 frames at 48 kHz). `ear` truncates any
+other time, so a block's end lands 1e-28 s past the next block's rtime and the EBU
+renderer rejects the file ("overlapping blocks"). Interior block boundaries are
+therefore snapped to the nearest decimal-exact frame (< 0.04 ms at 48 kHz, far
+below the position crossfade); a block that snaps to zero length is dropped.
+
 Distance: a polar distance below 1.0 widens the source in the BS.2127 renderer
 (probe A: 0.5 leaked 11% into a neighbouring speaker), so every block is
 written at 1.0 ("far / point source") unless the caller opts in with
@@ -187,6 +194,28 @@ def _coerce_trajectory_block(raw_block: AdmObjectTrajectoryBlock | tuple) -> Adm
     return AdmObjectTrajectoryBlock(*raw_block)
 
 
+def decimal_exact_frame_step(sample_rate_hz: int) -> int:
+    """Smallest frame step k for which every multiple of k / sample_rate is a terminating decimal.
+
+    k / sr terminates iff sr / gcd(k, sr) has no prime factors other than 2 and 5, so the
+    step is the sample rate with its factors of 2 and 5 removed (48 kHz -> 3, 44.1 kHz -> 441).
+    """
+    if sample_rate_hz <= 0:
+        raise ValueError(f"sample rate must be positive; got {sample_rate_hz}")
+    step = int(sample_rate_hz)
+    for decimal_base_factor in (2, 5):
+        while step % decimal_base_factor == 0:
+            step //= decimal_base_factor
+    return step
+
+
+def snap_frame_to_decimal_exact(frame: int, sample_rate_hz: int, total_frames: int) -> int:
+    """Nearest decimal-exact frame to `frame`, clamped to [0, total_frames]."""
+    step = decimal_exact_frame_step(sample_rate_hz)
+    snapped = int(round(frame / step)) * step
+    return max(0, min(snapped, total_frames))
+
+
 def quantize_trajectory_to_contiguous_blocks(
     object_name: str,
     raw_blocks: Sequence[AdmObjectTrajectoryBlock | tuple],
@@ -222,12 +251,20 @@ def quantize_trajectory_to_contiguous_blocks(
             )
         observed_spans.append((start_frame, end_frame, block))
 
+    # Interior boundaries on decimal-exact frames (module docstring). The last block still ends
+    # at total_frames: if that time truncates, the block only ends early, it cannot overlap.
+    covered_starts = [0] + [
+        snap_frame_to_decimal_exact(start_frame, sample_rate_hz, total_frames)
+        for start_frame, _end_frame, _block in observed_spans[1:]
+    ]
+    covered_ends = covered_starts[1:] + [total_frames]
     contiguous_blocks: list[QuantizedTrajectoryBlock] = []
-    for index, (start_frame, _end_frame, block) in enumerate(observed_spans):
-        covered_start = 0 if index == 0 else start_frame
-        is_last = index == len(observed_spans) - 1
-        # Hold this block's position until the next observed block starts.
-        covered_end = total_frames if is_last else observed_spans[index + 1][0]
+    for (_start_frame, _end_frame, block), covered_start, covered_end in zip(
+        observed_spans, covered_starts, covered_ends
+    ):
+        if covered_end <= covered_start:
+            # Snapped onto the next block's start: the later block owns that boundary.
+            continue
         contiguous_blocks.append(
             QuantizedTrajectoryBlock(
                 start_frame=covered_start,
@@ -244,7 +281,9 @@ def _build_object_block_formats(
     quantized_blocks: Sequence[QuantizedTrajectoryBlock], sample_rate_hz: int, config: AdmBwfWriterConfig
 ) -> list:
     elements = import_ear_module("ear.fileio.adm.elements")
-    interpolation_frames = int(round(config.interpolation_length_s * sample_rate_hz))
+    # Rounded down to a decimal-exact length so the written interpolationLength is not truncated.
+    frame_step = decimal_exact_frame_step(sample_rate_hz)
+    interpolation_frames = (int(round(config.interpolation_length_s * sample_rate_hz)) // frame_step) * frame_step
     block_formats = []
     for block in quantized_blocks:
         duration_frames = block.end_frame - block.start_frame

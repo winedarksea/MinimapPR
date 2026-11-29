@@ -13,6 +13,7 @@ from minimappr.export.adm_bwf_writer import (
     AdmObjectTrajectoryBlock,
     acn_orders_and_degrees,
     ambisonic_order_from_channel_count,
+    decimal_exact_frame_step,
     quantize_trajectory_to_contiguous_blocks,
     wrap_azimuth_to_adm_range,
     write_adm_bwf_file,
@@ -83,6 +84,47 @@ def test_quantization_makes_blocks_contiguous_and_holds_through_gaps():
     )
     assert [(b.start_frame, b.end_frame) for b in quantized] == [(0, 48000), (48000, 96000)]
     assert [b.azimuth_deg for b in quantized] == [10.0, 20.0]
+
+
+@pytest.mark.parametrize("sample_rate_hz,expected_step", [(48000, 3), (44100, 441), (96000, 3), (16000, 1)])
+def test_decimal_exact_frame_step_removes_factors_of_two_and_five(sample_rate_hz, expected_step):
+    assert decimal_exact_frame_step(sample_rate_hz) == expected_step
+
+
+@pytest.mark.parametrize("sample_rate_hz", [48000, 44100])
+def test_interior_block_boundaries_are_decimal_exact_and_contiguous(sample_rate_hz):
+    """Offline trajectories start blocks at arbitrary frames; every interior boundary must be a
+    terminating decimal or `ear` truncates it and its renderer sees overlapping blocks."""
+    from decimal import Decimal
+    from fractions import Fraction
+
+    total_frames = 3 * sample_rate_hz + 7
+    # Block starts at frames that are not multiples of the decimal-exact step, plus two starts
+    # one frame apart that snap onto the same boundary (the earlier one is then dropped).
+    start_frames = [5, 1001, 20000, 40001, 40002, 90001]
+    raw_blocks = []
+    for index, start_frame in enumerate(start_frames):
+        end_frame = start_frames[index + 1] if index + 1 < len(start_frames) else total_frames
+        raw_blocks.append(
+            (start_frame / sample_rate_hz, (end_frame - start_frame) / sample_rate_hz, float(index), 0.0, 1.0, False)
+        )
+    quantized = quantize_trajectory_to_contiguous_blocks(
+        "bird", raw_blocks, sample_rate_hz, total_frames, AdmBwfWriterConfig()
+    )
+    step = decimal_exact_frame_step(sample_rate_hz)
+    assert quantized[0].start_frame == 0 and quantized[-1].end_frame == total_frames
+    for previous, block in zip(quantized, quantized[1:]):
+        assert previous.end_frame == block.start_frame
+        assert block.start_frame % step == 0
+        rtime = Fraction(block.start_frame, sample_rate_hz)
+        assert Decimal(rtime.numerator) / Decimal(rtime.denominator) == rtime
+    assert all(block.end_frame > block.start_frame for block in quantized)
+    # Azimuth carries the input block index. 40001 and 40002 snap to the same boundary at both
+    # rates, so block 3 is dropped and block 4 owns that boundary.
+    surviving_indices = [int(block.azimuth_deg) for block in quantized]
+    assert surviving_indices == [0, 1, 2, 4, 5]
+    for block, index in zip(quantized[1:], surviving_indices[1:]):
+        assert abs(block.start_frame - start_frames[index]) <= step // 2
 
 
 def test_quantization_rejects_overlap_and_out_of_range():

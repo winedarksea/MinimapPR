@@ -139,3 +139,21 @@ def test_strict_mode_rejects_files_with_block_timing_gaps(tmp_path):
         render_adm_bwf_to_loudspeakers(path)
     lenient = render_adm_bwf_to_loudspeakers(path, AdmReferenceRenderConfig(fail_on_block_timing_warnings=False))
     assert lenient.speaker_signals.shape[0] == 6
+
+
+def test_offline_style_block_boundaries_render_without_timing_warnings(tmp_path):
+    """Blocks starting at frames k % 3 != 0 at 48 kHz (as offline trajectories do) must render
+    strictly: the writer snaps them to decimal-exact frames so `ear` sees no overlap."""
+    start_frames = [0, 24001, 48002, 71999]
+    total_frames = 96001
+    trajectory = []
+    for index, start_frame in enumerate(start_frames):
+        end_frame = start_frames[index + 1] if index + 1 < len(start_frames) else total_frames
+        trajectory.append(
+            (start_frame / SAMPLE_RATE_HZ, (end_frame - start_frame) / SAMPLE_RATE_HZ, 30.0 - 20.0 * index, 0.0, 1.0, False)
+        )
+    tone = _tone(1000.0, 2.1)[:total_frames]
+    path = tmp_path / "offline_blocks.wav"
+    write_adm_bwf_file(path, None, [AdmObjectInput("bird", tone, trajectory)], SAMPLE_RATE_HZ)
+    rendered = render_adm_bwf_to_loudspeakers(path, AdmReferenceRenderConfig(fail_on_block_timing_warnings=True))
+    assert rendered.speaker_signals.shape[1] >= total_frames

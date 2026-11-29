@@ -30,8 +30,6 @@ DIRECTION_CASES = {
     "yawed_40deg_060deg": ("sep_two_birds_060deg", 40.0),
 }
 MINIMUM_EXPECTED_SPEAKER_SHARE = 0.5
-# Decimal AXML times may truncate a frame-exact time; anything below this is rounding, not misplacement.
-MAXIMUM_ADM_BLOCK_GAP_SECONDS = 1e-9
 HAS_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
 
 
@@ -120,17 +118,10 @@ def test_adm_parses_with_one_object_per_stem_and_frame_exact_blocks(qualificatio
     pairs, gap_seconds = adm_block_timing_max_gap_seconds(run.downloads.paths["adm"])
     qualification_measurements["adm_block_timing"] = {"block_pairs": pairs, "max_gap_seconds": gap_seconds}
     assert pairs > 0
-    assert gap_seconds < MAXIMUM_ADM_BLOCK_GAP_SECONDS
+    # The writer snaps interior boundaries to decimal-exact frames, so the AXML is exactly contiguous.
+    assert gap_seconds == 0.0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "R7 adm_bwf_writer: block boundaries at frames k/48000 with k % 3 != 0 are non-terminating decimals; "
-        "ear truncates them in the AXML and its renderer then sees 1e-28 s overlaps ('overlapping blocks'). "
-        "Fix: snap interior block boundaries to decimal-exact frames (see the R15 report)."
-    ),
-)
 @pytest.mark.parametrize("case", list(DIRECTION_CASES))
 def test_adm_renders_in_the_ebu_renderer_with_objects_in_their_speakers(qualification_runs, qualification_measurements, case):
     pytest.importorskip("ear")
