@@ -20,6 +20,8 @@ pub mod srp_scene;
 pub mod srp_trials;
 pub mod statistics;
 pub mod thread_cpu_time;
+// Use-case plan 4F/4K: cross-node lag error under crystal drift, rate fit off vs on.
+pub mod timeline_drift_trials;
 pub mod trial_geometry;
 pub mod gates;
 pub mod layout_chain;

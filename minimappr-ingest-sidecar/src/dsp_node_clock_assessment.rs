@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use minimappr_core::{
     localization_sensor_entry::NodeTimeQuality,
     timeline_discipline::{TimelineCorrection, TimelineCorrectionKind},
+    timestamp_step_detector::SampleTimelineMapping,
 };
 
 /// Clock assessment of one node at the moment a solve is triggered.
@@ -44,13 +45,19 @@ pub(crate) struct NodeClockAssessment {
 /// carried with the solve (like the sensor layout snapshot).
 pub(crate) type NodeClockAssessments = BTreeMap<String, NodeClockAssessment>;
 
-/// Origin shift the worker applies to every buffer channel of the node after
-/// one segment (summed: every correction is an origin shift of one mapping).
+/// Timeline change the worker applies to every buffer channel of the node
+/// after one segment (`apply_to_buffer` in `dsp_node_timeline_rate.rs`): the
+/// last fitted line of the segment if any, then the origin shifts made after
+/// it (summed: each is an origin shift of one mapping).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeTimelineCorrections {
+    /// Shifts since `fitted_timeline` (or since the segment start).
     pub(crate) origin_shift_ns: i128,
     pub(crate) step_reanchors: u32,
     pub(crate) drift_slews: u32,
+    /// Latest rate fit of the segment (use-case plan 4F; flag-gated).
+    pub(crate) fitted_timeline: Option<SampleTimelineMapping>,
+    pub(crate) rate_fits: u32,
 }
 
 impl NodeTimelineCorrections {
@@ -63,6 +70,6 @@ impl NodeTimelineCorrections {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.step_reanchors == 0 && self.drift_slews == 0
+        self.step_reanchors == 0 && self.drift_slews == 0 && self.rate_fits == 0
     }
 }

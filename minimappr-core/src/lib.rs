@@ -17,6 +17,9 @@ pub mod packet_frame_timing;
 pub mod timestamp_step_detector;
 // Owner decision 2026-11-25: step re-anchor and drift slew of a node's buffer timeline.
 pub mod timeline_discipline;
+// Use-case plan 4F: fitted-rate buffer timeline (sample index <-> packet time).
+pub mod sample_timeline_mapping;
+pub mod timeline_rate_fit;
 pub mod range_projection;
 // Event span / coverage cap / same-event window derived from node geometry.
 pub mod localization_event_timing;

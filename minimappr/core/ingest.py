@@ -177,6 +177,7 @@ class IngestProcessor:
         short_block_opens_broadband: bool = True,
         detector_family_dispatcher: IngestDetectorFamilyDispatcher | None = None,
         node_trigger_state_reset: NodeTriggerStateResetTracker | None = None,
+        measured_timeline_residual_widens_timing: bool = False,
     ) -> None:
         self._localization_config = localization_config
         # Field Mode W3-attribution: optional noise-floor-relative trigger, OR'd with trigger_rms.
@@ -198,6 +199,9 @@ class IngestProcessor:
         # The dispatcher keeps per-node detector state: one frame at a time.
         self._detector_family_lock = asyncio.Lock()
         self._node_trigger_state_reset = node_trigger_state_reset
+        # Plan 4G (flag-gated): the buffer's measured timeline residual joins the
+        # node's clock evidence, as the sidecar's assessment always does.
+        self._measured_timeline_residual_widens_timing = measured_timeline_residual_widens_timing
         self._fusion_config = fusion_config
         self._registry = registry
         self._buffer = buffer
@@ -415,10 +419,6 @@ class IngestProcessor:
             runtime.spec.id,
             frame_sync_grade,
         )
-        await self._registry.record_node_clock_evidence(
-            runtime.spec.id,
-            node_clock_evidence_from_frame(frame.time_quality, frame.timing_diagnostics),
-        )
         boot_session = _node_boot_session(normalized_node)
         toa_ns = frame.toa_ns or frame.start_time_ns
         tor_ns = frame.tor_ns if frame.tor_ns is not None else server_received_ns
@@ -617,6 +617,18 @@ class IngestProcessor:
             await self._live_ingest_state.release_reserved_frame(frame_identity)
             raise
         await self._live_ingest_state.commit_reserved_frame(frame_identity)
+        # After the append: the measured residual includes this frame.
+        measured_timeline_residual_seconds = (
+            await self._buffer.sensor_timeline_residual_seconds(runtime.sensor_ids[0])
+            if self._measured_timeline_residual_widens_timing and runtime.sensor_ids
+            else None
+        )
+        await self._registry.record_node_clock_evidence(
+            runtime.spec.id,
+            node_clock_evidence_from_frame(
+                frame.time_quality, frame.timing_diagnostics, measured_timeline_residual_seconds
+            ),
+        )
 
         # -- trigger evaluation ------------------------------------------------
         # `trigger_rms` is an O(N) numpy reduction over the processed frame.

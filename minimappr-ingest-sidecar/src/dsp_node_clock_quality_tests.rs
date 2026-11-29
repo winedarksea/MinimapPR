@@ -70,19 +70,19 @@ impl Upload {
 }
 
 /// Buffer anchored at frame `anchor_frame`'s packet time (plus `anchor_extra_ns`).
-fn timeline_anchored_at(anchor_frame: i64, anchor_extra_ns: i128) -> NominalSampleTimeline {
-    NominalSampleTimeline {
-        origin_time_ns: START_NS + i128::from(anchor_frame) * FRAME_NS + anchor_extra_ns,
-        origin_sample_index: anchor_frame * FRAME_SAMPLES as i64,
-        sample_rate_hz: RATE_HZ,
-    }
+fn timeline_anchored_at(anchor_frame: i64, anchor_extra_ns: i128) -> SampleTimelineMapping {
+    SampleTimelineMapping::nominal(
+        START_NS + i128::from(anchor_frame) * FRAME_NS + anchor_extra_ns,
+        anchor_frame * FRAME_SAMPLES as i64,
+        RATE_HZ,
+    )
 }
 
 fn observe(
     tracker: &mut NodeClockQualityTracker,
     upload: &Upload,
     extra_ns: impl Fn(i64) -> i128,
-    timeline: Option<NominalSampleTimeline>,
+    timeline: Option<SampleTimelineMapping>,
 ) {
     observe_segment(tracker, upload, extra_ns, timeline, true);
 }
@@ -91,7 +91,7 @@ fn observe_segment(
     tracker: &mut NodeClockQualityTracker,
     upload: &Upload,
     extra_ns: impl Fn(i64) -> i128,
-    timeline: Option<NominalSampleTimeline>,
+    timeline: Option<SampleTimelineMapping>,
     segment_on_packet_time: bool,
 ) {
     let frame_timing = upload.frame_timing(extra_ns);
