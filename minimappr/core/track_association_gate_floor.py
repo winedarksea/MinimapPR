@@ -139,10 +139,13 @@ def fix_pair_gate_rejects(
     horizontal_residual_m = np.asarray(residual_m[:2], dtype=np.float64)
     if float(np.linalg.norm(horizontal_residual_m)) < gate.consistency_exempt_radius_m:
         return False
-    # The horizontal block of a positive-definite (eigen-clamped) covariance,
-    # which the associator hands over, is itself positive definite.
+    # The associator hands over an eigen-clamped (positive-definite) covariance;
+    # a direct caller's singular one gives no 2R to test, like a missing one.
     horizontal_pair_covariance_m2 = 2.0 * np.asarray(measurement_covariance_m2, dtype=np.float64)[:2, :2]
-    solved = np.linalg.solve(horizontal_pair_covariance_m2, horizontal_residual_m)
+    try:
+        solved = np.linalg.solve(horizontal_pair_covariance_m2, horizontal_residual_m)
+    except np.linalg.LinAlgError:
+        return False
     score = float(horizontal_residual_m @ solved)
     return not (np.isfinite(score) and score <= gate.horizontal_chi2_gate)
 

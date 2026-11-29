@@ -170,6 +170,11 @@ def test_fix_pair_gate_decisions() -> None:
     assert not _rejects((4.0, 0.0, 0.0), category="unknown")
     assert not _rejects((4.0, 0.0, 0.0), sigma_m=None), "no fix covariance, no 2R to test"
     assert not _rejects((4.0, 0.0, 0.0), sigma_m=2.0), "a coarse fix cannot resolve 4 m"
+    singular = fix_pair_gate_rejects(
+        CategoryAssociationGateFloorConfig(), detection_category="wildlife", timestamp_ns=T0_NS + SECOND_NS,
+        track_last_seen_ns=T0_NS, residual_m=np.array([4.0, 0.0, 0.0]), measurement_covariance_m2=np.zeros((3, 3)),
+    )
+    assert not singular, "a singular fix covariance gives no 2R to test"
 
 
 def test_config_validation() -> None:

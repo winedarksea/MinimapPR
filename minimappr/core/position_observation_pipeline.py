@@ -24,16 +24,14 @@ drop, cross-reporter merge).
 - A solve whose position never reached the tracker (dropped, not allowed to
   start a track, ambiguous between tracks, unknown id) is updated by its
   classification through the label-aware ``update``: still one update.
-- Hold rule: a fix whose one gating track is a labelled stationary_hold track
-  is held for its classification (not an event-only Rust solve, which has
-  none). An informative label applies it to that track unless the label gates
-  reject it, then through the label-aware ``update``; an abstention, a
-  classification that finds nothing trackable, or a label whose category is
-  not tracked, drops it; a classification that never comes
-  (``release_held_position_without_classification``, ledger eviction, or the
-  ``held_fix_max_wait_seconds`` deadline) applies it geometry-only.
-- An abstention never labels or reveals a track: it retracts a hidden track
-  only its own fix started, otherwise refreshes recency only.
+- Hold rule: a fix whose one gating track is a labelled stationary_hold track is
+  held for its classification (not an event-only Rust solve, which has none). An
+  informative label applies it to that track unless the label gates reject it,
+  then through the label-aware ``update``; an abstention, a classification that
+  finds nothing trackable, or an untracked label category drops it; one that
+  never comes (``release_held_position_without_classification``, ledger
+  eviction, or the ``held_fix_max_wait_seconds`` deadline) applies it geometry-only.
+- An abstention never labels or reveals a track: it retracts a hidden track only its own fix started, else refreshes recency.
 """
 
 from __future__ import annotations
