@@ -48,6 +48,8 @@ class NodeRawStreamCounters:
     inexact_sample_count: int = 0
     is_rf64: bool = False
     sensor_frames_dropped: dict[str, int] = field(default_factory=dict)
+    # Drops counted above whose dropout record did not fit the pending-log bound.
+    dropout_records_not_logged: int = 0
 
     def count_drop(self, reason: RawStoreDropReason) -> None:
         self.sensor_frames_dropped[reason.value] = self.sensor_frames_dropped.get(reason.value, 0) + 1

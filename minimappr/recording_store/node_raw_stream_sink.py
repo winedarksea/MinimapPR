@@ -34,9 +34,8 @@ class NodeRawStreamSink:
         self._binary_file_opener = binary_file_opener
         self._audio_writer: Rf64PcmFileWriter | None = None
         self._timing_log_writer: FrameTimingLogWriter | None = None
-        # Dropouts seen before the first frame (files not open yet); bounded like
-        # the queue, the counters keep the full totals.
-        self._early_dropouts: deque[RawStoreDropoutRecord] = deque(maxlen=config.max_queued_sensor_frames)
+        # Dropouts seen before the first frame (files not open yet).
+        self._early_dropouts: deque[RawStoreDropoutRecord] = deque()
 
     def write_frame(self, frame: AssembledNodeFrame) -> None:
         if self._audio_writer is None:
@@ -74,7 +73,10 @@ class NodeRawStreamSink:
 
     def write_dropout(self, dropout: RawStoreDropoutRecord) -> None:
         if self._timing_log_writer is None:
-            self._early_dropouts.append(dropout)
+            if len(self._early_dropouts) >= self._config.max_unlogged_dropout_records:
+                self.counters.dropout_records_not_logged += 1
+            else:
+                self._early_dropouts.append(dropout)
             return
         self._timing_log_writer.write_dropout(dropout)
 

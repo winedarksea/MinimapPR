@@ -35,6 +35,10 @@ class RawStoreWriterConfig:
     # 4-channel site at 50 frames/s; past it frames are dropped and counted
     # instead of blocking the ingest path.
     max_queued_sensor_frames: int = 8192
+    # Producer-side drops waiting for the writer thread to log them. Past this
+    # bound a drop is still counted but its timing-log record is skipped (and
+    # that is counted too).
+    max_unlogged_dropout_records: int = 65536
     # Per node: incomplete multichannel frames held while their other channels
     # arrive. Channels of one frame arrive back to back, so a few suffice; the
     # oldest is written with its missing channels zeroed (and logged) beyond it.
@@ -51,6 +55,8 @@ class RawStoreWriterConfig:
     def __post_init__(self) -> None:
         if self.max_queued_sensor_frames <= 0:
             raise ValueError("max_queued_sensor_frames must be positive")
+        if self.max_unlogged_dropout_records <= 0:
+            raise ValueError("max_unlogged_dropout_records must be positive")
         if self.max_pending_partial_frames_per_node <= 0:
             raise ValueError("max_pending_partial_frames_per_node must be positive")
         if self.header_refresh_interval_seconds <= 0 or self.queue_poll_interval_seconds <= 0:

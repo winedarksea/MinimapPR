@@ -88,10 +88,9 @@ class RawRecordingStoreWriter:
             raise ValueError("node_channel_map has no node with sensors")
         self._queue: queue.Queue = queue.Queue(maxsize=self._config.max_queued_sensor_frames)
         # Producer-side drops waiting to be logged by the writer thread.
-        self._pending_dropouts: deque[tuple[str, RawStoreDropoutRecord]] = deque(
-            maxlen=self._config.max_queued_sensor_frames
-        )
+        self._pending_dropouts: deque[tuple[str, RawStoreDropoutRecord]] = deque()
         self._producer_drop_counts: dict[str, dict[str, int]] = {node_id: {} for node_id in self._sinks}
+        self._unlogged_dropout_counts: dict[str, int] = dict.fromkeys(self._sinks, 0)
         self._producer_drop_lock = threading.Lock()
         self._counters_lock = threading.Lock()
         self._accepting = False
@@ -170,6 +169,7 @@ class RawRecordingStoreWriter:
                 with self._producer_drop_lock:
                     for reason, count in self._producer_drop_counts[node_id].items():
                         counters.sensor_frames_dropped[reason] = counters.sensor_frames_dropped.get(reason, 0) + count
+                    counters.dropout_records_not_logged += self._unlogged_dropout_counts[node_id]
                 nodes.append(counters)
         return RawStoreWriteStatus(
             session_id=self.session_id,
@@ -183,7 +183,11 @@ class RawRecordingStoreWriter:
         with self._producer_drop_lock:
             node_counts = self._producer_drop_counts[node_id]
             node_counts[reason.value] = node_counts.get(reason.value, 0) + 1
-        if log_it:
+            if not log_it:
+                return
+            if len(self._pending_dropouts) >= self._config.max_unlogged_dropout_records:
+                self._unlogged_dropout_counts[node_id] += 1
+                return
             self._pending_dropouts.append(
                 (node_id, RawStoreDropoutRecord(sensor_id, int(start_time_ns), int(sample_count), reason.value))
             )
