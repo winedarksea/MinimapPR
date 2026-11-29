@@ -131,6 +131,15 @@ def test_one_cluster_with_several_onsets_still_needs_a_second_detection():
     assert rejected.status_reasons == (REJECTION_INSUFFICIENT_DETECTIONS,)
 
 
+def test_one_cluster_with_a_multi_note_song_confirms_on_its_own():
+    """A whole song inside one span (sep_three_birds' robin): its onsets are its persistence."""
+    onsets = (0.5, 0.7, 0.9, 1.1)
+    assert len(onsets) == OfflineSourceTrackLinkingConfig().single_span_min_onset_count
+    linked = link_offline_source_tracks(_result([_detection(0, onsets, 10.0)]))
+    (confirmed,) = linked.confirmed_tracks
+    assert confirmed.onset_count == len(onsets)
+
+
 def test_bearings_are_strictly_increasing_and_the_heavier_detection_wins_a_shared_time():
     detections = [_detection(0, (0.5, 0.8), 20.0, weight=0.5), _detection(1, (0.8, 1.4), 22.0, weight=2.0)]
     (track,) = link_offline_source_tracks(_result(detections)).confirmed_tracks

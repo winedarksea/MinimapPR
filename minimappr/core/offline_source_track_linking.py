@@ -64,6 +64,10 @@ class OfflineSourceTrackLinkingConfig:
     ``max_link_gap_seconds``: longest silence a track survives (a bird calling every few seconds).
     ``min_detection_count`` / ``min_onset_count``: support needed to confirm a track (persistence
     across spans; a single stray onset is never a source).
+    ``single_span_min_onset_count``: distinct onsets that confirm a track seen in fewer than
+    ``min_detection_count`` spans -- one multi-note song inside a single span (the three-bird
+    scene's 1.8 s robin song: 6 onsets, one span) is persistent within itself; stray and
+    duplicate-lobe clusters carry one or two onsets.
     ``direction_update_weight``: share of a new detection in the track direction (moving birds).
     ``gate_elevation_weight``: elevation differences count this much in the gating angle: a single
     tetra's elevation carries a ground-image bias that varies call to call (probe D: up to ~9 deg on
@@ -74,6 +78,7 @@ class OfflineSourceTrackLinkingConfig:
     max_link_gap_seconds: float = 8.0
     min_detection_count: int = 2
     min_onset_count: int = 2
+    single_span_min_onset_count: int = 4
     direction_update_weight: float = 0.5
     gate_elevation_weight: float = 0.5
     activity: SourceActivityFollowConfig = field(default_factory=SourceActivityFollowConfig)
@@ -83,7 +88,7 @@ class OfflineSourceTrackLinkingConfig:
             raise ValueError("association_gate_deg must be in (0, 180)")
         if not (math.isfinite(self.max_link_gap_seconds) and self.max_link_gap_seconds > 0.0):
             raise ValueError("max_link_gap_seconds must be finite and > 0")
-        if self.min_detection_count < 1 or self.min_onset_count < 1:
+        if self.min_detection_count < 1 or self.min_onset_count < 1 or self.single_span_min_onset_count < 1:
             raise ValueError("minimum support counts must be >= 1")
         if not 0.0 <= self.gate_elevation_weight <= 1.0:
             raise ValueError("gate_elevation_weight must be in [0, 1]")
@@ -222,7 +227,7 @@ def _finalise_track(state: _TrackState, node_id: str, timeline: BandSnrTimeline,
     detections = state.detections
     onset_times = sorted({time_ns for detection in detections for time_ns in detection.onset_times_ns})
     reasons = []
-    if len(detections) < config.min_detection_count:
+    if len(detections) < config.min_detection_count and len(onset_times) < config.single_span_min_onset_count:
         reasons.append(REJECTION_INSUFFICIENT_DETECTIONS)
     if len(onset_times) < config.min_onset_count:
         reasons.append(REJECTION_INSUFFICIENT_ONSETS)

@@ -33,6 +33,7 @@ from minimappr.sim.separation.trajectory_scoring import SourceDirectionTrajector
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OVERLAP_SCENARIO = REPO_ROOT / "minimappr-sim" / "scenarios" / "onset_single_tetra_overlap.toml"
 SEPARATION_SCENE_ID = "sep_two_birds_060deg"
+THREE_BIRD_SCENE_ID = "sep_three_birds"
 NANOSECONDS_PER_SECOND = 1e9
 PCM16_FULL_SCALE = 32767.0
 BLOCK_SAMPLE_COUNT = 4800
@@ -134,11 +135,11 @@ def render_overlap_scene_48k(directory: Path, seed: int) -> Path:
     return sim_scenario_scoring.render_scenario(scenario, directory / f"overlap_48k_seed{seed}.zip", seed=seed)
 
 
-def render_separation_scene(directory: Path) -> Path:
+def render_separation_scene(directory: Path, scene_id: str = SEPARATION_SCENE_ID) -> Path:
     from minimappr.sim.separation.separation_scene_catalog import scene_by_id
     from minimappr.sim.separation.separation_scene_rendering import render_scene_bundle, resolve_sim_binary
 
-    return render_scene_bundle(scene_by_id(SEPARATION_SCENE_ID), directory, resolve_sim_binary(), RENDER_TIMEOUT_SECONDS)
+    return render_scene_bundle(scene_by_id(scene_id), directory, resolve_sim_binary(), RENDER_TIMEOUT_SECONDS)
 
 
 def _sim_binary_or_skip() -> None:
@@ -183,3 +184,14 @@ def test_two_birds_sixty_degree_scene_both_sources_tracked(render_directory: Pat
     localization, linking, score = run_offline_localizer(scene)
     assert_scene_passes(scene, score, localization)
     assert score.overall_id_consistency_fraction >= 0.9
+
+
+def test_three_bird_scene_tracks_every_source(render_directory: Path) -> None:
+    """Held-out regression (not an M7 acceptance scene): the robin sings one 1.8 s song inside a
+    single span, confirmed by its onsets alone. Directions are gated; activity IoU is not (the
+    sparrow's measured 0.48 is a known activity-follow shortfall, reported in the M7 review)."""
+    scene = load_single_node_scene(THREE_BIRD_SCENE_ID, render_separation_scene(render_directory, THREE_BIRD_SCENE_ID))
+    _, _, score = run_offline_localizer(scene)
+    assert not score.unmatched_true_source_ids, score.unmatched_true_source_ids
+    for pair in score.matched_pairs:
+        assert pair.score.median_great_circle_error_deg <= MEDIAN_GREAT_CIRCLE_GATE_DEG, (pair.true_source_id, pair.score)
