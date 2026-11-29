@@ -182,7 +182,10 @@ impl NodeTimelineCorrections {
     }
 
     /// The timeline after this segment's corrections: the last fit (if any),
-    /// then the origin shifts made after it.
+    /// then the origin shifts made after it. Test-only: the worker applies
+    /// corrections to the buffer (`apply_to_buffer`); tests model the buffer's
+    /// timeline with this.
+    #[cfg(test)]
     pub(crate) fn apply_to_mapping(
         &self,
         timeline: SampleTimelineMapping,

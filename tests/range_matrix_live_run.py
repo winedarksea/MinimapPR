@@ -28,7 +28,11 @@ SENSOR_NOISE_SEED = 5050
 SOURCE_BURST = SourceBurstSpec(duration_seconds=0.5, band_hz=SOURCE_BAND_HZ, edge_ramp_seconds=0.005, seed=20261124)
 PRE_ROLL_SECONDS = 1.0
 TAIL_SECONDS = 2.0
-DETECTION_WAIT_SECONDS = 20.0
+# A ceiling, not a delay: the wait ends as soon as a detection overlaps the
+# event. The 1 km four-node cell's solve on the debug-build sidecar took
+# 29-46 s on a shared machine at load average 40-80, so a 20 s ceiling scored
+# a slow solve as NOT_HEARD (same at fe1ea1b and a6fe5d31; not a pipeline change).
+DETECTION_WAIT_SECONDS = 120.0
 
 RANGE_MATRIX_APP_ENVIRONMENT = {
     "MINIMAPPR_SITE_ORIGIN_SOURCE": "manual",

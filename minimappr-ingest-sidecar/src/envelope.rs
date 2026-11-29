@@ -49,10 +49,15 @@ pub struct CaptureEnvelope {
     /// tracker so a reboot does not surface as a spurious gap warning.
     pub boot_session: Option<u32>,
     /// First frame's MMB3 0x0040 section; `None` = legacy pcm16 (and every
-    /// non-binary transport).
+    /// non-binary transport). Production reads the codec via `payload_codec`;
+    /// the decoded section is kept for the MMB3 section parity tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub audio_sample_format: Option<AudioSampleFormat>,
     /// First MMB3 0x0080 section in the upload (firmware: first frame only);
-    /// `None` = the node sent no position source.
+    /// `None` = the node sent no position source. Production applies it via
+    /// node metadata (`REPORTED_POSITION_FIX_METADATA_KEY`); kept here for the
+    /// MMB3 section parity tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub reported_position_fix: Option<ReportedPositionFix>,
 }
 

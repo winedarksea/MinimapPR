@@ -12,8 +12,11 @@
   the clip span (``impulse_detection_features``; the 0F scorer reads it).
 - Sensors: a sustained call solves over every covered sensor (no broadband
   energy selection), as on the sidecar.
-- Cadence: a continuous-source cadence solve updates tracks only; it is never
-  classified (no helper load: plan 2D H3).
+- Cadence: a continuous-source cadence solve updates tracks; it is not
+  classified over its own window (no helper load: plan 2D H3). Since 3E, with
+  ``classifier_continuous_clip_enabled``, a rate-limited cadence solve is
+  classified over a continuous clip instead
+  (``python_ingest_continuous_classifier_clip.py``).
 """
 
 from __future__ import annotations
