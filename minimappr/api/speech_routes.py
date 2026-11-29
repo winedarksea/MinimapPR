@@ -198,6 +198,9 @@ async def get_transcript(transcript_id: str, request: Request) -> dict:
 @speech_router.get("/api/v1/transcripts/{transcript_id}/audio")
 async def get_transcript_audio(transcript_id: str, request: Request) -> FileResponse:
     state = _require_storage_state(request)
+    # Retention switched off means text only from now on, not "until the next cleanup cycle".
+    if not state.settings.speech_config().audio_retention_enabled:
+        raise HTTPException(status_code=404, detail="Transcript audio retention is disabled")
     row = await state.storage.get_transcript(transcript_id)
     if row is None or not row.get("audio_path"):
         raise HTTPException(status_code=404, detail="Transcript audio not found")

@@ -192,3 +192,17 @@ def test_query_errors_are_explicit(client) -> None:
     assert client.get("/api/v1/speech/transcripts", params={"attribution_tier": "psychic"}).status_code == 422
     assert client.get("/api/v1/speech/transcripts", params={"start_ns": 5, "end_ns": 5}).status_code == 400
     assert client.get("/api/v1/speech/transcripts", params={"limit": 2001}).status_code == 422
+
+
+@pytest.mark.parametrize(("retention_enabled", "expected_status"), [(True, 200), (False, 404)])
+def test_transcript_audio_is_not_served_once_retention_is_off(
+    client: TestClient, tmp_path: Path, retention_enabled: bool, expected_status: int
+) -> None:
+    from minimappr.config import Settings
+
+    audio_path = tmp_path / "txt-audio.wav"
+    audio_path.write_bytes(b"RIFF")
+    client.app.state.settings = Settings(speech_audio_retention_enabled=retention_enabled)
+    _insert(client, make_transcript_record("txt-audio", utterance_start_ns=BASE_AUDIO_TIME_NS, audio_path=str(audio_path)))
+
+    assert client.get("/api/v1/transcripts/txt-audio/audio").status_code == expected_status
