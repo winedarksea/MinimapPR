@@ -72,7 +72,21 @@ extractor kept every chunk's stem in RAM (~2.4 GB for 7 sources x 30 min); remov
 
 ## Separation scoreboard (final run, 2-8 kHz, `scripts/run_separation_scoreboard.py`, ratchet PASSED)
 
-Ground-truth directions; SIR / SI-SDR in dB.
+Ground-truth directions **and ground-truth activity intervals** (oracle activity drives the
+target-silent covariance, the post-filter and the output gate); SIR / SI-SDR in dB.
+
+Independent review caveats (2026-11-29), not yet reflected in the gated numbers:
+
+- Oracle activity flatters these rows. Re-run with whole-clip activity: 30 deg robin SIR / SI-SDR
+  58.5 / 33.3 -> 36.6 / 25.1, tanager 53.7 / 33.3 -> 40.0 / 27.6; three-birds robin
+  58.8 / 29.0 -> 22.4 / 17.4. The offline-trajectory qualification rows above use real localizer
+  activity and are not affected.
+- SIR uses a gain-only (0-tap) BSS projection. A beamformer's leakage is a filtered mix of the
+  interferer's capsule images, so most of it is booked as artifact (SAR) instead of interference.
+  On synthetic stems true SIR 20 / 40 / 60 dB reads 38.9 / 58.9 / 78.9 gain-only and exactly
+  20 / 40 / 60 with 512 taps (BSS Eval v3). With 512 taps: 30 deg 53.7 / 48.8, three birds
+  39.9 / 35.6 / 32.1. SI-SDR and SDR are unaffected. The "gain over delay-and-sum" figures are
+  inflated by the same amount.
 
 | Scene | LCMV extractor SIR / SI-SDR | Delay-and-sum SIR |
 |---|---|---|
@@ -94,6 +108,10 @@ Reverberant SI-SDR is a dereverberation score (the reference image includes the 
 |---|---|---|---|---|
 | two talkers, room | 98.7% (a 98.4%, b 99.6%) | 1.0 | a 0.65 / 0.70 / 0.87; b 1.07 / 1.00 / 1.00 | a 0.04, b 0.20 |
 | talker + piano, room | 96.5% | 1.0 | 0.43 / 0.35 / 0.17 | 0.04 |
+
+Attribution accuracy is oracle-driven: `GroundTruthTrackActivitySource` injects the true voiced
+spans and positions as the tracks, and the scorer checks against the same spans (3 attributions
+in the two-talker scene, 1 in talker + piano), so 1.0 is close to guaranteed.
 
 Coverage gate (>= 90%) passes. Overlapping-talker WER stays high because each row transcribes the
 whole utterance clip (follow-up: trim per-row extraction to the track's activity).
