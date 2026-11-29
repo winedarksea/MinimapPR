@@ -8,6 +8,15 @@
 
 Nothing here runs on the ingest path: the scanner polls the buffer on its own
 schedule and hands finished utterances over through a non-blocking enqueue.
+
+Scanner lifecycle: the scanner is built inside :meth:`start` (its Silero model
+loads in a worker thread). A build failure - typically
+``SileroVadModelUnavailableError`` - does NOT propagate into FusionNode
+startup: the pipeline enters ``scanner_state="error"``, reports
+``available=False`` plus the error in :meth:`status`, and transcribes nothing
+(no VAD-less fallback). :meth:`close` is sync (FusionNode.stop calls it), so it
+schedules the scanner's async ``stop()`` on the running loop; :meth:`aclose`
+awaits that stop for callers that can.
 Per-utterance failures are counted by stage and logged; they never stop the
 worker. Settings are read per utterance through ``speech_config_provider`` so
 PATCHed policy / retention / extraction-method values apply without restart.
@@ -22,8 +31,12 @@ import uuid
 from collections import Counter, deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
+from minimappr.classifiers.speech_to_text_engines import (
+    SpeechToTextResultContractError,
+    checked_speech_to_text_result,
+)
 from minimappr.core.speech_capture_policy import ZoneListSpeechCapturePolicy, decide_speech_audio_retention
 from minimappr.core.speech_config import SpeechConfig
 from minimappr.core.speech_contracts import (
@@ -44,6 +57,13 @@ logger = logging.getLogger(__name__)
 
 SPEECH_PIPELINE_KIND_VAD_UTTERANCE = "vad_utterance"
 TRANSCRIPT_ID_PREFIX = "txt-"
+NANOSECONDS_PER_SECOND = 1_000_000_000
+
+SCANNER_STATE_NOT_ATTACHED = "not_attached"  # no scanner factory (tests / manual submit)
+SCANNER_STATE_NOT_STARTED = "not_started"
+SCANNER_STATE_RUNNING = "running"
+SCANNER_STATE_ERROR = "error"  # scanner build failed (e.g. VAD model missing)
+SCANNER_STATE_STOPPED = "stopped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,14 +88,18 @@ class SpeechExtractorResolver(Protocol):
 
 
 class SpeechSegmentScannerLifecycle(Protocol):
-    """What the pipeline needs from S1's scanner: start/stop its polling task."""
+    """What the pipeline needs from S1's ``SpeechSegmentScanner``."""
 
     async def start(self) -> None: ...
 
-    def close(self) -> None: ...
+    async def stop(self) -> None: ...
+
+    def status(self) -> dict[str, object]: ...
 
 
-UtteranceSink = Callable[[SpeechUtterance], None]
+AsyncUtteranceSink = Callable[[SpeechUtterance], Awaitable[None]]
+# Called once from ``start()`` with the pipeline's async sink; may raise (model missing).
+SpeechSegmentScannerFactory = Callable[[AsyncUtteranceSink], Awaitable[SpeechSegmentScannerLifecycle]]
 
 
 class SpeechUtterancePipeline:
@@ -90,7 +114,7 @@ class SpeechUtterancePipeline:
         stt_engine_factory: Callable[[], SpeechToTextEngine],
         storage: Any,
         buffer: Any,
-        scanner_factory: Callable[[UtteranceSink], SpeechSegmentScannerLifecycle] | None = None,
+        scanner_factory: SpeechSegmentScannerFactory | None = None,
         config: SpeechUtterancePipelineConfig = SpeechUtterancePipelineConfig(),
         wall_clock_ns: Callable[[], int] = time.time_ns,
     ) -> None:
@@ -110,8 +134,11 @@ class SpeechUtterancePipeline:
         self._worker_tasks: list[asyncio.Task[None]] = []
         self._counters: Counter[str] = Counter()
         self._closed = False
-        # Built last: the scanner gets the bound enqueue method as its callback.
-        self._scanner = scanner_factory(self.submit_utterance) if scanner_factory is not None else None
+        self._scanner_factory = scanner_factory
+        self._scanner: SpeechSegmentScannerLifecycle | None = None
+        self._scanner_state = SCANNER_STATE_NOT_STARTED if scanner_factory is not None else SCANNER_STATE_NOT_ATTACHED
+        self._scanner_error: str | None = None
+        self._scanner_stop_task: asyncio.Task[None] | None = None
 
     # -- lifecycle -----------------------------------------------------------------
 
@@ -126,18 +153,45 @@ class SpeechUtterancePipeline:
             asyncio.create_task(self._worker_loop(), name=f"speech-utterance-worker-{index}")
             for index in range(self._config.worker_count)
         ]
-        if self._scanner is not None:
-            await self._scanner.start()
+        await self._start_scanner()
+
+    async def _start_scanner(self) -> None:
+        if self._scanner_factory is None:
+            return
+        if self._scanner is None:
+            try:
+                self._scanner = await self._scanner_factory(self.on_utterance)
+            except Exception as exc:  # noqa: BLE001 — reported in status, never crashes FusionNode startup
+                self._scanner_state = SCANNER_STATE_ERROR
+                self._scanner_error = f"{type(exc).__name__}: {exc}"
+                logger.error("speech VAD scanner unavailable; no utterances will be transcribed: %s", self._scanner_error)
+                return
+        await self._scanner.start()
+        self._scanner_state = SCANNER_STATE_RUNNING
+        self._scanner_error = None
 
     def close(self) -> None:
         self._closed = True
-        if self._scanner is not None:
-            self._scanner.close()
+        if self._scanner is not None and self._scanner_state == SCANNER_STATE_RUNNING:
+            self._scanner_state = SCANNER_STATE_STOPPED
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                # No loop left: the scanner's polling task died with it; nothing to await.
+                logger.warning("speech pipeline closed without a running loop; scanner stop skipped")
+            else:
+                self._scanner_stop_task = loop.create_task(self._scanner.stop(), name="speech-vad-scanner-stop")
         for task in self._worker_tasks:
             task.cancel()
         self._worker_tasks = []
         while self._pending_utterances:
             self._release_pin(self._pending_utterances.popleft())
+
+    async def aclose(self) -> None:
+        """:meth:`close` and wait for the scanner to stop (releases its buffer pins)."""
+        self.close()
+        if self._scanner_stop_task is not None:
+            await self._scanner_stop_task
 
     async def maybe_trigger(self, *, node_id: str, sensor_id: str, event_time_ns: int, speech_confidence: float) -> None:
         # The VAD scanner finds speech itself; classifier triggers are only counted
@@ -237,6 +291,10 @@ class SpeechUtterancePipeline:
     ) -> SpeechToTextResult | None:
         try:
             result = await asyncio.to_thread(self._transcribe_blocking, extracted, speech_config.stt_language)
+        except SpeechToTextResultContractError as exc:
+            self._counters["stt_contract_violations"] += 1
+            logger.warning("speech-to-text result rejected for %s: %s", utterance.utterance_id, exc)
+            return None
         except Exception as exc:  # noqa: BLE001
             self._counters["stt_failures"] += 1
             logger.warning("speech-to-text failed for %s: %s", utterance.utterance_id, exc)
@@ -258,7 +316,9 @@ class SpeechUtterancePipeline:
             except Exception as exc:
                 self._stt_engine_error = f"{type(exc).__name__}: {exc}"
                 raise
-        return self._stt_engine.transcribe(extracted.samples, extracted.sample_rate_hz, language=language)
+        result = self._stt_engine.transcribe(extracted.samples, extracted.sample_rate_hz, language=language)
+        clip_end_ns = extracted.start_ns + int(round(extracted.samples.size * NANOSECONDS_PER_SECOND / extracted.sample_rate_hz))
+        return checked_speech_to_text_result(result, clip_start_ns=extracted.start_ns, clip_end_ns=clip_end_ns)
 
     async def _persist_and_publish(
         self,
@@ -328,6 +388,10 @@ class SpeechUtterancePipeline:
             "queue_depth": len(self._pending_utterances),
             "queue_capacity": self._config.utterance_queue_capacity,
             "stt_engine_error": self._stt_engine_error,
-            "scanner_attached": self._scanner is not None,
+            # False only when the scanner failed to build: enabled but can never transcribe.
+            "available": self._scanner_state != SCANNER_STATE_ERROR,
+            "scanner_state": self._scanner_state,
+            "scanner_error": self._scanner_error,
+            "scanner": self._scanner.status() if self._scanner is not None else None,
             "counters": self.counters(),
         }

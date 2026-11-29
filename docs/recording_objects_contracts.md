@@ -302,10 +302,47 @@ Retention: `run_recording_objects_retention` clears speech audio (summary key `s
   so track/zone/tier/conversation reach the UI and transcript rules without further wiring.
 - `minimappr/core/speech_pipeline_factory.py::build_speech_pipeline(host) -> SpeechPipeline`, called once in
   `FusionNode.__init__` as `self.speech_pipeline = build_speech_pipeline(self)`; `start()` awaits
-  `speech_pipeline.start()`, `stop()` calls `close()`, the routing `speech_capture` trigger calls `maybe_trigger`.
-  Disabled -> `DisabledSpeechPipeline` (`pipeline_kind="disabled"`); enabled -> `LegacyTriggeredSpeechPipeline`
-  around `SpeechCaptureManager` (`"legacy_triggered"`). **S3** replaces the enabled branch with the utterance
-  pipeline, registers `host._on_transcript` as consumer, and deletes `speech_capture.py` + the legacy adapter.
+  `speech_pipeline.start()`, `stop()` calls `close()`, the routing `speech_capture` trigger calls `maybe_trigger`
+  (ignored and counted by the VAD pipeline). Branches:
+  - `stt_enabled=false` or `speech_vad_scanner_enabled=false` -> `DisabledSpeechPipeline` (`pipeline_kind="disabled"`).
+  - enabled but `host.buffer is None` -> `UnavailableSpeechPipeline` (`"unavailable"`, `enabled=True,
+    available=False, unavailable_reason`): the scanner polls the live `MultiSensorBuffer`, which only exists in
+    the combined process role.
+  - enabled -> `SpeechUtterancePipeline` (`"vad_utterance"`, `core/speech_utterance_pipeline.py`) with the
+    `node_only` attributor (S5 replaces it), `PinnedBufferClipAudioFetcher(host.buffer)` extraction, and
+    `host._on_transcript` as consumer. An extraction method with no registered extractor raises
+    `SpeechPipelineUnavailableError` at build time (configuration error).
+
+### S3 utterance pipeline wiring (S1 scanner, S2 STT)
+
+- **Scanner (S1).** Built inside the pipeline's async `start()` (never in `__init__`) via
+  `create_speech_segment_scanner(buffer=host.buffer, node_sensor_ids_provider=node_sensor_ids_from_registry(host.registry),
+  vad_config_provider=lambda: settings.speech_config().vad, sink=pipeline.on_utterance)`; the Silero model loads in
+  a worker thread. `SpeechUtterancePipeline(scanner_factory=async (sink) -> scanner)`; the scanner needs
+  `async start()`, `async stop()`, `status()`.
+- **Missing VAD model (decision).** `SileroVadModelUnavailableError` (or any scanner build error) does **not**
+  propagate into `FusionNode.start()`: the pipeline sets `scanner_state="error"`, `available=False` and
+  `scanner_error="<Type>: <message>"` (the message lists the searched paths) and logs one ERROR. There is no
+  VAD-less fallback; nothing is transcribed until the model is fetched (`scripts/fetch_silero_vad.py`) and the
+  process restarted. Rationale: speech is a secondary use case and must not take localization down.
+- **Pins.** The scanner pins the buffer at `onset - pre_roll` with `MultiSensorBuffer.pin(pin_id, start_ns)` and
+  passes the id as `SpeechUtterance.buffer_pin_id`; the pipeline releases it with `MultiSensorBuffer.unpin(pin_id)`
+  after extraction, on a policy skip, on queue overflow, and for queued utterances on `close()`. The scanner
+  releases pins of discarded runs and unemitted utterances in its own `stop()`. Note `pin` floors the start at
+  wall-clock now - 5 min, so pins only protect audio whose packet time is near wall time (true for GPS/NTP time).
+- **Shutdown.** `close()` stays sync (FusionNode calls it from `stop()` without awaiting): it cancels the workers,
+  releases queued pins and schedules `scanner.stop()` as a task on the running loop. `async aclose()` does the
+  same and awaits that stop (tests; a future FusionNode change can await it). No FusionNode edit was needed.
+- **STT (S2).** `stt_engine_factory=lambda: build_speech_to_text_engine_from_config(speech_config)`, called lazily
+  in the STT worker thread on the first utterance (a build failure is remembered in `stt_engine_error`). Every
+  engine result passes `checked_speech_to_text_result(result, clip_start_ns=, clip_end_ns=)`; a violation is
+  counted as `stt_contract_violations` and makes no row.
+- **Status.** `status()` = `{enabled, pipeline_kind, available, scanner_state (not_attached|not_started|running|
+  error|stopped), scanner_error, scanner: <SpeechSegmentScanner.status()> | None, extraction_method, stt_engine,
+  audio_retention_enabled, queue_depth, queue_capacity, stt_engine_error, counters}`. `GET /api/v1/speech/status`
+  spreads it over `{"available": True}`, so the pipeline's own `available` wins.
+- Integration test: `tests/test_speech_pipeline_vad_integration.py` (real Silero model, skipped when absent;
+  talker clip -> real `MultiSensorBuffer` -> scanner -> fake STT -> one transcript row, pin released).
 - `minimappr/api/speech_routes.py` (`speech_router`): `GET /api/v1/speech/status`
   (`{enabled, pipeline_kind, available}`) plus the three `/api/v1/transcripts*` routes moved unchanged from
   `main.py`. **S4** adds the cursor query route and the split-process relay here.

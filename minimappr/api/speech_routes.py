@@ -98,7 +98,8 @@ async def speech_status(request: Request) -> dict:
             "available": False,
             "live_relay": relay_stats,
         }
-    return {**speech_pipeline.status(), "available": True, "live_relay": relay_stats}
+    # The pipeline's own ``available`` (False: enabled but no buffer / VAD model) wins.
+    return {"available": True, **speech_pipeline.status(), "live_relay": relay_stats}
 
 
 @speech_router.get("/api/v1/speech/transcripts")

@@ -1,12 +1,17 @@
 """Builds the speech pipeline ``FusionNode`` holds as ``speech_pipeline`` (C3 hook).
 
 ``stt_enabled`` off (default) -> :class:`DisabledSpeechPipeline`: nothing is
-imported, no task, no model. On -> the VAD-scanner
-:class:`~minimappr.core.speech_utterance_pipeline.SpeechUtterancePipeline`, with
-S1's segment scanner and S2's STT engine. Those modules are imported only on
-this branch; if they are missing, enabling speech raises
-:class:`SpeechPipelineUnavailableError` instead of starting a pipeline that can
-never transcribe.
+imported, no task, no model. On, with a live audio buffer (combined process
+role) -> the VAD-scanner
+:class:`~minimappr.core.speech_utterance_pipeline.SpeechUtterancePipeline`
+with S1's segment scanner (built in the pipeline's async ``start()``) and S2's
+STT engine (built lazily in the STT worker thread). On, but no live buffer ->
+:class:`UnavailableSpeechPipeline` (``enabled=True, available=False``).
+
+A missing Silero VAD model does not fail here or in FusionNode startup: the
+pipeline reports ``scanner_state="error"`` / ``available=False`` in its status.
+An unknown extraction method is a configuration error and raises
+:class:`SpeechPipelineUnavailableError` at build time.
 
 Attribution is the explicit ``node_only`` tier until S5's track attributor lands.
 """
@@ -21,10 +26,12 @@ if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
 
 SPEECH_PIPELINE_KIND_DISABLED = "disabled"
+SPEECH_PIPELINE_KIND_UNAVAILABLE = "unavailable"
+UNAVAILABLE_REASON_NO_LIVE_BUFFER = "no live audio buffer (speech needs process_role=combined)"
 
 
 class SpeechPipelineUnavailableError(RuntimeError):
-    """Speech is enabled but a required speech module or setting is unusable."""
+    """Speech is enabled but a required speech setting is unusable."""
 
 
 class DisabledSpeechPipeline:
@@ -46,26 +53,21 @@ class DisabledSpeechPipeline:
         return {"enabled": False, "pipeline_kind": self.pipeline_kind, "disabled_reason": self._disabled_reason}
 
 
-def _import_speech_segment_scanner_builder():
-    try:
-        from minimappr.core.speech_segment_scanner import build_speech_segment_scanner
-    except ImportError as exc:
-        raise SpeechPipelineUnavailableError(
-            "stt_enabled=true needs the VAD segment scanner (minimappr/core/speech_segment_scanner.py "
-            f"build_speech_segment_scanner): {exc}"
-        ) from exc
-    return build_speech_segment_scanner
+class UnavailableSpeechPipeline(DisabledSpeechPipeline):
+    """Speech is enabled but cannot run in this process; does nothing, says why."""
 
+    pipeline_kind = SPEECH_PIPELINE_KIND_UNAVAILABLE
 
-def _import_speech_to_text_engine_builder():
-    try:
-        from minimappr.classifiers.speech_to_text_engines import build_speech_to_text_engine
-    except ImportError as exc:
-        raise SpeechPipelineUnavailableError(
-            "stt_enabled=true needs the STT engine registry (minimappr/classifiers/speech_to_text_engines.py "
-            f"build_speech_to_text_engine): {exc}"
-        ) from exc
-    return build_speech_to_text_engine
+    def __init__(self, *, unavailable_reason: str) -> None:
+        super().__init__(disabled_reason=unavailable_reason)
+
+    def status(self) -> dict[str, object]:
+        return {
+            "enabled": True,
+            "pipeline_kind": self.pipeline_kind,
+            "available": False,
+            "unavailable_reason": self._disabled_reason,
+        }
 
 
 def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
@@ -77,7 +79,10 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
     if not speech_config.vad.scanner_enabled:
         # The classifier-triggered capture path is gone; the scanner is the only source.
         return DisabledSpeechPipeline(disabled_reason="speech_vad_scanner_enabled=false")
+    if getattr(host, "buffer", None) is None:
+        return UnavailableSpeechPipeline(unavailable_reason=UNAVAILABLE_REASON_NO_LIVE_BUFFER)
 
+    from minimappr.classifiers.speech_to_text_engines import build_speech_to_text_engine_from_config
     from minimappr.core.speech_extraction import (
         CachingSpeechExtractorResolver,
         PinnedBufferClipAudioFetcher,
@@ -85,10 +90,8 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
         SpeechExtractorBuildContext,
     )
     from minimappr.core.speech_node_only_attribution import NodeOnlySpeechTrackAttributor
+    from minimappr.core.speech_segment_scanner import create_speech_segment_scanner, node_sensor_ids_from_registry
     from minimappr.core.speech_utterance_pipeline import SpeechUtterancePipeline
-
-    build_speech_segment_scanner = _import_speech_segment_scanner_builder()
-    build_speech_to_text_engine = _import_speech_to_text_engine_builder()
 
     extractor_resolver = CachingSpeechExtractorResolver(
         SpeechExtractorBuildContext(audio_fetcher=PinnedBufferClipAudioFetcher(host.buffer))
@@ -98,6 +101,14 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
     except SpeechExtractionMethodUnavailableError as exc:
         raise SpeechPipelineUnavailableError(str(exc)) from exc
 
+    async def create_scanner(sink):
+        return await create_speech_segment_scanner(
+            buffer=host.buffer,
+            node_sensor_ids_provider=node_sensor_ids_from_registry(host.registry),
+            vad_config_provider=lambda: settings.speech_config().vad,
+            sink=sink,
+        )
+
     pipeline = SpeechUtterancePipeline(
         speech_config_provider=settings.speech_config,
         attributor=NodeOnlySpeechTrackAttributor(
@@ -106,12 +117,10 @@ def build_speech_pipeline(host: "FusionNode") -> SpeechPipeline:
             zone_matcher=host.zone_matcher,
         ),
         extractor_resolver=extractor_resolver,
-        stt_engine_factory=lambda: build_speech_to_text_engine(speech_config),
+        stt_engine_factory=lambda: build_speech_to_text_engine_from_config(speech_config),
         storage=host.storage,
         buffer=host.buffer,
-        scanner_factory=lambda on_utterance: build_speech_segment_scanner(
-            settings=settings, buffer=host.buffer, registry=host.registry, on_utterance=on_utterance
-        ),
+        scanner_factory=create_scanner,
     )
     pipeline.add_consumer(host._on_transcript)
     return pipeline

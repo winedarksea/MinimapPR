@@ -1,11 +1,11 @@
-"""S3 factory: disabled by default; enabled -> utterance pipeline wired to S1/S2
-builders (stubbed here) and ``host._on_transcript``; missing modules raise; plus
-the ``node_only`` attributor the factory installs."""
+"""S3 factory: disabled by default; enabled -> utterance pipeline wired to S1's
+scanner (built in ``start()``) and S2's engine builder (stubbed here) and
+``host._on_transcript``; no live buffer -> explicit unavailable pipeline;
+missing VAD model -> error status, not a startup crash; plus the ``node_only``
+attributor the factory installs."""
 
 from __future__ import annotations
 
-import sys
-import types
 from types import SimpleNamespace
 
 import numpy as np
@@ -16,58 +16,65 @@ from minimappr.core.speech_contracts import AttributionTier
 from minimappr.core.speech_node_only_attribution import NodeOnlySpeechTrackAttributor
 from minimappr.core.speech_pipeline_factory import (
     SPEECH_PIPELINE_KIND_DISABLED,
+    SPEECH_PIPELINE_KIND_UNAVAILABLE,
     SpeechPipelineUnavailableError,
     build_speech_pipeline,
 )
-from minimappr.core.speech_utterance_pipeline import SPEECH_PIPELINE_KIND_VAD_UTTERANCE
+from minimappr.core.speech_utterance_pipeline import (
+    SCANNER_STATE_ERROR,
+    SCANNER_STATE_RUNNING,
+    SCANNER_STATE_STOPPED,
+    SPEECH_PIPELINE_KIND_VAD_UTTERANCE,
+)
 from tests.speech_pipeline_test_helpers import StubPinnedBuffer, StubSpeechToTextEngine, make_utterance
-
-_SCANNER_MODULE = "minimappr.core.speech_segment_scanner"
-_STT_MODULE = "minimappr.classifiers.speech_to_text_engines"
 
 
 class _StubScanner:
-    def __init__(self, on_utterance) -> None:
-        self.on_utterance = on_utterance
+    def __init__(self, sink) -> None:
+        self.sink = sink
         self.started = False
-        self.closed = False
+        self.stopped = False
 
     async def start(self) -> None:
         self.started = True
 
-    def close(self) -> None:
-        self.closed = True
+    async def stop(self) -> None:
+        self.stopped = True
+
+    def status(self) -> dict:
+        return {"running": self.started and not self.stopped}
 
 
 @pytest.fixture
 def stub_speech_modules(monkeypatch):
     built: dict = {}
-    scanner_module = types.ModuleType(_SCANNER_MODULE)
 
-    def build_speech_segment_scanner(*, settings, buffer, registry, on_utterance):
-        built["scanner"] = _StubScanner(on_utterance)
+    async def create_speech_segment_scanner(*, buffer, node_sensor_ids_provider, vad_config_provider, sink):
+        built["scanner"] = _StubScanner(sink)
+        built["scanner_buffer"] = buffer
         return built["scanner"]
 
-    scanner_module.build_speech_segment_scanner = build_speech_segment_scanner
-    stt_module = types.ModuleType(_STT_MODULE)
-
-    def build_speech_to_text_engine(speech_config):
+    def build_speech_to_text_engine_from_config(speech_config, *, local_files_only=False):
         built["stt_engine"] = StubSpeechToTextEngine()
         return built["stt_engine"]
 
-    stt_module.build_speech_to_text_engine = build_speech_to_text_engine
-    monkeypatch.setitem(sys.modules, _SCANNER_MODULE, scanner_module)
-    monkeypatch.setitem(sys.modules, _STT_MODULE, stt_module)
+    monkeypatch.setattr(
+        "minimappr.core.speech_segment_scanner.create_speech_segment_scanner", create_speech_segment_scanner
+    )
+    monkeypatch.setattr(
+        "minimappr.classifiers.speech_to_text_engines.build_speech_to_text_engine_from_config",
+        build_speech_to_text_engine_from_config,
+    )
     return built
 
 
-def _host(settings: Settings):
+def _host(settings: Settings, *, buffer=None, with_buffer: bool = True):
     async def _on_transcript(record) -> None:
         return None
 
     return SimpleNamespace(
         settings=settings,
-        buffer=StubPinnedBuffer(),
+        buffer=(buffer or StubPinnedBuffer()) if with_buffer else None,
         storage=None,
         registry=SimpleNamespace(),
         coordinate_frame=None,
@@ -83,25 +90,50 @@ def test_disabled_by_default_and_when_scanner_off() -> None:
     assert scanner_off.status()["disabled_reason"] == "speech_vad_scanner_enabled=false"
 
 
-async def test_enabled_builds_utterance_pipeline_with_scanner_and_consumer(stub_speech_modules) -> None:
+def test_enabled_without_live_buffer_reports_unavailable() -> None:
+    pipeline = build_speech_pipeline(_host(Settings(stt_enabled=True), with_buffer=False))
+    status = pipeline.status()
+    assert pipeline.pipeline_kind == SPEECH_PIPELINE_KIND_UNAVAILABLE
+    assert status["enabled"] is True and status["available"] is False
+    assert "process_role=combined" in status["unavailable_reason"]
+
+
+async def test_enabled_builds_utterance_pipeline_scanner_in_start_and_consumer(stub_speech_modules) -> None:
     host = _host(Settings(stt_enabled=True))
     pipeline = build_speech_pipeline(host)
 
     assert pipeline.pipeline_kind == SPEECH_PIPELINE_KIND_VAD_UTTERANCE
     assert host._on_transcript in pipeline._consumers  # noqa: SLF001
-    scanner = stub_speech_modules["scanner"]
-    assert scanner.on_utterance == pipeline.submit_utterance
+    assert "scanner" not in stub_speech_modules  # built in start(), where the model loads off-loop
     assert "stt_engine" not in stub_speech_modules  # engine built lazily, in the worker thread
     await pipeline.start()
-    assert scanner.started
+    scanner = stub_speech_modules["scanner"]
+    assert scanner.started and scanner.sink == pipeline.on_utterance
+    assert stub_speech_modules["scanner_buffer"] is host.buffer
+    status = pipeline.status()
+    assert status["scanner_state"] == SCANNER_STATE_RUNNING and status["available"] is True
+    assert status["scanner"] == {"running": True}
+    await pipeline.aclose()
+    assert scanner.stopped and pipeline.status()["scanner_state"] == SCANNER_STATE_STOPPED
+
+
+async def test_sync_close_schedules_scanner_stop(stub_speech_modules) -> None:
+    pipeline = build_speech_pipeline(_host(Settings(stt_enabled=True)))
+    await pipeline.start()
+    pipeline.close()  # what FusionNode.stop calls
+    await pipeline._scanner_stop_task  # noqa: SLF001
+    assert stub_speech_modules["scanner"].stopped
+
+
+async def test_missing_vad_model_is_an_error_status_not_a_startup_crash(tmp_path) -> None:
+    settings = Settings(stt_enabled=True, speech_vad_model_path=tmp_path / "absent_silero_vad.onnx")
+    pipeline = build_speech_pipeline(_host(settings))
+    await pipeline.start()  # must not raise
+    status = pipeline.status()
+    assert status["scanner_state"] == SCANNER_STATE_ERROR and status["available"] is False
+    assert "SileroVadModelUnavailableError" in status["scanner_error"]
+    assert status["scanner"] is None
     pipeline.close()
-    assert scanner.closed
-
-
-def test_enabled_without_speech_modules_raises_clear_error(monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, _SCANNER_MODULE, None)  # None in sys.modules -> ImportError
-    with pytest.raises(SpeechPipelineUnavailableError, match="speech_segment_scanner"):
-        build_speech_pipeline(_host(Settings(stt_enabled=True)))
 
 
 def test_enabled_with_unimplemented_extraction_method_raises(stub_speech_modules) -> None:
