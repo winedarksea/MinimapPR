@@ -29,6 +29,8 @@ from minimappr.core import object_recording_config as object_recording_defaults
 from minimappr.core.object_recording_config import ObjectRecordingConfig, object_recording_config_from_settings
 from minimappr.core import source_trajectory_config as source_trajectory_defaults
 from minimappr.core.source_trajectory_config import SourceTrajectoryConfig, source_trajectory_config_from_settings
+from minimappr.core import speech_config as speech_defaults
+from minimappr.core.speech_config import SpeechConfig, speech_config_from_settings
 from minimappr.core.recording_objects_settings_registry import (
     normalize_recording_objects_setting_types,
     recording_objects_setting_errors,
@@ -1191,7 +1193,9 @@ class Settings:
     # reported clip mean must clear the floor to label at all.
     drone_head_ambient_margin: float = 0.0
     drone_head_min_mean_confidence: float = 0.0
-    stt_enabled: bool = True
+    # Off by default (C3): the speech pipeline moves to a continuous VAD scanner,
+    # which would otherwise transcribe passers-by on outdoor sites.
+    stt_enabled: bool = False
     stt_model_id: str = "onnx-community/moonshine-base-ONNX"
     stt_model_cache_dir: Path = Path("data/models/huggingface")
     stt_trigger_min_confidence: float = 0.5
@@ -1957,6 +1961,27 @@ class Settings:
     trajectory_retention_seconds: float = source_trajectory_defaults.DEFAULT_TRAJECTORY_RETENTION_SECONDS
     track_activity_merge_gap_seconds: float = source_trajectory_defaults.DEFAULT_TRACK_ACTIVITY_MERGE_GAP_SECONDS
     # --- end source trajectory contract ---
+    # --- speech contract (C3) --- meanings: core/speech_config.py (stt_enabled gates all of it).
+    speech_vad_scanner_enabled: bool = speech_defaults.DEFAULT_SPEECH_VAD_SCANNER_ENABLED
+    speech_vad_model_path: Path = speech_defaults.DEFAULT_SPEECH_VAD_MODEL_PATH
+    speech_vad_poll_interval_seconds: float = speech_defaults.DEFAULT_SPEECH_VAD_POLL_INTERVAL_SECONDS
+    speech_vad_threshold: float = speech_defaults.DEFAULT_SPEECH_VAD_THRESHOLD
+    speech_vad_min_utterance_ms: float = speech_defaults.DEFAULT_SPEECH_VAD_MIN_UTTERANCE_MS
+    speech_vad_max_utterance_ms: float = speech_defaults.DEFAULT_SPEECH_VAD_MAX_UTTERANCE_MS
+    speech_vad_pre_roll_ms: float = speech_defaults.DEFAULT_SPEECH_VAD_PRE_ROLL_MS
+    speech_vad_post_roll_ms: float = speech_defaults.DEFAULT_SPEECH_VAD_POST_ROLL_MS
+    speech_audio_retention_enabled: bool = speech_defaults.DEFAULT_SPEECH_AUDIO_RETENTION_ENABLED
+    speech_audio_retention_seconds: float = speech_defaults.DEFAULT_SPEECH_AUDIO_RETENTION_SECONDS
+    speech_capture_policy: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_POLICY
+    speech_capture_deny_zone_ids: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_DENY_ZONE_IDS
+    speech_capture_allow_zone_ids: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_ALLOW_ZONE_IDS
+    speech_capture_unzoned_action: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_UNZONED_ACTION
+    speech_extraction_method: str = speech_defaults.DEFAULT_SPEECH_EXTRACTION_METHOD
+    stt_engine: str = speech_defaults.DEFAULT_STT_ENGINE
+    stt_language: str = speech_defaults.DEFAULT_STT_LANGUAGE
+    speech_attribution_min_overlap_fraction: float = speech_defaults.DEFAULT_SPEECH_ATTRIBUTION_MIN_OVERLAP_FRACTION
+    speech_conversation_gap_seconds: float = speech_defaults.DEFAULT_SPEECH_CONVERSATION_GAP_SECONDS
+    # --- end speech contract ---
 
     node_audio_overrides: dict = field(default_factory=dict)
 
@@ -3052,7 +3077,7 @@ class Settings:
             drone_head_min_mean_confidence=_env_float(
                 "MINIMAPPR_DRONE_HEAD_MIN_MEAN_CONFIDENCE", 0.0
             ),
-            stt_enabled=_env_bool("MINIMAPPR_STT_ENABLED", True),
+            stt_enabled=_env_bool("MINIMAPPR_STT_ENABLED", False),
             stt_model_id=_env_str("MINIMAPPR_STT_MODEL_ID", "onnx-community/moonshine-base-ONNX"),
             stt_model_cache_dir=Path(
                 _env_str("MINIMAPPR_STT_MODEL_CACHE_DIR", "data/models/huggingface")
@@ -4048,6 +4073,9 @@ class Settings:
 
     def source_trajectory_config(self) -> SourceTrajectoryConfig:  # source trajectory contract (C2)
         return source_trajectory_config_from_settings(self)
+
+    def speech_config(self) -> SpeechConfig:  # speech contract (C3)
+        return speech_config_from_settings(self)
 
     def fusion_config(self) -> FusionConfig:
         return FusionConfig(

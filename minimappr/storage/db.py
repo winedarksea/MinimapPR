@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
 from minimappr.cleanup_policy import CleanupPolicy
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
+from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
 from minimappr.storage.recording_session_store import (
     RECORDING_SESSION_COLUMNS,
     RecordingSessionStoreMixin,
@@ -108,7 +109,7 @@ def _contributor_role_priority(roles: list[str]) -> int:
     return 3
 
 
-class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin):
+class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, TranscriptStoreMixin):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._db: aiosqlite.Connection | None = None
@@ -647,6 +648,8 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin):
             },
         )
         await self._ensure_source_trajectory_tables()  # source trajectory contract (C2)
+        await self._ensure_columns("transcripts", TRANSCRIPT_ATTRIBUTION_COLUMNS)  # speech contract (C3)
+        await self._ensure_transcript_query_indexes()  # speech contract (C3)
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
         await self._migrate_effectors_into_nodes()

@@ -14,6 +14,7 @@ from minimappr.models import PipelineStageKind, PipelineStageStatus
 
 OBJECT_RECORDING_NODE_ID = "rec:site:object_render"
 TRAJECTORY_RECORDER_NODE_ID = "track:site:trajectory_recorder"
+SPEECH_PIPELINE_NODE_ID = "cls:site:speech_pipeline"
 
 
 def _health(fusion_available: bool) -> str:
@@ -93,6 +94,40 @@ def _add_trajectory_recorder_node(*, settings, add_node, add_edge, make_param, t
     add_edge(TRAJECTORY_RECORDER_NODE_ID, OBJECT_RECORDING_NODE_ID, kind="metadata", label="trajectories")
 
 
+def _add_speech_pipeline_node(*, settings, add_node, add_edge, make_param, audio_source_node_ids, fusion_available) -> None:
+    speech_config = settings.speech_config()
+    add_node(
+        id=SPEECH_PIPELINE_NODE_ID,
+        stage=PipelineStageKind.CLASSIFIER,
+        column="classify",
+        lane="site",
+        title="Speech Pipeline",
+        subtitle=f"{speech_config.extraction_method} · {speech_config.stt_engine}",
+        modality="audio",
+        enabled=speech_config.enabled,
+        params=[
+            make_param("Enabled", speech_config.enabled, "stt_enabled"),
+            make_param("VAD scanner", speech_config.vad.scanner_enabled, "speech_vad_scanner_enabled"),
+            make_param("VAD threshold", speech_config.vad.threshold, "speech_vad_threshold"),
+            make_param("Capture policy", speech_config.capture_policy.policy, "speech_capture_policy"),
+            make_param("Keep audio", speech_config.audio_retention_enabled, "speech_audio_retention_enabled"),
+            make_param("Extraction", speech_config.extraction_method, "speech_extraction_method"),
+            make_param("STT engine", speech_config.stt_engine, "stt_engine"),
+        ],
+        status=PipelineStageStatus(health=_health(fusion_available) if speech_config.enabled else "off"),
+        link="/settings/config#speech",
+    )
+    for source_node_id in audio_source_node_ids:
+        add_edge(source_node_id, SPEECH_PIPELINE_NODE_ID, kind="audio", label="VAD scan", active=speech_config.enabled)
+    add_edge(
+        TRAJECTORY_RECORDER_NODE_ID,
+        SPEECH_PIPELINE_NODE_ID,
+        kind="metadata",
+        label="track attribution",
+        active=speech_config.enabled,
+    )
+
+
 def add_recording_objects_pipeline_nodes(
     *,
     settings,
@@ -118,5 +153,13 @@ def add_recording_objects_pipeline_nodes(
         add_edge=add_edge,
         make_param=make_param,
         track_node_id=track_node_id,
+        fusion_available=fusion_available,
+    )
+    _add_speech_pipeline_node(
+        settings=settings,
+        add_node=add_node,
+        add_edge=add_edge,
+        make_param=make_param,
+        audio_source_node_ids=audio_source_node_ids,
         fusion_available=fusion_available,
     )

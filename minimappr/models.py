@@ -500,6 +500,19 @@ class TranscriptRecord(BaseModel):
     audio_path: str | None = None
     detection_id: str | None = None
     created_ns: int
+    # --- speech contract (C3): attribution + provenance (core/speech_contracts.py).
+    # start_ns/end_ns are the extracted clip (with pre/post roll); utterance_* the voiced span.
+    track_id: str | None = None
+    attribution_tier: str | None = None  # track_position | node_bearing | node_only
+    zone_ids: list[str] = Field(default_factory=list)
+    conversation_id: str | None = None
+    utterance_start_ns: int | None = None
+    utterance_end_ns: int | None = None
+    extraction_method: str | None = None
+    stt_engine: str | None = None
+    language: str | None = None
+    confidence: float | None = None
+    word_timings: list[dict] | None = None  # [{word, start_ns, end_ns, confidence}], None = engine has none
 
 
 class LocalizationResult(BaseModel):

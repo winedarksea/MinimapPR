@@ -199,3 +199,134 @@ await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_traje
   Not yet hooked (M8, < 10 lines in `position_observation_pipeline.py`): `_resolve_classified_entry`'s
   `apply_held_position_with_label` path and track activity from classifications.
 - DAG card `track:site:trajectory_recorder` (column `track`), edges `track:site -> recorder -> rec:site:object_render`.
+
+## C3: speech contract
+
+### Settings keys (`minimappr/core/speech_config.py`, group `speech`)
+
+`stt_enabled` (existing key, group `classification`) now defaults to **False** and gates everything below.
+
+| Key | Type | Default | Patchable | Meaning |
+|---|---|---|---|---|
+| `speech_vad_scanner_enabled` | bool | True | no | Continuous per-node VAD scanner (S1), with `stt_enabled`. |
+| `speech_vad_model_path` | Path | `data/models/silero_vad.onnx` | no | Silero VAD ONNX (fetched by `scripts/fetch_silero_vad.py`, S1). |
+| `speech_vad_poll_interval_seconds` | float | 0.5 | no | Scanner poll period (own task; poll `MultiSensorBuffer`, never hook append). |
+| `speech_vad_threshold` | float | 0.5 | yes | Speech probability threshold, (0, 1]. |
+| `speech_vad_min_utterance_ms` | float | 250 | yes | Shorter voiced runs discarded. |
+| `speech_vad_max_utterance_ms` | float | 20000 | yes | Utterances cut here (>= min). |
+| `speech_vad_pre_roll_ms` / `speech_vad_post_roll_ms` | float | 300 / 300 | yes | Clip padding around the voiced span. |
+| `speech_audio_retention_enabled` | bool | False | yes | Off = text only; housekeeping clears any stored utterance audio. |
+| `speech_audio_retention_seconds` | float | 86400 | yes | With retention on, audio older than this is deleted (text stays). |
+| `speech_capture_policy` | str | `deny_listed_zones` | yes | or `allow_listed_zones_only`. |
+| `speech_capture_deny_zone_ids` / `speech_capture_allow_zone_ids` | str (comma list, case kept) | "" | yes | Zone id lists. |
+| `speech_capture_unzoned_action` | str | `capture` | yes | or `skip` for utterances in no zone. |
+| `speech_extraction_method` | str | `clearest_channel` | yes | `clearest_channel \| delay_and_sum_beam \| lcmv_beam`. |
+| `stt_engine` | str | `moonshine` | no | `STT_ENGINES = {"moonshine"}` (S2 extends with its engines). |
+| `stt_language` | str | `en` | yes | Language hint. |
+| `speech_attribution_min_overlap_fraction` | float | 0.5 | yes | Track activity share needed for `track_position` (S5). |
+| `speech_conversation_gap_seconds` | float | 10.0 | yes | Same-zone utterances closer than this share a `conversation_id` (S5). |
+
+Zone membership for the policy: attributed track position, else the node position. Accessor:
+`Settings.speech_config() -> SpeechConfig(enabled, vad: SpeechVadConfig, audio_retention_enabled,
+audio_retention_seconds, audio_dir, capture_policy: SpeechCapturePolicyConfig(policy, deny_zone_ids,
+allow_zone_ids, unzoned_action), extraction_method, stt_engine, stt_language, stt_model_id, stt_model_cache_dir,
+attribution_min_overlap_fraction, conversation_gap_seconds, transcript_retention_seconds)`;
+`SpeechVadConfig(scanner_enabled, model_path, poll_interval_seconds, threshold, min_utterance_ms,
+max_utterance_ms, pre_roll_ms, post_roll_ms)`. Vocabularies: `SPEECH_CAPTURE_POLICIES`,
+`SPEECH_UNZONED_ACTIONS`, `SPEECH_EXTRACTION_METHODS`, `STT_ENGINES`.
+
+### Transcript columns (`transcripts`, additive) and `models.TranscriptRecord` fields
+
+| Column | Model field | Notes |
+|---|---|---|
+| `track_id` TEXT | `track_id: str \| None` | |
+| `attribution_tier` TEXT | `attribution_tier: str \| None` | `track_position \| node_bearing \| node_only` |
+| `zone_ids_json` TEXT NOT NULL DEFAULT '[]' | `zone_ids: list[str]` | |
+| `conversation_id` TEXT | `conversation_id` | |
+| `utterance_start_ns` / `utterance_end_ns` INTEGER | same | voiced span, audio time; `start_ns/end_ns` = clip incl. rolls |
+| `extraction_method` TEXT | same | `SpeechExtractionMethod` value |
+| `stt_engine` TEXT, `language` TEXT, `confidence` REAL | same | |
+| `word_timings_json` TEXT NULL | `word_timings: list[dict] \| None` | `[{word, start_ns, end_ns, confidence}]`; None = engine has none |
+| `audio_path` TEXT NULL (existing) | `audio_path` | None unless audio retention is on |
+
+Indexes: `(COALESCE(utterance_start_ns, start_ns), id)`, `(track_id, utterance_start_ns)`,
+`(conversation_id, utterance_start_ns)`.
+
+Storage (`storage/transcript_store.py`, mixin `TranscriptStoreMixin`):
+
+```python
+await storage.insert_transcript_record(record: TranscriptRecord) -> str      # all columns
+await storage.query_transcripts(query: TranscriptQuery) -> TranscriptPage
+    # audio-time order (COALESCE(utterance_start_ns, start_ns), id); filters AND-ed; zone via json_each;
+    # limit clamped to [1, 2000]; next_cursor None on the last page; bad cursor -> ValueError
+await storage.clear_transcript_audio_older_than(cutoff_ns) -> list[str]     # nulls audio_path, returns paths
+encode_transcript_cursor(audio_time_ns, transcript_id) / decode_transcript_cursor(cursor)
+```
+
+The legacy `Storage.insert_transcript(...)`, `list_transcripts`, `get_transcript`,
+`delete_transcripts_older_than` are unchanged (`get_transcript` rows now include the new columns).
+Retention: `run_recording_objects_retention` clears speech audio (summary key `speech_audio_files_deleted`).
+
+### `minimappr/core/speech_contracts.py`
+
+- Enums: `AttributionTier{track_position,node_bearing,node_only}`,
+  `SpeechExtractionMethod{clearest_channel,delay_and_sum_beam,lcmv_beam}`,
+  `CapturePolicyAction{capture,skip_deny_zone,skip_not_in_allow_zone,skip_unzoned}`.
+- `VadSegment(start_ns, end_ns, peak_speech_probability)`
+- `SpeechUtterance(utterance_id, node_id, sensor_ids, utterance_start_ns, utterance_end_ns, clip_start_ns,
+  clip_end_ns, peak_speech_probability, buffer_pin_id=None)`
+- `TrackAttribution(tier, track_id, zone_ids, position_m, bearing_azimuth_deg=None, bearing_elevation_deg=None,
+  overlap_fraction=None)`
+- `CapturePolicyDecision(action, matched_zone_ids, reason)`, `.capture -> bool`
+- `ExtractedSpeechAudio(samples: float32, sample_rate_hz, start_ns, method, notes=())`
+- `WordTiming(word, start_ns, end_ns, confidence=None)`
+- `SpeechToTextResult(text, confidence in (0,1], language, engine, word_timings: tuple | None = None)`
+- Protocols: `VadSegmenter.feed(*, node_id, samples, sample_rate_hz, window_start_ns) -> tuple[VadSegment, ...]`,
+  `.open_segment_start_ns(node_id) -> int | None`, `.reset(node_id)`;
+  `SpeechTrackAttributor.attribute(utterance) -> TrackAttribution` (async);
+  `SpeechCapturePolicy.decide(attribution) -> CapturePolicyDecision`;
+  `SpeechExtractor.method`, `.extract(utterance, attribution) -> ExtractedSpeechAudio` (async);
+  `SpeechToTextEngine.engine_name`, `.transcribe(samples, sample_rate_hz, *, language) -> SpeechToTextResult` (blocking);
+  `SpeechPipeline.pipeline_kind`, `async start()`, `async maybe_trigger(*, node_id, sensor_id, event_time_ns,
+  speech_confidence)`, `close()`, `status() -> dict`.
+- `TranscriptConsumer = Callable[[TranscriptRecord], Awaitable[None]]`
+- `TranscriptQuery(start_ns=None, end_ns=None, zone_id=None, track_id=None, conversation_id=None, node_id=None,
+  attribution_tier=None, cursor=None, limit=200)`, `TranscriptPage(rows: tuple[dict, ...], next_cursor)`
+- `transcript_record_from_utterance(*, transcript_id, utterance, attribution, extraction_method, stt_result,
+  conversation_id, audio_path, created_ns) -> TranscriptRecord`
+
+### Routing context, factory, routes
+
+- Routing context: the enriched `models.TranscriptRecord` is what consumers receive. `FusionNode._on_transcript`
+  broadcasts it as the live `transcript` event (`record.model_dump`) and runs `rules_engine.evaluate_transcript`,
+  so track/zone/tier/conversation reach the UI and transcript rules without further wiring.
+- `minimappr/core/speech_pipeline_factory.py::build_speech_pipeline(host) -> SpeechPipeline`, called once in
+  `FusionNode.__init__` as `self.speech_pipeline = build_speech_pipeline(self)`; `start()` awaits
+  `speech_pipeline.start()`, `stop()` calls `close()`, the routing `speech_capture` trigger calls `maybe_trigger`.
+  Disabled -> `DisabledSpeechPipeline` (`pipeline_kind="disabled"`); enabled -> `LegacyTriggeredSpeechPipeline`
+  around `SpeechCaptureManager` (`"legacy_triggered"`). **S3** replaces the enabled branch with the utterance
+  pipeline, registers `host._on_transcript` as consumer, and deletes `speech_capture.py` + the legacy adapter.
+- `minimappr/api/speech_routes.py` (`speech_router`): `GET /api/v1/speech/status`
+  (`{enabled, pipeline_kind, available}`) plus the three `/api/v1/transcripts*` routes moved unchanged from
+  `main.py`. **S4** adds the cursor query route and the split-process relay here.
+- DAG card `cls:site:speech_pipeline` (column `classify`), edges from every audio source (`VAD scan`) and
+  from `track:site:trajectory_recorder` (`track attribution`).
+
+## Hot-file change log (for merging with the concurrent workstream)
+
+- `config.py`: imports (registry + 3 contract modules); three marked field blocks after
+  `# --- end localization overhaul ---`; one validation block after `localization_overhaul_errors`;
+  `kwargs.update(recording_objects_settings_from_env())` after the `kwargs` dict in `from_env`; three accessors
+  after `entity_reporting_config`; `stt_enabled` default True -> False (field and `from_env`).
+- `main.py`: capture/recordings routes and transcript routes removed (moved to routers), proxy/capture helper
+  defs replaced by aliased imports from `api/ingest_worker_proxy.py` / `api/capture_route_support.py`, two
+  `include_router` lines, one flat-config spread, one PATCH validation line.
+- `models.py`: `TranscriptRecord` gains 11 optional fields (end of class).
+- `storage/db.py`: `Storage` mixin bases; capture_sessions `_ensure_columns` spread + upsert columns;
+  two init lines (trajectory tables, transcript columns + indexes).
+- `core/fusion_node.py`: speech construction block -> `build_speech_pipeline`, one `start()` line, `stop()` and
+  `_maybe_trigger_speech_capture` use `speech_pipeline`.
+- `core/config_groups.py`: `*RECORDING_OBJECTS_CONFIG_GROUPS`; `core/pipeline_graph.py`: one call.
+- Non-hot shared files touched: `settings_store.py` (allowlist update), `cleanup_service.py` (retention call),
+  `core/capture_session.py` (record fields), `core/position_observation_pipeline.py` and
+  `core/localized_render_handoff_hooks.py` (recorder seam).

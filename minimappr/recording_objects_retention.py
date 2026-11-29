@@ -8,11 +8,18 @@ with their own lifecycle and are left alone.
 
 Source trajectories (C2): points and activity intervals older than
 ``trajectory_retention_seconds`` are deleted.
+
+Speech audio (C3): with ``speech_audio_retention_enabled`` off (text only) any
+stored utterance audio is deleted on the next cycle; with it on, audio older
+than ``speech_audio_retention_seconds`` is. The transcript text stays (its own
+``transcript_retention_seconds`` pass lives in ``CleanupService``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from pathlib import Path
 from typing import Any
 
 from minimappr.core.capture_session_rows import (
@@ -54,6 +61,23 @@ async def _expire_raw_recording_stores(storage, cutoff_ns: int, *, dry_run: bool
     return len(candidates)
 
 
+def _unlink_files(paths: list[str]) -> None:
+    for path in paths:
+        with contextlib.suppress(OSError):
+            Path(path).unlink(missing_ok=True)
+
+
+async def _expire_speech_audio(settings, storage, now_ns: int, *, dry_run: bool) -> int:
+    speech_config = settings.speech_config()
+    retention_ns = int(speech_config.audio_retention_seconds * NANOSECONDS_PER_SECOND)
+    cutoff_ns = now_ns - retention_ns if speech_config.audio_retention_enabled else now_ns + 1
+    if dry_run:
+        return 0
+    audio_paths = await storage.clear_transcript_audio_older_than(cutoff_ns)
+    await asyncio.to_thread(_unlink_files, audio_paths)
+    return len(audio_paths)
+
+
 async def run_recording_objects_retention(*, settings, storage, now_ns: int, dry_run: bool) -> dict[str, Any]:
     recording_config = settings.object_recording_config()
     rendered_cutoff_ns = now_ns - int(recording_config.rendered_retention_seconds * NANOSECONDS_PER_SECOND)
@@ -66,8 +90,10 @@ async def run_recording_objects_retention(*, settings, storage, now_ns: int, dry
         if dry_run
         else await storage.delete_source_trajectories_older_than(trajectory_cutoff_ns)
     )
+    speech_audio_files_deleted = await _expire_speech_audio(settings, storage, now_ns, dry_run=dry_run)
     return {
         "recording_sessions_deleted": sessions_deleted,
         "recording_raw_stores_deleted": raw_stores_deleted,
         **trajectory_summary,
+        "speech_audio_files_deleted": speech_audio_files_deleted,
     }

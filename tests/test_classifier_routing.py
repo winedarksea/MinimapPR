@@ -168,6 +168,7 @@ def test_settings_override_thresholds_and_omni_params() -> None:
     settings = Settings(
         drone_head_min_confidence=0.7,
         drone_head_min_frame_fraction=0.35,
+        stt_enabled=True,  # off by default since the speech contract (C3); the trigger needs it
         stt_trigger_min_confidence=0.9,
         omni_scan_interval_seconds=60.0,
         omni_scan_window_seconds=10.0,

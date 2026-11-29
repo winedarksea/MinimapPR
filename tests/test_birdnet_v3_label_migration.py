@@ -174,7 +174,8 @@ def test_routing_birdnet_thresholds_and_labels_follow_v3(translator):
         triggers=(*routing.triggers, TriggerSpec("t", "birdnet", "speech_capture", frozenset({V24_DOG}), 0.5)),
     )
     legacy = apply_settings(routing, Settings())
-    migrated = apply_settings(routing, Settings(**V3))
+    # stt_enabled: speech_capture triggers are stripped while STT is off (default since C3).
+    migrated = apply_settings(routing, Settings(**V3, stt_enabled=True))
     assert legacy.classifiers["birdnet"].min_confidence == 0.4
     assert migrated.classifiers["birdnet"].min_confidence == pytest.approx(translator.map_confidence(0.4))
     assert migrated.classifiers["yamnet"].min_confidence == legacy.classifiers["yamnet"].min_confidence

@@ -27,14 +27,16 @@ from minimappr.core.source_trajectory_config import (
     SOURCE_TRAJECTORY_SETTING_SPECS,
     source_trajectory_setting_errors,
 )
+from minimappr.core.speech_config import SPEECH_SETTING_SPECS, speech_setting_errors
 from minimappr.core.setting_spec import SettingSpec, flat_config_value, settings_values_from_environment
 
 # (group_id, title, keys) — rendered as non-stage groups in /settings/config.
 _CONTRACT_GROUPS: tuple[tuple[str, str, tuple[SettingSpec, ...]], ...] = (
     ("object_recording", "Object Recording", OBJECT_RECORDING_SETTING_SPECS),
     ("source_trajectories", "Source Trajectories", SOURCE_TRAJECTORY_SETTING_SPECS),
+    ("speech", "Speech & Transcripts", SPEECH_SETTING_SPECS),
 )
-_CONTRACT_ERROR_FUNCTIONS = (object_recording_setting_errors, source_trajectory_setting_errors)
+_CONTRACT_ERROR_FUNCTIONS = (object_recording_setting_errors, source_trajectory_setting_errors, speech_setting_errors)
 
 RECORDING_OBJECTS_SETTING_SPECS: tuple[SettingSpec, ...] = tuple(
     spec for (_group_id, _title, specs) in _CONTRACT_GROUPS for spec in specs

@@ -88,6 +88,7 @@ from minimappr.core.python_ingest_solve_exclusions import (
     python_ingest_excluded_sensor_features,
 )
 from minimappr.core.position_observation_pipeline import classified_solve_resolver
+from minimappr.core.speech_pipeline_factory import build_speech_pipeline  # speech contract (C3)
 from minimappr.core.localization import LocalizationError
 from minimappr.core.localization_uncertainty import (
     clamp_covariance_eigenvalues_range_proportional,
@@ -646,16 +647,8 @@ class FusionNode:
         # Continuous omni scanner (Phase 4) — constructed lazily in start() so the
         # omni_continuous classifier (models) is only built when enabled.
         self._omni_scanner: Any = None
-        # Speech capture (Phase 6) — constructed eagerly (no model load until a
-        # session actually transcribes) so triggers can fire from the first frame.
-        self._speech_capture: Any = None
-        if self.settings.stt_enabled:
-            from minimappr.core.speech_capture import SpeechCaptureManager
-
-            self._speech_capture = SpeechCaptureManager(
-                settings=self.settings, buffer=self.buffer, storage=self.storage
-            )
-            self._speech_capture.add_consumer(self._on_transcript)
+        # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
+        self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
         # built by a factory so those milestones never edit this module.
         self._localization_seam_collaborators = build_localization_seam_collaborators(self)
@@ -699,6 +692,7 @@ class FusionNode:
         await self._start_omni_scanner()
         if self.entity_reporting is not None:  # Field Mode W3-entity
             await self.entity_reporting.start()
+        await self.speech_pipeline.start()  # speech contract (C3)
         self._started = True
 
     async def _start_omni_scanner(self) -> None:
@@ -768,8 +762,7 @@ class FusionNode:
             finally:
                 self._omni_scanner = None
 
-        if self._speech_capture is not None:
-            self._speech_capture.close()
+        self.speech_pipeline.close()
 
         # Bound shutdown wait time so lifespan teardown cannot hang indefinitely
         # if in-flight work stalls inside an external backend.
@@ -3012,12 +3005,10 @@ class FusionNode:
         event_time_ns: int,
         scores: dict[str, float],
     ) -> None:
-        if self._speech_capture is None:
-            return
         speech_confidence = scores.get("Speech")
         if speech_confidence is None:
             return
-        await self._speech_capture.maybe_trigger(
+        await self.speech_pipeline.maybe_trigger(
             node_id=node_id,
             sensor_id=sensor_id,
             event_time_ns=event_time_ns,

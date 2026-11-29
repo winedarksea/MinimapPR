@@ -49,6 +49,7 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
 )
 from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
+from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
 from minimappr.classifiers.availability import probe_backends
@@ -1610,6 +1611,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
+app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 
 
 @app.middleware("http")
@@ -4861,38 +4863,6 @@ async def update_alert_status(
 async def list_pings(request: Request, limit: int = Query(default=500, ge=1, le=5000)) -> list[dict]:
     state = _require_state(request)
     return await state.storage.list_pings(limit=limit)
-
-
-@app.get("/api/v1/transcripts")
-async def list_transcripts(
-    request: Request,
-    since_ns: int | None = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=2000),
-) -> list[dict]:
-    state = _require_state(request)
-    return await state.storage.list_transcripts(since_ns=since_ns, limit=limit)
-
-
-@app.get("/api/v1/transcripts/{transcript_id}")
-async def get_transcript(transcript_id: str, request: Request) -> dict:
-    """Return one persisted transcript for the transcript-review view."""
-    state = _require_state(request)
-    row = await state.storage.get_transcript(transcript_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Transcript not found")
-    return row
-
-
-@app.get("/api/v1/transcripts/{transcript_id}/audio")
-async def get_transcript_audio(transcript_id: str, request: Request) -> FileResponse:
-    state = _require_state(request)
-    row = await state.storage.get_transcript(transcript_id)
-    if row is None or not row.get("audio_path"):
-        raise HTTPException(status_code=404, detail="Transcript audio not found")
-    audio_path = Path(str(row["audio_path"]))
-    if not audio_path.exists():
-        raise HTTPException(status_code=404, detail="Transcript audio not found")
-    return FileResponse(path=audio_path, media_type="audio/wav")
 
 
 @app.get("/api/v1/environment")
