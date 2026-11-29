@@ -109,6 +109,43 @@ impl SpatialCovarianceMatrix {
     }
 }
 
+/// Sliding-window covariance sum for one bin. Removing a frame subtracts its outer
+/// product, which leaves floating-point residue (~eps x the earlier peak power, not
+/// positive semi-definite) once only digitally silent frames remain, e.g. a zero-filled
+/// gap after loud audio; the absolute loading floor cannot dominate that and Cholesky
+/// then fails the whole render. Counting frames with energy lets an all-silent window
+/// reset the sum to exactly zero (the floor then yields delay-and-sum, as intended).
+#[derive(Clone, Debug)]
+pub(crate) struct SlidingBinCovarianceSum {
+    pub(crate) sum: SpatialCovarianceMatrix,
+    frames_with_energy: usize,
+}
+
+impl SlidingBinCovarianceSum {
+    pub(crate) fn zeros(size: usize) -> Self {
+        Self { sum: SpatialCovarianceMatrix::zeros(size), frames_with_energy: 0 }
+    }
+
+    pub(crate) fn add_frame(&mut self, snapshot: &[Complex64]) {
+        if snapshot.iter().any(|value| value.norm_sqr() > 0.0) {
+            self.frames_with_energy += 1;
+            self.sum.accumulate_outer_product(snapshot, 1.0);
+        }
+    }
+
+    pub(crate) fn remove_frame(&mut self, snapshot: &[Complex64]) {
+        if !snapshot.iter().any(|value| value.norm_sqr() > 0.0) {
+            return;
+        }
+        self.frames_with_energy -= 1;
+        if self.frames_with_energy == 0 {
+            self.sum = SpatialCovarianceMatrix::zeros(self.sum.size);
+        } else {
+            self.sum.accumulate_outer_product(snapshot, -1.0);
+        }
+    }
+}
+
 /// Loaded covariance R + sigma I with sigma = max(trace_relative * tr(R) / M,
 /// absolute_floor). Trace-relative loading keeps the regularisation strength
 /// independent of signal level; the absolute floor only matters for

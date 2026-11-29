@@ -25,7 +25,7 @@ use minimappr_core::dsp_math::hann_window;
 mod render_mvdr_weights;
 use render_mvdr_weights::{
     apply_beam_weights, centroid_relative_positions, diagonally_loaded_covariance,
-    far_field_steering_vector, mvdr_weights, signed_bin_frequency_hz, SpatialCovarianceMatrix,
+    far_field_steering_vector, mvdr_weights, signed_bin_frequency_hz, SlidingBinCovarianceSum,
 };
 
 #[cfg(test)]
@@ -369,7 +369,7 @@ pub(crate) fn render_stft_mvdr(
 
     let half_window = plan.covariance_window_frames / 2;
     let frame_count = n_samples.div_ceil(hop);
-    let mut covariance_sums = vec![SpatialCovarianceMatrix::zeros(channel_count); positive_bins];
+    let mut covariance_sums = vec![SlidingBinCovarianceSum::zeros(channel_count); positive_bins];
     let mut frames_in_window: VecDeque<(usize, Vec<Complex64>)> = VecDeque::new();
     let mut next_frame_to_add = 0usize;
 
@@ -405,7 +405,7 @@ pub(crate) fn render_stft_mvdr(
                 fft.as_ref(),
             );
             for (bin, sum) in covariance_sums.iter_mut().enumerate() {
-                sum.accumulate_outer_product(&spectrum[bin_slice(bin)], 1.0);
+                sum.add_frame(&spectrum[bin_slice(bin)]);
             }
             frames_in_window.push_back((next_frame_to_add, spectrum));
             next_frame_to_add += 1;
@@ -416,7 +416,7 @@ pub(crate) fn render_stft_mvdr(
         {
             let (_, spectrum) = frames_in_window.pop_front().expect("front checked");
             for (bin, sum) in covariance_sums.iter_mut().enumerate() {
-                sum.accumulate_outer_product(&spectrum[bin_slice(bin)], -1.0);
+                sum.remove_frame(&spectrum[bin_slice(bin)]);
             }
         }
         let frames_averaged = frames_in_window.len() as f64;
@@ -439,7 +439,7 @@ pub(crate) fn render_stft_mvdr(
         };
 
         for bin in 0..positive_bins {
-            let covariance = covariance_sums[bin].scaled(1.0 / frames_averaged);
+            let covariance = covariance_sums[bin].sum.scaled(1.0 / frames_averaged);
             let (loaded, floor_applied) = diagonally_loaded_covariance(
                 &covariance,
                 plan.diagonal_loading_trace_relative,

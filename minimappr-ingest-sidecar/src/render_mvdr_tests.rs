@@ -154,6 +154,28 @@ fn silence_in_silence_out_uses_absolute_floor() {
 }
 
 #[test]
+fn digital_silence_after_loud_audio_renders_instead_of_failing() {
+    // Sliding-sum residue after a loud tone must not leave an indefinite covariance
+    // over the zero-filled tail (it used to fail the whole render in Cholesky).
+    let rate = ACCEPTANCE_SAMPLE_RATE_HZ as usize;
+    let channels: Vec<Vec<f32>> = (0..4)
+        .map(|channel| {
+            (0..3 * rate)
+                .map(|n| {
+                    if n < rate {
+                        0.9 * (2.0 * std::f32::consts::PI * 1000.0 * n as f32 / rate as f32 + channel as f32).sin()
+                    } else {
+                        0.0
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let output = render_mvdr(request(channels, fixed_waypoint([1.0, 0.0, 0.0], [0.0; 3]), Default::default())).unwrap();
+    assert!(output.samples[2 * rate..].iter().all(|sample| sample.abs() < 1e-6));
+}
+
+#[test]
 fn output_length_matches_input_and_slew_stays_finite() {
     for n in [512, 1024, 1600, 8000] {
         let channels = (0..4)
