@@ -12,6 +12,9 @@
 ///   DELETE /api/v1/recordings/{id}                    → 204
 ///   GET    /api/v1/cameras                            → Vec<CameraDevice>
 ///   GET    /api/v1/recordings/{id}/download?format=…  → file (ambisonics|iamf|visual|video)
+///
+/// Object-recording exports (manifest, render status, per-format downloads,
+/// re-render) live in `object_export_api` / `object_export_urls`.
 use crate::recording::{
     CalibrationManifest, CameraDevice, GroundTruthEvent, GroundTruthEventIn,
     RecordingLibraryEntry, RecordingSession, StartRecordingRequest,
@@ -24,6 +27,17 @@ use serde_json::Value;
 struct RecordingConfigResponse {
     #[serde(default)]
     capture_final_tracks_settle_seconds: Option<f64>,
+    #[serde(default)]
+    object_recording_max_duration_seconds: Option<f64>,
+}
+
+/// Recording timing limits read from `GET /api/v1/config`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecordingTimingLimits {
+    /// Grace period for late audio/detections after stop.
+    pub final_tracks_settle_seconds: f64,
+    /// Session cap (`object_recording_max_duration_seconds`); the server auto-stops at it.
+    pub max_duration_seconds: f64,
 }
 
 fn enc(s: &str) -> String {
@@ -50,7 +64,7 @@ async fn expect_json<T: serde::de::DeserializeOwned>(
     }
 }
 
-fn extract_error_detail(body: &str) -> Option<String> {
+pub(crate) fn extract_error_detail(body: &str) -> Option<String> {
     let parsed = serde_json::from_str::<Value>(body).ok()?;
     parsed
         .get("detail")
@@ -107,16 +121,21 @@ pub async fn fetch_recordings() -> Result<Vec<RecordingLibraryEntry>, String> {
     expect_json(resp).await
 }
 
-/// Fetch the configured grace period for late audio/detections after stop.
-pub async fn fetch_final_tracks_settle_seconds() -> Result<f64, String> {
+/// Fetch the recording timing limits (finalization delay + max duration cap).
+pub async fn fetch_recording_timing_limits() -> Result<RecordingTimingLimits, String> {
     let resp = Request::get("/api/v1/config")
         .send()
         .await
         .map_err(|e| e.to_string())?;
     let config: RecordingConfigResponse = expect_json(resp).await?;
-    config
-        .capture_final_tracks_settle_seconds
-        .ok_or_else(|| "Server did not report the recording finalization delay.".into())
+    Ok(RecordingTimingLimits {
+        final_tracks_settle_seconds: config
+            .capture_final_tracks_settle_seconds
+            .ok_or("Server did not report the recording finalization delay.")?,
+        max_duration_seconds: config
+            .object_recording_max_duration_seconds
+            .ok_or("Server did not report the recording max duration.")?,
+    })
 }
 
 /// Delete a recording and all associated output files.

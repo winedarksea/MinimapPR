@@ -1,4 +1,6 @@
 use crate::recording::api;
+use crate::recording::capture_format_options::FormatOptions;
+use crate::recording::object_export_presentation::{format_duration_compact, stop_reason_notice};
 use crate::recording::{CameraDevice, StartRecordingRequest};
 use crate::state::AppState;
 use futures::future::{AbortHandle, Abortable};
@@ -163,128 +165,6 @@ fn ListenerSelector(selected_node_id: RwSignal<String>) -> impl IntoView {
     }
 }
 
-// ── Format options (ambisonics / IAMF / video) ───────────────────
-
-#[component]
-fn FormatOptions(
-    include_iamf: RwSignal<bool>,
-    include_video: RwSignal<bool>,
-    camera_source: RwSignal<String>,
-    cameras: RwSignal<Vec<CameraDevice>>,
-    cameras_loaded: RwSignal<bool>,
-) -> impl IntoView {
-    view! {
-        <div class="form-row">
-            <label class="form-label">"Formats"</label>
-            <div class="format-checks">
-                // Ambisonics is always enabled — it is the base spatial output.
-                <label class="check-item check-item--disabled" title="First-order ambisonics B-Format WAV — always recorded">
-                    <input type="checkbox" checked disabled />
-                    <span>"Ambisonics B-Format"</span>
-                    <span class="badge">"WAV"</span>
-                </label>
-
-                <label class="check-item" title="Encode B-Format through iamf-tools for object-based IAMF delivery">
-                    <input
-                        type="checkbox"
-                        prop:checked=move || include_iamf.get()
-                        on:change=move |ev| include_iamf.set(event_target_checked(&ev))
-                    />
-                    <span>"IAMF"</span>
-                    <span class="badge">"iamf-tools"</span>
-                </label>
-
-                <label class="check-item" title="Capture video via ffmpeg for YouTube-ready upload">
-                    <input
-                        type="checkbox"
-                        prop:checked=move || include_video.get()
-                        on:change=move |ev| include_video.set(event_target_checked(&ev))
-                    />
-                    <span>"Video"</span>
-                    <span class="badge">"ffmpeg"</span>
-                </label>
-            </div>
-        </div>
-
-        // Camera selector — shown only when video is enabled.
-        {move || if include_video.get() {
-            view! {
-                <CameraSelector
-                    camera_source
-                    cameras
-                    cameras_loaded
-                />
-            }.into_any()
-        } else {
-            ().into_any()
-        }}
-    }
-}
-
-// ── Camera source picker ─────────────────────────────────────────
-
-#[component]
-fn CameraSelector(
-    camera_source: RwSignal<String>,
-    cameras: RwSignal<Vec<CameraDevice>>,
-    cameras_loaded: RwSignal<bool>,
-) -> impl IntoView {
-    view! {
-        <div class="form-row form-row--indent">
-            <label class="form-label">"Camera source"</label>
-            {move || {
-                let devs = cameras.get();
-                if !cameras_loaded.get() {
-                    return view! { <span class="muted">"Detecting cameras…"</span> }.into_any();
-                }
-                if devs.is_empty() {
-                    // Backend not available or no cameras found — fall back to text entry.
-                    view! {
-                        <input
-                            type="text"
-                            class="form-input"
-                            placeholder="Device ID or path (e.g. 0 or /dev/video0)"
-                            prop:value=move || camera_source.get()
-                            on:input=move |ev| camera_source.set(event_target_value(&ev))
-                        />
-                    }.into_any()
-                } else {
-                    view! {
-                        <div class="camera-source-stack">
-                            <select
-                                class="form-select"
-                                on:change=move |ev| camera_source.set(event_target_value(&ev))
-                            >
-                                {devs.iter().map(|d| {
-                                    let id = d.id.clone();
-                                    let label = format!("{} ({})", d.label, d.id);
-                                    view! {
-                                        <option
-                                            value=id.clone()
-                                            selected=move || camera_source.get() == id
-                                        >{label}</option>
-                                    }.into_any()
-                                }).collect::<Vec<_>>()}
-                            </select>
-                            <div class="camera-source-id">
-                                <span>"ID "</span>
-                                <code>{move || camera_source.get()}</code>
-                            </div>
-                            <input
-                                type="text"
-                                class="form-input"
-                                placeholder="Override camera ID"
-                                prop:value=move || camera_source.get()
-                                on:input=move |ev| camera_source.set(event_target_value(&ev))
-                            />
-                        </div>
-                    }.into_any()
-                }
-            }}
-        </div>
-    }
-}
-
 // ── Recording controls (start / stop / status) ───────────────────
 
 #[component]
@@ -300,13 +180,18 @@ fn RecordingControls(
     let active_recording = state.active_recording;
     let recordings_library_refresh_tick = state.recordings_library_refresh_tick;
     let final_tracks_settle_seconds = RwSignal::new(DEFAULT_FINAL_TRACKS_SETTLE_SECONDS);
+    // Session cap (object_recording_max_duration_seconds); None until the config loads.
+    let max_duration_seconds: RwSignal<Option<f64>> = RwSignal::new(None);
 
-    // Read the server setting rather than baking the default into the UI; the
-    // delay is intentionally configurable for deployments with different
-    // audio/network buffering characteristics.
+    // Read the server settings rather than baking defaults into the UI; both
+    // are configurable for deployments with different buffering / disk budgets.
     spawn_local(async move {
-        if let Ok(seconds) = api::fetch_final_tracks_settle_seconds().await {
-            final_tracks_settle_seconds.set(seconds);
+        match api::fetch_recording_timing_limits().await {
+            Ok(limits) => {
+                final_tracks_settle_seconds.set(limits.final_tracks_settle_seconds);
+                max_duration_seconds.set(Some(limits.max_duration_seconds));
+            }
+            Err(error) => log::warn!("recording timing limits unavailable: {error}"),
         }
     });
 
@@ -432,6 +317,11 @@ fn RecordingControls(
                             <span class="rec-dot"></span>
                             <span class="rec-status">{status_label()}</span>
                             <span class="rec-elapsed">{elapsed_str}</span>
+                            {(session.capture_kind != "calibration").then(|| max_duration_seconds.get().map(|cap| view! {
+                                <span class="rec-max-duration" title="Recording auto-stops at this cap">
+                                    "/ max " {format_duration_compact(cap)}
+                                </span>
+                            }))}
                             <div class="rec-format-badges">
                                 {if session.capture_kind == "calibration" {
                                     view! {
@@ -486,6 +376,16 @@ fn RecordingControls(
                     }.into_any()
                 }}
             </div>
+
+            {move || (!is_busy()).then(|| max_duration_seconds.get().map(|cap| view! {
+                <p class="rec-max-duration-note">
+                    "Recordings auto-stop after " {format_duration_compact(cap)} "."
+                </p>
+            }))}
+            {move || active_recording.get()
+                .filter(|session| !session.status.is_active())
+                .and_then(|session| stop_reason_notice(session.stop_reason.as_deref(), session.duration_seconds))
+                .map(|notice| view! { <p class="rec-stop-reason">{notice}</p> })}
 
             {move || session_error.get().map(|err| view! {
                 <p class="recording-error">{err}</p>
