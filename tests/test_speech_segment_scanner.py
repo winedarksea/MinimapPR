@@ -248,3 +248,18 @@ def _as_segment(utterance):
     from minimappr.core.speech_contracts import VadSegment
 
     return VadSegment(utterance.utterance_start_ns, utterance.utterance_end_ns, utterance.peak_speech_probability)
+
+
+async def test_registry_adapter_maps_node_ids_to_sensor_ids():
+    from types import SimpleNamespace
+
+    from minimappr.core.speech_segment_scanner import node_sensor_ids_from_registry
+
+    class FakeRegistry:
+        async def list_nodes(self):
+            return [
+                SimpleNamespace(spec=SimpleNamespace(id="node-a"), sensor_ids=["node-a:ch0", "node-a:ch1"]),
+                SimpleNamespace(spec=SimpleNamespace(id="node-idle"), sensor_ids=[]),
+            ]
+
+    assert await node_sensor_ids_from_registry(FakeRegistry())() == {"node-a": ("node-a:ch0", "node-a:ch1")}

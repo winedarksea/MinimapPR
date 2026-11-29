@@ -107,7 +107,7 @@ def node_sensor_ids_from_registry(registry) -> NodeSensorIdsProvider:
     """Adapter for ``core.node_registry.NodeRegistry``."""
 
     async def provide() -> dict[str, tuple[str, ...]]:
-        return {runtime.spec.node_id: tuple(runtime.sensor_ids) for runtime in await registry.list_nodes() if runtime.sensor_ids}
+        return {runtime.spec.id: tuple(runtime.sensor_ids) for runtime in await registry.list_nodes() if runtime.sensor_ids}
 
     return provide
 
