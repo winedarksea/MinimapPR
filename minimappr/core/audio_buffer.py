@@ -196,6 +196,11 @@ class SensorStreamBuffer:
         return 0 if self._timeline_discipline is None else self._timeline_discipline.drift_slew_count
 
     @property
+    def timeline_rate_fit_count(self) -> int:
+        """Fitted-rate replacements of the timeline (plan 4F)."""
+        return 0 if self._timeline_discipline is None else self._timeline_discipline.rate_fit_count
+
+    @property
     def samples(self) -> np.ndarray:
         return self._state.samples
 

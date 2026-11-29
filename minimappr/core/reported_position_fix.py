@@ -15,6 +15,7 @@ packet, every function here leaves the legacy behaviour untouched.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ from typing import Any
 
 from minimappr.api.binary_ingest_sections import REPORTED_POSITION_FIX_METADATA_KEY
 from minimappr.models import GeoPoint, NodeSpec, Vec3
+
+logger = logging.getLogger(__name__)
 
 #: ``NodeSpec.metadata`` key the binary decoder stores the section under, as a
 #: mapping with the field names of ``tests/fixtures/mmb3_frame_section_parity_cases.json``.
@@ -85,7 +88,11 @@ class ReportedPositionFix:
                 f"position_fix has_fix={stated_has_fix!r} contradicts lat/lon presence ({latitude_deg}, {longitude_deg})"
             )
         if has_position and not (-90.0 <= latitude_deg <= 90.0 and -180.0 <= longitude_deg <= 180.0):
-            raise ValueError(f"position_fix lat/lon out of range: ({latitude_deg}, {longitude_deg})")
+            # A corrupt fix must not drop the frame's audio: like the sidecar
+            # (`is_valid_geodetic_point`), the node is simply not placed by it.
+            logger.warning("position_fix lat/lon out of range (%s, %s); treating as no fix", latitude_deg, longitude_deg)
+            latitude_deg = longitude_deg = None
+            has_position = False
         return cls(
             has_fix=has_position,
             latitude_deg=latitude_deg,
@@ -348,9 +355,9 @@ def _optional_float(value: Any) -> float | None:
     if isinstance(value, bool):
         raise ValueError(f"position_fix field must be numeric, got {value!r}")
     number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"position_fix field must be finite, got {value!r}")
-    return number
+    # The sidecar's decoder JSON turns a non-finite float into null (flag
+    # clear); match it rather than fail the frame.
+    return number if math.isfinite(number) else None
 
 
 def _optional_int(value: Any) -> int | None:

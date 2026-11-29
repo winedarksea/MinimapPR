@@ -141,6 +141,18 @@ def test_a_stated_has_fix_that_contradicts_lat_lon_is_rejected() -> None:
     assert ReportedPositionFix.from_section_mapping(SimpleNamespace(**SECTION_WITH_FIX, has_fix=True)).has_fix
 
 
+def test_a_corrupt_fix_is_no_fix_and_never_fails_the_frame() -> None:
+    # Mirrors the sidecar: its decoder JSON nulls non-finite floats, and its
+    # placement drops an out-of-range fix (`is_valid_geodetic_point`).
+    out_of_range = ReportedPositionFix.from_section_mapping({**SECTION_WITH_FIX, "latitude_deg": 91.5})
+    assert not out_of_range.has_fix and out_of_range.latitude_deg is None and out_of_range.longitude_deg is None
+    non_finite = ReportedPositionFix.from_section_mapping(
+        {**SECTION_WITH_FIX, "longitude_deg": float("nan"), "hdop": float("inf")}
+    )
+    assert not non_finite.has_fix and non_finite.hdop is None
+    assert non_finite.satellites_used == SECTION_WITH_FIX["satellites_used"]
+
+
 def test_policy_reads_the_registered_settings() -> None:
     assert ReportedPositionFixPolicy.from_settings(Settings()) == ReportedPositionFixPolicy()
     policy = ReportedPositionFixPolicy.from_settings(

@@ -177,6 +177,69 @@ def test_a_step_after_a_fit_reanchors_and_keeps_the_rate() -> None:
     assert buffer.timeline_drift_slew_count == 0
 
 
+def _frames_for_seconds(seconds: float) -> int:
+    return int(seconds * RATE_HZ) // FRAME_SAMPLES
+
+
+def test_a_reboot_restarts_the_fit_and_keeps_the_crystal_rate() -> None:
+    # Mirror of the sidecar's dsp_node_timeline_rate_lifecycle_tests.rs.
+    buffer = _rate_fit_buffer()
+    first_session_frames = _frames_for_seconds(90.0)
+    _append(buffer, range(first_session_frames))
+    fits_before_reboot = buffer.timeline_rate_fit_count
+    assert fits_before_reboot > 0
+
+    # Reboot: sample indices restart at 0, packet time carries on 7 s later.
+    second_start_ns = _packet_ns(first_session_frames) + 7 * 10**9
+
+    def second_session(frames) -> None:
+        for frame in frames:
+            start = frame * FRAME_SAMPLES
+            buffer.append(
+                second_start_ns + elapsed_ns_for_sample_delta(start, RATE_HZ, DRIFT_PPB),
+                np.full(FRAME_SAMPLES, 0.25, dtype=np.float32),
+                start_sample_index=start,
+                end_sample_index=start + FRAME_SAMPLES,
+            )
+
+    second_session(range(_frames_for_seconds(25.0)))
+    assert buffer.reanchor_count == 1
+    assert buffer.timeline_rate_fit_count == fits_before_reboot, "no fit may straddle the reboot"
+    assert abs(buffer.timeline_mapping.rate_offset_ppb - DRIFT_PPB) <= 2, "the crystal's rate is kept"
+    second_session(range(_frames_for_seconds(25.0), _frames_for_seconds(90.0)))
+    assert buffer.timeline_rate_fit_count > fits_before_reboot
+    assert buffer.timeline_drift_slew_count == 0
+
+
+def test_receipt_time_frames_never_fit_and_break_the_fitted_span() -> None:
+    buffer = _rate_fit_buffer()
+    segment = _frames_for_seconds(20.0)
+    gap = _frames_for_seconds(2.0)
+
+    def append_frames(frames, *, on_packet_time: bool) -> None:
+        for frame in frames:
+            start = frame * FRAME_SAMPLES
+            buffer.append(
+                _packet_ns(frame),
+                np.full(FRAME_SAMPLES, 0.25, dtype=np.float32),
+                start_sample_index=start,
+                end_sample_index=start + FRAME_SAMPLES,
+                timeline_on_packet_time=on_packet_time,
+            )
+
+    append_frames(range(_frames_for_seconds(40.0)), on_packet_time=False)
+    assert buffer.timeline_rate_fit_count == 0
+    start = _frames_for_seconds(40.0)
+    append_frames(range(start, start + segment), on_packet_time=True)
+    append_frames(range(start + segment, start + segment + gap), on_packet_time=False)
+    resumed = start + segment + gap
+    append_frames(range(resumed, resumed + segment), on_packet_time=True)
+    assert buffer.timeline_rate_fit_count == 0, "the receipt-time frames reset the span"
+    append_frames(range(resumed + segment, resumed + _frames_for_seconds(40.0)), on_packet_time=True)
+    assert buffer.timeline_rate_fit_count > 0
+    assert abs(buffer.timeline_mapping.rate_offset_ppb - DRIFT_PPB) <= 2
+
+
 def test_apply_timeline_mapping_retimes_in_place_and_survives_a_reset() -> None:
     buffer = SensorStreamBuffer(RATE_HZ, BUFFER_SECONDS)
     fitted = SampleTimelineMapping(START_NS + 64_000_500, 2 * FRAME_SAMPLES, RATE_HZ, DRIFT_PPB)

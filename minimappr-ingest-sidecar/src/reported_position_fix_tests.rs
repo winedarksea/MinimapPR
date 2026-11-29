@@ -424,3 +424,35 @@ fn firmware_fixture_frames_reach_the_placement_policy() {
         "fixture cases with a section: {cases_with_fix}"
     );
 }
+
+/// Python `test_a_corrupt_fix_is_no_fix_and_never_fails_the_frame`: a fix
+/// outside the globe, or a non-finite one (the decoder JSON nulls it), leaves
+/// the node unplaced by the section instead of failing the frame.
+#[test]
+fn a_corrupt_section_fix_is_no_fix() {
+    let header = json!({"lat": 47.62, "lon": -122.35, "alt_m": 40.0, "position_source": "gps_nmea_uart"});
+    let policy = ReportedPositionFixPolicy {
+        enabled: true,
+        ..ReportedPositionFixPolicy::default()
+    };
+    let out_of_range = json!({"latitude_deg": 91.5, "longitude_deg": -122.35});
+    let fix = reported_node_fix_from_node_context(&node_context(&header, &out_of_range)).unwrap();
+    assert_eq!(effective_reported_fix(&fix, &policy), None);
+
+    let decoded = minimappr_core::binary_frame_sections::ReportedPositionFix {
+        flags: minimappr_core::binary_frame_sections::POSITION_FIX_HAS_FIX_FLAG,
+        latitude_deg: Some(47.62),
+        longitude_deg: Some(f64::NAN),
+        altitude_msl_m: None,
+        hdop: None,
+        horizontal_accuracy_m: None,
+        satellites_used: None,
+        gga_fix_quality: None,
+        baked_heading_deg: None,
+    };
+    let fix =
+        reported_node_fix_from_node_context(&node_context(&header, &decoded.to_json())).unwrap();
+    let section = fix.position_fix_section.as_ref().expect("section kept");
+    assert!(!section.has_fix());
+    assert_eq!(effective_reported_fix(&fix, &policy), None);
+}

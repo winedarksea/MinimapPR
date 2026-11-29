@@ -471,3 +471,7 @@ mod dsp_node_clock_quality_tests;
 #[cfg(test)]
 #[path = "dsp_node_timeline_discipline_tests.rs"]
 mod dsp_node_timeline_discipline_tests;
+
+#[cfg(test)]
+#[path = "dsp_node_timeline_rate_lifecycle_tests.rs"]
+mod dsp_node_timeline_rate_lifecycle_tests;

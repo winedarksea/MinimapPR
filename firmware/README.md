@@ -50,6 +50,16 @@ Used by every Sirith node, on either platform:
 
 `minimap_node_core` is the older PlatformIO-only equivalent, still used by the ESP32 point node.
 
+### Wire sample format and server compatibility
+
+`MMPR_NODECFG_WIRE_SAMPLE_MODE` (`mmpr/NodeConfigWireSampleMode.h`) defaults to `0`, the legacy
+pcm16 frame every server reads. Modes `1` (pcm16 + gain shift + TPDF dither) and `2` (packed
+pcm24le) announce themselves in the MMB3 `0x0040` section, and the `0x0080` position-fix section
+rides on the first frame of a GPS node's batch. **Upgrade the server before flashing mode 1 or 2:**
+a server without the `0x0040` decoder skips the section as unknown, so it reads mode 1 audio
+`2^gain_shift` too loud and mode 2 audio with the wrong byte count (the upload is rejected or
+mis-decoded). An old server skips `0x0080` harmlessly.
+
 ## Sirith Tetrahedral (`nodes/sirith_tetrahedral`)
 
 Four-channel TDM capture from an ADAU7112 on a Pico 2 W (RP2350). The Pico drives `BCLK`/`FSYNC`

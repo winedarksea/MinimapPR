@@ -527,7 +527,10 @@ bool buildFramePayloadParts(
     const AudioFrame& frame,
     const EnvironmentalSample* environment,
     IngestPayloadParts& outParts) {
-  if (frame.interleavedSamples == nullptr) {
+  // JSON frames have no place for the 0x0040 format (gain shift) and both
+  // servers decode their audio as pcm16le only, so a non-legacy format would be
+  // silently mis-scaled or mis-sized. Only the binary MMB3 path carries it.
+  if (frame.interleavedSamples == nullptr || !frame.audioSampleFormat.isLegacy()) {
     return false;
   }
 
@@ -567,8 +570,7 @@ bool buildFramePayloadParts(
   outPayload += ",\"channels\":";
   outPayload += std::to_string(static_cast<unsigned>(frame.channels));
 
-  outPayload += frame.audioSampleFormat.bitsPerSample == 24 ? ",\"encoding\":\"pcm24le\""
-                                                            : ",\"encoding\":\"pcm16le\"";
+  outPayload += ",\"encoding\":\"pcm16le\"";
 
   outPayload += ",\"samples_per_channel\":";
   appendUint64(outPayload, static_cast<uint64_t>(frame.samplesPerChannel));

@@ -217,6 +217,12 @@ int main(int argc, char** argv) {
     if (spec.name == fixture::kLegacyCaseName) {
       check(hex == kLegacyCaseHexFromBaseEncoder, "legacy case byte-identical to BASE encoder");
     }
+    // JSON frames cannot carry the 0x0040 format: only legacy pcm16 may use them.
+    const std::vector<uint8_t> wireBytes = fixture::wireBytesFor(spec.frames.front());
+    const mmpr::AudioFrame frame = fixture::frameFor(spec.frames.front(), 0, wireBytes);
+    mmpr::IngestPayloadParts jsonParts;
+    check(mmpr::buildFramePayloadParts(frame, nullptr, jsonParts) == frame.audioSampleFormat.isLegacy(),
+          spec.name + ": JSON frame encodes only the legacy format");
   }
 
   // The full fixture text is deterministic: a stale or hand-edited fixture fails.

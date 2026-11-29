@@ -225,8 +225,8 @@ static constexpr size_t kWireBytesPerSample = kWireAudioSampleFormat.bytesPerSam
 // ============================================================================
 // The DMA ring, publish queue, publish batch, and HTTP timeout are derived from
 // the audio data rate (channels x sample rate x wire bytes/sample) so a higher rate,
-// more mics, or the pcm24 wire mode
-// mics automatically provisions more buffering -- while always fitting under a
+// more mics, or the pcm24 wire mode automatically provisions more buffering --
+// while always fitting under a
 // fixed RAM ceiling on the Pico 2W (RP2350, 520 KiB SRAM; audio budget capped
 // well below that to leave room for the CYW43/lwIP heap and stacks).
 

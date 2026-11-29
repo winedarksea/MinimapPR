@@ -14,6 +14,10 @@
 //   -DMMPR_NODECFG_WIRE_SAMPLE_MODE=2  packed pcm24le: keeps both floor and AOP,
 //                                      1.5x bytes (4 ch x 32 kHz = 3.07 Mbit/s raw)
 //   -DMMPR_NODECFG_WIRE_GAIN_SHIFT_BITS=N  override the mode's default shift (0-8)
+//
+// Modes 1/2 need a server with the MMB3 0x0040 decoder: an older one skips the
+// section as unknown and mis-scales mode 1 / mis-sizes mode 2. Upgrade the
+// server before flashing them (firmware/README.md).
 
 #include "mmpr/PcmSample.h"
 
