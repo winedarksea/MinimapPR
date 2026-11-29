@@ -108,9 +108,12 @@ class TrackTrajectoryRecorder:
     # -- writer side ----------------------------------------------------------------
 
     async def _periodic_flush(self) -> None:
+        # Exits once nothing is pending (no idle wake-ups); the next record restarts it.
         while not self._closed:
             await asyncio.sleep(self._config.flush_interval_seconds)
             await self.flush()
+            if not self._points and not self._activity.has_changed_intervals():
+                return
 
     async def flush(self) -> None:
         if self._write_lock is None:

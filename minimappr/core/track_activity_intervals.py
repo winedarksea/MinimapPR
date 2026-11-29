@@ -144,6 +144,9 @@ class TrackActivityIntervalAccumulator:
                 if interval.interval_id in unwritten_ids:
                     interval.changed = True
 
+    def has_changed_intervals(self) -> bool:
+        return any(interval.changed for intervals in self._open_by_track.values() for interval in intervals)
+
     def open_interval_count(self) -> int:
         return self._open_count
 

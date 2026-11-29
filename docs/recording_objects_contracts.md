@@ -196,8 +196,12 @@ await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_traje
   `PositionObservationPipeline(..., trajectory_recorder=None)` (public attr `trajectory_recorder`).
 - Hook: `_record_position_outcome` APPLIED branch calls `record_applied_solve(observation=entry.observation,
   track_id=outcome.track_id)`; `drain()` awaits `flush()`; `close()` calls `close()`.
-  Not yet hooked (M8, < 10 lines in `position_observation_pipeline.py`): `_resolve_classified_entry`'s
-  `apply_held_position_with_label` path and track activity from classifications.
+  M8 also records the `apply_held_position_with_label` path and the label-aware `update_with_classification`
+  of a solve whose fix never reached a track, and `track_for_classified_solve` records labelled activity
+  (`record_classified_track_activity`, abstentions skipped).
+- M8 added `range_projection_mode` to `PositionObservation`, `SourceTrajectoryPoint` and the
+  `source_trajectory_points` table (additive column); `core/source_trajectory_query.py`
+  (`StorageSourceTrajectoryQuery`, `live_track_trajectories_for_window`) derives `distance_observed` from it.
 - DAG card `track:site:trajectory_recorder` (column `track`), edges `track:site -> recorder -> rec:site:object_render`.
 
 ## C3: speech contract
