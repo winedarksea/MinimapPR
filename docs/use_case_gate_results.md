@@ -95,25 +95,28 @@ labelled `wave4-integrator-flags-{off,on,soundspeed,ratefit}`.
 
 ## Results
 
-### Before / after by wave (runs through 2026-11-29 UTC)
+### Before / after by wave (final runs 2026-11-29 UTC)
 
 Hand-maintained digest of the JSONs under `bench_results/use_case_gates/`
-(the auto table below keeps only the Wave 0 rows). "Best flags-on" is the best
-run of the wave's candidate flags; "shipped default" is the latest run with
-the defaults in force at the Wave 5 base (only
-`localization_timeline_rate_fit_enabled` flipped; the ladder and E4 do not
-move with it). Package 5D reruns every gate on the final defaults.
+(the auto table below keeps the Wave 0 and final shipped-default rows). "Best
+flags-on" is the best run of the wave's candidate flags; "shipped default" is
+the `final-shipped-defaults` run of every gate on the final main defaults
+(only `localization_timeline_rate_fit_enabled` flipped), run by package 5D at
+`00713de3` (the `+dirty` on its rows is this doc, which the runner edits as it
+records). Every final value equals the wave0 baseline except one gain: Python
+four-bird duplicates fell from 2 to 1.
 
-| Gate (scenario) | Backend | wave0-baseline | Best flags-on (run label) | Shipped default (run label) |
+| Gate (scenario) | Backend | wave0-baseline | Best flags-on (run label) | Shipped default (`final-shipped-defaults`) |
 |---|---|---|---|---|
-| Bird chorus (four_bird_real_audio): recall / swaps / dups | rust_sidecar | 0.00 / 0 / 1 | 0.75 / 0 / 2 (`wave1-review-flags-on`); 0.50 / 0 / 0 (`-final`) | = baseline (Wave 1 flags off) |
-| | python_direct | 0.50 / 0 / 2 | 1.00 / 0 / 1 (`wave1-review-flags-on-2`); 0.75 / 0 / 1 (`-final`) | = baseline |
-| Drone flyby (fast_close 25 m/s): first visible track / one track | rust_sidecar | none / 0 | none in any run (135–289 cadence solves, 0 tracks) | none (`wave2-final`) |
-| | python_direct | none / 0 | 10.96 s / 1, no median interval (`wave3-integrator-flags-on-relative`) | none (`wave2-final`) |
+| Bird chorus (four_bird_real_audio): recall / swaps / dups | rust_sidecar | 0.00 / 0 / 1 | 0.75 / 0 / 2 (`wave1-review-flags-on`); 0.50 / 0 / 0 (`-final`) | 0.00 / 0 / 1 |
+| | python_direct | 0.50 / 0 / 2 | 1.00 / 0 / 1 (`wave1-review-flags-on-2`); 0.75 / 0 / 1 (`-final`) | 0.50 / 0 / 1 |
+| Bird chorus (other four scenes): survey-render recall | both | 0.17–1.0, all PASS | held on every scene | all PASS (sidecar 0.5 / 1.0 / 0.33 / 0.17; Python 0.5 / 1.0 / 0.67 / 0.5) |
+| Drone flyby (fast_close 25 m/s): first visible track / one track | rust_sidecar | none / 0 | none in any run (135–289 cadence solves, 0 tracks) | none / 0 |
+| | python_direct | none / 0 | 10.96 s / 1, no median interval (`wave3-integrator-flags-on-relative`) | none / 0 |
 | Drone flyby (medium_mid, slow_far) | both | none | none in any run | none |
-| Drone flyby (ambient_only): drone tracks | both | 0 | 0 in every run | 0 |
-| Long-range ladder (ladder_full): chips / single shot / howl xnode / startup FT / rain FT/h | rust_sidecar | 0.125 / 0 / 0 / 6 / 0 | **PASS** 0.75 / 2 / 1.0 / 6 / 0 (`wave2-review-v5-impulse-sustained-cadence`) | 0.125 / 0 / 0 / 6 / 0 (`wave4-integrator-flags-ratefit`) |
-| | python_direct | 0 / 0 / 0 / 0 / 60 | 0.75 / 0 / 0.75 / 1 / 180 (`wave2-review-v3-relative-impulse-sustained-cadence`) | 0 / 0 / 0 / 0 / 60 (`wave4-integrator-flags-on`) |
+| Drone flyby (ambient_only): drone tracks | both | 0 | 0 in every run | 0 (PASS) |
+| Long-range ladder (ladder_full): chips / single shot / howl xnode / startup FT / rain FT/h | rust_sidecar | 0.125 / 0 / 0 / 6 / 0 | **PASS** 0.75 / 2 / 1.0 / 6 / 0 (`wave2-review-v5-impulse-sustained-cadence`) | 0.125 / 0 / 0 / 6 / 0 |
+| | python_direct | 0 / 0 / 0 / 0 / 60 | 0.75 / 0 / 0.75 / 1 / 180 (`wave2-review-v3-relative-impulse-sustained-cadence`) | 0 / 0 / 0 / 0 / 60 |
 | Ladder relative trigger: quiet admission / rain FT/h | python_direct | 0 % / 27.7 | 69 % / 73.8 (`wave2-review-flip-candidate-cadence-relative`; bar 69 % / 77) | 0 % / 27.7 |
 | Ladder km triangle (1200 m): bearing fusion off vs on | rust_sidecar | — | identical (PASS both, `wave2-review-km-impulse-sustained-bearing-{off,on}`) | — |
 | | python_direct | — | identical (`wave2-review-km-relative-impulse-sustained-bearing-{off,on}`) | — |
@@ -164,6 +167,26 @@ backends):
 | drone_flyby | gate_drone_flyby_ambient_only | python_direct | real | wave0-baseline | PASS | live_feed_recorder_without_errors 0 == 0; storage_polled 38 > 0; no_drone_track_on_ambient 0 <= 0 | 1198205bda+dirty | 2026-11-28 11:48 | /Users/colincatlin/Documents-NoCloud/MinimapPR/bench_results/use_case_gates/drone_flyby/gate_drone_flyby_ambient_only/20261128T114855Z_python_direct.json |
 | long_range_ladder | ladder_full | rust_sidecar | real | wave0-baseline | FAIL | impulse_chips_admitted 0.125 >= 0.75 FAIL; impulse_startup_false_triggers_30s 6 <= 6; impulse_single_shot_localized_and_clipped 0 >= 1 FAIL; howl_low_snr_cross_node_solve 0 >= 0.75 FAIL; rain_false_triggers_not_above_baseline 0 <= 0 | 1198205bda+dirty | 2026-11-28 12:00 | /Users/colincatlin/Documents-NoCloud/MinimapPR/bench_results/use_case_gates/long_range_ladder/ladder_full/20261128T120030Z_rust_sidecar.json |
 | long_range_ladder | ladder_full | python_direct | real | wave0-baseline | FAIL | relative_trigger_quiet_admission 0 >= 0.69 FAIL; relative_trigger_rain_false_triggers_per_hour 27.7 <= 77; impulse_chips_admitted 0 >= 0.75 FAIL; impulse_startup_false_triggers_30s 0 <= 6; impulse_single_shot_localized_and_clipped 0 >= 1 FAIL; howl_low_snr_cross_node_solve 0 >= 0.75 FAIL; rain_false_triggers_not_above_baseline 60 <= 60 | 1198205bda+dirty | 2026-11-28 12:10 | /Users/colincatlin/Documents-NoCloud/MinimapPR/bench_results/use_case_gates/long_range_ladder/ladder_full/20261128T121053Z_python_direct.json |
+| bird_chorus | four_bird_real_audio | rust_sidecar | real | final-shipped-defaults | FAIL | individual_recall 0 >= 0.75 FAIL; zero_label_swaps 0 <= 0; zero_duplicate_entities 1 <= 0 FAIL; survey_render_recall_not_below_baseline 0.5 >= 0.5 | 00713de32b | 2026-11-29 07:10 | bench_results/use_case_gates/bird_chorus/four_bird_real_audio/20261129T071009Z_rust_sidecar.json |
+| bird_chorus | same_band_trill_pair | rust_sidecar | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 0.5 >= 0.5 | 00713de32b+dirty | 2026-11-29 07:10 | bench_results/use_case_gates/bird_chorus/same_band_trill_pair/20261129T071048Z_rust_sidecar.json |
+| bird_chorus | countersinging_pair | rust_sidecar | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 1 >= 1 | 00713de32b+dirty | 2026-11-29 07:11 | bench_results/use_case_gates/bird_chorus/countersinging_pair/20261129T071128Z_rust_sidecar.json |
+| bird_chorus | three_caller_overlap | rust_sidecar | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 0.333 >= 0.333 | 00713de32b+dirty | 2026-11-29 07:12 | bench_results/use_case_gates/bird_chorus/three_caller_overlap/20261129T071209Z_rust_sidecar.json |
+| bird_chorus | six_caller_chorus | rust_sidecar | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 0.167 >= 0.167 | 00713de32b+dirty | 2026-11-29 07:12 | bench_results/use_case_gates/bird_chorus/six_caller_chorus/20261129T071250Z_rust_sidecar.json |
+| bird_chorus | four_bird_real_audio | python_direct | real | final-shipped-defaults | FAIL | individual_recall 0.5 >= 0.75 FAIL; zero_label_swaps 0 <= 0; zero_duplicate_entities 1 <= 0 FAIL; survey_render_recall_not_below_baseline 0.75 >= 0.75 | 00713de32b+dirty | 2026-11-29 07:15 | bench_results/use_case_gates/bird_chorus/four_bird_real_audio/20261129T071505Z_python_direct.json |
+| bird_chorus | same_band_trill_pair | python_direct | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 0.5 >= 0.5 | 00713de32b+dirty | 2026-11-29 07:16 | bench_results/use_case_gates/bird_chorus/same_band_trill_pair/20261129T071620Z_python_direct.json |
+| bird_chorus | countersinging_pair | python_direct | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 1 >= 1 | 00713de32b+dirty | 2026-11-29 07:17 | bench_results/use_case_gates/bird_chorus/countersinging_pair/20261129T071719Z_python_direct.json |
+| bird_chorus | three_caller_overlap | python_direct | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 0.667 >= 0.333 | 00713de32b+dirty | 2026-11-29 07:18 | bench_results/use_case_gates/bird_chorus/three_caller_overlap/20261129T071824Z_python_direct.json |
+| bird_chorus | six_caller_chorus | python_direct | real | final-shipped-defaults | PASS | survey_render_recall_not_below_baseline 0.5 >= 0.5 | 00713de32b+dirty | 2026-11-29 07:19 | bench_results/use_case_gates/bird_chorus/six_caller_chorus/20261129T071958Z_python_direct.json |
+| drone_flyby | gate_drone_flyby_fast_close | rust_sidecar | real | final-shipped-defaults | FAIL | live_feed_recorder_without_errors 0 == 0; storage_polled 18 > 0; flyby_audible 25 > 0; first_visible_track_latency missing <= 2 FAIL; median_update_interval missing <= 0.75 FAIL; one_track_per_flyby 0 == 1 FAIL | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_fast_close/20261129T073136Z_rust_sidecar.json |
+| drone_flyby | gate_drone_flyby_medium_mid | rust_sidecar | real | final-shipped-defaults | FAIL | live_feed_recorder_without_errors 0 == 0; storage_polled 18 > 0; flyby_audible 25 > 0; first_visible_track_latency missing <= 2 FAIL; median_update_interval missing <= 0.75 FAIL | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_medium_mid/20261129T073136Z_rust_sidecar.json |
+| drone_flyby | gate_drone_flyby_slow_far | rust_sidecar | real | final-shipped-defaults | FAIL | live_feed_recorder_without_errors 0 == 0; storage_polled 18 > 0; flyby_audible 38 > 0; first_visible_track_latency missing <= 2 FAIL; median_update_interval missing <= 0.75 FAIL | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_slow_far/20261129T073136Z_rust_sidecar.json |
+| drone_flyby | gate_drone_flyby_ambient_only | rust_sidecar | real | final-shipped-defaults | PASS | live_feed_recorder_without_errors 0 == 0; storage_polled 18 > 0; no_drone_track_on_ambient 0 <= 0 | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_ambient_only/20261129T073136Z_rust_sidecar.json |
+| drone_flyby | gate_drone_flyby_fast_close | python_direct | real | final-shipped-defaults | FAIL | live_feed_recorder_without_errors 0 == 0; storage_polled 35 > 0; flyby_audible 25 > 0; first_visible_track_latency missing <= 2 FAIL; median_update_interval missing <= 0.75 FAIL; one_track_per_flyby 0 == 1 FAIL | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_fast_close/20261129T073136Z_python_direct.json |
+| drone_flyby | gate_drone_flyby_medium_mid | python_direct | real | final-shipped-defaults | FAIL | live_feed_recorder_without_errors 0 == 0; storage_polled 33 > 0; flyby_audible 25 > 0; first_visible_track_latency missing <= 2 FAIL; median_update_interval missing <= 0.75 FAIL | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_medium_mid/20261129T073136Z_python_direct.json |
+| drone_flyby | gate_drone_flyby_slow_far | python_direct | real | final-shipped-defaults | FAIL | live_feed_recorder_without_errors 0 == 0; storage_polled 24 > 0; flyby_audible 38 > 0; first_visible_track_latency missing <= 2 FAIL; median_update_interval missing <= 0.75 FAIL | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_slow_far/20261129T073136Z_python_direct.json |
+| drone_flyby | gate_drone_flyby_ambient_only | python_direct | real | final-shipped-defaults | PASS | live_feed_recorder_without_errors 0 == 0; storage_polled 18 > 0; no_drone_track_on_ambient 0 <= 0 | 00713de32b+dirty | 2026-11-29 07:31 | bench_results/use_case_gates/drone_flyby/gate_drone_flyby_ambient_only/20261129T073136Z_python_direct.json |
+| long_range_ladder | ladder_full | rust_sidecar | real | final-shipped-defaults | FAIL | impulse_chips_admitted 0.125 >= 0.75 FAIL; impulse_startup_false_triggers_30s 6 <= 6; impulse_single_shot_localized_and_clipped 0 >= 1 FAIL; howl_low_snr_cross_node_solve 0 >= 0.75 FAIL; rain_false_triggers_not_above_baseline 0 <= 0 | 00713de32b+dirty | 2026-11-29 07:42 | bench_results/use_case_gates/long_range_ladder/ladder_full/20261129T074248Z_rust_sidecar.json |
+| long_range_ladder | ladder_full | python_direct | real | final-shipped-defaults | FAIL | relative_trigger_quiet_admission 0 >= 0.69 FAIL; relative_trigger_rain_false_triggers_per_hour 27.7 <= 77; impulse_chips_admitted 0 >= 0.75 FAIL; impulse_startup_false_triggers_30s 0 <= 6; impulse_single_shot_localized_and_clipped 0 >= 1 FAIL; howl_low_snr_cross_node_solve 0 >= 0.75 FAIL; rain_false_triggers_not_above_baseline 60 <= 60 | 00713de32b+dirty | 2026-11-29 07:53 | bench_results/use_case_gates/long_range_ladder/ladder_full/20261129T075338Z_python_direct.json |
 <!-- use-case-gate-results:end -->
 
 ## Owner bench checklist
