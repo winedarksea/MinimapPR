@@ -217,3 +217,18 @@ def test_rejects_clipping_duplicate_names_and_empty_scene(tmp_path):
         write_adm_bwf_file(tmp_path / "c.wav", None, [], SAMPLE_RATE_HZ)
     with pytest.raises(ValueError, match="bits_per_sample"):
         write_adm_bwf_file(tmp_path / "d.wav", None, [quiet], SAMPLE_RATE_HZ, AdmBwfWriterConfig(bits_per_sample=20))
+
+
+def test_chunked_write_round_trips_samples_across_uneven_lengths(tmp_path):
+    """Per-chunk interleaving (chunk not dividing any length) reproduces every sample."""
+    ear_fileio = pytest.importorskip("ear.fileio")
+    bed = _first_order_bed(0.5)
+    longer_object = AdmObjectInput("longer", _tone(700.0, 0.7), [(0.0, 0.7, 30.0, 0.0, 1.0, False)])
+    config = AdmBwfWriterConfig(bits_per_sample=32, write_chunk_frames=997)
+    result = write_adm_bwf_file(tmp_path / "chunked.wav", bed, [longer_object], SAMPLE_RATE_HZ, config)
+    with ear_fileio.openBw64(str(result.output_path)) as reader:
+        frames = reader.read(result.total_frames)
+    assert frames.shape == (len(longer_object.mono_samples), 5)
+    np.testing.assert_allclose(frames[: bed.shape[1], :4], bed.T, atol=1e-6)
+    np.testing.assert_array_equal(frames[bed.shape[1] :, :4], 0.0)
+    np.testing.assert_allclose(frames[:, 4], longer_object.mono_samples, atol=1e-6)
