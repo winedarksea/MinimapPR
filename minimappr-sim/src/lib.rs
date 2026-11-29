@@ -8,7 +8,8 @@
 //! calibration bundles consumable by `minimappr/calibration/bundle.py`.
 //!
 //! Pipeline: `Scenario` (TOML) → `world::plan_world` (all random draws) →
-//! `render::render_world` → `bundle::write_bundle`.
+//! `render::render_world` → `bundle::write_bundle` (optionally with
+//! per-source stems from `render::stems`).
 
 pub mod bundle;
 pub mod physics;
@@ -51,13 +52,27 @@ pub fn render_scenario(
     ))
 }
 
-/// Plan, render and write a calibration bundle zip.
+/// Plan, render and write a calibration bundle zip (mixture only).
 pub fn render_bundle(
     scenario: &Scenario,
     out_path: &Path,
     compression: bundle::BundleCompression,
 ) -> Result<RenderTiming, String> {
+    let options = bundle::BundleWriteOptions {
+        compression,
+        include_source_stems: false,
+    };
+    render_bundle_with_options(scenario, out_path, options)
+}
+
+/// Plan, render and write a calibration bundle zip, optionally with
+/// per-source stems (`bundle::source_stems` documents their layout).
+pub fn render_bundle_with_options(
+    scenario: &Scenario,
+    out_path: &Path,
+    options: bundle::BundleWriteOptions,
+) -> Result<RenderTiming, String> {
     let (plan, rendered, timing) = render_scenario(scenario)?;
-    bundle::write_bundle(out_path, scenario, &plan, &rendered, compression)?;
+    bundle::write_bundle_with_options(out_path, scenario, &plan, &rendered, options)?;
     Ok(timing)
 }

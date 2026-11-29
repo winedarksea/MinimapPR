@@ -1,7 +1,8 @@
 //! Receiver-side chain applied to a rendered acoustic channel (full-scale
 //! units): ambient + self noise → pocket muffling → capsule shadow + mic
 //! response → route-change band-limit → limiter/clip; then per-device
-//! capture dropouts (shared by all channels of a device).
+//! capture dropouts (shared by all channels of a device). Per-source stems
+//! run the same chain stopped before the limiter (`ReceiverChainStage`).
 //!
 //! All stages run fused in ONE pass over the stream (streaming filter
 //! state): a 60 s channel is ~11 MB and per-stage sweeps were memory-bound.
@@ -27,6 +28,30 @@ pub fn soft_knee_limit(sample: f32, limiter: &LimiterConfig) -> f32 {
     }
     let headroom = ceiling - knee;
     sample.signum() * (knee + headroom * ((magnitude - knee) / headroom).tanh())
+}
+
+/// Which part of the receive chain runs. Every stage before the limiter is
+/// linear in its input, so per-source stems taken at a pre-limiter stage sum
+/// (with the noise-only stem) to the pre-limiter mixture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverChainStage {
+    /// The captured mixture: background noise added, limiter/clip applied.
+    FullCapture,
+    /// Linear chain only, no background noise, no limiter (one source's stem).
+    PreLimiterSignalOnly,
+    /// Linear chain with background noise, no limiter (noise stem on silent
+    /// input; the pre-limiter mixture on the full acoustic input).
+    PreLimiterWithBackgroundNoise,
+}
+
+impl ReceiverChainStage {
+    fn includes_background_noise(self) -> bool {
+        !matches!(self, Self::PreLimiterSignalOnly)
+    }
+
+    fn applies_output_limiter(self) -> bool {
+        matches!(self, Self::FullCapture)
+    }
 }
 
 /// A time-gated filter in streaming form: always filtering (continuous
@@ -67,12 +92,18 @@ struct ChainState<'a> {
     capsule: StreamingCascade<'a>,
     electrical_gates: Vec<StreamingGate<'a>>,
     limiter: &'a LimiterConfig,
+    stage: ReceiverChainStage,
 }
 
 impl ChainState<'_> {
     #[inline]
     fn process(&mut self, index: usize, acoustic: f32) -> f32 {
-        let mut value = (acoustic + self.noise.next_sample()) as f64;
+        let summed = if self.stage.includes_background_noise() {
+            acoustic + self.noise.next_sample()
+        } else {
+            acoustic
+        };
+        let mut value = summed as f64;
         for gate in self.acoustic_gates.iter_mut() {
             value = gate.process(index, value);
         }
@@ -81,7 +112,9 @@ impl ChainState<'_> {
             value = gate.process(index, value);
         }
         let value = value as f32;
-        if self.limiter.enabled {
+        if !self.stage.applies_output_limiter() {
+            value
+        } else if self.limiter.enabled {
             soft_knee_limit(value, self.limiter)
         } else {
             value.clamp(-FULL_SCALE_PEAK, FULL_SCALE_PEAK)
@@ -127,6 +160,7 @@ pub fn finish_channel(
     plan: &WorldPlan,
     device_index: usize,
     mic_index: usize,
+    stage: ReceiverChainStage,
 ) {
     let device = &plan.devices[device_index];
     let fs = plan.sample_rate_hz;
@@ -165,6 +199,7 @@ pub fn finish_channel(
                     .map(|g| StreamingGate::new(g, crossfade))
                     .collect(),
                 limiter: &device.limiter,
+                stage,
             }
         })
         .collect();
