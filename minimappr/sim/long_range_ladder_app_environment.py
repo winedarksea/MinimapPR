@@ -37,6 +37,8 @@ PRODUCTION_DEFAULT_SETTING_BY_ENVIRONMENT_VARIABLE: dict[str, str] = {
     "MINIMAPPR_REPORTING_WINDOW_SECONDS": "reporting_window_seconds",
     "MINIMAPPR_CLASSIFICATION_WINDOW_SECONDS": "classification_window_seconds",
     "MINIMAPPR_MAX_SENSOR_BUFFER_SECONDS": "max_sensor_buffer_seconds",
+    # The bridge pins one fusion worker; production runs `fusion_worker_count` (2).
+    "MINIMAPPR_FUSION_WORKER_COUNT": "fusion_worker_count",
 }
 # Room for every detection of a ladder bundle in one listing (observability only).
 DETECTIONS_LISTING_ENVIRONMENT = {"MINIMAPPR_COP_DETECTIONS_MAX_ITEMS": "1000"}

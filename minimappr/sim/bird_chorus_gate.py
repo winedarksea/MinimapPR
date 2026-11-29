@@ -12,7 +12,7 @@ Criteria (Wave 1 flips its bird flags only if they pass):
 * four-bird scene: individual recall >= 0.75, 0 label swaps, 0 duplicates;
 * every scene: survey-render species recall >= its baseline. The baseline is
   ``--survey-baseline`` when given, else the latest recorded
-  ``--baseline-run-label`` (default ``wave0-baseline``) result for the same
+  ``--baseline-run-label`` (default ``final-shipped-defaults``) result for the same
   scene/backend/classifier; with neither, the run is the baseline (threshold
   0, said so in the notes).
 

@@ -144,7 +144,12 @@ def replay_observations(bundle: LadderBundle, result: BundleReplayResult) -> Rep
         return (result.bundle_time_ns(replay_time_ns) - bundle.bundle_start_ns) / NANOSECONDS_PER_SECOND
 
     if result.backend is IngestBackend.RUST_SIDECAR:
-        return sidecar_observations(result.manifests, result.detections, to_bundle_seconds)
+        return sidecar_observations(
+            result.manifests,
+            result.detections,
+            to_bundle_seconds,
+            minimum_localization_confidence=float(result.effective_settings["min_localization_confidence"]),
+        )
     return direct_observations(result.upload_receipts, result.detections, list(bundle.node_positions_m), to_bundle_seconds)
 
 

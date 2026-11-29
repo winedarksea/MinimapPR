@@ -103,6 +103,28 @@ def test_git_stamp_reads_this_checkout() -> None:
     assert isinstance(stamp.dirty, bool)
 
 
+def test_git_stamp_ignores_the_results_document_the_runner_rewrites(tmp_path: Path) -> None:
+    import subprocess
+
+    def git(*arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "gate@example.invalid")
+    git("config", "user.name", "gate")
+    (tmp_path / "docs").mkdir()
+    results_document = tmp_path / "docs" / "use_case_gate_results.md"
+    code_file = tmp_path / "code.py"
+    results_document.write_text("rows\n")
+    code_file.write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "init")
+    results_document.write_text("rows\nnew row\n")
+    assert current_git_stamp(tmp_path).dirty is False
+    code_file.write_text("x = 2\n")
+    assert current_git_stamp(tmp_path).dirty is True
+
+
 def _empty_document(tmp_path: Path) -> Path:
     document = tmp_path / "docs" / "results.md"
     document.parent.mkdir()

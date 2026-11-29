@@ -180,12 +180,16 @@ def settings_snapshot(settings: Any) -> dict[str, Any]:
 
 def current_git_stamp(repository_root: Path = REPOSITORY_ROOT) -> GitStamp:
     """HEAD sha and whether tracked files differ from it. Raises outside a git checkout:
-    an unstamped result could not be traced back to the code that produced it."""
+    an unstamped result could not be traced back to the code that produced it.
+
+    The results document is excluded: the runner itself rewrites it after each
+    result, which would otherwise mark every later row of a run dirty."""
     sha = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=repository_root, check=True, capture_output=True, text=True
     ).stdout.strip()
+    results_document_pathspec = DEFAULT_RESULTS_DOCUMENT.relative_to(REPOSITORY_ROOT).as_posix()
     status = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=no"],
+        ["git", "status", "--porcelain", "--untracked-files=no", "--", ".", f":(exclude){results_document_pathspec}"],
         cwd=repository_root,
         check=True,
         capture_output=True,

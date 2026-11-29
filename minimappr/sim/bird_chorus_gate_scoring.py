@@ -82,7 +82,10 @@ TIMED_LABELS_FEATURE_KEY = "timed_labels"
 DETECTION_CLIP_KIND_FEATURE_KEY = "classifier_clip_kind"
 RUST_MANIFEST_ID_FEATURE_KEY = "rust_manifest_id"
 SURVEY_CLIP_KIND = ClassifierClipKind.SURVEY.value
-DEFAULT_BASELINE_RUN_LABEL = "wave0-baseline"
+# The flags-off run on the final shipped defaults, scored with the current
+# survey-render definition. The wave0-baseline rows used the narrower Wave 0
+# definition (never above the current one), so they set the bar too low.
+DEFAULT_BASELINE_RUN_LABEL = "final-shipped-defaults"
 
 
 @dataclass(frozen=True, slots=True)

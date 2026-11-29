@@ -19,6 +19,7 @@ from minimappr.sim.long_range_admission_criteria import (
     modelled_trigger_flags,
     offline_trigger_noise_metrics,
 )
+from minimappr.config import Settings
 from minimappr.sim.long_range_ladder_app_environment import ladder_app_environment, production_default_environment
 from minimappr.sim.long_range_ladder_config import (
     SOURCE_KIND_HOWL,
@@ -187,10 +188,24 @@ def test_pcm16_wav_bytes_round_trips_through_the_bundle_reader_scale():
 # ---------------------------------------------------------------- scoring
 
 
-def _sidecar_manifest(manifest_type: str, centre_s: float, position, *, cross_node: bool, solve_id: str, attempt="event_trigger_noise_floor_relative"):
+MINIMUM_LOCALIZATION_CONFIDENCE = 0.3
+
+
+def _sidecar_manifest(
+    manifest_type: str,
+    centre_s: float,
+    position,
+    *,
+    cross_node: bool,
+    solve_id: str,
+    attempt="event_trigger_noise_floor_relative",
+    confidence: float = 0.8,
+):
     return {
         "manifest_type": manifest_type,
         "localization": {
+            "resolved_algorithm": "srp_phat",
+            "confidence": confidence,
             "position_m": position,
             "pair_tdoas": [{"ch_a": 0, "ch_b": 4, "is_cross_node": cross_node}],
             "solve_provenance": {
@@ -206,7 +221,8 @@ def _sidecar_manifest(manifest_type: str, centre_s: float, position, *, cross_no
 def test_sidecar_scoring_reads_triggers_cross_node_solves_and_event_clips():
     impulse = _emission("e1", SOURCE_KIND_IMPULSE, (0.0, 1000.0, 3.0), 2.0, 0.03)
     missed = _emission("e2", SOURCE_KIND_IMPULSE, (300.0, 0.0, 3.0), 12.0, 0.03)
-    bundle = _bundle(impulse, missed)
+    demoted = _emission("e3", SOURCE_KIND_IMPULSE, (0.0, -600.0, 3.0), 22.0, 0.03)
+    bundle = _bundle(impulse, missed, demoted)
     arrival = impulse.first_arrival_seconds
     clip_manifest = {
         "manifest_type": "classifier_render",
@@ -217,14 +233,21 @@ def test_sidecar_scoring_reads_triggers_cross_node_solves_and_event_clips():
         _sidecar_manifest("classifier_render", arrival + 0.05, [10.0, 990.0, 3.0], cross_node=True, solve_id="s1"),
         # A scheduled render's solve is neither a trigger nor an event solve.
         _sidecar_manifest("localization_result", missed.first_arrival_seconds, [300.0, 0.0, 3.0], cross_node=False, solve_id="s2", attempt="scheduled_classifier_render"),
+        # Below min_localization_confidence: published by the sidecar, demoted by the app.
+        _sidecar_manifest(
+            "localization_result", demoted.first_arrival_seconds + 0.05, [0.0, -600.0, 3.0], cross_node=True, solve_id="s3", confidence=0.1
+        ),
         clip_manifest,
     ]
-    observations = sidecar_observations(manifests, [], _to_bundle_seconds)
-    assert len(observations.triggers) == 1 and len(observations.solves) == 1
-    first, second = score_emissions(bundle, observations, set(), SCORING)
+    observations = sidecar_observations(
+        manifests, [], _to_bundle_seconds, minimum_localization_confidence=MINIMUM_LOCALIZATION_CONFIDENCE
+    )
+    assert len(observations.triggers) == 2 and len(observations.solves) == 1
+    first, second, third = score_emissions(bundle, observations, set(), SCORING)
     assert first.detected and first.localized and first.cross_node_solve and first.clipped and first.bearing_correct
     assert first.best_bearing_error_deg < 1.0
     assert not (second.detected or second.localized or second.clipped)
+    assert third.detected and not (third.localized or third.cross_node_solve)
 
 
 def test_direct_scoring_reads_triggered_frames_and_localized_detections():
@@ -399,6 +422,8 @@ def test_ladder_environment_restores_shipped_trigger_settings_and_keeps_override
     assert environment["MINIMAPPR_TRIGGER_RMS"] == "0.002"
     assert environment["MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED"] == "true"
     assert float(environment["MINIMAPPR_DEFAULT_TEMPERATURE_C"]) == SIM_ENVIRONMENT["temperature_c"]
+    # The replay bridge pins one fusion worker; the shipped gates run production's count.
+    assert int(environment["MINIMAPPR_FUSION_WORKER_COUNT"]) == Settings().fusion_worker_count
 
 
 def test_cli_helpers_and_quick_config():

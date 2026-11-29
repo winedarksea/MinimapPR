@@ -41,8 +41,15 @@ fn rate_fit_beats_the_nominal_rate_timeline_under_20_ppm_drift() {
     assert_eq!(fitted.drift_slews, 0, "with the fit the slew is only a safety net");
     // A +20 ppm crystal counts fast: its samples are 20 ppm short on packet time.
     assert!((fitted.final_rate_offset_ppb[1] + 19_999).abs() < 500, "{:?}", fitted.final_rate_offset_ppb);
-    // The fit costs nothing when there is no drift to fit.
+    // The fit costs nothing when there is no drift to fit: compared with the
+    // nominal-rate timeline on the same undrifted scene (not the drifted one,
+    // which any timeline beats).
     let undrifted_fitted = no_drift.score(TimelineControlSettings::shipped(true));
     report("no drift, fitted-rate timeline", &undrifted_fitted);
-    assert!(undrifted_fitted.rms_error_s < nominal.rms_error_s);
+    assert!(
+        undrifted_fitted.rms_error_s <= undrifted.rms_error_s,
+        "fit rms {} above the undrifted nominal {}",
+        undrifted_fitted.rms_error_s,
+        undrifted.rms_error_s
+    );
 }

@@ -9,7 +9,7 @@ baseline does not meet Wave 1's bar, so a red gate is expected until then)
 and writes results under pytest's temp dir. Set
 ``MINIMAPPR_BIRD_CHORUS_GATE_ENFORCE=1`` to also fail on any failed criterion
 (Wave 1's flip run). The survey-render baseline is read from
-``bench_results/use_case_gates/bird_chorus/<scene>/`` (``wave0-baseline`` records).
+``bench_results/use_case_gates/bird_chorus/<scene>/`` (``final-shipped-defaults`` records).
 """
 
 from __future__ import annotations

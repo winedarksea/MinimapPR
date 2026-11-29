@@ -47,6 +47,7 @@ from minimappr.sim.replay_tier_scoring import score_detection_tiers
 NANOSECONDS_PER_SECOND = 1_000_000_000
 SECONDS_PER_HOUR = 3600.0
 LOCALIZATION_RESULT_MANIFEST = "localization_result"
+SRP_PHAT_RESOLVED_ALGORITHM = "srp_phat"
 CLASSIFIER_RENDER_MANIFEST = "classifier_render"
 REPORTING_MODALITY_LOCALIZED = "localized"
 SENSOR_NODE_SEPARATORS = (":", "-")
@@ -140,8 +141,22 @@ def _manifest_is_cross_node(manifest: dict) -> bool:
     return len({sensors[index].get("node_id") for index in active if index < len(sensors)}) > 1
 
 
+def _sidecar_solve_is_accepted(localization: dict, minimum_localization_confidence: float) -> bool:
+    # The sidecar publishes every SRP solve, including ones the app then demotes
+    # (low confidence / non-SRP fallback); Python direct only stores accepted ones.
+    # Score both backends on what the app accepts.
+    return (
+        localization.get("resolved_algorithm") == SRP_PHAT_RESOLVED_ALGORITHM
+        and float(localization["confidence"]) >= minimum_localization_confidence
+    )
+
+
 def sidecar_observations(
-    manifests: Sequence[dict], detections: Sequence[dict], to_bundle_seconds: Callable[[int], float]
+    manifests: Sequence[dict],
+    detections: Sequence[dict],
+    to_bundle_seconds: Callable[[int], float],
+    *,
+    minimum_localization_confidence: float,
 ) -> ReplayObservations:
     trigger_node_by_centre_ns: dict[int, str] = {}
     solves_by_id: dict[str, SolveObservation] = {}
@@ -153,7 +168,11 @@ def sidecar_observations(
             centre_ns = int(provenance.get("window_center_time_ns") or 0)
             trigger_node_by_centre_ns.setdefault(centre_ns, str(provenance.get("reporting_node_id") or ""))
             position_m = localization.get("position_m")
-            if manifest.get("manifest_type") == LOCALIZATION_RESULT_MANIFEST and position_m is not None:
+            if (
+                manifest.get("manifest_type") == LOCALIZATION_RESULT_MANIFEST
+                and position_m is not None
+                and _sidecar_solve_is_accepted(localization, minimum_localization_confidence)
+            ):
                 cross_node = _manifest_is_cross_node(manifest)
                 solve_id = str(provenance.get("solve_id") or len(solves_by_id))
                 solves_by_id.setdefault(

@@ -85,6 +85,9 @@ def test_rate_fit_beats_the_nominal_rate_timeline_under_20_ppm_drift() -> None:
     assert fitted.rms_error_ns < nominal.rms_error_ns, (fitted, nominal)
     assert fitted.max_abs_error_ns < nominal.max_abs_error_ns, (fitted, nominal)
     assert fitted.drift_slews == 0, "with the fit the slew is only a safety net"
-    # The fit costs nothing when there is no drift to fit.
+    # The fit costs nothing when there is no drift to fit: compared with the
+    # nominal-rate timeline on the same undrifted scene (not the drifted one,
+    # which any timeline beats).
+    undrifted_nominal = _placement_errors(rate_fit_enabled=False, drift_ppm=0.0)
     undrifted_fitted = _placement_errors(rate_fit_enabled=True, drift_ppm=0.0)
-    assert undrifted_fitted.rms_error_ns < nominal.rms_error_ns
+    assert undrifted_fitted.rms_error_ns <= undrifted_nominal.rms_error_ns, (undrifted_fitted, undrifted_nominal)
