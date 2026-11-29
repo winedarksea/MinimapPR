@@ -36,6 +36,7 @@ from minimappr.core.hass.bridge import HassBridge
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.calibration.pipeline import CalibrationPipeline
 from minimappr.recording_render.pipeline import IamfPipeline
+from minimappr.recording_render.rerender_seam import register_recording_rerender_handler
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.site_origin import load_or_resolve_site_origin
 from minimappr.core.cluster_registry import ClusterRegistry
@@ -160,7 +161,10 @@ def _build_capture_manager(
         artifact_dir=settings.large_artifact_dir,
         iamf_ambi_profile=settings.iamf_ambi_profile,
         object_recording_config=settings.object_recording_config(),
+        onset_clustering_config=settings.onset_srp_clustering_config(),
     )
+    # Module-wide: this builder has no app; the route checks app.state first, then this.
+    register_recording_rerender_handler(iamf_pipeline.rerender)
     calibration_pipeline: CalibrationPipeline | None = None
     if coordinate_frame is not None and environment_provider is not None:
         calibration_pipeline = CalibrationPipeline(

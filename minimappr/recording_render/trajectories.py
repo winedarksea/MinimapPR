@@ -13,7 +13,9 @@ The renderer asks a ``SourceTrajectoryProvider`` for node-local
   in ``TrajectoryProviderResult.track_sources``; nothing is silently dropped
   (skipped tracks are listed in ``notes``).
 * ``InjectedSourceTrajectoryProvider``: fixed trajectories (tests inject ground
-  truth; R13 plugs M7's offline localizer in through the same protocol).
+  truth).
+* ``recording_trajectory_sources``: M7's offline localizer (the default) and the
+  policy that chooses between it and the live tracks.
 
 Site ENU positions become node-local through R5
 (``source_trajectory_from_site_positions``); the listener is the node itself.
@@ -65,13 +67,17 @@ class LiveTrajectorySourceConfig:
             raise ValueError("minimum_contributing_nodes_for_observed_distance must be >= 1")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class TrajectoryRequest:
     node_id: str
     node_pose: NodePose | None
     start_time_ns: int
     end_time_ns: int
     object_recording_config: ObjectRecordingConfig | None = None
+    # The node's render audio (``recording_render.node_render_audio.NodeRenderAudio``) and
+    # capsule geometry: audio-derived providers (the offline localizer) need them.
+    node_audio: Any = None
+    microphone_positions_node_local_m: Any = None
 
 
 @dataclass(frozen=True, slots=True)
