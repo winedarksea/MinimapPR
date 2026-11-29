@@ -110,6 +110,18 @@ def test_malformed_sample_format_sections_are_rejected(payload: bytes) -> None:
         decode_audio_sample_format_section(payload)
 
 
+def test_non_finite_position_fix_floats_decode_as_absent_like_the_rust_json() -> None:
+    import struct
+
+    section = struct.pack("<HddfffBBf", 0x7F, float("nan"), float("inf"), float("nan"), 1.2, float("-inf"), 7, 1, 90.0)
+    fix = decode_position_fix_section(section)
+    assert fix.latitude_deg is None and fix.longitude_deg is None and fix.altitude_msl_m is None
+    assert fix.horizontal_accuracy_m is None
+    assert fix.hdop == pytest.approx(1.2) and fix.satellites_used == 7 and fix.baked_heading_deg == 90.0
+    # Node metadata must stay strict-JSON encodable (sidecar_json_http uses allow_nan=False).
+    json.dumps(fix.as_json(), allow_nan=False)
+
+
 def test_malformed_position_fix_section_is_rejected() -> None:
     with pytest.raises(ValueError):
         decode_position_fix_section(bytes(POSITION_FIX_SECTION_BYTES - 1))

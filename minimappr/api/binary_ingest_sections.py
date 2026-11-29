@@ -13,6 +13,8 @@ calibrated.
 
 from __future__ import annotations
 
+import math
+
 import struct
 from dataclasses import asdict, dataclass
 
@@ -166,15 +168,20 @@ def decode_position_fix_section(payload: bytes) -> ReportedPositionFix:
     def flagged(flag: int, value):
         return value if flags & flag else None
 
+    def flagged_finite(flag: int, value: float) -> float | None:
+        # A non-finite float is absent, as the Rust decoder's JSON (null) says;
+        # NaN in node metadata would also break strict JSON encoders downstream.
+        return value if flags & flag and math.isfinite(value) else None
+
     return ReportedPositionFix(
         flags=flags,
-        latitude_deg=flagged(POSITION_FIX_HAS_FIX_FLAG, latitude),
-        longitude_deg=flagged(POSITION_FIX_HAS_FIX_FLAG, longitude),
-        altitude_msl_m=flagged(POSITION_FIX_HAS_ALTITUDE_FLAG, altitude),
-        hdop=flagged(POSITION_FIX_HAS_HDOP_FLAG, hdop),
-        horizontal_accuracy_m=flagged(POSITION_FIX_HAS_HORIZONTAL_ACCURACY_FLAG, horizontal_accuracy),
+        latitude_deg=flagged_finite(POSITION_FIX_HAS_FIX_FLAG, latitude),
+        longitude_deg=flagged_finite(POSITION_FIX_HAS_FIX_FLAG, longitude),
+        altitude_msl_m=flagged_finite(POSITION_FIX_HAS_ALTITUDE_FLAG, altitude),
+        hdop=flagged_finite(POSITION_FIX_HAS_HDOP_FLAG, hdop),
+        horizontal_accuracy_m=flagged_finite(POSITION_FIX_HAS_HORIZONTAL_ACCURACY_FLAG, horizontal_accuracy),
         satellites_used=flagged(POSITION_FIX_HAS_SATELLITES_USED_FLAG, satellites),
         gga_fix_quality=flagged(POSITION_FIX_HAS_GGA_FIX_QUALITY_FLAG, gga_quality),
-        baked_heading_deg=flagged(POSITION_FIX_HAS_BAKED_HEADING_FLAG, heading),
+        baked_heading_deg=flagged_finite(POSITION_FIX_HAS_BAKED_HEADING_FLAG, heading),
     )
 
