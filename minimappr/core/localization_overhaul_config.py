@@ -51,9 +51,10 @@ DEFAULT_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS = 30.0
 DEFAULT_LOCALIZATION_TIMELINE_STEP_REANCHOR_ENABLED = True
 DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES = 3
 DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION = 0.5
-# Plan 4F: time each node's buffer on its fitted packet-clock rate; off until
-# the 20 ppm drift gate passes (the slew stays as the safety net either way).
-DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED = False
+# Plan 4F: time each node's buffer on its fitted packet-clock rate (the slew
+# stays as the safety net). On since the 4K drift gate: 20 ppm cross-node lag
+# error rms 3050 -> 25 us (Rust), placement rms 2740 -> 4 us (Python).
+DEFAULT_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED = True
 DEFAULT_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED = True
 # Shared with the Python-ingest ``trigger_noise_floor_relative_snr_db`` so both
 # ingest paths admit the same events by default.

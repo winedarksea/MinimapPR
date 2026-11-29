@@ -42,19 +42,23 @@ PYTHON_ONLY_ENVIRONMENT_NAMES = (
 )
 
 
+# Flags flipped on after their gate passed (4K): the fitted-rate timeline.
+FLAGS_ON_BY_DEFAULT = frozenset({RATE_FIT_KEY})
+
+
 def _expected_environment_value(key: str, *, enabled: bool) -> str:
     if key in NUMERIC_KEY_VALUES:
         return repr(NUMERIC_KEY_VALUES[key][1 if enabled else 0])
-    return "true" if enabled else "false"
+    return "true" if enabled or key in FLAGS_ON_BY_DEFAULT else "false"
 
 
-def test_wave4_keys_default_off() -> None:
+def test_wave4_keys_default_off_unless_gated_on() -> None:
     settings = Settings()
     for key in WAVE4_KEYS:
         if key in NUMERIC_KEY_VALUES:
             assert getattr(settings, key) == NUMERIC_KEY_VALUES[key][0], key
         else:
-            assert getattr(settings, key) is False, key
+            assert getattr(settings, key) is (key in FLAGS_ON_BY_DEFAULT), key
 
 
 def test_wave4_keys_are_patchable_grouped_and_restart_listed() -> None:

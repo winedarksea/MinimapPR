@@ -80,6 +80,19 @@ Wave 1 tip as well as after the review (stub classifier):
 0.5). `classifier_event_clip_enabled` causes all but one; without it only the
 server-track `onset_overlap_two_species` median error (0.63 > 0.60 m) still fails.
 
+## Wave 4 integrator (4K) flip decisions (2026-11-28)
+
+Release builds; ladder JSONs under `bench_results/use_case_gates/long_range_ladder/ladder_full/`
+labelled `wave4-integrator-flags-{off,on,soundspeed,ratefit}`.
+
+| Flag | Bar | Result | Default |
+|---|---|---|---|
+| `localization_timeline_rate_fit_enabled` | lag error under 20 ppm drift below the nominal-rate timeline; timeline parity green | Rust (`minimappr-sim-gates` `timeline_rate_fit_drift`): rms 3050 -> 25.1 us, max 5205 -> 54.8 us, 0 slews. Python (`tests/test_timeline_rate_fit_drift_bar.py`, placement error, same jitter): rms 2740 -> 3.6 us. Ladder identical to off on both backends; E4 9/9 with it on | **ON** |
+| `shared_sound_speed_enabled` | parity green; ladder / E4 not worse | Sidecar ladder (only flag changing it): impulse 748 -> 532 m, coyote 686 -> 579 m, howl 254 -> 1003 m (one 20 dB fix each; howl bearing 0.35 -> 0.73 deg). E4 mixed-rate `each_localize_alone` fails 2/2, deterministic: planar and tetra fixes now agree within the 15 m cross-reporter duplicate merge, so the planar detection is merged into the tetra one | off |
+| `classifier_render_f32le_enabled` | predeclared: loud top-1 agreement >= 0.9, mean reference-score delta >= -0.01 at every level | BirdNET passes; YAMNet -70 dB delta -0.0107 (17-clip gate set) | off |
+| `localization_clock_measured_residual_uncertainty_enabled` | none in the plan (Python only) | Python ladder unchanged (no Python ladder detections either way) | off |
+| `reported_position_fix_enabled` | no measurable gate | owner bench item | off |
+
 ## Results
 
 <!-- use-case-gate-results:start -->

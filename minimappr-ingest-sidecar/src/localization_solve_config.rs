@@ -105,7 +105,7 @@ impl Default for LocalizationSolveConfig {
             localization_timeline_step_reanchor_enabled: true,
             localization_timestamp_step_confirm_frames: 3,
             localization_timeline_drift_slew_fraction: 0.5,
-            localization_timeline_rate_fit_enabled: false,
+            localization_timeline_rate_fit_enabled: true,
             localization_trigger_noise_floor_relative_enabled: true,
             localization_trigger_noise_floor_relative_db: 8.0,
             localization_trigger_short_block_excess_enabled: false,
@@ -222,7 +222,7 @@ pub struct LocalizationSolveArgs {
     #[arg(
         long,
         env = "MINIMAPPR_LOCALIZATION_TIMELINE_RATE_FIT_ENABLED",
-        default_value_t = false,
+        default_value_t = true,
         action = clap::ArgAction::Set
     )]
     localization_timeline_rate_fit_enabled: bool,

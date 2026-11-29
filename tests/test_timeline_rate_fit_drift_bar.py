@@ -49,9 +49,10 @@ class PlacementErrorSummary:
 
 
 def _placement_errors(*, rate_fit_enabled: bool, drift_ppm: float) -> PlacementErrorSummary:
-    policy = TimelineDisciplinePolicy.from_settings(Settings())
-    if rate_fit_enabled:
-        policy = replace(policy, rate_fit=TimelineRateFitPolicy())
+    policy = replace(
+        TimelineDisciplinePolicy.from_settings(Settings()),
+        rate_fit=TimelineRateFitPolicy() if rate_fit_enabled else None,
+    )
     buffer = SensorStreamBuffer(SAMPLE_RATE_HZ, BUFFER_SECONDS, policy)
     effective_rate_hz = SAMPLE_RATE_HZ * (1.0 + drift_ppm * 1e-6)
     silence = np.zeros(FRAME_SAMPLES, dtype=np.float32)

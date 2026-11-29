@@ -151,7 +151,12 @@ fn a_negative_step_across_uploads_reanchors_too() {
 
 #[test]
 fn slow_drift_at_20_ppm_for_15_minutes_never_reaches_the_hard_limit() {
-    let config = LocalizationSolveConfig::default();
+    // The slew safety net on the nominal-rate timeline: with the (default-on)
+    // rate fit there is nothing left to slew; that loop is the 4F drift gate.
+    let config = LocalizationSolveConfig {
+        localization_timeline_rate_fit_enabled: false,
+        ..LocalizationSolveConfig::default()
+    };
     let hard_limit_seconds = config.localization_cross_node_max_timeline_residual_seconds;
     let slew_seconds = hard_limit_seconds * config.localization_timeline_drift_slew_fraction;
     let total_frames = frames_for_seconds(DRIFT_RUN_SECONDS);

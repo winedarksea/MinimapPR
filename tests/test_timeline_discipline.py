@@ -159,7 +159,9 @@ def test_slow_drift_at_20_ppm_for_15_minutes_stays_under_the_hard_limit() -> Non
     _, undisciplined_over_limit_after = run(SensorStreamBuffer(DRIFT_RATE_HZ, DRIFT_BUFFER_SECONDS))
     assert undisciplined_over_limit_after is not None and 8.0 < undisciplined_over_limit_after < 9.0
 
-    buffer = _disciplined_buffer(DRIFT_RATE_HZ, DRIFT_BUFFER_SECONDS)
+    # The slew safety net on the nominal-rate timeline; with the (default-on)
+    # rate fit nothing is left to slew (tests/test_timeline_rate_fit*.py).
+    buffer = _disciplined_buffer(DRIFT_RATE_HZ, DRIFT_BUFFER_SECONDS, localization_timeline_rate_fit_enabled=False)
     max_abs_residual_ns, over_limit_after = run(buffer)
     assert over_limit_after is None, "the residual never reaches the 10 ms limit"
     # The windowed median lags the newest frame by half the window.

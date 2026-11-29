@@ -105,8 +105,10 @@ def test_zero_rate_offset_is_the_legacy_buffer_arithmetic() -> None:
             )
 
 
-def test_policy_from_settings_keeps_the_rate_fit_off_by_default() -> None:
-    assert TimelineDisciplinePolicy.from_settings(Settings()).rate_fit is None
+def test_policy_from_settings_follows_the_rate_fit_flag() -> None:
+    # On by default since the 4K drift gate; off restores the nominal-rate timeline.
+    assert TimelineDisciplinePolicy.from_settings(Settings()).rate_fit == TimelineRateFitPolicy()
+    assert TimelineDisciplinePolicy.from_settings(Settings(localization_timeline_rate_fit_enabled=False)).rate_fit is None
     settings = Settings()
     timeline_keys = (
         "localization_cross_node_max_timeline_residual_seconds",
