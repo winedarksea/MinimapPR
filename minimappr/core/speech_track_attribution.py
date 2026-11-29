@@ -92,18 +92,20 @@ class _MergedTrackActivity:
 
 
 def _merge_candidates(candidates: Sequence[SpeechTrackActivityCandidate]) -> list[_MergedTrackActivity]:
-    """Union per track. Geometry precedence is source order (the attributor is
-    given sources most time-accurate first); a solved position from any source
-    beats a bearing-ray point from any source."""
+    """Union per track. Geometry comes from the first candidate (source order:
+    most time-accurate first) that has any: a stored point that says "range
+    unobserved" must not be overridden by the live track's "now" position,
+    which carries no range-observability information."""
     grouped: dict[str, list[SpeechTrackActivityCandidate]] = {}
     for candidate in candidates:
         grouped.setdefault(candidate.track_id, []).append(candidate)
     merged = []
     for track_id, group in grouped.items():
-        position = next((item.position_site_m for item in group if item.position_site_m is not None), None)
-        ray_point = None
-        if position is None:
-            ray_point = next((item.bearing_ray_point_site_m for item in group if item.bearing_ray_point_site_m is not None), None)
+        with_geometry = next(
+            (item for item in group if item.position_site_m is not None or item.bearing_ray_point_site_m is not None), None
+        )
+        position = with_geometry.position_site_m if with_geometry is not None else None
+        ray_point = with_geometry.bearing_ray_point_site_m if with_geometry is not None and position is None else None
         merged.append(
             _MergedTrackActivity(
                 track_id=track_id,

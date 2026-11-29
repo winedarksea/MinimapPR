@@ -12,9 +12,12 @@ one audio-time window:
   speech pipeline runs seconds behind live, so the live snapshot still covers it.
 
 A position is "solved" only when its ``capability_tier`` is in
-``positioned_capability_tiers``; other tiers store a placeholder point along
-the bearing ray (range unobservable), which the attributor turns into a bearing
-from the node instead of a zone-test position.
+``positioned_capability_tiers`` and (stored points) its ``range_projection_mode``
+is observable; otherwise it is a placeholder along the bearing ray (prior /
+far-field range), which the attributor turns into a bearing from the node
+instead of a zone-test position: a fabricated range must never decide a
+capture-policy zone. Live ``TrackState`` carries no range mode, so a live
+position is judged by tier alone (the stored source comes first and wins).
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.core.source_trajectory import SourceTrajectoryPoint, SourceTrajectoryQuery
 from minimappr.object_render.types import ActivityInterval
 
@@ -70,9 +74,13 @@ class SpeechTrackActivitySource(Protocol):
 
 
 def _split_position(
-    position: Vector3, capability_tier: str | None, config: SpeechTrackActivitySourceConfig
+    position: Vector3,
+    capability_tier: str | None,
+    config: SpeechTrackActivitySourceConfig,
+    *,
+    range_observed: bool = True,
 ) -> tuple[Vector3 | None, Vector3 | None]:
-    if capability_tier in config.positioned_capability_tiers:
+    if capability_tier in config.positioned_capability_tiers and range_observed:
         return position, None
     return None, position
 
@@ -113,7 +121,12 @@ class StoredTrackActivitySource:
         for track_id in sorted(intervals_by_track):
             point = nearest_point_by_track.get(track_id)
             position, ray_point = (
-                _split_position((point.x_m, point.y_m, point.z_m), point.capability_tier, self._config)
+                _split_position(
+                    (point.x_m, point.y_m, point.z_m),
+                    point.capability_tier,
+                    self._config,
+                    range_observed=not range_mode_is_unobservable(point.range_projection_mode),
+                )
                 if point is not None
                 else (None, None)
             )
