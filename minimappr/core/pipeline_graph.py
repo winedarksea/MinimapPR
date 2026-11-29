@@ -32,6 +32,7 @@ from ..classifiers.routing import (
 from ..classifiers.birdnet_threshold_set import BIRDNET_V3_MODEL_VERSION
 from ..config import Settings, TrackingConfig
 from ..core.config_groups import EXPOSED_CONFIG_KEYS
+from ..core.recording_objects_pipeline_nodes import add_recording_objects_pipeline_nodes
 from ..core.rules import RuleDef
 from ..core.tracking_mode_config import TrackingMode, TrackingModeConfig
 from ..models import (
@@ -679,6 +680,11 @@ def build_pipeline_graph(
         )
         add_edge(rules_id, hass_id, kind="alert", label="hass")
 
+    add_recording_objects_pipeline_nodes(  # recording objects / trajectory / speech contracts
+        settings=settings, add_node=add_node, add_edge=add_edge, make_param=_param,
+        audio_source_node_ids=[f"src:{node_id}:audio" for node_id in audio_node_ids],
+        track_node_id=track_id, fusion_available=fusion_available,
+    )
     structure_hash = _structure_hash(columns, lanes, graph_nodes, graph_edges)
     return PipelineGraph(
         generated_ns=now_ns,

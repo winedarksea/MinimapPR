@@ -19,6 +19,11 @@ from pydantic import ValidationError
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
 from minimappr.cleanup_policy import CleanupPolicy
+from minimappr.storage.recording_session_store import (
+    RECORDING_SESSION_COLUMNS,
+    RecordingSessionStoreMixin,
+    recording_session_column_values,
+)
 from minimappr.models import (
     ContributorSummary,
     DetectionEvent,
@@ -102,7 +107,7 @@ def _contributor_role_priority(roles: list[str]) -> int:
     return 3
 
 
-class Storage:
+class Storage(RecordingSessionStoreMixin):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._db: aiosqlite.Connection | None = None
@@ -625,6 +630,7 @@ class Storage:
                 "visual_path": "TEXT",
                 "capture_kind": "TEXT NOT NULL DEFAULT 'recording'",
                 "calibration_manifest_path": "TEXT",
+                **RECORDING_SESSION_COLUMNS,  # recording objects contract (C1)
             },
         )
         await self._ensure_columns(
@@ -3202,8 +3208,10 @@ class Storage:
                 session_id, state, stream_key, range_lease_id,
                 start_time_ns, end_time_ns, first_frame_pts_ns,
                     work_dir, video_path, ambix_path, iamf_path, object_path, visual_path, youtube_path,
-                    error, created_ns, capture_kind, calibration_manifest_path
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    error, created_ns, capture_kind, calibration_manifest_path,
+                    raw_store_path, render_status_json, manifest_path, object_count,
+                    render_backend, render_errors_json, stop_reason
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     record.session_id,
@@ -3226,6 +3234,7 @@ class Storage:
                     str(record.calibration_manifest_path)
                     if getattr(record, "calibration_manifest_path", None)
                     else None,
+                    *recording_session_column_values(record),
                 ),
             )
             await self._commit_if_needed(db)

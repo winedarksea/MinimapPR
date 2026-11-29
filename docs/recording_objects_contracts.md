@@ -1,0 +1,137 @@
+# Recording objects + speech foundation: contracts (C1 -> C2 -> C3)
+
+Reference for the Wave 1b/2/3 packages. These contracts are the only things the
+downstream packages need from the shared hot files (`config.py`, `models.py`,
+`main.py`, `storage/db.py`, `core/fusion_node.py`, `core/config_groups.py`,
+`core/pipeline_graph.py`); implementations live in the package-owned modules.
+
+## Settings plumbing (all contracts)
+
+- Each contract declares its keys as `SettingSpec(key, value_type, default, patchable, description)`
+  tuples (`minimappr/core/setting_spec.py`) in its own module.
+- `minimappr/core/recording_objects_settings_registry.py` aggregates them and is
+  referenced once from each hot file:
+  - `Settings.from_env`: `kwargs.update(recording_objects_settings_from_env())` (env var `MINIMAPPR_<KEY>`).
+  - `Settings.__post_init__`: `normalize_recording_objects_setting_types(self)` + `recording_objects_setting_errors(self)`.
+  - `GET /api/v1/config`: `**recording_objects_flat_config_entries(settings)`.
+  - `PATCH /api/v1/config`: `recording_objects_patch_errors(coerced, settings)` (merged-view validation).
+  - `settings_store.CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)` (patchable specs only; Path keys are env-only).
+  - `config_groups.CONFIG_STAGE_GROUPS`: `*RECORDING_OBJECTS_CONFIG_GROUPS` (one non-stage group per contract).
+  - `pipeline_graph.build_pipeline_graph`: `add_recording_objects_pipeline_nodes(...)` (`core/recording_objects_pipeline_nodes.py`).
+- `Settings` still declares each field (slots dataclass); `tests/test_recording_objects_contracts.py`
+  pins every field default to its spec default.
+- Adding a key later = append a `SettingSpec` + the `Settings` field (+ validation in the contract
+  module). No other hot-file edit.
+
+## C1: recording contract
+
+### Settings keys (`minimappr/core/object_recording_config.py`, group `object_recording`)
+
+| Key | Type | Default | Patchable | Meaning |
+|---|---|---|---|---|
+| `object_recording_max_duration_seconds` | float | 300.0 | yes | Session cap; replaces hard-coded 300 s. Routes clamp requests to it; R10 implements auto-stop. |
+| `object_recording_raw_write_through_enabled` | bool | True | yes | Stream raw per-node RF64 + frame timing while recording (R10/R6). |
+| `object_recording_raw_root_dir` | Path | `data/recordings_raw` | no | Raw store root: `<root>/<session_id>/` (calibration-bundle layout). |
+| `object_recording_raw_retention_days` | float | 14.0 | yes | Housekeeping deletes raw stores of finished recording sessions older than this. |
+| `object_recording_rendered_retention_days` | float | 90.0 | yes | Housekeeping deletes whole finished recording sessions (row, work dir, artifacts, raw) older than this. |
+| `object_extraction_stft_size` | int | 1024 | yes | Extractor STFT frame (power of two >= 64). |
+| `object_extraction_stft_hop` | int | 256 | yes | Extractor STFT hop (0 < hop <= size). |
+| `object_extraction_diagonal_loading` | float | 1e-3 | yes | Trace-relative loading of the noise covariance (probe C). |
+| `object_extraction_leak_robust_enabled` | bool | False | yes | Use leak-robust loading. |
+| `object_extraction_leak_robust_diagonal_loading` | float | 3e-2 | yes | Leak-robust trace-relative loading (probe C band 1e-2..1e-1). |
+| `object_extraction_max_nulls` | int | 3 | yes | LCMV null budget (tetra limit 3); excess interferers become `DroppedNull`s. |
+| `object_extraction_postfilter_floor_db` | float | -15.0 | yes | Wiener post-filter gain floor (<= 0 dB). |
+| `object_extraction_activity_fade_ms` | float | 20.0 | yes | Raised-cosine fade at activity-gate edges. |
+| `object_recording_single_node_nominal_distance_m` | float | 10.0 | yes | Distance for single-node objects (`distance_observed=False`). |
+| `object_mixdown_common_gain_db` | float | 0.0 | yes | One gain for bed + all objects in the 3rd-order mixdown. |
+| `object_mixdown_dither_enabled` | bool | True | yes | TPDF dither on PCM quantisation. |
+| `object_mixdown_target_loudness_lufs` | float | -23.0 | yes | Mixdown loudness target. |
+| `object_recording_export_formats` | str (comma list) | `adm,ambix,iamf,stems,trajectories,raw` | yes | Enabled formats (subset of `OBJECT_RECORDING_EXPORT_FORMATS`). |
+| `object_render_backend` | str | `python` | yes | `OBJECT_RENDER_BACKENDS = {"python"}`; R16 adds `rust_sidecar` to that set with its implementation. |
+
+Accessor: `Settings.object_recording_config() -> ObjectRecordingConfig` (frozen):
+
+```python
+ObjectRecordingConfig(max_duration_seconds, raw_write_through_enabled, raw_root_dir: Path,
+    raw_retention_seconds, rendered_retention_seconds, extraction: ObjectExtractionConfig,
+    single_node_nominal_distance_m, mixdown: ThirdOrderMixdownConfig,
+    export_formats: tuple[str, ...], render_backend: str)
+    .format_enabled(export_format) -> bool
+ObjectExtractionConfig(stft_size, stft_hop, diagonal_loading_trace_relative, leak_robust_enabled,
+    leak_robust_diagonal_loading_trace_relative, max_nulls, postfilter_floor_db, activity_fade_ms)
+    .effective_diagonal_loading_trace_relative -> float
+ThirdOrderMixdownConfig(common_gain_db, dither_enabled, target_loudness_lufs)
+```
+
+Constants: `EXPORT_FORMAT_{ADM,AMBIX,IAMF,STEMS,TRAJECTORIES,RAW}`, `OBJECT_RECORDING_EXPORT_FORMATS`,
+`OBJECT_RENDER_BACKEND_PYTHON`, `OBJECT_RENDER_BACKENDS`, `TETRA_MAX_LCMV_NULLS = 3`.
+
+### Session columns (`capture_sessions`, additive `_ensure_columns`)
+
+| Column | Type | `CaptureSessionRecord` field |
+|---|---|---|
+| `raw_store_path` | TEXT | `raw_store_path: Path \| None` |
+| `render_status_json` | TEXT NOT NULL DEFAULT '{}' | `render_status: dict[str, str]` (format -> `RenderStatus` value) |
+| `manifest_path` | TEXT | `manifest_path: Path \| None` |
+| `object_count` | INTEGER | `object_count: int \| None` |
+| `render_backend` | TEXT | `render_backend: str \| None` |
+| `render_errors_json` | TEXT NOT NULL DEFAULT '{}' | `render_errors: dict[str, str]` (format or `"pipeline"` -> error) |
+| `stop_reason` | TEXT | `stop_reason: str \| None` (`CaptureStopReason` value) |
+
+The record is the single source of truth: set fields on the record and call
+`Storage.upsert_capture_session(record)` (INSERT OR REPLACE writes every column).
+Helpers (`minimappr/core/capture_session_rows.py`): `capture_session_record_from_row(row)`,
+`delete_capture_session_rendered_files(row)`, `delete_capture_session_raw_store(row) -> bool`,
+`CAPTURE_SESSION_ARTIFACT_PATH_COLUMNS`. Storage (`storage/recording_session_store.py`, mixin):
+`list_capture_sessions_ended_before(cutoff_ns, *, limit=500) -> list[dict]` (completed/failed only),
+`clear_capture_session_raw_store_path(session_id)`.
+
+Retention: `minimappr/recording_objects_retention.py::run_recording_objects_retention(*, settings, storage, now_ns, dry_run) -> dict`
+runs every housekeeping cycle (`CleanupService.run_housekeeping_cycle`, summary key `recording_objects`).
+Calibration captures are excluded.
+
+### Routes (`minimappr/api/recording_routes.py`, `recording_router`)
+
+Moved from `main.py`, same paths/responses: `POST /api/v1/capture/start`,
+`POST /api/v1/capture/{id}/stop`, `GET /api/v1/capture/{id}/status`, `GET /api/v1/capture`,
+`POST /api/v1/recordings`, `PATCH /api/v1/recordings/{id}/stop`, `GET /api/v1/recordings/{id}`,
+`GET /api/v1/recordings`, `DELETE /api/v1/recordings/{id}`, `GET /api/v1/recordings/{id}/download?format=`.
+Behaviour changes: `_CaptureStartBody.max_duration_s` defaults to the config cap and is clamped to it
+(`resolve_recording_max_duration_seconds(settings, requested) -> float`); DELETE also removes the raw store.
+Support modules: `api/capture_route_support.py` (`capture_pipeline_status/available/unavailable_reason`,
+`build_capture_start_request`, `capture_channel_sensor_ids`, `sensor_ids_from_node_row`),
+`api/ingest_worker_proxy.py` (`ingest_runtime_base_url`, `should_proxy_ingest_to_python_worker`,
+`proxy_json_to_python_worker`), `api/recording_session_views.py` (`session_record_to_recording_session`,
+`capture_state_to_recording_status`, `broadcast_recording_status`). R12 adds downloads/re-render here.
+
+### Types (`minimappr/object_render/types.py`)
+
+Convention: AmbiX ACN/SN3D; listener frame +X front, +Y left, +Z up; azimuth from +X towards +Y;
+time = packet audio time in ns.
+
+- Enums: `RenderStatus{pending,rendering,completed,failed,skipped}`, `CaptureStopReason{operator,max_duration,error}`,
+  `TrajectoryOrigin{offline_onset_localizer,live_track}`, `CovarianceTier{target_silent_frames,
+  target_silent_frames_leak_robust,spatially_white}`, `DroppedNullReason{null_budget_exceeded,too_close_to_target}`.
+- `SourceDirectionSample(time_ns, node_local_azimuth_deg, node_local_elevation_deg, node_local_distance_m,
+  listener_azimuth_deg, listener_elevation_deg, listener_distance_m, distance_observed)`
+- `ActivityInterval(start_ns, end_ns)` half-open, `.overlaps(start_ns, end_ns)`
+- `SourceTrajectory(source_id, track_id | None, node_id, origin, samples, activity_intervals, label=None, label_category=None)`
+- `DroppedNull(interferer_source_id, reason, angular_separation_deg, affected_frame_count)`
+- `ExtractedStem(source_id, track_id, node_id, samples: float32[n], sample_rate_hz, start_time_ns, covariance_tier,
+  nulled_source_ids, dropped_nulls, gain_notes=())`
+- `StemExtractionSummary(source_id, covariance_tier, target_silent_frame_count, target_active_frame_count,
+  diagonal_loading_trace_relative, nulled_source_ids, dropped_nulls, gain_notes=())`
+- `ExtractionReport(node_id, sample_rate_hz, stft_size, stft_hop, stems, residual_bed_mic_domain, notes=())`
+- `ExtractionResult(stems, residual_microphone_signals: float32[channels, n], report)`
+- `RecordingRenderRequest(session_id, listener_node_id, node_ids, start_time_ns, end_time_ns, raw_store_path,
+  work_dir, export_formats, render_backend, config: ObjectRecordingConfig, is_rerender=False)`
+- `RenderedArtifact(export_format, status, path, error=None)`
+- `RecordingRenderResult(session_id, render_backend, object_count, artifacts, manifest_path,
+  extraction_reports=(), trajectories=(), errors={})`, `.render_status_by_format() -> dict[str, str]`
+- Protocols: `MultiSourceExtractor.extract(*, node_id, microphone_signals, sample_rate_hz, start_time_ns,
+  microphone_positions_node_local_m, trajectories) -> ExtractionResult`;
+  `RecordingRenderer.render_backend: str`, `.render(request) -> RecordingRenderResult`.
+
+### DAG
+
+Card `rec:site:object_render` (column `beamform`, lane `site`), edges from every `src:{node}:audio`.

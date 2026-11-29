@@ -83,6 +83,22 @@ class CaptureSessionRecord:
     """Calibration only: node_id → ordered sensor ids captured for that node."""
     calibration_manifest_path: Optional[Path] = None
     """Calibration only: path to the manifest.json produced by CalibrationPipeline."""
+    # --- object recording contract (C1); persisted by Storage.upsert_capture_session.
+    # The record is the single source of truth: set these on the record and upsert
+    # (a separate column UPDATE would be overwritten by the next upsert).
+    raw_store_path: Optional[Path] = None
+    """Root of this session's raw write-through store (<object_recording_raw_root_dir>/<session_id>)."""
+    render_status: dict[str, str] = field(default_factory=dict)
+    """Export format -> ``object_render.types.RenderStatus`` value."""
+    manifest_path: Optional[Path] = None
+    """Session manifest JSON (sources, covariance tiers, dropped nulls, artifacts)."""
+    object_count: Optional[int] = None
+    render_backend: Optional[str] = None
+    """``object_render_backend`` value the session was rendered with."""
+    render_errors: dict[str, str] = field(default_factory=dict)
+    """Export format (or "pipeline") -> error text of a failed render step."""
+    stop_reason: Optional[str] = None
+    """``object_render.types.CaptureStopReason`` value."""
 
 
 @dataclass

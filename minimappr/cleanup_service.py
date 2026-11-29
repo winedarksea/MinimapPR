@@ -21,6 +21,7 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
 )
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.interfaces import StorageBackend
+from minimappr.recording_objects_retention import run_recording_objects_retention
 
 
 _KNOWN_RUNTIME_CACHE_PATHS: tuple[Path, ...] = (
@@ -256,6 +257,9 @@ class CleanupService:
             for audio_path in audio_paths:
                 with contextlib.suppress(OSError):
                     Path(audio_path).unlink(missing_ok=True)
+        recording_objects_summary = await run_recording_objects_retention(
+            settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
+        )
         sqlite_maintenance_due = self._sqlite_maintenance_due(
             effective_now_ns,
             force=force_sqlite_maintenance,
@@ -271,6 +275,7 @@ class CleanupService:
             "partial_cleanup": partial_summary["summary"],
             "retention_cleanup": retention_summary,
             "transcripts_deleted": transcripts_deleted,
+            "recording_objects": recording_objects_summary,
             "sqlite_maintenance": maintenance_summary,
             "sqlite_maintenance_due": sqlite_maintenance_due,
             "sqlite_maintenance_interval_seconds": self._settings.sqlite_maintenance_interval_seconds,

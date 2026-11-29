@@ -17,6 +17,7 @@ added without also being placed in the structured view.
 from __future__ import annotations
 
 from ..models import PipelineStageKind
+from .recording_objects_settings_registry import RECORDING_OBJECTS_CONFIG_GROUPS
 
 # (group_id, title, stage_kind | None, keys) — group_id matches DAG column ids
 # where a stage exists, so `/settings/config#{group_id}` anchors line up.
@@ -419,6 +420,8 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
         ),
     ),
     # --- end Field Mode W3-entity ---
+    # Recording objects / trajectories / speech contract groups (one entry per contract).
+    *RECORDING_OBJECTS_CONFIG_GROUPS,
     (
         "rules_alerts",
         "Rules & Alerts",

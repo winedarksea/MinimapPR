@@ -25,6 +25,13 @@ from minimappr.core.entity_reporting_config import (
 # --- end Field Mode W3-entity ---
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
+from minimappr.core import object_recording_config as object_recording_defaults
+from minimappr.core.object_recording_config import ObjectRecordingConfig, object_recording_config_from_settings
+from minimappr.core.recording_objects_settings_registry import (
+    normalize_recording_objects_setting_types,
+    recording_objects_setting_errors,
+    recording_objects_settings_from_env,
+)
 from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS,
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
@@ -1898,6 +1905,46 @@ class Settings:
     )
     # --- end localization overhaul ---
 
+    # --- recording objects contract (C1) --- meanings: core/object_recording_config.py.
+    # Env/PATCH/flat-config wiring is generated from the specs there
+    # (core/recording_objects_settings_registry.py).
+    object_recording_max_duration_seconds: float = (
+        object_recording_defaults.DEFAULT_OBJECT_RECORDING_MAX_DURATION_SECONDS
+    )
+    object_recording_raw_write_through_enabled: bool = (
+        object_recording_defaults.DEFAULT_OBJECT_RECORDING_RAW_WRITE_THROUGH_ENABLED
+    )
+    object_recording_raw_root_dir: Path = object_recording_defaults.DEFAULT_OBJECT_RECORDING_RAW_ROOT_DIR
+    object_recording_raw_retention_days: float = object_recording_defaults.DEFAULT_OBJECT_RECORDING_RAW_RETENTION_DAYS
+    object_recording_rendered_retention_days: float = (
+        object_recording_defaults.DEFAULT_OBJECT_RECORDING_RENDERED_RETENTION_DAYS
+    )
+    object_extraction_stft_size: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_STFT_SIZE
+    object_extraction_stft_hop: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_STFT_HOP
+    object_extraction_diagonal_loading: float = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_DIAGONAL_LOADING
+    object_extraction_leak_robust_enabled: bool = (
+        object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_LEAK_ROBUST_ENABLED
+    )
+    object_extraction_leak_robust_diagonal_loading: float = (
+        object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_LEAK_ROBUST_DIAGONAL_LOADING
+    )
+    object_extraction_max_nulls: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_MAX_NULLS
+    object_extraction_postfilter_floor_db: float = (
+        object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_POSTFILTER_FLOOR_DB
+    )
+    object_extraction_activity_fade_ms: float = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_ACTIVITY_FADE_MS
+    object_recording_single_node_nominal_distance_m: float = (
+        object_recording_defaults.DEFAULT_OBJECT_RECORDING_SINGLE_NODE_NOMINAL_DISTANCE_M
+    )
+    object_mixdown_common_gain_db: float = object_recording_defaults.DEFAULT_OBJECT_MIXDOWN_COMMON_GAIN_DB
+    object_mixdown_dither_enabled: bool = object_recording_defaults.DEFAULT_OBJECT_MIXDOWN_DITHER_ENABLED
+    object_mixdown_target_loudness_lufs: float = (
+        object_recording_defaults.DEFAULT_OBJECT_MIXDOWN_TARGET_LOUDNESS_LUFS
+    )
+    object_recording_export_formats: str = object_recording_defaults.DEFAULT_OBJECT_RECORDING_EXPORT_FORMATS
+    object_render_backend: str = object_recording_defaults.DEFAULT_OBJECT_RENDER_BACKEND
+    # --- end recording objects contract ---
+
     node_audio_overrides: dict = field(default_factory=dict)
 
     # Persisted UI-set overrides file (sparse YAML). See settings_store.py.
@@ -2448,6 +2495,11 @@ class Settings:
         localization_overhaul_errors = localization_overhaul_setting_errors(self)
         if localization_overhaul_errors:
             raise ValueError("; ".join(localization_overhaul_errors))
+        # --- recording objects + speech contracts --- (core/recording_objects_settings_registry.py)
+        normalize_recording_objects_setting_types(self)
+        recording_objects_errors = recording_objects_setting_errors(self)
+        if recording_objects_errors:
+            raise ValueError("; ".join(recording_objects_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -3631,6 +3683,7 @@ class Settings:
             ),
             # --- end localization overhaul ---
         )
+        kwargs.update(recording_objects_settings_from_env())  # recording objects + speech contracts
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
         kwargs["config_overrides_path"] = overrides_path
@@ -3976,6 +4029,9 @@ class Settings:
     def entity_reporting_config(self) -> EntityReportingConfig:
         return entity_reporting_config_from_settings(self)
     # --- end Field Mode W3-entity ---
+
+    def object_recording_config(self) -> ObjectRecordingConfig:  # recording objects contract (C1)
+        return object_recording_config_from_settings(self)
 
     def fusion_config(self) -> FusionConfig:
         return FusionConfig(

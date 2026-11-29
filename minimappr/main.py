@@ -39,6 +39,16 @@ from minimappr.api.entity_routes import (  # Field Mode W3-entity
     entity_router,
     is_entity_reporting_setting_key,
 )
+from minimappr.api.capture_route_support import (  # recording objects contract (C1)
+    capture_pipeline_status as _capture_pipeline_status,
+    sensor_ids_from_node_row as _sensor_ids_from_node_row,
+)
+from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C1)
+    ingest_runtime_base_url as _ingest_runtime_base_url,
+    proxy_json_to_python_worker as _proxy_json_to_python_worker,
+    should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
+)
+from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
 from minimappr.api.spool_consumer import IngestSpoolConsumer
 from minimappr.api.stream_consumer import IngestStreamConsumer, StreamConsumerConfig
 from minimappr.classifiers.availability import probe_backends
@@ -63,6 +73,10 @@ from minimappr.core.localization_overhaul_config import (
     localization_overhaul_setting_errors,
 )
 from minimappr.core.pipeline_graph import build_pipeline_graph
+from minimappr.core.recording_objects_settings_registry import (
+    recording_objects_flat_config_entries,
+    recording_objects_patch_errors,
+)
 from minimappr.config import (
     FusionConfig,
     IngestSidecarProcessConfig,
@@ -949,77 +963,6 @@ def _build_ingest_sidecar_environment(settings) -> dict[str, str]:
     )
 
 
-def _ingest_runtime_base_url(settings: "Settings") -> str:
-    return settings.ingest_base_url.rstrip("/")
-
-
-def _should_proxy_ingest_to_python_worker(state) -> bool:
-    settings = state.settings
-    return (
-        getattr(settings, "process_role", "combined") == "api"
-        and getattr(settings, "ingest_backend", "python") == "python"
-        and settings.ingest_port != settings.port
-        and os.getenv("MINIMAPPR_INGEST_PORT") is not None
-    )
-
-
-async def _proxy_json_to_python_worker(
-    state,
-    *,
-    method: str,
-    endpoint_path: str,
-    json_body: object | None = None,
-) -> dict | list:
-    settings = state.settings
-    if settings.ingest_port == settings.port:
-        raise HTTPException(
-            status_code=503,
-            detail="Ingest proxy is misconfigured: ingest_port matches API port",
-        )
-    target_url = f"{_ingest_runtime_base_url(settings)}{endpoint_path}"
-    payload = None if json_body is None else json.dumps(json_body).encode("utf-8")
-    headers = {"Content-Type": "application/json"} if payload is not None else {}
-
-    def _request() -> tuple[int, bytes]:
-        request = urllib.request.Request(
-            target_url,
-            data=payload,
-            method=method,
-            headers=headers,
-        )
-        with urllib.request.urlopen(request, timeout=30.0) as response:
-            status = int(getattr(response, "status", 200))
-            return status, response.read()
-
-    try:
-        status, response_payload = await asyncio.to_thread(_request)
-    except urllib.error.HTTPError as exc:
-        detail = exc.reason or "Ingest worker error"
-        error_payload = exc.read()
-        try:
-            parsed = json.loads(error_payload)
-            if isinstance(parsed, dict) and parsed.get("detail"):
-                detail = str(parsed["detail"])
-        except Exception:
-            pass
-        raise HTTPException(status_code=exc.code, detail=detail) from exc
-    except urllib.error.URLError as exc:
-        raise HTTPException(status_code=503, detail=f"Ingest worker unreachable: {exc}") from exc
-
-    if not response_payload:
-        return {}
-    try:
-        decoded = json.loads(response_payload.decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Invalid JSON response from ingest worker") from exc
-    if not isinstance(decoded, (dict, list)):
-        raise HTTPException(status_code=502, detail="Unexpected response shape from ingest worker")
-    if status >= 400:
-        detail = decoded.get("detail") if isinstance(decoded, dict) else "Ingest worker error"
-        raise HTTPException(status_code=status, detail=str(detail or "Ingest worker error"))
-    return decoded
-
-
 async def _proxy_ingest_post(
     state,
     *,
@@ -1073,114 +1016,6 @@ async def _proxy_ingest_post(
     if status >= 400:
         raise HTTPException(status_code=status, detail=str(decoded.get("detail") or "Ingest worker error"))
     return decoded
-
-
-def _capture_pipeline_status(state) -> tuple[bool, str | None]:
-    settings: Settings | None = getattr(state, "settings", None)
-    if settings is None:
-        return False, "Capture is unavailable because runtime settings are not initialized"
-
-    if settings.ingest_backend == "python":
-        if _should_proxy_ingest_to_python_worker(state):
-            return True, None
-        if getattr(state, "audio_buffer", None) is not None:
-            return True, None
-        return False, "Python ingest capture requires the combined process role or a configured ingest worker proxy"
-
-    if settings.ingest_backend != "rust":
-        return False, f"Unsupported ingest backend for capture: {settings.ingest_backend}"
-
-    if getattr(state, "audio_buffer", None) is not None:
-        return True, None
-
-    return (
-        False,
-        "Rust ingest capture currently requires the combined process role so raw audio can be mirrored into the in-memory live buffer before IAMF post-processing",
-    )
-
-
-def _capture_pipeline_available(state) -> bool:
-    return _capture_pipeline_status(state)[0]
-
-
-def _capture_pipeline_unavailable_reason(state) -> str:
-    return _capture_pipeline_status(state)[1] or "Capture pipeline is unavailable"
-
-
-async def _capture_channel_sensor_ids(storage: Storage, stream_key: str) -> list[str]:
-    node_row = await storage.get_node_by_id(stream_key)
-    channel_sensor_ids = _sensor_ids_from_node_row(node_row) if node_row is not None else []
-    if channel_sensor_ids:
-        return channel_sensor_ids
-    return [f"{stream_key}:ch{i}" for i in range(4)]
-
-
-async def _build_capture_start_request(
-    state,
-    *,
-    stream_key: str,
-    work_dir_path: Path,
-    max_duration_s: float,
-    video_source: str | None,
-    libcamera_mode: bool = False,
-    deployment_profile: str = "auto",
-    record_video: bool = True,
-    include_iamf: bool = True,
-    capture_kind: str = "recording",
-) -> CaptureStartRequest:
-    settings: Settings = state.settings
-    storage: Storage = state.storage
-    audio_buffer = getattr(state, "audio_buffer", None)
-
-    if audio_buffer is not None:
-        if capture_kind == "calibration":
-            # Capture every registered audio-capable node through one session
-            # buffer; extraction is per node because sample rates may differ.
-            node_channel_map: dict[str, list[str]] = {}
-            for node in await storage.list_nodes(limit=4096):
-                sensor_ids = _sensor_ids_from_node_row(node)
-                if sensor_ids:
-                    node_channel_map[str(node["id"])] = sensor_ids
-            if not node_channel_map:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Calibration capture requires at least one registered node with sensor offsets",
-                )
-            return CaptureStartRequest(
-                stream_key="calibration",
-                work_dir=work_dir_path,
-                sidecar_url=None,
-                multi_sensor_buffer=audio_buffer,
-                max_duration_s=min(max_duration_s, settings.calibration_max_duration_s),
-                record_video=False,
-                include_iamf=False,
-                capture_kind="calibration",
-                node_channel_map=node_channel_map,
-            )
-        return CaptureStartRequest(
-            stream_key=stream_key,
-            work_dir=work_dir_path,
-            sidecar_url=None,
-            multi_sensor_buffer=audio_buffer,
-            channel_sensor_ids=await _capture_channel_sensor_ids(storage, stream_key),
-            max_duration_s=max_duration_s,
-            video_source=video_source,
-            libcamera_mode=libcamera_mode,
-            deployment_profile=deployment_profile,
-            record_video=record_video,
-            include_iamf=include_iamf,
-        )
-
-    if settings.ingest_backend == "python":
-        raise HTTPException(
-            status_code=503,
-            detail="Python ingest capture requires the combined process role or a configured ingest worker proxy",
-        )
-
-    raise HTTPException(
-        status_code=503,
-        detail=_capture_pipeline_unavailable_reason(state),
-    )
 
 
 def _has_live_ingest_runtime(state) -> bool:
@@ -1364,13 +1199,6 @@ async def _apply_runtime_health_statuses(
             heartbeat_health=heartbeat_health,
             now_ns=now_ns,
         )
-
-
-def _sensor_ids_from_node_row(node: dict) -> list[str]:
-    offsets = node.get("sensor_offsets_m")
-    if not isinstance(offsets, list):
-        return []
-    return [f"{node['id']}:ch{index}" for index in range(len(offsets))]
 
 
 def _fetch_ingest_sidecar_health(port: int, timeout_seconds: float = 0.5) -> dict[str, object] | None:
@@ -1781,6 +1609,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
+app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 
 
 @app.middleware("http")
@@ -3443,6 +3272,7 @@ async def get_config(request: Request) -> dict:
         "fusion_drop_on_backpressure": settings.fusion_drop_on_backpressure,
         "fusion_offline_replay_mode": settings.fusion_offline_replay_mode,
         **localization_overhaul_flat_config_entries(settings),
+        **recording_objects_flat_config_entries(settings),
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -4135,6 +3965,7 @@ async def patch_config(request: Request) -> dict:
     # --- end Field Mode W3-birdnet-cutover ---
     errors.extend(entity_reporting_patch_errors(coerced, settings))  # Field Mode W3-entity
     errors.extend(_localization_overhaul_patch_errors(coerced, settings))
+    errors.extend(recording_objects_patch_errors(coerced, settings))  # recording objects + speech contracts
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:
@@ -6661,510 +6492,6 @@ async def list_cameras():
 
 
 # PTZ camera controls live under each node's effector capability subroutes.
-
-
-# ── Capture API ────────────────────────────────────────────────────────────────
-
-class _CaptureStartBody(BaseModel):
-    stream_key: str
-    max_duration_s: float = 300.0
-    video_source: str | None = None
-    libcamera_mode: bool = False
-    deployment_profile: str = "auto"
-    work_dir: str | None = None
-    capture_kind: str = "recording"
-
-
-@app.post("/api/v1/capture/start")
-async def capture_start(request: Request, body: _CaptureStartBody):
-    state = request.app.state
-    manager: CaptureSessionManager = state.capture_manager
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="POST",
-            endpoint_path="/api/v1/capture/start",
-            json_body=body.model_dump(mode="json"),
-        )
-    if not _capture_pipeline_available(state):
-        raise HTTPException(
-            status_code=503,
-            detail=_capture_pipeline_unavailable_reason(state),
-        )
-
-    work_dir_path = (
-        Path(body.work_dir) if body.work_dir else Path("data/captures")
-    )
-    req = await _build_capture_start_request(
-        state,
-        stream_key=body.stream_key,
-        work_dir_path=work_dir_path,
-        max_duration_s=body.max_duration_s,
-        video_source=body.video_source,
-        libcamera_mode=body.libcamera_mode,
-        deployment_profile=body.deployment_profile,
-        capture_kind=body.capture_kind,
-    )
-    record = await manager.start(req)
-
-    if record.state == CaptureState.FAILED:
-        raise HTTPException(status_code=500, detail=record.error or "capture start failed")
-
-    storage: Storage = state.storage
-    await storage.upsert_capture_session(record)
-    await _broadcast_recording_status(state, record)
-
-    return {
-        "session_id": record.session_id,
-        "state": record.state.value,
-        "stream_key": record.stream_key,
-        "range_lease_id": record.range_lease_id,
-        "start_time_ns": record.start_time_ns,
-    }
-
-
-@app.post("/api/v1/capture/{session_id}/stop")
-async def capture_stop(session_id: str, request: Request):
-    state = request.app.state
-    manager: CaptureSessionManager = state.capture_manager
-    settings: Settings = state.settings
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="POST",
-            endpoint_path=f"/api/v1/capture/{session_id}/stop",
-        )
-    if not _capture_pipeline_available(state):
-        raise HTTPException(
-            status_code=503,
-            detail=_capture_pipeline_unavailable_reason(state),
-        )
-    sidecar_url = "" if settings.ingest_backend == "python" else _ingest_runtime_base_url(settings)
-
-    try:
-        record = await manager.stop(session_id, sidecar_url)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"session {session_id} not found")
-    except ValueError as exc:
-        record = manager.get(session_id)
-        if record is not None and record.state in {
-            CaptureState.AWAITING_FINAL_TRACKS,
-            CaptureState.PROCESSING,
-            CaptureState.COMPLETED,
-            CaptureState.FAILED,
-        }:
-            return {
-                "session_id": record.session_id,
-                "state": record.state.value,
-                "end_time_ns": record.end_time_ns,
-            }
-        raise HTTPException(status_code=409, detail=str(exc))
-
-    storage: Storage = state.storage
-    await storage.upsert_capture_session(record)
-    await _broadcast_recording_status(state, record)
-
-    return {
-        "session_id": record.session_id,
-        "state": record.state.value,
-        "end_time_ns": record.end_time_ns,
-    }
-
-
-@app.get("/api/v1/capture/{session_id}/status")
-async def capture_status(session_id: str, request: Request):
-    state = request.app.state
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="GET",
-            endpoint_path=f"/api/v1/capture/{session_id}/status",
-        )
-    manager: CaptureSessionManager = state.capture_manager
-    record = manager.get(session_id)
-    if record is None:
-        # Fall back to DB for completed / failed sessions that left memory.
-        storage: Storage = state.storage
-        row = await storage.get_capture_session(session_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"session {session_id} not found")
-        return row
-    return {
-        "session_id": record.session_id,
-        "state": record.state.value,
-        "stream_key": record.stream_key,
-        "range_lease_id": record.range_lease_id,
-        "start_time_ns": record.start_time_ns,
-        "end_time_ns": record.end_time_ns,
-        "first_frame_pts_ns": record.first_frame_pts_ns,
-        "ambix_path": str(record.ambix_path) if record.ambix_path else None,
-        "iamf_path": str(record.iamf_path) if record.iamf_path else None,
-        "object_path": str(record.object_path) if record.object_path else None,
-        "visual_path": str(record.visual_path) if record.visual_path else None,
-        "youtube_path": str(record.youtube_path) if record.youtube_path else None,
-        "error": record.error,
-        "created_ns": record.created_ns,
-    }
-
-
-@app.get("/api/v1/capture")
-async def capture_list(request: Request):
-    state = request.app.state
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="GET",
-            endpoint_path="/api/v1/capture",
-        )
-    manager: CaptureSessionManager = state.capture_manager
-    records = manager.list_sessions()
-    return [
-        {
-            "session_id": r.session_id,
-            "state": r.state.value,
-            "stream_key": r.stream_key,
-            "created_ns": r.created_ns,
-            "error": r.error,
-        }
-        for r in records
-    ]
-
-
-# ── Recordings API (Frontend Adapter) ─────────────────────────────────────────
-# Maps the frontend's RecordingSession / RecordingLibraryEntry shapes to the
-# existing CaptureSessionManager and Storage layer.
-
-def _capture_state_to_recording_status(state: CaptureState) -> str:
-    """Map CaptureState to the frontend's RecordingStatus snake_case string."""
-    mapping = {
-        CaptureState.PENDING: "starting",
-        CaptureState.RECORDING: "active",
-        CaptureState.AWAITING_FINAL_TRACKS: "awaiting_final_tracks",
-        CaptureState.PROCESSING: "stopping",
-        CaptureState.COMPLETED: "completed",
-        CaptureState.FAILED: "failed",
-    }
-    return mapping.get(state, "idle")
-
-
-def _session_record_to_recording_session(record: CaptureSessionRecord) -> dict:
-    """Convert a CaptureSessionRecord to the frontend's RecordingSession shape."""
-    started_at_ms = (record.start_time_ns / 1_000_000) if record.start_time_ns else None
-    ended_at_ms = (record.end_time_ns / 1_000_000) if record.end_time_ns else None
-    duration_seconds = None
-    if record.start_time_ns and record.end_time_ns:
-        duration_seconds = (record.end_time_ns - record.start_time_ns) / 1_000_000_000.0
-
-    return {
-        "session_id": record.session_id,
-        "status": _capture_state_to_recording_status(record.state),
-        "listener_node_id": record.stream_key,
-        "include_ambisonics": True,
-        "include_iamf": record.include_iamf,
-        "include_video": record.include_video,
-        "camera_source": None,
-        "started_at_ms": started_at_ms or 0.0,
-        "ended_at_ms": ended_at_ms,
-        "duration_seconds": duration_seconds,
-        "ambisonics_ready": record.ambix_path is not None and record.ambix_path.exists() if record.ambix_path else False,
-        "iamf_ready": record.iamf_path is not None and record.iamf_path.exists() if record.iamf_path else False,
-        "object_ready": record.object_path is not None and record.object_path.exists() if record.object_path else False,
-        "visual_ready": record.visual_path is not None and record.visual_path.exists() if record.visual_path else False,
-        "video_ready": record.youtube_path is not None and record.youtube_path.exists() if record.youtube_path else False,
-        "error_message": record.error,
-    }
-
-
-async def _broadcast_recording_status(state, record: CaptureSessionRecord) -> None:
-    await state.live_hub.broadcast(
-        {
-            "type": "recording_status",
-            "session": _session_record_to_recording_session(record),
-        }
-    )
-
-
-class _StartRecordingBody(BaseModel):
-    listener_node_id: str
-    include_ambisonics: bool = True
-    include_iamf: bool = True
-    include_video: bool = True
-    camera_source: str | None = None
-    capture_kind: str = "recording"
-
-
-@app.post("/api/v1/recordings")
-async def recordings_start(request: Request, body: _StartRecordingBody):
-    """Start a new recording session (frontend adapter).
-
-    Translates the frontend's StartRecordingRequest into a CaptureStartRequest,
-    resolving listener_node_id → stream_key and deriving channel_sensor_ids
-    from the node's sensor_offsets_m.
-    """
-    state = request.app.state
-    manager: CaptureSessionManager = state.capture_manager
-    settings: Settings = state.settings
-    storage: Storage = state.storage
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="POST",
-            endpoint_path="/api/v1/recordings",
-            json_body=body.model_dump(mode="json"),
-        )
-
-    if not _capture_pipeline_available(state):
-        raise HTTPException(
-            status_code=503,
-            detail=_capture_pipeline_unavailable_reason(state),
-        )
-
-    stream_key = body.listener_node_id
-    work_dir_path = Path("data/captures")
-    req = await _build_capture_start_request(
-        state,
-        stream_key=stream_key,
-        work_dir_path=work_dir_path,
-        max_duration_s=(
-            settings.calibration_max_duration_s if body.capture_kind == "calibration" else 300.0
-        ),
-        video_source=body.camera_source,
-        record_video=body.include_video,
-        include_iamf=body.include_iamf,
-        capture_kind=body.capture_kind,
-    )
-
-    record = await manager.start(req)
-    if record.state == CaptureState.FAILED:
-        raise HTTPException(status_code=500, detail=record.error or "capture start failed")
-
-    await storage.upsert_capture_session(record)
-    await _broadcast_recording_status(state, record)
-    return _session_record_to_recording_session(record)
-
-
-@app.patch("/api/v1/recordings/{session_id}/stop")
-async def recordings_stop(session_id: str, request: Request):
-    """Stop an active recording session (frontend adapter)."""
-    state = request.app.state
-    manager: CaptureSessionManager = state.capture_manager
-    settings: Settings = state.settings
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="PATCH",
-            endpoint_path=f"/api/v1/recordings/{session_id}/stop",
-        )
-
-    if not _capture_pipeline_available(state):
-        raise HTTPException(status_code=503, detail=_capture_pipeline_unavailable_reason(state))
-
-    sidecar_url = "" if settings.ingest_backend == "python" else _ingest_runtime_base_url(settings)
-
-    try:
-        record = await manager.stop(session_id, sidecar_url)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"session {session_id} not found")
-    except ValueError as exc:
-        record = manager.get(session_id)
-        if record is not None and record.state in {
-            CaptureState.AWAITING_FINAL_TRACKS,
-            CaptureState.PROCESSING,
-            CaptureState.COMPLETED,
-            CaptureState.FAILED,
-        }:
-            return _session_record_to_recording_session(record)
-        raise HTTPException(status_code=409, detail=str(exc))
-
-    storage: Storage = state.storage
-    await storage.upsert_capture_session(record)
-    await _broadcast_recording_status(state, record)
-    return _session_record_to_recording_session(record)
-
-
-@app.get("/api/v1/recordings/{session_id}")
-async def recordings_get(session_id: str, request: Request):
-    """Get a single recording session status (frontend adapter)."""
-    state = request.app.state
-    manager: CaptureSessionManager = state.capture_manager
-
-    record = manager.get(session_id)
-    if record is not None:
-        return _session_record_to_recording_session(record)
-
-    # Fall back to DB for completed/failed sessions no longer in memory.
-    storage: Storage = state.storage
-    row = await storage.get_capture_session(session_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"session {session_id} not found")
-
-    # Reconstruct a minimal CaptureSessionRecord from the DB row for shape mapping.
-    record = CaptureSessionRecord(
-        session_id=row["session_id"],
-        state=CaptureState(row["state"]),
-        stream_key=row["stream_key"],
-        range_lease_id=row.get("range_lease_id"),
-        start_time_ns=row.get("start_time_ns"),
-        end_time_ns=row.get("end_time_ns"),
-        first_frame_pts_ns=row.get("first_frame_pts_ns"),
-        work_dir=Path(row["work_dir"]),
-        video_path=Path(row["video_path"]) if row.get("video_path") else None,
-        ambix_path=Path(row["ambix_path"]) if row.get("ambix_path") else None,
-        iamf_path=Path(row["iamf_path"]) if row.get("iamf_path") else None,
-        object_path=Path(row["object_path"]) if row.get("object_path") else None,
-        visual_path=Path(row["visual_path"]) if row.get("visual_path") else None,
-        youtube_path=Path(row["youtube_path"]) if row.get("youtube_path") else None,
-        error=row.get("error"),
-        created_ns=row.get("created_ns", 0),
-        capture_kind=row.get("capture_kind") or "recording",
-    )
-    return _session_record_to_recording_session(record)
-
-
-@app.get("/api/v1/recordings")
-async def recordings_list(request: Request):
-    """List all recording sessions (frontend adapter)."""
-    state = request.app.state
-    storage: Storage = state.storage
-    rows = await storage.list_capture_sessions(limit=200)
-
-    results = []
-    for row in rows:
-        started_at_ms = (row["start_time_ns"] / 1_000_000) if row.get("start_time_ns") else None
-        ended_at_ms = (row["end_time_ns"] / 1_000_000) if row.get("end_time_ns") else None
-        duration_seconds = None
-        if row.get("start_time_ns") and row.get("end_time_ns"):
-            duration_seconds = (row["end_time_ns"] - row["start_time_ns"]) / 1_000_000_000.0
-
-        iamf_path = Path(row["iamf_path"]) if row.get("iamf_path") else None
-        ambix_path = Path(row["ambix_path"]) if row.get("ambix_path") else None
-        object_path = Path(row["object_path"]) if row.get("object_path") else None
-        visual_path = Path(row["visual_path"]) if row.get("visual_path") else None
-        youtube_path = Path(row["youtube_path"]) if row.get("youtube_path") else None
-
-        results.append({
-            "session_id": row["session_id"],
-            "started_at_ms": started_at_ms or 0.0,
-            "ended_at_ms": ended_at_ms,
-            "duration_seconds": duration_seconds,
-            "listener_node_id": row["stream_key"],
-            "capture_kind": row.get("capture_kind") or "recording",
-            "ambisonics_available": ambix_path is not None and ambix_path.exists() if ambix_path else False,
-            "iamf_available": iamf_path is not None and iamf_path.exists() if iamf_path else False,
-            "object_available": object_path is not None and object_path.exists() if object_path else False,
-            "visual_available": visual_path is not None and visual_path.exists() if visual_path else False,
-            "video_available": youtube_path is not None and youtube_path.exists() if youtube_path else False,
-            "size_bytes": None,
-            "status": _capture_state_to_recording_status(CaptureState(row["state"])),
-            "error_message": row.get("error"),
-        })
-
-    return results
-
-
-@app.delete("/api/v1/recordings/{session_id}")
-async def recordings_delete(session_id: str, request: Request):
-    """Delete a recording session and its artifacts."""
-    state = request.app.state
-    if _should_proxy_ingest_to_python_worker(state):
-        return await _proxy_json_to_python_worker(
-            state,
-            method="DELETE",
-            endpoint_path=f"/api/v1/recordings/{session_id}",
-        )
-    manager: CaptureSessionManager = state.capture_manager
-    storage: Storage = state.storage
-
-    # If the session is still active, stop it first.
-    record = manager.get(session_id)
-    if record is not None and record.state == CaptureState.RECORDING:
-        settings: Settings = state.settings
-        sidecar_url = "" if settings.ingest_backend == "python" else _ingest_runtime_base_url(settings)
-        try:
-            await manager.stop(session_id, sidecar_url)
-        except (KeyError, ValueError):
-            pass
-
-    # Clean up artifacts from disk.
-    row = await storage.get_capture_session(session_id)
-    if row is not None:
-        work_dir = Path(row["work_dir"]) if row.get("work_dir") else None
-        if work_dir and work_dir.exists():
-            import shutil
-            shutil.rmtree(work_dir, ignore_errors=True)
-
-        for path_key in ("ambix_path", "iamf_path", "object_path", "visual_path", "youtube_path"):
-            artifact_path = row.get(path_key)
-            if artifact_path:
-                p = Path(artifact_path)
-                if p.exists():
-                    p.unlink(missing_ok=True)
-
-    # Remove from in-memory manager.
-    manager._sessions.pop(session_id, None)
-    await storage.delete_large_artifacts_for_session(session_id)
-    await storage.delete_capture_session(session_id)
-
-    return Response(status_code=204)
-
-
-@app.get("/api/v1/recordings/{session_id}/download")
-async def recordings_download(session_id: str, format: str = Query(...), request: Request = None):
-    """Download a recording artifact by format (ambisonics, iamf, video)."""
-    state = request.app.state
-    storage: Storage = state.storage
-
-    row = await storage.get_capture_session(session_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"session {session_id} not found")
-
-    if format == "iamf":
-        path = row.get("iamf_path")
-        if not path or not Path(path).exists():
-            raise HTTPException(status_code=404, detail="IAMF file not available")
-        return FileResponse(
-            path,
-            media_type="application/octet-stream",
-            filename=f"{session_id}_audio.iamf",
-        )
-    elif format == "video":
-        path = row.get("youtube_path")
-        if not path or not Path(path).exists():
-            raise HTTPException(status_code=404, detail="Video file not available")
-        return FileResponse(
-            path,
-            media_type="video/mp4",
-            filename=f"{session_id}_youtube.mp4",
-        )
-    elif format in ("ambisonics", "ambix"):
-        path = row.get("ambix_path")
-        if path and Path(path).exists():
-            return FileResponse(
-                path,
-                media_type="audio/wav",
-                filename=f"{session_id}_ambix.wav",
-            )
-        raise HTTPException(status_code=404, detail="Ambisonics file not available")
-    elif format in ("object", "object-wav", "selected-object"):
-        path = row.get("object_path")
-        if path and Path(path).exists():
-            return FileResponse(
-                path,
-                media_type="audio/wav",
-                filename=f"{session_id}_object.wav",
-            )
-        raise HTTPException(status_code=404, detail="Selected object file not available")
-    elif format in ("visual", "recording-visual"):
-        path = row.get("visual_path")
-        if path and Path(path).exists():
-            return FileResponse(
-                path,
-                media_type="video/mp4",
-                filename=f"{session_id}_visual.mp4",
-            )
-        raise HTTPException(status_code=404, detail="Recording visual not available")
-    else:
-        raise HTTPException(status_code=400, detail=f"Unknown format: {format}. Use ambisonics, object, iamf, visual, or video.")
 
 
 # ── Calibration ground truth + bundle export ──────────────────────────────────

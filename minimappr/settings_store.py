@@ -24,6 +24,8 @@ from typing import Any
 
 import yaml
 
+from minimappr.core.recording_objects_settings_registry import RECORDING_OBJECTS_PATCH_ALLOWLIST
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_OVERRIDES_PATH = Path("data/config.yml")
@@ -419,6 +421,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_coverage_max_pending_per_buffer": int,
     # --- end localization overhaul ---
 }
+# Recording objects + speech contract keys (core/recording_objects_settings_registry.py).
+CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)
 
 
 def config_overrides_path(configured: str | os.PathLike[str] | None = None) -> Path:
