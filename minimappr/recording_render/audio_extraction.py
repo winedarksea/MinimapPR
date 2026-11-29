@@ -26,11 +26,14 @@ from minimappr.core.capture_write_through import CaptureRenderAudioSource
 from minimappr.object_render.cross_node_alignment import NodeTimeQualitySummary
 from minimappr.recording_render.node_render_audio import NodeRenderAudio
 from minimappr.recording_render.raw_store_audio_source import (
+    DEFAULT_RAW_STORE_AUDIO_READ_CONFIG,
     read_node_audio_from_raw_store,
     resolve_raw_store_node_id,
 )
 from minimappr.recording_render.render_types import RecordingSource
 from minimappr.recording_render.sensor_identifiers import _node_id_from_sensor_id
+from minimappr.recording_store.gap_crossfade import apply_gap_crossfades
+from minimappr.recording_store.raw_store_config import GapCrossfadeConfig
 
 RENDER_SCRATCH_DIRECTORY_NAME = "render_scratch"
 
@@ -42,6 +45,7 @@ async def load_session_listener_audio(
     end_ns: int,
     *,
     scratch_dir: Path,
+    gap_crossfade_config: GapCrossfadeConfig = DEFAULT_RAW_STORE_AUDIO_READ_CONFIG.gap_crossfade,
 ) -> tuple[NodeRenderAudio, NodeTimeQualitySummary | None]:
     """The recording node's audio for [start_ns, end_ns] from the source chosen at stop."""
     if record.render_audio_source == CaptureRenderAudioSource.RAW_STORE.value:
@@ -56,13 +60,23 @@ async def load_session_listener_audio(
             end_time_ns=end_ns,
             scratch_dir=scratch_dir,
         )
-    channels, sample_rate_hz, sync_diag = await _extract_from_capture_buffer(record, multi_sensor_buffer, start_ns, end_ns)
+    if record.capture_audio_buffer is None:
+        raise RuntimeError(
+            f"session {record.session_id} was set to render from its in-memory capture, but the capture buffer is gone"
+        )
+    channels, sample_rate_hz, sync_diag, coverage = await asyncio.to_thread(
+        record.capture_audio_buffer.extract_range_with_coverage, record.channel_sensor_ids, start_ns, end_ns
+    )
+    # Lost packets are zeros at their timeline position (the mirror places frames by sample
+    # index / time, never splicing). Report them as holes and fade their edges exactly like
+    # the raw-store reader, so both sources hand the render the same audio and coverage.
+    samples = apply_gap_crossfades(
+        np.asarray(channels, dtype=np.float32), coverage, gap_crossfade_config.fade_samples(int(sample_rate_hz))
+    )
     audio = NodeRenderAudio(
         node_id=_node_id_from_sensor_id(record.stream_key),
-        samples=np.asarray(channels, dtype=np.float32),
-        # The mirror reports coverage per channel only as ratios (sync_diag); it is
-        # complete by construction when this source is chosen.
-        coverage=np.ones(int(channels.shape[1]), dtype=np.bool_),
+        samples=samples,
+        coverage=coverage,
         sample_rate_hz=int(sample_rate_hz),
         start_time_ns=int(start_ns),
         channel_sensor_ids=tuple(record.channel_sensor_ids),

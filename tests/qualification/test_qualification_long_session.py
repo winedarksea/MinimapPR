@@ -186,8 +186,8 @@ def test_thirty_minute_session_renders_without_truncation_and_rerenders(tmp_path
         with capsys.disabled():
             print("\nR15 long session:", json.dumps(measured, indent=1, default=str))
         assert all(frames == total_samples for frames in lengths.values()), lengths
-        if session.render_audio_source == "raw_store":  # the raw store marks lost frames (R6); see report for the mirror
-            assert measured["uncovered_samples"] == lost[0] * FRAME_SAMPLES
+        # Both sources (raw store and in-memory mirror) report lost packets as uncovered holes.
+        assert measured["uncovered_samples"] == lost[0] * FRAME_SAMPLES
         assert session.object_count >= len(BIRDS), manifest.notes
         assert rerender["object_count"] == session.object_count
         assert {a["status"] for a in rerender["artifacts"].values()} == {"completed"}

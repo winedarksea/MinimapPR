@@ -389,6 +389,17 @@ class ChunkedCaptureSessionBuffer:
         start_ns: int,
         end_ns: int,
     ) -> tuple[np.ndarray, int, dict]:
+        channels, sample_rate_hz, sync_diag, _coverage = self.extract_range_with_coverage(sensor_ids, start_ns, end_ns)
+        return channels, sample_rate_hz, sync_diag
+
+    def extract_range_with_coverage(
+        self,
+        sensor_ids: list[str],
+        start_ns: int,
+        end_ns: int,
+    ) -> tuple[np.ndarray, int, dict, np.ndarray]:
+        """``extract_range`` plus the per-sample coverage mask (True only where every channel
+        received a packet). Lost packets are zeros at their timeline position, never spliced."""
         completeness = self.in_memory_completeness()
         if not completeness.complete:
             raise IncompleteInMemoryCaptureError(completeness.describe() + "; render from the raw store")
@@ -462,4 +473,5 @@ class ChunkedCaptureSessionBuffer:
             "channel_coverage_ratios": channel_coverage_ratios,
             "coverage_warnings": coverage_warnings,
         }
-        return channels, sample_rate_hz, sync_diag
+        all_channels_covered = np.logical_and.reduce(np.vstack(aligned_coverages), axis=0)
+        return channels, sample_rate_hz, sync_diag, all_channels_covered
