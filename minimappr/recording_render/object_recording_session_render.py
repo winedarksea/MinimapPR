@@ -28,6 +28,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from minimappr.core.object_recording_config import EXPORT_FORMAT_RAW
 from minimappr.object_render.extractor_tuning import LcmvExtractorTuning
 from minimappr.object_render.types import RecordingRenderRequest, RecordingRenderResult
 from minimappr.recording_render.artifacts import PIPELINE_RENDER_ERROR_KEY
@@ -157,14 +158,18 @@ async def render_object_recording(
     extraction_report = single.extraction_report
     del single  # drops the in-RAM microphone-domain residual before the exports run
     logger.info("[%s] exporting %s", tag, ",".join(request.export_formats))
+    export_formats = request.export_formats
+    if request.is_rerender and request.config.format_enabled(EXPORT_FORMAT_RAW) and EXPORT_FORMAT_RAW not in export_formats:
+        export_formats += (EXPORT_FORMAT_RAW,)  # the re-render's input: its manifest still references it
     exports = await export_rendered_scene(
         scene,
         exports_dir=exports_dir,
         scratch_dir=scratch_dir,
-        export_formats=request.export_formats,
+        export_formats=export_formats,
         mixdown_config=request.config.mixdown,
         raw_store_path=request.raw_store_path,
         config=settings.exports,
+        omit_unrequested=request.is_rerender,
     )
     notes = [*trajectory_result.notes, *multi.notes, *exports.notes]
     render_context = {

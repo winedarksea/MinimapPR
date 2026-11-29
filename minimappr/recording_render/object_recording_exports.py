@@ -103,7 +103,10 @@ async def export_rendered_scene(
     mixdown_config: ThirdOrderMixdownConfig,
     raw_store_path: Path | None,
     config: ObjectRecordingExportConfig = ObjectRecordingExportConfig(),
+    omit_unrequested: bool = False,
 ) -> SceneExportOutcome:
+    """``omit_unrequested``: a partial re-render leaves formats it did not run out of the outcome
+    (their previous status and manifest entry are kept) instead of reporting them skipped."""
     exports_dir.mkdir(parents=True, exist_ok=True)
     paths = export_file_paths(exports_dir, scene.session_id)
     outcome = SceneExportOutcome()
@@ -176,6 +179,8 @@ async def export_rendered_scene(
         return Path(raw_store_path)
 
     outcome.artifacts[EXPORT_FORMAT_RAW] = await run_export_stage(EXPORT_FORMAT_RAW, EXPORT_FORMAT_RAW in wanted, raw)
+    if omit_unrequested:
+        outcome.artifacts = {name: artifact for name, artifact in outcome.artifacts.items() if name in wanted}
     return outcome
 
 
