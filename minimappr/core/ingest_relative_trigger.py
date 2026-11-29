@@ -32,10 +32,10 @@ does. The floor itself always follows the whole-frame level. Same semantics as
 itself is ``core/short_block_excess_decision.py`` (use-case plan 2A):
 ``observe_with_decision`` reports it separately, so the impulse family
 (``core/impulse_detector_family.py``) can open on it alone; its fluctuation
-allowance is seeded by a running mean during warm-up (see that module), and
-so is the frame allowance (``mean_excess_db``): from 0 dB on the 20 s rise
-constant it let rain's frame peaks meet a bare ``snr_db`` bar for tens of
-seconds after a (re)start.
+allowance is seeded by a running mean during warm-up (see that module). The
+frame allowance (``mean_excess_db``) is deliberately not seeded: seeding it cut
+cold-start rain triggers (gate rain scene 600 -> 180/h) but halved the
+sidecar's fixes on a drone flying past right after start (Wave 2 review, 7 -> 3).
 
 O(1) per frame, no I/O, no per-frame allocation beyond Python floats: safe on
 the ingest hot path (``peak_short_block_rms`` is one O(N) numpy pass).
@@ -72,8 +72,6 @@ class _NodeFloorState:
     observed_seconds: float = 0.0
     # Slow mean of max(level - floor, 0) over non-triggering frames (fluctuation scale).
     mean_excess_db: float = 0.0
-    # Seconds of frames fed into ``mean_excess_db`` (warm-up seeding).
-    excess_fed_seconds: float = 0.0
     # Same, for the loudest short block (only fed when the caller passes one).
     mean_short_block_excess_db: float = 0.0
     # Seconds of frames fed into ``mean_short_block_excess_db`` (warm-up seeding).
@@ -197,10 +195,9 @@ class NoiseFloorRelativeTrigger:
         # Each allowance learns from the frames its own test did not fire on: a
         # frame where only a short block fired is still quiet for the frame
         # statistic (skipping it let measuring blocks alone, impulse family on,
-        # lower the broadband bar in rain: offline 76.9 -> 80/h).
+        # move the broadband bar).
         if not frame_triggered:
-            state.excess_fed_seconds += step_seconds
-            excess_smoothing = bootstrapped_excess_smoothing(step_seconds, config.rise_seconds, state.excess_fed_seconds)
+            excess_smoothing = one_pole_smoothing(step_seconds, config.rise_seconds)
             state.mean_excess_db += excess_smoothing * (max(excess_db, 0.0) - state.mean_excess_db)
         if not (frame_triggered or (short_block is not None and short_block.fired)):
             if short_block is not None:
