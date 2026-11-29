@@ -63,6 +63,13 @@ class SpeechSegmentScannerTuning:
     overrun_tolerance_ms: float = 5.0
     executor_worker_threads: int = 1
     pin_audio_at_onset: bool = True
+    # A node whose audio stops advancing for this long (wall clock) while it
+    # holds pins is flushed: waiting utterances go out with whatever post-roll
+    # exists and the open run is dropped. Without it, a node going offline
+    # mid-utterance keeps its pin until the buffer's 5 min TTL floor, and while
+    # any pin is older than the ring the buffer grows for EVERY sensor, making
+    # each ingest append O(buffer) (see ``MultiSensorBuffer.pin``).
+    stalled_node_pin_release_seconds: float = 10.0
 
 
 @dataclass(slots=True)
@@ -82,6 +89,7 @@ class NodeScanCounters:
     sink_errors: int = 0
     utterances_emitted: int = 0
     pins_released_discarded_run: int = 0
+    stalled_node_flushes: int = 0
 
     def as_dict(self) -> dict[str, float | int]:
         values: dict[str, float | int] = {name: getattr(self, name) for name in self.__slots__}
@@ -98,6 +106,7 @@ class _NodeScanState:
     cursor_ns: int | None = None
     open_pin_id: str | None = None
     open_pin_onset_ns: int | None = None
+    last_audio_progress_monotonic: float | None = None
     # Closed utterances waiting until their post-roll has been read.
     waiting_for_post_roll: list[SpeechUtterance] = field(default_factory=list)
     counters: NodeScanCounters = field(default_factory=NodeScanCounters)
@@ -231,7 +240,9 @@ class SpeechSegmentScanner:
         counters.polls += 1
         read = await self._read_new_audio(state)
         if read is None:
+            await self._flush_pins_if_node_stalled(node_id, state)
             return
+        state.last_audio_progress_monotonic = time.monotonic()
         samples, sample_rate_hz, window_start_ns, read_end_ns = read
         loop = asyncio.get_running_loop()
         try:
@@ -373,6 +384,23 @@ class SpeechSegmentScanner:
                     self._buffer.unpin(utterance.buffer_pin_id)
                 continue
             state.counters.utterances_emitted += 1
+
+    async def _flush_pins_if_node_stalled(self, node_id: str, state: _NodeScanState) -> None:
+        if state.open_pin_id is None and not state.waiting_for_post_roll:
+            return
+        if state.last_audio_progress_monotonic is None:
+            return
+        if time.monotonic() - state.last_audio_progress_monotonic < self._tuning.stalled_node_pin_release_seconds:
+            return
+        state.counters.stalled_node_flushes += 1
+        logger.info("speech VAD: node %s audio stalled; flushing its pinned utterances", node_id)
+        # The open run cannot be closed without audio; drop it (counted) rather than hold its pin.
+        self._segmenter.reset(node_id)
+        self._release_open_pin(state)
+        # Post-roll will never arrive: emit with the audio the buffer has (the sink owns the pins).
+        if state.waiting_for_post_roll:
+            latest_clip_end_ns = max(utterance.clip_end_ns for utterance in state.waiting_for_post_roll)
+            await self._emit_utterances_with_post_roll_read(state, latest_clip_end_ns)
 
     def _forget_node(self, node_id: str) -> None:
         state = self._nodes.pop(node_id, None)
