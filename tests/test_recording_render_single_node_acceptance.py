@@ -1,7 +1,8 @@
 """Single-node recording render acceptance (plan acceptance 1-3), simulation only.
 
 Scenes come from M5's catalog rendered by ``minimappr-sim --stems`` (real field clips, one
-Sirith tetra, open air with a ground reflection). Ground-truth trajectories are injected
+Sirith tetra, open air with a ground reflection; plus M6's reverberant shoebox room for the
+reverberant SIR floor). Ground-truth trajectories are injected
 (the renderer's trajectory source is a seam; R13 plugs the offline localizer in).
 
 The extractor's stems estimate the source pressure at the capsule centroid. Scoring compares
@@ -63,6 +64,9 @@ class SingleNodeAcceptance:
     minimum_stem_sir_db: float = 20.0
     minimum_stem_si_sdr_db: float = 10.0
     minimum_sir_gain_over_delay_and_sum_db: float = 15.0
+    # Reverberant scene: SIR only (the reverberant reference image makes SI-SDR a
+    # dereverberation score, which the extractor does not attempt).
+    minimum_reverberant_stem_sir_db: float = 10.0
     # Fidelity: one-third-octave bands, H1 transfer estimate stem/true reference image.
     fidelity_source_id: str = "scta-1"
     fidelity_low_hz: float = 1000.0
@@ -245,11 +249,26 @@ def test_two_birds_at_least_30deg_apart_meet_separation_acceptance(scene_loader,
         assert entries[source_id]["direction_provenance_counts"]["no_sample_in_activity_interval"] == 0
 
 
-def test_reverberant_two_birds_separation_pending() -> None:
-    scene = scene_by_id(ACCEPTANCE.reverberant_scene_id)
-    if scene.is_renderable:
-        pytest.fail(f"{scene.scene_id} is renderable now: add the reverberant SIR >= 10 dB acceptance here")
-    pytest.skip(f"reverberant acceptance (SIR >= 10 dB) pending: {scene.pending_reason}")
+def test_reverberant_two_birds_meet_the_reverberant_sir_floor(scene_loader, record_property) -> None:
+    """Plan acceptance 1, reverberant scene: stem SIR >= 10 dB in 2-8 kHz (M6 shoebox room)."""
+    scene_id = ACCEPTANCE.reverberant_scene_id
+    if not scene_by_id(scene_id).is_renderable:
+        pytest.fail(f"{scene_id} is not renderable: {scene_by_id(scene_id).pending_reason}")
+    reverberant_scene = scene_loader(scene_id)
+    truth = reverberant_scene.rendered.ground_truth
+    render = _render(reverberant_scene, reverberant_scene.rendered.mixture, truth.scored_source_ids)
+    estimates = {
+        rendered.source_id: _stem_at_reference_microphone(reverberant_scene, rendered.stem.samples, rendered.source_id)
+        for rendered in render.objects
+    }
+    results = evaluate_source_estimates(
+        truth.stem_bundle, truth.node_id, estimates, scene_id, "r8_lcmv",
+        REFERENCE_CHANNEL, SeparationMetricConfig().with_band(ACCEPTANCE.separation_band),
+    ).results
+    assert {result.source_id for result in results} == set(truth.scored_source_ids)
+    for result in results:
+        record_property(f"{result.source_id}_reverberant_sir_db", round(result.sir_db, 2))
+        assert result.sir_db >= ACCEPTANCE.minimum_reverberant_stem_sir_db, (result.source_id, result)
 
 
 def _third_octave_transfer_db(true_reference, estimate, noise, sample_rate_hz):
