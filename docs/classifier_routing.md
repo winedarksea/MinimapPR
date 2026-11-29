@@ -19,8 +19,8 @@ raises with a migration message if either is still present/set).
 
 - **`classifiers`**: named backend instances (`yamnet`, `birdnet`, `drone_head`, `stt`).
 - **`contexts`**: which classifiers run, always, for a given audio context
-  (`detection_trigger`, `localized_render`, `omni_continuous`; Field Mode
-  phones add `field_phone`, see [classifier_routing_field_phone.md](classifier_routing_field_phone.md)). Every member in
+  (`detection_trigger`, `localized_render`, `omni_continuous`,
+  `continuous_clip`; Field Mode phones add `field_phone`, see [classifier_routing_field_phone.md](classifier_routing_field_phone.md)). Every member in
   `run` executes on that context's audio — this is how BirdNET runs "always on",
   not chained behind YAMNet.
 
@@ -29,6 +29,10 @@ RMS/cooldown admission gate, not a model-inference context. YAMNet and BirdNET
 run on `localized_render` (the beamformed track render); BirdNET and
 `t3t4_alarm` run on `omni_continuous`. Operators can add YAMNet to `omni_continuous` in their
 routing JSON when that trade-off is desired.
+
+`continuous_clip` classifies continuous-source clips (see
+[Continuous-source clips](#continuous-source-clips-fast-drone-label)); the shipped
+default runs YAMNet only, so the drone head rides it.
 
 `omni_continuous` uses a normalized sum of each node's synchronized microphone
 windows and RMS-gates that mix before inference. The default minimum RMS is
@@ -49,6 +53,37 @@ stops one noisy frame in a long render window from relabeling the whole clip.
 Both knobs are overridden at runtime by `MINIMAPPR_DRONE_HEAD_MIN_CONFIDENCE` /
 `MINIMAPPR_DRONE_HEAD_MIN_FRAME_FRACTION` (the Settings values always win over
 the JSON).
+
+`min_winning_frame_count` (shipped `2`, backend default `1`) is the short-clip
+rule. The class must also win that many frames, capped at the clip's frame
+count. YAMNet gives a 2 s clip only 4 frames (0.96 s patches every 0.48 s).
+There, the 0.2 fraction lets a single frame label the clip. Long clips are
+unchanged: a 30 s survey has 62 frames, and the fraction already asks for 13 of
+them. A phone's 3 s window has 6 frames, where the fraction already asks for 2,
+so phones are unchanged too. Override it with `drone_head_min_winning_frame_count`.
+The table below shows the rule measured on `drone_dataset/wav`.
+`python -m minimappr.sim.drone_head_short_clip_benchmark` prints it. The table
+uses 400 short clips and 30 survey clips per set. The head was trained on this
+data, so treat the numbers as optimistic. Drone sets show recall. Ambient sets
+show the false-positive rate. `other` is coyote or any other positive class.
+
+| Clip set (frames) | fraction only (k=1) | short-clip rule (k=2) |
+|---|---|---|
+| drone, 2 s (4) | 0.993 | 0.917 |
+| ambient, 2 s (4) | drone 0.005, other 0.040 | drone 0.000, other 0.018 |
+| drone in ambient 0 dB, 2 s | 0.395 | 0.165 |
+| drone in ambient -6 dB, 2 s | 0.170 | 0.028 |
+| drone in ambient -12 dB, 2 s | 0.065 | 0.003 |
+| drone, 30 s survey (62) | 1.000 | 1.000 |
+| ambient, 30 s survey | 0.000 | 0.000 |
+| 6 s drone pass at 0 dB inside a 30 s survey | 0.000 | 0.000 |
+
+A larger sample (3300 ambient clips) gave a drone false-positive rate of 0.8 %
+with k=1 and 0.1 % with k=2. A continuous clip runs every 2 s while the cadence
+is open, so k=1 would label about 14 false drones per open hour of ambient
+noise. The rule costs recall on faint clips. Repeated clips over a pass win
+some of it back. The survey cannot label a short pass at all, as the last row
+shows.
 - **`triggers`**: side-effect hooks evaluated by `FusionNode`/the omni scanner,
   not inside classifiers. Currently only `speech_capture`, fired when a member's
   score map contains the given label above `min_confidence` (checked against
@@ -58,6 +93,38 @@ the JSON).
 Missing an **optional** backend (birdnet, moonshine) drops that member with one
 INFO log. Missing a **required** backend (yamnet, or a drone-head model file on
 a non-trimmed install) raises at startup with a remediation message.
+
+## Continuous-source clips (fast drone label)
+
+A continuous-source cadence solve (plan 2D) updates a track every 0.5 s while a
+sustained trigger is open. Without a clip, nothing classifies it, so a drone
+track stays provisional until the 28 s survey render. Two flags turn the clips
+on: `classifier_continuous_clip_enabled` (default off) and
+`localization_continuous_source_cadence_enabled`. With both on, a rate-limited
+cadence solve also sends a short clip with `clip_kind = continuous`:
+
+- The clip is the continuous policy's `classifier_clip_seconds` (2 s). It ends
+  at the end of the frame the cadence fired on, so its audio is already
+  buffered and the label is not held back.
+- `classifier_continuous_clip_min_interval_seconds` (default 2 s) limits the
+  rate to one clip per gate per interval. The helper sees one short clip per
+  interval, not one per cadence solve.
+- The clip repeats the cadence solve (same `solve_id`). Its label attaches to
+  the track the cadence fix updated, which turns the track from provisional to
+  labelled. A cadence fix never starts a track. If no track exists yet, the
+  labelled detection goes through the normal classified-detection path.
+- The classifier helper (Rust sidecar) and Python direct ingest both run these
+  clips through the `continuous_clip` context
+  (`minimappr/classifiers/clip_kind_routing.py`). Survey renders and event
+  clips keep `localized_render`. Contexts share member instances, so YAMNet
+  loads once. A routing file without `continuous_clip` sends these clips to
+  `localized_render`.
+
+The clip rule is shared by `minimappr/core/continuous_classifier_clip.py` and
+the sidecar's `dsp_continuous_classifier_clip.rs`. Both are checked against
+`tests/fixtures/continuous_classifier_clip_cases.json`. `continuous_clip`
+rejects `interval_seconds`, `window_seconds` and `min_rms`, because the cadence
+schedules and sizes the clips.
 
 ## Kill switches
 

@@ -329,3 +329,47 @@ def test_min_mean_confidence_floor(tmp_path):
     assert result.confidence == 0.0
     # Observability retained even when floored.
     assert result.scores["drone"] > 0.5
+
+
+# --- plan 3E: short-clip rule (min_winning_frame_count) ---
+
+
+def _clip(hot_frames: int, total_frames: int) -> np.ndarray:
+    return np.vstack(
+        [-np.ones((total_frames - hot_frames, EMBEDDING_DIM)), np.ones((hot_frames, EMBEDDING_DIM))]
+    ).astype(np.float32)
+
+
+def test_short_clip_rule_needs_two_winning_frames_on_a_four_frame_clip(tmp_path):
+    """A 2 s continuous clip has 4 YAMNet frames: 1 hot frame meets the 0.2
+    fraction but not the short-clip count."""
+    model = _write_tiny_head(tmp_path / "drone_head.onnx")
+    fraction_only = DroneHeadClassifier(model, min_confidence=0.5, min_frame_fraction=0.2)
+    short_clip_rule = DroneHeadClassifier(model, min_confidence=0.5, min_frame_fraction=0.2, min_winning_frame_count=2)
+    assert fraction_only.classify_embedding(_clip(1, 4)).label == "drone"
+    assert short_clip_rule.classify_embedding(_clip(1, 4)).label == "unknown"
+    assert short_clip_rule.classify_embedding(_clip(2, 4)).label == "drone"
+    assert short_clip_rule.classify_embedding(_clip(2, 4)).features["min_winning_frame_count"] == 2.0
+
+
+def test_short_clip_rule_is_capped_at_the_clip_frame_count(tmp_path):
+    model = _write_tiny_head(tmp_path / "drone_head.onnx")
+    clf = DroneHeadClassifier(model, min_confidence=0.5, min_winning_frame_count=3)
+    assert clf.classify_embedding(_clip(1, 1)).label == "drone"
+    assert clf.classify_embedding(_clip(2, 2)).label == "drone"
+    assert clf.classify_embedding(_clip(2, 3)).label == "unknown"
+
+
+def test_short_clip_rule_leaves_long_clips_to_the_fraction(tmp_path):
+    """On a 30 s survey (62 frames) the fraction already asks for 13 frames."""
+    model = _write_tiny_head(tmp_path / "drone_head.onnx")
+    clf = DroneHeadClassifier(model, min_confidence=0.5, min_frame_fraction=0.2, min_winning_frame_count=2)
+    assert clf.classify_embedding(_clip(12, 62)).label == "unknown"
+    assert clf.classify_embedding(_clip(13, 62)).label == "drone"
+
+
+@pytest.mark.parametrize("bad_count", [0, -1, True])
+def test_min_winning_frame_count_must_be_a_positive_integer(tmp_path, bad_count):
+    model = _write_tiny_head(tmp_path / "drone_head.onnx")
+    with pytest.raises(ValueError, match="min_winning_frame_count"):
+        DroneHeadClassifier(model, min_winning_frame_count=bad_count)

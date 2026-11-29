@@ -28,6 +28,10 @@
 //! shot has no other way to be labelled: the survey render mean-pools a 30 s
 //! window, so the clip (1 s, `max_over_frames` from the family policy) is the
 //! impulse's label path (`event_classifier_clips_wanted`).
+//!
+//! Continuous-source cadence solves (plan 3E) get trailing clips instead
+//! (`dsp_continuous_classifier_clip`, a child module so the dispatch call
+//! site stays this file's `event_classifier_clip_for`).
 
 use std::collections::VecDeque;
 
@@ -39,10 +43,20 @@ use crate::{
 use crate::detector_family_config::DetectorFamilyLaunchConfig;
 use minimappr_core::detector_families::{ClassifierScorePooling, DetectorFamilyPolicy};
 
+#[path = "dsp_continuous_classifier_clip.rs"]
+mod dsp_continuous_classifier_clip;
+pub(crate) use self::dsp_continuous_classifier_clip::{
+    continuous_classifier_clips_wanted, share_cadence_solve_evaluation_for_clips,
+    ContinuousClassifierClipState,
+};
+
 /// Whether payloads leaving for compute go through `event_classifier_clip_for`:
-/// event clips are on, or the impulse family is (its clips are its labels).
+/// event clips are on, or the impulse family is (its clips are its labels),
+/// or continuous-source clips are (plan 3E).
 pub(crate) fn event_classifier_clips_wanted(families: &DetectorFamilyLaunchConfig) -> bool {
-    families.classifier_event_clip.enabled || families.policies.is_enabled(DetectorFamily::Impulse)
+    families.classifier_event_clip.enabled
+        || families.policies.is_enabled(DetectorFamily::Impulse)
+        || continuous_classifier_clips_wanted(families)
 }
 
 /// Whether a solve of `family` gets an event clip: every family while event
@@ -108,12 +122,15 @@ struct GateEventClips {
 #[derive(Default)]
 pub(crate) struct EventClassifierClipState {
     gates_by_key: HashMap<String, GateEventClips>,
+    /// Continuous-source clips' rate limit (plan 3E).
+    continuous: ContinuousClassifierClipState,
 }
 
 impl EventClassifierClipState {
     pub(crate) fn forget_buffer(&mut self, buffer_key: &str) {
         self.gates_by_key
             .retain(|gate_key, _| buffer_key_of_dispatch_gate_key(gate_key) != buffer_key);
+        self.continuous.forget_buffer(buffer_key);
     }
 
     #[cfg(test)]
@@ -139,10 +156,14 @@ pub(crate) fn event_onset_time_ns(payload: &ComputePayload) -> i128 {
 }
 
 impl ComputePayload {
-    /// An event clip repeats its event's already-published solve (shared SRP
-    /// evaluation), so it is not another localization attempt or result.
+    /// An event (or continuous-source) clip repeats its solve, already
+    /// published (shared SRP evaluation), so it is not another localization
+    /// attempt or result.
     pub(crate) fn repeats_published_event_solve(&self) -> bool {
-        self.classifier_clip_kind == ClassifierClipKind::Event
+        matches!(
+            self.classifier_clip_kind,
+            ClassifierClipKind::Event | ClassifierClipKind::Continuous
+        )
     }
 
     /// `classifier_render.{clip_kind, detector_family, clip_start_ns}` and
@@ -196,12 +217,18 @@ impl ComputePayload {
 
 impl DspWorker {
     /// Called for every payload leaving for compute while event clips are
-    /// enabled: registers a clip for a newly remembered event solve, then
-    /// returns the oldest clip of the payload's gate whose audio is complete.
+    /// enabled: a cadence solve's continuous clip when one is due (its audio
+    /// is already buffered); otherwise registers a clip for a newly
+    /// remembered event solve, then returns the oldest clip of the payload's
+    /// gate whose audio is complete (one clip per payload: a ready event clip
+    /// waits for the gate's next payload, the heartbeat at worst).
     pub(super) fn event_classifier_clip_for(
         &mut self,
         solve_payload: &ComputePayload,
     ) -> Option<ComputePayload> {
+        if let Some(continuous_clip) = self.continuous_classifier_clip_for(solve_payload) {
+            return Some(continuous_clip);
+        }
         let gate_key = remembered_solve_key(solve_payload);
         if self.is_newly_remembered_event_solve(&gate_key, solve_payload) {
             self.register_event_classifier_clip(&gate_key, solve_payload);
@@ -317,10 +344,32 @@ impl DspWorker {
             );
             return None;
         }
-        let buffers = self.buffers.get(&template.stream_key)?;
+        if !self.fill_classifier_clip_render(gate_key, &mut template, clip_end_ns, clip_seconds) {
+            return None;
+        }
+        template.classifier_clip_kind = ClassifierClipKind::Event;
+        Some(template)
+    }
+
+    /// Turns `template` (repeating its solve) into a render of the clip
+    /// `clip_seconds` ending at `clip_end_ns`, beamformed with the solve's
+    /// layout snapshot; false (logged) when that snapshot no longer indexes
+    /// the buffer's channels or no channel covers the clip.
+    fn fill_classifier_clip_render(
+        &self,
+        gate_key: &str,
+        template: &mut ComputePayload,
+        clip_end_ns: i128,
+        clip_seconds: f64,
+    ) -> bool {
+        let Some(buffers) = self.buffers.get(&template.stream_key) else {
+            return false;
+        };
         // The render beamforms with the solve's positions, so the snapshot
         // must still index the buffer's channels (a registry reorder moves them).
-        let current_sensor_ids = self.buffer_channel_sensor_ids.get(&template.stream_key)?;
+        let Some(current_sensor_ids) = self.buffer_channel_sensor_ids.get(&template.stream_key) else {
+            return false;
+        };
         let layout = template.sensor_layout.clone();
         let layout_still_indexes_buffers = layout.sensors.len() <= current_sensor_ids.len()
             && layout
@@ -331,9 +380,9 @@ impl DspWorker {
         if !layout_still_indexes_buffers {
             debug!(
                 gate_key,
-                "event classifier clip dropped: buffer channels were reordered"
+                "classifier clip dropped: buffer channels were reordered"
             );
-            return None;
+            return false;
         }
         let layout_buffers = &buffers[..layout.sensor_count().min(buffers.len())];
         let mut windows = channel_windows_ending_at(layout_buffers, clip_end_ns, clip_seconds);
@@ -358,24 +407,20 @@ impl DspWorker {
         let (render_start_ns, render_end_ns) =
             classifier_render_bounds_from_windows(clip_end_ns, &windows, template.sr);
         if render_start_ns.is_none() {
-            debug!(
-                gate_key,
-                "event classifier clip dropped: no channel covers it"
-            );
-            return None;
+            debug!(gate_key, "classifier clip dropped: no channel covers it");
+            return false;
         }
         template.classification_windows = windows;
         template.listenable_classification_windows = listenable_windows;
         template.classification_coverage = coverage;
         template.classifier_render_start_ns = render_start_ns;
         template.classifier_render_end_ns = render_end_ns;
-        template.classifier_clip_kind = ClassifierClipKind::Event;
         template.run_classifier_render = true;
-        // The event solve published its own localization_result; the clip's
+        // The solve published its own localization_result; the clip's
         // classifier_render carries the same solve.
         template.skip_localization_result = true;
         template.now_ns = system_now_ns();
-        Some(template)
+        true
     }
 }
 

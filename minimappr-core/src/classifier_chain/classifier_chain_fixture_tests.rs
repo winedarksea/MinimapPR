@@ -43,6 +43,13 @@ struct FrameVoteConfig {
     min_frame_fraction: f64,
     ambient_margin: f64,
     min_mean_confidence: f64,
+    /// Absent in cases from before plan 3E: the backend default.
+    #[serde(default = "default_min_winning_frame_count")]
+    min_winning_frame_count: u32,
+}
+
+fn default_min_winning_frame_count() -> u32 {
+    EmbeddingHeadClipDecisionConfig::default().min_winning_frame_count
 }
 
 #[derive(Deserialize)]
@@ -117,6 +124,7 @@ fn embedding_head_frame_vote_matches_drone_head_classifier() {
             min_frame_fraction: case.config.min_frame_fraction,
             ambient_margin: case.config.ambient_margin,
             min_mean_confidence: case.config.min_mean_confidence,
+            min_winning_frame_count: case.config.min_winning_frame_count,
         };
         let flat: Vec<f32> = case.frame_probabilities.concat();
         let decision = embedding_head_clip_decision(&flat, &labels, &config).unwrap();

@@ -3,8 +3,9 @@
 Replaces the removed single-backend ``classifier_backend`` setting and the
 linear ``model_chain.json`` chain file. A routing config names a set of
 classifier *members* (``classifiers``), maps each audio *context*
-(``detection_trigger`` / ``localized_render`` / ``omni_continuous``, plus the
-phone-only ``field_phone``) to the members that always run on it, attaches *chains* (stages consuming a parent
+(``detection_trigger`` / ``localized_render`` / ``omni_continuous`` /
+``continuous_clip``, plus the phone-only ``field_phone``) to the members that
+always run on it, attaches *chains* (stages consuming a parent
 member's output — audio or in-memory embedding frames), and declares
 *triggers* (side-effect hooks like speech capture, evaluated at the async
 layer, never inside classifiers).
@@ -22,6 +23,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from minimappr.classifiers.routing_continuous_clip_context import (
+    CONTEXT_CONTINUOUS_CLIP,
+    CONTINUOUS_CLIP_DEFAULT_RUN,
+    DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT,
+    validate_continuous_clip_context,
+)
 from minimappr.classifiers.routing_field_phone_context import (
     CONTEXT_FIELD_PHONE,
     FIELD_PHONE_BACKENDS,
@@ -46,6 +53,7 @@ SERVER_CONTEXTS = (
     CONTEXT_DETECTION_TRIGGER,
     CONTEXT_LOCALIZED_RENDER,
     CONTEXT_OMNI_CONTINUOUS,
+    CONTEXT_CONTINUOUS_CLIP,
 )
 KNOWN_CONTEXTS = {*SERVER_CONTEXTS, CONTEXT_FIELD_PHONE}
 KNOWN_TRIGGER_ACTIONS = {"speech_capture"}
@@ -62,6 +70,10 @@ class ClassifierSpec:
     # ambient_margin, and the reported clip mean must clear min_mean_confidence.
     ambient_margin: float | None = None
     min_mean_confidence: float | None = None
+    # Drone-head short-clip rule (None = backend default 1 = fraction only):
+    # a positive class must win at least this many frames, capped at the
+    # clip's frame count (drone_head.py).
+    min_winning_frame_count: int | None = None
     keep_embeddings: bool = False
     model_path: str | None = None
     preprocess_profile: str | None = None
@@ -137,6 +149,7 @@ def default_routing() -> RoutingConfig:
                 backend="drone_head",
                 min_confidence=0.50,
                 min_frame_fraction=0.2,
+                min_winning_frame_count=DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT,
                 model_path="data/models/drone_head.onnx",
             ),
             "stt": ClassifierSpec(member_id="stt", backend="moonshine_stt"),
@@ -155,6 +168,9 @@ def default_routing() -> RoutingConfig:
                 interval_seconds=30.0,
                 window_seconds=21.0,
                 min_rms=0.001,
+            ),
+            CONTEXT_CONTINUOUS_CLIP: ContextSpec(
+                name=CONTEXT_CONTINUOUS_CLIP, run=CONTINUOUS_CLIP_DEFAULT_RUN
             ),
             CONTEXT_FIELD_PHONE: ContextSpec(
                 name=CONTEXT_FIELD_PHONE,
@@ -227,6 +243,14 @@ def _parse_routing(raw: dict[str, Any], source: str) -> RoutingConfig:
                         f"{source}: classifiers[{member_id!r}].{field_name} must be in [0, 1]"
                     )
                 optional_unit_fields[field_name] = parsed
+        min_winning_frame_count: int | None = None
+        if spec.get("min_winning_frame_count") is not None:
+            raw_count = spec["min_winning_frame_count"]
+            if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 1:
+                raise ValueError(
+                    f"{source}: classifiers[{member_id!r}].min_winning_frame_count must be an integer >= 1"
+                )
+            min_winning_frame_count = raw_count
         classifiers[normalized_member_id] = ClassifierSpec(
             member_id=normalized_member_id,
             backend=backend,
@@ -234,6 +258,7 @@ def _parse_routing(raw: dict[str, Any], source: str) -> RoutingConfig:
             min_frame_fraction=min_frame_fraction,
             ambient_margin=optional_unit_fields["ambient_margin"],
             min_mean_confidence=optional_unit_fields["min_mean_confidence"],
+            min_winning_frame_count=min_winning_frame_count,
             keep_embeddings=bool(spec.get("keep_embeddings", False)),
             model_path=(str(spec["model_path"]) if spec.get("model_path") else None),
             preprocess_profile=(
@@ -373,6 +398,7 @@ def _parse_routing(raw: dict[str, Any], source: str) -> RoutingConfig:
 
     for context in contexts.values():
         validate_context_member_switches(context, classifiers, chains, source)
+        validate_continuous_clip_context(context, source)
 
     return RoutingConfig(
         version=version,
@@ -398,6 +424,8 @@ def routing_to_dict(routing: RoutingConfig) -> dict[str, Any]:
             value["ambient_margin"] = spec.ambient_margin
         if spec.min_mean_confidence is not None:
             value["min_mean_confidence"] = spec.min_mean_confidence
+        if spec.min_winning_frame_count is not None:
+            value["min_winning_frame_count"] = spec.min_winning_frame_count
         if spec.model_path is not None:
             value["model_path"] = spec.model_path
         if spec.preprocess_profile is not None:
@@ -544,6 +572,13 @@ def apply_settings(routing: RoutingConfig, settings: Any) -> RoutingConfig:
                         spec.min_mean_confidence if spec.min_mean_confidence is not None else 0.0,
                     )
                 ),
+                min_winning_frame_count=int(
+                    getattr(
+                        settings,
+                        "drone_head_min_winning_frame_count",
+                        spec.min_winning_frame_count if spec.min_winning_frame_count is not None else 1,
+                    )
+                ),
                 model_path=str(
                     getattr(settings, "drone_head_model_path", spec.model_path or "")
                 )
@@ -604,6 +639,7 @@ def load_routing(settings: Any) -> RoutingConfig:
 
 
 __all__ = [
+    "CONTEXT_CONTINUOUS_CLIP",
     "CONTEXT_DETECTION_TRIGGER",
     "CONTEXT_FIELD_PHONE",
     "CONTEXT_LOCALIZED_RENDER",
