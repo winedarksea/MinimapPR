@@ -54,6 +54,8 @@ class PositionObservation:
     attempt_kind: str | None
     # Only event-triggered solves may start a provisional (hidden) track.
     event_triggered: bool
+    # How the solve resolved range (``core/range_projection.py``); None when untagged.
+    range_projection_mode: str | None = None
 
     @property
     def tracker_eligible(self) -> bool:
@@ -124,4 +126,5 @@ def position_observation_from_localized_product(
         contributing_sensor_count=len(localized_product.selected_sensor_ids),
         attempt_kind=attempt_kind,
         event_triggered=_solve_is_event_triggered(solve_origin=solve_origin, attempt_kind=attempt_kind),
+        range_projection_mode=branch.localization_range_projection_mode,
     )

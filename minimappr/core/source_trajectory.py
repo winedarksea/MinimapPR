@@ -6,9 +6,9 @@ event times in ns. ``PositionObservationPipeline`` calls
 call is synchronous and must only buffer (never await, never touch the DB) so
 the drain can never stall on storage.
 
-M8 implements ``TrackTrajectoryRecorder`` in ``core/track_trajectory_recorder.py``
-and switches :func:`build_source_trajectory_recorder` to it (this module is not
-a shared hot file); the query side lands in ``core/source_trajectory_query.py``.
+The live recorder is ``TrackTrajectoryRecorder`` (``core/track_trajectory_recorder.py``,
+built by :func:`build_source_trajectory_recorder`); the read side is
+``core/source_trajectory_query.py``.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 
 NOOP_RECORDER_KIND = "noop"
 NOOP_REASON_DISABLED = "disabled"
-# trajectory_recording_enabled is on but the live recorder (M8) is not wired yet.
-NOOP_REASON_NOT_IMPLEMENTED = "not_implemented"
+# trajectory_recording_enabled is on but the host has no storage to write to.
+NOOP_REASON_NO_STORAGE = "no_storage"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +50,9 @@ class SourceTrajectoryPoint:
     solve_id: str | None
     solve_origin: str | None
     capability_tier: str | None
+    # The solve's ``range_projection_mode``: an unobservable mode means the
+    # position sits at a far-field / prior range, not a solved one (M8 query).
+    range_projection_mode: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +104,7 @@ def source_trajectory_point_from_observation(
         solve_id=observation.solve_id,
         solve_origin=observation.solve_origin,
         capability_tier=observation.capability_tier,
+        range_projection_mode=observation.range_projection_mode,
     )
 
 
@@ -174,6 +178,13 @@ def build_source_trajectory_recorder(settings, storage) -> SourceTrajectoryRecor
     config = source_trajectory_config_from_settings(settings)
     if not config.recording_enabled:
         return NoOpSourceTrajectoryRecorder(reason=NOOP_REASON_DISABLED)
-    # M8 replaces this with: return TrackTrajectoryRecorder(config=config, storage=storage)
-    logger.info("trajectory_recording_enabled is on but no live recorder is wired yet (M8); recording nothing")
-    return NoOpSourceTrajectoryRecorder(reason=NOOP_REASON_NOT_IMPLEMENTED)
+    if storage is None:
+        logger.warning("trajectory_recording_enabled is on but this host has no storage; recording nothing")
+        return NoOpSourceTrajectoryRecorder(reason=NOOP_REASON_NO_STORAGE)
+    # Local import: the recorder module imports this contract module.
+    from minimappr.core.track_trajectory_recorder import TrackTrajectoryRecorder
+
+    # One applied solve stands for one localization window of audio.
+    return TrackTrajectoryRecorder(
+        config=config, storage=storage, observation_span_seconds=float(settings.localization_window_seconds)
+    )

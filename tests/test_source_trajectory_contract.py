@@ -13,7 +13,7 @@ from minimappr.core.position_observation_config import position_observation_conf
 from minimappr.core.position_observation_pipeline import PositionObservationPipeline
 from minimappr.core.source_trajectory import (
     NOOP_REASON_DISABLED,
-    NOOP_REASON_NOT_IMPLEMENTED,
+    NOOP_REASON_NO_STORAGE,
     SourceTrajectoryPoint,
     TrackActivityInterval,
     build_source_trajectory_recorder,
@@ -115,7 +115,8 @@ def test_factory_reports_why_it_records_nothing() -> None:
     assert build_source_trajectory_recorder(Settings(trajectory_recording_enabled=False), None).reason == (
         NOOP_REASON_DISABLED
     )
-    assert build_source_trajectory_recorder(Settings(), None).reason == NOOP_REASON_NOT_IMPLEMENTED
+    assert build_source_trajectory_recorder(Settings(), None).reason == NOOP_REASON_NO_STORAGE
+    assert build_source_trajectory_recorder(Settings(), object()).recorder_kind == "track_trajectory"
 
 
 def test_applied_solve_reaches_recorder_hook() -> None:
