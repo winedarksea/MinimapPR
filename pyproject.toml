@@ -59,6 +59,15 @@ hass = [
     # the bridge reports transport_available=false and publishes nothing.
     "aiomqtt>=2.0,<3.0",
 ]
+ear = [
+    # EBU ADM Renderer support for ADM BWF export + reference render
+    # (minimappr/export/). ear 2.1.0 pins numpy<2, so install it WITHOUT deps:
+    #   pip install --no-deps ear==2.1.0 && pip install minimappr[ear]
+    # Its remaining runtime deps are listed here; code imports ear lazily and
+    # tests importorskip it.
+    "ruamel.yaml>=0.17",
+    "multipledispatch>=0.6",
+]
 stt = []
 train = [
     "tf2onnx>=1.16",

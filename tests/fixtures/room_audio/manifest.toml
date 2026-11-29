@@ -1,0 +1,67 @@
+# Room-scene real-audio fixtures: two distinct read-speech talkers + one music clip, for
+# simulated room scenes (two talkers; talker + music) and speech WER checks.
+# Source of truth for a future tests/room_audio_fixtures.py and scripts/build_room_audio_fixtures.py.
+# All clips: 48 kHz, mono, 16-bit PCM WAV. See ATTRIBUTION for credits and processing.
+#
+# transcript is the exact spoken text of the trimmed clip, taken from the published source text
+# (Wikisource scan transcription) and confirmed against the audio with Moonshine-base ASR; it
+# keeps the source punctuation. For WER, lower-case and strip punctuation; "o'er" is spoken as
+# one word. f0_median_hz is a harmonic-product-spectrum estimate over voiced 50 ms frames.
+
+format_version = 1
+sample_rate_hz = 48000
+peak_dbfs = -3.0
+
+[[clip]]
+file = "talker_a_coleman_i_died_for_beauty.wav"
+role = "speech"
+talker_id = "talker_a"
+reader = "Annie Coleman"
+voice = "female"
+f0_median_hz = 228
+language = "en"
+work = "I died for beauty, but was scarce (Emily Dickinson, Poems, 1890), stanza 1"
+transcript = "I died for beauty, but was scarce adjusted in the tomb, when one who died for truth was lain in an adjoining room."
+source_text_url = "https://en.wikisource.org/wiki/Page:Emily_Dickinson_Poems_(1890).djvu/127"
+source_url = "https://archive.org/details/short_poetry_001_librivox"
+source_file = "i_died_for_beauty_dickinson_ac.mp3"
+licence = "Public Domain (LibriVox)"
+licence_url = "https://creativecommons.org/licenses/publicdomain/"
+source_start_s = 26.80
+duration_s = 9.10
+sha256 = "9f8da24a7f0a4bb58e9ffb8915e9c9731719b3e5f7d0e17ee9ac8c633de03a8d"
+needs_listen_check = false
+
+[[clip]]
+file = "talker_b_hynes_daffodils.wav"
+role = "speech"
+talker_id = "talker_b"
+reader = "Aldon Hynes"
+voice = "male"
+f0_median_hz = 118
+language = "en"
+work = "I wandered lonely as a cloud (William Wordsworth, 1815 text), lines 1-4"
+transcript = "I wandered lonely as a cloud that floats on high o'er vales and hills, when all at once I saw a crowd, a host, of golden daffodils;"
+source_text_url = "https://en.wikisource.org/wiki/I_Wandered_Lonely_as_a_Cloud"
+source_url = "https://archive.org/details/short_poetry_001_librivox"
+source_file = "daffodils_wordsworth.mp3"
+licence = "Public Domain (LibriVox)"
+licence_url = "https://creativecommons.org/licenses/publicdomain/"
+source_start_s = 25.20
+duration_s = 14.10
+sha256 = "56959c8ad97eb456c8caecb14754d86138a0e6f7af0c9673e461498312d68a62"
+needs_listen_check = false
+
+[[clip]]
+file = "music_goldberg_aria_katz.wav"
+role = "music"
+work = "J. S. Bach, Goldberg Variations BWV 988, Aria (opening 8 s), solo piano"
+performer = "Shelley Katz (Musopen commission)"
+source_url = "https://commons.wikimedia.org/wiki/File:Bach,_Goldberg_Variations,_Aria_(Musopen_version).ogg"
+source_file = "Bach,_Goldberg_Variations,_Aria_(Musopen_version).ogg"
+licence = "CC0 1.0"
+licence_url = "https://creativecommons.org/publicdomain/zero/1.0/"
+source_start_s = 0.00
+duration_s = 8.00
+sha256 = "92761913d36d9c7925da37b7db2e7f67049c17c1cedefe542f4832596daa202e"
+needs_listen_check = false

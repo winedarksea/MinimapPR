@@ -1,0 +1,43 @@
+Room-scene audio fixtures — attribution and processing
+======================================================
+
+Two read-speech clips from LibriVox (public-domain recordings of public-domain texts) and one
+solo-piano clip from Wikimedia Commons released under CC0 1.0. No attribution is legally required
+for any of them; it is given here for provenance. These WAV files are separate test data, not part
+of the GPL code. Licences re-checked against each source page on 2026-11-28:
+  - archive.org item short_poetry_001_librivox: licenseurl = http://creativecommons.org/licenses/publicdomain/;
+    LibriVox catalog page https://librivox.org/short-poetry-collection-001/ : "Public Domain in the USA";
+    every LibriVox recording opens "All LibriVox recordings are in the public domain".
+  - Commons file page: licence template {{Cc-zero}} (CC0 1.0); source Musopen piece 937.
+Underlying texts are public domain worldwide (Dickinson d. 1886, Wordsworth d. 1850); Bach d. 1750.
+Machine-readable copy of this table: manifest.toml (same directory).
+
+Common processing (reproduces the field_audio recipe):
+  - excerpt [source start, source start + duration) from the original upload (LibriVox 128 kbit/s
+    VBR MP3 at 44.1 kHz; Commons Ogg Vorbis at 44.1 kHz), cut inside inter-line pauses so no word
+    is clipped; the LibriVox spoken preamble/credits are excluded;
+  - one source channel kept (channel 0, channels never summed; the Dickinson MP3 and the Goldberg
+    Ogg are stereo with L/R correlation 0.77 and 0.48; the Daffodils MP3 is mono);
+  - DC removed; resampled 44.1 -> 48 kHz with scipy.signal.resample_poly (160/147);
+  - 10 ms raised-cosine fade in/out at both edges;
+  - scaled to a -3 dBFS sample peak (resulting RMS: -20.8, -20.0, -19.2 dBFS);
+  - written as 48 kHz mono 16-bit PCM WAV (round-to-nearest, no dither).
+  No filtering, denoising or EQ beyond what the source applied.
+
+file                                    | source                                   | author / performer        | licence         | start s | dur s | notes
+----------------------------------------|------------------------------------------|---------------------------|-----------------|---------|-------|------
+talker_a_coleman_i_died_for_beauty.wav  | LibriVox Short Poetry Collection 001     | Annie Coleman (reader); Emily Dickinson (text) | Public Domain | 26.80 | 9.10 | female, F0 ~228 Hz; stanza 1 of "I died for beauty, but was scarce" (1890 text)
+talker_b_hynes_daffodils.wav            | LibriVox Short Poetry Collection 001     | Aldon Hynes (reader); William Wordsworth (text) | Public Domain | 25.20 | 14.10 | male, F0 ~118 Hz; lines 1-4 of "I wandered lonely as a cloud" (1815 text: "golden daffodils"); source SNR ~48 dB
+music_goldberg_aria_katz.wav            | Wikimedia Commons (Musopen)              | Shelley Katz (piano); J. S. Bach (composer) | CC0 1.0 | 0.00 | 8.00 | opening of the Aria, BWV 988
+
+Source pages:
+  https://archive.org/details/short_poetry_001_librivox
+    files: i_died_for_beauty_dickinson_ac.mp3, daffodils_wordsworth.mp3
+  https://librivox.org/short-poetry-collection-001/
+  https://commons.wikimedia.org/wiki/File:Bach,_Goldberg_Variations,_Aria_(Musopen_version).ogg
+Source texts (transcripts):
+  https://en.wikisource.org/wiki/Page:Emily_Dickinson_Poems_(1890).djvu/127
+  https://en.wikisource.org/wiki/I_Wandered_Lonely_as_a_Cloud
+Licence texts:
+  Public domain mark/dedication  https://creativecommons.org/licenses/publicdomain/
+  CC0 1.0                        https://creativecommons.org/publicdomain/zero/1.0/
