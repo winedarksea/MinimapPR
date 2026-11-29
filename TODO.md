@@ -337,11 +337,49 @@ Contract: `docs/localization_solve_contract.md`; tracking: `docs/tracking.md`; c
 - [ ] **File size** — `fusion_node.py` is about 3,580 lines and `dsp_worker.rs` over 600.
 - [ ] **Bluefin deploy and live check** — needs approval.
 
-### Use-case plan (bird chorus, long range, drones) — open after Wave 1 review 2026-11-28
+### Use-case plan (bird chorus, long range, drones) — Waves 0-5, 2026-11-28
 
-Plan waves land on local main; gate scores in `docs/use_case_gate_results.md`. Wave 1 (birds) flags stay off unless the bird chorus gate passes.
+Plan waves land on local main (unpushed, undeployed); gate scores and flip decisions in `docs/use_case_gate_results.md` ("Before / after by wave"). Rule: a flag defaults on only when its gate passes on both ingest paths; otherwise it ships off as a kill switch. Contracts: `docs/localization_solve_contract.md` (families, provenance v2, onset-cluster and cadence windows, funnel), `docs/classifier_routing.md` (clip kinds, pooling, helper v2), `docs/tracking.md` (fast targets, live publishing).
 
-- [ ] **Two 15 s classification-window floors kept (plan 1E said remove)** — `MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS` in sidecar `main.rs` (hybrid branch) and `dsp_manifest_buffering.rs` (via `dsp_worker.rs`). Removing them makes the km point-network e2e (`tests/test_localization_km_range_e2e.py`) publish no event solve with a 3 s window. Event clips do not depend on them (clip length comes from the family policy). Find why the short buffer loses the km event solve, then remove both.
+What landed:
+- [x] **Wave 0** — detector-family contracts + provenance v2 + helper protocol v2 (0A), live track event shapes + tracking keys (0B), benchmark bridge for both backends (0C), bird chorus / drone flyby / long-range ladder gates with baselines (0D/0E/0F).
+- [x] **Wave 1 (birds)** — sidecar onset analysis windows + consumed-onset memory (1A), live onset-cluster solves, one `solve_id` per cluster (1B), onset settings forwarding (1C), score pooling + BirdNET segment rows + composite timed labels (1D), per-event classifier clips + event-solve ledger (1E), time-bound label fan-out + several detections per render (1F), family clip length + sibling report windows in Python (1G), reference-mic high band (1H), species precedence over generic YAMNet labels (review).
+- [x] **Wave 2 (faint / continuous)** — impulse family with short-block sub-decision (2A), sustained narrowband detector + open-to-close solves (2B/2C), continuous-source cadence (2D), Python relative trigger path + relative omni gate (2E), propagation-scaled multi-node bearing fusion + bearing-only partial binding (2F), km-triangle ladder variant.
+- [x] **Wave 3 (live drones)** — live track publisher (3A), ingest-to-API live relay for split mode (3B), frontend `track_update` / `track_removed` + poll merge + provisional styling (3C), two-point velocity init / aerial category / speed-aware gate (3D), continuous clips through the drone head with the short-clip rule (3E).
+- [x] **Wave 4 (front-end fidelity)** — MMB3 `0x0040` / `0x0080` decoders (4A) and firmware emitters (4B), wire modes 1/2 (4C/4D), f32le classifier render + pcm24le raw frames + dithered writers (4E), fitted-rate timeline (4F) + sidecar/Python hooks + measured-residual term (4G), double-precision GPS parsing (4H), placement from the position-fix section (4I), one sound-speed model (4J), sim per-node clock drift + 24-bit receiver (4K).
+- [x] **Wave 5** — per-reason detection funnel counters on the sidecar (5B); docs (5C). 5A (default flips, `Settings()` vs `from_env()` drift) and 5D (final review + all gates) run alongside.
+
+Flags at the Wave 5 base (all kill switches; 5A may flip more):
+- [x] `localization_timeline_rate_fit_enabled` — **on** (drift gate passed both languages).
+- [ ] Off, gate failed: Wave 1 `localization_onset_clustering_enabled`, `onset_attribution_enabled`, `onset_window_label_reconciliation_enabled`, `classifier_event_clip_enabled`, `tracking_species_log_odds_enabled`, `classifier_render_high_band_reference_mic_enabled`; Wave 2 `localization_impulse_family_enabled`, `localization_sustained_narrowband_family_enabled`, `localization_continuous_source_cadence_enabled`, `trigger_noise_floor_relative_enabled` (Python), `omni_scan_noise_floor_relative_enabled`, `multi_node_bearing_fusion_enabled`; Wave 3 `live_track_publishing_enabled`, `live_track_provisional_tracks_visible_enabled`, `tracking_two_point_velocity_initialization_enabled`, `tracking_aerial_category_enabled`, `tracking_speed_aware_association_gate_enabled`, `classifier_continuous_clip_enabled`.
+- [ ] Off, gate failed or not measurable: Wave 4 `shared_sound_speed_enabled` (E4 duplicate merge), `classifier_render_f32le_enabled` (YAMNet -70 dB delta -0.0107 vs -0.01), `raw_audio_frame_pcm24le_enabled`, `localization_clock_measured_residual_uncertainty_enabled`, `reported_position_fix_enabled` (owner bench).
+- [ ] Firmware wire mode stays 0 (legacy pcm16) by build default until benched.
+
+Open — found by the gates and reviews:
+- [ ] **Drones: Doppler-tolerant cross-node correlation** — the sidecar makes 135–289 cadence solves per flyby but no track on any scene; Python gets one track on fast_close only (first visible 11–42 s). Needs correlation that tolerates the Doppler shift between nodes before the Wave 3 flags can pass.
+- [ ] **Python solver accuracy on faint events** — with the families on, Python direct detects every ladder howl/coyote but solves them at the node position (single-node solves), z off by 100–5000 m, bearings 16–83 deg off; the sidecar's are within ~1 deg.
+- [ ] **Cadence chorus gating** — the continuous-source cadence opens on any open trigger; gate it against bird chorus (and confirm helper backlog) before it can default on.
+- [ ] **Python relative trigger regresses `test_single_tetra_overlap_labels_both_birds`** — the flag meets its own bar (quiet 69 %, rain 73.8/h) but breaks this scene and lifts the rain-scene rate to 180/h.
+- [ ] **`shared_sound_speed_enabled` vs E4** — planar and tetra fixes now agree within the 15 m cross-reporter duplicate merge, so E4 mixed-rate `each_localize_alone` fails 2/2; decide whether the E4 expectation or the merge radius is wrong.
+- [ ] **f32le gate bar marginal** — YAMNet -70 dB reference delta -0.0107 on the 17-clip gate set (bar -0.01), passes on 37 clips; decide the clip set and rerun.
+- [ ] **Measured-residual flag has no bar** — `localization_clock_measured_residual_uncertainty_enabled` has no gate in the plan; define one (e.g. ladder/E4 with simulated drift) before deciding.
+- [ ] **Code comments stale after Wave 3** — `api/live_track_event_shapes.py` docstring still says the frontend has no `TrackRemoved` variant; `core/python_ingest_detector_family_solve.py` says cadence solves are never classified (continuous clips classify them since 3E).
+
+Open — owner end-of-work list:
+- [ ] **Gunshot labelling** — YAMNet on real distant shots is unverified (the impulse ladder is synthetic).
+- [ ] **Coyote** — more data and a drone-head retrain; decide whether `coyote_alert` should fire on non-localized detections (localized-only today, deliberately).
+- [ ] **Hardware bench** (checklist in `docs/use_case_gate_results.md`): wire modes 1/2, 30 min co-located timeline with heat ramp and PPS unplug, GPS 9600 baud / unplaced node / heading clap; then pick the wire-mode build default.
+- [ ] **Heading** — planar has the compass on while a server override rotates again (possible double rotation); firmware/server yaw sign convention unverified.
+- [ ] **Horizontal accuracy** — `h_acc_m` needs GST or UBX enabled on the GNSS module (default NMEA gives only HDOP). The S3 node has no GPS and stays NTP-class.
+- [ ] **ESP-IDF Python env broken** — the v6.0.2 venv points at an old mambaforge 3.10; recreate it before S3 builds.
+- [ ] **`firmware/local_config/wifi_credentials.example.h`** — the trailing `\` in its `cp` comment trips `-Wcomment`, which breaks the `-Werror` S3 build of a copied header; drop the backslash.
+- [ ] **Deferred by design** — sound-speed covariance term, multi-node coincidence detection for sub-threshold events, tracker-informed continuous solving, Rust LOCO masking port.
+- [ ] **Board redesign** — nested aperture vs 5x PDM planar.
+- [ ] **Deploy and push** — deploy to the boxes and push main (out of scope for the plan).
+
+Open — Wave 1 review items:
+
+- [ ] **Two 15 s classification-window floors kept (plan 1E said remove; removing them broke the km point-network e2e)** — `MIN_BIRDNET_CLASSIFICATION_WINDOW_SECONDS` in sidecar `main.rs` (hybrid branch) and `dsp_manifest_buffering.rs` (via `dsp_worker.rs`). Removing them makes the km point-network e2e (`tests/test_localization_km_range_e2e.py`) publish no event solve with a 3 s window. Event clips do not depend on them (clip length comes from the family policy). Find why the short buffer loses the km event solve, then remove both.
 - [ ] **Report-window discriminator only reaches the unique index** — `find_detection_for_reporting_window` (`storage/db.py`) still matches node + label + window only, so on the non-entity reporting path a second same-label onset cluster from one render is dropped as `report_window_duplicate` before the discriminator matters (birds route through entities, so the bird gate does not see it).
 - [ ] **Per-clip report windows vs omni dedupe** — with `classifier_event_clip_enabled`, localized rows use the clip as their report window while omni rows and `_site_wide_omni_suppression` use the floor-aligned bucket, so an omni report of the same bird never meets the localized row (non-entity labels).
 - [ ] **Wave 1 settings captured at FusionNode construction** — pooling request, sidecar attribution settings and the omni scanner's reference-mic flag do not follow a runtime PATCH, and the keys are not in the restart-required list.

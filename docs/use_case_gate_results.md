@@ -95,6 +95,52 @@ labelled `wave4-integrator-flags-{off,on,soundspeed,ratefit}`.
 
 ## Results
 
+### Before / after by wave (runs through 2026-11-29 UTC)
+
+Hand-maintained digest of the JSONs under `bench_results/use_case_gates/`
+(the auto table below keeps only the Wave 0 rows). "Best flags-on" is the best
+run of the wave's candidate flags; "shipped default" is the latest run with
+the defaults in force at the Wave 5 base (only
+`localization_timeline_rate_fit_enabled` flipped; the ladder and E4 do not
+move with it). Package 5D reruns every gate on the final defaults.
+
+| Gate (scenario) | Backend | wave0-baseline | Best flags-on (run label) | Shipped default (run label) |
+|---|---|---|---|---|
+| Bird chorus (four_bird_real_audio): recall / swaps / dups | rust_sidecar | 0.00 / 0 / 1 | 0.75 / 0 / 2 (`wave1-review-flags-on`); 0.50 / 0 / 0 (`-final`) | = baseline (Wave 1 flags off) |
+| | python_direct | 0.50 / 0 / 2 | 1.00 / 0 / 1 (`wave1-review-flags-on-2`); 0.75 / 0 / 1 (`-final`) | = baseline |
+| Drone flyby (fast_close 25 m/s): first visible track / one track | rust_sidecar | none / 0 | none in any run (135–289 cadence solves, 0 tracks) | none (`wave2-final`) |
+| | python_direct | none / 0 | 10.96 s / 1, no median interval (`wave3-integrator-flags-on-relative`) | none (`wave2-final`) |
+| Drone flyby (medium_mid, slow_far) | both | none | none in any run | none |
+| Drone flyby (ambient_only): drone tracks | both | 0 | 0 in every run | 0 |
+| Long-range ladder (ladder_full): chips / single shot / howl xnode / startup FT / rain FT/h | rust_sidecar | 0.125 / 0 / 0 / 6 / 0 | **PASS** 0.75 / 2 / 1.0 / 6 / 0 (`wave2-review-v5-impulse-sustained-cadence`) | 0.125 / 0 / 0 / 6 / 0 (`wave4-integrator-flags-ratefit`) |
+| | python_direct | 0 / 0 / 0 / 0 / 60 | 0.75 / 0 / 0.75 / 1 / 180 (`wave2-review-v3-relative-impulse-sustained-cadence`) | 0 / 0 / 0 / 0 / 60 (`wave4-integrator-flags-on`) |
+| Ladder relative trigger: quiet admission / rain FT/h | python_direct | 0 % / 27.7 | 69 % / 73.8 (`wave2-review-flip-candidate-cadence-relative`; bar 69 % / 77) | 0 % / 27.7 |
+| Ladder km triangle (1200 m): bearing fusion off vs on | rust_sidecar | — | identical (PASS both, `wave2-review-km-impulse-sustained-bearing-{off,on}`) | — |
+| | python_direct | — | identical (`wave2-review-km-relative-impulse-sustained-bearing-{off,on}`) | — |
+
+Sidecar ladder errors, baseline vs best run: impulse bearing 0.76 -> 3.3 deg
+(detected 0.25 -> 0.69, position 748 -> 502 m), coyote 0.72 -> 0.50 deg /
+686 -> 183 m, howl 0.35 -> 0.72 deg / 254 -> 202 m. Python direct with the
+families on detects every coyote and howl but solves them badly: median
+bearing error 16–83 deg, position 237–503 m (single-node solves at the node,
+z off by 100–5000 m).
+
+Flip decisions (plan rule: on by default only when the gate passes on both
+backends):
+
+| Flag | Wave | Gate result | Default |
+|---|---|---|---|
+| `localization_onset_clustering_enabled`, `onset_attribution_enabled`, `onset_window_label_reconciliation_enabled`, `classifier_event_clip_enabled`, `tracking_species_log_odds_enabled` | 1 | four-bird bar (>= 0.75, 0 swaps, 0 dups) missed: sidecar 0.50–0.75 run to run, Python 1 duplicate; S-gate scenes fail with event clips (section above) | off |
+| `classifier_render_high_band_reference_mic_enabled` | 1 | `wave1-integrator-flags-on-refmic`: sidecar four-bird unchanged (0.75), Python 0.50 vs 1.00 without it; 3 stub scene tests regress | off |
+| `localization_impulse_family_enabled` | 2 | sidecar passes (chips 0.75, 2 shots localized + clipped, startup FT 6); Python chips 0.75 but single shot 0 in the review runs and rain scene 180/h vs 60 | off |
+| `localization_sustained_narrowband_family_enabled` | 2 | sidecar howl xnode 1.0 (0.5 in some reruns), rain 0; Python howl 0.75, rain 60 (= baseline) but bearings 74 deg off | off |
+| `localization_continuous_source_cadence_enabled` | 2 | drone gate: no track on either backend; the cadence is not yet gated against bird chorus | off |
+| `trigger_noise_floor_relative_enabled` (Python) | 2 | own bar met (69 % / 73.8 per h), but rain scene 180/h and it regresses `test_single_tetra_overlap_labels_both_birds` | off |
+| `multi_node_bearing_fusion_enabled` | 2 | km triangle identical with and without (no measurable gain) | off |
+| `live_track_publishing_enabled`, `live_track_provisional_tracks_visible_enabled`, `tracking_aerial_category_enabled`, `tracking_two_point_velocity_initialization_enabled`, `tracking_speed_aware_association_gate_enabled`, `classifier_continuous_clip_enabled` | 3 | drone bar (first track <= 2 s, median update <= 0.75 s, one track at 25 m/s) missed on both backends: sidecar 0 tracks, Python first track 11–42 s on fast_close only | off |
+| `localization_timeline_rate_fit_enabled` | 4 | drift bar met on both languages (section above) | **on** |
+| `shared_sound_speed_enabled`, `classifier_render_f32le_enabled`, `localization_clock_measured_residual_uncertainty_enabled`, `reported_position_fix_enabled`, `raw_audio_frame_pcm24le_enabled` | 4 | see the Wave 4 table above; f32le: BirdNET passes, YAMNet -70 dB reference delta -0.0107 vs -0.01 on 17 clips (passes on a 37-clip set) | off |
+
 <!-- use-case-gate-results:start -->
 | Gate | Scenario | Backend | Classifier | Run label | Result | Criteria (observed vs threshold) | Git | Recorded (UTC) | JSON |
 |---|---|---|---|---|---|---|---|---|---|
@@ -128,3 +174,28 @@ Hardware checks agents cannot run; record date, node, firmware build and outcome
 - [ ] Wire mode 2 (pcm24le): 10 min frame loss on Pico and S3 at field RSSI, plus a low-byte histogram.
 - [ ] Fitted-rate timeline: two co-located nodes and one impulse over 30 min, with a heat ramp and a PPS unplug.
 - [ ] GPS: 9600-baud board locks; a no-fix node is shown unplaced; clap at a known bearing with a heading override, tetra and planar.
+- [ ] Decide which wire mode becomes the build default after the two wire-mode checks (today `0`, legacy pcm16).
+
+Firmware build notes for the bench:
+
+- Upgrade and restart the server **before** flashing mode 1 or 2 (an old
+  server mis-scales mode 1 and mis-sizes mode 2; it skips `0x0080` harmlessly).
+  For the `0x0080` fix to place a node, turn on `reported_position_fix_enabled`;
+  for mode 2 audio to reach raw manifests at 24 bits, `raw_audio_frame_pcm24le_enabled`.
+- Wire mode is a build macro: `-DMMPR_NODECFG_WIRE_SAMPLE_MODE=1|2`, optional
+  `-DMMPR_NODECFG_WIRE_GAIN_SHIFT_BITS=N` (0–8; mode 1 defaults to 4 = +24 dB,
+  an unbenched estimate). Tetra (Pico): pass them to the CMake configure
+  (`mmpr_nodecfg.cmake` forwards `MMPR_NODECFG_*`). S3: `idf.py -D...` (in the
+  CMakeLists whitelist). Planar is pcm16-native: mode 1 / a gain shift fail
+  its `static_assert`; mode 2 builds.
+- S3 build environment: `activate_idf_v6.0.2.sh` currently fails because the
+  IDF Python venv (`~/.espressif/tools/python/v6.0.2/venv`) points at an old
+  mambaforge 3.10; recreate it (EIM, or `$IDF_PATH/tools/idf_tools.py
+  install-python-env` with a current Python) before building.
+  The copied `wifi_credentials.h` must not keep the example's trailing `\` in
+  the `cp` comment line: the S3 build is `-Werror` and `-Wcomment` rejects it.
+- The S3 has no GPS: it sends no `0x0080` section and stays NTP-class, so the
+  GPS and timeline checks run on tetra / planar.
+- Horizontal accuracy (`h_acc_m`) needs GST or UBX output enabled on the GNSS
+  module; with default NMEA only HDOP is sent and the server uses
+  HDOP x `position_fix_gps_uere_m`.

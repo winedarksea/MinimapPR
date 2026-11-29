@@ -94,6 +94,67 @@ Missing an **optional** backend (birdnet, moonshine) drops that member with one
 INFO log. Missing a **required** backend (yamnet, or a drone-head model file on
 a non-trimmed install) raises at startup with a remediation message.
 
+## Clip kinds, score pooling and timed labels (use-case plan)
+
+Every classification has a clip kind (`classifier_render.clip_kind` on the
+sidecar manifest, `feature_summary["classifier_clip_kind"]` on a Python-direct
+detection; contract: [localization_solve_contract.md](localization_solve_contract.md) section 13):
+
+| Kind | Audio | Context | When |
+|---|---|---|---|
+| `survey` (or absent) | the scheduled long render (`classification_window_seconds`, 30 s every ~28 s per node) | `localized_render` | always; with event clips on it is a low-priority survey (Python direct keeps one per onset analysis window, `core/onset_survey_classification.py`) |
+| `event` | the family's `classifier_clip_seconds`, starting `classifier_clip_pre_onset_seconds` before the event's onset (family policy wins; `null` = `classifier_event_clip_seconds` 3 s / `_pre_onset_seconds` 0.5 s) | `localized_render` | `classifier_event_clip_enabled` (default off), at most one per `classifier_event_clip_min_interval_seconds` per gate; an impulse solve always gets one (1 s, `max_over_frames`) while `localization_impulse_family_enabled` is on |
+| `continuous` | 2 s trailing clip of a cadence solve | `continuous_clip` | `classifier_continuous_clip_enabled` (next section) |
+
+An event clip repeats its event solve's `solve_id`, so its label binds to that
+solve (sidecar `dsp_event_classifier_clip.rs` + the recent event-solve ledger;
+Python `core/onset_cluster_classifier_clip.py`).
+
+**Score pooling** (`classifier_score_pooling`, default `mean`; a family policy
+may override it): `mean` averages scores over the clip (the old behaviour),
+`max_over_frames` keeps each class's best frame (a 30 ms shot is not averaged
+away), `per_segment` returns one timed row per classifier segment. The choice
+reaches the models through a context scope (`classifiers/score_pooling.py`);
+outside a scope a request is `mean` with no rows, byte-identical to before.
+BirdNET emits per-3 s-segment rows (`classifiers/birdnet_segment_rows.py`),
+YAMNet per-frame maxima. The composite merges member rows into time-ordered
+`segment_rows` and `timed_labels` (one entry per contiguous run of a member's
+label, `classifiers/composite_timed_labels.py`), so one render can carry
+several birds, each with its own span. With `onset_attribution_enabled` the
+rows are always requested and `core/time_bound_label_fanout.py` binds each
+label to the onset-cluster solves inside its span (sidecar renders) or keeps
+only the labels covering a cluster's onsets (Python direct).
+
+**Species precedence**: when BirdNET names a species above its threshold, a
+generic YAMNet bird/animal label ("Bird", "Chirp, tweet", "Animal", ...) does
+not win over it, however confident
+(`classifiers/composite_species_precedence.py`). Non-bird audio is unaffected:
+BirdNET abstains there. Both ingest paths classify through this composite, so
+there is no Rust mirror.
+
+**Helper protocol v2** (sidecar to `sidecar_classifier_helper.py`;
+`minimappr/sidecar_classifier_helper_protocol.py` +
+`minimappr-ingest-sidecar/src/classifier_helper_protocol.rs`, fixture
+`tests/fixtures/classifier_helper_protocol_cases.json`). Optional request
+fields `protocol_version`, `score_pooling`, `include_segment_rows`,
+`clip_kind`, `detector_family`, `clip_start_ns`; optional response fields
+`protocol_version`, `score_pooling_applied`, `segment_rows` (times in seconds
+from the clip's first sample). Negotiated per request: the helper answers v2
+only to a v2 request, at `min(requested, supported)`, and the sidecar sends v2
+fields only when it needs them, so a default request is byte-identical to v1.
+
+**Sample encoding** (plan 4E, `classifier_render_f32le_enabled`, default off):
+before its first non-pcm16le render on a helper process the sidecar sends
+`{request_id, capabilities_query: true}`; the helper lists the encodings it
+reads (`pcm16le`, `f32le`). A helper that answers with an error (pre-4E) is
+treated as pcm16le-only. A request with `sample_encoding` other than pcm16le
+carries its audio in `samples_b64` (twins
+`sidecar_classifier_helper_sample_encoding.py` /
+`classifier_helper_sample_encoding.rs`, fixture
+`tests/fixtures/classifier_helper_sample_encoding_cases.json`). f32le doubles
+the render's base64 size (7.7 MB per 30 s render vs 3.8 MB). Gate result:
+`docs/use_case_gate_results.md`.
+
 ## Continuous-source clips (fast drone label)
 
 A continuous-source cadence solve (plan 2D) updates a track every 0.5 s while a
