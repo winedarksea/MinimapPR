@@ -1,4 +1,11 @@
 pub mod api;
+pub mod capture_format_options;
+pub mod ground_truth_panel;
+pub mod object_export_api;
+pub mod object_export_panel;
+pub mod object_export_presentation;
+pub mod object_export_types;
+pub mod object_export_urls;
 
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +72,9 @@ pub struct RecordingSession {
     /// "recording" (IAMF studio render) or "calibration" (multi-node raw capture).
     #[serde(default = "default_capture_kind")]
     pub capture_kind: String,
+    /// `CaptureStopReason` value (operator | max_duration | error | stale); None while running.
+    #[serde(default)]
+    pub stop_reason: Option<String>,
 }
 
 pub fn default_capture_kind() -> String {
@@ -120,6 +130,9 @@ pub struct RecordingLibraryEntry {
     pub error_message: Option<String>,
     #[serde(default = "default_capture_kind")]
     pub capture_kind: String,
+    /// `CaptureStopReason` value; `max_duration` = auto-stopped at the cap.
+    #[serde(default)]
+    pub stop_reason: Option<String>,
 }
 
 /// Operator-entered ground-truth event for a calibration capture session.
