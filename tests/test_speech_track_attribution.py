@@ -121,9 +121,9 @@ class _StubTrajectoryQuery:
         return [item for item in self.points if start_ns <= item.time_ns < end_ns and item.track_id in (track_ids or [])]
 
 
-def _point(track_id, time_s, xyz, tier="full_3d", range_projection_mode=None):
+def _point(track_id, time_s, xyz, tier="full_3d", range_projection_mode=None, reporting_node_id=NODE_ID):
     return SourceTrajectoryPoint(
-        track_id, int(time_s * NS_PER_SECOND), *xyz, None, None, None, NODE_ID, (), None, None, tier, range_projection_mode
+        track_id, int(time_s * NS_PER_SECOND), *xyz, None, None, None, reporting_node_id, (), None, None, tier, range_projection_mode
     )
 
 
@@ -192,3 +192,13 @@ async def test_stored_unobservable_range_point_is_a_bearing_not_a_zone_position(
     assert attribution.tier is AttributionTier.NODE_BEARING
     assert attribution.zone_ids == ("zone-node",)  # node position, per C3
     assert attribution.bearing_azimuth_deg == pytest.approx(0.0, abs=1e-6)  # towards the stored ray point (east)
+
+
+async def test_another_nodes_bearing_ray_point_is_not_used_for_this_nodes_bearing():
+    query = _StubTrajectoryQuery(
+        intervals=[TrackActivityInterval("i1", "trk-1", 9 * NS_PER_SECOND, 12 * NS_PER_SECOND, "speech", "human", None)],
+        points=[_point("trk-1", 10.4, (3.0, 0.0, 1.5), range_projection_mode="range_bearing_projected", reporting_node_id="node-b")],
+    )
+    attributor = build_attributor(settings=Settings(), zone_boxes=ZONES, extra_sources=(StoredTrackActivitySource(trajectory_query=query),))
+    (attribution,) = (await attributor.attribute_all(_utterance())).attributions
+    assert (attribution.tier, attribution.track_id, attribution.bearing_azimuth_deg) == (AttributionTier.NODE_ONLY, "trk-1", None)
