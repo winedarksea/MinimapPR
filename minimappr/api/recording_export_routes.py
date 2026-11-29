@@ -177,6 +177,7 @@ async def recordings_download_format(
         )
     if export_format == EXPORT_FORMAT_STEMS:
         return _stems_download(session_id, manifest, manifest_dir, row)
+    assert export_format == EXPORT_FORMAT_TRAJECTORIES
     if layout not in TRAJECTORY_LAYOUTS:
         raise HTTPException(status_code=400, detail=f"layout must be one of {list(TRAJECTORY_LAYOUTS)}")
     return await _trajectories_download(session_id, manifest, manifest_dir, layout)
