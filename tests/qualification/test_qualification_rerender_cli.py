@@ -60,8 +60,11 @@ def test_cli_reads_geometry_and_the_previous_manifest_from_the_database(qualific
     assert exit_code == 0, summary
     manifest = load_session_manifest(summary["manifest_path"])
     assert manifest.config_snapshot["render"]["microphone_geometry_source"] == "registered_sensor_offsets"
-    # Formats not re-rendered are carried over from the session's previous manifest.
+    # Whole-file formats not re-rendered are carried over from the session's previous manifest.
     assert manifest.render_status_by_format()["adm"] == "completed"
+    # Per-object formats are always rewritten: the new object entries must name their stem files.
+    assert manifest.render_status_by_format()["stems"] == "completed"
+    assert manifest.objects and all(entry.stem_file and entry.trajectory_file for entry in manifest.objects)
 
 
 def test_cli_applies_a_config_override_and_rejects_unknown_keys(qualification_runs, capsys, tmp_path):

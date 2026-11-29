@@ -3,7 +3,11 @@
 A re-render of a subset of formats carries the previous manifest's entries for
 the formats it did not re-run (paths made absolute so they still resolve from
 the new manifest directory); the result it returns does not mention them, so
-the session row keeps their previous status too.
+the session row keeps their previous status too. Only whole-file formats (ADM,
+AmbiX, IAMF) are ever carried: stems and trajectories hang off the manifest's
+object entries, so every re-render writes them again
+(``object_recording_session_render.RERENDER_ALWAYS_WRITTEN_FORMATS``). A carried
+whole-file export still holds the previous render's objects.
 """
 
 from __future__ import annotations

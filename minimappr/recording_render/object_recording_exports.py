@@ -114,9 +114,13 @@ async def export_rendered_scene(
 
     async def stems() -> Path:
         directory = paths[EXPORT_FORMAT_STEMS]
-        outcome.stem_paths = await asyncio.to_thread(_write_stems, scene, directory)
-        outcome.bed_path = directory / f"{scene.session_id}_residual_bed_foa.wav"
-        await asyncio.to_thread(write_first_order_bed_wav, scene, outcome.bed_path)
+        stem_paths = await asyncio.to_thread(_write_stems, scene, directory)
+        bed_path = await asyncio.to_thread(
+            write_first_order_bed_wav, scene, directory / f"{scene.session_id}_residual_bed_foa.wav"
+        )
+        # Published only once both are written: a failed stems export must not leave the manifest
+        # pointing at stems of a half-written set.
+        outcome.stem_paths, outcome.bed_path = stem_paths, bed_path
         return directory
 
     async def trajectories() -> Path:

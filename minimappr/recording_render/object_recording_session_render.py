@@ -29,7 +29,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from minimappr.core.object_recording_config import EXPORT_FORMAT_RAW
+from minimappr.core.object_recording_config import (
+    EXPORT_FORMAT_RAW,
+    EXPORT_FORMAT_STEMS,
+    EXPORT_FORMAT_TRAJECTORIES,
+)
 from minimappr.object_render.extractor_tuning import LcmvExtractorTuning
 from minimappr.object_render.rust_sidecar_extractor_client import multi_source_extractor_for_backend
 from minimappr.object_render.types import RecordingRenderRequest, RecordingRenderResult
@@ -69,6 +73,7 @@ logger = logging.getLogger(__name__)
 OBJECT_RENDER_SUMMARY_FILE_SUFFIX = "_object_render.json"
 BED_SCRATCH_FILE_NAME = "residual_bed_foa.npy"
 EXTRACTION_SCRATCH_DIRECTORY_NAME = "extraction"
+RERENDER_ALWAYS_WRITTEN_FORMATS = (EXPORT_FORMAT_STEMS, EXPORT_FORMAT_TRAJECTORIES, EXPORT_FORMAT_RAW)
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +184,13 @@ async def render_object_recording(
     del single  # drops the in-RAM microphone-domain residual before the exports run
     logger.info("[%s] exporting %s", tag, ",".join(request.export_formats))
     export_formats = request.export_formats
-    if request.is_rerender and request.config.format_enabled(EXPORT_FORMAT_RAW) and EXPORT_FORMAT_RAW not in export_formats:
-        export_formats += (EXPORT_FORMAT_RAW,)  # the re-render's input: its manifest still references it
+    if request.is_rerender:
+        # Raw: the re-render's input, its manifest still references it. Stems and trajectories are
+        # per-object files listed under the manifest's (new) object entries, so a carried-over entry
+        # from the previous render would download an empty zip / list: always write them again.
+        for always_written in RERENDER_ALWAYS_WRITTEN_FORMATS:
+            if request.config.format_enabled(always_written) and always_written not in export_formats:
+                export_formats += (always_written,)
     exports = await export_rendered_scene(
         scene,
         exports_dir=exports_dir,
