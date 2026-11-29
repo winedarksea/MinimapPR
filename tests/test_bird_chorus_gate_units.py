@@ -21,6 +21,7 @@ from minimappr.sim.bird_chorus_gate_environment import (
     shipped_default_environment,
 )
 from minimappr.sim.bird_chorus_gate_scoring import (
+    DEFAULT_BASELINE_RUN_LABEL,
     BIRD_CHORUS_GATE_NAME,
     SURVEY_RENDER_RECALL_METRIC,
     ChorusReplayCapture,
@@ -368,7 +369,7 @@ def _write_record(directory: Path, name: str, **fields) -> None:
         "scenario": "four_bird_real_audio",
         "backend": "rust_sidecar",
         "classifier_mode": "real",
-        "run_label": "wave0-baseline",
+        "run_label": DEFAULT_BASELINE_RUN_LABEL,
         "recorded_at_utc": "2026-11-28T00:00:00+00:00",
         "metrics": {SURVEY_RENDER_RECALL_METRIC: 0.5},
     }
@@ -400,8 +401,8 @@ def test_missing_survey_baseline_only_allowed_for_the_baseline_run(tmp_path: Pat
     from minimappr.sim.use_case_replay_bridge import IngestBackend
 
     run = SimpleNamespace(scene="four_bird_real_audio", backend=IngestBackend.RUST_SIDECAR, classifier_mode=ClassifierMode.REAL)
-    common = dict(explicit_baseline=None, results_root=tmp_path, baseline_run_label="wave0-baseline")
-    threshold, _ = resolve_survey_render_baseline(run, **common, run_label="wave0-baseline")
+    common = dict(explicit_baseline=None, results_root=tmp_path, baseline_run_label=DEFAULT_BASELINE_RUN_LABEL)
+    threshold, _ = resolve_survey_render_baseline(run, **common, run_label=DEFAULT_BASELINE_RUN_LABEL)
     assert threshold == 0.0
     with pytest.raises(SurveyRenderBaselineUnavailable):
         resolve_survey_render_baseline(run, **common, run_label="latest")
