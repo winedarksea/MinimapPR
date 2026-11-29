@@ -26,6 +26,7 @@ from minimappr.core.capture_session_rows import (
     delete_capture_session_raw_store,
     delete_capture_session_rendered_files,
 )
+from minimappr.core.speech_audio_orphan_sweep import run_speech_audio_orphan_sweep
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 RECORDING_CAPTURE_KIND = "recording"
@@ -91,9 +92,14 @@ async def run_recording_objects_retention(*, settings, storage, now_ns: int, dry
         else await storage.delete_source_trajectories_older_than(trajectory_cutoff_ns)
     )
     speech_audio_files_deleted = await _expire_speech_audio(settings, storage, now_ns, dry_run=dry_run)
+    # After the retention pass, so audio it just expired is not double-counted as orphaned.
+    speech_audio_orphans = await run_speech_audio_orphan_sweep(
+        settings=settings, storage=storage, now_ns=now_ns, dry_run=dry_run
+    )
     return {
         "recording_sessions_deleted": sessions_deleted,
         "recording_raw_stores_deleted": raw_stores_deleted,
         **trajectory_summary,
         "speech_audio_files_deleted": speech_audio_files_deleted,
+        "speech_audio_orphan_sweep": speech_audio_orphans.as_summary(),
     }
