@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from minimappr.classifiers.moonshine_stt import MoonshineTranscriber
 
@@ -73,3 +74,26 @@ def test_direct_onnx_transcriber_accepts_single_channel_buffer_extraction() -> N
 
     assert text == "drone overhead"
     assert len(decoder.calls) == 2
+
+
+def test_decode_keeps_chosen_token_log_probabilities_for_confidence() -> None:
+    transcriber, _decoder = _build_transcriber()
+
+    decode_result = transcriber.decode(np.ones(8_000, dtype=np.float32), sample_rate_hz=8_000)
+
+    assert decode_result.text == "drone overhead"
+    assert decode_result.reached_end_of_sequence is True
+    assert decode_result.final_step_end_of_sequence_log_probability is None
+    # Stub logits put ~all mass on the chosen token: log-probabilities ~0, EOS ~-101 at step 0.
+    assert len(decode_result.chosen_token_log_probabilities) == 2
+    assert all(-1e-6 < value <= 0.0 for value in decode_result.chosen_token_log_probabilities)
+    assert decode_result.first_step_end_of_sequence_log_probability < -50.0
+
+
+def test_empty_audio_keeps_legacy_empty_text_and_decode_raises() -> None:
+    transcriber, decoder = _build_transcriber()
+
+    assert transcriber.transcribe(np.zeros(0, dtype=np.float32), sample_rate_hz=16_000) == ""
+    with pytest.raises(ValueError):
+        transcriber.decode(np.zeros(0, dtype=np.float32), sample_rate_hz=16_000)
+    assert decoder.calls == []
