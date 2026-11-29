@@ -32,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
+from minimappr.api.transcript_live_relay import start_transcript_live_relay, stop_transcript_live_relay
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.live import LiveEventHub
 from minimappr.api.entity_routes import (  # Field Mode W3-entity
@@ -1386,6 +1387,7 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             federation=federation,
             storage=storage,
         )
+        start_transcript_live_relay(app)
         if app.state.site_geometry_publisher is not None:
             app.state.site_geometry_publisher.start()
         if settings.effectors_enabled:
@@ -1393,6 +1395,7 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
         yield
     finally:
         shutdown_timeout_s = 15.0
+        await stop_transcript_live_relay(app)
         await _stop_site_geometry_publisher(app.state)
         await _shutdown_managed_ingest_sidecar(
             sidecar_state,
