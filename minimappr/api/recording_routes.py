@@ -15,6 +15,7 @@ captures keep their own ``calibration_max_duration_s`` cap.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -26,7 +27,7 @@ from minimappr.api.capture_route_support import (
     capture_pipeline_available,
     capture_pipeline_unavailable_reason,
 )
-from minimappr.api.recording_export_routes import recording_export_router
+from minimappr.api.recording_export_routes import APP_STATE_RERENDER_JOBS_ATTRIBUTE, recording_export_router
 from minimappr.api.recording_session_views import (
     broadcast_recording_status,
     capture_state_to_recording_status,
@@ -407,6 +408,9 @@ async def recordings_delete(session_id: str, request: Request):
         )
     manager: CaptureSessionManager = state.capture_manager
     storage: Storage = state.storage
+    # A running re-render upserts the row when it finishes and would resurrect it.
+    if session_id in getattr(state, APP_STATE_RERENDER_JOBS_ATTRIBUTE, {}):
+        raise HTTPException(status_code=409, detail=f"session {session_id} is re-rendering; delete it when done")
 
     # If the session is still active, stop it first.
     record = manager.get(session_id)
@@ -421,8 +425,9 @@ async def recordings_delete(session_id: str, request: Request):
     # Clean up artifacts (and the raw write-through store) from disk.
     row = await storage.get_capture_session(session_id)
     if row is not None:
-        delete_capture_session_rendered_files(row)
-        delete_capture_session_raw_store(row)
+        # Raw stores can be many GB: never rmtree on the (possibly ingest) event loop.
+        await asyncio.to_thread(delete_capture_session_rendered_files, row)
+        await asyncio.to_thread(delete_capture_session_raw_store, row)
 
     # Remove from in-memory manager.
     manager._sessions.pop(session_id, None)

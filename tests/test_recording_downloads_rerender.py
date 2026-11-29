@@ -185,3 +185,26 @@ def test_module_registry_and_renderer_adapter(tmp_path: Path) -> None:
         register_recording_rerender_handler(None)
     assert result.session_id == "rec-1"
     assert renderer.thread_names and renderer.thread_names[0] != threading.main_thread().name
+
+
+class _BlockingHandler(_RecordingHandler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    async def __call__(self, request: RecordingRenderRequest) -> RecordingRenderResult:
+        await asyncio.to_thread(self.release.wait, HANDLER_WAIT_SECONDS)
+        return await super().__call__(request)
+
+
+def test_delete_during_rerender_is_refused_so_the_row_is_not_resurrected(tmp_path: Path) -> None:
+    session = build_fake_rendered_session(tmp_path)
+    handler = _BlockingHandler()
+    with TestClient(_app_with_handler(session, handler)) as client:
+        assert client.post("/api/v1/recordings/rec-1/rerender", json={"formats": ["adm"]}).status_code == 202
+        response = client.delete("/api/v1/recordings/rec-1")
+        assert response.status_code == 409, response.text
+        handler.release.set()
+        _wait_for_job(client, handler)
+    # Refused, not half-done: the row is intact for the finished re-render.
+    assert read_capture_session_row(session.db_path, "rec-1") is not None
