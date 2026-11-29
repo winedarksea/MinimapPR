@@ -1,4 +1,10 @@
-"""Object-layer FOA subtraction helpers."""
+"""Object-layer ambisonic encoding and FOA subtraction helpers.
+
+All beds produced here are AmbiX (ACN order, SN3D) in the listener frame of
+:mod:`minimappr.spatial_audio.ambisonic_convention`. First-order helpers
+emit rows W, Y, Z, X; :func:`encode_mono_stem_along_trajectory` emits any
+order up to 3 (16 rows for the third-order export).
+"""
 
 from __future__ import annotations
 
@@ -9,6 +15,16 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from minimappr.spatial_audio.ambisonic_convention import (
+    ambisonic_channel_count_for_order,
+    real_sn3d_spherical_harmonics_from_unit_direction,
+    unit_direction_from_azimuth_elevation,
+)
+from minimappr.spatial_audio.higher_order_object_encoding import (  # noqa: F401  (re-export)
+    DEFAULT_OBJECT_ENCODING_CONFIG,
+    ObjectEncodingConfig,
+    encode_mono_stem_along_trajectory,
+)
 from minimappr.spatial_audio.stft import istft_channels, sqrt_hann_window, stft_channels
 
 
@@ -22,7 +38,7 @@ class ObjectSubtractionProfile:
 
 
 DEFAULT_OBJECT_SUBTRACTION_PROFILE = ObjectSubtractionProfile()
-_INV_SQRT2 = 1.0 / math.sqrt(2.0)
+FIRST_ORDER_CHANNEL_COUNT = ambisonic_channel_count_for_order(1)
 
 
 class ObjectSlotLike(Protocol):
@@ -107,7 +123,7 @@ def render_slot_object_bed(
     n_samples: int,
 ) -> NDArray[np.float32]:
     samples_per_unit = max(1, int(samples_per_unit))
-    object_bed = np.zeros((4, n_samples), dtype=np.float64)
+    object_bed = np.zeros((FIRST_ORDER_CHANNEL_COUNT, n_samples), dtype=np.float64)
     for unit_index, unit_positions in enumerate(slot.positions_per_unit):
         position = unit_positions.get(slot.slot_id)
         if not position:
@@ -139,7 +155,7 @@ def render_trajectory_object_bed(
     waypoints: list[tuple[int, tuple[float, float, float]]],
     n_samples: int,
 ) -> NDArray[np.float32]:
-    object_bed = np.zeros((4, n_samples), dtype=np.float64)
+    object_bed = np.zeros((FIRST_ORDER_CHANNEL_COUNT, n_samples), dtype=np.float64)
     if not waypoints:
         return object_bed.astype(np.float32)
     sorted_waypoints = sorted((int(sample), tuple(pos)) for sample, pos in waypoints)
@@ -269,15 +285,18 @@ def _add_steered_block(
     start_direction: tuple[float, float, float],
     end_direction: tuple[float, float, float],
 ) -> None:
+    """Add a first-order AmbiX plane wave slerping start->end across the block."""
     block_length = int(mono_block.shape[0])
     if block_length <= 0:
         return
     samples = np.asarray(mono_block, dtype=np.float64)
+    order = 1
     if np.allclose(start_direction, end_direction, atol=1e-12):
-        direction = np.asarray(_unit_vector(start_direction), dtype=np.float64)
-        destination[0, start_sample : start_sample + block_length] += _INV_SQRT2 * samples
-        destination[1:4, start_sample : start_sample + block_length] += (
-            direction[:, np.newaxis] * samples[np.newaxis, :]
+        gains = real_sn3d_spherical_harmonics_from_unit_direction(
+            np.asarray(_unit_vector(start_direction), dtype=np.float64), order
+        )
+        destination[:, start_sample : start_sample + block_length] += (
+            gains[:, np.newaxis] * samples[np.newaxis, :]
         )
         return
 
@@ -292,9 +311,9 @@ def _add_steered_block(
         ],
         dtype=np.float64,
     )
-    destination[0, start_sample : start_sample + block_length] += _INV_SQRT2 * samples
-    destination[1:4, start_sample : start_sample + block_length] += (
-        directions.T * samples[np.newaxis, :]
+    gains = real_sn3d_spherical_harmonics_from_unit_direction(directions, order)
+    destination[:, start_sample : start_sample + block_length] += (
+        gains.T * samples[np.newaxis, :]
     )
 
 
@@ -322,14 +341,10 @@ def _spherical_to_unit_xyz(
     azimuth_deg: float,
     elevation_deg: float,
 ) -> tuple[float, float, float]:
-    azimuth = math.radians(azimuth_deg)
-    elevation = math.radians(elevation_deg)
-    cos_elevation = math.cos(elevation)
-    return (
-        cos_elevation * math.cos(azimuth),
-        cos_elevation * math.sin(azimuth),
-        math.sin(elevation),
+    direction = unit_direction_from_azimuth_elevation(
+        math.radians(azimuth_deg), math.radians(elevation_deg)
     )
+    return (float(direction[0]), float(direction[1]), float(direction[2]))
 
 
 def _unit_vector(vector: tuple[float, float, float]) -> tuple[float, float, float]:

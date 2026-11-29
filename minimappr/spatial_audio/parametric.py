@@ -1,4 +1,10 @@
-"""Parametric FOA enhancement for compact omnidirectional tetra arrays."""
+"""Parametric FOA enhancement for compact omnidirectional tetra arrays.
+
+Input and output are first-order AmbiX (ACN rows W, Y, Z, X; SN3D), see
+:mod:`minimappr.spatial_audio.ambisonic_convention`. In SN3D a plane wave
+from unit direction u has velocity rows exactly u * W, which is the
+parametric re-synthesis target blended in per time-frequency tile.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +13,17 @@ import math
 import numpy as np
 from numpy.typing import NDArray
 
+from minimappr.spatial_audio.ambisonic_convention import (
+    ACN_W,
+    FIRST_ORDER_ACN_ROWS_FOR_XYZ,
+)
 from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M, rotate_positions
 from minimappr.spatial_audio.linear_atob import atob_foa
 from minimappr.spatial_audio.profiles import AmbisonicsProfile, get_profile
 from minimappr.spatial_audio.stft import istft_channels, sqrt_hann_window, stft_channels
 
 
-_SQRT2 = math.sqrt(2.0)
+_VELOCITY_ROWS = list(FIRST_ORDER_ACN_ROWS_FOR_XYZ)
 
 
 def encode_ambisonics(
@@ -91,11 +101,11 @@ def enhance_foa_parametric(
     high_hz = 0.5 * sample_rate_hz * float(profile.max_parametric_fraction_of_nyquist)
     active_bins = (freqs >= low_hz) & (freqs <= high_hz)
 
-    w = spectra[0]
-    linear_xyz = spectra[1:4]
+    w = spectra[ACN_W]
+    linear_xyz = spectra[_VELOCITY_ROWS]
     parametric_xyz = np.zeros_like(linear_xyz)
     for axis in range(3):
-        parametric_xyz[axis] = _SQRT2 * directions[:, axis][:, np.newaxis] * w
+        parametric_xyz[axis] = directions[:, axis][:, np.newaxis] * w
 
     energy = np.abs(w) ** 2 + np.sum(np.abs(linear_xyz) ** 2, axis=0)
     confidence = energy / (energy + np.percentile(energy, 35) + 1e-12)
@@ -104,8 +114,8 @@ def enhance_foa_parametric(
     blend[:, ~active_bins] = 0.0
     blend = np.clip(blend, 0.0, profile.max_parametric_blend)
 
-    output_spectra[0] = spectra[0]
-    output_spectra[1:4] = (1.0 - blend[np.newaxis, :, :]) * linear_xyz + (
+    output_spectra[ACN_W] = spectra[ACN_W]
+    output_spectra[_VELOCITY_ROWS] = (1.0 - blend[np.newaxis, :, :]) * linear_xyz + (
         blend[np.newaxis, :, :] * parametric_xyz
     )
 
@@ -125,8 +135,8 @@ def _smoothed_intensity_directions(
     sample_rate_hz: int,
     smoothing_ms: float,
 ) -> NDArray[np.float64]:
-    w = spectra[0]
-    xyz = spectra[1:4]
+    w = spectra[ACN_W]
+    xyz = spectra[_VELOCITY_ROWS]
     raw = np.real(np.conj(w)[np.newaxis, :, :] * xyz)
     frame_vectors = np.sum(raw, axis=2).T
     alpha = _ema_alpha(hop_size, sample_rate_hz, smoothing_ms)
@@ -148,8 +158,7 @@ def _smoothed_diffuseness(
     sample_rate_hz: int,
     smoothing_ms: float,
 ) -> NDArray[np.float64]:
-    w = spectra[0]
-    xyz = spectra[1:4]
+    xyz = spectra[_VELOCITY_ROWS]
     projected = np.sum(xyz * directions.T[:, :, np.newaxis], axis=0)
     directional_energy = np.abs(projected) ** 2
     total_velocity_energy = np.sum(np.abs(xyz) ** 2, axis=0)

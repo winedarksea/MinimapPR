@@ -3,15 +3,24 @@ tetrahedral microphone array.
 
 The four capsules are omnidirectional pressure sensors, so a static gain
 matrix cannot recover useful velocity components. Instead each FFT bin uses a
-first-order pressure-gradient model:
+first-order pressure-gradient model of a plane wave arriving FROM unit
+direction u (SN3D: W = s, [X, Y, Z] = u * s):
 
-    p(r, f) ~= sqrt(2) * W(f) - j * k(f) * dot(r, [X(f), Y(f), Z(f)])
+    p(r, f) ~= W(f) + j * k(f) * dot(r, [X(f), Y(f), Z(f)])
 
-where r is the centroid-relative capsule position and k = 2*pi*f/c. The
+where r is the centroid-relative capsule position and k = 2*pi*f/c. The +j
+sign follows from the forward-FFT convention (X(f) = sum x[n] e^{-j w n}): a
+capsule displaced toward the source hears it r.u/c EARLIER, i.e. multiplied by
+e^{+j k r.u} ~= 1 + j k r.u. (The pre-2026-11 model used -j and sqrt(2)*W,
+which put every source 180 deg away and FuMa-scaled W.) The
 frequency-dependent Tikhonov pseudoinverse solves that model per bin, then
 X/Y/Z are low-passed above the array's spatial-aliasing limit.
 
-Output: 4-channel B-format in ACN/SN3D normalisation (AmbiX) — W, X, Y, Z.
+Output: 4-channel AmbiX (ACN order, SN3D) -- rows W, Y, Z, X -- in the
+node-local listener frame defined in :mod:`ambisonic_convention`
+(+X front, +Y left, +Z up). Directional accuracy of the intensity vector is
+within ~1 deg below 1 kHz and ~4 deg at 2 kHz for the 5 cm Sirith tetra; it
+degrades toward the alias cutoff, where the low-pass removes X/Y/Z.
 
 Reference geometry (centroid-relative, metres):
     MK1: [ 0.0,    0.050, 0.0   ]
@@ -31,6 +40,10 @@ from numpy.typing import NDArray
 
 # ── Geometry (canonical definitions live in spatial_audio.geometry) ──────────
 
+from minimappr.spatial_audio.ambisonic_convention import (  # noqa: E402
+    ambisonic_encoding_gains_for_direction_vector,
+    first_order_acn_from_pressure_and_velocity,
+)
 from minimappr.spatial_audio.geometry import (  # noqa: E402
     ALIAS_CUTOFF_HZ,
     SIRITH_MIC_POSITIONS_M,
@@ -43,7 +56,7 @@ TIKHONOV_LAMBDA_0: float = 1e-3
 # Reference frequency for frequency-dependent regularisation.
 TIKHONOV_F_REF_HZ: float = 120.0
 
-_INV_SQRT2 = 1.0 / np.sqrt(2.0)
+FIRST_ORDER: int = 1
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -77,7 +90,7 @@ def atob_foa(
     Returns
     -------
     NDArray[np.float32]
-        Shape (4, N), B-format channels W, X, Y, Z in ACN/SN3D normalisation.
+        Shape (4, N), AmbiX rows W, Y, Z, X (ACN order, SN3D).
     """
     positions = (
         SIRITH_MIC_POSITIONS_M if mic_positions_m is None else np.asarray(mic_positions_m, dtype=np.float64)
@@ -103,6 +116,9 @@ def atob_foa(
     output = np.zeros((4, n_samples), dtype=np.float64)
     norm = np.zeros(n_samples, dtype=np.float64)
     window = np.hanning(block_size)
+    # The per-bin decoder depends only on geometry and frequency, so solve it
+    # once per call instead of once per block.
+    decoders = _per_bin_atob_decoders(corrected_positions, freqs)
 
     n_blocks = (n_samples + hop - 1) // hop
     for b in range(n_blocks):
@@ -117,11 +133,13 @@ def atob_foa(
         # Forward FFT of each capsule channel: (M, n_bins)
         A_freq = np.fft.rfft(frame, axis=1)
 
-        # Frequency-dependent regularised pseudoinverse per bin → (4, n_bins)
-        B_freq = _apply_atob_matrix(A_freq, corrected_positions, freqs)
+        # Frequency-dependent regularised pseudoinverse per bin → (4, n_bins),
+        # rows W, X, Y, Z (model order), then reordered to ACN W, Y, Z, X.
+        B_freq = np.einsum("bcm,mb->cb", decoders, A_freq)
 
         # Alias LP filter on X/Y/Z above array's spatial-aliasing cutoff.
         _apply_alias_lp(B_freq, freqs, cutoff_hz=alias_cutoff_hz)
+        B_freq = first_order_acn_from_pressure_and_velocity(B_freq[0], B_freq[1:4])
 
         # IFFT back to time domain: (4, block_size)
         B_time = np.fft.irfft(B_freq, n=block_size, axis=1)
@@ -172,7 +190,7 @@ def encode_mono_to_bformat(
     mono: NDArray[np.float32 | np.float64],
     direction_xyz: tuple[float, float, float],
 ) -> NDArray[np.float32]:
-    """Re-encode a mono signal into B-format for the given steering direction.
+    """Encode a mono signal as a first-order AmbiX plane wave.
 
     Used by the spatial subtraction step:
         B_clean = B_full − Σᵢ Y_obj_i · O_i
@@ -182,26 +200,16 @@ def encode_mono_to_bformat(
     mono:
         Shape (N,) mono signal.
     direction_xyz:
-        Unit steering direction (x, y, z).
+        Listener-frame direction (x, y, z) toward the source; normalised here.
 
     Returns
     -------
     NDArray[np.float32]
-        Shape (4, N), B-format W/X/Y/Z.
+        Shape (4, N), AmbiX rows W, Y, Z, X (ACN/SN3D).
     """
-    d = np.asarray(direction_xyz, dtype=np.float64)
-    norm = np.linalg.norm(d)
-    if norm > 1e-9:
-        d /= norm
-
-    n = len(mono)
-    bformat = np.zeros((4, n), dtype=np.float64)
+    gains = ambisonic_encoding_gains_for_direction_vector(direction_xyz, FIRST_ORDER)
     sig = np.asarray(mono, dtype=np.float64)
-    bformat[0] = _INV_SQRT2 * sig       # W
-    bformat[1] = d[0] * sig             # X
-    bformat[2] = d[1] * sig             # Y
-    bformat[3] = d[2] * sig             # Z
-    return bformat.astype(np.float32)
+    return (gains[:, np.newaxis] * sig[np.newaxis, :]).astype(np.float32)
 
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
@@ -224,24 +232,16 @@ def _max_baseline_m(positions: NDArray[np.float64]) -> float:
 def _build_encoding_matrix(
     positions: NDArray[np.float64],
 ) -> NDArray[np.float64]:
-    """Build the M×4 capsule encoding matrix E (capsule × B-format component).
+    """Build the M×4 static capsule-direction matrix (ACN/SN3D columns).
 
-    Row i of E: [1/sqrt(2), d_x_i, d_y_i, d_z_i]
-    where (d_x, d_y, d_z) is the unit vector from the array centroid to mic i.
-    Works for arbitrary M ≥ 1 mics.
+    Row i is the first-order AmbiX encoding of the unit vector from the array
+    centroid toward mic i: [1, d_y, d_z, d_x]. Diagnostic only; the A-to-B
+    path uses the frequency-dependent pressure-gradient model instead.
     """
     corrected, _ = centroid_corrected_positions(positions)
     norms = np.linalg.norm(corrected, axis=1, keepdims=True)
     norms = np.where(norms < 1e-9, 1.0, norms)
-    unit_dirs = corrected / norms  # (M, 3)
-
-    M = positions.shape[0]
-    E = np.zeros((M, 4), dtype=np.float64)
-    E[:, 0] = _INV_SQRT2          # W component (omnidirectional)
-    E[:, 1] = unit_dirs[:, 0]     # X
-    E[:, 2] = unit_dirs[:, 1]     # Y
-    E[:, 3] = unit_dirs[:, 2]     # Z
-    return E
+    return ambisonic_encoding_gains_for_direction_vector(corrected / norms, FIRST_ORDER)
 
 
 def _tikhonov_lambda(freqs: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -256,54 +256,43 @@ def _tikhonov_lambda(freqs: NDArray[np.float64]) -> NDArray[np.float64]:
     return TIKHONOV_LAMBDA_0 * (TIKHONOV_F_REF_HZ / f_clamped) ** 2
 
 
-def _apply_atob_matrix(
-    A_freq: NDArray[np.complex128],
+def _per_bin_atob_decoders(
     corrected_positions_m: NDArray[np.float64],
     freqs: NDArray[np.float64],
 ) -> NDArray[np.complex128]:
-    """Apply a physical, frequency-dependent pressure-gradient A-to-B solve.
+    """Tikhonov-regularised pressure-gradient decoders, shape (n_bins, 4, M).
 
-    Accepts M mics (corrected_positions_m has shape (M, 3)).
-    Always returns (4, n_bins) B-format output.
+    D(f) = E^H (E E^H + lambda(f) I)^-1, rows in model order W, X, Y, Z.
+    lambda > 0 keeps every bin's system positive definite, so the solve
+    cannot hit a singular matrix.
     """
-    M = corrected_positions_m.shape[0]
-    n_bins = A_freq.shape[1]
-    B_freq = np.zeros((4, n_bins), dtype=np.complex128)
-    lambdas = _tikhonov_lambda(freqs)
-
-    for bin_index, freq_hz in enumerate(freqs):
-        E = _build_frequency_domain_pressure_gradient_matrix(
-            corrected_positions_m,
-            float(freq_hz),
-        )
-        lam = float(lambdas[bin_index])
-        reg_matrix = E @ E.conj().T + lam * np.eye(M)  # (M, M)
-        try:
-            B_freq[:, bin_index] = E.conj().T @ np.linalg.solve(
-                reg_matrix,
-                A_freq[:, bin_index],
-            )
-        except np.linalg.LinAlgError:
-            B_freq[:, bin_index] = (
-                E.conj().T @ np.linalg.pinv(reg_matrix) @ A_freq[:, bin_index]
-            )
-
-    return B_freq
+    mic_count = corrected_positions_m.shape[0]
+    encoders = np.stack(
+        [
+            _build_frequency_domain_pressure_gradient_matrix(corrected_positions_m, float(freq_hz))
+            for freq_hz in freqs
+        ]
+    )  # (n_bins, M, 4)
+    regularised = encoders @ np.conj(np.swapaxes(encoders, 1, 2))
+    regularised += _tikhonov_lambda(freqs)[:, np.newaxis, np.newaxis] * np.eye(mic_count)
+    # R is Hermitian, so (E^H R^-1) = (R^-1 E)^H.
+    return np.conj(np.swapaxes(np.linalg.solve(regularised, encoders), 1, 2))
 
 
 def _build_frequency_domain_pressure_gradient_matrix(
     corrected_positions_m: NDArray[np.float64],
     freq_hz: float,
 ) -> NDArray[np.complex128]:
-    """Return capsule pressure response for AmbiX W/X/Y/Z at one frequency.
+    """Return capsule pressure response to SN3D W/X/Y/Z at one frequency.
 
-    Returns shape (M, 4) where M = corrected_positions_m.shape[0].
+    Returns shape (M, 4) (columns in model order W, X, Y, Z) where
+    M = corrected_positions_m.shape[0]. See the module docstring for the sign.
     """
     M = corrected_positions_m.shape[0]
     wavenumber = 2.0 * np.pi * max(freq_hz, 0.0) / SPEED_OF_SOUND_MPS
     E = np.zeros((M, 4), dtype=np.complex128)
-    E[:, 0] = np.sqrt(2.0)
-    E[:, 1:] = -1j * wavenumber * corrected_positions_m
+    E[:, 0] = 1.0
+    E[:, 1:] = 1j * wavenumber * corrected_positions_m
     return E
 
 
