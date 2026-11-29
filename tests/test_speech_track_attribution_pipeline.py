@@ -110,14 +110,58 @@ async def test_no_track_writes_one_node_only_row(storage, tmp_path):
     assert row["zone_ids"] == ["zone-node"]
 
 
-async def test_policy_applies_per_track(storage, tmp_path):
-    pipeline, _, engine, _, _ = _pipeline(
+def _register_beams(settings) -> None:
+    register_speech_beam_extractors(
+        SpeechBeamExtractorDependencies(
+            node_geometry_provider=RegistrySpeechNodeArrayGeometryProvider(registry=StubNodeRegistry()),
+            object_recording_config_provider=settings.object_recording_config,
+        )
+    )
+
+
+async def test_deny_zone_talker_leaks_into_no_unnulled_row(storage, tmp_path):
+    # clearest_channel nulls nothing: the allowed talker's raw-mic row would carry
+    # the deny-zone talker's words, so it is dropped too (no STT, no row).
+    pipeline, buffer, engine, _, _ = _pipeline(
         storage=storage, tmp_path=tmp_path, tracks=TWO_TALKERS, settings_overrides={"speech_capture_deny_zone_ids": "zone-north"}
     )
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert await _rows(storage) == () and engine.calls == []
+    counters = pipeline.counters()
+    assert counters["policy_skip_deny_zone"] == 1
+    assert counters["rows_skipped_policy_skipped_talker_not_nulled"] == 1
+    assert buffer.unpinned == ["pin-utt-1"]
+
+
+async def test_policy_applies_per_track_when_lcmv_nulls_the_denied_talker(storage, tmp_path, isolated_extractor_registry):
+    pipeline, _, engine, _, settings = _pipeline(
+        storage=storage,
+        tmp_path=tmp_path,
+        tracks=TWO_TALKERS,
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north", "speech_extraction_method": "lcmv_beam"},
+    )
+    _register_beams(settings)
     await pipeline.process_utterance_rows(_utterance())
     assert [row["track_id"] for row in await _rows(storage)] == ["trk-east"]
     assert len(engine.calls) == 1
     assert pipeline.counters()["policy_skip_deny_zone"] == 1
+
+
+async def test_sub_threshold_deny_zone_talker_still_blocks_unnulled_rows(storage, tmp_path):
+    # trk-north overlaps the 1 s voiced span by 0.2 s (< 0.5 minimum): no row of
+    # its own, but it is audible, so the raw-mic row for trk-east is dropped.
+    brief_north = make_track("trk-north", position_m=(0.0, 3.0, 1.5), first_seen_ns=0, last_seen_ns=int(9.2 * NS_PER_SECOND))
+    pipeline, _, engine, _, _ = _pipeline(
+        storage=storage,
+        tmp_path=tmp_path,
+        tracks=(TWO_TALKERS[0], brief_north),
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north"},
+    )
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert engine.calls == []
+    counters = pipeline.counters()
+    assert counters["policy_skipped_sub_threshold_talkers"] == 1
+    assert counters["rows_skipped_policy_skipped_talker_not_nulled"] == 1
 
 
 async def test_steered_method_extracts_each_row_towards_its_track(storage, tmp_path, isolated_extractor_registry):

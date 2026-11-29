@@ -3,6 +3,9 @@
     scanner (S1, own task) --submit_utterance--> bounded queue (drop-oldest, counted)
       -> worker: attribute (one attribution per overlapping track, S5)
          -> per attribution: capture policy -> [skip: no STT/row/file for it]
+         -> privacy: a skipped talker (incl. sub-threshold overlaps) must be in
+            every kept row's ``nulled_track_ids`` (only LCMV nulls), else the
+            row is dropped too (counted)
          -> per captured attribution: extract from the pinned buffer window,
             steered at its track with the utterance's other tracks as
             interferers (pin released after the last extraction)
@@ -25,7 +28,7 @@ startup: the pipeline enters ``scanner_state="error"``, reports
 ``available=False`` plus the error in :meth:`status`, and transcribes nothing
 (no VAD-less fallback). :meth:`close` is sync (FusionNode.stop calls it), so it
 schedules the scanner's async ``stop()`` on the running loop; :meth:`aclose`
-awaits that stop for callers that can.
+awaits that stop and the cancelled workers (FusionNode.stop should use it).
 Per-utterance failures are counted by stage and logged; they never stop the
 worker. Settings are read per utterance through ``speech_config_provider`` so
 PATCHed policy / retention / extraction-method values apply without restart.
@@ -155,6 +158,7 @@ class SpeechUtterancePipeline:
         self._scanner_state = SCANNER_STATE_NOT_STARTED if scanner_factory is not None else SCANNER_STATE_NOT_ATTACHED
         self._scanner_error: str | None = None
         self._scanner_stop_task: asyncio.Task[None] | None = None
+        self._cancelled_worker_tasks: list[asyncio.Task[None]] = []
 
     # -- lifecycle -----------------------------------------------------------------
 
@@ -199,15 +203,21 @@ class SpeechUtterancePipeline:
                 self._scanner_stop_task = loop.create_task(self._scanner.stop(), name="speech-vad-scanner-stop")
         for task in self._worker_tasks:
             task.cancel()
+        self._cancelled_worker_tasks.extend(self._worker_tasks)
         self._worker_tasks = []
         while self._pending_utterances:
             self._release_pin(self._pending_utterances.popleft())
 
     async def aclose(self) -> None:
-        """:meth:`close` and wait for the scanner to stop (releases its buffer pins)."""
+        """:meth:`close`, then await the scanner stop (releases its buffer pins)
+        and the cancelled workers, so no task outlives shutdown. An STT call
+        already in its worker thread finishes there; its result is discarded."""
         self.close()
-        if self._scanner_stop_task is not None:
-            await self._scanner_stop_task
+        stop_task, self._scanner_stop_task = self._scanner_stop_task, None
+        workers, self._cancelled_worker_tasks = self._cancelled_worker_tasks, []
+        if stop_task is not None:
+            await stop_task
+        await asyncio.gather(*workers, return_exceptions=True)
 
     async def maybe_trigger(self, *, node_id: str, sensor_id: str, event_time_ns: int, speech_confidence: float) -> None:
         # The VAD scanner finds speech itself; classifier triggers are only counted
@@ -274,18 +284,43 @@ class SpeechUtterancePipeline:
                     captured.append(attribution)
                 else:
                     self._record_skip(utterance, decision)
+            # A skipped talker is still audible in every other row's clip. Its
+            # track id must be nulled by that row's extraction (LCMV) or the row
+            # is dropped too; one without a track id (no-track node_only) is
+            # only ever alone in its set, so it never reaches this check.
+            skipped_rows = [attribution for attribution in attribution_set.attributions if attribution not in captured]
+            skipped_sub_threshold = [
+                attribution for attribution in attribution_set.sub_threshold_attributions if not policy.decide(attribution).capture
+            ]
+            if skipped_sub_threshold:
+                self._counters["policy_skipped_sub_threshold_talkers"] += len(skipped_sub_threshold)
+            policy_skipped_track_ids = frozenset(
+                attribution.track_id for attribution in (*skipped_rows, *skipped_sub_threshold) if attribution.track_id is not None
+            )
             if len(attribution_set.attributions) > 1:
                 self._counters["utterances_fanned_out"] += 1
+            all_tracks = (*attribution_set.attributions, *attribution_set.sub_threshold_attributions)
             for attribution in captured:
                 scene = SpeechExtractionScene(
                     target=attribution,
-                    # Policy-skipped tracks stay interferers: nulling them is wanted too.
-                    interferers=tuple(other for other in attribution_set.attributions if other is not attribution),
+                    interferers=tuple(other for other in all_tracks if other is not attribution),
                     activity_intervals_by_track_id=attribution_set.activity_intervals_by_track_id,
+                    must_null_track_ids=policy_skipped_track_ids,
                 )
                 extracted = await self._extract(utterance, scene, speech_config)
-                if extracted is not None:
-                    extractions.append((attribution, extracted))
+                if extracted is None:
+                    continue
+                if not policy_skipped_track_ids.issubset(extracted.nulled_track_ids):
+                    self._counters["rows_skipped_policy_skipped_talker_not_nulled"] += 1
+                    logger.debug(
+                        "speech utterance %s row for track %s dropped: policy-skipped talkers %s not nulled by %s",
+                        utterance.utterance_id,
+                        attribution.track_id,
+                        sorted(policy_skipped_track_ids - set(extracted.nulled_track_ids)),
+                        extracted.method.value,
+                    )
+                    continue
+                extractions.append((attribution, extracted))
         finally:
             # Extraction is the last reader of the pinned window.
             self._release_pin(utterance)

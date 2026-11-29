@@ -44,11 +44,16 @@ class SpeechTrackAttributionSet:
 
     ``activity_intervals_by_track_id`` is the merged activity of each attributed
     track (audio ns), used by the LCMV extractor's per-source activity gates.
+    ``sub_threshold_attributions``: tracks overlapping the voiced span by less
+    than the attribution minimum. They get no row, but the capture policy still
+    judges them: a skipped (e.g. deny-zone) talker heard in the clip must be
+    nulled out of every row or the rows are dropped (privacy).
     """
 
     utterance_id: str
     attributions: tuple[TrackAttribution, ...]
     activity_intervals_by_track_id: Mapping[str, tuple[ActivityInterval, ...]] = field(default_factory=dict)
+    sub_threshold_attributions: tuple[TrackAttribution, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.attributions:
@@ -142,18 +147,30 @@ class TrackOverlapSpeechTrackAttributor:
             candidates.extend(found)
         min_fraction = self._speech_config_provider().attribution_min_overlap_fraction
         qualifying: list[tuple[float, _MergedTrackActivity]] = []
+        sub_threshold: list[tuple[float, _MergedTrackActivity]] = []
         for activity in _merge_candidates(candidates):
             fraction = activity_overlap_fraction(activity.intervals, start_ns=start_ns, end_ns=end_ns)
             if fraction >= min_fraction:
                 qualifying.append((fraction, activity))
-            else:
+            elif fraction > 0.0:
                 self._counters["tracks_below_min_overlap"] += 1
+                sub_threshold.append((fraction, activity))
         qualifying.sort(key=lambda item: (-item[0], item[1].track_id))
+        sub_threshold.sort(key=lambda item: (-item[0], item[1].track_id))
         node_attribution = await self._node_only_attributor.attribute(utterance)
+        geometry = await self._node_geometry(utterance) if qualifying or sub_threshold else None
+        sub_threshold_attributions = tuple(
+            [await self._attribution_for_track(activity, fraction, node_attribution, geometry) for fraction, activity in sub_threshold]
+        )
+        intervals_by_track_id = {activity.track_id: activity.intervals for _, activity in (*qualifying, *sub_threshold)}
         if not qualifying:
             self._counters[f"tier_{AttributionTier.NODE_ONLY.value}_no_track"] += 1
-            return SpeechTrackAttributionSet(utterance_id=utterance.utterance_id, attributions=(node_attribution,))
-        geometry = await self._node_geometry(utterance)
+            return SpeechTrackAttributionSet(
+                utterance_id=utterance.utterance_id,
+                attributions=(node_attribution,),
+                activity_intervals_by_track_id=intervals_by_track_id,
+                sub_threshold_attributions=sub_threshold_attributions,
+            )
         attributions = []
         for fraction, activity in qualifying:
             attribution = await self._attribution_for_track(activity, fraction, node_attribution, geometry)
@@ -162,7 +179,8 @@ class TrackOverlapSpeechTrackAttributor:
         return SpeechTrackAttributionSet(
             utterance_id=utterance.utterance_id,
             attributions=tuple(attributions),
-            activity_intervals_by_track_id={activity.track_id: activity.intervals for _, activity in qualifying},
+            activity_intervals_by_track_id=intervals_by_track_id,
+            sub_threshold_attributions=sub_threshold_attributions,
         )
 
     async def _node_geometry(self, utterance: SpeechUtterance) -> SpeechNodeArrayGeometry | None:
