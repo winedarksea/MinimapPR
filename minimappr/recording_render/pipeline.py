@@ -44,11 +44,7 @@ from numpy.typing import NDArray
 from minimappr.config import OnsetSrpClusteringConfig, Settings
 from minimappr.core.capture_session import CaptureSessionRecord
 from minimappr.core.capture_write_through import CaptureRenderAudioSource
-from minimappr.core.object_recording_config import (
-    EXPORT_FORMAT_RAW,
-    OBJECT_RENDER_BACKEND_PYTHON,
-    ObjectRecordingConfig,
-)
+from minimappr.core.object_recording_config import EXPORT_FORMAT_RAW, ObjectRecordingConfig
 from minimappr.object_render.types import RecordingRenderRequest, RecordingRenderResult, RenderStatus
 from minimappr.recording_render.ambisonic_bed import _encode_ambisonic_bed
 from minimappr.recording_render.ambix_review_mux import _ambix_aac_mux
@@ -103,8 +99,6 @@ class ObjectRecordingNothingRenderedError(RuntimeError):
 class IamfPipeline(SidecarRenderClientMixin):
     """Runs the full studio render for one capture session (and re-renders from raw audio)."""
 
-    render_backend = OBJECT_RENDER_BACKEND_PYTHON
-
     def __init__(
         self,
         sidecar_url: Optional[str],
@@ -138,6 +132,11 @@ class IamfPipeline(SidecarRenderClientMixin):
             base_onset_clustering_config=onset_clustering_config or defaults.onset_srp_clustering_config(),
         )
         self._render_settings = render_settings
+
+    @property
+    def render_backend(self) -> str:
+        """``object_render_backend`` the extractor runs on (``rust_sidecar`` raises if the sidecar is absent)."""
+        return self._object_recording_config.render_backend
 
     async def run(self, record: CaptureSessionRecord) -> ObjectRecordingRenderOutcome | None:
         """Render a stopped session; returns the outcome (None for the ambisonics-only path)."""
@@ -230,7 +229,7 @@ class IamfPipeline(SidecarRenderClientMixin):
         return await render_object_recording(
             request, listener=listener, other_nodes=other_nodes, trajectory_result=trajectory_result,
             exports_dir=exports_dir, scratch_dir=request.work_dir / RENDER_SCRATCH_DIRECTORY_NAME,
-            settings=self._render_settings, **previous,
+            settings=self._render_settings, sidecar_url=self._sidecar_url, **previous,
         )
 
     async def _previous_manifest(self, session_id: str) -> tuple[SessionManifest | None, Path | None]:

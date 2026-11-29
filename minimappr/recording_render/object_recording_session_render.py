@@ -31,6 +31,7 @@ from typing import Any
 
 from minimappr.core.object_recording_config import EXPORT_FORMAT_RAW
 from minimappr.object_render.extractor_tuning import LcmvExtractorTuning
+from minimappr.object_render.rust_sidecar_extractor_client import multi_source_extractor_for_backend
 from minimappr.object_render.types import RecordingRenderRequest, RecordingRenderResult
 from minimappr.recording_render.artifacts import PIPELINE_RENDER_ERROR_KEY
 from minimappr.recording_render.chunked_first_order_bed import ChunkedFirstOrderBedConfig, chunked_first_order_bed
@@ -104,15 +105,22 @@ async def render_object_recording(
     settings: ObjectRecordingRenderSettings = DEFAULT_OBJECT_RECORDING_RENDER_SETTINGS,
     previous_manifest: SessionManifest | None = None,
     previous_manifest_dir: Path | None = None,
+    sidecar_url: str | None = None,
 ) -> ObjectRecordingRenderOutcome:
-    if request.render_backend != request.config.render_backend or request.render_backend != "python":
-        raise ValueError(f"render backend {request.render_backend!r} is not implemented by the Python pipeline")
+    if request.render_backend != request.config.render_backend:
+        raise ValueError(
+            f"request render backend {request.render_backend!r} != configured {request.config.render_backend!r}"
+        )
+    # rust_sidecar: every chunk goes to the sidecar; an absent/unreachable sidecar raises (no Python fallback).
+    base_extractor = multi_source_extractor_for_backend(
+        request.render_backend, request.config.extraction, sidecar_url=sidecar_url, tuning=settings.extractor_tuning
+    )
     tag = request.session_id[:8]
     scratch_dir.mkdir(parents=True, exist_ok=True)
     bed_encoder = partial(_chunked_bed_encoder, output_path=scratch_dir / BED_SCRATCH_FILE_NAME, config=settings.bed)
     extractor = TimeChunkedMultiSourceExtractor(
         request.config.extraction, scratch_dir / EXTRACTION_SCRATCH_DIRECTORY_NAME,
-        tuning=settings.extractor_tuning, config=settings.time_chunking,
+        tuning=settings.extractor_tuning, config=settings.time_chunking, base_extractor=base_extractor,
     )
     logger.info("[%s] extracting %d objects at %s", tag, len(trajectory_result.trajectories), listener.node_id)
     single = await asyncio.to_thread(

@@ -39,6 +39,7 @@ from minimappr.object_render.types import (
     ExtractedStem,
     ExtractionReport,
     ExtractionResult,
+    MultiSourceExtractor,
     SourceTrajectory,
     StemExtractionSummary,
 )
@@ -72,7 +73,11 @@ class _SourceAccumulator:
 
 
 class TimeChunkedMultiSourceExtractor:
-    """``MultiSourceExtractor`` over R4, chunked in time; outputs are scratch-dir memmaps."""
+    """``MultiSourceExtractor`` over a per-chunk extractor, chunked in time; outputs are scratch-dir memmaps.
+
+    ``base_extractor`` is the per-chunk extractor the ``object_render_backend`` selects
+    (``multi_source_extractor_for_backend``); None = R4's Python LCMV extractor.
+    """
 
     def __init__(
         self,
@@ -81,8 +86,9 @@ class TimeChunkedMultiSourceExtractor:
         *,
         tuning: LcmvExtractorTuning | None = None,
         config: TimeChunkedExtractionConfig = TimeChunkedExtractionConfig(),
+        base_extractor: MultiSourceExtractor | None = None,
     ) -> None:
-        self._base = LcmvMultiSourceExtractor(extraction_config, tuning)
+        self._base = base_extractor or LcmvMultiSourceExtractor(extraction_config, tuning)
         self._extraction_config = extraction_config
         self._scratch_dir = Path(scratch_dir)
         self._config = config

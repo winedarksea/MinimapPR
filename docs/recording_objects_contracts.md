@@ -47,7 +47,7 @@ downstream packages need from the shared hot files (`config.py`, `models.py`,
 | `object_mixdown_dither_enabled` | bool | True | yes | TPDF dither on PCM quantisation. |
 | `object_mixdown_target_loudness_lufs` | float | -23.0 | yes | Mixdown loudness target. |
 | `object_recording_export_formats` | str (comma list) | `adm,ambix,iamf,stems,trajectories,raw` | yes | Enabled formats (subset of `OBJECT_RECORDING_EXPORT_FORMATS`). |
-| `object_render_backend` | str | `python` | yes | `OBJECT_RENDER_BACKENDS = {"python"}`; R16 adds `rust_sidecar` to that set with its implementation. |
+| `object_render_backend` | str | `python` | yes | `OBJECT_RENDER_BACKENDS = {"python","rust_sidecar"}`. `rust_sidecar` runs the LCMV extractor in the ingest sidecar (`POST /api/v1/capture/render/object-extraction`, `minimappr-core/src/object_render`); it raises (`RustSidecarUnavailableError` / `RustSidecarExtractionError`) when the sidecar is missing, unreachable or fails: never a silent Python fallback. |
 
 Accessor: `Settings.object_recording_config() -> ObjectRecordingConfig` (frozen):
 
@@ -64,7 +64,7 @@ ThirdOrderMixdownConfig(common_gain_db, dither_enabled, target_loudness_lufs)
 ```
 
 Constants: `EXPORT_FORMAT_{ADM,AMBIX,IAMF,STEMS,TRAJECTORIES,RAW}`, `OBJECT_RECORDING_EXPORT_FORMATS`,
-`OBJECT_RENDER_BACKEND_PYTHON`, `OBJECT_RENDER_BACKENDS`, `TETRA_MAX_LCMV_NULLS = 3`.
+`OBJECT_RENDER_BACKEND_PYTHON`, `OBJECT_RENDER_BACKEND_RUST_SIDECAR`, `OBJECT_RENDER_BACKENDS`, `TETRA_MAX_LCMV_NULLS = 3`.
 
 ### Session columns (`capture_sessions`, additive `_ensure_columns`)
 
@@ -132,6 +132,36 @@ time = packet audio time in ns.
 - Protocols: `MultiSourceExtractor.extract(*, node_id, microphone_signals, sample_rate_hz, start_time_ns,
   microphone_positions_node_local_m, trajectories) -> ExtractionResult`;
   `RecordingRenderer.render_backend: str`, `.render(request) -> RecordingRenderResult`.
+
+### Render pipeline (R13, `minimappr/recording_render/`)
+
+- `pipeline.IamfPipeline` (constructed in `runtime_bootstrap._build_capture_manager`): `.run(record)` renders a
+  stopped session, `.rerender(request)` re-renders from the raw store, `.render(request)` is the blocking
+  `RecordingRenderer` form (CLI). `.render_backend` = `ObjectRecordingConfig.render_backend`.
+- Inputs: `audio_extraction.load_session_listener_audio` (live mirror or raw store, per `render_audio_source`),
+  `session_render_inputs` (node geometry, other raw-store nodes, listener trajectories),
+  `raw_store_audio_source` (raw store -> scratch memmap, lost frames marked).
+- Engine: `object_recording_session_render.render_object_recording` -> `single_node_object_render`
+  (all stems + mic-domain residual) with `time_chunked_extraction.TimeChunkedMultiSourceExtractor`
+  (60 s chunks, crossfaded, memmaps) whose per-chunk extractor is
+  `multi_source_extractor_for_backend(object_render_backend, ...)`
+  (`object_render/rust_sidecar_extractor_client.py`); `chunked_first_order_bed` (residual A-to-B);
+  `multi_node_object_render` (nearest-node stems, built, not gated); `object_recording_exports` (each format
+  isolated); `session_manifest_builder` (R12 manifest; failure -> `pipeline` error key).
+- Trajectory source policy (`recording_trajectory_sources.RecordingTrajectorySourcePolicy`):
+  `offline_onset_localizer` (default; M7 offline localizer + track linking over the render audio,
+  bearing-only, nominal distance flagged unobserved), `live_track` (stored live trajectory points),
+  `live_track_else_offline` (offline only when live yields nothing; recorded as the configured fallback).
+  The provider used and its notes land in the manifest (`config_snapshot.render.trajectory_provider`).
+  Zero trajectories => zero objects (bed = plain A-to-B of the capture).
+- Exports layout: `<work_dir>/object_exports/` (re-render: `<work_dir>/rerender_<ns>/object_exports/`):
+  `<sid>_adm.wav`, `<sid>_ambix_3oa.wav`, `<sid>_audio.iamf`, `<sid>_audio_iamf.mp4`,
+  `<sid>_stems/` (+ `<sid>_residual_bed_foa.wav`), `<sid>_trajectories/`, `<sid>_object_render.json`
+  summary, the session manifest; `raw` references the raw store in place. Scratch
+  (`<work_dir>/render_scratch`) is deleted when the render ends; session retention covers the work dir + raw store.
+- Re-render registration: `_build_capture_manager` maps the capture manager to `IamfPipeline.rerender`;
+  `_register_capture_rerender_handler(app)` registers it on that app's `app.state` at startup
+  (`rerender_seam.register_recording_rerender_handler(handler, app_state=...)`), never process-wide.
 
 ### DAG
 

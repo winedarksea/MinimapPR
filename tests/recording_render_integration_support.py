@@ -199,10 +199,12 @@ def deterministic_render_settings(**exports_overrides) -> ObjectRecordingRenderS
     return ObjectRecordingRenderSettings(exports=exports)
 
 
-def build_pipeline(storage, *, trajectories=None, settings: Settings | None = None, render_settings=None) -> IamfPipeline:
+def build_pipeline(
+    storage, *, trajectories=None, settings: Settings | None = None, render_settings=None, sidecar_url: str | None = None
+) -> IamfPipeline:
     settings = settings or Settings()
     return IamfPipeline(
-        sidecar_url=None,
+        sidecar_url=sidecar_url,
         db_storage=storage,
         object_recording_config=settings.object_recording_config(),
         onset_clustering_config=settings.onset_srp_clustering_config(),
