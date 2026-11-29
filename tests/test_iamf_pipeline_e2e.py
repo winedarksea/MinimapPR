@@ -26,6 +26,8 @@ import numpy as np
 import pytest
 
 from minimappr.core.audio_buffer import MultiSensorBuffer
+from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
+from minimappr.core.capture_write_through import CaptureRenderAudioSource
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
 from minimappr.recording_render.ffmpeg_iamf import (
     _encode_iamf_ffmpeg,
@@ -51,6 +53,7 @@ from minimappr.utils.audio import write_wav_mono
 SAMPLE_RATE = 16_000
 DURATION_S = 2.0
 N_CHANNELS = 4
+CAPTURE_BUFFER_BOUND_SECONDS = 30.0
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -118,8 +121,15 @@ async def _populate_buffer(
     start_ns: int,
     duration_s: float = DURATION_S,
     sr: int = SAMPLE_RATE,
-) -> None:
-    """Fill the buffer with synthetic 4-channel audio in 80 ms frames."""
+) -> ChunkedCaptureSessionBuffer:
+    """Fill the buffer with synthetic 4-channel audio in 80 ms frames.
+
+    A recording session mirrors its frames into a dedicated capture buffer (started here,
+    before the frames arrive, as ``CaptureSessionManager.start`` does); it is returned for the record.
+    """
+    capture_buffer = await buffer.start_capture(
+        f"capture_{start_ns}", sensor_ids, max_duration_seconds=CAPTURE_BUFFER_BOUND_SECONDS
+    )
     frame_duration_s = 0.080
     frame_samples = int(sr * frame_duration_s)
     n_frames = int(duration_s / frame_duration_s)
@@ -143,9 +153,11 @@ async def _populate_buffer(
             )
 
         current_ns += int(frame_duration_s * 1_000_000_000)
+    return capture_buffer
 
 
 def _make_session_record(
+    capture_audio_buffer: ChunkedCaptureSessionBuffer,
     session_id: str,
     work_dir: Path,
     start_ns: int,
@@ -174,6 +186,8 @@ def _make_session_record(
         channel_sensor_ids=sensor_ids,
         include_iamf=include_iamf,
         include_video=include_video,
+        capture_audio_buffer=capture_audio_buffer,
+        render_audio_source=CaptureRenderAudioSource.CAPTURE_BUFFER.value,
     )
 
 
@@ -566,10 +580,11 @@ class TestIamfPipelineE2E:
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
         start_ns = time.time_ns()
-        await _populate_buffer(buffer, sensor_ids, start_ns)
+        capture_buffer = await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
         buffer.pin("test_session", start_ns)
         record = _make_session_record(
+            capture_buffer,
             session_id="e2e_test_session", work_dir=work_dir, start_ns=start_ns, end_ns=end_ns, sensor_ids=sensor_ids
         )
         pipeline = IamfPipeline(sidecar_url=None, db_storage=_StubStorage(), multi_sensor_buffer=buffer)
@@ -599,10 +614,11 @@ class TestIamfPipelineE2E:
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
         start_ns = time.time_ns()
-        await _populate_buffer(buffer, sensor_ids, start_ns)
+        capture_buffer = await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
         buffer.pin("test_session_object", start_ns)
         record = _make_session_record(
+            capture_buffer,
             session_id="e2e_object_session", work_dir=work_dir, start_ns=start_ns, end_ns=end_ns, sensor_ids=sensor_ids
         )
         pipeline = IamfPipeline(
@@ -652,10 +668,11 @@ class TestIamfPipelineE2E:
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
         start_ns = time.time_ns()
-        await _populate_buffer(buffer, sensor_ids, start_ns)
+        capture_buffer = await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
         buffer.pin("test_session_rust", start_ns)
         record = _make_session_record(
+            capture_buffer,
             session_id="e2e_rust_session", work_dir=work_dir, start_ns=start_ns, end_ns=end_ns, sensor_ids=sensor_ids
         )
         pipeline = IamfPipeline(
@@ -682,12 +699,13 @@ class TestIamfPipelineE2E:
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
 
         start_ns = time.time_ns()
-        await _populate_buffer(buffer, sensor_ids, start_ns)
+        capture_buffer = await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
 
         buffer.pin("test_session_ambix", start_ns)
 
         record = _make_session_record(
+            capture_buffer,
             session_id="e2e_ambix_only",
             work_dir=work_dir,
             start_ns=start_ns,
@@ -739,7 +757,7 @@ class TestIamfPipelineE2E:
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
 
         start_ns = time.time_ns()
-        await _populate_buffer(buffer, sensor_ids, start_ns)
+        capture_buffer = await _populate_buffer(buffer, sensor_ids, start_ns)
         end_ns = start_ns + int(DURATION_S * 1_000_000_000)
 
         buffer.pin("test_diag", start_ns)
