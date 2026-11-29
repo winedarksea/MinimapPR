@@ -1,7 +1,7 @@
 //! `minimappr-sim` CLI.
 //!
 //! ```text
-//! minimappr-sim render-bundle --scenario x.toml --out bundle.zip [--seed N] [--stored]
+//! minimappr-sim render-bundle --scenario x.toml --out bundle.zip [--seed N] [--stored] [--stems]
 //! minimappr-sim bench --scenario x.toml [--repeats 5]
 //! ```
 
@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use minimappr_sim::bundle::{write_bundle, BundleCompression};
+use minimappr_sim::bundle::{write_bundle_with_options, BundleCompression, BundleWriteOptions};
 use minimappr_sim::{render_scenario, Scenario};
 
 #[derive(Parser)]
@@ -38,6 +38,10 @@ enum Command {
         /// Store audio uncompressed (faster to write, larger zip).
         #[arg(long)]
         stored: bool,
+        /// Also write per-source stems (pre-limiter, float32 .npy) and
+        /// stems/manifest.json; the mixture entries are unchanged.
+        #[arg(long)]
+        stems: bool,
     },
     /// Time planning + rendering (excluding bundle I/O) over several runs.
     Bench {
@@ -67,6 +71,7 @@ fn run(cli: Cli) -> Result<(), String> {
             out,
             seed,
             stored,
+            stems,
         } => {
             let scenario = load(&scenario, seed)?;
             let (plan, rendered, timing) = render_scenario(&scenario)?;
@@ -76,7 +81,11 @@ fn run(cli: Cli) -> Result<(), String> {
             } else {
                 BundleCompression::Deflated
             };
-            write_bundle(&out, &scenario, &plan, &rendered, compression)?;
+            let options = BundleWriteOptions {
+                compression,
+                include_source_stems: stems,
+            };
+            write_bundle_with_options(&out, &scenario, &plan, &rendered, options)?;
             eprintln!(
                 "rendered {} devices, {} emissions, {:.1} s @ {} Hz: plan {:.1} ms, render {:.1} ms, write {:.1} ms -> {}",
                 plan.devices.len(),

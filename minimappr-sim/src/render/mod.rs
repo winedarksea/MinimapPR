@@ -10,6 +10,7 @@
 pub mod absorption_filter;
 pub mod propagation;
 pub mod receiver_chain;
+pub mod stems;
 
 use rayon::prelude::*;
 
@@ -19,7 +20,7 @@ use crate::physics::geometry::{add, distance, Vec3};
 use crate::world::{PlannedEmission, WorldPlan};
 use absorption_filter::{AbsorptionFilterBank, PreparedEmission};
 use propagation::{accumulate_path, PathKind, PropagationSettings, ReceiverGeometry};
-use receiver_chain::{apply_dropouts, finish_channel};
+use receiver_chain::{apply_dropouts, finish_channel, ReceiverChainStage};
 
 /// One device's captured audio: `channels[i]` is mic i, full-scale f32.
 #[derive(Clone, Debug)]
@@ -89,10 +90,10 @@ fn representative_path_length_m(
 }
 
 /// A channel buffer tagged with its device/mic for flat parallel iteration.
-struct ChannelBuffer {
-    device_index: usize,
-    mic_index: usize,
-    samples: Vec<f32>,
+pub struct ChannelBuffer {
+    pub device_index: usize,
+    pub mic_index: usize,
+    pub samples: Vec<f32>,
 }
 
 fn accumulate_emission(
@@ -129,37 +130,51 @@ fn accumulate_emission(
     }
 }
 
-/// Render all devices of `plan`.
-pub fn render_world(plan: &WorldPlan) -> Vec<RenderedDevice> {
-    let kernel = FractionalDelayKernel::new(plan.render.kernel_config());
-    let filters = AbsorptionFilterBank::new(
-        plan.atmosphere,
-        plan.sample_rate_hz,
-        plan.absorption_enabled,
-        plan.render.absorption_sharing_tolerance_db,
-    );
-    let settings = PropagationSettings {
-        sample_rate_hz: plan.sample_rate_hz,
-        speed_of_sound_mps: plan.speed_of_sound_mps,
-        kernel: &kernel,
-        control_point_spacing_samples: plan.render.control_point_spacing_samples,
-        minimum_path_length_m: plan.render.minimum_path_length_m,
-    };
-    // Propagation evaluates source positions up to one kernel half-width
-    // outside the emission, and each evaluation reads another half-width of
-    // taps beyond that: the padding must cover both or edge taps read as 0.
-    let guard = plan
-        .render
-        .absorption_guard_samples
-        .max(2 * kernel.half_width_taps() + 2);
-    let prepared: Vec<PreparedEmission> = plan
-        .emissions
-        .par_iter()
-        .map(|emission| filters.prepare(emission, guard))
-        .collect();
+/// Plan-wide render resources (delay kernel, absorption FFT/table caches),
+/// built once and shared by the mixture and every per-source stem render.
+pub struct EmissionRenderContext {
+    kernel: FractionalDelayKernel,
+    filters: AbsorptionFilterBank,
+    guard_samples: usize,
+}
 
-    let mut channels: Vec<ChannelBuffer> = plan
-        .devices
+impl EmissionRenderContext {
+    pub fn new(plan: &WorldPlan) -> Self {
+        let kernel = FractionalDelayKernel::new(plan.render.kernel_config());
+        let filters = AbsorptionFilterBank::new(
+            plan.atmosphere,
+            plan.sample_rate_hz,
+            plan.absorption_enabled,
+            plan.render.absorption_sharing_tolerance_db,
+        );
+        // Propagation evaluates source positions up to one kernel half-width
+        // outside the emission, and each evaluation reads another half-width of
+        // taps beyond that: the padding must cover both or edge taps read as 0.
+        let guard_samples = plan
+            .render
+            .absorption_guard_samples
+            .max(2 * kernel.half_width_taps() + 2);
+        Self {
+            kernel,
+            filters,
+            guard_samples,
+        }
+    }
+
+    fn propagation_settings(&self, plan: &WorldPlan) -> PropagationSettings<'_> {
+        PropagationSettings {
+            sample_rate_hz: plan.sample_rate_hz,
+            speed_of_sound_mps: plan.speed_of_sound_mps,
+            kernel: &self.kernel,
+            control_point_spacing_samples: plan.render.control_point_spacing_samples,
+            minimum_path_length_m: plan.render.minimum_path_length_m,
+        }
+    }
+}
+
+/// One zeroed buffer per device mic, device-major.
+pub fn allocate_silent_channels(plan: &WorldPlan) -> Vec<ChannelBuffer> {
+    plan.devices
         .iter()
         .enumerate()
         .flat_map(|(device_index, device)| {
@@ -169,29 +184,56 @@ pub fn render_world(plan: &WorldPlan) -> Vec<RenderedDevice> {
                 samples: vec![0f32; device.sample_count],
             })
         })
+        .collect()
+}
+
+/// Acoustic (pre-receiver-chain) channels for `emissions`, accumulated in
+/// the given order. The mixture passes every emission in plan order; a stem
+/// passes one source's emissions, so both use identical path arithmetic.
+pub fn render_acoustic_channels(
+    plan: &WorldPlan,
+    context: &EmissionRenderContext,
+    emissions: &[&PlannedEmission],
+) -> Vec<ChannelBuffer> {
+    let settings = context.propagation_settings(plan);
+    let prepared: Vec<PreparedEmission> = emissions
+        .par_iter()
+        .map(|emission| context.filters.prepare(emission, context.guard_samples))
         .collect();
-    for (emission, prepared_emission) in plan.emissions.iter().zip(&prepared) {
+
+    let mut channels = allocate_silent_channels(plan);
+    for (emission, prepared_emission) in emissions.iter().zip(&prepared) {
         channels.par_iter_mut().for_each(|channel| {
             accumulate_emission(
                 plan,
                 emission,
                 prepared_emission,
-                &filters,
+                &context.filters,
                 &settings,
                 channel,
             )
         });
         prepared_emission.release_filters();
     }
+    channels
+}
+
+/// Run every channel through the receiver chain at `stage`, apply the
+/// device's capture dropouts and group channels back into devices.
+pub fn finish_devices(
+    plan: &WorldPlan,
+    mut channels: Vec<ChannelBuffer>,
+    stage: ReceiverChainStage,
+) -> Vec<RenderedDevice> {
     channels.par_iter_mut().for_each(|channel| {
         finish_channel(
             &mut channel.samples,
             plan,
             channel.device_index,
             channel.mic_index,
+            stage,
         )
     });
-
     let mut rendered: Vec<RenderedDevice> = plan
         .devices
         .iter()
@@ -207,4 +249,12 @@ pub fn render_world(plan: &WorldPlan) -> Vec<RenderedDevice> {
             .push(apply_dropouts(channel.samples, dropouts));
     }
     rendered
+}
+
+/// Render all devices of `plan` (the captured mixture).
+pub fn render_world(plan: &WorldPlan) -> Vec<RenderedDevice> {
+    let context = EmissionRenderContext::new(plan);
+    let all_emissions: Vec<&PlannedEmission> = plan.emissions.iter().collect();
+    let channels = render_acoustic_channels(plan, &context, &all_emissions);
+    finish_devices(plan, channels, ReceiverChainStage::FullCapture)
 }
