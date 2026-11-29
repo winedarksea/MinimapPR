@@ -34,6 +34,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OVERLAP_SCENARIO = REPO_ROOT / "minimappr-sim" / "scenarios" / "onset_single_tetra_overlap.toml"
 SEPARATION_SCENE_ID = "sep_two_birds_060deg"
 THREE_BIRD_SCENE_ID = "sep_three_birds"
+MOVING_AND_PERCHED_SCENE_ID = "sep_moving_and_perched"
+SAME_SPECIES_SCENE_ID = "sep_same_species_pair"
+# Held-out scenes whose activity IoU is gated (M7b); the others report it. same_species_pair's second
+# sparrow measures ~0.42: its first notes start under the first sparrow's identical song, so their
+# onsets are masked and activity only starts at its first unmasked note (onset-anchored activity).
+ACTIVITY_GATED_HELD_OUT_SCENES = {MOVING_AND_PERCHED_SCENE_ID}
 NANOSECONDS_PER_SECOND = 1e9
 PCM16_FULL_SCALE = 32767.0
 BLOCK_SAMPLE_COUNT = 4800
@@ -207,7 +213,23 @@ def test_three_bird_scene_tracks_every_source(render_directory: Path) -> None:
     single span, confirmed by its onsets alone. Directions are gated; activity IoU is not (the
     sparrow's measured 0.48 is a known activity-follow shortfall, reported in the M7 review)."""
     scene = load_single_node_scene(THREE_BIRD_SCENE_ID, render_separation_scene(render_directory, THREE_BIRD_SCENE_ID))
-    _, _, score = run_offline_localizer(scene)
+    _, linking, score = run_offline_localizer(scene)
     assert not score.unmatched_true_source_ids, score.unmatched_true_source_ids
+    assert len(linking.confirmed_tracks) == len(scene.true_trajectories)
     for pair in score.matched_pairs:
+        assert pair.score.median_absolute_azimuth_error_deg <= MEDIAN_AZIMUTH_GATE_DEG, (pair.true_source_id, pair.score)
         assert pair.score.median_great_circle_error_deg <= MEDIAN_GREAT_CIRCLE_GATE_DEG, (pair.true_source_id, pair.score)
+
+
+@pytest.mark.parametrize("scene_id", [MOVING_AND_PERCHED_SCENE_ID, SAME_SPECIES_SCENE_ID])
+def test_held_out_scene_tracks_every_source_once(render_directory: Path, scene_id: str) -> None:
+    """M7b: the tanager flying 120 -> 60 deg (~17 deg/s) stays one track (fragment stitching); the same-species
+    pair keeps two tracks. Truth for the moving bird follows its waypoints (``_event_emission_positions``)."""
+    scene = load_single_node_scene(scene_id, render_separation_scene(render_directory, scene_id))
+    _, linking, score = run_offline_localizer(scene)
+    assert not score.unmatched_true_source_ids, score.unmatched_true_source_ids
+    assert len(linking.confirmed_tracks) == len(scene.true_trajectories), linking.confirmed_tracks
+    for pair in score.matched_pairs:
+        assert pair.score.median_absolute_azimuth_error_deg <= MEDIAN_AZIMUTH_GATE_DEG, (pair.true_source_id, pair.score)
+        if scene_id in ACTIVITY_GATED_HELD_OUT_SCENES:
+            assert pair.score.activity_iou >= ACTIVITY_IOU_GATE, (pair.true_source_id, pair.score)
