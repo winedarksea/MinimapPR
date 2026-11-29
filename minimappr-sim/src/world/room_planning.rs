@@ -1,6 +1,6 @@
 //! Resolves a `RoomSpec` into a concrete `PlannedRoom` (absorption derived
 //! once, image-source set enumerated once) and renders per (source, mic)
-//! impulse responses from it. Not yet consumed by `plan_world`.
+//! impulse responses from it. `room_render_planning` builds the render plan on it.
 
 use crate::physics::fractional_delay::FractionalDelayKernelConfig;
 use crate::physics::geometry::Vec3;

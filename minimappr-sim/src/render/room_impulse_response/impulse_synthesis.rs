@@ -41,7 +41,8 @@ pub struct LateReverberationTailConfig {
     /// Equal-power crossfade ending at the crossover time.
     pub crossfade_s: f64,
     pub scenario_seed: u64,
-    /// Distinct per (source, mic) pair so tails are mutually uncorrelated.
+    /// Keys the tail noise: per (source, mic) pair for an independent tail,
+    /// per (source, device) for a device-coherent one.
     pub stream_index: u64,
 }
 
@@ -188,8 +189,19 @@ fn validate(
     Ok(())
 }
 
+/// Unit-variance noise that drives the late tail.
+#[derive(Clone, Copy, Debug)]
+pub enum LateTailNoise<'a> {
+    /// Independent white noise from the tail's own `stream_index`.
+    IndependentStream,
+    /// Caller-supplied noise indexed by absolute IR sample (e.g. one column
+    /// of `generate_diffuse_coherent_noise`, coherent across a device's mics).
+    Shared(&'a [f64]),
+}
+
 /// Impulse response from `source_m` to `mic_m` using `images` (all orders
-/// up to `max_reflection_order`, as from `enumerate_image_sources`).
+/// up to `max_reflection_order`, as from `enumerate_image_sources`), with an
+/// independent late-tail noise stream.
 pub fn synthesize_room_impulse_response(
     room: &ShoeboxRoom,
     images: &[ImageSource],
@@ -198,22 +210,65 @@ pub fn synthesize_room_impulse_response(
     mic_m: Vec3,
     config: &RoomImpulseResponseConfig,
 ) -> Result<RoomImpulseResponse, String> {
+    synthesize_room_impulse_response_with_tail_noise(
+        room,
+        images,
+        max_reflection_order,
+        source_m,
+        mic_m,
+        config,
+        LateTailNoise::IndependentStream,
+    )
+}
+
+/// As `synthesize_room_impulse_response`, with the tail noise chosen by the caller.
+pub fn synthesize_room_impulse_response_with_tail_noise(
+    room: &ShoeboxRoom,
+    images: &[ImageSource],
+    max_reflection_order: u32,
+    source_m: Vec3,
+    mic_m: Vec3,
+    config: &RoomImpulseResponseConfig,
+    tail_noise: LateTailNoise,
+) -> Result<RoomImpulseResponse, String> {
     validate(room, source_m, mic_m, config)?;
     let sample_count = (config.length_s * config.sample_rate_hz).ceil() as usize;
+    if let LateTailNoise::Shared(noise) = tail_noise {
+        if noise.len() < sample_count {
+            return Err(format!(
+                "shared late-tail noise has {} samples, IR needs {sample_count}",
+                noise.len()
+            ));
+        }
+    }
     let taps = FractionalImpulseTaps::new(config.fractional_delay);
     let mut response = vec![0.0f64; sample_count];
+    // Orders below `minimum_reflection_order` are drawn elsewhere (exact
+    // moving paths) but still count when matching the tail level, so the
+    // tail joins the complete response, not the truncated one.
+    let mut excluded_low_orders = config
+        .late_tail
+        .as_ref()
+        .map(|_| vec![0.0f64; sample_count]);
     let (mut rendered_image_count, mut images_beyond_length) = (0, 0);
     let mut direct_path = None;
-    for image in images
-        .iter()
-        .filter(|i| i.reflection_order >= config.minimum_reflection_order)
-    {
+    for image in images {
+        let included = image.reflection_order >= config.minimum_reflection_order;
+        let target = match (&mut excluded_low_orders, included) {
+            (_, true) => &mut response,
+            (Some(excluded), false) => excluded,
+            (None, false) => continue,
+        };
         let image_arrival = arrival(room, image, source_m, mic_m, config);
+        let position = image_arrival.delay_s * config.sample_rate_hz;
+        let fits = taps.add_impulse(target, position, image_arrival.gain);
+        if !included {
+            continue;
+        }
         if image.is_direct_path() {
             direct_path = Some(image_arrival);
         }
-        let position = image_arrival.delay_s * config.sample_rate_hz;
-        if taps.add_impulse(&mut response, position, image_arrival.gain) {
+        if fits {
             rendered_image_count += 1;
         } else {
             images_beyond_length += 1;
@@ -233,9 +288,11 @@ pub fn synthesize_room_impulse_response(
         Some(_) if image_set_complete_until_s >= config.length_s => LateTailOutcome::NotNeeded,
         Some(tail) => apply_late_tail(
             &mut response,
+            excluded_low_orders.as_deref(),
             image_set_complete_until_s,
             tail,
             config.sample_rate_hz,
+            tail_noise,
         )?,
     };
     Ok(RoomImpulseResponse {
@@ -249,13 +306,16 @@ pub fn synthesize_room_impulse_response(
     })
 }
 
-/// Replace the response from `crossover_s` on with decaying Gaussian noise
-/// whose expected energy in the matching window equals the image response's.
+/// Replace the response from `crossover_s` on with decaying noise whose
+/// expected energy in the matching window equals the complete image
+/// response's (`response` plus any `excluded_low_orders`).
 fn apply_late_tail(
     response: &mut [f64],
+    excluded_low_orders: Option<&[f64]>,
     crossover_s: f64,
     tail: &LateReverberationTailConfig,
     sample_rate_hz: f64,
+    tail_noise: LateTailNoise,
 ) -> Result<LateTailOutcome, String> {
     let crossover_sample = (crossover_s * sample_rate_hz).round() as usize;
     let window_samples = (tail.matching_window_s * sample_rate_hz).round() as usize;
@@ -272,7 +332,13 @@ fn apply_late_tail(
         (-(sample as f64 - crossover_sample as f64) * amplitude_decay_per_sample).exp()
     };
     let window = crossover_sample - window_samples..crossover_sample;
-    let image_energy: f64 = response[window.clone()].iter().map(|v| v * v).sum();
+    let image_energy: f64 = window
+        .clone()
+        .map(|n| {
+            let complete = response[n] + excluded_low_orders.map_or(0.0, |low| low[n]);
+            complete * complete
+        })
+        .sum();
     let unit_tail_energy: f64 = window.map(|n| envelope(n).powi(2)).sum();
     let start_amplitude = (image_energy / unit_tail_energy).sqrt();
 
@@ -281,7 +347,11 @@ fn apply_late_tail(
     let fade_start = crossover_sample - crossfade_samples;
     let mut rng = derive_stream_rng(tail.scenario_seed, LATE_TAIL_RNG_PURPOSE, tail.stream_index);
     for (index, sample) in response.iter_mut().enumerate().skip(fade_start) {
-        let noise = start_amplitude * envelope(index) * standard_normal_approx(&mut rng) as f64;
+        let unit_noise = match tail_noise {
+            LateTailNoise::IndependentStream => standard_normal_approx(&mut rng) as f64,
+            LateTailNoise::Shared(noise) => noise[index],
+        };
+        let noise = start_amplitude * envelope(index) * unit_noise;
         if index >= crossover_sample {
             *sample = noise;
         } else {

@@ -15,7 +15,10 @@ use serde_json::{json, Value};
 use super::echo_geometry::{array_centroid_m, echo_images};
 use super::geo::FlatLocalFrame;
 use crate::physics::constants::NANOSECONDS_PER_SECOND;
+use crate::render::room_impulse_response::{LateTailOutcome, WALL_NAMES};
 use crate::scenario::Scenario;
+use crate::world::room_planning::RoomAbsorptionProvenance;
+use crate::world::room_render_planning::RoomRenderPlan;
 use crate::world::{BirdCallRecord, EmissionRecord, PlannedDevice, PlannedEmission, WorldPlan};
 
 /// Ground-truth file schema (independent of the manifest's schema version).
@@ -211,6 +214,53 @@ fn non_bird_emissions(plan: &WorldPlan, scenario: &Scenario) -> (Vec<Value>, Vec
     (chirps, distractors)
 }
 
+/// Shoebox room truth: absorption and where it came from, predicted RT60,
+/// image orders (moving vs static), and the late-tail crossover range over
+/// every (emission, mic) static response.
+fn room_truth(room: &RoomRenderPlan) -> Value {
+    let planned = &room.planned_room;
+    let absorption_source = match planned.absorption_provenance {
+        RoomAbsorptionProvenance::Uniform => json!({"kind": "uniform"}),
+        RoomAbsorptionProvenance::PerWall => json!({"kind": "per_wall"}),
+        RoomAbsorptionProvenance::DerivedFromRt60Target { target_rt60_s } => {
+            json!({"kind": "rt60_target", "target_rt60_s": target_rt60_s})
+        }
+    };
+    let wall_absorption: serde_json::Map<String, Value> = WALL_NAMES
+        .iter()
+        .zip(planned.room.wall_absorption_coefficients)
+        .map(|(name, alpha)| (name.to_string(), json!(alpha)))
+        .collect();
+    let crossovers: Vec<f64> = room
+        .static_responses()
+        .filter_map(|response| match response.late_tail {
+            LateTailOutcome::Applied { crossover_s, .. } => Some(crossover_s),
+            _ => None,
+        })
+        .collect();
+    let crossover_range = (!crossovers.is_empty()).then(|| {
+        let low = crossovers.iter().copied().fold(f64::INFINITY, f64::min);
+        let high = crossovers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        json!([low, high])
+    });
+    json!({
+        "kind": "shoebox",
+        "origin_m": planned.room.origin_m,
+        "dimensions_m": planned.room.dimensions_m,
+        "absorption_source": absorption_source,
+        "wall_absorption_coefficients": wall_absorption,
+        "reverberation_formula": planned.reverberation_formula,
+        "predicted_rt60_s": planned.predicted_rt60_s,
+        "max_reflection_order": planned.max_reflection_order,
+        "moving_path_max_reflection_order": room.moving_path_max_reflection_order,
+        "impulse_response_length_s": planned.impulse_response_length_s,
+        "late_tail_enabled": planned.late_tail.is_some(),
+        "late_tail_coherence": "diffuse_sinc_kd_per_device",
+        "late_tail_crossover_range_s": crossover_range,
+        "static_response_count": room.static_responses().count(),
+    })
+}
+
 pub fn build_ground_truth(plan: &WorldPlan, scenario: &Scenario, frame: &FlatLocalFrame) -> Value {
     let centroid_m = array_centroid_m(plan);
     let events: Vec<Value> = plan
@@ -227,7 +277,7 @@ pub fn build_ground_truth(plan: &WorldPlan, scenario: &Scenario, frame: &FlatLoc
     if let Some((height_m, coefficient)) = plan.ground {
         reflectors.push(json!({"reflector_id": "ground", "kind": "ground_plane", "height_m": height_m, "reflection_coefficient": coefficient}));
     }
-    json!({
+    let mut truth = json!({
         "schema_version": GROUND_TRUTH_SCHEMA_VERSION,
         "events": events,
         "reflectors": reflectors,
@@ -240,5 +290,10 @@ pub fn build_ground_truth(plan: &WorldPlan, scenario: &Scenario, frame: &FlatLoc
             "sample_rate_hz": plan.sample_rate_hz,
             "devices": plan.devices.iter().map(device_truth).collect::<Vec<_>>(),
         },
-    })
+    });
+    // Only room scenes get the key, so open-air bundles stay byte-identical.
+    if let Some(room) = &plan.room {
+        truth["room"] = room_truth(room);
+    }
+    truth
 }

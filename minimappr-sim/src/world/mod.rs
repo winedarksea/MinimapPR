@@ -8,6 +8,7 @@ mod emission_planning;
 mod knob_sources;
 pub mod motion;
 pub mod room_planning;
+pub mod room_render_planning;
 
 use std::sync::Arc;
 
@@ -18,6 +19,7 @@ use crate::physics::geometry::{Trajectory, Vec3};
 use crate::scenario::devices::{DeviceKind, LimiterConfig};
 use crate::scenario::{RenderConfig, Scenario};
 use crate::signals::chirps::ChirpWaveformParams;
+use room_render_planning::{plan_room_rendering, RoomRenderContext, RoomRenderPlan};
 
 /// A device's sample clock truth: sample n is taken at true time
 /// `offset_s + n / (fs * (1 + drift_ppm * 1e-6))`.
@@ -185,6 +187,8 @@ pub struct WorldPlan {
     pub absorption_enabled: bool,
     /// (ground height, reflection coefficient) when the ground path is on.
     pub ground: Option<(f64, f64)>,
+    /// Shoebox room (moving early images + static late IRs), if any.
+    pub room: Option<RoomRenderPlan>,
     pub reflectors: Vec<PlannedReflector>,
     pub ambient_noise_rms_pa: f64,
     pub ambient_tilt_corner_hz: f64,
@@ -219,21 +223,37 @@ pub fn plan_world(scenario: &Scenario) -> Result<WorldPlan, String> {
     let emissions = emission_planning::plan_emissions(scenario, &devices)?;
     ensure_unique_event_ids(&emissions)?;
     let ambient = &scenario.ambient_noise;
+    let speed_of_sound = speed_of_sound_mps(
+        scenario.environment.temperature_c,
+        scenario.environment.humidity_fraction,
+    );
+    let room = match &scenario.room {
+        None => None,
+        Some(spec) => Some(plan_room_rendering(
+            spec,
+            &RoomRenderContext {
+                render: &scenario.render,
+                sample_rate_hz: scenario.sample_rate(),
+                speed_of_sound_mps: speed_of_sound,
+                scenario_seed: scenario.seed,
+            },
+            &devices,
+            &emissions,
+        )?),
+    };
     Ok(WorldPlan {
         scenario_name: scenario.name.clone(),
         seed: scenario.seed,
         sample_rate_hz: scenario.sample_rate(),
         duration_s: scenario.duration_s,
-        speed_of_sound_mps: speed_of_sound_mps(
-            scenario.environment.temperature_c,
-            scenario.environment.humidity_fraction,
-        ),
+        speed_of_sound_mps: speed_of_sound,
         atmosphere: scenario.environment.atmospheric_conditions(),
         absorption_enabled: scenario.environment.absorption_enabled,
         ground: scenario.ground.enabled.then_some((
             scenario.ground.height_m,
             scenario.ground.reflection_coefficient,
         )),
+        room,
         reflectors,
         ambient_noise_rms_pa: if ambient.enabled {
             crate::physics::constants::pascals_from_db_spl(ambient.level_db_spl)

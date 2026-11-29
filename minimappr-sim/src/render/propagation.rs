@@ -33,6 +33,15 @@ pub enum PathKind {
         position_m: Vec3,
         reflection_coefficient: f64,
     },
+    /// Shoebox-room image source: the emitter mirrored per axis about the
+    /// room corner `origin_m` (`axis_sign`) and translated (`translation_m`),
+    /// times the product of its wall pressure reflection coefficients.
+    RoomImage {
+        origin_m: Vec3,
+        axis_sign: Vec3,
+        translation_m: Vec3,
+        reflection_gain: f64,
+    },
     /// Structural path through the emitting phone's own body.
     BodyConduction {
         length_m: f64,
@@ -47,6 +56,7 @@ impl PathKind {
             Self::Direct => "direct",
             Self::Ground { .. } => "ground",
             Self::Reflector { .. } => "reflector",
+            Self::RoomImage { .. } => "room_image",
             Self::BodyConduction { .. } => "body_conduction",
         }
     }
@@ -62,6 +72,19 @@ impl PathKind {
             }
             Self::Reflector { position_m, .. } => {
                 distance(source, position_m) + distance(position_m, receiver)
+            }
+            Self::RoomImage {
+                origin_m,
+                axis_sign,
+                translation_m,
+                ..
+            } => {
+                let image: Vec3 = std::array::from_fn(|axis| {
+                    origin_m[axis]
+                        + axis_sign[axis] * (source[axis] - origin_m[axis])
+                        + translation_m[axis]
+                });
+                distance(image, receiver)
             }
             Self::BodyConduction { length_m, .. } => length_m,
         }
@@ -80,6 +103,9 @@ impl PathKind {
                 reflection_coefficient,
                 ..
             } => reflection_coefficient * spreading,
+            Self::RoomImage {
+                reflection_gain, ..
+            } => reflection_gain * spreading,
             Self::BodyConduction { relative_gain, .. } => relative_gain * spreading,
         }
     }
