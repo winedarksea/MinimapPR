@@ -1,0 +1,182 @@
+"""M7 acceptance: offline localizer + cross-span linking on simulated single-tetra scenes.
+
+Scenes: M5's ``sep_two_birds_060deg`` (real robin + tanager clips, 60 deg apart) and the
+probe-D overlap scene ``onset_single_tetra_overlap`` rendered at 48 kHz (synthetic sweep +
+trill). Gate per source (M4 ``score_multi_source_trajectories``): tracked, median azimuth
+error <= 5 deg, activity IoU >= 0.7. Great-circle error is gated at 5 deg except for the
+overlap scene's robin: a sustained 2 kHz sweep over reflective ground (R = 0.5) reads ~9 deg
+low in elevation from the ground image inside the onset frame (probe D; with ground off it
+is 0.7 deg). That elevation is reported and bounded at 12 deg, not gated at 5.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.io import wavfile
+
+from minimappr.config import Settings
+from minimappr.core.offline_multi_source_localization import in_memory_audio_blocks, localize_offline_node_sources
+from minimappr.core.offline_source_track_linking import OfflineSourceTrack, link_offline_source_tracks
+from minimappr.sim.separation.trajectory_scoring import SourceDirectionTrajectory, score_multi_source_trajectories
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OVERLAP_SCENARIO = REPO_ROOT / "minimappr-sim" / "scenarios" / "onset_single_tetra_overlap.toml"
+SEPARATION_SCENE_ID = "sep_two_birds_060deg"
+NANOSECONDS_PER_SECOND = 1e9
+PCM16_FULL_SCALE = 32767.0
+BLOCK_SAMPLE_COUNT = 4800
+RENDER_TIMEOUT_SECONDS = 300.0
+MEDIAN_AZIMUTH_GATE_DEG = 5.0
+MEDIAN_GREAT_CIRCLE_GATE_DEG = 5.0
+GROUND_BIASED_ELEVATION_BOUND_DEG = 12.0
+ACTIVITY_IOU_GATE = 0.7
+RTF_GATE = 0.1
+# (scene, source) whose elevation carries the probe-D ground-image bias.
+GROUND_BIASED_SOURCES = {("onset_single_tetra_overlap", "robin-1")}
+
+
+@dataclass(frozen=True)
+class SingleNodeScene:
+    name: str
+    samples: np.ndarray  # (channels, n)
+    sample_rate_hz: int
+    audio_start_time_ns: int
+    microphone_offsets_m: np.ndarray
+    true_trajectories: dict[str, SourceDirectionTrajectory]
+    sound_speed_mps: float
+
+
+def load_single_node_scene(name: str, bundle_path: Path) -> SingleNodeScene:
+    with zipfile.ZipFile(bundle_path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        truth = json.loads(archive.read("ground_truth.json"))
+        node = manifest["nodes"][0]
+        sample_rate_hz, pcm = wavfile.read(io.BytesIO(archive.read(node["audio_file"])))
+    if any(float(value) for value in (node.get("orientation") or {}).values()):
+        raise ValueError("scene node must be unrotated (node-local == ENU)")
+    offsets = np.asarray(node["sensor_offsets_m"], dtype=np.float64)
+    centroid = np.asarray(node["position_m"], dtype=np.float64) + offsets.mean(axis=0)
+    sound_speed = float(manifest["environment"]["speed_of_sound_mps"])
+    audio_start_ns = int(node["audio_start_time_ns"])
+    events: dict[str, list[dict]] = {}
+    for event in truth["events"]:
+        if not event["is_echo_source"]:
+            events.setdefault(event["individual_id"], []).append(event)
+    trajectories = {}
+    for source_id, source_events in events.items():
+        intervals, times, directions = [], [], []
+        for event in sorted(source_events, key=lambda item: item["start_ns"]):
+            offset = np.asarray(event["position_m"], dtype=np.float64) - centroid
+            delay_s = float(np.linalg.norm(offset)) / sound_speed
+            start_s = (event["start_ns"] - audio_start_ns) / NANOSECONDS_PER_SECOND + delay_s
+            end_s = (event["end_ns"] - audio_start_ns) / NANOSECONDS_PER_SECOND + delay_s
+            intervals.append((start_s, end_s))
+            times += [start_s, end_s]
+            directions += [offset, offset]
+        trajectory = SourceDirectionTrajectory.from_enu_positions(
+            np.asarray(times), np.asarray(directions), np.zeros(3), tuple(intervals)
+        )
+        trajectories[source_id] = trajectory
+    samples = np.atleast_2d(pcm.T).astype(np.float64) / PCM16_FULL_SCALE
+    return SingleNodeScene(name, samples, int(sample_rate_hz), audio_start_ns, offsets, trajectories, sound_speed)
+
+
+def estimated_trajectory(track: OfflineSourceTrack, audio_start_ns: int) -> SourceDirectionTrajectory:
+    times = np.array([(bearing.time_ns - audio_start_ns) / NANOSECONDS_PER_SECOND for bearing in track.bearings])
+    return SourceDirectionTrajectory(
+        times,
+        np.array([bearing.azimuth_deg for bearing in track.bearings]),
+        np.array([bearing.elevation_deg for bearing in track.bearings]),
+        tuple(
+            ((interval.start_ns - audio_start_ns) / NANOSECONDS_PER_SECOND,
+             (interval.end_ns - audio_start_ns) / NANOSECONDS_PER_SECOND)
+            for interval in track.activity_intervals
+        ),
+    )
+
+
+def run_offline_localizer(scene: SingleNodeScene):
+    settings = Settings()
+    localization = localize_offline_node_sources(
+        node_id="tetra-a",
+        audio_blocks=in_memory_audio_blocks(
+            scene.samples, start_time_ns=scene.audio_start_time_ns, sample_rate_hz=scene.sample_rate_hz,
+            block_sample_count=BLOCK_SAMPLE_COUNT,
+        ),
+        microphone_positions_node_local_m=scene.microphone_offsets_m,
+        sample_rate_hz=scene.sample_rate_hz,
+        sound_speed_mps=scene.sound_speed_mps,
+        base_onset_clustering_config=settings.onset_srp_clustering_config(),
+    )
+    linking = link_offline_source_tracks(localization)
+    estimates = {track.track_id: estimated_trajectory(track, scene.audio_start_time_ns) for track in linking.confirmed_tracks}
+    return localization, linking, score_multi_source_trajectories(estimates, scene.true_trajectories)
+
+
+def render_overlap_scene_48k(directory: Path, seed: int) -> Path:
+    from minimappr.sim import sim_scenario_scoring
+
+    scenario = directory / "onset_single_tetra_overlap_48k.toml"
+    if not scenario.exists():
+        text = OVERLAP_SCENARIO.read_text(encoding="utf-8")
+        scenario.write_text(re.sub(r"(?m)^sample_rate_hz\s*=\s*\d+", "sample_rate_hz = 48000", text), encoding="utf-8")
+    return sim_scenario_scoring.render_scenario(scenario, directory / f"overlap_48k_seed{seed}.zip", seed=seed)
+
+
+def render_separation_scene(directory: Path) -> Path:
+    from minimappr.sim.separation.separation_scene_catalog import scene_by_id
+    from minimappr.sim.separation.separation_scene_rendering import render_scene_bundle, resolve_sim_binary
+
+    return render_scene_bundle(scene_by_id(SEPARATION_SCENE_ID), directory, resolve_sim_binary(), RENDER_TIMEOUT_SECONDS)
+
+
+def _sim_binary_or_skip() -> None:
+    from minimappr.sim.separation.separation_scene_rendering import resolve_sim_binary
+
+    try:
+        resolve_sim_binary()
+    except FileNotFoundError as error:
+        pytest.skip(str(error))
+
+
+def assert_scene_passes(scene: SingleNodeScene, score, localization) -> None:
+    assert not score.unmatched_true_source_ids, f"{scene.name}: untracked sources {score.unmatched_true_source_ids}"
+    for pair in score.matched_pairs:
+        result = pair.score
+        label = f"{scene.name}/{pair.true_source_id}"
+        assert result.median_absolute_azimuth_error_deg <= MEDIAN_AZIMUTH_GATE_DEG, (label, result)
+        assert result.activity_iou >= ACTIVITY_IOU_GATE, (label, result)
+        if (scene.name, pair.true_source_id) in GROUND_BIASED_SOURCES:
+            assert result.median_absolute_elevation_error_deg <= GROUND_BIASED_ELEVATION_BOUND_DEG, (label, result)
+        else:
+            assert result.median_great_circle_error_deg <= MEDIAN_GREAT_CIRCLE_GATE_DEG, (label, result)
+    assert localization.real_time_factor <= RTF_GATE, localization.real_time_factor
+
+
+@pytest.fixture(scope="module")
+def render_directory(tmp_path_factory) -> Path:
+    _sim_binary_or_skip()
+    return tmp_path_factory.mktemp("m7_offline_scenes")
+
+
+@pytest.mark.parametrize("seed", [0, 3])
+def test_overlap_scene_both_sources_tracked(render_directory: Path, seed: int) -> None:
+    scene = load_single_node_scene("onset_single_tetra_overlap", render_overlap_scene_48k(render_directory, seed))
+    localization, linking, score = run_offline_localizer(scene)
+    assert_scene_passes(scene, score, localization)
+    assert score.overall_id_consistency_fraction >= 0.9
+
+
+def test_two_birds_sixty_degree_scene_both_sources_tracked(render_directory: Path) -> None:
+    scene = load_single_node_scene(SEPARATION_SCENE_ID, render_separation_scene(render_directory))
+    localization, linking, score = run_offline_localizer(scene)
+    assert_scene_passes(scene, score, localization)
+    assert score.overall_id_consistency_fraction >= 0.9
