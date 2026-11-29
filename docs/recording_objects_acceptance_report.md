@@ -23,7 +23,7 @@ session adds `MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`).
 | 3 | Bed energy in the bird band drops >= 10 dB; zero objects leave the bed unchanged | Drop 24.4 dB (tanager), 23.7 dB (robin). Zero objects: max deviation from the plain A-to-B of the stored capture 0.0 (24-bit). | PASS |
 | 4 | Bed and object bearings within 5 deg signed, incl. a rotated node | Order-3 objects / first-order bed (<= 3 kHz) from the downloaded 3OA, solo windows. Unrotated 30 deg scene, offline: objects az +0.73 / -0.59, el -1.86 / +1.14; bed az +0.27 / -0.29, el -2.55 / -0.58. Node yawed 40 deg (60 deg scene), offline: objects az 0.00 / +0.22, el -0.16 / +0.14; bed az 0.00 / +0.04, el -2.25 / -0.81. Ground truth: all az within 0.08, el within 2.25. Zero-object bed on the yawed node: az 0.00 / -0.01, el +3.2 / **-6.2** (reported, not gated: the bed then is the whole field incl. the ground image 17 deg below). | PASS |
 | 5 | ADM parses and renders in the EBU renderer; IAMF and AmbiX 16-ch third order; stems + trajectories download | All 6 formats + the MP4 download (HTTP 200); stems zip has every object + residual bed; trajectories for every object; AmbiX 16 ch sample-exact; ffprobe: IAMF and MP4 `ambisonic 3`, 16 streams. ADM parses (one object per stem, block gap 1e-28 s) but **the EBU renderer rejects it** ("overlapping blocks"): see Finding 1. | PARTIAL (ADM render: XFAIL until the R7 fix) |
-| 6 | 30-minute session renders without truncation; re-render from stored raw works | LONG_SESSION_ROW | LONG_SESSION_RESULT |
+| 6 | 30-minute session renders without truncation; re-render from stored raw works | 1800 s, 3 perched birds (real clips), 18 lost packets: every export (3OA, ADM, residual bed, 7 stems) exactly 86,400,000 frames; render read the raw store; uncovered samples 17,280 = 18 x 960 (holes, no splices); CLI re-render from the raw store completed, same 7 objects. **7 objects for 3 birds** (offline over-segmentation; was ~98 before M7b). | PASS (no truncation, re-render) / XFAIL (one object per bird) |
 
 Thresholds frozen at the plan values above (first scoreboard run + probe C): they hold with large
 margin in open air, and probe C showed the mismatch case still clears SIR >= 20 dB when the
@@ -33,7 +33,21 @@ synthetic two-source SIR >= 30 dB; mismatch row reported, not gated.
 
 ## 30-minute simulated session
 
-LONG_SESSION_DETAIL
+Run once on 2026-11-29 (`MINIMAPPR_QUALIFICATION_LONG_SESSION_SECONDS=1800`, loaded shared laptop).
+
+| Measure | Value |
+|---|---|
+| Harness feed (frames into the live buffer, faster than real time) | 224 s |
+| Render after stop (offline localizer + extraction + all exports) | 727 s, RTF 0.40 |
+| CLI re-render from raw (`stems,trajectories`) | 469 s, RTF 0.26 |
+| Offline localizer | 1536 detections / 1440 spans, 7 confirmed + 3 rejected tracks, CPU RTF 0.035 |
+| Peak RSS: test process / re-render CLI | 6.6 GB / 6.9 GB |
+| Disk: raw store / session work dir (exports) / re-render | 0.71 GB / 9.65 GB / 2.25 GB |
+| Lowest free disk during the run | 55.2 GB (guard: abort below 10 GB); scratch deleted after |
+
+Peak memory is not bounded the way the memmapped input/bed suggests (6.6 GB for 30 min, ~1.3 GB at
+2 min): worth profiling before multi-hour field sessions (follow-up). Exports are dominated by the
+16-channel 3OA, the ADM and seven full-length stems.
 
 ## Findings
 

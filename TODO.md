@@ -443,4 +443,6 @@ Plan: ambisonic + object recording made to work (single-node qualified, multi-no
 - [ ] **24-bit capture** — raw store and sim are PCM16.
 - [ ] **Live sidecar multi-source localization** — the offline localizer runs after a recording stops; live onset clustering in the sidecar is deferred.
 - [ ] **Capture-buffer render reports no uncovered samples for a lost frame (R15 observation)** — with the in-memory mirror as render source (sessions shorter than the 300 s bound) a dropped packet showed `uncovered_sample_count = 0`; the raw-store source reports it exactly. Verify whether the mirror zero-fills silently.
-- [ ] **Export size** — the third-order AmbiX and full-length stems dominate disk (see the 30-minute numbers in the acceptance report); crop stems to activity or compress before long field sessions.
+- [ ] **Long-session memory (R15)** — 30-minute render peaked at 6.6 GB RSS (CLI re-render 6.9 GB) despite memmapped input/bed; profile which stage holds full-length arrays.
+- [ ] **Offline localizer over-segments long sessions (R15)** — 3 perched birds over 30 min became 7 objects (M7b brought it down from ~98); the 30-minute qualification xfails on this.
+- [ ] **Export size** — the third-order AmbiX and full-length stems dominate disk (see the 30-minute numbers in the acceptance report); crop stems to activity or compress before long field sessions (30 min: 9.65 GB exports vs 0.71 GB raw).
