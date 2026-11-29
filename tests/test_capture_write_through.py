@@ -303,10 +303,14 @@ async def test_raw_store_start_failure_is_recorded_and_long_sessions_refuse(tmp_
             raw_store_writer_factory=broken_writer_factory,
         )
 
-    short_record = await manager_for(60.0).start(_request(tmp_path, max_duration_seconds=60.0))
+    short_manager = manager_for(60.0)
+    short_record = await short_manager.start(_request(tmp_path, max_duration_seconds=60.0))
     assert short_record.state is CaptureState.RECORDING
     assert short_record.render_status["raw"] == "failed"
     assert "read-only file system" in short_record.render_errors["raw"]
+    await short_manager.stop(short_record.session_id)
+    await _wait_for(lambda: short_record.state is CaptureState.COMPLETED)
+    assert short_record.render_audio_source == "capture_buffer"
 
     long_record = await manager_for(1800.0).start(_request(tmp_path, max_duration_seconds=1800.0))
     assert long_record.state is CaptureState.FAILED
