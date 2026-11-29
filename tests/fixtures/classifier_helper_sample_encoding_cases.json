@@ -1,0 +1,57 @@
+{
+  "description": "Classifier helper sample-encoding negotiation (use-case plan 4E). minimappr-ingest-sidecar/src/classifier_helper_sample_encoding.rs (+ classifier_helper.rs request shape) and minimappr/sidecar_classifier_helper_sample_encoding.py must agree. capabilities_query: what the sidecar sends before its first non-pcm16le render on a helper process; helper_capabilities_response: a 4E helper's answer to it. negotiation_cases: the helper answer, the render's encoding, and the encoding the sidecar then sends (pcm16le = the render converted to the legacy flag-off bytes). request_cases: the request the sidecar builds for wire audio and the samples the helper decodes from it.",
+  "capabilities_query": {"request_id": 11, "capabilities_query": true},
+  "helper_capabilities_response": {"request_id": 11, "sample_encodings": ["pcm16le", "f32le"]},
+  "negotiation_cases": [
+    {
+      "name": "a 4E helper reads the f32le render",
+      "capabilities_response": {"request_id": 11, "sample_encodings": ["pcm16le", "f32le"]},
+      "render_encoding": "f32le",
+      "expect_wire_encoding": "f32le"
+    },
+    {
+      "name": "a pre-4E helper answers the query with an error: send legacy pcm16le",
+      "capabilities_response": {"request_id": 11, "error": "KeyError: 'sample_rate_hz'"},
+      "render_encoding": "f32le",
+      "expect_wire_encoding": "pcm16le"
+    },
+    {
+      "name": "a helper listing only pcm16le gets legacy pcm16le",
+      "capabilities_response": {"request_id": 11, "sample_encodings": ["pcm16le"]},
+      "render_encoding": "f32le",
+      "expect_wire_encoding": "pcm16le"
+    },
+    {
+      "name": "unknown encodings a newer helper lists are ignored",
+      "capabilities_response": {"request_id": 11, "sample_encodings": ["f64le", "f32le"]},
+      "render_encoding": "f32le",
+      "expect_wire_encoding": "f32le"
+    },
+    {
+      "name": "a mismatched response id is a protocol error",
+      "capabilities_response": {"request_id": 12, "sample_encodings": ["f32le"]},
+      "render_encoding": "f32le",
+      "expect_error": true
+    }
+  ],
+  "request_cases": [
+    {
+      "name": "f32le audio travels as sample_encoding + samples_b64",
+      "request_id": 9,
+      "wire_encoding": "f32le",
+      "audio_hex": "0000803f000000bf0000000095bfd633",
+      "sample_rate_hz": 48000,
+      "expect_request": {"request_id": 9, "sample_encoding": "f32le", "samples_b64": "AACAPwAAAL8AAAAAlb/WMw==", "sample_rate_hz": 48000},
+      "expect_decoded": [1.0, -0.5, 0.0, 1.0000000116860974e-07]
+    },
+    {
+      "name": "pcm16le audio stays the v1 request",
+      "request_id": 9,
+      "wire_encoding": "pcm16le",
+      "audio_hex": "00400080ff7f",
+      "sample_rate_hz": 48000,
+      "expect_request": {"request_id": 9, "pcm16le_b64": "AEAAgP9/", "sample_rate_hz": 48000},
+      "expect_decoded": [0.5, -1.0, 0.999969482421875]
+    }
+  ]
+}

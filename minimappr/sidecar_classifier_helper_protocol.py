@@ -17,6 +17,9 @@ sidecar sees exactly the v1 response. The helper
 under its pooling scope (``classifiers/score_pooling.py``) and returns the
 composite's merged, time-ordered member rows; ``score_pooling_applied`` is the
 winning member's pooling (``mean`` when it could not pool).
+
+Orthogonal to the version: ``sample_encoding`` + ``samples_b64`` carry
+non-pcm16le audio (plan 4E, ``sidecar_classifier_helper_sample_encoding.py``).
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from typing import Any
 from minimappr.api.classifier_render_clip_contract import ClassifierClipKind
 from minimappr.classifiers.score_pooling_mode import ClassifierScorePooling
 from minimappr.core.detector_family_config import DetectorFamily
+from minimappr.sidecar_classifier_helper_sample_encoding import HELPER_SUPPORTED_SAMPLE_ENCODINGS
+from minimappr.utils.pcm_sample_codec import PcmSampleEncoding
 
 CLASSIFIER_HELPER_PROTOCOL_VERSION_V1 = 1
 CLASSIFIER_HELPER_PROTOCOL_VERSION_V2 = 2
@@ -70,6 +75,8 @@ class ClassifierHelperRequest:
     clip_kind: ClassifierClipKind | None = None
     detector_family: DetectorFamily | None = None
     clip_start_ns: int | None = None
+    sample_encoding: PcmSampleEncoding = PcmSampleEncoding.PCM16LE
+    samples_b64: str | None = None
 
     @property
     def response_protocol_version(self) -> int:
@@ -86,11 +93,24 @@ def _enum_or_error(enum_type, payload: dict[str, Any], key: str, default):
         raise ClassifierHelperProtocolError(f"request {key} {value!r} is not one of {[m.value for m in enum_type]}") from exc
 
 
+def _sample_encoding_or_error(payload: dict[str, Any]) -> PcmSampleEncoding:
+    value = payload.get("sample_encoding")
+    if value is None:
+        return PcmSampleEncoding.PCM16LE
+    supported = [encoding.value for encoding in HELPER_SUPPORTED_SAMPLE_ENCODINGS]
+    if value not in supported:
+        raise ClassifierHelperProtocolError(f"request sample_encoding {value!r} is not one of {supported}")
+    return PcmSampleEncoding(value)
+
+
 def parse_classifier_helper_request(payload: dict[str, Any]) -> ClassifierHelperRequest:
     request_id = int(payload["request_id"])
     sample_rate_hz = int(payload["sample_rate_hz"])
     pcm16le_b64 = payload.get("pcm16le_b64")
     pcm16le_path = payload.get("pcm16le_path")
+    sample_encoding = _sample_encoding_or_error(payload)
+    samples_b64 = payload.get("samples_b64")
+    samples_b64 = None if samples_b64 is None else str(samples_b64)
     protocol_version = payload.get("protocol_version")
     if protocol_version is None or int(protocol_version) < CLASSIFIER_HELPER_PROTOCOL_VERSION_V2:
         # A v1 request: any v2-looking keys are not part of its contract.
@@ -99,6 +119,8 @@ def parse_classifier_helper_request(payload: dict[str, Any]) -> ClassifierHelper
             sample_rate_hz=sample_rate_hz,
             pcm16le_b64=None if pcm16le_b64 is None else str(pcm16le_b64),
             pcm16le_path=None if pcm16le_path is None else str(pcm16le_path),
+            sample_encoding=sample_encoding,
+            samples_b64=samples_b64,
         )
     clip_start_ns = payload.get("clip_start_ns")
     if clip_start_ns is not None and (isinstance(clip_start_ns, bool) or not isinstance(clip_start_ns, int)):
@@ -114,6 +136,8 @@ def parse_classifier_helper_request(payload: dict[str, Any]) -> ClassifierHelper
         clip_kind=_enum_or_error(ClassifierClipKind, payload, "clip_kind", None),
         detector_family=_enum_or_error(DetectorFamily, payload, "detector_family", None),
         clip_start_ns=clip_start_ns,
+        sample_encoding=sample_encoding,
+        samples_b64=samples_b64,
     )
 
 

@@ -9,10 +9,8 @@ clip: ``continuous_clip``, plan 3E) runs that context instead
 
 from __future__ import annotations
 
-import base64
 import json
 import sys
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -38,17 +36,21 @@ from minimappr.sidecar_classifier_helper_protocol import (
     classifier_helper_response,
     parse_classifier_helper_request,
 )
+from minimappr.sidecar_classifier_helper_sample_encoding import (
+    capabilities_response,
+    decode_helper_request_audio,
+    is_capabilities_query,
+)
 
 
-def _decode_pcm16le_mono(path: Path) -> np.ndarray:
-    raw_bytes = path.read_bytes()
-    return _decode_pcm16le_mono_bytes(raw_bytes)
-
-
-def _decode_pcm16le_mono_bytes(raw_bytes: bytes) -> np.ndarray:
-    if len(raw_bytes) % 2 != 0:
-        raise ValueError("PCM16LE render has an odd byte length")
-    return np.frombuffer(raw_bytes, dtype="<i2").astype(np.float32) / 32768.0
+def decode_request_audio(request: ClassifierHelperRequest) -> np.ndarray:
+    """Mono float32 render audio of a request, in its ``sample_encoding``."""
+    return decode_helper_request_audio(
+        request.sample_encoding,
+        request.samples_b64,
+        request.pcm16le_b64,
+        request.pcm16le_path,
+    )
 
 
 def _json_safe_features(features: dict[str, Any]) -> dict[str, Any]:
@@ -123,12 +125,11 @@ def main() -> None:
             try:
                 payload = json.loads(line)
                 request_id = int(payload["request_id"])
+                if is_capabilities_query(payload):
+                    _emit_response(capabilities_response(request_id))
+                    continue
                 request = parse_classifier_helper_request(payload)
-                if request.pcm16le_b64 is not None:
-                    audio = _decode_pcm16le_mono_bytes(base64.b64decode(request.pcm16le_b64))
-                else:
-                    audio = _decode_pcm16le_mono(Path(str(request.pcm16le_path)))
-                _emit_response(classify_helper_request(classifier, request, audio))
+                _emit_response(classify_helper_request(classifier, request, decode_request_audio(request)))
             except Exception as exc:  # noqa: BLE001
                 _emit_response(
                     {

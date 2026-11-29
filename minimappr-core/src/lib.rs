@@ -29,6 +29,8 @@ pub mod srp_layout;
 pub mod srp_phat;
 // Owner decision: a stated node position accuracy widens the solve error.
 pub mod tdoa_node_position_covariance;
+// Use-case plan 4E: f32le / pcm16le / packed pcm24le codec with TPDF dither (Python twin utils/pcm_sample_codec.py).
+pub mod pcm_sample_codec;
 // W2-core-codec-proto
 pub mod clip_codec;
 pub mod protocol;

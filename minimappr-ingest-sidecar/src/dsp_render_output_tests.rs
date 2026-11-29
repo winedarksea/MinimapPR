@@ -146,3 +146,67 @@ fn empty_channels_drop_out_with_their_mic_positions() {
         channels_with_data(&all_empty, &mic_positions_m[..2]);
     assert!(matches!(passed_channels, Cow::Borrowed(_)) && passed_mic_positions.len() == 2);
 }
+
+/// Plan 4E: with `classifier_render_f32le_enabled` the render is the float
+/// samples bit for bit (no 16-bit step) and the manifest says `f32le`.
+#[test]
+fn f32le_flag_publishes_the_float_render_unquantised() {
+    let channels = vec![vec![1.0e-5_f32, -0.25, 0.3, -1.0e-6]];
+    let mic_positions_m = [[0.0_f32, 0.0, 0.0]];
+    let render = |f32le_enabled: bool| {
+        let config = DspWorkerConfig {
+            classifier_render_f32le_enabled: f32le_enabled,
+            ..config_with_source("beamformed")
+        };
+        let (bytes, meta) = compute_render_bytes(RenderComputeRequest {
+            config: &config,
+            sound_speed_mps: 343.0,
+            channels: &channels,
+            mic_positions_m: &mic_positions_m,
+            sample_rate_hz: 16_000,
+            localization: None,
+            fallback_reason: None,
+            render_start_ns: None,
+            render_end_ns: None,
+        });
+        let source = DspManifest {
+            manifest_id: "m".to_string(),
+            manifest_type: "raw_journal_append".to_string(),
+            created_ns: 1,
+            source_handles: vec![],
+            derived_handle: None,
+            localization: None,
+            classifier_render: None,
+            birdnet: None,
+            coverage_stats: None,
+            promotion_ready: false,
+            env_samples: None,
+            node_context: None,
+            cluster_id: None,
+            cluster_sensor_positions: None,
+            raw_payload: None,
+            raw_render_bytes: None,
+            raw_audio_frame: None,
+            raw_audio_bytes: None,
+        };
+        let result =
+            build_render_result(&source, "node", bytes.clone(), meta, None, vec![], 1, 16_000);
+        (bytes, result.pending_manifest.unwrap().classifier_render.unwrap())
+    };
+    let (float_bytes, float_payload) = render(true);
+    assert_eq!(float_payload.sample_format, "f32le");
+    assert_eq!(float_payload.sample_count, 4);
+    let decoded = minimappr_core::pcm_sample_codec::decode_pcm_samples(
+        &float_bytes,
+        PcmSampleEncoding::F32Le,
+    )
+    .unwrap();
+    assert_eq!(decoded, channels[0]);
+    let (legacy_bytes, legacy_payload) = render(false);
+    assert_eq!(legacy_payload.sample_format, "pcm16le");
+    assert_eq!(legacy_payload.sample_count, 4);
+    assert_eq!(
+        legacy_bytes,
+        classifier_render_sample_encoding::legacy_pcm16le(&channels[0])
+    );
+}

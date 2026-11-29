@@ -40,6 +40,13 @@ pub struct DspWorkerConfig {
     /// Above the alias cutoff the classifier hears the reference mic instead
     /// of the unsteered channel mean (contract §2a; plan 1H). Ships off.
     pub classifier_render_high_band_reference_mic_enabled: bool,
+    /// Classifier render, helper request and `raw_render_bytes` go `f32le`
+    /// instead of re-quantising to 16 bit (plan 4E). Ships off.
+    pub classifier_render_f32le_enabled: bool,
+    /// `raw_audio_frame` manifests carry packed `pcm24le` so 24-bit node audio
+    /// survives to Python ingest (plan 4E). Ships off.
+    #[allow(dead_code)] // read once the integrator wires dsp_manifest_buffering.rs
+    pub raw_audio_frame_pcm24le_enabled: bool,
     pub min_localization_confidence: f32,
     /// Classification audio source: "beamformed" (default) | "omni" | "nearest_node_omni".
     /// Selects the render path in `dsp_render_output::compute_render_bytes`.
@@ -116,6 +123,8 @@ impl Default for DspWorkerConfig {
             band_split_high_crossover_width_fraction: 0.15,
             band_split_max_clamp_hz: None,
             classifier_render_high_band_reference_mic_enabled: false,
+            classifier_render_f32le_enabled: false,
+            raw_audio_frame_pcm24le_enabled: false,
             min_localization_confidence: 0.20,
             classification_audio_source: "beamformed".to_string(),
             skip_stale_manifests_for_live_buffer: false,

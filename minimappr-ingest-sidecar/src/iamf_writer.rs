@@ -30,6 +30,8 @@
 /// `iamf_pipeline.py`.
 use std::collections::HashMap;
 
+use minimappr_core::pcm_sample_codec::{encode_pcm_samples, PcmQuantization, PcmSampleEncoding};
+
 /// OBU type codes (5-bit field in the OBU header byte).
 mod obu_type {
     pub const CODEC_CONFIG: u8 = 0;
@@ -607,16 +609,24 @@ pub fn read_leb128(bytes: &[u8]) -> Option<(u64, usize)> {
 
 // ── high-level convenience: build a full IAMF file from WAV-like inputs ────────
 
-/// Helper to encode one channel of 32-bit float PCM into 16-bit little-endian
-/// PCM bytes suitable for ipcm audio frames.
-pub fn f32_to_pcm16le(samples: &[f32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(samples.len() * 2);
-    for &s in samples {
-        let clamped = s.clamp(-1.0, 1.0);
-        let pcm = (clamped * 32767.0) as i16;
-        out.extend_from_slice(&pcm.to_le_bytes());
-    }
-    out
+/// TPDF dither seeds of the ipcm substreams (plan 4E). Each substream gets
+/// its own seed so summed substreams do not add correlated dither.
+const IAMF_BED_DITHER_SEED_BASE: u32 = 0x1A3F_0000;
+const IAMF_OBJECT_DITHER_SEED_BASE: u32 = 0x1A3F_8000;
+
+/// One substream's float PCM → ipcm 16-bit little-endian bytes, rounded with
+/// TPDF dither (plan 4E; truncation toward zero distorted quiet tails).
+/// `first_sample_index` = the frame's offset in the substream, so the dither
+/// continues across frames instead of repeating every frame.
+pub fn f32_to_pcm16le_dithered(samples: &[f32], seed: u32, first_sample_index: u64) -> Vec<u8> {
+    encode_pcm_samples(
+        samples,
+        PcmSampleEncoding::Pcm16Le,
+        PcmQuantization::TpdfDither {
+            seed,
+            first_sample_index,
+        },
+    )
 }
 
 /// Convert 4-channel interleaved PCM into per-substream byte frames for the
@@ -637,7 +647,7 @@ pub fn split_bed_into_frames(
                 let mut frame: Vec<f32> = channels_first[ch][start..end].to_vec();
                 // Zero-pad to full frame size.
                 frame.resize(samples_per_frame, 0.0);
-                f32_to_pcm16le(&frame)
+                f32_to_pcm16le_dithered(&frame, IAMF_BED_DITHER_SEED_BASE + ch as u32, start as u64)
             })
             .collect()
     })
@@ -645,6 +655,16 @@ pub fn split_bed_into_frames(
 
 /// Split a mono object track into per-frame byte chunks.
 pub fn split_object_into_frames(samples: &[f32], samples_per_frame: usize) -> Vec<Vec<u8>> {
+    split_object_into_frames_with_dither_seed(samples, samples_per_frame, IAMF_OBJECT_DITHER_SEED_BASE)
+}
+
+/// As `split_object_into_frames`, with the object's own dither seed (pass
+/// `object_dither_seed(object_index)` so objects do not share dither).
+pub fn split_object_into_frames_with_dither_seed(
+    samples: &[f32],
+    samples_per_frame: usize,
+    dither_seed: u32,
+) -> Vec<Vec<u8>> {
     let n_samples = samples.len();
     let n_frames = n_samples.div_ceil(samples_per_frame);
     (0..n_frames)
@@ -653,9 +673,15 @@ pub fn split_object_into_frames(samples: &[f32], samples_per_frame: usize) -> Ve
             let end = (start + samples_per_frame).min(n_samples);
             let mut frame = samples[start..end].to_vec();
             frame.resize(samples_per_frame, 0.0);
-            f32_to_pcm16le(&frame)
+            f32_to_pcm16le_dithered(&frame, dither_seed, start as u64)
         })
         .collect()
+}
+
+/// Dither seed of object `object_index` (`split_object_into_frames_with_dither_seed`).
+#[allow(dead_code)] // the IAMF export call site in main.rs adopts it via the integrator
+pub fn object_dither_seed(object_index: usize) -> u32 {
+    IAMF_OBJECT_DITHER_SEED_BASE.wrapping_add(object_index as u32)
 }
 
 // ── N-mono object substream writer ────────────────────────────────────────────
@@ -776,7 +802,11 @@ pub fn write_object_substreams(
             let samples = &streams[i].1;
             let mut frame: Vec<f32> = samples[frame_start..frame_end.min(samples.len())].to_vec();
             frame.resize(samples_per_frame, 0.0);
-            let pcm = f32_to_pcm16le(&frame);
+            let pcm = f32_to_pcm16le_dithered(
+                &frame,
+                IAMF_OBJECT_DITHER_SEED_BASE.wrapping_add(i as u32),
+                frame_start as u64,
+            );
             out.extend(audio_frame_obu(*ss_id, &pcm));
         }
     }
@@ -1030,16 +1060,28 @@ mod tests {
     }
 
     #[test]
-    fn f32_to_pcm16le_clamps() {
-        let samples = vec![-2.0f32, -1.0, 0.0, 1.0, 2.0];
-        let bytes = f32_to_pcm16le(&samples);
+    fn f32_to_pcm16le_dithered_clamps_and_rounds() {
+        let samples = vec![-2.0f32, -1.0, 0.0, 1.0, 2.0, 0.5];
+        let bytes = f32_to_pcm16le_dithered(&samples, 3, 0);
         assert_eq!(bytes.len(), samples.len() * 2);
         let words: Vec<i16> = bytes
             .chunks_exact(2)
             .map(|b| i16::from_le_bytes([b[0], b[1]]))
             .collect();
-        assert_eq!(words[0], -32767); // clamped −1.0 → -32767
-        assert_eq!(words[4], 32767); // clamped +1.0 → 32767
+        assert_eq!(words[0], i16::MIN); // clamped
+        assert_eq!(words[4], i16::MAX); // clamped
+        // Dither moves a sample by at most one LSB around the rounded value.
+        assert!((words[5] as i32 - 16_384).abs() <= 1);
+        assert!(words[2].abs() <= 1);
+    }
+
+    #[test]
+    fn dithered_frames_continue_the_sequence_instead_of_repeating_it() {
+        let quiet = vec![0.0_f32; 1024];
+        let frames = split_object_into_frames(&quiet, 512);
+        let whole = f32_to_pcm16le_dithered(&quiet, IAMF_OBJECT_DITHER_SEED_BASE, 0);
+        assert_eq!([frames[0].clone(), frames[1].clone()].concat(), whole);
+        assert_ne!(frames[0], frames[1]);
     }
 
     fn obu_payload(obu: &[u8]) -> &[u8] {

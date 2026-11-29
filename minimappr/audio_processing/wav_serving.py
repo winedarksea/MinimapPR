@@ -13,6 +13,7 @@ from minimappr.audio_processing.profiles import (
     LISTENING_PROFILE_NAME,
     load_audio_processing_configuration,
 )
+from minimappr.utils.pcm_sample_codec import listening_pcm16le_bytes
 
 
 def listening_wav_bytes(
@@ -35,13 +36,12 @@ def listening_wav_bytes(
         LISTENING_PROFILE_NAME
     )
     conditioned, report = apply_level_profile(channels_first, profile)
-    pcm = (np.clip(conditioned.T, -1.0, 1.0) * 32767.0).astype("<i2")
     output = io.BytesIO()
     with wave.open(output, "wb") as destination:
         destination.setnchannels(channel_count)
         destination.setsampwidth(2)
         destination.setframerate(sample_rate_hz)
-        destination.writeframes(pcm.tobytes())
+        destination.writeframes(listening_pcm16le_bytes(conditioned))
     return output.getvalue(), report
 
 

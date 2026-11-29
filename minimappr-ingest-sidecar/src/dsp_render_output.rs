@@ -4,11 +4,18 @@ use tracing::warn;
 use uuid::Uuid;
 
 use minimappr_core::detector_families::{ClassifierClipKind, DetectorFamily};
+use minimappr_core::pcm_sample_codec::PcmSampleEncoding;
+
+#[path = "classifier_render_sample_encoding.rs"]
+pub mod classifier_render_sample_encoding;
+use classifier_render_sample_encoding::{
+    classifier_render_sample_encoding, encode_classifier_render_samples,
+};
 
 use crate::{
     birdnet_render::{
-        render_band_split_pcm16le_with_high_band_source, render_omni_pcm16le,
-        render_unsteered_band_split_pcm16le, BandSplitRenderConfig, ClassifierHighBandSource,
+        render_band_split_f32_with_high_band_source, render_omni_samples,
+        render_unsteered_band_split_samples, BandSplitRenderConfig, ClassifierHighBandSource,
     },
     classifier_helper_protocol::ClassifierHelperRequestOptions,
     dsp_math::{norm3, scale3},
@@ -22,8 +29,9 @@ pub struct RenderPublishResult {
     /// Pre-built classifier_render manifest; not yet published to ManifestStore.
     /// None only on render failure.
     pub pending_manifest: Option<DspManifest>,
-    /// Raw PCM16LE mono bytes produced by the render — carried in memory so
-    /// ClassificationWorker can write to a temp file without a persistent cache.
+    /// Mono render bytes in `classifier_render.sample_format` (pcm16le, or
+    /// f32le with `classifier_render_f32le_enabled`), carried in memory to
+    /// the ClassificationWorker.
     pub pcm_bytes: Option<Vec<u8>>,
     pub sample_rate_hz: u32,
     pub failure_count: u64,
@@ -59,6 +67,8 @@ pub struct RenderMeta {
     pub steering_model: Option<String>,
     /// Survey by default; set by `with_classifier_clip` for event clips.
     pub classifier_clip: ClassifierRenderClipFields,
+    /// Encoding of the render bytes (`classifier_render.sample_format`).
+    pub sample_encoding: PcmSampleEncoding,
 }
 
 impl RenderMeta {
@@ -128,13 +138,15 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
     let (channels, mic_positions_m) = channels_with_data(channels, mic_positions_m);
     let (channels, mic_positions_m) = (channels.as_ref(), mic_positions_m.as_ref());
     let source_channel_count = channels.len();
+    let sample_encoding = classifier_render_sample_encoding(config.classifier_render_f32le_enabled);
+    let encode = |samples: Vec<f32>| encode_classifier_render_samples(&samples, sample_encoding);
 
     // Nearest-node omni source: always render the raw omni mix (no beamforming),
     // but preserve localization provenance so the Python side can pick the nearest
     // node / stamp confidence. The distinct render_kind lets the IAMF pipeline
     // treat it as a plain omni fallback (it only special-cases "birdnet_hybrid_*").
     if config.classification_audio_source == "nearest_node_omni" {
-        let bytes = render_omni_pcm16le(channels);
+        let bytes = encode(render_omni_samples(channels));
         let meta = RenderMeta {
             render_kind: "nearest_node_omni".to_string(),
             render_start_ns,
@@ -147,6 +159,7 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             alias_cutoff_hz: None,
             steering_model: None,
             classifier_clip: ClassifierRenderClipFields::default(),
+            sample_encoding,
         };
         return (bytes, meta);
     }
@@ -170,7 +183,7 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
         // solved position (near-field); range-unobservable modes project the
         // bearing at the solved/default range.
         let (steer_position_m, steering_model) = resolve_steer_position(solution, config);
-        let output = render_band_split_pcm16le_with_high_band_source(
+        let output = render_band_split_f32_with_high_band_source(
             channels,
             steer_position_m,
             mic_positions_m,
@@ -197,18 +210,19 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             alias_cutoff_hz: Some(output.alias_cutoff_hz),
             steering_model: Some(steering_model.to_string()),
             classifier_clip: ClassifierRenderClipFields::default(),
+            sample_encoding,
         };
-        (output.pcm_bytes, meta)
+        (encode(output.samples), meta)
     } else {
         // With the reference-mic setting on and one position per channel,
         // the no-localization render keeps the reference mic above half the
         // alias cutoff too (Python's omni scanner does the same).
         let geometry_matches_channels =
             channels.len() >= 2 && channels.len() == mic_positions_m.len();
-        let bytes = if config.classifier_render_high_band_reference_mic_enabled
+        let samples = if config.classifier_render_high_band_reference_mic_enabled
             && geometry_matches_channels
         {
-            render_unsteered_band_split_pcm16le(
+            render_unsteered_band_split_samples(
                 channels,
                 mic_positions_m,
                 sample_rate_hz,
@@ -216,8 +230,9 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             )
             .0
         } else {
-            render_omni_pcm16le(channels)
+            render_omni_samples(channels)
         };
+        let bytes = encode(samples);
         let confidence = localization.map(|sol| sol.confidence);
         let effective_fallback_reason =
             fallback_reason.or_else(|| Some("localization_unavailable".to_string()));
@@ -233,6 +248,7 @@ pub fn compute_render_bytes(request: RenderComputeRequest<'_>) -> (Vec<u8>, Rend
             alias_cutoff_hz: None,
             steering_model: None,
             classifier_clip: ClassifierRenderClipFields::default(),
+            sample_encoding,
         };
         (bytes, meta)
     }
@@ -276,7 +292,7 @@ pub fn build_render_result(
     now_ns: u128,
     sample_rate_hz: u32,
 ) -> RenderPublishResult {
-    let sample_count = pcm_bytes.len() / 2;
+    let sample_count = pcm_bytes.len() / meta.sample_encoding.bytes_per_sample();
     // Sentinel derived_handle — segment_path is not a readable disk location in
     // the memory-only path. The inline raw_render_bytes field on the SSE manifest
     // carries the actual PCM; derived_handle conveys schema metadata only.
@@ -302,7 +318,7 @@ pub fn build_render_result(
         sample_rate_hz,
         channels: 1,
         sample_count,
-        sample_format: "pcm16le".to_string(),
+        sample_format: meta.sample_encoding.wire_name().to_string(),
         effective_spatial_band: meta.spatial_band,
         source_channel_count: meta.source_channel_count,
         fallback_reason: meta.effective_fallback_reason.clone(),

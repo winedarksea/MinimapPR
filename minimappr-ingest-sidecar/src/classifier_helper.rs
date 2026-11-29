@@ -7,7 +7,15 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
 };
+use minimappr_core::pcm_sample_codec::PcmSampleEncoding;
 use tracing::warn;
+
+#[path = "classifier_helper_sample_encoding.rs"]
+mod classifier_helper_sample_encoding;
+use classifier_helper_sample_encoding::{
+    classifier_helper_wire_audio, parse_capabilities_response, ClassifierHelperCapabilitiesQuery,
+    ClassifierHelperSampleEncodingSupport,
+};
 
 use crate::classifier_helper_protocol::{
     negotiate_classifier_helper_response, ClassifierHelperRequestOptions,
@@ -35,11 +43,38 @@ pub struct AuthoritativeClassification {
 #[derive(Debug, Serialize)]
 struct ClassifierRequest<'a> {
     request_id: u64,
-    pcm16le_b64: &'a str,
+    /// pcm16le audio (the v1 key; absent when `sample_encoding` is sent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pcm16le_b64: Option<&'a str>,
+    /// Non-pcm16le audio (plan 4E), only to a helper that listed the encoding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sample_encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    samples_b64: Option<&'a str>,
     sample_rate_hz: u32,
     /// v2 fields; `None` keeps the request byte-identical to v1.
     #[serde(flatten)]
     options: Option<&'a ClassifierHelperRequestOptions>,
+}
+
+impl<'a> ClassifierRequest<'a> {
+    fn new(
+        request_id: u64,
+        wire_encoding: PcmSampleEncoding,
+        audio_b64: &'a str,
+        sample_rate_hz: u32,
+        options: Option<&'a ClassifierHelperRequestOptions>,
+    ) -> Self {
+        let legacy_pcm16 = wire_encoding == PcmSampleEncoding::Pcm16Le;
+        Self {
+            request_id,
+            pcm16le_b64: legacy_pcm16.then_some(audio_b64),
+            sample_encoding: (!legacy_pcm16).then_some(wire_encoding.wire_name()),
+            samples_b64: (!legacy_pcm16).then_some(audio_b64),
+            sample_rate_hz,
+            options,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +98,36 @@ struct ClassifierBridge {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    /// Asked once per helper process, before its first non-pcm16le render.
+    sample_encoding_support: Option<ClassifierHelperSampleEncodingSupport>,
+}
+
+impl ClassifierBridge {
+    /// One request line out, one response line back.
+    async fn exchange_line(&mut self, request_line: &str) -> Result<String, String> {
+        self.stdin
+            .write_all(request_line.as_bytes())
+            .await
+            .map_err(|error| format!("failed to write classifier request: {error}"))?;
+        self.stdin
+            .write_all(b"\n")
+            .await
+            .map_err(|error| format!("failed to terminate classifier request: {error}"))?;
+        self.stdin
+            .flush()
+            .await
+            .map_err(|error| format!("failed to flush classifier request: {error}"))?;
+        let mut response_line = String::new();
+        let read_count = self
+            .stdout
+            .read_line(&mut response_line)
+            .await
+            .map_err(|error| format!("failed to read classifier response: {error}"))?;
+        if read_count == 0 {
+            return Err("classifier helper closed stdout unexpectedly".to_string());
+        }
+        Ok(response_line)
+    }
 }
 
 pub struct ManifestClassificationAnnotator {
@@ -92,10 +157,28 @@ impl ManifestClassificationAnnotator {
     }
 
     /// `options` = protocol v2 request fields (event clips, plan 1E); `None`
-    /// sends v1 (the survey render).
+    /// sends v1 (the survey render). `render_encoding` =
+    /// `classifier_render.sample_format` of `render_bytes`.
     pub async fn classify_render_with_options(
         &mut self,
-        pcm16le_bytes: &[u8],
+        render_bytes: &[u8],
+        render_encoding: PcmSampleEncoding,
+        sample_rate_hz: u32,
+        options: Option<&ClassifierHelperRequestOptions>,
+    ) -> Result<Option<AuthoritativeClassification>, String> {
+        let response_result = self
+            .exchange_classification(render_bytes, render_encoding, sample_rate_hz, options)
+            .await;
+        if response_result.is_err() {
+            self.bridge = None;
+        }
+        response_result
+    }
+
+    async fn exchange_classification(
+        &mut self,
+        render_bytes: &[u8],
+        render_encoding: PcmSampleEncoding,
         sample_rate_hz: u32,
         options: Option<&ClassifierHelperRequestOptions>,
     ) -> Result<Option<AuthoritativeClassification>, String> {
@@ -103,54 +186,49 @@ impl ManifestClassificationAnnotator {
             CLASSIFIER_HELPER_PROTOCOL_VERSION_V1,
             |request_options| request_options.protocol_version,
         );
-        let request_id = self.next_request_id;
-        self.next_request_id = self.next_request_id.saturating_add(1);
-        let pcm16le_b64 = BASE64.encode(pcm16le_bytes);
-        let response_result =
-            {
-                let bridge = self.ensure_bridge().await?;
-                let request = serde_json::to_string(&ClassifierRequest {
-                    request_id,
-                    pcm16le_b64: &pcm16le_b64,
-                    sample_rate_hz,
-                    options,
-                })
-                .map_err(|error| format!("failed to serialize classifier request: {error}"))?;
-
-                timeout(_CLASSIFIER_HELPER_TIMEOUT, async {
-                    bridge
-                        .stdin
-                        .write_all(request.as_bytes())
-                        .await
-                        .map_err(|error| format!("failed to write classifier request: {error}"))?;
-                    bridge.stdin.write_all(b"\n").await.map_err(|error| {
-                        format!("failed to terminate classifier request: {error}")
-                    })?;
-                    bridge
-                        .stdin
-                        .flush()
-                        .await
-                        .map_err(|error| format!("failed to flush classifier request: {error}"))?;
-
-                    let mut response_line = String::new();
-                    let read_count = bridge
-                        .stdout
-                        .read_line(&mut response_line)
-                        .await
-                        .map_err(|error| format!("failed to read classifier response: {error}"))?;
-                    if read_count == 0 {
-                        return Err("classifier helper closed stdout unexpectedly".to_string());
-                    }
-                    Self::parse_response(request_id, requested_protocol_version, &response_line)
-                })
+        self.ensure_bridge().await?;
+        // Disjoint field borrows: the bridge and the request-id counter.
+        let next_request_id = &mut self.next_request_id;
+        let mut take_request_id = || {
+            let request_id = *next_request_id;
+            *next_request_id = next_request_id.saturating_add(1);
+            request_id
+        };
+        let bridge = self
+            .bridge
+            .as_mut()
+            .ok_or_else(|| "classifier helper bridge is unavailable".to_string())?;
+        if render_encoding != PcmSampleEncoding::Pcm16Le && bridge.sample_encoding_support.is_none() {
+            let capabilities_request_id = take_request_id();
+            let query = serde_json::to_string(&ClassifierHelperCapabilitiesQuery::new(
+                capabilities_request_id,
+            ))
+            .map_err(|error| format!("failed to serialize classifier capabilities query: {error}"))?;
+            let response_line = timeout(_CLASSIFIER_HELPER_TIMEOUT, bridge.exchange_line(&query))
                 .await
-                .map_err(|_| "classifier helper timed out".to_string())?
-            };
-
-        if response_result.is_err() {
-            self.bridge = None;
+                .map_err(|_| "classifier helper timed out".to_string())??;
+            bridge.sample_encoding_support =
+                Some(parse_capabilities_response(capabilities_request_id, &response_line)?);
         }
-        response_result
+        let request_id = take_request_id();
+        let wire_audio = classifier_helper_wire_audio(
+            render_bytes,
+            render_encoding,
+            bridge.sample_encoding_support.as_ref(),
+        )?;
+        let audio_b64 = BASE64.encode(wire_audio.bytes.as_ref());
+        let request = serde_json::to_string(&ClassifierRequest::new(
+            request_id,
+            wire_audio.encoding,
+            &audio_b64,
+            sample_rate_hz,
+            options,
+        ))
+        .map_err(|error| format!("failed to serialize classifier request: {error}"))?;
+        let response_line = timeout(_CLASSIFIER_HELPER_TIMEOUT, bridge.exchange_line(&request))
+            .await
+            .map_err(|_| "classifier helper timed out".to_string())??;
+        Self::parse_response(request_id, requested_protocol_version, &response_line)
     }
 
     async fn ensure_bridge(&mut self) -> Result<&mut ClassifierBridge, String> {
@@ -206,6 +284,7 @@ impl ManifestClassificationAnnotator {
             child,
             stdin,
             stdout: BufReader::new(stdout),
+            sample_encoding_support: None,
         })
     }
 
@@ -223,6 +302,7 @@ impl ManifestClassificationAnnotator {
             mut child,
             stdin,
             stdout,
+            sample_encoding_support: _,
         } = bridge;
         drop(stdin);
         drop(stdout);
@@ -288,12 +368,13 @@ mod tests {
     #[test]
     fn classifier_request_serializes_inline_pcm_bytes() {
         let encoded_pcm = BASE64.encode([0_u8, 1, 2, 3]);
-        let request = serde_json::to_value(ClassifierRequest {
-            request_id: 42,
-            pcm16le_b64: &encoded_pcm,
-            sample_rate_hz: 16_000,
-            options: None,
-        })
+        let request = serde_json::to_value(ClassifierRequest::new(
+            42,
+            PcmSampleEncoding::Pcm16Le,
+            &encoded_pcm,
+            16_000,
+            None,
+        ))
         .expect("request should serialize");
 
         assert_eq!(request["request_id"], 42);
@@ -314,12 +395,13 @@ mod tests {
             None,
         )
         .unwrap();
-        let request = serde_json::to_value(ClassifierRequest {
-            request_id: 1,
-            pcm16le_b64: "",
-            sample_rate_hz: 48_000,
-            options: Some(&options),
-        })
+        let request = serde_json::to_value(ClassifierRequest::new(
+            1,
+            PcmSampleEncoding::Pcm16Le,
+            "",
+            48_000,
+            Some(&options),
+        ))
         .unwrap();
         assert_eq!(request["protocol_version"], 2);
         assert_eq!(request["score_pooling"], "max_over_frames");
