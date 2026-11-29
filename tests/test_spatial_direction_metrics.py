@@ -1,27 +1,26 @@
 """Signed direction metrics on synthetic AmbiX (ACN/SN3D) plane waves.
 
-The encoder below is a deliberately independent closed-form SN3D table so the
-module's generic Legendre-based harmonics are cross-checked, not reused.
-TODO(integrator): the plane-wave encode may switch to R2's
-``minimappr/spatial_audio/ambisonic_convention.py`` once it lands.
+Plane waves are encoded with the shared convention module
+(``minimappr/spatial_audio/ambisonic_convention.py``), whose harmonics are pinned
+against closed-form tables in ``tests/spatial_audio/test_ambisonic_convention.py``.
 """
 
 from __future__ import annotations
 
 import itertools
-import math
 
 import numpy as np
 import pytest
 
+from minimappr.spatial_audio.ambisonic_convention import ambisonic_encoding_gains_for_direction_vector
 from minimappr.sim.separation.spatial_direction_metrics import (
     AmbisonicDirectionEstimatorConfig,
     AmbisonicDirectionEstimatorMethod,
     TimeFrequencyWeighting,
-    _real_sn3d_spherical_harmonics,
     ambisonic_order_from_channel_count,
     azimuth_elevation_deg_from_direction_vectors,
     compute_signed_direction_error,
+    direction_unit_vectors_from_azimuth_elevation_deg,
     estimate_direction_first_order_active_intensity,
     estimate_direction_signed_steered_response,
     score_ambisonic_direction_against_ground_truth,
@@ -35,33 +34,9 @@ POLARITY_FLIP_MINIMUM_ERROR_DEG = 178.0
 CUBE_DIRECTIONS = [vector for vector in itertools.product((-1, 0, 1), repeat=3) if any(vector)]
 
 
-def closed_form_sn3d_encoding_gains(unit_vector: np.ndarray, order: int) -> np.ndarray:
-    """SN3D real spherical harmonics, ACN order, orders 0-3 (AmbiX convention, no CS phase)."""
-    x, y, z = unit_vector
-    gains = [
-        1.0,
-        y,
-        z,
-        x,
-        math.sqrt(3.0) * x * y,
-        math.sqrt(3.0) * y * z,
-        0.5 * (3.0 * z * z - 1.0),
-        math.sqrt(3.0) * x * z,
-        math.sqrt(3.0) / 2.0 * (x * x - y * y),
-        math.sqrt(5.0 / 8.0) * y * (3.0 * x * x - y * y),
-        math.sqrt(15.0) * x * y * z,
-        math.sqrt(3.0 / 8.0) * y * (5.0 * z * z - 1.0),
-        0.5 * z * (5.0 * z * z - 3.0),
-        math.sqrt(3.0 / 8.0) * x * (5.0 * z * z - 1.0),
-        math.sqrt(15.0) / 2.0 * z * (x * x - y * y),
-        math.sqrt(5.0 / 8.0) * x * (x * x - 3.0 * y * y),
-    ]
-    return np.asarray(gains[: (order + 1) ** 2])
-
-
 def encode_plane_wave(unit_vector: np.ndarray, order: int, seed: int = 7) -> np.ndarray:
     source = np.random.default_rng(seed).standard_normal(SIGNAL_DURATION_SAMPLES)
-    return closed_form_sn3d_encoding_gains(unit_vector, order)[:, None] * source[None, :]
+    return ambisonic_encoding_gains_for_direction_vector(unit_vector, order)[:, None] * source[None, :]
 
 
 def normalised(vector) -> np.ndarray:
@@ -74,13 +49,21 @@ def true_azimuth_elevation(unit_vector: np.ndarray) -> tuple[float, float]:
     return float(azimuth_deg), float(elevation_deg)
 
 
-def test_generic_harmonics_match_closed_form_table():
-    rng = np.random.default_rng(3)
-    for _ in range(20):
-        unit_vector = normalised(rng.standard_normal(3))
-        azimuth_deg, elevation_deg = true_azimuth_elevation(unit_vector)
-        generic = _real_sn3d_spherical_harmonics(np.radians([azimuth_deg]), np.radians([elevation_deg]), 3)[:, 0]
-        np.testing.assert_allclose(generic, closed_form_sn3d_encoding_gains(unit_vector, 3), atol=1e-12)
+@pytest.mark.parametrize("order", [1, 3])
+@pytest.mark.parametrize("elevation_deg", [87.0, 88.5, -87.0])
+def test_steered_refinement_near_the_poles_keeps_the_azimuth(order, elevation_deg):
+    """Nelder-Mead may step past +-90 deg elevation; the response there must be the
+    response of the re-normalised direction, or the azimuth reads flipped by 180 deg."""
+    for azimuth_deg in (0.0, 77.0, -120.0):
+        unit_vector = direction_unit_vectors_from_azimuth_elevation_deg(azimuth_deg, elevation_deg)
+        _, error = score_ambisonic_direction_against_ground_truth(
+            encode_plane_wave(unit_vector, order),
+            SAMPLE_RATE_HZ,
+            azimuth_deg,
+            elevation_deg,
+            AmbisonicDirectionEstimatorMethod.SIGNED_STEERED_RESPONSE,
+        )
+        assert error.great_circle_error_deg < ACCEPTANCE_TOLERANCE_DEG
 
 
 @pytest.mark.parametrize(
