@@ -20,8 +20,10 @@ frames (0.96 s patches every 0.48 s), where a 0.2 fraction is met by one
 frame, so the fraction alone lets one hot frame label a short clip. The class
 must also win ``min_winning_frame_count`` frames, capped at the clip's frame
 count (a one-frame clip still labels on its one frame). The fraction governs
-long clips (a 30 s survey needs 13 of 62 frames), the count short ones; the
-default of 1 is the plain fraction vote.
+long clips (a 30 s survey needs 13 of 62 frames), the count short ones. The
+constructor default of 1 is the plain fraction vote; the shipped routing
+default is 2 on every context (``routing_continuous_clip_context.py``), so a
+1-2.9 s clip of any context needs two winning frames.
 
 Legacy binary ``no_drone``/``drone`` models remain supported: labels default to
 ``_DEFAULT_LABELS`` and the negative class is inferred when metadata is absent.

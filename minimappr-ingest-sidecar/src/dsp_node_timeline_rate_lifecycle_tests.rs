@@ -38,6 +38,9 @@ struct LifecycleNode {
     rate_fits: u32,
     drift_slews: u32,
     step_reanchors: u32,
+    /// The buffer re-anchored itself since the last upload (the worker
+    /// reports it with the next segment).
+    buffer_reanchored: bool,
 }
 
 impl LifecycleNode {
@@ -48,6 +51,7 @@ impl LifecycleNode {
             rate_fits: 0,
             drift_slews: 0,
             step_reanchors: 0,
+            buffer_reanchored: false,
         }
     }
 
@@ -80,6 +84,7 @@ impl LifecycleNode {
                 sample_rate_hz: RATE_HZ,
                 segment_on_packet_time: on_packet_time,
                 buffer_timeline: on_packet_time.then_some(self.buffer_timeline),
+                buffer_reanchored: std::mem::take(&mut self.buffer_reanchored),
                 now_ns: NOW_NS,
             });
             self.buffer_timeline = corrections.apply_to_mapping(self.buffer_timeline);
@@ -98,6 +103,7 @@ impl LifecycleNode {
             origin_sample_index: 0,
             ..self.buffer_timeline
         };
+        self.buffer_reanchored = true;
     }
 
     fn residual_ns(&self, frame: i64, packet_ns: i128) -> i128 {
@@ -163,6 +169,48 @@ fn a_reboot_restarts_the_fit_on_the_new_session_and_keeps_the_crystal_rate() {
     assert!((node.buffer_timeline.rate_offset_ppb - DRIFT_PPB).abs() <= 2);
     assert!(node.residual_ns(end - 1, second_session(end - 1)).abs() < 2_000);
     assert_eq!(node.drift_slews, 0);
+}
+
+/// Firmware that does not bump its boot session on a reboot: the restart
+/// shows only as sample indices jumping back, which re-anchors the buffer.
+/// The fitter must restart with it (as Python's buffer restart does), not sit
+/// ignoring every frame as "late" until the new session's sample count passes
+/// the old one.
+#[test]
+fn a_reboot_without_a_boot_session_change_restarts_the_fit_with_the_buffer() {
+    let config = LocalizationSolveConfig::default();
+    let first_session = |frame| drifting_packet_ns(START_NS, frame);
+    let mut node = LifecycleNode::new(&config, first_session(0));
+    let first_session_frames = frames_for_seconds(90.0);
+    node.deliver(
+        0,
+        first_session_frames,
+        3,
+        NodeTimeQuality::GpsLocked,
+        true,
+        &first_session,
+    );
+    let fits_before_reboot = node.rate_fits;
+    assert!(fits_before_reboot > 0);
+
+    let second_start_ns = first_session(first_session_frames) + 7_000_000_000;
+    let second_session = |frame| drifting_packet_ns(second_start_ns, frame);
+    node.reanchor_buffer(second_session(0));
+    let end = frames_for_seconds(SECONDS_BY_WHICH_A_FIT_LANDS);
+    node.deliver(
+        0,
+        end,
+        3,
+        NodeTimeQuality::GpsLocked,
+        true,
+        &second_session,
+    );
+    assert!(
+        node.rate_fits > fits_before_reboot,
+        "the new session is fitted within {SECONDS_BY_WHICH_A_FIT_LANDS} s"
+    );
+    assert!((node.buffer_timeline.rate_offset_ppb - DRIFT_PPB).abs() <= 2);
+    assert!(node.residual_ns(end - 1, second_session(end - 1)).abs() < 2_000);
 }
 
 #[test]

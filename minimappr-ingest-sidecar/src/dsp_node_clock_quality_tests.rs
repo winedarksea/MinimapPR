@@ -102,6 +102,7 @@ fn observe_segment(
         sample_rate_hz: RATE_HZ,
         segment_on_packet_time,
         buffer_timeline: timeline,
+        buffer_reanchored: false,
         now_ns: NOW_NS,
     });
 }

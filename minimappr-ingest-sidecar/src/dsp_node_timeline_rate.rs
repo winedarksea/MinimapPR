@@ -162,6 +162,11 @@ impl NodeTimelineControl {
         Some(correction.origin_shift_ns)
     }
 
+    /// The buffer re-anchored: keep the step state, drop the fitted span.
+    pub(crate) fn forget_fitted_span(&mut self) {
+        self.reset_rate_fitter();
+    }
+
     fn reset_rate_fitter(&mut self) {
         if let Some(fitter) = self.rate_fitter.as_mut() {
             fitter.reset();

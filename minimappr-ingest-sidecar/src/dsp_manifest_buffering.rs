@@ -391,6 +391,7 @@ impl DspWorker {
                     segment_on_packet_time,
                 )
             }),
+            buffer_reanchored: reanchor_delta > 0,
             now_ns: owned.now_ns,
         });
         // Rate fit / step re-anchor / drift slew: every channel of this node

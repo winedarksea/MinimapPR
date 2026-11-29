@@ -4,7 +4,10 @@
 //! `ingest_sidecar_runtime.py`). Defaults equal the Python `Settings`
 //! defaults (clap literals stay greppable for
 //! `tests/test_detector_family_settings.py`); every new behaviour is off by
-//! default, so the default launch behaves as before.
+//! default. One exception: the recent-event solve ledger (default 16
+//! entries) replaces the single remembered event, so a scheduled render whose
+//! span misses the newest event now repeats the newest event it does cover
+//! (`dsp_covered_event_solve.rs`) instead of solving its own trailing window.
 //!
 //! A malformed policy JSON fails startup: silently solving with a policy
 //! Python did not ask for would publish solves Python cannot explain.

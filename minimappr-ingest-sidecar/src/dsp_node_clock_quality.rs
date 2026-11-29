@@ -371,6 +371,10 @@ pub(crate) struct NodeFrameTimingObservation<'a> {
     /// this segment's own corrections, which `observe` returns); `None` when
     /// that buffer is not on packet time (receipt-time alignment).
     pub(crate) buffer_timeline: Option<SampleTimelineMapping>,
+    /// The buffer fully re-anchored while appending this segment (sample
+    /// indices jumped or the stamp moved past the buffer span): no fitted
+    /// span may straddle the new anchor.
+    pub(crate) buffer_reanchored: bool,
     pub(crate) now_ns: u128,
 }
 
@@ -402,6 +406,12 @@ impl NodeClockQualityTracker {
         if !observation.segment_on_packet_time {
             state.clear_residual();
             state.timeline_control.forget_clock();
+        }
+        if observation.buffer_reanchored {
+            // Mirrors Python's buffer restart (`audio_buffer.py`): a fitted
+            // span across the new anchor would mix two clocks, and a counter
+            // restart would otherwise leave every frame "late" for the fitter.
+            state.timeline_control.forget_fitted_span();
         }
         state.latest_segment_on_packet_time = observation.segment_on_packet_time;
         let mut timeline = observation.buffer_timeline;

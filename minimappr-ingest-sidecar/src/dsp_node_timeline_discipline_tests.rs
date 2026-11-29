@@ -63,6 +63,7 @@ impl DisciplinedNode {
             sample_rate_hz: RATE_HZ,
             segment_on_packet_time: true,
             buffer_timeline: Some(self.buffer_timeline),
+            buffer_reanchored: false,
             now_ns: NOW_NS,
         });
         self.buffer_timeline = corrections.apply_to_mapping(self.buffer_timeline);

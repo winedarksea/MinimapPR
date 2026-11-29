@@ -45,7 +45,6 @@ pub struct DspWorkerConfig {
     pub classifier_render_f32le_enabled: bool,
     /// `raw_audio_frame` manifests carry packed `pcm24le` so 24-bit node audio
     /// survives to Python ingest (plan 4E). Ships off.
-    #[allow(dead_code)] // read once the integrator wires dsp_manifest_buffering.rs
     pub raw_audio_frame_pcm24le_enabled: bool,
     pub min_localization_confidence: f32,
     /// Classification audio source: "beamformed" (default) | "omni" | "nearest_node_omni".
