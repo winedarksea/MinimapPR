@@ -762,11 +762,15 @@ class FusionNode:
             finally:
                 self._omni_scanner = None
 
-        self.speech_pipeline.close()
-
         # Bound shutdown wait time so lifespan teardown cannot hang indefinitely
         # if in-flight work stalls inside an external backend.
         join_timeout_s = 5.0
+        try:
+            # aclose awaits the VAD scanner stop (releases buffer pins) and the cancelled workers.
+            await asyncio.wait_for(self.speech_pipeline.aclose(), timeout=join_timeout_s)
+        except asyncio.TimeoutError:
+            self._last_error = "Timeout waiting for the speech pipeline to close during shutdown"
+
         try:
             await asyncio.wait_for(self._localization_queue.join(), timeout=join_timeout_s)
             await asyncio.wait_for(self._classification_queue.join(), timeout=join_timeout_s)

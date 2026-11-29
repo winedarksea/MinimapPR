@@ -419,3 +419,5 @@ Retention: `run_recording_objects_retention` clears speech audio (summary key `s
   `core/localized_render_handoff_hooks.py` (recorder seam).
 - Wave 3 integrator: `config.py` gains one field (`object_recording_trajectory_source`) at the end of the
   recording objects block.
+- Wave 3 integrator: `core/fusion_node.py` `stop()` awaits `speech_pipeline.aclose()` under the existing
+  `join_timeout_s` (was a bare `close()`); every pipeline kind (disabled, unavailable, utterance) implements `aclose`.
