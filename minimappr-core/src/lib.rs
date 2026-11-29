@@ -51,3 +51,5 @@ pub mod onset_clustering;
 // W4-port-server-track: perched tracker + species log-odds (S3), bird entities (S6).
 pub mod wildlife_tracking;
 pub mod bird_entity;
+// Recording objects R16: Rust port of the offline LCMV object extractor (parity with minimappr/object_render).
+pub mod object_render;
