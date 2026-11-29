@@ -3,9 +3,9 @@
     scanner (S1, own task) --submit_utterance--> bounded queue (drop-oldest, counted)
       -> worker: attribute (one attribution per overlapping track, S5)
          -> per attribution: capture policy -> [skip: no STT/row/file for it]
-         -> privacy: a skipped talker (incl. sub-threshold overlaps) must be in
-            every kept row's ``nulled_track_ids`` (only LCMV nulls), else the
-            row is dropped too (counted)
+         -> privacy: a skipped talker (incl. sub-threshold and non-speech-category
+            overlaps) must be in every kept row's ``nulled_track_ids`` (only LCMV
+            nulls), else the row is dropped too (counted)
          -> per captured attribution: extract from the pinned buffer window,
             steered at its track with the utterance's other tracks as
             interferers (pin released after the last extraction)
@@ -13,10 +13,9 @@
             -> optional audio file (retention on only)
             -> TranscriptRecord -> Storage.insert_transcript_record -> consumers
 
-Fan-out: two tracks overlapping one utterance give two rows (distinct
-``track_id``, zones, extraction); one track or none gives one row. Attributors
-exposing ``attribute_all`` (``TrackOverlapSpeechTrackAttributor``) drive the
-fan-out; a plain C3 ``attribute`` is treated as a one-attribution set.
+Fan-out: two tracks overlapping one utterance give two rows (distinct ``track_id``,
+zones, extraction); one track or none gives one row. ``attribute_all`` attributors
+drive the fan-out; a plain C3 ``attribute`` is treated as a one-attribution set.
 
 Nothing here runs on the ingest path: the scanner polls the buffer on its own
 schedule and hands finished utterances over through a non-blocking enqueue.
@@ -26,12 +25,10 @@ loads in a worker thread). A build failure - typically
 ``SileroVadModelUnavailableError`` - does NOT propagate into FusionNode
 startup: the pipeline enters ``scanner_state="error"``, reports
 ``available=False`` plus the error in :meth:`status`, and transcribes nothing
-(no VAD-less fallback). :meth:`close` is sync (FusionNode.stop calls it), so it
-schedules the scanner's async ``stop()`` on the running loop; :meth:`aclose`
-awaits that stop and the cancelled workers (FusionNode.stop should use it).
-Per-utterance failures are counted by stage and logged; they never stop the
-worker. Settings are read per utterance through ``speech_config_provider`` so
-PATCHed policy / retention / extraction-method values apply without restart.
+(no VAD-less fallback). :meth:`close` (sync) schedules the scanner's ``stop()``;
+:meth:`aclose` (FusionNode.stop) awaits it and the cancelled workers. Per-utterance
+failures are counted by stage and logged; they never stop the worker. Settings are
+read per utterance, so PATCHed policy / retention / extraction values apply live.
 """
 
 from __future__ import annotations
@@ -209,15 +206,20 @@ class SpeechUtterancePipeline:
             self._release_pin(self._pending_utterances.popleft())
 
     async def aclose(self) -> None:
-        """:meth:`close`, then await the scanner stop (releases its buffer pins)
-        and the cancelled workers, so no task outlives shutdown. An STT call
-        already in its worker thread finishes there; its result is discarded."""
+        """:meth:`close`, then await the scanner stop (releases its buffer pins; a failure
+        is counted, not raised) and the cancelled workers. An in-flight STT thread
+        finishes there; its result is discarded."""
         self.close()
         stop_task, self._scanner_stop_task = self._scanner_stop_task, None
         workers, self._cancelled_worker_tasks = self._cancelled_worker_tasks, []
-        if stop_task is not None:
-            await stop_task
-        await asyncio.gather(*workers, return_exceptions=True)
+        try:
+            if stop_task is not None:
+                await stop_task
+        except Exception:  # noqa: BLE001 - counted; shutdown of the caller must continue
+            self._counters["scanner_stop_failures"] += 1
+            logger.exception("speech VAD scanner stop failed during close")
+        finally:
+            await asyncio.gather(*workers, return_exceptions=True)
 
     async def maybe_trigger(self, *, node_id: str, sensor_id: str, event_time_ns: int, speech_confidence: float) -> None:
         # The VAD scanner finds speech itself; classifier triggers are only counted
@@ -284,26 +286,27 @@ class SpeechUtterancePipeline:
                     captured.append(attribution)
                 else:
                     self._record_skip(utterance, decision)
-            # A skipped talker is still audible in every other row's clip. Its
-            # track id must be nulled by that row's extraction (LCMV) or the row
-            # is dropped too; one without a track id (no-track node_only) is
-            # only ever alone in its set, so it never reaches this check.
+            # A skipped talker is still audible in every other row's clip: its track id must
+            # be nulled by that row's extraction (LCMV) or the row is dropped too (a no-track
+            # node_only row nulls nothing). Row-less tracks the policy would skip count too: a
+            # sub-threshold talker, or a non-speech-category track (maybe a mislabelled talker).
             skipped_rows = [attribution for attribution in attribution_set.attributions if attribution not in captured]
-            skipped_sub_threshold = [
-                attribution for attribution in attribution_set.sub_threshold_attributions if not policy.decide(attribution).capture
-            ]
-            if skipped_sub_threshold:
-                self._counters["policy_skipped_sub_threshold_talkers"] += len(skipped_sub_threshold)
+            row_less_skipped = []
+            for key, row_less in (
+                ("sub_threshold_talkers", attribution_set.sub_threshold_attributions),
+                ("non_speech_interferers", attribution_set.non_speech_interferer_attributions),
+            ):
+                skipped = [item for item in row_less if not policy.decide(item).capture]
+                if skipped:
+                    self._counters[f"policy_skipped_{key}"] += len(skipped)
+                row_less_skipped.extend(skipped)
             policy_skipped_track_ids = frozenset(
-                attribution.track_id for attribution in (*skipped_rows, *skipped_sub_threshold) if attribution.track_id is not None
+                item.track_id for item in (*skipped_rows, *row_less_skipped) if item.track_id is not None
             )
             if len(attribution_set.attributions) > 1:
                 self._counters["utterances_fanned_out"] += 1
-            all_tracks = (
-                *attribution_set.attributions,
-                *attribution_set.sub_threshold_attributions,
-                *attribution_set.non_speech_interferer_attributions,
-            )
+            all_tracks = (*attribution_set.attributions, *attribution_set.sub_threshold_attributions)
+            all_tracks += attribution_set.non_speech_interferer_attributions
             for attribution in captured:
                 scene = SpeechExtractionScene(
                     target=attribution,
@@ -316,12 +319,10 @@ class SpeechUtterancePipeline:
                     continue
                 if not policy_skipped_track_ids.issubset(extracted.nulled_track_ids):
                     self._counters["rows_skipped_policy_skipped_talker_not_nulled"] += 1
+                    unnulled = sorted(policy_skipped_track_ids - set(extracted.nulled_track_ids))
                     logger.debug(
                         "speech utterance %s row for track %s dropped: policy-skipped talkers %s not nulled by %s",
-                        utterance.utterance_id,
-                        attribution.track_id,
-                        sorted(policy_skipped_track_ids - set(extracted.nulled_track_ids)),
-                        extracted.method.value,
+                        utterance.utterance_id, attribution.track_id, unnulled, extracted.method.value,
                     )
                     continue
                 extractions.append((attribution, extracted))
