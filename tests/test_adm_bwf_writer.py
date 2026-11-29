@@ -232,3 +232,21 @@ def test_chunked_write_round_trips_samples_across_uneven_lengths(tmp_path):
     np.testing.assert_allclose(frames[: bed.shape[1], :4], bed.T, atol=1e-6)
     np.testing.assert_array_equal(frames[bed.shape[1] :, :4], 0.0)
     np.testing.assert_allclose(frames[:, 4], longer_object.mono_samples, atol=1e-6)
+
+
+def test_missing_ear_raises_actionable_error_without_ear_installed(monkeypatch, tmp_path):
+    """The optional dependency fails loudly with the install hint, never silently."""
+    import importlib
+
+    from minimappr.export import adm_bwf_writer
+
+    real_import_module = importlib.import_module
+
+    def import_module_without_ear(name, *args, **kwargs):
+        if name == "ear" or name.startswith("ear."):
+            raise ImportError(f"No module named {name!r}")
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr(adm_bwf_writer.importlib, "import_module", import_module_without_ear)
+    with pytest.raises(adm_bwf_writer.AdmExportDependencyMissingError, match="--no-deps ear==2.1.0"):
+        write_adm_bwf_file(tmp_path / "x.wav", _first_order_bed(0.1), [], SAMPLE_RATE_HZ)
