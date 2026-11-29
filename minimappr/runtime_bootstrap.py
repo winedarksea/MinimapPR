@@ -12,6 +12,7 @@ import contextlib
 import logging
 import multiprocessing
 import time
+import weakref
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -141,6 +142,19 @@ def _build_common_live_runtime_services(
     )
 
 
+_RERENDER_HANDLER_BY_CAPTURE_MANAGER: "weakref.WeakKeyDictionary[CaptureSessionManager, Callable]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _register_capture_rerender_handler(app) -> None:
+    """POST /api/v1/recordings/{id}/rerender -> this app's capture pipeline (``IamfPipeline.rerender``)."""
+    capture_manager = getattr(app.state, "capture_manager", None)
+    handler = _RERENDER_HANDLER_BY_CAPTURE_MANAGER.get(capture_manager) if capture_manager is not None else None
+    if handler is not None:
+        register_recording_rerender_handler(handler, app_state=app.state)
+
+
 def _build_capture_manager(
     settings: Settings,
     *,
@@ -163,8 +177,9 @@ def _build_capture_manager(
         object_recording_config=settings.object_recording_config(),
         onset_clustering_config=settings.onset_srp_clustering_config(),
     )
-    # Module-wide: this builder has no app; the route checks app.state first, then this.
-    register_recording_rerender_handler(iamf_pipeline.rerender)
+    # Registered on app.state at startup (_register_capture_rerender_handler), never module-wide:
+    # a process-global handler would leak between apps (tests build several).
+    _RERENDER_HANDLER_BY_CAPTURE_MANAGER[capture_manager] = iamf_pipeline.rerender
     calibration_pipeline: CalibrationPipeline | None = None
     if coordinate_frame is not None and environment_provider is not None:
         calibration_pipeline = CalibrationPipeline(
@@ -464,6 +479,7 @@ async def _start_api_only_runtime_services(
     storage: Storage,
 ) -> _ApiOnlyRuntimeTaskHandles:
     task_handles = _ApiOnlyRuntimeTaskHandles()
+    _register_capture_rerender_handler(app)
     environment_provider.bootstrap(await storage.list_latest_environment_per_node(limit=1024))
     await federation.start()
     task_handles.live_db_poll_task = asyncio.create_task(api_live_db_poll_loop(app))
@@ -509,6 +525,7 @@ async def _start_combined_runtime_background_tasks(
     storage: Storage,
 ) -> _CombinedRuntimeTaskHandles:
     task_handles = _CombinedRuntimeTaskHandles()
+    _register_capture_rerender_handler(app)
     environment_provider.bootstrap(await storage.list_latest_environment_per_node(limit=1024))
     await fusion_node.start()
     await federation.start()

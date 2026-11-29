@@ -133,3 +133,22 @@ def test_rerender_route_renders_from_raw_audio_and_every_format_downloads(tmp_pa
         with zipfile.ZipFile(io.BytesIO(raw.content)) as archive:
             assert any(name.endswith("manifest.json") for name in archive.namelist())
     assert json.loads(Path(row["manifest_path"]).read_text())["raw_store"]["path"] == str(raw_store_path)
+
+
+def test_runtime_registers_the_pipeline_rerender_handler_on_its_own_app_only(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from minimappr.api.live import LiveEventHub
+    from minimappr.config import Settings
+    from minimappr.recording_render.pipeline import IamfPipeline
+    from minimappr.recording_render.rerender_seam import resolve_recording_rerender_handler
+    from minimappr.runtime_bootstrap import _build_capture_manager, _register_capture_rerender_handler
+
+    capture_manager = _build_capture_manager(
+        Settings(), live_hub=LiveEventHub(), sidecar_url=None, storage=FakeRecordingStorage()
+    )
+    app = SimpleNamespace(state=SimpleNamespace(capture_manager=capture_manager))
+    _register_capture_rerender_handler(app)
+    handler = resolve_recording_rerender_handler(app.state)
+    assert handler is not None and isinstance(handler.__self__, IamfPipeline) and handler.__name__ == "rerender"
+    assert resolve_recording_rerender_handler(SimpleNamespace()) is None  # nothing process-global
