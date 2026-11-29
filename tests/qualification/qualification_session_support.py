@@ -54,6 +54,10 @@ LIVE_BUFFER_SECONDS = 32.0
 SESSION_CAP_HEADROOM_SECONDS = 60.0
 TERMINAL_WAIT_SECONDS = 600.0
 TIME_QUALITY_GPS = "gps_locked"
+# The replay outruns real time; keep the raw-store writer queue inside its bound (live pace never fills it).
+WRITER_QUEUE_HIGH_WATER_SENSOR_FRAMES = 4000
+WRITER_QUEUE_CHECK_EVERY_SLOTS = 200
+WRITER_QUEUE_DRAIN_SLEEP_SECONDS = 0.01
 DOWNLOAD_FORMATS = ("adm", "ambix", "iamf", "stems", "trajectories", "raw")
 
 
@@ -166,6 +170,8 @@ class ReplayedSession:
     start_time_ns: int
     end_time_ns: int
     youtube_path: Path | None = None
+    feed_seconds: float = 0.0
+    render_seconds: float = 0.0
 
 
 class _SceneClock:
@@ -208,6 +214,7 @@ async def record_session(
     frame_source,
     duration_s: float,
     settings: Settings,
+    terminal_wait_seconds: float = TERMINAL_WAIT_SECONDS,
 ) -> ReplayedSession:
     """Start a recording, feed ``frame_source`` (yields (slot, (4, FRAME_SAMPLES) float32 | None=lost)), stop, render."""
     from minimappr.api.live import LiveEventHub
@@ -233,7 +240,12 @@ async def record_session(
         ))
         if record.state is not CaptureState.RECORDING:
             raise RuntimeError(f"recording did not start: {record.error}")
+        loop = asyncio.get_running_loop()
+        fed_at = loop.time()
         for slot, frame in frame_source:
+            if slot % WRITER_QUEUE_CHECK_EVERY_SLOTS == 0 and record.raw_store_writer is not None:
+                while record.raw_store_writer.status().queued_sensor_frames > WRITER_QUEUE_HIGH_WATER_SENSOR_FRAMES:
+                    await asyncio.sleep(WRITER_QUEUE_DRAIN_SLEEP_SECONDS)
             if frame is None:
                 continue
             start_ns = audio_start_ns + slot * FRAME_SAMPLES * NANOSECONDS_PER_SECOND // sample_rate_hz
@@ -243,12 +255,14 @@ async def record_session(
                     time_quality=TIME_QUALITY_GPS, sequence=slot,
                 )
         clock.now_ns = audio_start_ns + int(round(duration_s * NANOSECONDS_PER_SECOND))
+        stopped_at = loop.time()
         await manager.stop(record.session_id)
-        deadline = asyncio.get_running_loop().time() + TERMINAL_WAIT_SECONDS
+        deadline = stopped_at + terminal_wait_seconds
         while record.state not in (CaptureState.COMPLETED, CaptureState.FAILED):
-            if asyncio.get_running_loop().time() > deadline:
+            if loop.time() > deadline:
                 raise TimeoutError(f"session {record.session_id} still {record.state}")
             await asyncio.sleep(0.05)
+        render_seconds = loop.time() - stopped_at
         await asyncio.sleep(0.1)  # let the final session-update callback persist the row
         return ReplayedSession(
             session_id=record.session_id, db_path=db_path, settings=settings, state=record.state.value,
@@ -257,6 +271,7 @@ async def record_session(
             object_count=record.object_count, manifest_path=record.manifest_path,
             raw_store_path=record.raw_store_path, work_dir=record.work_dir, start_time_ns=record.start_time_ns,
             end_time_ns=record.end_time_ns, youtube_path=record.youtube_path,
+            feed_seconds=stopped_at - fed_at, render_seconds=render_seconds,
         )
     finally:
         await storage.close()
