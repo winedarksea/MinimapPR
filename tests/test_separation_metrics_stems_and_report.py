@@ -19,6 +19,7 @@ from minimappr.sim.separation.stem_bundle import (
     STEM_BUNDLE_LAYOUT,
     build_synthetic_stem_bundle,
     load_stem_bundle,
+    stationary_emission,
     write_stem_bundle_directory,
 )
 
@@ -36,15 +37,15 @@ def _two_bird_bundle(seed: int = 0, residual_scale: float = 0.01):
         SAMPLE_RATE_HZ,
         {"node-a": {"robin-1": robin, "tanager-1": tanager}},
         source_labels={"robin-1": "American Robin", "tanager-1": "Scarlet Tanager"},
-        source_trajectories={
-            "robin-1": {"type": "static", "position_m": [10.0, 0.0, 2.0]},
-            "tanager-1": {
-                "type": "trajectory",
-                "waypoints": [
-                    {"t_ns": 0, "position_m": [0.0, 10.0, 2.0]},
-                    {"t_ns": 500_000_000, "position_m": [1.0, 10.0, 2.0]},
-                ],
-            },
+        source_emissions={
+            "robin-1": [stationary_emission(0.1, 0.4, (10.0, 0.0, 2.0))],
+            "tanager-1": [
+                {
+                    "start_s": 0.0,
+                    "end_s": 0.5,
+                    "trajectory_m": [[0.5, 1.0, 10.0, 2.0], [0.0, 0.0, 10.0, 2.0]],
+                }
+            ],
         },
         node_residual_stems={"node-a": residual},
     )
@@ -62,7 +63,8 @@ def test_synthetic_bundle_exposes_stems_mixture_and_trajectories():
     np.testing.assert_allclose(bundle.mixture_from_stems("node-a"), expected_mixture, atol=1e-7)
     np.testing.assert_allclose(bundle.source("tanager-1").trajectory_rows_seconds()[1], [0.5, 1.0, 10.0, 2.0])
     static_row = bundle.source("robin-1").trajectory_rows_seconds()
-    assert static_row.shape == (1, 4) and math.isnan(static_row[0, 0])
+    np.testing.assert_allclose(static_row, [[0.1, 10.0, 0.0, 2.0]])
+    assert bundle.source("robin-1").emission_intervals_seconds() == [(0.1, 0.4)]
 
 
 @pytest.mark.parametrize("as_zip", [False, True])
@@ -85,15 +87,22 @@ def test_directory_and_zip_round_trip(tmp_path, as_zip):
     np.testing.assert_array_equal(loaded.residual_stem("node-a"), original.residual_stem("node-a"))
 
 
-def test_pcm16_stems_decode_to_unit_scale(tmp_path):
-    from scipy.io import wavfile
-
+def test_non_float32_stem_arrays_are_rejected(tmp_path):
     bundle_directory = write_stem_bundle_directory(_two_bird_bundle(seed=2), tmp_path / "bundle")
-    stem_path = bundle_directory / STEM_BUNDLE_LAYOUT.source_stem_path("node-a", "robin-1")
-    pcm = np.full((SIGNAL_SAMPLES, CHANNELS), 16384, dtype=np.int16)
-    wavfile.write(stem_path, SAMPLE_RATE_HZ, pcm)
-    stem = load_stem_bundle(bundle_directory).source_stem("node-a", "robin-1")
-    np.testing.assert_allclose(stem, 16384 / 32767.0, atol=1e-7)
+    stem_path = bundle_directory / STEM_BUNDLE_LAYOUT.stem_path("node-a", "robin-1")
+    np.save(stem_path, np.zeros((CHANNELS, SIGNAL_SAMPLES), dtype=np.float64))
+    with pytest.raises(ValueError, match="dtype"):
+        load_stem_bundle(bundle_directory).source_stem("node-a", "robin-1")
+
+
+def test_loader_reads_simulator_manifest_keys(tmp_path):
+    bundle_directory = write_stem_bundle_directory(_two_bird_bundle(seed=7), tmp_path / "bundle")
+    manifest = json.loads((bundle_directory / STEM_BUNDLE_LAYOUT.manifest_path).read_text())
+    assert manifest["kind"] == "minimappr_sim_source_stems"
+    assert [s["stem_kind"] for s in manifest["stems"]][-1] == "background_noise"
+    assert manifest["stems"][0]["files"] == {"node-a": "stems/node-a/robin-1.npy"}
+    loaded = load_stem_bundle(bundle_directory)
+    assert loaded.source_ids == ["robin-1", "tanager-1"]  # noise stem is the residual, not a source
 
 
 def test_loader_rejects_missing_manifest_and_mismatched_files(tmp_path):
@@ -102,12 +111,12 @@ def test_loader_rejects_missing_manifest_and_mismatched_files(tmp_path):
     bundle_directory = write_stem_bundle_directory(_two_bird_bundle(seed=3), tmp_path / "bundle")
     manifest_path = bundle_directory / STEM_BUNDLE_LAYOUT.manifest_path
     manifest = json.loads(manifest_path.read_text())
-    manifest["sample_rate_hz"] = 16_000
+    manifest["nodes"][0]["frame_count"] = SIGNAL_SAMPLES + 1
     manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(ValueError, match="sample rate"):
+    with pytest.raises(ValueError, match="frame_count"):
         load_stem_bundle(bundle_directory).source_stem("node-a", "robin-1")
-    manifest["sample_rate_hz"] = SAMPLE_RATE_HZ
-    manifest["nodes"][0]["source_stems"]["ghost"] = "stems/node-a/ghost.wav"
+    manifest["nodes"][0]["frame_count"] = SIGNAL_SAMPLES
+    manifest["stems"][0]["files"]["ghost-node"] = "stems/ghost-node/robin-1.npy"
     manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="undeclared"):
         load_stem_bundle(bundle_directory)

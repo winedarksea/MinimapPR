@@ -1,28 +1,29 @@
-"""Per-source stem bundles written by ``minimappr-sim --stems``.
+"""Per-source stem bundles written by ``minimappr-sim render-bundle --stems``.
 
-Expected layout (inside the calibration-bundle zip, or under a plain directory):
+Layout (inside the calibration-bundle zip, or under a plain directory), authoritative
+source ``minimappr-sim/src/bundle/source_stems.rs``:
 
 ```text
 stems/manifest.json
-stems/{node_id}/{source_id}.wav     per-mic channels of one source's contribution
-stems/{node_id}/residual.wav        mixture minus every source stem (ambient, noise)
+stems/{node_id}/{stem_id}.npy     float32 <f4, C order, shape (channel_count, frame_count)
 ```
 
-``stems/manifest.json``::
+``stems/manifest.json`` (abridged)::
 
-    {"kind": "minimappr_sim_stems", "schema_version": 1, "sample_rate_hz": 48000,
-     "sources": [{"source_id": "robin-1", "label": "American Robin",
-                  "trajectory": {"type": "static", "position_m": [x, y, z]}
-                             | {"type": "trajectory",
-                                "waypoints": [{"t_ns": 0, "position_m": [x, y, z]}, ...]}}],
-     "nodes": [{"node_id": "node-a", "channel_sensor_ids": ["node-a-m0", ...],
-                "source_stems": {"robin-1": "stems/node-a/robin-1.wav"},
-                "residual_stem": "stems/node-a/residual.wav"}]}
+    {"kind": "minimappr_sim_source_stems", "schema_version": 1, "sample_rate_hz": 48000,
+     "stage": "receiver_linear_chain_pre_limiter", "dtype": "<f4", "array_layout": "channels_first",
+     "nodes": [{"node_id": "tetra-a", "channel_sensor_ids": ["tetra-a:ch0", ...], "frame_count": n}],
+     "stems": [{"stem_id": "robin-1", "stem_kind": "bird_individual", "label": "...",
+                "files": {"tetra-a": "stems/tetra-a/robin-1.npy"},
+                "emissions": [{"start_s": 1.0, "end_s": 3.2, "trajectory_m": [[t, x, y, z], ...], ...}]},
+               ...,
+               {"stem_id": "background_noise", "stem_kind": "background_noise", ...}]}
 
-Trajectory geometry reuses the ``ground_truth.json`` event-geometry shape. WAV files may be
-PCM16 or IEEE float32; channel i == ``channel_sensor_ids[i]``. Every file path is relative to
-the bundle root. All layout names live in ``STEM_BUNDLE_LAYOUT`` so adapting to the simulator's
-final output is a one-place edit.
+Row i of every array is ``channel_sensor_ids[i]``. Every non-noise stem is a *source*
+(``bird_individual``, ``device_chirps``, ``distractor``); the ``background_noise`` stem is the
+node's *residual*. Summing every stem reproduces the pre-limiter mixture. Trajectory rows are
+in the site ENU frame, times in true session seconds; a stationary emission has one row.
+All names live in ``STEM_BUNDLE_LAYOUT`` so a simulator layout change is a one-place edit.
 """
 
 from __future__ import annotations
@@ -34,41 +35,43 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from scipy.io import wavfile
 
-PCM16_FULL_SCALE = 32767.0
-NANOSECONDS_PER_SECOND = 1e9
+STEM_ARRAY_DTYPE = np.dtype("<f4")
+TRAJECTORY_ROW_WIDTH = 4
 
 
 @dataclass(frozen=True)
 class StemBundleLayout:
-    """Names and keys of the stem bundle layout (single edit point for the integrator)."""
+    """Names and keys of the simulator's stem layout (single edit point)."""
 
     stems_directory: str = "stems"
     manifest_file_name: str = "manifest.json"
-    residual_file_name: str = "residual.wav"
-    manifest_kind: str = "minimappr_sim_stems"
+    stem_file_extension: str = ".npy"
+    manifest_kind: str = "minimappr_sim_source_stems"
     schema_version: int = 1
-    sources_key: str = "sources"
+    background_noise_stem_kind: str = "background_noise"
+    background_noise_stem_id: str = "background_noise"
+    stems_key: str = "stems"
     nodes_key: str = "nodes"
-    source_id_key: str = "source_id"
+    stem_id_key: str = "stem_id"
+    stem_kind_key: str = "stem_kind"
     label_key: str = "label"
-    trajectory_key: str = "trajectory"
+    files_key: str = "files"
+    emissions_key: str = "emissions"
+    trajectory_key: str = "trajectory_m"
+    emission_start_key: str = "start_s"
+    emission_end_key: str = "end_s"
     node_id_key: str = "node_id"
     channel_sensor_ids_key: str = "channel_sensor_ids"
-    source_stems_key: str = "source_stems"
-    residual_stem_key: str = "residual_stem"
+    frame_count_key: str = "frame_count"
     sample_rate_key: str = "sample_rate_hz"
 
     @property
     def manifest_path(self) -> str:
         return f"{self.stems_directory}/{self.manifest_file_name}"
 
-    def source_stem_path(self, node_id: str, source_id: str) -> str:
-        return f"{self.stems_directory}/{node_id}/{source_id}.wav"
-
-    def residual_stem_path(self, node_id: str) -> str:
-        return f"{self.stems_directory}/{node_id}/{self.residual_file_name}"
+    def stem_path(self, node_id: str, stem_id: str) -> str:
+        return f"{self.stems_directory}/{node_id}/{stem_id}{self.stem_file_extension}"
 
 
 STEM_BUNDLE_LAYOUT = StemBundleLayout()
@@ -76,30 +79,28 @@ STEM_BUNDLE_LAYOUT = StemBundleLayout()
 
 @dataclass(frozen=True)
 class StemSource:
-    """One simulated source: identity, label and ground-truth geometry (raw manifest JSON)."""
+    """One simulated source stem: identity, kind, label and its emissions (raw manifest JSON)."""
 
     source_id: str
     label: str
-    trajectory: dict | None = None
+    stem_kind: str = "bird_individual"
+    emissions: tuple[dict, ...] = ()
 
-    def trajectory_rows_seconds(self) -> np.ndarray:
-        """Ground-truth geometry as ``(n, 4)`` rows ``[t_s, x_m, y_m, z_m]``.
+    def trajectory_rows_seconds(self, layout: StemBundleLayout = STEM_BUNDLE_LAYOUT) -> np.ndarray:
+        """Ground-truth geometry of every emission as ``(n, 4)`` rows ``[t_s, x_m, y_m, z_m]``
+        (site ENU), sorted by time. A stationary emission contributes one row."""
+        rows = [row for emission in self.emissions for row in emission.get(layout.trajectory_key) or []]
+        if not rows:
+            raise ValueError(f"source {self.source_id!r} has no emission trajectory in the stem manifest")
+        trajectory = np.asarray(rows, dtype=np.float64).reshape(-1, TRAJECTORY_ROW_WIDTH)
+        return trajectory[np.argsort(trajectory[:, 0], kind="stable")]
 
-        A static source returns one row with ``t_s = nan`` (valid at all times).
-        """
-        if self.trajectory is None:
-            raise ValueError(f"source {self.source_id!r} has no trajectory in the stem manifest")
-        geometry_type = self.trajectory.get("type")
-        if geometry_type == "static":
-            x_m, y_m, z_m = self.trajectory["position_m"]
-            return np.array([[np.nan, x_m, y_m, z_m]], dtype=np.float64)
-        if geometry_type == "trajectory":
-            rows = [
-                [waypoint["t_ns"] / NANOSECONDS_PER_SECOND, *waypoint["position_m"]]
-                for waypoint in self.trajectory["waypoints"]
-            ]
-            return np.asarray(rows, dtype=np.float64)
-        raise ValueError(f"source {self.source_id!r}: unknown trajectory type {geometry_type!r}")
+    def emission_intervals_seconds(self, layout: StemBundleLayout = STEM_BUNDLE_LAYOUT) -> list[tuple[float, float]]:
+        """``(start_s, end_s)`` of every emission (emission time at the source, not arrival)."""
+        return [
+            (float(emission[layout.emission_start_key]), float(emission[layout.emission_end_key]))
+            for emission in self.emissions
+        ]
 
 
 @dataclass
@@ -111,6 +112,7 @@ class NodeStemEntry:
 
     node_id: str
     channel_sensor_ids: list[str]
+    frame_count: int
     source_stem_files: dict[str, str] = field(default_factory=dict)
     residual_stem_file: str | None = None
     loaded_stems: dict[str, np.ndarray] = field(default_factory=dict, repr=False)
@@ -131,23 +133,20 @@ class _StemStorageReader:
             return archive.read(member_path)
 
 
-def decode_stem_wav(wav_bytes: bytes) -> tuple[np.ndarray, int]:
-    """Decode a PCM16 or float32 WAV into channels-first float32 in [-1, 1]."""
-    sample_rate_hz, samples = wavfile.read(io.BytesIO(wav_bytes))
-    if samples.dtype == np.int16:
-        samples = samples.astype(np.float32) / PCM16_FULL_SCALE
-    elif samples.dtype == np.float32:
-        samples = samples.astype(np.float32, copy=False)
-    else:
-        raise ValueError(f"stem WAV sample type {samples.dtype} unsupported (PCM16 or float32)")
-    channels_first = samples[np.newaxis, :] if samples.ndim == 1 else samples.T
-    return np.ascontiguousarray(channels_first), int(sample_rate_hz)
+def decode_stem_npy(npy_bytes: bytes) -> np.ndarray:
+    """Decode a simulator stem ``.npy`` (``<f4``, 2-D channels-first); other dtypes are rejected."""
+    array = np.load(io.BytesIO(npy_bytes), allow_pickle=False)
+    if array.dtype != STEM_ARRAY_DTYPE:
+        raise ValueError(f"stem array dtype {array.dtype} unsupported (expected {STEM_ARRAY_DTYPE})")
+    if array.ndim != 2:
+        raise ValueError(f"stem array must be 2-D (channels, frames); got shape {array.shape}")
+    return np.ascontiguousarray(array)
 
 
-def encode_float32_stem_wav(channels_first: np.ndarray, sample_rate_hz: int) -> bytes:
-    """Encode channels-first audio as an IEEE float32 WAV."""
+def encode_stem_npy(channels_first: np.ndarray) -> bytes:
+    """Encode channels-first audio exactly as the simulator writes it."""
     buffer = io.BytesIO()
-    wavfile.write(buffer, sample_rate_hz, np.asarray(channels_first, dtype=np.float32).T)
+    np.save(buffer, np.ascontiguousarray(channels_first, dtype=STEM_ARRAY_DTYPE), allow_pickle=False)
     return buffer.getvalue()
 
 
@@ -192,16 +191,11 @@ class StemBundle:
         cached = node.loaded_stems.get(cache_key)
         if cached is not None:
             return cached
-        channels_first, file_sample_rate_hz = decode_stem_wav(self._reader.read_bytes(member_path))
-        if file_sample_rate_hz != self.sample_rate_hz:
+        channels_first = decode_stem_npy(self._reader.read_bytes(member_path))
+        expected_shape = (len(node.channel_sensor_ids), node.frame_count)
+        if channels_first.shape != expected_shape:
             raise ValueError(
-                f"{member_path}: sample rate {file_sample_rate_hz} Hz != manifest "
-                f"{self.sample_rate_hz} Hz"
-            )
-        if channels_first.shape[0] != len(node.channel_sensor_ids):
-            raise ValueError(
-                f"{member_path}: {channels_first.shape[0]} channels != "
-                f"{len(node.channel_sensor_ids)} channel_sensor_ids"
+                f"{member_path}: shape {channels_first.shape} != (channels, frame_count) {expected_shape}"
             )
         node.loaded_stems[cache_key] = channels_first
         return channels_first
@@ -216,9 +210,9 @@ class StemBundle:
         return self._load_member(node, source_id, node.source_stem_files[source_id])
 
     def residual_stem(self, node_id: str) -> np.ndarray | None:
-        """The node's residual (ambient/noise) stem, or None when the bundle has none."""
+        """The node's background-noise stem, or None when the bundle has none."""
         node = self.node(node_id)
-        residual_key = self.layout.residual_stem_key
+        residual_key = self.layout.background_noise_stem_id
         if residual_key in node.loaded_stems:
             return node.loaded_stems[residual_key]
         if node.residual_stem_file is None:
@@ -236,68 +230,92 @@ class StemBundle:
         return np.sum(np.stack(stems), axis=0)
 
     def manifest_payload(self) -> dict:
+        """The simulator-format manifest for this bundle (subset of keys the loader reads)."""
         layout = self.layout
+        stem_entries = [
+            {
+                layout.stem_id_key: source.source_id,
+                layout.stem_kind_key: source.stem_kind,
+                layout.label_key: source.label,
+                layout.files_key: {
+                    node_id: layout.stem_path(node_id, source.source_id)
+                    for node_id in self.nodes
+                    if source.source_id in self.node_source_ids(node_id)
+                },
+                layout.emissions_key: list(source.emissions),
+            }
+            for source in self.sources
+        ]
+        noise_files = {
+            node_id: layout.stem_path(node_id, layout.background_noise_stem_id)
+            for node_id in self.nodes
+            if self.residual_stem(node_id) is not None
+        }
+        if noise_files:
+            stem_entries.append(
+                {
+                    layout.stem_id_key: layout.background_noise_stem_id,
+                    layout.stem_kind_key: layout.background_noise_stem_kind,
+                    layout.label_key: layout.background_noise_stem_id,
+                    layout.files_key: noise_files,
+                    layout.emissions_key: [],
+                }
+            )
         return {
             "kind": layout.manifest_kind,
             "schema_version": layout.schema_version,
             layout.sample_rate_key: self.sample_rate_hz,
-            layout.sources_key: [
-                {
-                    layout.source_id_key: source.source_id,
-                    layout.label_key: source.label,
-                    layout.trajectory_key: source.trajectory,
-                }
-                for source in self.sources
-            ],
             layout.nodes_key: [
                 {
                     layout.node_id_key: node.node_id,
                     layout.channel_sensor_ids_key: list(node.channel_sensor_ids),
-                    layout.source_stems_key: {
-                        source_id: layout.source_stem_path(node.node_id, source_id)
-                        for source_id in self.node_source_ids(node.node_id)
-                    },
-                    layout.residual_stem_key: (
-                        layout.residual_stem_path(node.node_id)
-                        if self.residual_stem(node.node_id) is not None
-                        else None
-                    ),
+                    layout.frame_count_key: node.frame_count,
                 }
                 for node in self.nodes.values()
             ],
+            layout.stems_key: stem_entries,
         }
 
 
 def parse_stem_manifest(
     manifest: dict, storage_root: Path | None, layout: StemBundleLayout = STEM_BUNDLE_LAYOUT
 ) -> StemBundle:
-    """Validate a stem manifest and build a lazily loading ``StemBundle``."""
+    """Validate a simulator stem manifest and build a lazily loading ``StemBundle``."""
     if manifest.get("kind") != layout.manifest_kind:
         raise ValueError(f"not a stem manifest (kind={manifest.get('kind')!r})")
     if int(manifest.get("schema_version", 0)) != layout.schema_version:
         raise ValueError(f"unsupported stem manifest schema_version {manifest.get('schema_version')}")
-    sources = [
-        StemSource(
-            source_id=str(entry[layout.source_id_key]),
-            label=str(entry.get(layout.label_key, "")),
-            trajectory=entry.get(layout.trajectory_key),
-        )
-        for entry in manifest[layout.sources_key]
-    ]
-    known_source_ids = {source.source_id for source in sources}
-    nodes: dict[str, NodeStemEntry] = {}
-    for entry in manifest[layout.nodes_key]:
-        node_id = str(entry[layout.node_id_key])
-        source_stem_files = {str(k): str(v) for k, v in entry[layout.source_stems_key].items()}
-        unknown = set(source_stem_files) - known_source_ids
-        if unknown:
-            raise ValueError(f"node {node_id!r} lists stems for undeclared sources {sorted(unknown)}")
-        nodes[node_id] = NodeStemEntry(
-            node_id=node_id,
+    nodes: dict[str, NodeStemEntry] = {
+        str(entry[layout.node_id_key]): NodeStemEntry(
+            node_id=str(entry[layout.node_id_key]),
             channel_sensor_ids=[str(s) for s in entry[layout.channel_sensor_ids_key]],
-            source_stem_files=source_stem_files,
-            residual_stem_file=entry.get(layout.residual_stem_key),
+            frame_count=int(entry[layout.frame_count_key]),
         )
+        for entry in manifest[layout.nodes_key]
+    }
+    sources: list[StemSource] = []
+    for entry in manifest[layout.stems_key]:
+        stem_id = str(entry[layout.stem_id_key])
+        stem_kind = str(entry[layout.stem_kind_key])
+        files = {str(node_id): str(path) for node_id, path in entry[layout.files_key].items()}
+        undeclared = set(files) - set(nodes)
+        if undeclared:
+            raise ValueError(f"stem {stem_id!r} lists files for undeclared nodes {sorted(undeclared)}")
+        is_noise = stem_kind == layout.background_noise_stem_kind
+        for node_id, path in files.items():
+            if is_noise:
+                nodes[node_id].residual_stem_file = path
+            else:
+                nodes[node_id].source_stem_files[stem_id] = path
+        if not is_noise:
+            sources.append(
+                StemSource(
+                    source_id=stem_id,
+                    label=str(entry.get(layout.label_key) or stem_id),
+                    stem_kind=stem_kind,
+                    emissions=tuple(entry.get(layout.emissions_key) or ()),
+                )
+            )
     return StemBundle(
         sample_rate_hz=int(manifest[layout.sample_rate_key]),
         sources=sources,
@@ -320,57 +338,66 @@ def load_stem_bundle(bundle_path: Path, layout: StemBundleLayout = STEM_BUNDLE_L
     return parse_stem_manifest(json.loads(manifest_bytes), bundle_path, layout)
 
 
+def stationary_emission(start_s: float, end_s: float, position_m: tuple[float, float, float]) -> dict:
+    """A manifest emission dict for a stationary source (synthetic bundles and tests)."""
+    layout = STEM_BUNDLE_LAYOUT
+    return {
+        layout.emission_start_key: start_s,
+        layout.emission_end_key: end_s,
+        layout.trajectory_key: [[start_s, *position_m]],
+    }
+
+
 def build_synthetic_stem_bundle(
     sample_rate_hz: int,
     node_source_stems: dict[str, dict[str, np.ndarray]],
     source_labels: dict[str, str] | None = None,
-    source_trajectories: dict[str, dict] | None = None,
+    source_emissions: dict[str, list[dict]] | None = None,
     node_residual_stems: dict[str, np.ndarray] | None = None,
 ) -> StemBundle:
     """In-memory bundle for tests: ``node_source_stems[node_id][source_id]`` is a 1-D or
-    channels-first array; channel sensor ids are generated as ``{node_id}-ch{i}``."""
+    channels-first array; channel sensor ids are generated as ``{node_id}:ch{i}``."""
     source_labels = source_labels or {}
-    source_trajectories = source_trajectories or {}
+    source_emissions = source_emissions or {}
     node_residual_stems = node_residual_stems or {}
     source_ids = sorted({sid for stems in node_source_stems.values() for sid in stems})
     sources = [
-        StemSource(sid, source_labels.get(sid, sid), source_trajectories.get(sid)) for sid in source_ids
+        StemSource(sid, source_labels.get(sid, sid), emissions=tuple(source_emissions.get(sid, ())))
+        for sid in source_ids
     ]
     nodes: dict[str, NodeStemEntry] = {}
     for node_id, stems in node_source_stems.items():
         loaded = {sid: np.atleast_2d(np.asarray(sig, dtype=np.float32)) for sid, sig in stems.items()}
         if node_id in node_residual_stems:
             residual = np.atleast_2d(np.asarray(node_residual_stems[node_id], dtype=np.float32))
-            loaded[STEM_BUNDLE_LAYOUT.residual_stem_key] = residual
+            loaded[STEM_BUNDLE_LAYOUT.background_noise_stem_id] = residual
         shapes = {array.shape for array in loaded.values()}
         if len(shapes) != 1:
             raise ValueError(f"node {node_id!r} stems have mismatched shapes {sorted(shapes)}")
-        channel_count = next(iter(shapes))[0]
+        channel_count, frame_count = next(iter(shapes))
         nodes[node_id] = NodeStemEntry(
             node_id=node_id,
-            channel_sensor_ids=[f"{node_id}-ch{i}" for i in range(channel_count)],
+            channel_sensor_ids=[f"{node_id}:ch{i}" for i in range(channel_count)],
+            frame_count=frame_count,
             loaded_stems=loaded,
         )
     return StemBundle(sample_rate_hz=sample_rate_hz, sources=sources, nodes=nodes)
 
 
 def write_stem_bundle_directory(bundle: StemBundle, bundle_directory: Path) -> Path:
-    """Write a bundle's manifest and float32 stems under ``bundle_directory`` (test round-trips,
-    and a reference for the layout the simulator writes)."""
+    """Write a bundle's manifest and ``.npy`` stems in the simulator layout (test round-trips)."""
     bundle_directory = Path(bundle_directory)
     layout = bundle.layout
     for node_id in bundle.nodes:
-        node_directory = bundle_directory / layout.stems_directory / node_id
-        node_directory.mkdir(parents=True, exist_ok=True)
+        (bundle_directory / layout.stems_directory / node_id).mkdir(parents=True, exist_ok=True)
         for source_id in bundle.node_source_ids(node_id):
-            stem = bundle.source_stem(node_id, source_id)
-            (bundle_directory / layout.source_stem_path(node_id, source_id)).write_bytes(
-                encode_float32_stem_wav(stem, bundle.sample_rate_hz)
+            (bundle_directory / layout.stem_path(node_id, source_id)).write_bytes(
+                encode_stem_npy(bundle.source_stem(node_id, source_id))
             )
         residual = bundle.residual_stem(node_id)
         if residual is not None:
-            (bundle_directory / layout.residual_stem_path(node_id)).write_bytes(
-                encode_float32_stem_wav(residual, bundle.sample_rate_hz)
+            (bundle_directory / layout.stem_path(node_id, layout.background_noise_stem_id)).write_bytes(
+                encode_stem_npy(residual)
             )
     (bundle_directory / layout.manifest_path).write_text(json.dumps(bundle.manifest_payload(), indent=2))
     return bundle_directory
