@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 mod detection_wire;
+pub use detection_wire::SimilarDetectionMatch;
 pub mod entities;
 pub mod feeds;
 pub mod models;

@@ -112,6 +112,7 @@ fn member(backend: FieldPhoneClassifierBackend, min_confidence: f64) -> Classifi
         min_mean_confidence: None,
         min_winning_frame_count: None,
         keep_embeddings: false,
+        compact_embedding: false,
         model_path: None,
         preprocess_profile: None,
     }

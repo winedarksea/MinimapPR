@@ -79,6 +79,10 @@ pub struct ClassifierMemberSpec {
     pub min_winning_frame_count: Option<u32>,
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
     pub keep_embeddings: bool,
+    /// Emit a compact JSON-safe clip embedding for server-side similarity
+    /// retrieval. Omitted when false so older documents round-trip unchanged.
+    #[serde(default, deserialize_with = "deserialize_null_as_default", skip_serializing_if = "std::ops::Not::not")]
+    pub compact_embedding: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

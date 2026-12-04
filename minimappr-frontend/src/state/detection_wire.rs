@@ -151,6 +151,14 @@ impl<'de> Deserialize<'de> for Detection {
     }
 }
 
+/// One `GET /api/v1/detections/{id}/similar` match (most similar first).
+/// `similarity` is the cosine of the stored YAMNet clip embeddings.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SimilarDetectionMatch {
+    pub detection: Detection,
+    pub similarity: f64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +309,16 @@ mod tests {
         assert_eq!(detection.label.as_deref(), Some("Crow"));
         assert_eq!(detection.position_m.as_deref(), Some(&[1.0, 2.0, 3.0][..]));
         assert_eq!(detection.track_id.as_deref(), Some("trk-2"));
+    }
+
+    #[test]
+    fn similar_detection_match_decodes_the_flat_rest_detection_payload() {
+        let payload = format!(
+            r#"[{{"detection": {NESTED_DETECTION_EVENT_RECORD_JSON}, "similarity": 0.87}}]"#
+        );
+        let matches: Vec<SimilarDetectionMatch> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].detection.event_id, "evt-1");
+        assert!((matches[0].similarity - 0.87).abs() < 1e-12);
     }
 }

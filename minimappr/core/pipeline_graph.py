@@ -1060,6 +1060,8 @@ def _add_classifiers(*, routing, settings, gate_ids, beam_id, add_node, add_edge
                     params.append(_param("Model", spec.model_path))
                 if spec.preprocess_profile:
                     params.append(_param("Preprocess", spec.preprocess_profile))
+                if spec.compact_embedding:
+                    params.append(_param("Similarity embedding", True))
                 # ── BirdNET+ V3.0 (Field Mode W1-birdnet-v3) ──
                 if spec.backend == "birdnet":
                     params.extend(_birdnet_version_params(settings))

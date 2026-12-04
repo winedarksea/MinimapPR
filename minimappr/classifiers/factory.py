@@ -237,6 +237,8 @@ def _build_backend(
         # stubs usable while the concrete backend adopts profile binding.
         if "preprocess_profile" in inspect.signature(YAMNetClassifier).parameters:
             constructor_kwargs["preprocess_profile"] = preprocess_profile
+        if spec.compact_embedding and "compact_embedding" in inspect.signature(YAMNetClassifier).parameters:
+            constructor_kwargs["compact_embedding"] = True
         return YAMNetClassifier(**constructor_kwargs)
     if backend == "birdnet":
         # ── BirdNET+ V3.0 (Field Mode W1-birdnet-v3) ──

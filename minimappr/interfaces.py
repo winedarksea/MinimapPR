@@ -217,6 +217,16 @@ class StorageBackend(Protocol):
     ) -> None:
         ...
 
+    async def upsert_detection_embedding(
+        self,
+        *,
+        detection_id: str,
+        embedding: Any,
+        modality: str | None,
+        created_ns: int,
+    ) -> None:
+        ...
+
     async def update_detection(
         self,
         detection: DetectionEvent,

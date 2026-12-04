@@ -16,6 +16,11 @@ from minimappr.models import ClassificationResult
 from minimappr.audio_processing.levels import apply_bounded_rms_gain, apply_level_profile
 from minimappr.audio_processing.profiles import (
     AudioProcessingProfile,
+    profile_fingerprint,
+)
+from minimappr.classifiers.embedding_codec import (
+    COMPACT_EMBEDDING_FEATURE_KEY,
+    encode_compact_embedding,
 )
 from minimappr.classifiers.score_pooling import (
     DEFAULT_CLASSIFIER_SCORE_POOLING_REQUEST,
@@ -43,6 +48,7 @@ _YAMNET_SCORES_MAP_TOP_K = 5
 # score frame covers a 0.96 s patch, patches start every 0.48 s.
 YAMNET_FRAME_WINDOW_SECONDS = 0.96
 YAMNET_FRAME_HOP_SECONDS = 0.48
+YAMNET_EMBEDDING_MODEL_ID = "yamnet/1"
 
 # Bumped whenever `_prepare_waveform_for_yamnet` changes so embedding caches and
 # model metadata can invalidate on preprocessing drift (train/serve consistency).
@@ -118,6 +124,7 @@ class YAMNetClassifier(AudioClassifier):
         target_rms: float = _YAMNET_TARGET_RMS,
         max_input_gain: float = _YAMNET_MAX_INPUT_GAIN,
         keep_embeddings: bool = False,
+        compact_embedding: bool = False,
         preprocess_profile: AudioProcessingProfile | None = None,
     ) -> None:
         try:
@@ -136,6 +143,16 @@ class YAMNetClassifier(AudioClassifier):
         # and the sidecar classifier bridge. Enabled only for offline extraction
         # at training-promotion time (minimappr/calibration/embeddings.py).
         self._keep_embeddings = bool(keep_embeddings)
+        # JSON-safe ~1.4 KB clip embedding that survives the ndarray strip
+        # points, for similarity retrieval (embedding_codec.py). Tagged with
+        # the conditioning fingerprint so vectors from different preprocessing
+        # are never compared.
+        self._compact_embedding = bool(compact_embedding)
+        self._embedding_prep_version = (
+            profile_fingerprint(preprocess_profile)
+            if preprocess_profile is not None
+            else yamnet_preprocess_fingerprint(self._target_rms, self._max_input_gain)
+        )
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         waveform = samples.astype(np.float32)
@@ -179,14 +196,20 @@ class YAMNetClassifier(AudioClassifier):
                     top_k=_YAMNET_SCORES_MAP_TOP_K,
                 )
             )
-        if self._keep_embeddings:
+        if self._keep_embeddings or self._compact_embedding:
             embedding_frames = embeddings.numpy().astype(np.float32)
-            features["embedding"] = np.mean(embedding_frames, axis=0).astype(np.float32)
+            clip_embedding = np.mean(embedding_frames, axis=0).astype(np.float32)
+        if self._compact_embedding:
+            features[COMPACT_EMBEDDING_FEATURE_KEY] = encode_compact_embedding(
+                clip_embedding, YAMNET_EMBEDDING_MODEL_ID, self._embedding_prep_version
+            )
+        if self._keep_embeddings:
+            features["embedding"] = clip_embedding
             # Per-frame [N, 1024] embeddings for embedding-input chain stages
             # (e.g. the drone head). Stripped before feature_summary_json by
             # ChainedClassifier/CompositeClassifier.
             features["embedding_frames"] = embedding_frames
-            features["embedding_model"] = "yamnet/1"
+            features["embedding_model"] = YAMNET_EMBEDDING_MODEL_ID
             features["embedding_dim"] = int(features["embedding"].shape[0])
 
         return ClassificationResult(

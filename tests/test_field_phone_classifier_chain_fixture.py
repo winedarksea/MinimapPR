@@ -105,11 +105,13 @@ def test_field_phone_chain_fixture_is_valid_routing_and_matches_server_defaults(
 
     assert set(parsed.contexts) == {CONTEXT_FIELD_PHONE}
     assert parsed.contexts[CONTEXT_FIELD_PHONE] == server.contexts[CONTEXT_FIELD_PHONE]
-    # Phone members carry the server's specs; only the server-side model path differs.
+    # Phone members carry the server's specs; only the server-side model path
+    # and the server-only similarity embedding differ.
     server_document = routing_to_dict(server)
     for member_id, spec in chain["classifiers"].items():
         expected = dict(server_document["classifiers"][member_id])
         expected.pop("model_path", None)
+        expected.pop("compact_embedding", None)
         assert spec == expected
         assert spec["backend"] in FIELD_PHONE_BACKENDS
     assert chain["chains"] == [c for c in server_document["chains"] if c["id"] in chain["classifiers"]]

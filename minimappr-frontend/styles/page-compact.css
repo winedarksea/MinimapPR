@@ -126,3 +126,32 @@
   align-items: center;
 }
 .compact-detail .tqi-bar { height: 6px; max-width: 120px; }
+/* "Find similar" results under a detection's audio actions. */
+.compact-detail .similar-detections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mmp-density-gap-xs);
+  margin-top: var(--mmp-density-gap-xs);
+  align-items: flex-start;
+}
+.compact-detail .similar-detection-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--mmp-density-gap-xs);
+  width: 100%;
+}
+.compact-detail .similar-detection-row {
+  display: flex;
+  gap: var(--mmp-density-gap-xs);
+  align-items: center;
+  min-width: 0;
+}
+.compact-detail .similar-detection-row .row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+

@@ -1,4 +1,5 @@
 use crate::audio::detection_actions::DetectionAudioActions;
+use crate::audio::similar_detections::SimilarDetections;
 use crate::map::bindings::pan_to;
 use crate::panels::contributors::CompactContributorChips;
 use crate::state::{AppState, CopItemKind, CopSelection};
@@ -200,6 +201,8 @@ pub fn DetectionsPane() -> impl IntoView {
                                                         <div class="compact-detail-actions">
                                                             <DetectionAudioActions event_id=eid.clone() />
                                                         </div>
+                                                        // Embeddings live only as long as the snippet.
+                                                        <SimilarDetections event_id=eid.clone() />
                                                     }.into_any()
                                                 } else {
                                                     view! { <span class="age-unknown">"—"</span> }.into_any()

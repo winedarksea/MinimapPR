@@ -75,6 +75,9 @@ class ClassifierSpec:
     # clip's frame count (drone_head.py).
     min_winning_frame_count: int | None = None
     keep_embeddings: bool = False
+    # Emit a JSON-safe compact clip embedding (embedding_codec.py) that the
+    # server persists with kept snippets for "find similar" retrieval.
+    compact_embedding: bool = False
     model_path: str | None = None
     preprocess_profile: str | None = None
 
@@ -141,7 +144,7 @@ def default_routing() -> RoutingConfig:
         classifiers={
             "yamnet": ClassifierSpec(
                 member_id="yamnet", backend="yamnet", min_confidence=0.25,
-                keep_embeddings=True, preprocess_profile="yamnet"
+                keep_embeddings=True, compact_embedding=True, preprocess_profile="yamnet"
             ),
             "birdnet": ClassifierSpec(member_id="birdnet", backend="birdnet", min_confidence=0.40),
             "drone_head": ClassifierSpec(
@@ -260,6 +263,7 @@ def _parse_routing(raw: dict[str, Any], source: str) -> RoutingConfig:
             min_mean_confidence=optional_unit_fields["min_mean_confidence"],
             min_winning_frame_count=min_winning_frame_count,
             keep_embeddings=bool(spec.get("keep_embeddings", False)),
+            compact_embedding=bool(spec.get("compact_embedding", False)),
             model_path=(str(spec["model_path"]) if spec.get("model_path") else None),
             preprocess_profile=(
                 str(spec["preprocess_profile"]).strip()
@@ -418,6 +422,10 @@ def routing_to_dict(routing: RoutingConfig) -> dict[str, Any]:
             "min_confidence": spec.min_confidence,
             "keep_embeddings": spec.keep_embeddings,
         }
+        # Emitted only when on so pre-existing routing documents and the
+        # Rust parity vectors round-trip byte-identically.
+        if spec.compact_embedding:
+            value["compact_embedding"] = True
         if spec.min_frame_fraction is not None:
             value["min_frame_fraction"] = spec.min_frame_fraction
         if spec.ambient_margin is not None:

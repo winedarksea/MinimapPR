@@ -8,6 +8,7 @@ independently testable component.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from dataclasses import dataclass
@@ -18,11 +19,15 @@ from typing import Any
 import numpy as np
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
+from minimappr.classifiers.embedding_codec import QuantizedEmbedding, pop_compact_embedding
 from minimappr.core.amplitude_range import received_level_db_from_rms
 from minimappr.core.assembly_track_resolution import resolve_detection_track
 from minimappr.core.entity_canonical_row_position import persisted_row_position
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.core.handoff_spatial_status import LOCALIZATION_SOLVE_BEARING_FEATURE_KEY
+from minimappr.core.handoff_spatial_status import (
+    CLASSIFICATION_AUDIO_MODALITY_FEATURE_KEY,
+    LOCALIZATION_SOLVE_BEARING_FEATURE_KEY,
+)
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.audio_processing.chain import NodePreprocessorFactory
 from minimappr.core.retention import RetentionPolicy
@@ -36,6 +41,8 @@ from minimappr.models import (
     spatial_display_mode_for_detection,
 )
 from minimappr.utils.audio import rms, write_wav_mono
+
+logger = logging.getLogger(__name__)
 
 
 def carried_over_feature_summary(existing_detection: dict[str, Any] | None) -> dict[str, Any]:
@@ -144,6 +151,19 @@ _NEGATIVE_LABELS_BY_CLASSIFIER: dict[str, frozenset[str]] = {
     "drone_head": frozenset({"unknown", "ambient", "no_drone"}),
     "birdnet": frozenset({"unknown"}),
 }
+
+
+def _extract_compact_embedding(classification_features: dict[str, Any]) -> tuple[dict[str, Any], QuantizedEmbedding | None]:
+    """Single extraction point: a copy of the features without the compact
+    embedding (so it never reaches feature_summary_json or live broadcasts),
+    plus the decoded embedding for the similarity table."""
+    features = dict(classification_features)
+    try:
+        return features, pop_compact_embedding(features)
+    except ValueError as exc:
+        # A bad embedding must never cost the detection itself.
+        logger.warning("Dropping malformed compact embedding: %s", exc)
+        return features, None
 
 
 def _classifier_retains_audio(classifier_source: str, label: str) -> bool:
@@ -303,6 +323,7 @@ class DetectionAssembler:
         bearing_partial_constraints: list | None = None,
     ) -> AssemblyResult:
         """Build a DetectionEvent, persist it, and return the result."""
+        classification_features, compact_embedding = _extract_compact_embedding(classification_features)
         detection_geo = self._coordinate_frame.local_to_geo(localization_position_m)
 
         # -- zone matching -----------------------------------------------------
@@ -528,8 +549,11 @@ class DetectionAssembler:
             if track is not None and not suppressed_by_zone:
                 await self._storage.upsert_track(track)
 
+            detection_row_written = persists_detection
             if persists_detection and persist_mode == "update":
-                await self._storage.update_detection(
+                # An upgrade whose row vanished (retention) must not insert an
+                # orphan embedding: the FK would fail the whole batch.
+                detection_row_written = await self._storage.update_detection(
                     detection=detection,
                     snippet_path=snippet_path,
                     snippet_expires_ns=snippet_expires_ns,
@@ -564,6 +588,17 @@ class DetectionAssembler:
                         "zone_ids": detection.zone_ids,
                         "capability_tier": capability_tier,
                     },
+                )
+            # Embeddings live only as long as a kept snippet (expire with it).
+            if detection_row_written and snippet_path is not None and compact_embedding is not None:
+                await self._storage.upsert_detection_embedding(
+                    detection_id=detection.id,
+                    embedding=compact_embedding,
+                    modality=str(
+                        classification_features.get(CLASSIFICATION_AUDIO_MODALITY_FEATURE_KEY)
+                        or reporting_modality
+                    ),
+                    created_ns=event_time_ns,
                 )
             if track is not None and not suppressed_by_zone:
                 await self._storage.insert_track_update(

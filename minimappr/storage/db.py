@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
 from minimappr.cleanup_policy import CleanupPolicy
+from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
 from minimappr.storage.recording_session_store import (
@@ -113,7 +114,12 @@ def _contributor_role_priority(roles: list[str]) -> int:
     return 3
 
 
-class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, TranscriptStoreMixin):
+class Storage(
+    RecordingSessionStoreMixin,
+    SourceTrajectoryStoreMixin,
+    TranscriptStoreMixin,
+    DetectionEmbeddingStoreMixin,
+):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._db: aiosqlite.Connection | None = None
@@ -652,6 +658,7 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, Transcript
             },
         )
         await self._ensure_source_trajectory_tables()  # source trajectory contract (C2)
+        await self._ensure_detection_embeddings_table()  # find-similar retrieval
         await self._ensure_columns("transcripts", TRANSCRIPT_ATTRIBUTION_COLUMNS)  # speech contract (C3)
         await self._ensure_transcript_query_indexes()  # speech contract (C3)
         await self._deduplicate_reporting_window_canonicals()
@@ -3832,6 +3839,8 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, Transcript
                     "UPDATE detections SET snippet_path = NULL, snippet_expires_ns = NULL WHERE id = ?",
                     (row["id"],),
                 )
+            # Embeddings expire with the audio they describe.
+            await self._delete_detection_embeddings_in_transaction(str(row["id"]) for row in rows)
 
             await self._commit_if_needed(db)
         return len(rows)
@@ -3904,6 +3913,7 @@ class Storage(RecordingSessionStoreMixin, SourceTrajectoryStoreMixin, Transcript
                     "UPDATE detections SET snippet_path = NULL, snippet_expires_ns = NULL WHERE id = ?",
                     ((detection_id,) for detection_id in snippet_ids_to_clear),
                 )
+                await self._delete_detection_embeddings_in_transaction(snippet_ids_to_clear)
 
             artifact_rows = await (
                 await db.execute(
