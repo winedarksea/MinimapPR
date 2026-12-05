@@ -18,6 +18,7 @@ from minimappr.training.augment import (
     augment_waveform,
     synthesize_ambient_windows,
 )
+from minimappr.classifiers.yamnet import YAMNET_PREPROCESS_VERSION
 from minimappr.training.embedding_cache import EmbeddingCache
 from minimappr.training.wav_dataset import (
     discover_wavs,
@@ -196,8 +197,27 @@ def test_embedding_cache_hit_and_key(tmp_path):
 def test_embedding_cache_atomic_no_tmp_left(tmp_path):
     cache = EmbeddingCache(tmp_path)
     cache.get_or_compute("k", lambda: np.ones((1, 1024), np.float32))
-    assert not list(tmp_path.glob("*.tmp"))
-    assert (tmp_path / "k.npy").exists()
+    assert not list(tmp_path.rglob("*.tmp"))
+    assert (tmp_path / YAMNET_PREPROCESS_VERSION / "k" / "k.npy").exists()
+
+
+def test_embedding_cache_prunes_superseded_generations_only(tmp_path):
+    stale_generation = tmp_path / "yamnet-prep-v1-oldfingerprint" / "ab"
+    stale_generation.mkdir(parents=True)
+    np.save(stale_generation / "abcd-yamnet-prep-v1-0-0-orig.npy", np.ones(4, np.float32))
+    np.save(tmp_path / "legacy-flat-entry.npy", np.ones(4, np.float32))
+    unrelated_directory = tmp_path / "notes"
+    unrelated_directory.mkdir()
+    (unrelated_directory / "readme.txt").write_text("keep me")
+
+    current = EmbeddingCache(tmp_path, prep_version="v2")
+    current.get_or_compute("abcd-v2", lambda: np.ones((1, 1024), np.float32))
+    EmbeddingCache(tmp_path, prep_version="v2")  # reopening must not prune its own generation
+
+    assert not (tmp_path / "yamnet-prep-v1-oldfingerprint").exists()
+    assert not (tmp_path / "legacy-flat-entry.npy").exists()
+    assert (unrelated_directory / "readme.txt").exists()
+    assert (tmp_path / "v2" / "ab" / "abcd-v2.npy").exists()
 
 
 # --------------------------------------------------------------------------- #

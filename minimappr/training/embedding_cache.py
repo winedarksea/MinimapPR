@@ -9,6 +9,12 @@ hash + preprocessing version + segment + variant, so re-running the trainer
 (warm cache) skips the expensive YAMNet forward pass. Augmented variants are
 cached too — they are deterministic per seed, and the forward pass is the cost
 being avoided.
+
+Layout: ``<cache_dir>/<prep_version>/<key[:2]>/<key>.npy``. Any change to the
+preprocessing version or YAMNet profile fingerprint orphans every entry, so each
+generation lives in its own directory and superseded generations are pruned on
+open (a stale generation once grew to 10 GB / 500k files that could never hit).
+The two-char shard keeps directories small enough for fast listing.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import Callable
 
@@ -78,12 +85,44 @@ def file_content_hash(path: Path) -> str:
 class EmbeddingCache:
     """Content-addressed ``.npy`` embedding cache with atomic writes."""
 
-    def __init__(self, cache_dir: Path, prep_version: str = YAMNET_PREPROCESS_VERSION) -> None:
-        self._cache_dir = Path(cache_dir)
-        self._cache_dir.mkdir(parents=True, exist_ok=True)
+    def __init__(
+        self,
+        cache_dir: Path,
+        prep_version: str = YAMNET_PREPROCESS_VERSION,
+        *,
+        prune_stale_generations: bool = True,
+    ) -> None:
+        self._cache_root = Path(cache_dir)
         self._prep_version = prep_version
+        self._generation_dir = self._cache_root / prep_version
+        self._generation_dir.mkdir(parents=True, exist_ok=True)
         self.hits = 0
         self.misses = 0
+        if prune_stale_generations:
+            self.prune_stale_generations()
+
+    def prune_stale_generations(self) -> int:
+        """Delete cache entries no current key can reach; return bytes freed.
+
+        Removes sibling generation directories and legacy flat ``*.npy`` files
+        written before the per-generation layout existed. Only ``.npy`` files and
+        directories that contain them are touched, so a mistyped ``cache_dir``
+        pointing at unrelated data is left alone.
+        """
+        freed_bytes = 0
+        for entry in self._cache_root.iterdir():
+            if entry == self._generation_dir:
+                continue
+            if entry.is_file() and entry.suffix in (".npy", ".tmp"):
+                freed_bytes += entry.stat().st_size
+                entry.unlink(missing_ok=True)
+            elif entry.is_dir() and _looks_like_cache_generation(entry):
+                freed_bytes += sum(f.stat().st_size for f in entry.rglob("*") if f.is_file())
+                shutil.rmtree(entry, ignore_errors=True)
+                logger.info("Pruned stale embedding-cache generation %s", entry.name)
+        if freed_bytes:
+            logger.info("Embedding cache: pruned %.1f MB of stale entries", freed_bytes / 1e6)
+        return freed_bytes
 
     def make_key(
         self,
@@ -98,7 +137,7 @@ class EmbeddingCache:
 
     def get_or_compute(self, key: str, fn: Callable[[], np.ndarray]) -> np.ndarray:
         """Return cached embeddings for ``key`` or compute + persist them."""
-        path = self._cache_dir / f"{key}.npy"
+        path = self._generation_dir / key[:2] / f"{key}.npy"
         if path.exists():
             try:
                 arr = np.load(path)
@@ -112,6 +151,7 @@ class EmbeddingCache:
         return arr
 
     def _atomic_save(self, path: Path, arr: np.ndarray) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         try:
             with tmp.open("wb") as f:
@@ -126,6 +166,14 @@ class EmbeddingCache:
     def hit_rate(self) -> float:
         total = self.hits + self.misses
         return self.hits / total if total else 0.0
+
+
+def _looks_like_cache_generation(directory: Path) -> bool:
+    """True if ``directory`` holds only cache shards / ``.npy`` entries."""
+    return all(
+        (child.is_dir() and len(child.name) == 2) or child.suffix in (".npy", ".tmp")
+        for child in directory.iterdir()
+    )
 
 
 __all__ = ["YamnetEmbedder", "EmbeddingCache", "file_content_hash", "EMBEDDING_DIM"]
