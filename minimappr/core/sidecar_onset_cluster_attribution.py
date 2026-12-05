@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from minimappr.api.classifier_render_clip_contract import ClassifierClipKind
+from minimappr.classifiers.embedding_codec import strip_compact_embeddings
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.api.rust_onset_cluster_manifest import (
     OnsetClusterSolve,
@@ -277,6 +278,9 @@ class SidecarOnsetClusterAttribution:
         start_sample = max(0, int(math.floor(span_start_s * clip.sample_rate_hz)))
         end_sample = min(clip.audio.size, max(start_sample + 1, int(math.ceil(span_end_s * clip.sample_rate_hz))))
         attributed = classification_for_bound_labels(classified.classification, bound)
+        # The embedding describes the whole survey clip, not this cluster's
+        # span: inherited, it makes every sibling snippet a ~1.0 "similar" match.
+        strip_compact_embeddings(attributed.features)
         onset = target.cluster.onset_cluster
         attributed.features[ONSET_CLUSTER_FEATURE_KEY] = {
             "solve_id": target.solve_id,

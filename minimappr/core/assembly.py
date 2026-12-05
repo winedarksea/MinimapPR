@@ -589,8 +589,13 @@ class DetectionAssembler:
                         "capability_tier": capability_tier,
                     },
                 )
-            # Embeddings live only as long as a kept snippet (expire with it).
-            if detection_row_written and snippet_path is not None and compact_embedding is not None:
+            # Embeddings live only as long as a kept snippet (expire with it), and
+            # always describe the snippet's current audio: an upgrade that rewrites
+            # the WAV without a vector clears the previous one.
+            if detection_row_written and snippet_path is not None and compact_embedding is None:
+                if persist_mode == "update":  # a fresh insert has no prior vector
+                    await self._storage.delete_detection_embedding(detection.id)
+            elif detection_row_written and snippet_path is not None:
                 await self._storage.upsert_detection_embedding(
                     detection_id=detection.id,
                     embedding=compact_embedding,

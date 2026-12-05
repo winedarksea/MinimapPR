@@ -117,6 +117,12 @@ def _is_compact_embedding_key(key: str) -> bool:
     return key == COMPACT_EMBEDDING_FEATURE_KEY or key.endswith(f":{COMPACT_EMBEDDING_FEATURE_KEY}")
 
 
+def strip_compact_embeddings(features: dict[str, Any]) -> None:
+    """Drop every compact-embedding key in place, without decoding."""
+    for key in [key for key in features if _is_compact_embedding_key(key)]:
+        del features[key]
+
+
 def pop_compact_embedding(features: dict[str, Any]) -> QuantizedEmbedding | None:
     """Remove every compact-embedding key from ``features`` and return one.
 

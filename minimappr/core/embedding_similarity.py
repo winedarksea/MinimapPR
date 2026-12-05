@@ -116,7 +116,7 @@ class DetectionEmbeddingSimilarityIndex:
     async def _matrix_for(self, storage, model: str, prep_version: str) -> _EmbeddingMatrix:
         key = (model, prep_version)
         async with self._build_lock:
-            state = await storage.detection_embedding_table_state(model, prep_version)
+            state = await storage.detection_embedding_table_state()
             cached = self._matrices.get(key)
             if cached is not None and cached.state == state:
                 return cached

@@ -1,5 +1,5 @@
 use crate::audio::detection_actions::DetectionAudioActions;
-use crate::audio::similar_detections::SimilarDetections;
+use crate::audio::similar_detections::{SimilarDetections, SimilarDetectionsByEventId};
 use crate::map::bindings::pan_to;
 use crate::panels::contributors::CompactContributorChips;
 use crate::state::{AppState, CopItemKind, CopSelection};
@@ -12,11 +12,13 @@ pub fn DetectionsPane() -> impl IntoView {
     let detections = state.detections;
     let nodes = state.nodes;
     let selected_cop_item = state.selected_cop_item;
+    let similar_results = SimilarDetectionsByEventId::new();
 
     view! {
         <div class="tab-pane">
             {move || {
                 let dets: Vec<_> = detections.get().into_iter().collect();
+                similar_results.retain_event_ids(dets.iter().map(|d| d.event_id.as_str()));
                 if dets.is_empty() {
                     return view! { <div class="empty-state">"No recent detections"</div> }.into_any();
                 }
@@ -202,7 +204,7 @@ pub fn DetectionsPane() -> impl IntoView {
                                                             <DetectionAudioActions event_id=eid.clone() />
                                                         </div>
                                                         // Embeddings live only as long as the snippet.
-                                                        <SimilarDetections event_id=eid.clone() />
+                                                        <SimilarDetections event_id=eid.clone() results=similar_results />
                                                     }.into_any()
                                                 } else {
                                                     view! { <span class="age-unknown">"—"</span> }.into_any()

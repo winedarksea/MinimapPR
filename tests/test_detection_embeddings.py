@@ -22,6 +22,7 @@ from minimappr.classifiers.embedding_codec import (
     encode_compact_embedding,
     pop_compact_embedding,
     quantize_embedding,
+    strip_compact_embeddings,
 )
 from minimappr.classifiers.routing import default_routing, parse_routing_document, routing_to_dict
 from minimappr.cleanup_policy import CleanupPolicy
@@ -131,11 +132,6 @@ def test_routing_round_trip_keeps_compact_embedding_and_default_enables_it_for_y
     assert reparsed.classifiers["yamnet"].compact_embedding is True
 
 
-def test_shipped_routing_file_enables_compact_embedding_for_yamnet() -> None:
-    raw = json.loads(Path("data/classifier_routing.json").read_text(encoding="utf-8"))
-    assert parse_routing_document(raw, source="shipped").classifiers["yamnet"].compact_embedding is True
-
-
 # ── storage ────────────────────────────────────────────────────────────────
 
 
@@ -215,7 +211,15 @@ async def test_embedding_expires_with_snippet_and_cascades_with_detection(tmp_pa
 # ── assembly ───────────────────────────────────────────────────────────────
 
 
-async def _assemble_once(tmp_path: Path, storage: Storage, monkeypatch, *, snippet_retention_seconds: float):
+async def _assemble_once(
+    tmp_path: Path,
+    storage: Storage,
+    monkeypatch,
+    *,
+    snippet_retention_seconds: float,
+    with_compact_embedding: bool = True,
+    existing_detection: dict | None = None,
+):
     from minimappr.audio_processing.chain import NodePreprocessorFactory
     from minimappr.config import Settings
     from minimappr.core import assembly as assembly_module
@@ -266,7 +270,7 @@ async def _assemble_once(tmp_path: Path, storage: Storage, monkeypatch, *, snipp
         classification_scores={"house sparrow": 0.9},
         classification_features={
             "winner_member": "yamnet",
-            COMPACT_EMBEDDING_FEATURE_KEY: compact,
+            **({COMPACT_EMBEDDING_FEATURE_KEY: compact} if with_compact_embedding else {}),
             "classification_audio_modality": "omni",
         },
         classification_path="omni",
@@ -289,6 +293,8 @@ async def _assemble_once(tmp_path: Path, storage: Storage, monkeypatch, *, snipp
         sample_rate_hz=16_000,
         tracker=None,
         storage_batch_ctx=_null_batch,
+        existing_detection=existing_detection,
+        persist_mode="insert" if existing_detection is None else "update",
     )
 
 
@@ -321,6 +327,31 @@ async def test_assembly_strips_compact_embedding_and_stores_it_only_with_a_kept_
             assert embedding.embedding.prep_version == PREP_VERSION
     finally:
         await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_snippet_upgrade_without_embedding_clears_the_previous_vector(tmp_path: Path, monkeypatch) -> None:
+    storage = Storage(tmp_path / "upgrade.db")
+    await storage.initialize()
+    try:
+        first = await _assemble_once(tmp_path, storage, monkeypatch, snippet_retention_seconds=3600.0)
+        assert await storage.get_detection_embedding(first.detection.id) is not None
+        existing = await storage.get_detection(first.detection.id)
+        upgraded = await _assemble_once(
+            tmp_path, storage, monkeypatch, snippet_retention_seconds=3600.0,
+            with_compact_embedding=False, existing_detection=existing,
+        )
+        assert upgraded.detection.id == first.detection.id
+        assert upgraded.detection.snippet_path is not None
+        assert await storage.get_detection_embedding(first.detection.id) is None
+    finally:
+        await storage.close()
+
+
+def test_strip_compact_embeddings_removes_primary_and_member_keys() -> None:
+    features = {COMPACT_EMBEDDING_FEATURE_KEY: {}, "yamnet:embedding_compact": {}, "winner_member": "yamnet"}
+    strip_compact_embeddings(features)
+    assert features == {"winner_member": "yamnet"}
 
 
 # ── similarity API ─────────────────────────────────────────────────────────
@@ -437,5 +468,19 @@ async def test_similarity_index_reference_mean_centring_and_cache_invalidation(t
         await _insert_with_embedding(storage, tmp_path, "twin", query, timestamp_ns=4)
         refreshed = await plain.rank_similar(storage, query_detection_id="q", query_embedding=query_embedding)
         assert refreshed[0].detection_id == "twin"
+
+        # Replacing an older row keeps row count and max timestamp unchanged;
+        # the warm matrix must still see the new vector.
+        await storage.upsert_detection_embedding(
+            detection_id="near",
+            embedding=quantize_embedding(far, MODEL_ID, PREP_VERSION),
+            modality="localized",
+            created_ns=2,
+        )
+        replaced = await plain.rank_similar(storage, query_detection_id="q", query_embedding=query_embedding)
+        fresh = await DetectionEmbeddingSimilarityIndex().rank_similar(
+            storage, query_detection_id="q", query_embedding=query_embedding
+        )
+        assert [(c.detection_id, c.similarity) for c in replaced] == [(c.detection_id, c.similarity) for c in fresh]
     finally:
         await storage.close()

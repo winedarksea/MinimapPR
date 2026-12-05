@@ -10,6 +10,7 @@ use crate::state::SimilarDetectionMatch;
 use crate::ui::classify_age_from_ns;
 use gloo_net::http::Request;
 use leptos::prelude::*;
+use std::collections::HashMap;
 use leptos_router::components::A;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -17,7 +18,7 @@ use wasm_bindgen_futures::spawn_local;
 const SIMILAR_DETECTION_RESULT_LIMIT: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq)]
-enum SimilarDetectionsLoad {
+pub enum SimilarDetectionsLoad {
     Idle,
     Loading,
     NoEmbedding,
@@ -83,17 +84,52 @@ fn similar_match_row(similar: SimilarDetectionMatch) -> impl IntoView {
     }
 }
 
+/// Search results keyed by event id. Owned by the list pane, outside its
+/// per-poll row rebuild, so a refresh does not wipe an open row's results.
+#[derive(Clone, Copy)]
+pub struct SimilarDetectionsByEventId(RwSignal<HashMap<String, SimilarDetectionsLoad>>);
+
+impl SimilarDetectionsByEventId {
+    pub fn new() -> Self {
+        Self(RwSignal::new(HashMap::new()))
+    }
+
+    /// Drop results for detections no longer listed (bounds the map).
+    pub fn retain_event_ids<'a>(&self, listed_event_ids: impl IntoIterator<Item = &'a str>) {
+        let listed: std::collections::HashSet<&str> = listed_event_ids.into_iter().collect();
+        let stale = self
+            .0
+            .with_untracked(|loads| loads.keys().any(|event_id| !listed.contains(event_id.as_str())));
+        if stale {
+            self.0.update_untracked(|loads| loads.retain(|event_id, _| listed.contains(event_id.as_str())));
+        }
+    }
+
+    fn get(&self, event_id: &str) -> SimilarDetectionsLoad {
+        self.0
+            .with(|loads| loads.get(event_id).cloned())
+            .unwrap_or(SimilarDetectionsLoad::Idle)
+    }
+
+    fn set(&self, event_id: &str, load: SimilarDetectionsLoad) {
+        self.0.update(|loads| {
+            loads.insert(event_id.to_string(), load);
+        });
+    }
+}
+
 #[component]
-pub fn SimilarDetections(event_id: String) -> impl IntoView {
-    let load = RwSignal::new(SimilarDetectionsLoad::Idle);
+pub fn SimilarDetections(event_id: String, results: SimilarDetectionsByEventId) -> impl IntoView {
+    let render_event_id = event_id.clone();
     let on_find = move |_| {
-        if load.get_untracked() == SimilarDetectionsLoad::Loading {
+        if results.0.with_untracked(|loads| loads.get(&event_id) == Some(&SimilarDetectionsLoad::Loading)) {
             return;
         }
-        load.set(SimilarDetectionsLoad::Loading);
+        results.set(&event_id, SimilarDetectionsLoad::Loading);
         let event_id = event_id.clone();
         spawn_local(async move {
-            load.set(fetch_similar_detections(&event_id).await);
+            let load = fetch_similar_detections(&event_id).await;
+            results.set(&event_id, load);
         });
     };
 
@@ -106,7 +142,7 @@ pub fn SimilarDetections(event_id: String) -> impl IntoView {
             >
                 "Find similar"
             </button>
-            {move || match load.get() {
+            {move || match results.get(&render_event_id) {
                 SimilarDetectionsLoad::Idle => ().into_any(),
                 SimilarDetectionsLoad::Loading => {
                     view! { <span class="age-unknown">"Searching…"</span> }.into_any()

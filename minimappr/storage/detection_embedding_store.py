@@ -27,6 +27,23 @@ CREATE TABLE IF NOT EXISTS detection_embeddings (
 );
 CREATE INDEX IF NOT EXISTS idx_detection_embeddings_model_prep
     ON detection_embeddings(model, prep_version);
+-- Similarity-cache change token. Triggers (not app code) bump it so FK
+-- cascades and writes from the other process role invalidate too; a
+-- count/max-timestamp token misses an in-place replacement of an older row.
+CREATE TABLE IF NOT EXISTS detection_embeddings_generation (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 0),
+    generation INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO detection_embeddings_generation (singleton, generation) VALUES (0, 0);
+CREATE TRIGGER IF NOT EXISTS detection_embeddings_generation_after_insert
+    AFTER INSERT ON detection_embeddings
+    BEGIN UPDATE detection_embeddings_generation SET generation = generation + 1; END;
+CREATE TRIGGER IF NOT EXISTS detection_embeddings_generation_after_update
+    AFTER UPDATE ON detection_embeddings
+    BEGIN UPDATE detection_embeddings_generation SET generation = generation + 1; END;
+CREATE TRIGGER IF NOT EXISTS detection_embeddings_generation_after_delete
+    AFTER DELETE ON detection_embeddings
+    BEGIN UPDATE detection_embeddings_generation SET generation = generation + 1; END;
 """
 
 
@@ -40,10 +57,10 @@ class StoredDetectionEmbedding:
 
 @dataclass(frozen=True, slots=True)
 class DetectionEmbeddingTableState:
-    """Cheap change token for the similarity matrix cache."""
+    """Cheap change token for the similarity matrix cache: bumped by every
+    embedding insert, replace or delete (table-wide, so coarse but exact)."""
 
-    row_count: int
-    max_created_ns: int
+    mutation_generation: int
 
 
 def _stored_embedding_from_row(row) -> StoredDetectionEmbedding:
@@ -93,6 +110,13 @@ class DetectionEmbeddingStoreMixin:
             )
             await self._commit_if_needed(db)
 
+    async def delete_detection_embedding(self, detection_id: str) -> None:
+        """A snippet rewritten without a vector must not keep the old audio's."""
+        db = self._require_db()
+        async with self._write_guard():
+            await db.execute("DELETE FROM detection_embeddings WHERE detection_id = ?", (detection_id,))
+            await self._commit_if_needed(db)
+
     async def _delete_detection_embeddings_in_transaction(self, detection_ids: Iterable[str]) -> None:
         """Caller holds the write guard and commits (snippet-clear paths)."""
         await self._require_db().executemany(
@@ -109,17 +133,13 @@ class DetectionEmbeddingStoreMixin:
         ).fetchone()
         return _stored_embedding_from_row(row) if row is not None else None
 
-    async def detection_embedding_table_state(self, model: str, prep_version: str) -> DetectionEmbeddingTableState:
+    async def detection_embedding_table_state(self) -> DetectionEmbeddingTableState:
         row = await (
             await self._require_db().execute(
-                "SELECT COUNT(*) AS row_count, COALESCE(MAX(created_ns), 0) AS max_created_ns "
-                "FROM detection_embeddings WHERE model = ? AND prep_version = ?",
-                (model, prep_version),
+                "SELECT generation FROM detection_embeddings_generation WHERE singleton = 0"
             )
         ).fetchone()
-        return DetectionEmbeddingTableState(
-            row_count=int(row["row_count"]), max_created_ns=int(row["max_created_ns"])
-        )
+        return DetectionEmbeddingTableState(mutation_generation=int(row["generation"]) if row is not None else 0)
 
     async def load_detection_embeddings(self, model: str, prep_version: str) -> list[StoredDetectionEmbedding]:
         rows = await (
