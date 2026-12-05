@@ -9,6 +9,9 @@ object FieldModelMemberIds {
     const val BIRDNET = "birdnet"
     const val YAMNET = "yamnet"
     const val DRONE_HEAD = "drone_head"
+
+    /** Not a chain member: the range model behind the regional "unusual here" flag (no classifier model id). */
+    const val BIRDNET_GEOMODEL = "birdnet_geomodel"
 }
 
 /**
@@ -37,6 +40,15 @@ object FieldModelCatalog {
     /** Same bytes as the server's `data/models/drone_head.onnx` (+ its label/metadata sidecar). */
     const val DRONE_HEAD_MODEL_FILE_NAME = "drone_head.onnx"
     const val DRONE_HEAD_METADATA_FILE_NAME = "drone_head.metadata.json"
+
+    /**
+     * BirdNET+ Geomodel V3.0.5, bundled (androidApp assets/models/birdnet_geomodel/).
+     * Zenodo only serves it inside a 111 MB zip, so there is no per-file
+     * download; `scripts/fetch_birdnet_v3.py --include-geomodel` extracts
+     * these pinned members.
+     */
+    const val BIRDNET_GEOMODEL_MODEL_FILE_NAME = "BirdNET+_Geomodel_V3.0.5_Global_14K_FP16.onnx"
+    const val BIRDNET_GEOMODEL_LABELS_FILE_NAME = "BirdNET+_Geomodel_V3.0.5_Global_14K_Labels.txt"
 
     // Pins for the bundled files (bytes, lowercase hex SHA-256); see docs/field_mode_progress/app_usable_m2.md.
     private val YAMNET_MODEL_SIZE_BYTES: Long? = 16_052_327L
@@ -106,5 +118,31 @@ object FieldModelCatalog {
         ),
     )
 
-    val members: List<FieldChainMemberModelManifest> = listOf(birdnet, yamnet, droneHead)
+    val birdnetGeomodel = FieldChainMemberModelManifest(
+        memberId = FieldModelMemberIds.BIRDNET_GEOMODEL,
+        displayName = "Bird range model (BirdNET+ Geomodel V3.0.5)",
+        files = listOf(
+            FieldModelManifestFile(
+                BIRDNET_GEOMODEL_MODEL_FILE_NAME,
+                7_729_898L,
+                "c42785b4fc984adb0e60ab76c8b01a5631d950092c62c568da4b954966d6d9d5",
+                downloadUrl = null,
+            ),
+            FieldModelManifestFile(
+                BIRDNET_GEOMODEL_LABELS_FILE_NAME,
+                677_121L,
+                "7997f12f1814741a681d317e3dbdc8eb1f6bee9410c277bd3ae8c393f300571b",
+                downloadUrl = null,
+            ),
+        ),
+        licence = FieldModelLicence(
+            licenceName = "Apache-2.0",
+            attribution = "BirdNET+ Geomodel V3.0.5, K. Lisa Yang Center for Conservation Bioacoustics (Cornell Lab of Ornithology) " +
+                "and Chemnitz University of Technology. Zenodo, doi:10.5281/zenodo.24362980.",
+            distributionCaveat = null,
+        ),
+    )
+
+    /** Chain members, then the range model (store-managed like them, but never in a classifier chain). */
+    val members: List<FieldChainMemberModelManifest> = listOf(birdnet, yamnet, droneHead, birdnetGeomodel)
 }

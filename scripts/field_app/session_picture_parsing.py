@@ -109,6 +109,9 @@ class PictureDetection:
     session_time_s: float | None  # first sample of the classified window
     call_id: int | None = None  # host call this detection was folded into
     anchor_onset_session_time_s: float | None = None  # strongest Stage-1 onset in the window
+    # This phone's range-model verdict ("likely" / "unlikely" / "unknown"); UI-only, None on older pictures.
+    regional_likelihood: str | None = None
+    occurrence: float | None = None
 
     def deduplication_key(self) -> tuple:
         # One detection appears in every pull until it ages out of the rolling
@@ -158,9 +161,20 @@ class PictureCall:
     onset_session_time_s: float | None
     localizable: bool | None
     bearing_call_id: int | None  # the couple bearing's call_id, when one was solved
+    regional_likelihood: str | None = None
+    occurrence: float | None = None
 
     def deduplication_key(self) -> tuple:
         return (self.host_node_id, self.call_id)
+
+
+@dataclass(frozen=True)
+class RegionalCheck:
+    """``classifier.regional``: whether the phone's range-model flagging is active."""
+
+    state: str | None  # active / disabled / no_location / no_model
+    week: int | None  # BirdNET 48-week year
+    occurrence_threshold: float | None
 
 
 @dataclass(frozen=True)
@@ -175,6 +189,7 @@ class ClassifierHealth:
     latency_ms_last: float | None
     latency_ms_mean: float | None
     latency_ms_max: float | None
+    regional: RegionalCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +220,8 @@ def parse_detection(record: dict) -> PictureDetection:
         session_time_s=session_time_s(record),
         call_id=_optional_int(lookup(record, "call_id")),
         anchor_onset_session_time_s=session_time_s(record, ANCHOR_ONSET_TIME_KEYS),
+        regional_likelihood=lookup(record, "regional_likelihood"),
+        occurrence=_optional_float(lookup(record, "occurrence")),
     )
 
 
@@ -244,6 +261,8 @@ def parse_call(record: dict, host_node_id: int | None = None) -> PictureCall:
         onset_session_time_s=session_time_s(record, ONSET_TIME_KEYS),
         localizable=_optional_bool(lookup(record, "localizable")),
         bearing_call_id=_optional_int(lookup(record, "bearing_call_id")),
+        regional_likelihood=lookup(record, "regional_likelihood"),
+        occurrence=_optional_float(lookup(record, "occurrence")),
     )
 
 
@@ -261,6 +280,17 @@ def parse_classifier_health(record: dict | None) -> ClassifierHealth | None:
         latency_ms_last=_optional_float(lookup(record, "latency_ms_last", "last_latency_ms")),
         latency_ms_mean=_optional_float(lookup(record, "latency_ms_mean", "mean_latency_ms")),
         latency_ms_max=_optional_float(lookup(record, "latency_ms_max", "max_latency_ms")),
+        regional=parse_regional_check(lookup(record, "regional")),
+    )
+
+
+def parse_regional_check(record: dict | None) -> RegionalCheck | None:
+    if not isinstance(record, dict):
+        return None
+    return RegionalCheck(
+        state=lookup(record, "state"),
+        week=_optional_int(lookup(record, "week")),
+        occurrence_threshold=_optional_float(lookup(record, "occurrence_threshold")),
     )
 
 

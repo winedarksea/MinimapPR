@@ -3,6 +3,7 @@ package com.minimappr.field.audio
 import android.Manifest
 import android.content.Context
 import android.media.MicrophoneInfo
+import android.util.Log
 import androidx.annotation.RequiresPermission
 import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.capture.AndroidMicrophoneCaptureLoop
@@ -10,6 +11,7 @@ import com.minimappr.field.capture.AudioTimestampSampler
 import com.minimappr.field.capture.CaptureBlockSink
 import com.minimappr.field.capture.CaptureGapReport
 import com.minimappr.field.capture.CaptureTimestampSample
+import com.minimappr.field.capture.SilentCaptureDropCounters
 import com.minimappr.field.capture.SilentCaptureDropDetector
 import com.minimappr.field.chirplab.ChirpLabAudioPathFacts
 import com.minimappr.field.chirplab.describeAudioDevice
@@ -50,7 +52,11 @@ class AndroidDuplexAudioRig(
     private val silentDropDetector = SilentCaptureDropDetector(
         configuration.capture.captureSampleRateHz,
         configuration.capture.silentCaptureDropThresholdMilliseconds * NANOSECONDS_PER_MILLISECOND,
+        configuration.capture.silentCaptureDropMinimumAnchorSpacingMilliseconds * NANOSECONDS_PER_MILLISECOND,
     )
+
+    /** Silent-drop outcomes for SYNC_STATUS; written on the sampler thread, read by dumpsys. */
+    val silentDropCounters = SilentCaptureDropCounters()
     val playback = AndroidChirpPlaybackEngine(context, configuration.playback, eventLog, emissionChannelLabel, emissionLevelDbfs)
     private val recordingPathMonitor = AudioRecordingPathMonitor(
         { capture.audioRecord }, eventLog, configuration.capture.activeMicrophonesLogIntervalMilliseconds,
@@ -69,11 +75,20 @@ class AndroidDuplexAudioRig(
             put("wall_ms", sample.wallClockMilliseconds)
             put("frames_read", capture.framesRead)
         }
-        silentDropDetector.observe(sample.anchor)?.let { report -> handleCaptureGap(report, GAP_SOURCE_TIMESTAMP_STEP) }
+        val observation = silentDropDetector.observe(sample.anchor)
+        if (observation.outlierDiscarded) {
+            silentDropCounters.recordOutlierDiscarded()
+            Log.w(LOG_TAG, "capture timestamp outlier discarded at frame ${sample.anchor.framePosition} (no persistent offset)")
+        }
+        observation.gap?.let { report -> handleCaptureGap(report, GAP_SOURCE_TIMESTAMP_STEP) }
         onCaptureTimestamp(sample)
     }
 
     private fun handleCaptureGap(report: CaptureGapReport, source: String) {
+        val missingMilliseconds = report.missingFrames * MILLISECONDS_PER_SECOND / configuration.capture.captureSampleRateHz
+        if (source == GAP_SOURCE_TIMESTAMP_STEP) silentDropCounters.recordSilentGap(missingMilliseconds)
+        // Logcat too: without shadow recording the event log discards this.
+        Log.w(LOG_TAG, "capture gap source=$source missing_ms=$missingMilliseconds missing_frames=${report.missingFrames} got_frame=${report.gotFrame}")
         eventLog.append(FieldRunEventTypes.CAPTURE_GAP) {
             put("source", source)
             put("expected_frame", report.expectedFrame)
@@ -127,6 +142,8 @@ class AndroidDuplexAudioRig(
     }
 
     private companion object {
+        const val LOG_TAG = "FieldDuplexAudioRig"
+        const val MILLISECONDS_PER_SECOND = 1_000L
         const val NANOSECONDS_PER_MILLISECOND = 1_000_000L
         const val GAP_SOURCE_FAILED_READ = "failed_read"
         const val GAP_SOURCE_TIMESTAMP_STEP = "timestamp_step"

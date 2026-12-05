@@ -29,7 +29,7 @@ use crate::chirp_round_listener::{PlannedRound, SlotSearchResult};
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{LanEnvelope, LanPayload, LAN_PROTOCOL_VERSION, SESSION_ID_LENGTH_BYTES};
 use crate::mesh_device::{DeviceState, FieldDeviceAction, FieldDeviceNotice};
-use crate::sync_status::{FieldDeviceRole, FieldLocalRoundStatus, FieldSlotArrivalStatus, FieldSyncStatus};
+use crate::sync_status::{FieldDeviceRole, FieldLocalRoundStatus, FieldMemberGnssFixStatus, FieldSlotArrivalStatus, FieldSyncStatus};
 
 const NANOSECONDS_PER_MILLISECOND: i64 = 1_000_000;
 const MICROSECONDS_PER_SECOND: f64 = 1e6;
@@ -244,6 +244,21 @@ impl DeviceState {
             peers: self.peer_board.snapshot(),
             ranged_pairs: self.peer_board.pair_snapshot(),
             transport_unsealed: self.session_transport.carries_unsealed_envelopes(),
+            member_gnss_fixes: host.map_or_else(Vec::new, |host| {
+                host.membership
+                    .members
+                    .values()
+                    .filter_map(|member| {
+                        member.latest_gnss_fix.as_ref().map(|fix| FieldMemberGnssFixStatus {
+                            node_id: member.node_id.0,
+                            latitude_deg: fix.latitude_deg,
+                            longitude_deg: fix.longitude_deg,
+                            horizontal_accuracy_m: fix.horizontal_accuracy_m,
+                            fix_device_sample_index: fix.fix_device_sample_index,
+                        })
+                    })
+                    .collect()
+            }),
         }
     }
 }

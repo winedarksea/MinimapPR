@@ -102,7 +102,7 @@ Files go to `data/models/birdnet_v3/`, which is gitignored. `scripts/fetch_birdn
   - also included: `scientific_name`, `birdnet_id`, `taxon_group`, `model_release`, `model_precision` and `window_count`.
 - **Taxonomy fallback.** V3 includes Gun, Siren, Engine and similar classes, so the model-wide wildlife fallback applies only when `taxon_group` is an animal group.
 - **Threading.** Inference is synchronous and runs in the fusion classification worker threads, never on the event loop. A single `InferenceSession` is shared (ORT `run` is thread-safe), with `birdnet_v3_num_threads` intra-op threads.
-- **Regional subset.** `birdnet_v3_species_list_path` points to a file with one scientific name, common name or BirdNET id per line. A list that matches no labels raises an error instead of silently disabling the classifier. Generating that list from the V3.0.5 geomodel is left to a later stream.
+- **Regional subset.** `birdnet_v3_species_list_path` points to a file with one scientific name, common name or BirdNET id per line. A list that matches no labels raises an error instead of silently disabling the classifier. The server still uses a hard-drop list. The field app uses the V3.0.5 geomodel instead, to flag (not drop) unlikely species on the phone; see [Geomodel V3.0.5](#geomodel-v305-range-model-2026-12-05).
 - **Missing model file with `"3.0"` selected.** The member is dropped with a WARNING, the same policy as the drone head.
 
 **New keys** (all restart-required)
@@ -233,6 +233,72 @@ For reference:
 3. Asking upstream for a QAT or INT8 export.
 
 Until then, ship FP16 pruned (72 MB) on the server, and treat the phone and PWA INT8 assumption in the plan as at risk.
+
+## Geomodel V3.0.5 (range model, 2026-12-05)
+
+The field app uses this model to mute and down-sort species that are unlikely at the phone's location and week. It never drops them. The server does not use it.
+
+**Source:** the same Zenodo record 24362980. The model is published only as `BirdNET+_Geomodel_V3.0.5_Global_14K.zip`:
+
+- size 111,195,158 bytes;
+- MD5 `d30b7f51ad301889ab193a384c72f1a1`;
+- SHA-256 `3c1a7c36…fefb41c`.
+
+`python scripts/fetch_birdnet_v3.py --include-geomodel` downloads the zip and checks it against those pins. It then extracts only the three pinned members, each checked against its own pin (`PINNED_GEOMODEL_MEMBERS`).
+
+**Licence:** `MODEL_LICENSE.txt` and `ACCEPTABLE_USE.txt` inside the zip are byte-identical (same MD5) to the audio model's copies, so the licence is **Apache-2.0**. The phase gate passed.
+
+**Archive contents:**
+
+- TorchScript, PT, TF, TFLite, CoreML and ONNX exports, in FP32 and FP16;
+- `Labels.csv` (14,057 rows: `ix`, `birdnet_id`, `scientific_name`, `taxon_group`, eBird and iNat codes, about 40 common-name locales);
+- `Labels.txt` (`birdnet_id⇥scientific⇥common`, in the same row order as `ix`).
+
+**I/O (read from the ONNX graph, opset 18):**
+
+- **Input:** `input` float32 `[batch, 3]` = `[latitude°, longitude°, week]`.
+  - The encoder multiplies latitude and longitude by π/180.
+  - It encodes the week as `(week − 1) · 2π/48`. This is the **1-based BirdNET 48-week year**: weeks 1–48, four per month. Week 48 is next to week 1.
+  - Each value then gets sin/cos harmonics. The week drives FiLM layers.
+- **Output:** `probabilities` float32 `[batch, 14057]`: per-taxon occurrence in [0, 1], already passed through a sigmoid.
+- **FP16 vs FP32:** the outputs agree to 4 decimal places at the reference site. The app bundles the **FP16 ONNX** (7,729,898 bytes, SHA-256 `c42785b4…d6d9d5`) and `Labels.txt` (677,121 bytes, SHA-256 `7997f12f…f300571b`) as APK assets under `models/birdnet_geomodel/`. A Zenodo download on the phone would mean fetching the whole 111 MB zip.
+
+**Join to the audio labels:** by `birdnet_id`.
+
+- 10,926 of the 11,725 audio classes have a geo entry. Matching by scientific name adds none, and id and scientific name never disagree.
+- 799 audio classes have no geo entry:
+  - 348 Insecta, 228 Aves (mostly Pacific-island endemics), 91 Amphibia, 65 Mammalia;
+  - all 35 Actinopterygii and all 15 Reptilia;
+  - every Anthropogenic, Geophony and Music class.
+- On the phone these are always UNKNOWN, so they are never flagged.
+
+**Reference site:** 44.987, −93.258 (the default site). Week 45 is 1–7 December, the date of the solo test. Week 48 is 22–31 December.
+
+| Species | Occurrence, week 45 | Occurrence, week 48 | Verdict at 0.03 |
+| --- | --- | --- | --- |
+| American Robin | 0.998 | 0.996 | likely |
+| House Finch | 0.998 | 0.998 | likely |
+| Northern Cardinal | 0.996 | 0.996 | likely |
+| House Sparrow | 0.998 | 0.999 | likely |
+| Carolina Wren | 0.711 | 0.632 | likely |
+| Great Horned Owl | 0.981 | 0.982 | likely |
+| Tawny Owl | 0.0000 | 0.0000 | unlikely |
+| Swinhoe's White-eye (*Zosterops simplex*) | 0.0000 | 0.0000 | unlikely |
+| Rufous Treepie | 0.0000 | 0.0000 | unlikely |
+| Common Nighthawk | 0.0008 | 0.0003 | unlikely (0.82 in week 24) |
+
+- Other winter residents (chickadee, blue jay, junco, nuthatch, crow, Canada goose, downy woodpecker) all score ≥ 0.99.
+- *Homo sapiens* and *Canis familiaris* score about 0.56. The app exempts them anyway.
+- 197 bird classes reach ≥ 0.03 in week 45 (176 in week 48).
+
+**Threshold:** `regionalUnlikelyOccurrenceThreshold = 0.03`. This is BirdNET's own default location-filter threshold. The nearest likely species (Carolina Wren, 0.63–0.71) is more than 20× above it, and every unlikely one is at least 37× below it.
+
+**Live check (Pixel 7a, outdoors, 2026-12-05, 16 min, precise fix, week 45).** BirdNET named 21 classes, and the bundled model split them cleanly:
+- Likely (0.92–0.999): American Crow, American Robin, Common Starling, Great Horned Owl, House Finch, House Sparrow, Northern Cardinal, Redpoll.
+- Flagged unusual (≤ 0.0003): Eurasian Coot, Grey Fantail, King Rail, Light-vented Bulbul, Pallas's Leaf Warbler, Tawny Owl, White Wagtail. After the toggle test, Dusky Warbler, Eurasian Skylark and Redwing were flagged too.
+- Never flagged (exempt or no range entry): dog, motor vehicle, music, siren, train and Saint Paul's Bright Bush-Cricket.
+
+In the UI, flagged cards are muted and sort below likely ones, and the notification shows a likely bird. Turning the Settings switch off sets `classifier.regional.state` to `disabled` and every verdict to `unknown`; turning it back on restores the flags straight away.
 
 ## Re-running on Bluefin
 

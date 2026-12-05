@@ -132,7 +132,7 @@ internal object LiveTestPictures {
         captureGapCount = 0u, roundsStarted = 0u, roundsCompleted = 0u, roundsHeard = 0u, emissionsRequested = 0u, emissionsPlayed = 0u,
         emissionsSkipped = 0u, mutedNodeIds = mutedNodeIds,
         lastLocalRound = FieldLocalRoundStatus(roundId = 1u, ownEmissionPlayed = true, ownChirpInaudible = ownChirpInaudible, unsearchableSlotCount = 0u, slots = emptyList()),
-        peers = peers, rangedPairs = emptyList(), transportUnsealed = transportUnsealed,
+        peers = peers, rangedPairs = emptyList(), transportUnsealed = transportUnsealed, memberGnssFixes = emptyList(),
     )
 
     fun sceneOf(

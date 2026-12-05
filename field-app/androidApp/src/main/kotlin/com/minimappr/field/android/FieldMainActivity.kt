@@ -19,6 +19,8 @@ import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.chirplab.ChirpLabRunParameters
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.ffi.fieldFfiSurfaceVersion
+import com.minimappr.field.location.FieldLocationPermission
+import com.minimappr.field.location.fieldLocationPermission
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceStatusBoard
 import com.minimappr.field.session.DiscoveredFieldHost
@@ -62,6 +64,21 @@ class FieldMainActivity : ComponentActivity() {
     private var hostBrowser: AndroidNsdHostBrowser? = null
     private var pendingLaunch: FieldLaunchRequest? = null
     private var launchAwaitingFocus: FieldLaunchRequest? = null
+
+    /** Location is optional: asked once per activity, and a denial (or approximate-only) never blocks a run. */
+    private var locationPermissionRequested = false
+
+    /**
+     * Fine and coarse together, so the system dialog offers "approximate":
+     * that is a complete answer (regional check works, the mesh gets no
+     * fix). Nothing when either is already held or it was asked already.
+     */
+    private fun locationPermissionsToAsk(): List<String> =
+        if (locationPermissionRequested || fieldLocationPermission(this) != FieldLocationPermission.NONE) {
+            emptyList()
+        } else {
+            listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
 
     private val requiredRuntimePermissions: Array<String> get() = buildList {
         add(Manifest.permission.RECORD_AUDIO)
@@ -161,7 +178,8 @@ class FieldMainActivity : ComponentActivity() {
     private fun startPendingLaunch() {
         val request = launchAwaitingFocus ?: return
         launchAwaitingFocus = null
-        startWhenPermitted(request)
+        // Unattended script launch: never park it behind an optional (location) dialog nobody will answer.
+        startWhenPermitted(request, askForLocation = false)
     }
 
     private fun buildAppServices(stores: FieldProcessStores, nsdBrowser: AndroidNsdHostBrowser) = FieldAppServices(
@@ -206,14 +224,19 @@ class FieldMainActivity : ComponentActivity() {
     private fun settingsLaunchParameters(role: SessionLaunchRole, runId: String) =
         sessionLaunchParametersFromSettings(checkNotNull(processStores).settingsStore.settings.value, role, runId)
 
-    private fun startWhenPermitted(request: FieldLaunchRequest) {
+    private fun startWhenPermitted(request: FieldLaunchRequest) = startWhenPermitted(request, askForLocation = true)
+
+    private fun startWhenPermitted(request: FieldLaunchRequest, askForLocation: Boolean) {
         val missing = requiredRuntimePermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         val recordAudioGranted = Manifest.permission.RECORD_AUDIO !in missing
-        if (recordAudioGranted && (missing.isEmpty() || request !is FieldLaunchRequest.Session)) {
+        // Chirp lab has no use for location.
+        val locationToAsk = if (!askForLocation || request is FieldLaunchRequest.ChirpLab) emptyList() else locationPermissionsToAsk()
+        if (recordAudioGranted && locationToAsk.isEmpty() && (missing.isEmpty() || request !is FieldLaunchRequest.Session)) {
             startService(request)
         } else {
             pendingLaunch = request
-            permissionRequest.launch(missing.toTypedArray())
+            if (locationToAsk.isNotEmpty()) locationPermissionRequested = true
+            permissionRequest.launch((missing + locationToAsk).toTypedArray())
         }
     }
 

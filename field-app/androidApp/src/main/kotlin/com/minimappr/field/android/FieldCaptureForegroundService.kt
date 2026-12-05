@@ -18,6 +18,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.minimappr.field.FieldAppConfiguration
 import com.minimappr.field.chirplab.ChirpLabController
+import com.minimappr.field.location.FieldLocationPermission
+import com.minimappr.field.location.fieldLocationPermission
 import com.minimappr.field.node.FieldCaptureServiceState
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatusBoard
@@ -112,10 +114,15 @@ class FieldCaptureForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun foregroundTypeFor(mode: FieldServiceMode): Int = when (mode) {
-        FieldServiceMode.CAPTURE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        FieldServiceMode.CHIRP_LAB, FieldServiceMode.SESSION ->
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+    /** Location type only when granted: Android 14+ refuses startForeground for a type whose permission is missing. */
+    private fun foregroundTypeFor(mode: FieldServiceMode): Int {
+        val audioTypes = when (mode) {
+            FieldServiceMode.CAPTURE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            FieldServiceMode.CHIRP_LAB, FieldServiceMode.SESSION ->
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        }
+        val usesLocation = mode != FieldServiceMode.CHIRP_LAB && fieldLocationPermission(this) != FieldLocationPermission.NONE
+        return if (usesLocation) audioTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else audioTypes
     }
 
     private fun createRun(request: FieldLaunchRequest): FieldServiceRun = when (request) {
@@ -174,7 +181,7 @@ class FieldCaptureForegroundService : Service() {
             }
         }
         val newestBirds = FieldServiceStatusBoard.status
-            .map { status -> status.session?.picture?.notificationSpecies(status.speciesNames, appConfiguration.liveView) }
+            .map { status -> status.session?.picture?.notificationSpecies(status.speciesNames, appConfiguration.liveView, status.regional) }
             .distinctUntilChanged()
             .filterNotNull()
         combine(newestBirds, ageTicks) { newestBird, _ ->

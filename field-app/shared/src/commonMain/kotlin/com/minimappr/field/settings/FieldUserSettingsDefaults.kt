@@ -12,6 +12,9 @@ object FieldUserSettingsDefaults {
     /** No compile-time default exists yet; mobile-data downloads stay opt-in. */
     private const val ALLOW_MODEL_DOWNLOAD_ON_METERED_NETWORK_BY_DEFAULT = false
 
+    /** Flagging only mutes and re-sorts; nothing is hidden, so it is on by default. */
+    private const val FLAG_REGIONALLY_UNUSUAL_SPECIES_BY_DEFAULT = true
+
     fun create(
         classifierChainDefaults: FieldClassifierChainDefaults,
         defaultPhoneName: String,
@@ -33,6 +36,8 @@ object FieldUserSettingsDefaults {
             captureSourceWireName = null,
             allowModelDownloadOnMeteredNetwork = ALLOW_MODEL_DOWNLOAD_ON_METERED_NETWORK_BY_DEFAULT,
             relayUrl = null,
+            flagRegionallyUnusualSpecies = FLAG_REGIONALLY_UNUSUAL_SPECIES_BY_DEFAULT,
+            lastKnownLocation = null,
         ),
     )
 }

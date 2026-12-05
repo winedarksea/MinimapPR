@@ -1,6 +1,8 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.commonNameOrId
 import com.minimappr.field.ffi.FieldPictureCall
@@ -14,8 +16,12 @@ private const val NANOSECONDS_PER_SECOND = 1e9
 data class SpeciesRow(
     val labelId: UInt?,
     val commonName: String,
-    /** Best score within the newest call. */
+    /**
+     * Best window score of the newest call only: a faint newest call can read
+     * well below an earlier clear one (0.52 vs 0.92), so cards show both.
+     */
     val latestScore: Float?,
+    /** Best window score over every call of this species. */
     val bestScore: Float?,
     /** Host calls of this species: one per call, however many windows and phones heard it. */
     val callCount: Int,
@@ -34,6 +40,8 @@ data class SpeciesRow(
     val newestCallSessionTimeNs: Long?,
     val category: FieldSoundCategory,
     val isHumanVoice: Boolean,
+    /** This phone's range-model verdict (UI-only); UNKNOWN when the check is not active. */
+    val regionalLikelihood: FieldRegionalLikelihood = FieldRegionalLikelihood.UNKNOWN,
 )
 
 /**
@@ -54,7 +62,11 @@ private fun FieldPictureCall.sessionTimeNs(earliestWindowStartNsByCallId: Map<UL
  * (the host keeps at most one per call), unless that call is more than the
  * match window older than the row's newest call.
  */
-fun FieldSessionPicture.speciesRows(names: FieldSpeciesNameLookup, configuration: FieldLiveViewConfiguration): List<SpeciesRow> {
+fun FieldSessionPicture.speciesRows(
+    names: FieldSpeciesNameLookup,
+    configuration: FieldLiveViewConfiguration,
+    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+): List<SpeciesRow> {
     val matchWindowNs = (configuration.bearingToDetectionMatchWindowSeconds * NANOSECONDS_PER_SECOND).toLong()
     val bearingsByCallId = coupleBearings.associateBy { it.callId }
     val earliestWindowStartNsByCallId = recentDetections
@@ -88,6 +100,7 @@ fun FieldSessionPicture.speciesRows(names: FieldSpeciesNameLookup, configuration
                 newestCallSessionTimeNs = newestNs,
                 category = names.soundCategory(labelId),
                 isHumanVoice = names.isHumanVoice(labelId),
+                regionalLikelihood = regional.likelihoodFor(labelId),
             )
         }
         .sortedByDescending { (newestCallIndex, _) -> newestCallIndex }

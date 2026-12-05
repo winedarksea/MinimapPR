@@ -56,6 +56,9 @@ data class FieldSettingsPhoneSectionState(
     val phoneNameText: String,
     val phoneNameMaximumCharacters: Int,
     val phoneNameProblem: String?,
+    val flagRegionallyUnusualSpecies: Boolean,
+    /** Why flagging is or is not happening (location age, missing model). */
+    val regionalStatusText: String,
 )
 
 data class FieldSettingsModelsSectionState(

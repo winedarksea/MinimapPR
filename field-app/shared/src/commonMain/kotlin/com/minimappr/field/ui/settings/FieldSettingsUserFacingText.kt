@@ -19,6 +19,23 @@ object FieldSettingsUserFacingText {
     const val PHONE_SECTION = "This phone"
     const val PHONE_NAME_LABEL = "Phone name"
     fun phoneNameSupporting(length: Int, maximum: Int) = "Shown to other phones. $length/$maximum"
+    const val FLAG_UNUSUAL_SPECIES = "Flag birds unusual here"
+    const val FLAG_UNUSUAL_SPECIES_SUPPORTING =
+        "Greys out and lists last any species the range model says is unlikely at your location this week. Nothing is hidden."
+    const val REGIONAL_STATUS_OFF = "Off: every species is shown the same way."
+    const val REGIONAL_STATUS_NO_MODEL = "Range model not downloaded: nothing is flagged."
+    const val REGIONAL_STATUS_NO_LOCATION = "No location yet: nothing is flagged."
+    fun regionalStatusUsingLocation(ageMinutes: Long, approximate: Boolean): String {
+        val age = when {
+            ageMinutes < 1 -> "just now"
+            ageMinutes < MINUTES_PER_HOUR -> "$ageMinutes min ago"
+            ageMinutes < MINUTES_PER_DAY -> "${ageMinutes / MINUTES_PER_HOUR} h ago"
+            else -> "${ageMinutes / MINUTES_PER_DAY} d ago"
+        }
+        return "Using location from $age" + if (approximate) " (approximate)" else ""
+    }
+    private const val MINUTES_PER_HOUR = 60L
+    private const val MINUTES_PER_DAY = 1_440L
 
     // Models
     const val MODELS_SECTION = "Models"

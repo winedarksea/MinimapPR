@@ -29,11 +29,12 @@ fun liveScreenModel(
     val session = serviceStatus.session
     val solo = serviceStatus.mode == FieldServiceMode.CAPTURE
     val picture = session?.picture
-    val rows = picture?.speciesRows(serviceStatus.speciesNames, liveViewConfiguration).orEmpty()
+    val rows = picture?.speciesRows(serviceStatus.speciesNames, liveViewConfiguration, serviceStatus.regional).orEmpty()
     val scene = picture?.liveSceneModel(
         LiveSceneInputs(session.sync, serviceStatus.speciesNames, liveViewConfiguration, screenConfiguration, entityPositionUncertainty, rows),
     ) ?: thisPhoneOnlyLiveScene(liveViewConfiguration, screenConfiguration)
-    val cards = picture?.liveSpeciesCards(rows, scene).orEmpty()
+    // Unlikely-here cards go below the rest, newest-first order kept within each part (stable sort), before the row caps.
+    val cards = picture?.liveSpeciesCards(rows, scene).orEmpty().sortedBy { it.unlikelyHere }
     val cardsByCategory = cards.groupBy { it.category }
     val otherSoundCards = cardsByCategory[FieldSoundCategory.OTHER_SOUND].orEmpty()
     val droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty()

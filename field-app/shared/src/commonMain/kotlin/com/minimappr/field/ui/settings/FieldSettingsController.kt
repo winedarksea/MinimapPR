@@ -78,6 +78,9 @@ class FieldSettingsController(
             is FieldSettingsIntent.SetChirpAdvancedExpanded -> local.update { it.copy(chirpAdvancedExpanded = intent.expanded) }
             is FieldSettingsIntent.EditRelayAddress -> local.update { it.copy(relayAddressDraft = intent.text) }
             FieldSettingsIntent.CommitRelayAddress -> commitRelayAddress()
+            is FieldSettingsIntent.SetFlagRegionallyUnusualSpecies -> saveSettingsEdit {
+                it.copy(device = it.device.copy(flagRegionallyUnusualSpecies = intent.enabled))
+            }
             is FieldSettingsIntent.SetAllowModelDownloadOnMobileData -> saveSettingsEdit {
                 it.copy(device = it.device.copy(allowModelDownloadOnMeteredNetwork = intent.allowed))
             }

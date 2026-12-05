@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.minimappr.field.chirplab.ChirpLabWireNames
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
+import com.minimappr.field.location.FieldStoredLocationFix
 
 /** Preference key names. `session_` / `device_` prefixes keep the two scopes apart on disk. */
 internal object FieldUserSettingsPreferenceKeys {
@@ -29,6 +30,12 @@ internal object FieldUserSettingsPreferenceKeys {
     val captureSourceWireName = stringPreferencesKey("device_capture_source")
     val allowModelDownloadOnMeteredNetwork = booleanPreferencesKey("device_allow_model_download_on_metered_network")
     val relayUrl = stringPreferencesKey("device_relay_url")
+    val flagRegionallyUnusualSpecies = booleanPreferencesKey("device_flag_regionally_unusual_species")
+    val lastLocationLatitudeDegrees = doublePreferencesKey("device_last_location_latitude_deg")
+    val lastLocationLongitudeDegrees = doublePreferencesKey("device_last_location_longitude_deg")
+    val lastLocationHorizontalAccuracyMeters = doublePreferencesKey("device_last_location_horizontal_accuracy_m")
+    val lastLocationUtcTimeMilliseconds = longPreferencesKey("device_last_location_utc_ms")
+    val lastLocationIsApproximate = booleanPreferencesKey("device_last_location_approximate")
 
     /** Set once the SharedPreferences phone name has been imported; never re-imported after. */
     val legacyPhoneNameMigrated = booleanPreferencesKey("migration_legacy_phone_name_done")
@@ -64,7 +71,7 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
 
     init {
         val device = defaults.device
-        require(device.chirpOutputChannel == null && device.captureSourceWireName == null && device.relayUrl == null) {
+        require(device.chirpOutputChannel == null && device.captureSourceWireName == null && device.relayUrl == null && device.lastKnownLocation == null) {
             "nullable settings must default to null: an absent key is how null is stored"
         }
     }
@@ -96,6 +103,8 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
                 allowModelDownloadOnMeteredNetwork = preferences[keys.allowModelDownloadOnMeteredNetwork]
                     ?: device.allowModelDownloadOnMeteredNetwork,
                 relayUrl = preferences[keys.relayUrl] ?: device.relayUrl,
+                flagRegionallyUnusualSpecies = preferences[keys.flagRegionallyUnusualSpecies] ?: device.flagRegionallyUnusualSpecies,
+                lastKnownLocation = decodeLastKnownLocation(preferences),
             ),
         )
     }
@@ -126,6 +135,34 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
         preferences.storeIfChanged(keys.allowModelDownloadOnMeteredNetwork, device.allowModelDownloadOnMeteredNetwork,
             defaultDevice.allowModelDownloadOnMeteredNetwork)
         preferences.storeIfChanged(keys.relayUrl, device.relayUrl, defaultDevice.relayUrl)
+        preferences.storeIfChanged(keys.flagRegionallyUnusualSpecies, device.flagRegionallyUnusualSpecies,
+            defaultDevice.flagRegionallyUnusualSpecies)
+        encodeLastKnownLocation(device.lastKnownLocation, preferences)
+    }
+
+    /** All five keys or none: a partial set (an interrupted older write) reads as no fix. */
+    private fun decodeLastKnownLocation(preferences: Preferences): FieldStoredLocationFix? {
+        val latitude = preferences[keys.lastLocationLatitudeDegrees] ?: return null
+        val longitude = preferences[keys.lastLocationLongitudeDegrees] ?: return null
+        val accuracy = preferences[keys.lastLocationHorizontalAccuracyMeters] ?: return null
+        val utcTime = preferences[keys.lastLocationUtcTimeMilliseconds] ?: return null
+        val approximate = preferences[keys.lastLocationIsApproximate] ?: return null
+        return FieldStoredLocationFix(latitude, longitude, accuracy.toFloat(), utcTime, approximate)
+    }
+
+    private fun encodeLastKnownLocation(fix: FieldStoredLocationFix?, preferences: MutablePreferences) {
+        val fixKeys = listOf(keys.lastLocationLatitudeDegrees, keys.lastLocationLongitudeDegrees, keys.lastLocationHorizontalAccuracyMeters)
+        if (fix == null) {
+            fixKeys.forEach { preferences.remove(it) }
+            preferences.remove(keys.lastLocationUtcTimeMilliseconds)
+            preferences.remove(keys.lastLocationIsApproximate)
+            return
+        }
+        preferences[keys.lastLocationLatitudeDegrees] = fix.latitudeDegrees
+        preferences[keys.lastLocationLongitudeDegrees] = fix.longitudeDegrees
+        preferences[keys.lastLocationHorizontalAccuracyMeters] = fix.horizontalAccuracyMeters.toDouble()
+        preferences[keys.lastLocationUtcTimeMilliseconds] = fix.utcTimeMilliseconds
+        preferences[keys.lastLocationIsApproximate] = fix.isApproximate
     }
 
     /**

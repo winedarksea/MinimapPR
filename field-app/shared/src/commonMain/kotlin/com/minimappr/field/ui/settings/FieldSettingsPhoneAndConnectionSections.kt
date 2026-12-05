@@ -38,6 +38,14 @@ internal fun FieldSettingsPhoneSection(state: FieldSettingsPhoneSectionState, on
                     .commitOnFocusLoss { onIntent(FieldSettingsIntent.CommitPhoneName) }
                     .testTag(FieldSettingsTestTags.PHONE_NAME_FIELD),
             )
+            FieldSettingsSwitchRow(
+                label = FieldSettingsUserFacingText.FLAG_UNUSUAL_SPECIES,
+                supportingText = "${FieldSettingsUserFacingText.FLAG_UNUSUAL_SPECIES_SUPPORTING}\n${state.regionalStatusText}",
+                checked = state.flagRegionallyUnusualSpecies,
+                enabled = true,
+                testTag = FieldSettingsTestTags.FLAG_UNUSUAL_SPECIES_SWITCH,
+                onCheckedChange = { onIntent(FieldSettingsIntent.SetFlagRegionallyUnusualSpecies(it)) },
+            )
         }
     }
 }

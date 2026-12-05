@@ -48,6 +48,7 @@ object FieldSettingsTestTags {
     fun waveformKindChoice(kind: FieldChirpWaveformKind) = "settings-waveform-${kind.name.lowercase()}"
 
     const val ALLOW_MOBILE_DATA_SWITCH = "settings-allow-mobile-data"
+    const val FLAG_UNUSUAL_SPECIES_SWITCH = "settings-flag-unusual-species"
     const val CONNECTION_ADVANCED_TOGGLE = "settings-connection-advanced"
     const val RELAY_ADDRESS_FIELD = "settings-relay-address"
 

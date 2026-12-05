@@ -67,7 +67,8 @@ pub use error::FieldFfiError;
 ///    argument, `session_settings()`, model-aware classification windows and
 ///    reports, tuning limits/validation, classifier chain functions, entity
 ///    position uncertainty (all additive within 6).
-pub const FIELD_FFI_SURFACE_VERSION: u32 = 6;
+/// 7: `report_gnss_fix`, `FieldSyncStatus.member_gnss_fixes`.
+pub const FIELD_FFI_SURFACE_VERSION: u32 = 7;
 
 /// Lets the shell verify the native library loaded and matches its bindings.
 #[uniffi::export]

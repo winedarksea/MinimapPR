@@ -13,6 +13,12 @@ import com.minimappr.field.session.entry.SESSION_ENTRY_DUMPSYS_PREFIX
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.toSessionPictureJson
 import com.minimappr.field.session.toSnakeCaseJson
+import com.minimappr.field.session.FieldSessionLocationInputs
+import com.minimappr.field.session.locationStatusJson
+import com.minimappr.field.settings.updateDevicePreferences
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
@@ -85,8 +91,16 @@ class SessionServiceRun(
             SessionEntryState.Preparing(SessionEntryPreparationStep.CHECKING_NETWORK, parameters.effectiveTransport),
         )
         val stores = FieldProcessStoreHolder.stores(context, configuration)
+        val settingsStore = stores.settingsStore
+        val locationInputs = FieldSessionLocationInputs(
+            storedFix = settingsStore.settings.value.device.lastKnownLocation,
+            flagRegionallyUnusualSpecies = settingsStore.settings
+                .map { it.device.flagRegionallyUnusualSpecies }
+                .stateIn(scope, SharingStarted.Eagerly, settingsStore.settings.value.device.flagRegionallyUnusualSpecies),
+            persistFix = { fix -> scope.launch { settingsStore.updateDevicePreferences { it.copy(lastKnownLocation = fix) } } },
+        )
         val sessionRunner = AndroidFieldSessionRunner(
-            context, configuration, parameters, appVersion, chirpLabRootDirectory(context), stores.modelStore,
+            context, configuration, parameters, appVersion, chirpLabRootDirectory(context), stores.modelStore, locationInputs,
         )
         // A stop that came first already published Idle; attaching now would start a run nobody stops
         // and leave a stale "new code" handler behind.
@@ -110,6 +124,9 @@ class SessionServiceRun(
         }
         scope.launch {
             sessionRunner.speciesNames.collect { names -> FieldServiceStatusBoard.update { it.copy(speciesNames = names) } }
+        }
+        scope.launch {
+            sessionRunner.regional.collect { regional -> FieldServiceStatusBoard.update { it.copy(regional = regional) } }
         }
         sessionRunner.start(scope)
     }
@@ -144,9 +161,15 @@ class SessionServiceRun(
             put("captured_samples", session.capturedSampleCount)
             put("capture_source", runner.captureSourceName)
             put("playback_performance_mode", runner.playbackPerformanceMode)
+            runner.silentCaptureDropCounters?.let { counters ->
+                put("silent_gaps_reported", counters.silentGapsReported)
+                put("timestamp_outliers_discarded", counters.timestampOutliersDiscarded)
+                put("last_silent_gap_missing_ms", counters.lastSilentGapMissingMilliseconds)
+            }
+            runner.locationStatus.value?.let { location -> putObject("location") { locationStatusJson(location, System.currentTimeMillis()) } }
             putStrings("notices", session.noticeHistory)
         }
-        val pictureJson = runCatching { controller.sessionPictureNow() }.getOrNull()?.toSessionPictureJson(runner.classifierStatus?.value, runner.speciesNames.value, session)
+        val pictureJson = runCatching { controller.sessionPictureNow() }.getOrNull()?.toSessionPictureJson(runner.classifierStatus?.value, runner.speciesNames.value, session, runner.regional.value)
         return listOfNotNull("${FieldDumpPrefixes.SYNC_STATUS} $json", pictureJson?.let { "${FieldDumpPrefixes.SESSION_PICTURE} $it" })
     }
 

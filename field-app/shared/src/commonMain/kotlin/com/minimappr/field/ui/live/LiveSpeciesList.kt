@@ -69,7 +69,11 @@ internal fun LiveSpeciesList(cards: LiveSpeciesListCards, highlightedSoundKey: L
 @Composable
 private fun LiveSpeciesCardView(card: LiveSpeciesCard, highlighted: Boolean, onClick: () -> Unit) {
     FieldCard(
-        emphasis = if (highlighted) FieldCardEmphasis.HIGHLIGHTED else FieldCardEmphasis.STANDARD,
+        emphasis = when {
+            highlighted -> FieldCardEmphasis.HIGHLIGHTED
+            card.unlikelyHere -> FieldCardEmphasis.MUTED
+            else -> FieldCardEmphasis.STANDARD
+        },
         onClick = onClick,
         testTag = LiveScreenTestTags.speciesCard(card.soundKey),
     ) {
@@ -79,5 +83,8 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, highlighted: Boolean, onC
         }
         Text("${card.callCountText()} · ${card.lastHeardText()}", style = MaterialTheme.typography.bodyMedium)
         Text(card.where.text(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (card.unlikelyHere) {
+            Text(LiveUserFacingText.UNUSUAL_HERE, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.unusualHere(card.soundKey)))
+        }
     }
 }

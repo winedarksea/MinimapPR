@@ -9,6 +9,7 @@ sealed interface FieldSettingsIntent {
     /** Typing; kept as a draft (capped at the name limit) until [CommitPhoneName]. */
     data class EditPhoneName(val text: String) : FieldSettingsIntent
     data object CommitPhoneName : FieldSettingsIntent
+    data class SetFlagRegionallyUnusualSpecies(val enabled: Boolean) : FieldSettingsIntent
 
     /** One switch for a run member and its chain stages, toggled together. */
     data class SetModelGroupEnabled(val groupId: String, val enabled: Boolean) : FieldSettingsIntent

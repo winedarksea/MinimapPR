@@ -69,6 +69,17 @@ pub struct FieldRangedPairStatus {
     pub last_round_id: u32,
 }
 
+/// Host only: the latest location fix a member's heartbeat carried (what
+/// the host's `gps_fixes` anchors the layout with).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FieldMemberGnssFixStatus {
+    pub node_id: u32,
+    pub latitude_deg: f64,
+    pub longitude_deg: f64,
+    pub horizontal_accuracy_m: f32,
+    pub fix_device_sample_index: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FieldSyncStatus {
     pub role: FieldDeviceRole,
@@ -101,6 +112,8 @@ pub struct FieldSyncStatus {
     pub ranged_pairs: Vec<FieldRangedPairStatus>,
     /// True on the local-network (Wi-Fi) transport, which is unsealed; false on the sealed cloud relay.
     pub transport_unsealed: bool,
+    /// Host only: members whose heartbeats carried a location fix.
+    pub member_gnss_fixes: Vec<FieldMemberGnssFixStatus>,
 }
 
 fn outcome_name_and_innovation(outcome: Option<ClockUpdateOutcome>) -> (String, Option<f64>) {

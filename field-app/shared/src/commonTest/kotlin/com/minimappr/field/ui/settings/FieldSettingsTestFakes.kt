@@ -129,6 +129,8 @@ object FieldSettingsTestFixtures {
             captureSourceWireName = null,
             allowModelDownloadOnMeteredNetwork = false,
             relayUrl = null,
+            flagRegionallyUnusualSpecies = true,
+            lastKnownLocation = null,
         ),
     )
 

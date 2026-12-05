@@ -5,6 +5,7 @@ import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.ffi.FieldStereoChannel
 import com.minimappr.field.ffi.defaultFieldMeshTuning
+import com.minimappr.field.location.FieldStoredLocationFix
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
@@ -35,6 +36,8 @@ class DataStoreFieldUserSettingsStoreTest {
         assertEquals(null, settings.device.captureSourceWireName)
         assertEquals(false, settings.device.allowModelDownloadOnMeteredNetwork)
         assertEquals(null, settings.device.relayUrl)
+        assertEquals(true, settings.device.flagRegionallyUnusualSpecies)
+        assertEquals(null, settings.device.lastKnownLocation)
         assertEquals(defaultFieldMeshTuning(), settings.toFieldMeshTuning())
         assertTrue(opened.rawPreferences().isEmpty(), "defaults are not written to disk")
         opened.close()
@@ -60,6 +63,8 @@ class DataStoreFieldUserSettingsStoreTest {
                     captureSourceWireName = "unprocessed",
                     allowModelDownloadOnMeteredNetwork = true,
                     relayUrl = "wss://relay.example/field",
+                    flagRegionallyUnusualSpecies = false,
+                    lastKnownLocation = FieldStoredLocationFix(44.987, -93.258, 1_500f, 1_764_950_400_000L, isApproximate = true),
                 ),
             )
         }
@@ -85,6 +90,18 @@ class DataStoreFieldUserSettingsStoreTest {
         val afterDeviceEdit = opened.store.settings.first { it.device.phoneName == "Porch" }
         assertEquals(afterSessionEdit.session, afterDeviceEdit.session)
         assertEquals(setOf("session_periodic_round_interval_ms", "device_phone_name"), opened.rawPreferences().keys.map { it.name }.toSet())
+        opened.close()
+    }
+
+    @Test
+    fun clearingTheLastKnownLocationRemovesAllItsKeys() = runBlocking {
+        val opened = OpenFieldUserSettingsStore.open(temporaryFieldUserSettingsFile())
+        val fix = FieldStoredLocationFix(44.987, -93.258, 4.5f, 1_764_950_400_000L, isApproximate = false)
+        opened.store.updateDevicePreferences { it.copy(lastKnownLocation = fix) }
+        assertEquals(fix, opened.store.settings.first { it.device.lastKnownLocation != null }.device.lastKnownLocation)
+        assertEquals(5, opened.rawPreferences().size)
+        opened.store.updateDevicePreferences { it.copy(lastKnownLocation = null) }
+        assertTrue(opened.rawPreferences().isEmpty())
         opened.close()
     }
 

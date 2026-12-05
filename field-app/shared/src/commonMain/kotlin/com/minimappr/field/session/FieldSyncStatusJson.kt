@@ -42,6 +42,14 @@ fun FieldSyncStatus.toSnakeCaseJson(shellExtras: (JsonObjectBuilder.() -> Unit)?
     putObjects("peers", peers.map { peer -> { peerStatus(peer) } })
     putObjects("ranged_pairs", rangedPairs.map { pair -> { rangedPair(pair) } })
     put("transport_unsealed", transportUnsealed)
+    // Host only: the fixes its gps_fixes anchors the layout with (accuracy only; positions stay off dumpsys logs).
+    putObjects("member_gnss_fixes", memberGnssFixes.map { fix ->
+        {
+            put("node_id", fix.nodeId.toLong())
+            put("horizontal_accuracy_m", fix.horizontalAccuracyM.toString().toDouble())
+            put("fix_device_sample_index", fix.fixDeviceSampleIndex.toLong())
+        }
+    })
     shellExtras?.let { putObject("shell", it) }
 }
 

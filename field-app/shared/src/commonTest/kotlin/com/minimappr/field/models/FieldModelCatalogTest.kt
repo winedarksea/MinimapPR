@@ -20,11 +20,22 @@ class FieldModelCatalogTest {
 
     @Test
     fun memberIdsMirrorTheServerRoutingSchemaAndStayUnique() {
-        assertEquals(listOf("birdnet", "yamnet", "drone_head"), FieldModelCatalog.members.map { it.memberId })
+        assertEquals(listOf("birdnet", "yamnet", "drone_head", "birdnet_geomodel"), FieldModelCatalog.members.map { it.memberId })
+    }
+
+    @Test
+    fun geomodelPinsMatchFetchBirdnetV3ScriptExtraction() {
+        val files = FieldModelCatalog.birdnetGeomodel.files.associateBy { it.fileName }
+        val model = files.getValue("BirdNET+_Geomodel_V3.0.5_Global_14K_FP16.onnx")
+        assertEquals(7_729_898, model.sizeBytes)
+        assertEquals("c42785b4fc984adb0e60ab76c8b01a5631d950092c62c568da4b954966d6d9d5", model.sha256Hex)
+        val labels = files.getValue("BirdNET+_Geomodel_V3.0.5_Global_14K_Labels.txt")
+        assertEquals(677_121, labels.sizeBytes)
+        assertEquals("7997f12f1814741a681d317e3dbdc8eb1f6bee9410c277bd3ae8c393f300571b", labels.sha256Hex)
     }
 
     @Test
     fun bundledMembersAreNotDownloadable() {
-        (FieldModelCatalog.yamnet.files + FieldModelCatalog.droneHead.files).forEach { assertNull(it.downloadUrl, it.fileName) }
+        (FieldModelCatalog.yamnet.files + FieldModelCatalog.droneHead.files + FieldModelCatalog.birdnetGeomodel.files).forEach { assertNull(it.downloadUrl, it.fileName) }
     }
 }

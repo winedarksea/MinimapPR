@@ -34,6 +34,13 @@ data class FieldCaptureConfiguration(
      */
     val silentCaptureDropThresholdMilliseconds: Long = 15,
     /**
+     * Capture timestamps closer than this to the detector's reference are
+     * skipped: duplex start samples twice back to back (first valid, then the
+     * sampler's immediate poll), where a few ms of jitter is a large step.
+     * Half the 1 s sampling interval.
+     */
+    val silentCaptureDropMinimumAnchorSpacingMilliseconds: Long = 500,
+    /**
      * `active_microphones` is logged on every AudioRecordingCallback and at
      * least this often, so a mic or effect switch the callback misses still
      * shows up within one period.
@@ -212,4 +219,6 @@ data class FieldAppConfiguration(
     val classifier: FieldClassifierConfiguration = FieldClassifierConfiguration(),
     val liveView: FieldLiveViewConfiguration = FieldLiveViewConfiguration(),
     val identity: FieldIdentityConfiguration = FieldIdentityConfiguration(),
+    val location: FieldLocationConfiguration = FieldLocationConfiguration(),
+    val regional: FieldRegionalLikelihoodConfiguration = FieldRegionalLikelihoodConfiguration(),
 )

@@ -3,6 +3,7 @@ package com.minimappr.field.settings
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
 import com.minimappr.field.ffi.FieldStereoChannel
+import com.minimappr.field.location.FieldStoredLocationFix
 
 /**
  * Everything the user can change, split by who owns it: [session] values are
@@ -43,4 +44,8 @@ data class FieldDevicePreferences(
     val allowModelDownloadOnMeteredNetwork: Boolean,
     /** Null = the build's configured relay. */
     val relayUrl: String?,
+    /** Mute and sort below species the range model says are unlikely here this week (never hides them). */
+    val flagRegionallyUnusualSpecies: Boolean,
+    /** Last location fix, kept so the regional check works at the next start; null until one arrives. Not user-edited. */
+    val lastKnownLocation: FieldStoredLocationFix?,
 )

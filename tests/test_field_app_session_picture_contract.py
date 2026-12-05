@@ -186,3 +186,22 @@ def test_kotlin_lines_score_end_to_end_with_jittered_pulls():
     assert row["within_sigma"] is True and row["matched_ray"] == row["true_side"] and row["nearer_node_correct"] is True
     text = format_report(report)
     assert "no classifier block" in text and "windows_on_duty 0" in text
+
+
+def test_regional_verdicts_and_check_state_parse_and_stay_optional():
+    payload = {
+        "self_node_id": HOST_NODE, "session_time_ns": 110_000_000_000, "host_node_id": HOST_NODE,
+        "recent_detections": [{"node_id": HOST_NODE, "local_sequence": 1, "label_id": ROBIN, "score": 0.8,
+                               "regional_likelihood": "unlikely", "occurrence": 0.001}],
+        "calls": [{"call_id": 1, "label_id": ROBIN, "best_score": 0.8, "node_ids": [HOST_NODE],
+                   "regional_likelihood": "likely", "occurrence": 0.99}],
+        "classifier": {"state": "ready", "regional": {"state": "active", "week": 45, "occurrence_threshold": 0.03}},
+    }
+    picture = parse_session_picture(payload)
+    assert (picture.recent_detections[0].regional_likelihood, picture.recent_detections[0].occurrence) == ("unlikely", pytest.approx(0.001))
+    assert (picture.calls[0].regional_likelihood, picture.calls[0].occurrence) == ("likely", pytest.approx(0.99))
+    regional = picture.classifier.regional
+    assert (regional.state, regional.week, regional.occurrence_threshold) == ("active", 45, pytest.approx(0.03))
+    # Pictures from builds before the regional check carry none of these keys.
+    older = parse_session_picture(extract_status_lines(dumpsys_text(HOST_NODE, 1010.0, 0.0))["SESSION_PICTURE"])
+    assert older.recent_detections[0].regional_likelihood is None and older.classifier.regional is None

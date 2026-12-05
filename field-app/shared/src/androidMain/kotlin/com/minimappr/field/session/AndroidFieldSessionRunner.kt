@@ -9,6 +9,7 @@ import com.minimappr.field.audio.AndroidDuplexAudioRig
 import com.minimappr.field.audio.DuplexAudioStartException
 import com.minimappr.field.capture.CaptureBlockSink
 import com.minimappr.field.capture.FanOutCaptureBlockSink
+import com.minimappr.field.capture.SilentCaptureDropCounterSnapshot
 import com.minimappr.field.capture.toForcedAudioSource
 import com.minimappr.field.chirplab.AndroidDeviceConditionMonitor
 import com.minimappr.field.chirplab.ChirpLabCaptureSource
@@ -17,7 +18,10 @@ import com.minimappr.field.chirplab.fieldPlatformName
 import com.minimappr.field.classify.AndroidFieldClassifierChainStageFactory
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.classify.FieldRegionalPicture
+import com.minimappr.field.classify.loadBirdnetLabelTable
 import com.minimappr.field.classify.loadFieldSessionLabelNameLookup
+import com.minimappr.field.location.FieldLocationStatus
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
 import com.minimappr.field.discovery.AndroidNsdHostBrowser
 import com.minimappr.field.models.FileBackedFieldModelStore
@@ -90,6 +94,8 @@ class AndroidFieldSessionRunner(
     private val chirpLabRootDirectory: File?,
     /** Model files for the chain and `available_classifier_model_ids`; refreshed at start so an adb push is seen. */
     private val modelStore: FileBackedFieldModelStore,
+    /** Location and the regional flag (device preferences; never launch values). */
+    private val locationInputs: FieldSessionLocationInputs = FieldSessionLocationInputs.NONE,
 ) {
     private val sessionConfiguration = configuration.session
     private val mutableController = MutableStateFlow<FieldSessionController?>(null)
@@ -108,6 +114,15 @@ class AndroidFieldSessionRunner(
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var classifierBridge: FieldSessionClassifierBridge? = null
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
+    private var locationAndRegion: AndroidSessionLocationAndRegion? = null
+    private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
+    private val mutableLocationStatus = MutableStateFlow<FieldLocationStatus?>(null)
+
+    /** Regional likelihood for the live list, notification and SESSION_PICTURE. */
+    val regional: StateFlow<FieldRegionalPicture> = mutableRegional.asStateFlow()
+
+    /** Null before the run starts its location tracking. */
+    val locationStatus: StateFlow<FieldLocationStatus?> = mutableLocationStatus.asStateFlow()
 
     /** With no model there is no bridge; a fixed ModelMissing status says so (null would read as "not started yet"). */
     private var fixedModelMissingClassifierStatus: StateFlow<FieldClassifierStatus>? = null
@@ -118,6 +133,9 @@ class AndroidFieldSessionRunner(
 
     val captureSourceName: String? get() = rig?.capture?.activeAudioSourceName
     val playbackPerformanceMode: String? get() = rig?.playback?.performanceModeName
+
+    /** Null before the rig exists. */
+    val silentCaptureDropCounters: SilentCaptureDropCounterSnapshot? get() = rig?.silentDropCounters?.snapshot()
 
     /** Throws after recording a [SessionEntryState.Failed]; the service shows it and stops. */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
@@ -189,7 +207,18 @@ class AndroidFieldSessionRunner(
             null
         }
         classifierBridge = bridge
-        scope.launch(Dispatchers.IO) { mutableSpeciesNames.value = loadFieldSessionLabelNameLookup(modelStore) }
+        val runLocationAndRegion = AndroidSessionLocationAndRegion(context, configuration, locationInputs) { fix, fixMonotonicNs ->
+            sessionController.onGnssFix(fix, fixMonotonicNs)
+        }
+        locationAndRegion = runLocationAndRegion
+        scope.launch { runLocationAndRegion.locationStatus.collect { mutableLocationStatus.value = it } }
+        scope.launch { runLocationAndRegion.regional.collect { mutableRegional.value = it } }
+        scope.launch(Dispatchers.IO) {
+            // Parsed once: names and the regional check share the 8 MB CSV.
+            val birdnetLabels = loadBirdnetLabelTable(modelStore)
+            mutableSpeciesNames.value = loadFieldSessionLabelNameLookup(modelStore, birdnetLabels)
+            runLocationAndRegion.startRegional(scope, modelStore, birdnetLabels)
+        }
         val setup = identity.deviceSetup(
             fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
             displayName = effectiveDisplayName(),
@@ -211,6 +240,8 @@ class AndroidFieldSessionRunner(
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
         followEntryState(scope, sessionController)
+        // After capture: fix times map to device samples through the capture anchor.
+        runLocationAndRegion.startLocation()
         val transport = openedTransport.transport
         if (transport is KtorHostWebSocketServer && transport.advertisesLocally) advertise(identity, transport)
         conditionMonitor = AndroidDeviceConditionMonitor(
@@ -279,6 +310,8 @@ class AndroidFieldSessionRunner(
         advertiser = null
         conditionMonitor?.stop()
         conditionMonitor = null
+        locationAndRegion?.stop()
+        locationAndRegion = null
         rig?.stop()
         rig = null
         // After capture stops (no new windows); joins the in-flight inference

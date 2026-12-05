@@ -7,6 +7,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Optional: GNSS fix for the mesh layout anchor (precise) and the
+         regional species check (approximate is enough). Never required. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Screen-locked chirp lab / session runs. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- LAN session: host WebSocket server, joiner client, NSD, Wi-Fi locks. -->
@@ -45,6 +50,6 @@
         <service
             android:name=".FieldCaptureForegroundService"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback" />
+            android:foregroundServiceType="microphone|mediaPlayback|location" />
     </application>
 </manifest>

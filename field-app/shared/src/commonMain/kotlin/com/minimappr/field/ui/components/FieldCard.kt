@@ -20,6 +20,8 @@ enum class FieldCardEmphasis {
     STANDARD,
     /** Selected / focused (e.g. species card highlighted in the scene): primary border, primary-container tint. */
     HIGHLIGHTED,
+    /** Shown but not vouched for (e.g. a species unusual here): lowest surface, muted text. */
+    MUTED,
 }
 
 /**
@@ -38,10 +40,11 @@ fun FieldCard(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val highlighted = emphasis == FieldCardEmphasis.HIGHLIGHTED
-    val colors = CardDefaults.cardColors(
-        containerColor = if (highlighted) colorScheme.primaryContainer else colorScheme.surfaceContainerLow,
-        contentColor = if (highlighted) colorScheme.onPrimaryContainer else colorScheme.onSurface,
-    )
+    val colors = when (emphasis) {
+        FieldCardEmphasis.HIGHLIGHTED -> CardDefaults.cardColors(containerColor = colorScheme.primaryContainer, contentColor = colorScheme.onPrimaryContainer)
+        FieldCardEmphasis.MUTED -> CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLowest, contentColor = colorScheme.onSurfaceVariant)
+        FieldCardEmphasis.STANDARD -> CardDefaults.cardColors(containerColor = colorScheme.surfaceContainerLow, contentColor = colorScheme.onSurface)
+    }
     val border = if (highlighted) {
         BorderStroke(FieldSpacing.emphasisBorder, colorScheme.primary)
     } else {

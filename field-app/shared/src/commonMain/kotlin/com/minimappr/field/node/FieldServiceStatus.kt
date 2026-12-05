@@ -2,6 +2,7 @@ package com.minimappr.field.node
 
 import com.minimappr.field.chirplab.ChirpLabStatus
 import com.minimappr.field.classify.FieldClassifierStatus
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.session.FieldSessionStatus
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +39,8 @@ data class FieldServiceStatus(
     val classifier: FieldClassifierStatus? = null,
     /** V3 label names for the live list; [FieldSpeciesNameLookup.NONE] until the CSV is parsed. */
     val speciesNames: FieldSpeciesNameLookup = FieldSpeciesNameLookup.NONE,
+    /** Regional likelihood for the live list and notification; flags nothing until a run computes it. */
+    val regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
 )
 
 /**

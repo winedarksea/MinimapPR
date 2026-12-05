@@ -35,4 +35,5 @@ object LiveScreenTestTags {
 
     /** One species card by label id ("field-live-species-11173"; "field-live-species-unnamed" for a null label). */
     fun speciesCard(soundKey: LiveSoundKey): String = "field-live-species-${soundKey.labelId ?: "unnamed"}"
+    fun unusualHere(soundKey: LiveSoundKey): String = "field-live-unusual-${soundKey.labelId ?: "unnamed"}"
 }

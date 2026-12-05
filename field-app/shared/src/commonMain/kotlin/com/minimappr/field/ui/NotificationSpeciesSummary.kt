@@ -1,9 +1,12 @@
 package com.minimappr.field.ui
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.FieldRegionalLikelihood
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ui.live.FieldSoundCategory
+import com.minimappr.field.ui.live.LiveUserFacingText
 import com.minimappr.field.ui.live.speciesRows
 
 /**
@@ -25,12 +28,20 @@ fun NotificationSpeciesSummary.rendersSameAs(other: NotificationSpeciesSummary):
  * The newest confirmed bird (taxon group Aves) for the notification, or
  * null to keep the idle text. Other sounds, and above all a human voice,
  * never reach the lock screen; nor does an unnamed label, which could be one.
+ * A bird the range model calls unlikely here yields to the newest likely
+ * one; shown only when no other bird was heard, suffixed "(unusual here)".
  */
-fun FieldSessionPicture.notificationSpecies(names: FieldSpeciesNameLookup, configuration: FieldLiveViewConfiguration): NotificationSpeciesSummary? {
-    val newestBird = speciesRows(names, configuration).firstOrNull { it.category == FieldSoundCategory.BIRD && !it.isHumanVoice } ?: return null
+fun FieldSessionPicture.notificationSpecies(
+    names: FieldSpeciesNameLookup,
+    configuration: FieldLiveViewConfiguration,
+    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
+): NotificationSpeciesSummary? {
+    val birds = speciesRows(names, configuration, regional).filter { it.category == FieldSoundCategory.BIRD && !it.isHumanVoice }
+    val newestBird = birds.firstOrNull { it.regionalLikelihood != FieldRegionalLikelihood.UNLIKELY } ?: birds.firstOrNull() ?: return null
     val score = newestBird.latestScore?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
+    val unusualSuffix = if (newestBird.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY) LiveUserFacingText.UNUSUAL_HERE_NOTIFICATION_SUFFIX else ""
     return NotificationSpeciesSummary(
-        title = newestBird.commonName + (score?.let { " $it" } ?: ""),
+        title = newestBird.commonName + (score?.let { " $it" } ?: "") + unusualSuffix,
         text = newestBird.shortBearingText ?: "heard by ${newestBird.heardBy.joinToString()}",
         newestCallSessionTimeNs = newestBird.newestCallSessionTimeNs,
     )

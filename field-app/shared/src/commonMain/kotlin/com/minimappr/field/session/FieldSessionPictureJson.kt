@@ -3,6 +3,7 @@ package com.minimappr.field.session
 import com.minimappr.field.classify.FieldClassifierAvailability
 import com.minimappr.field.ui.live.ENTITY_HORIZONTAL_POSITION_UNCERTAINTY_JSON_KEY
 import com.minimappr.field.classify.FieldClassifierStatus
+import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.putClassifierChainMembers
 import com.minimappr.field.classify.wireName
@@ -31,11 +32,14 @@ import com.minimappr.field.json.jsonObject
  * [classifier] is this phone's worker status; null when it has none.
  * [session] adds this phone's Stage-1 / classification seam counters
  * (`seam`), which tell "nothing triggered" apart from "classified, nothing found".
+ * [regional] adds each detection's and call's `regional_likelihood` /
+ * `occurrence` and `classifier.regional` (this phone's view; UI-only).
  */
 fun FieldSessionPicture.toSessionPictureJson(
     classifier: FieldClassifierStatus?,
     names: FieldSpeciesNameLookup,
     session: FieldSessionStatus? = null,
+    regional: FieldRegionalPicture = FieldRegionalPicture.INACTIVE,
 ): String = jsonObject {
     put("self_node_id", ownNodeId.toLong())
     put("session_time_ns", sessionTimeNs)
@@ -44,9 +48,9 @@ fun FieldSessionPicture.toSessionPictureJson(
     putObjects("nodes", nodes.map { node -> { pictureNode(node) } })
     putObjects("entities", entities.map { entity -> { pictureEntity(entity, names) } })
     putObjects("couple_bearings", coupleBearings.map { bearing -> { coupleBearing(bearing, names) } })
-    putObjects("recent_detections", recentDetections.map { detection -> { detection(detection, names) } })
-    putObjects("calls", calls.map { call -> { pictureCall(call, names) } })
-    if (classifier == null) put("classifier", null as String?) else putObject("classifier") { classifierBlock(classifier) }
+    putObjects("recent_detections", recentDetections.map { detection -> { detection(detection, names); regionalVerdict(detection.labelId, regional) } })
+    putObjects("calls", calls.map { call -> { pictureCall(call, names); regionalVerdict(call.labelId, regional) } })
+    if (classifier == null) put("classifier", null as String?) else putObject("classifier") { classifierBlock(classifier, regional) }
     session?.let { status -> putObject("seam") { seamBlock(status) } }
 }
 
@@ -58,6 +62,14 @@ private fun JsonObjectBuilder.seamBlock(status: FieldSessionStatus) {
     put("detections_reported", status.classification.reportsSent)
     put("reports_rejected_not_in_session", status.classification.reportsRejectedNotInSession)
 }
+
+private fun JsonObjectBuilder.regionalVerdict(labelId: UInt?, regional: FieldRegionalPicture) {
+    put("regional_likelihood", regional.likelihoodFor(labelId).wireName)
+    put("occurrence", regional.occurrenceFor(labelId)?.asShortestDecimal())
+}
+
+/** A Float as the decimal it was written as (0.03), not its widened binary value (0.029999999329447746). */
+private fun Float.asShortestDecimal(): Double = toString().toDouble()
 
 private fun JsonObjectBuilder.speciesNames(labelId: UInt?, names: FieldSpeciesNameLookup) {
     val label = labelId?.let { names.labelFor(it.toInt()) }
@@ -148,7 +160,7 @@ private fun JsonObjectBuilder.pictureCall(call: FieldPictureCall, names: FieldSp
     put("bearing_call_id", call.coupleBearingCallId?.toLong())
 }
 
-private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus) {
+private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus, regional: FieldRegionalPicture) {
     put("state", status.availability.wireName)
     put("model_loaded", status.availability is FieldClassifierAvailability.Ready)
     put("windows_accepted", status.acceptedWindowCount)
@@ -164,4 +176,9 @@ private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus) {
     put("latency_ms_max", status.maximumInferenceMilliseconds)
     // Additive: per-member state and timing (bench per-model inference + thermal step).
     putClassifierChainMembers(status)
+    putObject("regional") {
+        put("state", regional.state.wireName)
+        put("week", regional.week)
+        put("occurrence_threshold", regional.occurrenceThreshold.asShortestDecimal())
+    }
 }

@@ -1,6 +1,8 @@
 package com.minimappr.field.ui.settings
 
 import com.minimappr.field.models.FieldChainMemberModelState
+import com.minimappr.field.models.FieldModelFileState
+import com.minimappr.field.models.FieldModelMemberIds
 import com.minimappr.field.models.totalBytesUsedOnDevice
 import com.minimappr.field.settings.FieldSettingField
 import com.minimappr.field.settings.FieldSettingsLimits
@@ -30,6 +32,8 @@ class FieldSettingsScreenStateBuilder(
     private val appVersionText: String,
     private val configuration: FieldSettingsScreenConfiguration = FieldSettingsScreenConfiguration(),
     private val libraryNotices: List<FieldBundledLibraryNotice> = FieldBundledLibraryNotices.all,
+    /** Wall clock for the location age in the regional status line. */
+    private val nowUtcMilliseconds: () -> Long = ::systemUtcMilliseconds,
 ) {
     private val thresholdRange = FieldSettingsSliderRange(
         configuration.confidenceThresholdMinimum,
@@ -53,7 +57,24 @@ class FieldSettingsScreenStateBuilder(
         phoneNameText = inputs.local.phoneNameDraft ?: inputs.settings.device.phoneName,
         phoneNameMaximumCharacters = limits.phoneNameMaximumCharacters,
         phoneNameProblem = inputs.local.problems[FieldSettingsInlineProblemKey.Setting(FieldSettingField.PHONE_NAME)],
+        flagRegionallyUnusualSpecies = inputs.settings.device.flagRegionallyUnusualSpecies,
+        regionalStatusText = regionalStatusText(inputs),
     )
+
+    private fun regionalStatusText(inputs: FieldSettingsScreenInputs): String {
+        val device = inputs.settings.device
+        val geomodelReady = inputs.modelMembers.firstOrNull { it.memberId == FieldModelMemberIds.BIRDNET_GEOMODEL }?.state is FieldModelFileState.Ready
+        val fix = device.lastKnownLocation
+        return when {
+            !device.flagRegionallyUnusualSpecies -> FieldSettingsUserFacingText.REGIONAL_STATUS_OFF
+            !geomodelReady -> FieldSettingsUserFacingText.REGIONAL_STATUS_NO_MODEL
+            fix == null -> FieldSettingsUserFacingText.REGIONAL_STATUS_NO_LOCATION
+            else -> FieldSettingsUserFacingText.regionalStatusUsingLocation(
+                ageMinutes = ((nowUtcMilliseconds() - fix.utcTimeMilliseconds) / MILLISECONDS_PER_MINUTE).coerceAtLeast(0),
+                approximate = fix.isApproximate,
+            )
+        }
+    }
 
     private fun modelsSection(inputs: FieldSettingsScreenInputs): FieldSettingsModelsSectionState {
         val authority = inputs.authority
@@ -164,6 +185,7 @@ class FieldSettingsScreenStateBuilder(
     )
 
     private companion object {
+        const val MILLISECONDS_PER_MINUTE = 60_000L
         val CHIRP_FIELDS = setOf(
             FieldSettingField.SCHEDULE_MODE,
             FieldSettingField.PERIODIC_ROUND_INTERVAL_MS,
@@ -195,3 +217,6 @@ object FieldSettingsModelGroups {
     fun memberIdsOfGroup(members: List<ClassifierChainMemberSummary>, groupId: String): List<String>? =
         group(members).firstOrNull { it.root.memberId == groupId }?.members?.map { it.memberId }
 }
+
+@OptIn(kotlin.time.ExperimentalTime::class)
+private fun systemUtcMilliseconds(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()

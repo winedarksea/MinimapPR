@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 class FieldAppSmokeTest {
     private val serviceStartTimeoutMilliseconds = 10_000L
     private val pollIntervalMilliseconds = 100L
-    private val expectedFfiSurfaceVersion = 6u
+    private val expectedFfiSurfaceVersion = 7u
 
     @get:Rule
     val recordAudioPermission: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)

@@ -1,5 +1,6 @@
 package com.minimappr.field.ui.live
 
+import com.minimappr.field.classify.FieldRegionalLikelihood
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ui.SCORE_DISPLAY_DECIMALS
 import com.minimappr.field.ui.formatDecimals
@@ -26,11 +27,16 @@ sealed interface LiveSoundWhere {
 data class LiveSpeciesCard(
     val soundKey: LiveSoundKey,
     val commonName: String,
+    /** Best window of the newest call. */
     val latestConfidence: Float?,
+    /** Best window over all calls of this species. */
+    val bestConfidence: Float?,
     val callCount: Int,
     val lastHeardAgeSeconds: Double?,
     val where: LiveSoundWhere,
     val category: FieldSoundCategory,
+    /** The range model says this species is unlikely here this week: muted and listed after the others. */
+    val unlikelyHere: Boolean = false,
 )
 
 /**
@@ -44,10 +50,12 @@ fun FieldSessionPicture.liveSpeciesCards(rows: List<SpeciesRow>, scene: LiveScen
         soundKey = key,
         commonName = row.commonName,
         latestConfidence = row.latestScore,
+        bestConfidence = row.bestScore,
         callCount = row.callCount,
         lastHeardAgeSeconds = row.ageSeconds,
         where = soundWhere(key, row, scene),
         category = row.category,
+        unlikelyHere = row.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY,
     )
 }
 
@@ -81,7 +89,16 @@ fun LiveSoundWhere.text(): String = when (this) {
     is LiveSoundWhere.HeardNearby -> if (phoneNames.isEmpty()) "heard nearby" else "heard near ${phoneNames.joinToString()}"
 }
 
-fun LiveSpeciesCard.confidenceText(): String = latestConfidence?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS) ?: "-"
+/** "0.92 best · 0.52 last"; one number when they read the same (or only one exists). */
+fun LiveSpeciesCard.confidenceText(): String {
+    val latest = latestConfidence?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
+    val best = bestConfidence?.toDouble()?.formatDecimals(SCORE_DISPLAY_DECIMALS)
+    return when {
+        latest == null -> best ?: "-"
+        best == null || best == latest -> latest
+        else -> LiveUserFacingText.bestAndLastConfidence(best, latest)
+    }
+}
 
 fun LiveSpeciesCard.callCountText(): String = if (callCount == 1) "1 call" else "$callCount calls"
 

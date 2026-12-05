@@ -25,7 +25,7 @@ use minimappr_core::mesh::onset_clip_set_localizer::OnsetClipSetLocalizer;
 use minimappr_core::mesh::session_clock_alignment::{SessionClockAlignment, SessionClockAlignmentConfig};
 use minimappr_core::mesh::session_settings_application::HostSessionOpening;
 use minimappr_core::stage1::Stage1DetectionMode;
-use minimappr_core::protocol::session_messages::{DeviceAttitude, NodeDescriptor};
+use minimappr_core::protocol::session_messages::{DeviceAttitude, GnssFix, NodeDescriptor};
 use minimappr_core::protocol::wire_codes::NodeKind;
 use minimappr_core::protocol::{NodeId, SessionId};
 
@@ -415,6 +415,47 @@ impl FieldMeshDevice {
         Ok(self.device_status(local_now_ns, DeviceStatusChange::Attitude(attitude)))
     }
 
+    /// Location fix (Android `Location`), forwarded only when the shell's
+    /// accuracy gate passed: it anchors the layout to the map (host
+    /// `gps_fixes`). The node keeps the latest and sends it in every
+    /// heartbeat. `fix_local_ns` is the fix time on the MONOTONIC clock the
+    /// capture anchor uses; it is mapped to a device sample here. A fix older
+    /// than capture start is stamped at sample 0 (position at capture start:
+    /// the layout anchor assumes a still phone). `altitude_m` `None` is sent
+    /// as NaN (the wire field is not optional; nothing reads it yet).
+    /// Dropped (empty actions) before the session clock exists.
+    #[allow(clippy::too_many_arguments)]
+    pub fn report_gnss_fix(
+        &self,
+        local_now_ns: i64,
+        latitude_deg: f64,
+        longitude_deg: f64,
+        altitude_m: Option<f32>,
+        horizontal_accuracy_m: f32,
+        fix_local_ns: i64,
+    ) -> Result<Vec<FieldDeviceAction>, FieldFfiError> {
+        let coordinates_valid = latitude_deg.is_finite()
+            && longitude_deg.is_finite()
+            && (-MAXIMUM_LATITUDE_DEG..=MAXIMUM_LATITUDE_DEG).contains(&latitude_deg)
+            && (-MAXIMUM_LONGITUDE_DEG..=MAXIMUM_LONGITUDE_DEG).contains(&longitude_deg);
+        if !coordinates_valid || !(horizontal_accuracy_m.is_finite() && horizontal_accuracy_m > 0.0) {
+            return Err(FieldFfiError::InvalidArgument {
+                detail: format!("GNSS fix out of range: lat {latitude_deg}, lon {longitude_deg}, accuracy {horizontal_accuracy_m} m"),
+            });
+        }
+        let sample_index = self.lock().capture_anchor.sample_index_at(fix_local_ns).ok_or_else(|| FieldFfiError::NotInSession {
+            detail: "capture clock not anchored yet; resend the fix after capture starts".into(),
+        })?;
+        let fix = GnssFix {
+            latitude_deg,
+            longitude_deg,
+            altitude_m: altitude_m.unwrap_or(f32::NAN),
+            horizontal_accuracy_m,
+            fix_device_sample_index: sample_index.max(0.0).round() as u64,
+        };
+        Ok(self.device_status(local_now_ns, DeviceStatusChange::GnssFix(fix)))
+    }
+
     pub fn next_device_sample_index(&self) -> u64 {
         self.lock().buffer.next_device_sample_index()
     }
@@ -429,6 +470,9 @@ impl FieldMeshDevice {
         self.lock().session_picture(local_now_ns)
     }
 }
+
+const MAXIMUM_LATITUDE_DEG: f64 = 90.0;
+const MAXIMUM_LONGITUDE_DEG: f64 = 180.0;
 
 impl FieldMeshDevice {
     fn device_status(&self, local_now_ns: i64, change: DeviceStatusChange) -> Vec<FieldDeviceAction> {

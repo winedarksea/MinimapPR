@@ -19,6 +19,7 @@ import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldStage1Event
 import com.minimappr.field.ffi.FieldSyncStatus
+import com.minimappr.field.location.FieldLocationFix
 import com.minimappr.field.playback.ChirpPlaybackPort
 import com.minimappr.field.recording.DiscardingFieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventLog
@@ -240,6 +241,29 @@ class FieldSessionController(
      */
     fun onAttitude(quaternionWxyz: List<Float>, headingAccuracyRadians: Float?) {
         if (!closed.value) dispatch(device.reportAttitude(monotonicNanoTime(), quaternionWxyz, headingAccuracyRadians, false))
+    }
+
+    /**
+     * A location fix that passed the shell's accuracy gate; the node sends it
+     * in every heartbeat and the host anchors the layout with it. False when
+     * the device refused it: before the first capture anchor (the next fix
+     * retries) or out-of-range values (recorded as a notice).
+     */
+    fun onGnssFix(fix: FieldLocationFix, fixMonotonicNanoseconds: Long): Boolean {
+        if (closed.value) return false
+        val actions = try {
+            device.reportGnssFix(
+                monotonicNanoTime(), fix.latitudeDegrees, fix.longitudeDegrees, fix.altitudeMeters?.toFloat(),
+                fix.horizontalAccuracyMeters, fixMonotonicNanoseconds,
+            )
+        } catch (notAnchored: FieldFfiException.NotInSession) {
+            return false
+        } catch (invalid: FieldFfiException.InvalidArgument) {
+            recordNotice("location fix refused: ${invalid.detail}")
+            return false
+        }
+        dispatch(actions)
+        return true
     }
 
     private fun dispatch(actions: List<FieldDeviceAction>) {

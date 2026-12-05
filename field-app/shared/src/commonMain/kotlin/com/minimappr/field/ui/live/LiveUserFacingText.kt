@@ -22,6 +22,11 @@ object LiveUserFacingText {
     fun phoneSynced(name: String) = "$name synced"
     fun phoneNotSynced(name: String) = "$name not synced yet"
 
+    // Species cards
+    const val UNUSUAL_HERE = "Unusual here: check before trusting"
+    const val UNUSUAL_HERE_NOTIFICATION_SUFFIX = " (unusual here)"
+    fun bestAndLastConfidence(best: String, last: String) = "$best best · $last last"
+
     // Status line
     const val LISTENING = "Listening"
     const val STARTING_SESSION = "Starting session…"
