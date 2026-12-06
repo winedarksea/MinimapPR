@@ -24,7 +24,7 @@ A lightweight, headless subprocess runner for ffmpeg.
 
 Source / Execution: Configurable per deployment. On Raspberry Pi (Bookworm), this uses `libcamera-vid -o - --codec h264 | ffmpeg -f h264 -i pipe:0 -c:v copy output_raw.mp4` to leverage the modern libcamera stack. On macOS, this uses `AVFoundation` with no live-view UI overhead.
 Hardware-Accelerated Codec: The video encoder is selected from a deployment profile to prevent video encoding from competing with the audio ingest pipeline. Defaults: `h264_v4l2m2m` on Linux/Pi (V4L2 M2M kernel encoder), `h264_videotoolbox` on macOS (VideoToolbox), `libx264 -preset veryfast -crf 18` as a software fallback. The ffmpeg subprocess is fully process-isolated and shares no thread pool or memory with the Rust audio worker.
-Synchronization: Pipes ffmpeg's progress output (`-progress pipe:2 -stats_period 0.1`) and parses the first `pts_time=` line to capture the exact timestamp of the first actual video frame, avoiding the 50–500ms driver init latency. Audio is extracted strictly aligned to this first-frame timestamp rather than the process spawn time.
+Synchronization: Adds ffmpeg's `showinfo=checksum=0` video filter (appended to any user filter chain) and parses frame 0's `pts_time:` line from stderr to capture the exact timestamp of the first actual video frame, avoiding the 50–500ms driver init latency. Audio is extracted strictly aligned to this first-frame timestamp rather than the process spawn time.
 
 ### C. Studio-Grade Audio Extraction
 To get studio-grade audio, we bypass the real-time classification downsampling and use the raw, uncompressed PCM data from the pinned Rust journal.

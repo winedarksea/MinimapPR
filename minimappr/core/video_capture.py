@@ -17,6 +17,7 @@ import logging
 import os
 import platform
 import re
+import shlex
 import signal
 import sys
 import time
@@ -55,8 +56,29 @@ _FIRST_FRAME_SHOWINFO_PATTERN = re.compile(
 )
 
 
+# ffmpeg keeps only the last video filter flag, so a user filter in codec_args
+# would silently replace showinfo; these are merged into one chain instead.
+_VIDEO_FILTER_FLAGS = frozenset({"-vf", "-filter:v", "-filter"})
+
+
+def _split_video_filters(codec_args: list[str]) -> tuple[str, list[str]]:
+    """Return (filter chain ending in showinfo, codec_args without filter flags)."""
+    user_filters: list[str] = []
+    remaining_codec_args: list[str] = []
+    arg_iter = iter(codec_args)
+    for arg in arg_iter:
+        if arg in _VIDEO_FILTER_FLAGS:
+            filter_value = next(arg_iter, None)
+            if filter_value is None:
+                raise VideoCaptureError(f"codec_args flag {arg} has no filter value")
+            user_filters.append(filter_value)
+        else:
+            remaining_codec_args.append(arg)
+    return ",".join(user_filters + [_SHOWINFO_FILTER]), remaining_codec_args
+
+
 def parse_first_frame_pts_time_seconds(stderr_line: bytes) -> float | None:
-    """Return frame 0's ``pts_time`` (s) from an ffmpeg showinfo stderr line, else None."""
+    """Return frame 0's ``pts_time`` (s) from a showinfo stderr line, else None."""
     match = _FIRST_FRAME_SHOWINFO_PATTERN.search(stderr_line)
     if match is None:
         return None
@@ -233,6 +255,7 @@ class VideoCapture:
 
     def _build_command(self) -> list[str]:
         cfg = self._config
+        video_filter_chain, codec_args = _split_video_filters(cfg.codec_args)
 
         if cfg.libcamera_mode and platform.system() == "Linux":
             # libcamera-vid | ffmpeg pipe pattern for Pi Bookworm.
@@ -240,8 +263,8 @@ class VideoCapture:
                 "bash", "-c",
                 f"libcamera-vid -o - --codec h264 --width {cfg.width} "
                 f"--height {cfg.height} --framerate {cfg.fps} -t 0 | "
-                f"ffmpeg -f h264 -i pipe:0 -vf {_SHOWINFO_FILTER} "
-                + " ".join(cfg.codec_args)
+                f"ffmpeg -f h264 -i pipe:0 -vf {shlex.quote(video_filter_chain)} "
+                + " ".join(codec_args)
                 + f" -y {cfg.output_path}",
             ]
 
@@ -253,10 +276,10 @@ class VideoCapture:
         cmd += _source_input_args(source, cfg)
 
         # showinfo logs each frame's pts_time to stderr for first-frame anchoring.
-        cmd += ["-vf", _SHOWINFO_FILTER]
+        cmd += ["-vf", video_filter_chain]
 
         # Codec.
-        cmd += cfg.codec_args
+        cmd += codec_args
 
         # Output (overwrite without prompt).
         cmd += ["-y", str(cfg.output_path)]
@@ -264,7 +287,7 @@ class VideoCapture:
         return cmd
 
     async def _parse_stderr(self, proc: asyncio.subprocess.Process) -> None:
-        """Read ffmpeg's stderr and anchor frame 0's showinfo pts_time to wall clock."""
+        """Read ffmpeg stderr; anchor frame 0's showinfo pts_time to wall clock."""
         assert proc.stderr is not None
         tail_line_count = self._config.stderr_tail_line_count
 
@@ -288,8 +311,9 @@ class VideoCapture:
                     # showinfo logs frame 0 as it enters the filter graph, so
                     # parse time ~= its arrival; ffmpeg rebases input start_time
                     # so pts_s ~= 0.  Subtracting pts_s gives the wall clock of
-                    # PTS=0, i.e. the MP4's time origin.  This corrects for camera init latency (50–500 ms)
-                    # that makes process_start_ns an inaccurate video origin.
+                    # PTS=0, i.e. the MP4's time origin.  This corrects for
+                    # camera init latency (50–500 ms) that makes
+                    # process_start_ns an inaccurate video origin.
                     # process_start_ns + pts_s would anchor to spawn time, but
                     # the camera may not have delivered its first frame until
                     # well after spawn, introducing a constant AV drift.

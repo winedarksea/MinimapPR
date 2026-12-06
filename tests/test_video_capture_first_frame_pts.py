@@ -8,8 +8,10 @@ real output from the previous command line, which never carries ``pts_time``.
 from __future__ import annotations
 
 import asyncio
+import shlex
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -97,6 +99,44 @@ def test_video_stderr_reader_anchors_first_frame_from_real_ffmpeg_output(tmp_pat
     # Per-frame showinfo spam must not displace real diagnostics in the tail.
     assert not any("Parsed_showinfo" in line for line in capture._stderr_tail)
     assert capture._stderr_tail[-1].startswith("[libx264")
+
+
+def test_video_command_merges_user_filter_ahead_of_showinfo(tmp_path):
+    capture = VideoCapture(
+        VideoCaptureConfig(
+            output_path=tmp_path / "out.mp4",
+            video_source="0",
+            codec_args=["-filter:v", "scale=640:-2", "-c:v", "libx264", "-vf", "hflip"],
+        )
+    )
+    command = capture._build_command()
+    filter_flag_positions = [
+        index for index, arg in enumerate(command)
+        if arg in {"-vf", "-filter:v", "-filter"}
+    ]
+    assert len(filter_flag_positions) == 1
+    assert command[filter_flag_positions[0] + 1] == "scale=640:-2,hflip,showinfo=checksum=0"
+    assert command[command.index("-c:v") + 1] == "libx264"
+
+
+def test_video_libcamera_command_pipes_through_showinfo(tmp_path):
+    capture = VideoCapture(
+        VideoCaptureConfig(
+            output_path=tmp_path / "out.mp4",
+            libcamera_mode=True,
+            codec_args=["-c:v", "h264_v4l2m2m", "-vf", "scale=1280:-2"],
+        )
+    )
+    with patch("minimappr.core.video_capture.platform.system", return_value="Linux"):
+        command = capture._build_command()
+    assert command[:2] == ["bash", "-c"]
+    pipeline = command[2]
+    assert pipeline.startswith("libcamera-vid -o - --codec h264")
+    ffmpeg_tokens = shlex.split(pipeline.split("|", 1)[1])
+    assert ffmpeg_tokens.count("-vf") == 1
+    assert ffmpeg_tokens[ffmpeg_tokens.index("-vf") + 1] == "scale=1280:-2,showinfo=checksum=0"
+    assert "-progress" not in ffmpeg_tokens
+    assert ffmpeg_tokens[-1] == str(tmp_path / "out.mp4")
 
 
 def test_video_command_requests_showinfo_not_progress(tmp_path):
