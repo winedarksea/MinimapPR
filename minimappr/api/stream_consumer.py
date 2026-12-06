@@ -202,6 +202,10 @@ class IngestStreamConsumer:
         self._running = False
         self._task: asyncio.Task | None = None
         self._last_event_id: str | None = None
+        # Current reconnect delay. Doubles on each failed attempt and returns to the
+        # configured base once a connection is established, so a blip after hours of
+        # healthy streaming retries at base cadence rather than the accumulated backoff.
+        self._reconnect_delay_seconds = config.reconnect_delay_seconds
         self._latest_node_snapshots: dict[str, SidecarNodeSnapshot] = {}
 
     def snapshot_nodes(self) -> dict[str, SidecarNodeSnapshot]:
@@ -252,7 +256,7 @@ class IngestStreamConsumer:
 
     async def _run_loop(self) -> None:
         """Maintain SSE connection with automatic reconnect."""
-        reconnect_delay = self._config.reconnect_delay_seconds
+        self._reconnect_delay_seconds = self._config.reconnect_delay_seconds
         while self._running:
             try:
                 await self._connect_and_consume()
@@ -262,11 +266,11 @@ class IngestStreamConsumer:
                 logger.warning(
                     "IngestStreamConsumer connection lost: %s. Reconnecting in %.1fs...",
                     exc,
-                    reconnect_delay,
+                    self._reconnect_delay_seconds,
                 )
-                await asyncio.sleep(reconnect_delay)
-                reconnect_delay = min(
-                    reconnect_delay * 2,
+                await asyncio.sleep(self._reconnect_delay_seconds)
+                self._reconnect_delay_seconds = min(
+                    self._reconnect_delay_seconds * 2,
                     self._config.max_reconnect_backoff_seconds,
                 )
             else:
@@ -274,9 +278,9 @@ class IngestStreamConsumer:
                 if self._running:
                     logger.info(
                         "IngestStreamConsumer disconnected cleanly. Reconnecting in %.1fs...",
-                        reconnect_delay,
+                        self._reconnect_delay_seconds,
                     )
-                    await asyncio.sleep(reconnect_delay)
+                    await asyncio.sleep(self._reconnect_delay_seconds)
 
     async def _connect_and_consume(self) -> None:
         """Open SSE connection and process events until disconnect."""
@@ -285,6 +289,8 @@ class IngestStreamConsumer:
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream("GET", url, headers=self._stream_request_headers()) as response:
                 response.raise_for_status()
+                # Connection established: the next failure starts backoff from the base delay.
+                self._reconnect_delay_seconds = self._config.reconnect_delay_seconds
                 logger.debug("IngestStreamConsumer SSE connected")
                 current_data_lines: list[str] = []
                 current_event_type = "message"
@@ -581,9 +587,10 @@ class IngestStreamConsumer:
             node_audio_time_ns=node_audio_time_ns,
         )
         if env_sample is not None:
-            await self._ingest_transport.deliver_environment_sample(
+            await self._deliver_environment_sample_guarded(
                 node_id=node.id,
                 sample=env_sample,
+                source_manifest_type="localization_result",
             )
 
         # If the manifest carries an embedded classifier_render, deliver it as a
@@ -636,9 +643,35 @@ class IngestStreamConsumer:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("env_sample_append sample validation failed: %s", exc)
                 continue
+            await self._deliver_environment_sample_guarded(
+                node_id=node_id,
+                sample=sample,
+                source_manifest_type="env_sample_append",
+            )
+
+    async def _deliver_environment_sample_guarded(
+        self,
+        *,
+        node_id: str,
+        sample: EnvironmentSampleIn,
+        source_manifest_type: str,
+    ) -> None:
+        """Deliver an environment sample without letting a failure escape the SSE dispatch.
+
+        An exception escaping ``_handle_event`` skips the ``Last-Event-ID`` update in
+        ``_dispatch_sse_event``, so every reconnect would replay the same manifest.
+        """
+        try:
             await self._ingest_transport.deliver_environment_sample(
                 node_id=node_id,
                 sample=sample,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "%s environment sample delivery failed for node %s; continuing stream: %s",
+                source_manifest_type,
+                node_id,
+                exc,
             )
 
     async def _handle_classifier_render(self, manifest: dict[str, Any]) -> None:

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 
+import httpx
 import numpy as np
 import pytest
 
@@ -736,3 +737,109 @@ async def test_stream_consumer_start_restarts_when_previous_task_is_done() -> No
     assert consumer._task is not completed_task
 
     await consumer.stop()
+
+
+@pytest.mark.asyncio
+async def test_stream_consumer_reconnect_backoff_resets_after_successful_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_delay_seconds = 0.001
+    max_delay_seconds = 0.004
+    consumer = IngestStreamConsumer(
+        config=StreamConsumerConfig(
+            sidecar_base_url="http://127.0.0.1:8081",
+            reconnect_delay_seconds=base_delay_seconds,
+            max_reconnect_backoff_seconds=max_delay_seconds,
+        ),
+        ingest_transport=_RecordingIngestTransport(),
+    )
+    # Delay observed at the start of each connection attempt.
+    delays_seen_at_attempt_start: list[float] = []
+
+    def sidecar_handler(request: httpx.Request) -> httpx.Response:
+        delays_seen_at_attempt_start.append(consumer._reconnect_delay_seconds)
+        attempt_number = len(delays_seen_at_attempt_start)
+        if attempt_number == 3:
+            # Healthy stream that closes cleanly after connecting.
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b"")
+        if attempt_number == 4:
+            consumer._running = False
+        raise httpx.ConnectError("synthetic sidecar refusal")
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=httpx.MockTransport(sidecar_handler), **kwargs),
+    )
+
+    consumer._running = True
+    await asyncio.wait_for(consumer._run_loop(), timeout=5.0)
+
+    # Attempts 1-2 double the delay; attempt 3 connects (delay grew to the cap
+    # before the reset); attempt 4 must start again from the base delay.
+    assert delays_seen_at_attempt_start == pytest.approx(
+        [base_delay_seconds, base_delay_seconds * 2, max_delay_seconds, base_delay_seconds]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("manifest_payload", "event_id"),
+    [
+        (
+            {
+                "manifest_type": "localization_result",
+                "created_ns": 555,
+                "node_context": {
+                    "toa_ns": 123456789,
+                    "environment": {"temperature_c": 19.5},
+                    "node": {
+                        "id": "sirith-env-raise",
+                        "node_type": "sirith_tetra",
+                        "position_m": [0.0, 0.0, 0.0],
+                        "sensor_offsets_m": [[0.0, 0.0, 0.0]],
+                        "capabilities": ["audio"],
+                        "metadata": {},
+                    },
+                },
+            },
+            "501",
+        ),
+        (
+            {
+                "manifest_type": "env_sample_append",
+                "env_samples": {
+                    "samples": [
+                        {
+                            "node_id": "sirith-env-raise",
+                            "sample": {"timestamp_ns": 123, "temperature_c": 19.5},
+                        }
+                    ]
+                },
+            },
+            "502",
+        ),
+    ],
+    ids=["localization_result", "env_sample_append"],
+)
+async def test_stream_consumer_environment_delivery_failure_advances_event_cursor(
+    manifest_payload: dict,
+    event_id: str,
+) -> None:
+    class _RaisingEnvironmentTransport(_RecordingIngestTransport):
+        async def deliver_environment_sample(self, *, node_id, sample) -> None:
+            raise RuntimeError("synthetic environment store failure")
+
+    consumer = IngestStreamConsumer(
+        config=StreamConsumerConfig(sidecar_base_url="http://127.0.0.1:8081"),
+        ingest_transport=_RaisingEnvironmentTransport(),
+    )
+
+    await consumer._dispatch_sse_event(
+        event_type="message",
+        event_id=event_id,
+        data_lines=[json.dumps(manifest_payload)],
+    )
+
+    assert consumer._last_event_id == event_id
