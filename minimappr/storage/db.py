@@ -3175,13 +3175,18 @@ class Storage(
     # ── Capture sessions ───────────────────────────────────────────────────────
 
     async def upsert_capture_session(self, record: "Any") -> None:
-        """Insert or replace a CaptureSessionRecord row."""
+        """Insert or update a CaptureSessionRecord row.
+
+        Upsert, not ``INSERT OR REPLACE``: REPLACE deletes the parent row first,
+        and ``calibration_ground_truth`` cascades on that delete (foreign_keys=ON),
+        so every re-save of a session would silently wipe its ground-truth events.
+        """
         from minimappr.core.capture_session import CaptureSessionRecord
         db = self._require_db()
         async with self._write_guard():
             await db.execute(
                 """
-                INSERT OR REPLACE INTO capture_sessions (
+                INSERT INTO capture_sessions (
                 session_id, state, stream_key, range_lease_id,
                 start_time_ns, end_time_ns, first_frame_pts_ns,
                     work_dir, video_path, ambix_path, iamf_path, object_path, visual_path, youtube_path,
@@ -3189,6 +3194,32 @@ class Storage(
                     raw_store_path, render_status_json, manifest_path, object_count,
                     render_backend, render_errors_json, stop_reason, render_audio_source
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    state=excluded.state,
+                    stream_key=excluded.stream_key,
+                    range_lease_id=excluded.range_lease_id,
+                    start_time_ns=excluded.start_time_ns,
+                    end_time_ns=excluded.end_time_ns,
+                    first_frame_pts_ns=excluded.first_frame_pts_ns,
+                    work_dir=excluded.work_dir,
+                    video_path=excluded.video_path,
+                    ambix_path=excluded.ambix_path,
+                    iamf_path=excluded.iamf_path,
+                    object_path=excluded.object_path,
+                    visual_path=excluded.visual_path,
+                    youtube_path=excluded.youtube_path,
+                    error=excluded.error,
+                    created_ns=excluded.created_ns,
+                    capture_kind=excluded.capture_kind,
+                    calibration_manifest_path=excluded.calibration_manifest_path,
+                    raw_store_path=excluded.raw_store_path,
+                    render_status_json=excluded.render_status_json,
+                    manifest_path=excluded.manifest_path,
+                    object_count=excluded.object_count,
+                    render_backend=excluded.render_backend,
+                    render_errors_json=excluded.render_errors_json,
+                    stop_reason=excluded.stop_reason,
+                    render_audio_source=excluded.render_audio_source
                 """,
                 (
                     record.session_id,

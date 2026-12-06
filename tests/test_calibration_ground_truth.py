@@ -431,3 +431,83 @@ def test_load_bundle_rejects_unknown_geometry(tmp_path):
         raise AssertionError("expected ValueError for trajectory geometry")
     except ValueError as exc:
         assert "geometry" in str(exc)
+
+
+class TestSessionUpsertKeepsGroundTruth:
+    """Re-saving a capture session must update it in place, never delete+reinsert.
+
+    ``INSERT OR REPLACE`` deletes the parent ``capture_sessions`` row, and the
+    ``calibration_ground_truth`` foreign key cascades on that delete, so every
+    re-save used to wipe the session's ground-truth events.
+    """
+
+    def test_repeated_session_upsert_preserves_ground_truth(self, tmp_path):
+        db_path = tmp_path / "gt-upsert.db"
+        artifact_dir = tmp_path / "artifacts" / f"{SESSION_ID}_calibration"
+        manifest_path = _write_fake_artifact_dir(artifact_dir)
+
+        def _record(**overrides) -> CaptureSessionRecord:
+            fields = dict(
+                session_id=SESSION_ID,
+                state=CaptureState.RECORDING,
+                stream_key="calibration",
+                range_lease_id=None,
+                start_time_ns=1_000,
+                end_time_ns=None,
+                first_frame_pts_ns=None,
+                work_dir=artifact_dir,
+                video_path=None,
+                ambix_path=None,
+                iamf_path=None,
+                youtube_path=None,
+                error=None,
+                capture_kind="calibration",
+                calibration_manifest_path=manifest_path,
+            )
+            fields.update(overrides)
+            return CaptureSessionRecord(**fields)
+
+        async def _exercise() -> None:
+            storage = Storage(db_path)
+            await storage.initialize()
+            try:
+                await storage.upsert_capture_session(_record())
+                await storage.insert_calibration_ground_truth(
+                    session_id=SESSION_ID,
+                    label="drone",
+                    label_category="drone",
+                    lat=45.0005,
+                    lon=-93.0004,
+                    alt_m=280.0,
+                    start_ns=1_000,
+                    end_ns=5_000,
+                )
+
+                # Changed fields on a second and third save (render/orphan-sweep style).
+                await storage.upsert_capture_session(
+                    _record(state=CaptureState.PROCESSING, end_time_ns=9_000)
+                )
+                await storage.upsert_capture_session(
+                    _record(
+                        state=CaptureState.FAILED,
+                        end_time_ns=9_000,
+                        error="render boom",
+                        render_status={"mp4": "failed"},
+                        object_count=3,
+                    )
+                )
+
+                events = await storage.list_calibration_ground_truth(SESSION_ID)
+                assert [event["label"] for event in events] == ["drone"]
+
+                session_row = await storage.get_capture_session(SESSION_ID)
+                assert session_row is not None
+                assert session_row["state"] == CaptureState.FAILED.value
+                assert session_row["end_time_ns"] == 9_000
+                assert session_row["error"] == "render boom"
+                assert session_row["object_count"] == 3
+                assert session_row["capture_kind"] == "calibration"
+            finally:
+                await storage.close()
+
+        asyncio.run(_exercise())
