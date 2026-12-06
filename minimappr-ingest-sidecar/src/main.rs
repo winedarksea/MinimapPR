@@ -47,6 +47,7 @@ mod runtime;
 mod site_geometry_oracle;
 mod spatial_audio;
 mod storage_class;
+mod store_forward_sample_count;
 mod tdoa_solver_oracle;
 mod wildlife_tracking_oracle;
 

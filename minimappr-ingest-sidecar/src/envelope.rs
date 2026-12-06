@@ -7,6 +7,7 @@ use minimappr_core::{
     localization_sensor_entry::NodeTimeQuality,
     packet_frame_timing::PACKET_TIMESTAMP_CLOCK_DOMAIN_UTC,
 };
+use crate::store_forward_sample_count::store_forward_frame_sample_count;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -104,6 +105,8 @@ struct StoreForwardFrame {
     end_sample_index: Option<u64>,
     #[serde(default)]
     samples_per_channel: Option<u32>,
+    #[serde(default)]
+    samples_b64: Option<String>,
     #[serde(default)]
     time_quality: Option<String>,
     #[serde(default)]
@@ -1057,23 +1060,22 @@ fn parse_store_forward_capture_envelope(raw_payload: &[u8]) -> Result<CaptureEnv
         "store-forward ingest payload must include at least one buffered frame".to_string()
     })?;
 
-    let total_sample_count =
-        envelope
-            .buffered_frames
-            .iter()
-            .try_fold(0_u64, |running_total, buffered_frame| {
-                let frame = &buffered_frame.frame;
-                let frame_samples = frame.samples_per_channel.map(u64::from).or_else(|| {
-                    match (frame.start_sample_index, frame.end_sample_index) {
-                        (Some(start), Some(end)) if end >= start => Some(end - start),
-                        _ => None,
-                    }
-                });
-                match (Some(running_total), frame_samples) {
-                    (Some(total), Some(samples)) => Some(total.saturating_add(samples)),
-                    _ => None,
-                }
-            });
+    // Derived from each frame's PCM and checked against its declared count:
+    // the ingest path sizes coverage buffers from this total.
+    let mut total_sample_count = Some(0_u64);
+    for buffered_frame in &envelope.buffered_frames {
+        let frame = &buffered_frame.frame;
+        let frame_samples = store_forward_frame_sample_count(
+            frame.samples_b64.as_deref(),
+            frame.channels,
+            frame.samples_per_channel,
+            frame.start_sample_index,
+            frame.end_sample_index,
+        )?;
+        total_sample_count = total_sample_count
+            .zip(frame_samples)
+            .map(|(total, samples)| total.saturating_add(samples));
+    }
 
     let node_id = envelope.node.id.clone();
     let position_geo = envelope
@@ -1515,6 +1517,7 @@ mod tests {
                         "sample_rate_hz": 16000,
                         "channels": 1,
                         "samples_per_channel": 4,
+                        "samples_b64": "AAAAAAAAAAA=",
                         "time_quality": "gps_locked",
                         "toa_ns": 1000,
                         "tor_ns": 2000,
@@ -1567,6 +1570,23 @@ mod tests {
 
         assert_eq!(parsed.node_id, "point-node-2");
         assert_eq!(parsed.sample_count, None);
+    }
+
+    #[test]
+    fn store_forward_sample_count_claim_larger_than_the_pcm_is_rejected() {
+        let payload = serde_json::json!({
+            "node": {"id": "point-node-3", "metadata": {}},
+            "buffered_frames": [{"frame": {
+                "sample_rate_hz": 16000, "channels": 1,
+                "samples_per_channel": u32::MAX, "samples_b64": "AAAAAAAAAAA="
+            }}]
+        });
+        let error = parse_capture_envelope(
+            "/api/v1/ingest/store-forward",
+            payload.to_string().as_bytes(),
+        )
+        .expect_err("an inflated sample count must not reach the coverage allocation");
+        assert!(error.contains("samples_per_channel"), "{error}");
     }
 
     #[test]
