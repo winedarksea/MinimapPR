@@ -268,9 +268,13 @@ class CleanupService:
         except Exception as exc:  # noqa: BLE001 - one bad row must not skip SQLite maintenance
             logger.exception("recording-objects retention failed")
             recording_objects_summary = {"error": f"{type(exc).__name__}: {exc}"}
-        effector_snapshot_summary = await run_effector_snapshot_retention(
-            settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
-        )
+        try:
+            effector_snapshot_summary = await run_effector_snapshot_retention(
+                settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
+            )
+        except Exception as exc:  # noqa: BLE001 - must not skip SQLite maintenance
+            logger.exception("effector snapshot retention failed")
+            effector_snapshot_summary = {"error": f"{type(exc).__name__}: {exc}"}
         sqlite_maintenance_due = self._sqlite_maintenance_due(
             effective_now_ns,
             force=force_sqlite_maintenance,

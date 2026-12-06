@@ -3729,13 +3729,10 @@ class Storage(
 
         With ``PRAGMA foreign_keys=ON`` this cascades to ``observations``,
         ``environment`` and ``bit_reports`` and NULLs ``detections.source_node_id``.
-        Returns True if the node row existed.
-
-        Also unlinks the node's ``node_artifacts`` files (effector snapshots),
-        which the row cascade alone would orphan on disk.
+        Returns True if the node row existed. Rows only: snapshot files are
+        unlinked by ``effector_snapshot_retention.delete_node_with_snapshot_files``.
         """
-        deleted, artifact_paths = await node_artifact_queries.delete_node_returning_artifact_paths(self, node_id)
-        await node_artifact_queries.unlink_artifact_files_off_loop(artifact_paths)
+        deleted, _artifact_paths = await node_artifact_queries.delete_node_returning_artifact_paths(self, node_id)
         return deleted
 
     async def recent_alert_count(self, since_ns: int) -> int:

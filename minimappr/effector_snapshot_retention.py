@@ -9,11 +9,13 @@ holds the writer.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from minimappr.storage.node_artifact_queries import (
     count_node_artifacts_created_before,
     delete_node_artifacts_created_before,
+    delete_node_returning_artifact_paths,
     unlink_artifact_files_off_loop,
 )
 
@@ -21,7 +23,9 @@ NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 async def run_effector_snapshot_retention(*, settings, storage, now_ns: int, dry_run: bool) -> dict[str, Any]:
-    cutoff_ns = now_ns - int(settings.retention_effector_snapshot_seconds) * NANOSECONDS_PER_SECOND
+    # Clamped at 0: a huge retention would otherwise produce a cutoff below
+    # SQLite's int64 range and raise OverflowError every cycle.
+    cutoff_ns = max(0, now_ns - int(settings.retention_effector_snapshot_seconds) * NANOSECONDS_PER_SECOND)
     if dry_run:
         return {
             "cutoff_ns": cutoff_ns,
@@ -29,5 +33,12 @@ async def run_effector_snapshot_retention(*, settings, storage, now_ns: int, dry
             "files_removed": 0,
         }
     expired_paths = await delete_node_artifacts_created_before(storage, cutoff_ns)
-    files_removed = await unlink_artifact_files_off_loop(expired_paths)
+    files_removed = await unlink_artifact_files_off_loop(expired_paths, Path(settings.effector_snapshot_dir))
     return {"cutoff_ns": cutoff_ns, "rows_deleted": len(expired_paths), "files_removed": files_removed}
+
+
+async def delete_node_with_snapshot_files(storage, node_id: str, snapshot_root: Path) -> bool:
+    """Delete a node (rows cascade) and unlink its snapshot files; True if it existed."""
+    deleted, artifact_paths = await delete_node_returning_artifact_paths(storage, node_id)
+    await unlink_artifact_files_off_loop(artifact_paths, snapshot_root)
+    return deleted

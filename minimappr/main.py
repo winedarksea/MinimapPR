@@ -32,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
+from minimappr.effector_snapshot_retention import delete_node_with_snapshot_files
 from minimappr.api.transcript_live_relay import start_transcript_live_relay, stop_transcript_live_relay
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.live import LiveEventHub
@@ -2830,7 +2831,7 @@ async def delete_node(node_id: str, request: Request) -> dict:
                 detail="Node is still active; only offline nodes can be deleted.",
             )
 
-    deleted = await state.storage.delete_node(node_id)
+    deleted = await delete_node_with_snapshot_files(state.storage, node_id, settings.effector_snapshot_dir)
     if not deleted:
         raise HTTPException(status_code=404, detail="Node not found")
 
@@ -3836,7 +3837,8 @@ async def patch_config(request: Request) -> dict:
                 value = dict(raw)
             else:
                 value = str(raw)
-        except (TypeError, ValueError) as exc:
+        # OverflowError: JSON ``Infinity`` for an int key (int(inf)).
+        except (TypeError, ValueError, OverflowError) as exc:
             errors.append(f"{key}: {exc}")
             continue
 

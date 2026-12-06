@@ -10,6 +10,7 @@ import pytest
 
 from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
+from minimappr.effector_snapshot_retention import delete_node_with_snapshot_files
 from minimappr.models import NodeSpec, NodeType
 from minimappr.storage.db import Storage
 
@@ -70,23 +71,65 @@ async def test_housekeeping_expires_old_snapshot_rows_and_files(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
-async def test_retention_continues_past_a_file_that_cannot_be_unlinked(tmp_path: Path) -> None:
+async def test_retention_continues_past_a_file_that_cannot_be_unlinked(tmp_path: Path, monkeypatch) -> None:
     settings = _settings(tmp_path)
     storage = await _storage_with_camera(settings)
     now_ns = time.time_ns()
     old_ns = now_ns - 2 * SNAPSHOT_RETENTION_SECONDS * NANOSECONDS_PER_SECOND
-    # A directory at the artifact path makes unlink raise; the next file must still go.
-    blocked_path = settings.effector_snapshot_dir / "blocked.jpg"
-    blocked_path.mkdir(parents=True)
-    await storage.insert_node_artifact(
-        node_id="cam-1", track_id=None, detection_id=None, path=str(blocked_path), created_ns=old_ns
-    )
+    locked_path = await _write_snapshot(storage, settings, "cam-1", old_ns)
     old_path = await _write_snapshot(storage, settings, "cam-1", old_ns + 1)
+    real_unlink = Path.unlink
+
+    def unlink_refusing_locked(self: Path, *args, **kwargs) -> None:
+        if self.name == locked_path.name:
+            raise PermissionError("locked")
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink_refusing_locked)
 
     summary = await CleanupService(settings=settings, storage=storage).run_housekeeping_cycle(now_ns=now_ns)
 
     assert summary["effector_snapshots"]["rows_deleted"] == 2
+    assert summary["effector_snapshots"]["files_removed"] == 1
+    assert locked_path.exists()
     assert not old_path.exists()
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_retention_leaves_files_outside_the_snapshot_root(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    storage = await _storage_with_camera(settings)
+    now_ns = time.time_ns()
+    outside_path = tmp_path / "outside.jpg"
+    outside_path.write_bytes(b"keep")
+    await storage.insert_node_artifact(
+        node_id="cam-1",
+        track_id=None,
+        detection_id=None,
+        path=str(outside_path),
+        created_ns=now_ns - 2 * SNAPSHOT_RETENTION_SECONDS * NANOSECONDS_PER_SECOND,
+    )
+
+    summary = await CleanupService(settings=settings, storage=storage).run_housekeeping_cycle(now_ns=now_ns)
+
+    assert summary["effector_snapshots"]["rows_deleted"] == 1
+    assert summary["effector_snapshots"]["files_removed"] == 0
+    assert outside_path.exists()
+    await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_huge_retention_setting_does_not_overflow(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    settings.retention_effector_snapshot_seconds = 10**12
+    storage = await _storage_with_camera(settings)
+    snapshot_path = await _write_snapshot(storage, settings, "cam-1", 1)
+
+    summary = await CleanupService(settings=settings, storage=storage).run_housekeeping_cycle()
+
+    assert summary["effector_snapshots"] == {"cutoff_ns": 0, "rows_deleted": 0, "files_removed": 0}
+    assert snapshot_path.exists()
     await storage.close()
 
 
@@ -102,11 +145,12 @@ async def test_delete_node_unlinks_its_snapshot_files(tmp_path: Path) -> None:
     deleted_node_path = await _write_snapshot(storage, settings, "cam-del", now_ns)
     kept_node_path = await _write_snapshot(storage, settings, "cam-keep", now_ns)
 
-    assert await storage.delete_node("cam-del") is True
+    assert await delete_node_with_snapshot_files(storage, "cam-del", settings.effector_snapshot_dir) is True
 
     assert not deleted_node_path.exists()
     assert kept_node_path.exists()
     assert await storage.list_node_artifacts(node_id="cam-del") == []
+    assert await delete_node_with_snapshot_files(storage, "cam-del", settings.effector_snapshot_dir) is False
     await storage.close()
 
 

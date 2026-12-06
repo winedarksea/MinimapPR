@@ -109,3 +109,14 @@ def test_shipped_stt_defaults_do_not_trip_the_buffer_clamp(monkeypatch, caplog) 
     )
     assert span <= settings.max_sensor_buffer_seconds
     assert not [r for r in caplog.records if "clamping stt_max_utterance_seconds" in r.message]
+
+
+def test_patch_infinity_for_int_key_is_rejected(monkeypatch, tmp_path):
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch(
+            "/api/v1/config",
+            content=b'{"retention_effector_snapshot_seconds": Infinity}',
+            headers={"content-type": "application/json"},
+        )
+        assert resp.status_code == 422

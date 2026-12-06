@@ -129,6 +129,29 @@ class TestDeleteNodeEndpoint:
             listed = {n["id"] for n in client.get("/api/v1/nodes").json()}
             assert "live-node" in listed
 
+    def test_delete_unlinks_snapshot_files(self, monkeypatch, tmp_path):
+        db_path = _configure_env(monkeypatch, tmp_path)
+        snapshot_dir = tmp_path / "effector_snapshots"
+        monkeypatch.setenv("MINIMAPPR_EFFECTOR_SNAPSHOT_DIR", str(snapshot_dir))
+        stale_ns = time.time_ns() - 120 * 1_000_000_000
+        _seed_node(db_path, "stale-cam", stale_ns)
+        snapshot_dir.mkdir()
+        snapshot_path = snapshot_dir / "stale-cam-1.jpg"
+        snapshot_path.write_bytes(b"jpeg")
+
+        async def _seed_artifact() -> None:
+            storage = Storage(db_path)
+            await storage.initialize()
+            await storage.insert_node_artifact(
+                node_id="stale-cam", track_id=None, detection_id=None, path=str(snapshot_path), created_ns=stale_ns
+            )
+            await storage.close()
+
+        asyncio.run(_seed_artifact())
+        with TestClient(app) as client:
+            assert client.delete("/api/v1/nodes/stale-cam").status_code == 200
+        assert not snapshot_path.exists()
+
     def test_unknown_node_returns_404(self, monkeypatch, tmp_path):
         _configure_env(monkeypatch, tmp_path)
         with TestClient(app) as client:

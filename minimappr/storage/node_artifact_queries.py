@@ -10,9 +10,11 @@ storage writer.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import logging
 from collections.abc import Sequence
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # Superseded by ``node_artifacts`` in the nodes+effectors merge; its rows were
 # copied across by ``Storage._migrate_effectors_into_nodes`` before the rename.
@@ -64,23 +66,31 @@ async def drop_legacy_effector_artifacts_backup(storage) -> None:
     await db.execute(f"DROP TABLE IF EXISTS {LEGACY_EFFECTOR_ARTIFACTS_BACKUP_TABLE}")
 
 
-def unlink_artifact_files(paths: Sequence[str]) -> int:
-    """Unlink each path; returns how many existed and were removed.
+def unlink_artifact_files(paths: Sequence[str], snapshot_root: Path) -> int:
+    """Unlink each path inside ``snapshot_root``; returns how many were removed.
 
-    OSError is suppressed per file: one unreadable/locked file must not stall
-    the rest of the pass (its row is already gone either way).
+    Paths come from DB rows, so a row pointing outside the snapshot root is
+    skipped (same containment rule as the artifact download endpoint). OSError
+    is suppressed per file: one locked file must not stall the rest of the pass
+    (its row is already gone either way).
     """
+    resolved_root = snapshot_root.resolve()
     removed = 0
     for path in paths:
-        with contextlib.suppress(OSError):
-            candidate = Path(path)
+        try:
+            candidate = Path(path).resolve()
+            if not candidate.is_relative_to(resolved_root):
+                logger.warning("node artifact %s is outside %s; file left in place", candidate, resolved_root)
+                continue
             if candidate.is_file():
                 candidate.unlink()
                 removed += 1
+        except OSError as exc:
+            logger.warning("node artifact %s could not be removed: %s", path, exc)
     return removed
 
 
-async def unlink_artifact_files_off_loop(paths: Sequence[str]) -> int:
+async def unlink_artifact_files_off_loop(paths: Sequence[str], snapshot_root: Path) -> int:
     if not paths:
         return 0
-    return await asyncio.to_thread(unlink_artifact_files, list(paths))
+    return await asyncio.to_thread(unlink_artifact_files, list(paths), snapshot_root)
