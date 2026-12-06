@@ -262,7 +262,10 @@ def test_degraded_scenes_remain_finite_and_do_not_claim_high_confidence(fault_kw
     assert np.all(np.isfinite(np.asarray(result.position_m)))
     assert np.all(np.isfinite(covariance))
     assert np.min(np.linalg.eigvalsh(covariance)) >= -1e-9
-    assert result.confidence < 0.20
+    # Was < 0.20 when GCC-PHAT pair quality was the raw peak (capped at
+    # 1/interp = 0.25); with the Rust peak-to-sidelobe ratio (~0.55 ceiling)
+    # the bound is the cascade refine gate: a degraded fix must not skip it.
+    assert result.confidence < LocalizationDispatcher().refine_confidence_threshold
 
 
 def test_missing_cross_node_audio_cannot_produce_a_precise_fix() -> None:

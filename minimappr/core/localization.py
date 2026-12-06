@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
 
+from minimappr.core.gcc_phat_quality import gcc_phat_search_lag_count, peak_to_sidelobe_quality
 from minimappr.core.localization_band_policy import (
     LocalizationBandPolicy,
     normalize_band_hz,
@@ -138,7 +139,11 @@ def gcc_phat(
     band_hz: tuple[float, float] | None = None,
     phat_beta: float | None = None,
 ) -> tuple[float, float]:
-    """``band_hz`` masks the whitened cross-spectrum to that band (a 0 ceiling
+    """Return ``(tau_s, quality)``; ``quality`` is the Rust peak-to-sidelobe
+    ratio (``gcc_phat_quality``), not the raw peak, which an ``interp``-times
+    upsampled IFFT caps at ``1 / interp``.
+
+    ``band_hz`` masks the whitened cross-spectrum to that band (a 0 ceiling
     is Nyquist), mirroring the Rust ``bin_in_band``; ``None`` keeps every bin.
     ``phat_beta`` is the PHAT-beta whitening exponent (``None`` = plain PHAT)."""
     n = signal.size + reference_signal.size
@@ -166,10 +171,14 @@ def gcc_phat(
         kept_magnitudes = kept_magnitudes[kept_magnitudes > 0.0]
         if kept_magnitudes.size and float(np.sum(kept_magnitudes)) > 0.0:
             whitened = whitened * (kept_magnitudes.size / float(np.sum(kept_magnitudes)))
+    if interp > 1 and n % 2 == 0:
+        # Zero-padding upsample: the original Nyquist bin becomes an interior
+        # bin, so split it across its two mirror bins as Rust
+        # ``zero_pad_hermitian_spectrum`` does (else it counts twice).
+        whitened[-1] *= 0.5
     cross_corr = np.fft.irfft(whitened, n=interp * n)
 
-    max_shift = int(interp * sample_rate_hz * max_tau_s)
-    max_shift = max(1, min(max_shift, cross_corr.size // 2))
+    max_shift = gcc_phat_search_lag_count(max_tau_s, sample_rate_hz, interp, cross_corr.size)
 
     cross_corr = np.concatenate((cross_corr[-max_shift:], cross_corr[: max_shift + 1]))
     magnitudes = np.abs(cross_corr)
@@ -202,8 +211,7 @@ def gcc_phat(
         if phase_tau is not None and abs(phase_tau - tau) < 1.0 / sample_rate_hz:
             tau = phase_tau
 
-    peak = float(magnitudes[peak_index])
-    return tau, peak
+    return tau, peak_to_sidelobe_quality(magnitudes)
 
 
 @dataclass(slots=True)
@@ -419,7 +427,7 @@ class LocalizationEngine:
         tdoa_s: dict[str, float] = {}
         pair_weights: dict[str, float] = {}
         pair_timing_uncertainty_s: dict[str, float] = {}
-        peaks: list[float] = []
+        pair_qualities: list[float] = []
         meas_ids: list[str] = []
 
         for sensor_id in sensor_ids:
@@ -444,7 +452,7 @@ class LocalizationEngine:
                 effective_max_tau_s = max(self.max_tau_s, float(self.cross_node_max_tau_s), pair_physical_max_tau_s)
             front_end = pair_front_ends.pair_front_end(sensor_id, reference_sensor) if pair_front_ends else None
             taper_fraction = front_end.taper_fraction if front_end is not None else None
-            tau_s, peak = gcc_phat(
+            tau_s, pair_quality = gcc_phat(
                 signal=tukey_taper(sensor_windows[sensor_id], taper_fraction),
                 reference_signal=tukey_taper(reference_signal, taper_fraction),
                 sample_rate_hz=sample_rate_hz,
@@ -453,7 +461,7 @@ class LocalizationEngine:
                 band_hz=front_end.band_hz if front_end is not None else None,
                 phat_beta=front_end.phat_beta if front_end is not None else None,
             )
-            if not np.isfinite(tau_s) or not np.isfinite(peak):
+            if not np.isfinite(tau_s) or not np.isfinite(pair_quality):
                 raise LocalizationError(f"Non-finite GCC-PHAT output for sensor {sensor_id}")
             if is_cross_node:
                 pair_stats.cross_node_pairs_measured += 1
@@ -468,7 +476,7 @@ class LocalizationEngine:
                     reference_time_std_seconds=reference_time_std_s,
                 )
             )
-            peaks.append(peak)
+            pair_qualities.append(pair_quality)
             meas_ids.append(sensor_id)
 
         if len(meas_ids) < 2:
@@ -521,8 +529,8 @@ class LocalizationEngine:
         confidence_rmse_s = float(np.sqrt(np.mean(np.square(expected_pair_timing_error_s))))
         tau_scale = max(max(abs(v) for v in tdoa_s.values()), 1e-5)
         confidence = max(0.0, min(1.0, 1.0 - (confidence_rmse_s / tau_scale)))
-        if peaks:
-            confidence *= float(np.clip(np.mean(peaks), 0.0, 1.0))
+        if pair_qualities:
+            confidence *= float(np.clip(np.mean(pair_qualities), 0.0, 1.0))
 
         gdop = self._gdop_2d(
             position=position,

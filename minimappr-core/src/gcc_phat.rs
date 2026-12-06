@@ -819,3 +819,7 @@ mod tests {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "gcc_phat_quality_parity_tests.rs"]
+mod gcc_phat_quality_parity_tests;

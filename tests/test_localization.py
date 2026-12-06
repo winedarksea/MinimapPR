@@ -409,6 +409,8 @@ def test_bearing_observed_obs_floor_rescues_compact_range_refined_confidence() -
     assert legacy.range_projection_mode == "range_refined"
     # Same geometry, same solve — only the confidence formula differs.
     np.testing.assert_allclose(floored.position_m, legacy.position_m)
-    assert legacy.confidence < 0.1  # the legacy crushing
+    # The legacy crushing, relative so it does not depend on the GCC-PHAT
+    # pair-quality scale (obs_factor alone cuts confidence to ~0.32x here).
+    assert legacy.confidence < 0.4 * floored.confidence
     assert floored.confidence > 0.2
     assert floored.confidence >= legacy.confidence
