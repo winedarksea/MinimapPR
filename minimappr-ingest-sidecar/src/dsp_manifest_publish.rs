@@ -300,6 +300,15 @@ pub(crate) fn source_manifest_was_persisted(manifest: &DspManifest) -> bool {
     manifest.raw_payload.is_none()
 }
 
+/// Moves the in-memory upload body out of `manifest`, leaving the empty
+/// memory-path marker. The body (up to the HTTP limit) is only needed for
+/// decode; leaving it on the manifest would copy it into every gap segment.
+pub(crate) fn take_in_memory_payload(manifest: &mut DspManifest) -> Option<Vec<u8>> {
+    let payload = manifest.raw_payload.take()?;
+    manifest.raw_payload = Some(Vec::new());
+    Some(payload)
+}
+
 pub(crate) fn render_coverage_json(
     channel_coverage: &[Option<AudioCoverageStats>],
     active_channels: &[usize],

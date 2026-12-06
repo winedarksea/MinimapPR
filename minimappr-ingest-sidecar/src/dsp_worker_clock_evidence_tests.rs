@@ -34,6 +34,19 @@ fn push_string(payload: &mut Vec<u8>, value: &str) {
 /// MMB2 upload (no diagnostics sections) of sample-contiguous frames, each
 /// with its own packet timestamp: the format `minimappr/sim/binary_ingest_encoder.py` writes.
 fn mmb2_upload(node: &FixtureNode, frame_start_times_ns: &[u64]) -> Vec<u8> {
+    let contiguous_sample_starts: Vec<u64> = (0..frame_start_times_ns.len())
+        .map(|frame_index| (frame_index * FIXTURE_FRAME_SAMPLES) as u64)
+        .collect();
+    mmb2_upload_with_sample_starts(node, frame_start_times_ns, &contiguous_sample_starts)
+}
+
+/// `mmb2_upload` with caller-chosen frame sample indices, so a test can put
+/// capture gaps (new decode segments) inside one upload.
+pub(super) fn mmb2_upload_with_sample_starts(
+    node: &FixtureNode,
+    frame_start_times_ns: &[u64],
+    frame_start_sample_indices: &[u64],
+) -> Vec<u8> {
     let channel_count = node.channel_count();
     let mut payload = b"MMB2".to_vec();
     payload.extend_from_slice(&[2, 1]);
@@ -63,7 +76,7 @@ fn mmb2_upload(node: &FixtureNode, frame_start_times_ns: &[u64]) -> Vec<u8> {
     payload.extend_from_slice(&BOOT_SESSION.to_le_bytes());
     let mut noise_state = 0x0bad_5eed_u32;
     for (frame_index, start_time_ns) in frame_start_times_ns.iter().copied().enumerate() {
-        let start_sample_index = (frame_index * FIXTURE_FRAME_SAMPLES) as u64;
+        let start_sample_index = frame_start_sample_indices[frame_index];
         let end_sample_index = start_sample_index + FIXTURE_FRAME_SAMPLES as u64;
         payload.extend_from_slice(&start_time_ns.to_le_bytes());
         payload.extend_from_slice(&(start_time_ns + FIXTURE_FRAME_DURATION_NS).to_le_bytes());
@@ -87,7 +100,7 @@ fn mmb2_upload(node: &FixtureNode, frame_start_times_ns: &[u64]) -> Vec<u8> {
     payload
 }
 
-fn replace_raw_payload(manifest: &mut DspManifest, raw_payload: Vec<u8>) {
+pub(super) fn replace_raw_payload(manifest: &mut DspManifest, raw_payload: Vec<u8>) {
     manifest.source_handles[0].payload_length_bytes = raw_payload.len() as u64;
     manifest.raw_payload = Some(raw_payload);
 }
@@ -308,4 +321,45 @@ async fn a_residual_over_the_hard_limit_drops_only_that_nodes_cross_node_pairs()
         );
     }
     assert!(solves_with_both_nodes_active > 0);
+}
+
+#[tokio::test]
+async fn gap_segments_of_one_upload_do_not_each_copy_the_upload_body() {
+    const GAP_FRAMES: [usize; 2] = [10, 20];
+    let mut harness = RaceHarness::new(race_config(false)).await;
+    let node = FixtureNode::tetra("tetra-gaps", [0.0, 0.0, 1.5]);
+    let source = CoherentPointSource::new([5.0, 5.0, 1.5], 1);
+    let mut manifest = fixture_frame_manifest(
+        harness.storage_root(),
+        &node,
+        0,
+        &source,
+        &FixtureClusterGeometry::AutomaticGps,
+    )
+    .await;
+    let frame_start_times_ns: Vec<u64> = (0..UPLOAD_FRAME_COUNT)
+        .map(|frame_index| {
+            UPLOAD_FIRST_FRAME_TIME_NS + frame_index as u64 * FIXTURE_FRAME_DURATION_NS
+        })
+        .collect();
+    // Skipping one frame of samples at each gap frame starts a new segment.
+    let frame_start_sample_indices: Vec<u64> = (0..UPLOAD_FRAME_COUNT)
+        .map(|frame_index| {
+            let skipped_frames = GAP_FRAMES.iter().filter(|gap| frame_index >= **gap).count();
+            ((frame_index + skipped_frames) * FIXTURE_FRAME_SAMPLES) as u64
+        })
+        .collect();
+    replace_raw_payload(
+        &mut manifest,
+        mmb2_upload_with_sample_starts(&node, &frame_start_times_ns, &frame_start_sample_indices),
+    );
+
+    let segments = harness.prepare_owned_segments(manifest).await;
+    assert_eq!(segments.len(), GAP_FRAMES.len() + 1);
+    for segment in &segments {
+        // Empty memory-path marker: decoded once, never carried per segment,
+        // and still not mistaken for a persisted manifest.
+        assert_eq!(segment.manifest.raw_payload.as_deref(), Some(&[][..]));
+        assert!(!source_manifest_was_persisted(&segment.manifest));
+    }
 }

@@ -103,6 +103,16 @@ impl RaceHarness {
         self.worker.process_batch_inline(manifests).await;
     }
 
+    pub(super) async fn prepare_owned_segments(
+        &mut self,
+        manifest: DspManifest,
+    ) -> Vec<OwnedManifestAudio> {
+        self.worker
+            .prepare_owned_manifest_audio(manifest)
+            .await
+            .unwrap_or_default()
+    }
+
     pub(super) fn storage_root(&self) -> &std::path::Path {
         self._tmp.path()
     }

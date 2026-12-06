@@ -62,7 +62,7 @@ impl DspWorker {
         {
             return None;
         }
-        let raw_payload = if let Some(bytes) = manifest.raw_payload.clone() {
+        let raw_payload = if let Some(bytes) = take_in_memory_payload(&mut manifest) {
             bytes
         } else {
             warn!(
