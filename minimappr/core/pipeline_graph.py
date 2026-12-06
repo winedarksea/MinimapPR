@@ -335,7 +335,15 @@ def build_pipeline_graph(
                 id=ptz_id, stage=PipelineStageKind.SOURCE, column="sources", lane=node_id,
                 title=f"{node_id} PTZ", subtitle="video / effector", modality="video",
                 enabled=True, node_type=node_type,
-                params=[_param("Capability", "ptz_camera")],
+                params=[
+                    _param("Capability", "ptz_camera"),
+                    _param(
+                        "Snapshot retention",
+                        int(settings.retention_effector_snapshot_seconds),
+                        "retention_effector_snapshot_seconds",
+                        suffix=" s",
+                    ),
+                ],
                 status=PipelineStageStatus(health="idle" if fusion_available else "unknown"),
                 link=lane_link,
             )

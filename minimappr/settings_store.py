@@ -62,6 +62,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "retention_drone_audio_seconds": int,
     "retention_alert_audio_seconds": int,
     "retention_detection_metadata_seconds": int,
+    "retention_effector_snapshot_seconds": int,
     "omni_scan_enabled": bool,
     "omni_scan_interval_seconds": float,
     "omni_scan_window_seconds": float,

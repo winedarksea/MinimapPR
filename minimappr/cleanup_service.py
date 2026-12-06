@@ -21,6 +21,7 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
     migrate_retention_rules_for_birdnet_v3,
 )
 # --- end Field Mode W3-birdnet-cutover ---
+from minimappr.effector_snapshot_retention import run_effector_snapshot_retention
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
 
@@ -267,6 +268,9 @@ class CleanupService:
         except Exception as exc:  # noqa: BLE001 - one bad row must not skip SQLite maintenance
             logger.exception("recording-objects retention failed")
             recording_objects_summary = {"error": f"{type(exc).__name__}: {exc}"}
+        effector_snapshot_summary = await run_effector_snapshot_retention(
+            settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
+        )
         sqlite_maintenance_due = self._sqlite_maintenance_due(
             effective_now_ns,
             force=force_sqlite_maintenance,
@@ -283,6 +287,7 @@ class CleanupService:
             "retention_cleanup": retention_summary,
             "transcripts_deleted": transcripts_deleted,
             "recording_objects": recording_objects_summary,
+            "effector_snapshots": effector_snapshot_summary,
             "sqlite_maintenance": maintenance_summary,
             "sqlite_maintenance_due": sqlite_maintenance_due,
             "sqlite_maintenance_interval_seconds": self._settings.sqlite_maintenance_interval_seconds,
@@ -313,6 +318,7 @@ class CleanupService:
             training_dataset_summary,
             spool_summary,
             raw_recording_summary,
+            effector_snapshot_summary,
             cache_summaries,
         ) = await asyncio.gather(
             _remove_tree_async(self._settings.snippet_dir, dry_run=dry_run),
@@ -321,6 +327,7 @@ class CleanupService:
             _remove_tree_async(self._settings.training_dataset_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.ingest_spool_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.object_recording_raw_root_dir, dry_run=dry_run),
+            _remove_tree_async(self._settings.effector_snapshot_dir, dry_run=dry_run),
             _remove_known_runtime_cache_paths(dry_run=dry_run),
         )
         return {
@@ -338,6 +345,7 @@ class CleanupService:
             "training_dataset_dir": training_dataset_summary,
             "spool_dir": spool_summary,
             "recording_raw_root_dir": raw_recording_summary,
+            "effector_snapshot_dir": effector_snapshot_summary,
             "cache_paths": cache_summaries,
         }
 

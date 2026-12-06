@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
 from minimappr.cleanup_policy import CleanupPolicy
+from minimappr.storage import node_artifact_queries
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
@@ -664,6 +665,7 @@ class Storage(
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
         await self._migrate_effectors_into_nodes()
+        await node_artifact_queries.drop_legacy_effector_artifacts_backup(self)
         await db.commit()
 
     async def _open_connection(self) -> None:
@@ -3728,12 +3730,13 @@ class Storage(
         With ``PRAGMA foreign_keys=ON`` this cascades to ``observations``,
         ``environment`` and ``bit_reports`` and NULLs ``detections.source_node_id``.
         Returns True if the node row existed.
+
+        Also unlinks the node's ``node_artifacts`` files (effector snapshots),
+        which the row cascade alone would orphan on disk.
         """
-        db = self._require_db()
-        async with self._write_guard():
-            cursor = await db.execute("DELETE FROM nodes WHERE id = ?", (node_id,))
-            await self._commit_if_needed(db)
-            return cursor.rowcount > 0
+        deleted, artifact_paths = await node_artifact_queries.delete_node_returning_artifact_paths(self, node_id)
+        await node_artifact_queries.unlink_artifact_files_off_loop(artifact_paths)
+        return deleted
 
     async def recent_alert_count(self, since_ns: int) -> int:
         db = self._require_db()
