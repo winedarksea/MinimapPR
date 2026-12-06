@@ -445,6 +445,7 @@ class TestSessionUpsertKeepsGroundTruth:
         db_path = tmp_path / "gt-upsert.db"
         artifact_dir = tmp_path / "artifacts" / f"{SESSION_ID}_calibration"
         manifest_path = _write_fake_artifact_dir(artifact_dir)
+        final_dir = tmp_path / "final"
 
         def _record(**overrides) -> CaptureSessionRecord:
             fields = dict(
@@ -467,6 +468,64 @@ class TestSessionUpsertKeepsGroundTruth:
             fields.update(overrides)
             return CaptureSessionRecord(**fields)
 
+        # Every persisted column gets a distinct non-default value on the final save,
+        # so a wrong SET target or bind index shows up in the full-row comparison.
+        final_record = _record(
+            state=CaptureState.FAILED,
+            stream_key="calibration-final",
+            range_lease_id="lease-final",
+            start_time_ns=2_000,
+            end_time_ns=9_000,
+            first_frame_pts_ns=3_000,
+            work_dir=final_dir / "work",
+            video_path=final_dir / "video.mp4",
+            ambix_path=final_dir / "ambix.wav",
+            iamf_path=final_dir / "scene.iamf",
+            object_path=final_dir / "object.wav",
+            visual_path=final_dir / "visual.mp4",
+            youtube_path=final_dir / "youtube.mp4",
+            error="render boom",
+            created_ns=4_000,
+            capture_kind="calibration",
+            calibration_manifest_path=final_dir / "calibration_manifest.json",
+            raw_store_path=final_dir / "raw",
+            render_status={"mp4": "failed", "iamf": "ok"},
+            manifest_path=final_dir / "session_manifest.json",
+            object_count=3,
+            render_backend="numpy",
+            render_errors={"mp4": "render boom"},
+            stop_reason="duration_cap",
+            render_audio_source="raw_store",
+        )
+        expected_row = {
+            "session_id": SESSION_ID,
+            "state": CaptureState.FAILED.value,
+            "stream_key": "calibration-final",
+            "range_lease_id": "lease-final",
+            "start_time_ns": 2_000,
+            "end_time_ns": 9_000,
+            "first_frame_pts_ns": 3_000,
+            "work_dir": str(final_dir / "work"),
+            "video_path": str(final_dir / "video.mp4"),
+            "ambix_path": str(final_dir / "ambix.wav"),
+            "iamf_path": str(final_dir / "scene.iamf"),
+            "object_path": str(final_dir / "object.wav"),
+            "visual_path": str(final_dir / "visual.mp4"),
+            "youtube_path": str(final_dir / "youtube.mp4"),
+            "error": "render boom",
+            "created_ns": 4_000,
+            "capture_kind": "calibration",
+            "calibration_manifest_path": str(final_dir / "calibration_manifest.json"),
+            "raw_store_path": str(final_dir / "raw"),
+            "render_status_json": json.dumps({"mp4": "failed", "iamf": "ok"}, sort_keys=True),
+            "manifest_path": str(final_dir / "session_manifest.json"),
+            "object_count": 3,
+            "render_backend": "numpy",
+            "render_errors_json": json.dumps({"mp4": "render boom"}, sort_keys=True),
+            "stop_reason": "duration_cap",
+            "render_audio_source": "raw_store",
+        }
+
         async def _exercise() -> None:
             storage = Storage(db_path)
             await storage.initialize()
@@ -487,26 +546,13 @@ class TestSessionUpsertKeepsGroundTruth:
                 await storage.upsert_capture_session(
                     _record(state=CaptureState.PROCESSING, end_time_ns=9_000)
                 )
-                await storage.upsert_capture_session(
-                    _record(
-                        state=CaptureState.FAILED,
-                        end_time_ns=9_000,
-                        error="render boom",
-                        render_status={"mp4": "failed"},
-                        object_count=3,
-                    )
-                )
+                await storage.upsert_capture_session(final_record)
 
                 events = await storage.list_calibration_ground_truth(SESSION_ID)
                 assert [event["label"] for event in events] == ["drone"]
 
                 session_row = await storage.get_capture_session(SESSION_ID)
-                assert session_row is not None
-                assert session_row["state"] == CaptureState.FAILED.value
-                assert session_row["end_time_ns"] == 9_000
-                assert session_row["error"] == "render boom"
-                assert session_row["object_count"] == 3
-                assert session_row["capture_kind"] == "calibration"
+                assert session_row == expected_row
             finally:
                 await storage.close()
 
