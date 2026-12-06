@@ -701,8 +701,13 @@ class IngestProcessor:
             time_quality=frame.time_quality.value,
         )
 
-        # Same decision as the sidecar's localization_trigger_noise_floor_relative_*
-        # (shared core semantics, parity goldens). Intentional differences: the
+        # Same relative-trigger math as the sidecar's localization_trigger_noise_floor_relative_*
+        # (shared core semantics, parity goldens), but NOT the same default: the
+        # sidecar's is on, this path's (trigger_noise_floor_relative_enabled) is
+        # off, so by default direct ingest admits on absolute trigger_rms only and
+        # misses faint calls the sidecar admits. Turning it on was measured to
+        # raise rain false triggers (offline steady 28/h -> 77/h, wave 4), so it
+        # stays off until that is addressed. Other intentional differences: the
         # floor here follows each 20 ms frame, the sidecar's each upload segment
         # (finer: admits sub-upload chips, costs more rain triggers); floor
         # time constants come from Settings (sidecar: core defaults, equal
