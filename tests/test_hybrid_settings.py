@@ -839,7 +839,7 @@ async def _reconstruct_expected_classification_signal(
         raise AssertionError(f"Unsupported classification path: {classification_path}")
 
     if fusion.classification_preprocessor is not None:
-        expected_signal = fusion.classification_preprocessor.process(
+        expected_signal = fusion.classification_preprocessor.process_window(
             expected_signal,
             sample_rate_hz,
         )
@@ -1421,8 +1421,8 @@ def test_birdnet_hybrid_production_localization_band_configured_for_bird_frequen
     t = np.linspace(0.0, 0.5, int(0.5 * sample_rate_hz), endpoint=False, dtype=np.float32)
     below_floor = np.sin(2 * np.pi * 60.0 * t)
     in_band = np.sin(2 * np.pi * 1000.0 * t)
-    filtered_low = np.asarray(preprocessor.process(below_floor, sample_rate_hz), dtype=np.float32)
-    filtered_inb = np.asarray(preprocessor.process(in_band, sample_rate_hz), dtype=np.float32)
+    filtered_low = np.asarray(preprocessor.process_window(below_floor, sample_rate_hz), dtype=np.float32)
+    filtered_inb = np.asarray(preprocessor.process_window(in_band, sample_rate_hz), dtype=np.float32)
     assert rms(filtered_low) < rms(below_floor) * 0.10
     assert rms(filtered_inb) > rms(in_band) * 0.70
 

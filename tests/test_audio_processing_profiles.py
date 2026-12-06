@@ -161,6 +161,6 @@ def test_default_localization_band_rejects_rumble_and_keeps_the_bird_band() -> N
     def _rms(signal: np.ndarray) -> float:
         return float(np.sqrt(np.mean(np.asarray(signal, dtype=np.float32) ** 2)))
 
-    assert _rms(preprocessor.process(rumble, sample_rate_hz)) < 0.10 * _rms(rumble)
-    assert _rms(preprocessor.process(in_band, sample_rate_hz)) > 0.70 * _rms(in_band)
-    assert _rms(preprocessor.process(bird_call, sample_rate_hz)) > 0.70 * _rms(bird_call)
+    assert _rms(preprocessor.process_window(rumble, sample_rate_hz)) < 0.10 * _rms(rumble)
+    assert _rms(preprocessor.process_window(in_band, sample_rate_hz)) > 0.70 * _rms(in_band)
+    assert _rms(preprocessor.process_window(bird_call, sample_rate_hz)) > 0.70 * _rms(bird_call)

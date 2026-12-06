@@ -40,6 +40,12 @@ class AudioProcessingChain(AudioPreprocessor):
             output = stage.process(output, sample_rate_hz, node_id=node_id, channel_idx=channel_idx)
         return output
 
+    def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        output = np.asarray(samples, dtype=np.float32)
+        for stage in self.stages:
+            output = stage.process_window(output, sample_rate_hz, node_id=node_id, channel_idx=channel_idx)
+        return output
+
     def reset(self) -> None:
         for stage in self.stages:
             reset = getattr(stage, "reset", None)

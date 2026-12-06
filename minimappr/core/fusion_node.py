@@ -1823,8 +1823,10 @@ class FusionNode:
 
         localization_windows = selected_windows
         if self.localization_preprocessor is not None:
+            # Each sensor window is isolated audio: filter from zero state so no
+            # sensor inherits another's (or an older window's) biquad memory.
             localization_windows = {
-                sensor_id: self.localization_preprocessor.process(window, candidate.sample_rate_hz)
+                sensor_id: self.localization_preprocessor.process_window(window, candidate.sample_rate_hz)
                 for sensor_id, window in selected_windows.items()
             }
 

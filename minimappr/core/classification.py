@@ -375,7 +375,7 @@ class ClassificationOrchestrator:
     ) -> np.ndarray:
         if self._classification_preprocessor is None:
             return signal
-        return self._classification_preprocessor.process(signal, sample_rate_hz)
+        return self._classification_preprocessor.process_window(signal, sample_rate_hz)
 
     async def _classify_omni_candidate(
         self,

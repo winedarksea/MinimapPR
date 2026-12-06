@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.signal import butter, sosfilt
+from scipy.signal import butter, sosfilt, sosfilt_zi
 
 from minimappr.audio_processing.levels import apply_bounded_rms_gain
 from minimappr.interfaces import AudioPreprocessor
@@ -15,13 +15,42 @@ def _clamp_cutoff(cutoff_hz: float, sample_rate_hz: int) -> float:
     return float(min(max(cutoff_hz, 1.0), 0.5 * sample_rate_hz * 0.95))
 
 
+class _StatelessStage:
+    """Stages with no inter-call memory: a window is processed like any call."""
+
+    __slots__ = ()
+
+    def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        return self.process(samples, sample_rate_hz, node_id=node_id, channel_idx=channel_idx)
+
+
 @dataclass(slots=True)
 class _CausalButterworthStage(AudioPreprocessor):
+    """Causal SOS filter with two entry points.
+
+    ``process`` streams: per-channel biquad memory carries across calls, so it is
+    only correct for contiguous audio of one channel. ``process_window`` filters
+    an isolated window and never reads or writes stored state, so its output
+    depends on the window alone (the Rust sidecar likewise discards biquad
+    memory on a non-contiguous segment). It starts at the filter's steady state
+    for the window's first sample rather than literal zeros: zero memory turns
+    that first sample into a step whose ringing is identical on every sensor at
+    lag 0, which pulls GCC-PHAT toward zero delay (measured: localization of the
+    house-finch fixture fails with zero state, passes with this).
+    """
+
     order: int = 4
     _state: dict[int, np.ndarray] = field(default_factory=dict)
     _sample_rate_hz: int | None = None
 
-    def _filter(self, samples: np.ndarray, sample_rate_hz: int, channel_idx: int, sos: np.ndarray) -> np.ndarray:
+    def _design_sos(self, sample_rate_hz: int) -> np.ndarray | None:
+        raise NotImplementedError
+
+    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        del node_id
+        sos = self._design_sos(sample_rate_hz) if samples.size >= 16 else None
+        if sos is None:
+            return samples
         if self._sample_rate_hz != sample_rate_hz:
             self.reset()
             self._sample_rate_hz = sample_rate_hz
@@ -33,6 +62,16 @@ class _CausalButterworthStage(AudioPreprocessor):
         self._state[channel_idx] = final_state
         return output.astype(np.float32)
 
+    def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        del node_id, channel_idx
+        sos = self._design_sos(sample_rate_hz) if samples.size >= 16 else None
+        if sos is None:
+            return samples
+        samples64 = samples.astype(np.float64, copy=False)
+        # sosfilt_zi is the unit-step steady state; scaling by x[0] is the
+        # memory of a filter that had seen x[0] forever (no onset step).
+        return sosfilt(sos, samples64, zi=sosfilt_zi(sos) * samples64[0])[0].astype(np.float32)
+
     def reset(self) -> None:
         self._state.clear()
         self._sample_rate_hz = None
@@ -42,26 +81,22 @@ class _CausalButterworthStage(AudioPreprocessor):
 class HighpassFilterStage(_CausalButterworthStage):
     cutoff_hz: float = 50.0
 
-    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
-        del node_id
-        if self.cutoff_hz <= 0.0 or samples.size < 16:
-            return samples
+    def _design_sos(self, sample_rate_hz: int) -> np.ndarray | None:
+        if self.cutoff_hz <= 0.0:
+            return None
         cutoff = _clamp_cutoff(self.cutoff_hz, sample_rate_hz)
-        sos = butter(self.order, cutoff, btype="highpass", fs=sample_rate_hz, output="sos")
-        return self._filter(samples, sample_rate_hz, channel_idx, sos)
+        return butter(self.order, cutoff, btype="highpass", fs=sample_rate_hz, output="sos")
 
 
 @dataclass(slots=True)
 class LowpassFilterStage(_CausalButterworthStage):
     cutoff_hz: float = 0.0
 
-    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
-        del node_id
-        if self.cutoff_hz <= 0.0 or samples.size < 16:
-            return samples
+    def _design_sos(self, sample_rate_hz: int) -> np.ndarray | None:
+        if self.cutoff_hz <= 0.0:
+            return None
         cutoff = _clamp_cutoff(self.cutoff_hz, sample_rate_hz)
-        sos = butter(self.order, cutoff, btype="lowpass", fs=sample_rate_hz, output="sos")
-        return self._filter(samples, sample_rate_hz, channel_idx, sos)
+        return butter(self.order, cutoff, btype="lowpass", fs=sample_rate_hz, output="sos")
 
 
 @dataclass(slots=True)
@@ -69,22 +104,19 @@ class BandpassFilterStage(_CausalButterworthStage):
     low_hz: float = 50.0
     high_hz: float = 8_000.0
 
-    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
-        del node_id
-        if samples.size < 16:
-            return samples
+    def _design_sos(self, sample_rate_hz: int) -> np.ndarray | None:
         low = _clamp_cutoff(self.low_hz, sample_rate_hz)
         high = _clamp_cutoff(self.high_hz, sample_rate_hz)
         if low >= high:
-            return samples
+            return None
         # Cascaded HP+LP is the canonical Rust wire behavior, including order.
         highpass = butter(self.order, low, btype="highpass", fs=sample_rate_hz, output="sos")
         lowpass = butter(self.order, high, btype="lowpass", fs=sample_rate_hz, output="sos")
-        return self._filter(samples, sample_rate_hz, channel_idx, np.vstack((highpass, lowpass)))
+        return np.vstack((highpass, lowpass))
 
 
 @dataclass(slots=True)
-class GainStage(AudioPreprocessor):
+class GainStage(_StatelessStage, AudioPreprocessor):
     multiplier: float = 1.0
 
     def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
@@ -98,7 +130,7 @@ class GainStage(AudioPreprocessor):
 
 
 @dataclass(slots=True)
-class ChannelGainStage(AudioPreprocessor):
+class ChannelGainStage(_StatelessStage, AudioPreprocessor):
     multipliers_by_channel: tuple[float, ...]
 
     def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
@@ -122,22 +154,37 @@ class DCBlockStage(AudioPreprocessor):
     _previous_input: dict[int, float] = field(default_factory=dict)
     _previous_output: dict[int, float] = field(default_factory=dict)
 
-    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
-        del node_id
-        if samples.size == 0:
-            return samples
+    def _run(self, samples, sample_rate_hz, previous_input, previous_output):
         alpha = float(np.exp(-2.0 * np.pi * self.cutoff_hz / max(sample_rate_hz, 1)))
-        previous_input = self._previous_input.get(channel_idx, 0.0)
-        previous_output = self._previous_output.get(channel_idx, 0.0)
         output = np.empty_like(samples, dtype=np.float32)
         for index, raw_value in enumerate(samples):
             value = float(raw_value)
             filtered = value - previous_input + alpha * previous_output
             output[index] = filtered
             previous_input, previous_output = value, filtered
+        return output, previous_input, previous_output
+
+    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        del node_id
+        if samples.size == 0:
+            return samples
+        output, previous_input, previous_output = self._run(
+            samples,
+            sample_rate_hz,
+            self._previous_input.get(channel_idx, 0.0),
+            self._previous_output.get(channel_idx, 0.0),
+        )
         self._previous_input[channel_idx] = previous_input
         self._previous_output[channel_idx] = previous_output
         return output
+
+    def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        del node_id, channel_idx
+        if samples.size == 0:
+            return samples
+        # Steady state for a constant x[0] input (output already settled to 0),
+        # for the same no-onset-step reason as the Butterworth window path.
+        return self._run(samples, sample_rate_hz, float(samples[0]), 0.0)[0]
 
     def reset(self) -> None:
         self._previous_input.clear()
@@ -145,7 +192,7 @@ class DCBlockStage(AudioPreprocessor):
 
 
 @dataclass(slots=True)
-class MeanCenterStage(AudioPreprocessor):
+class MeanCenterStage(_StatelessStage, AudioPreprocessor):
     def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         del node_id, sample_rate_hz, channel_idx
         if samples.size == 0:
@@ -166,7 +213,7 @@ class DCRemovalStage(MeanCenterStage, metaclass=_DCRemovalCompatibilityMeta):
 
 
 @dataclass(slots=True)
-class BoundedRmsGainStage(AudioPreprocessor):
+class BoundedRmsGainStage(_StatelessStage, AudioPreprocessor):
     target_rms_dbfs: float
     max_gain_db: float
     peak_ceiling_dbfs: float = -1.0
@@ -188,7 +235,7 @@ class BoundedRmsGainStage(AudioPreprocessor):
 
 
 @dataclass(slots=True)
-class NormalizationStage(AudioPreprocessor):
+class NormalizationStage(_StatelessStage, AudioPreprocessor):
     target_level: float = 1.0
     mode: str = "peak"
 
@@ -208,7 +255,7 @@ class NormalizationStage(AudioPreprocessor):
 
 
 @dataclass(slots=True)
-class SpectralGateStage(AudioPreprocessor):
+class SpectralGateStage(_StatelessStage, AudioPreprocessor):
     threshold_factor: float = 1.5
     block_size: int = 1024
     min_gain: float = 0.08
@@ -230,7 +277,7 @@ class SpectralGateStage(AudioPreprocessor):
 
 
 @dataclass(slots=True)
-class PassthroughStage(AudioPreprocessor):
+class PassthroughStage(_StatelessStage, AudioPreprocessor):
     def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         del sample_rate_hz, node_id, channel_idx
         return samples

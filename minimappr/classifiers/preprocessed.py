@@ -18,7 +18,7 @@ class PreprocessedClassifier(AudioClassifier):
     profile_name: str
 
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
-        conditioned = self.preprocessor.process(samples, sample_rate_hz)
+        conditioned = self.preprocessor.process_window(samples, sample_rate_hz)
         return self.classifier.classify(conditioned, sample_rate_hz)
 
     def close(self) -> None:

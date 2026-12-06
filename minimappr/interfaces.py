@@ -474,7 +474,22 @@ class IngestTransport(Protocol):
 
 @runtime_checkable
 class AudioPreprocessor(Protocol):
+    """``process`` streams contiguous audio of one ``channel_idx`` (stateful
+    filters carry memory across calls); ``process_window`` conditions an
+    isolated, non-contiguous window from its own first sample (steady-state
+    init), never reading or writing stored memory."""
+
     def process(
+        self,
+        samples: np.ndarray,
+        sample_rate_hz: int,
+        *,
+        node_id: str | None = None,
+        channel_idx: int = 0,
+    ) -> np.ndarray:
+        ...
+
+    def process_window(
         self,
         samples: np.ndarray,
         sample_rate_hz: int,
