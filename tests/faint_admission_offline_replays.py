@@ -131,6 +131,8 @@ def replay_omni_scans(
             buffer=buffer,
             sink=_sink,
             noise_floor_gate_config=noise_floor_gate_config,
+            # As fusion_node passes it; a no-op here (the registry has no geometry, so the plain mean is kept).
+            high_band_reference_mic_enabled=settings.classifier_render_high_band_reference_mic_enabled,
             # Capture time, so the tracked floor rises between scans as it would live.
             clock=lambda current=buffer: current.scan_end_seconds,
         )

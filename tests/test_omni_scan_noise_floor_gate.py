@@ -22,6 +22,10 @@ SHIPPED_ABSOLUTE_MIN_RMS = 0.001
 ENABLED_CONFIG = OmniScanNoiseFloorGateConfig(enabled=True)
 
 
+def test_gate_config_defaults_to_enabled():
+    assert OmniScanNoiseFloorGateConfig().enabled is True
+
+
 def _quiet_site_channels(seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     return render_background(
@@ -138,7 +142,7 @@ def _windows(channels: np.ndarray) -> dict[str, np.ndarray]:
 @pytest.mark.asyncio
 async def test_scanner_classifies_a_faint_call_only_with_the_relative_gate_on():
     windows = _windows(_add_faint_syllable(_quiet_site_channels(11), 10.0))
-    absolute_only, absolute_results = await _scan(windows, None)
+    absolute_only, absolute_results = await _scan(windows, OmniScanNoiseFloorGateConfig(enabled=False))
     assert absolute_results == [] and absolute_only.stats()["scans_skipped_rms"] == 1
     assert absolute_only.stats()["noise_floor_relative_gate_enabled"] is False
 

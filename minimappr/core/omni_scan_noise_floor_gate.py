@@ -43,7 +43,7 @@ class OmniScanNoiseFloorGateConfig:
     """Settings projection (integrator: ``omni_scan_noise_floor_relative_enabled``,
     ``omni_scan_relative_db``); the remaining fields are analysis constants."""
 
-    enabled: bool = False
+    enabled: bool = True
     # Loudest block over the floor, per sub-band, that counts as activity.
     relative_db: float = 10.0
     block_seconds: float = 0.05
