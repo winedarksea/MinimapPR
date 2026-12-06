@@ -18,14 +18,12 @@ _logger = logging.getLogger(__name__)
 # Log a summary after this many accepted (non-duplicate) frames.
 _INGEST_LOG_INTERVAL_FRAMES = 5000
 _AUDIO_SUMMARY_PUBLISH_INTERVAL_NS = 500_000_000
-# Receipt time is metadata for freshness. GPS/NTP packet timestamps remain the
-# audio processing timeline even when transport latency is high.
-_MAX_TRUSTED_NODE_CLOCK_SKEW_NS = 300_000_000_000
 
 import numpy as np
 
 from minimappr.config import FusionConfig, LocalizationConfig
 from minimappr.core.audio_buffer import MultiSensorBuffer
+from minimappr.core.cross_node_timing_trust import cross_node_timing_untrusted, node_clock_skew_exceeds_trust
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.ingest_health import IngestHealthClassifier, runner_stats_from_timing_diagnostics
 from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening, IngestDetectorFamilyDispatcher
@@ -650,7 +648,14 @@ class IngestProcessor:
         await self._registry.record_node_clock_evidence(
             runtime.spec.id,
             node_clock_evidence_from_frame(
-                frame.time_quality, frame.timing_diagnostics, measured_timeline_residual_seconds
+                frame.time_quality,
+                frame.timing_diagnostics,
+                measured_timeline_residual_seconds,
+                cross_node_timing_untrusted=cross_node_timing_untrusted(
+                    time_quality=frame.time_quality,
+                    frame_start_time_ns=frame.start_time_ns,
+                    server_received_ns=server_received_ns,
+                ),
             ),
         )
 
@@ -1341,33 +1346,23 @@ def _buffer_timestamps_for_frame(
     server_received_ns: int,
     allow_receipt_time_fallback: bool = False,
 ) -> tuple[int, int | None, bool]:
-    # Receipt-time-fallback policy — intentional asymmetry with the Rust sidecar.
+    # Receipt-time fallback (debug audio only). When the firmware reports
+    # FREE_RUNNING time quality *and* declares gps_optional *and* its clock is
+    # skewed past trust (core/cross_node_timing_trust.py), the frame is placed
+    # at server receipt so debug audio stays playable while the node lacks a
+    # GPS/NTP lock. Such frames open no localization trigger.
     #
-    # Python (this function): when the firmware reports FREE_RUNNING time quality
-    # *and* declares gps_optional capability *and* the node clock is skewed beyond
-    # _MAX_TRUSTED_NODE_CLOCK_SKEW_NS from server wallclock, the Python ingest path
-    # *overrides* the firmware timestamp with a server-receipt-derived timestamp so
-    # debug audio remains roughly playable while the firmware lacks GPS/NTP lock.
-    # Such frames do not generate localization triggers, and localization
-    # excludes their cross-node TDOA pairs. Within-node bearings and
-    # gain-corrected amplitude ratios remain safe to use.
-    #
-    # Rust (dsp_worker.rs `should_use_receipt_time_alignment`): never overrides
-    # firmware timestamps when they are present, no matter how skewed. TDOA
-    # localization correctness depends on packet-time alignment across nodes — a
-    # well-defined wrong timestamp degrades gracefully under TDOA, while a
-    # silently-corrected one looks correct but corrupts the spatial solution.
-    #
-    # The asymmetry is *by design*: Python may use receipt alignment only for
-    # non-triggering debug audio, while the Rust sidecar is the real-time hot
-    # path that always preserves packet time. Do not "fix" by aligning the two — ensure
-    # tests assert the intentional divergence on the FREE_RUNNING + skew case.
+    # TDOA: every FREE_RUNNING node skewed past trust — re-timed here or not —
+    # is flagged in its clock evidence and joins no cross-node TDOA pair on
+    # either ingest path; its within-node bearings and gain-corrected
+    # amplitude ratios stay (one clock cancels inside a pair). The sidecar
+    # never re-times a frame that carries a timestamp; that difference now
+    # only moves debug audio, not what localization admits.
     duration_ns = int(round((sample_count / sample_rate_hz) * 1_000_000_000))
-    node_clock_skew_ns = abs(frame_start_time_ns - server_received_ns)
     if (
         allow_receipt_time_fallback
         and time_quality == TimeQuality.FREE_RUNNING
-        and node_clock_skew_ns > _MAX_TRUSTED_NODE_CLOCK_SKEW_NS
+        and node_clock_skew_exceeds_trust(frame_start_time_ns, server_received_ns)
     ):
         start_ns = max(1, server_received_ns - duration_ns)
         return start_ns, server_received_ns, True

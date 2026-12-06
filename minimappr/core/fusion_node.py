@@ -241,6 +241,10 @@ class FusionMetrics:
     # existed, so they read 0 forever and masqueraded as runtime signals.)
     localization_cross_node_pairs_measured_count: int = 0
     last_cross_node_pair_count: int = 0
+    # Cross-node TDOA pairs refused because a sensor's node clock is
+    # FREE_RUNNING and skewed past trust (core/cross_node_timing_trust.py),
+    # from the solve paths and the onset-SRP stage.
+    localization_cross_node_pairs_untrusted_clock_excluded_count: int = 0
     # Other-node sensors admitted past the top-N energy selection (Phase 5
     # cross-node admission; 0 unless localization_cross_node_admission_enabled).
     localization_cross_node_admitted_sensor_count: int = 0
@@ -1762,9 +1766,13 @@ class FusionNode:
             )
             return None
 
+        # FREE_RUNNING clocks skewed past trust join no cross-node pair
+        # (core/cross_node_timing_trust.py); their intra-node pairs stay.
+        cross_node_untrusted_sensor_ids = await self.registry.cross_node_untrusted_sensor_ids()
         selected_ids = await self._admit_cross_node_sensors(
             selected_ids=selected_ids,
             energies=energies,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         # P8: a sensor buffered at another rate is excluded, not resampled; say so per solve.
         excluded_sensor_features = await python_ingest_excluded_sensor_features(
@@ -1848,6 +1856,9 @@ class FusionNode:
             localization_kwargs["sensor_timing_uncertainty_seconds"] = selected_timing_uncertainty_seconds
         if "sensor_node_ids" in localize_parameters:
             localization_kwargs["sensor_node_ids"] = selected_sensor_node_ids
+        selected_cross_node_untrusted_sensor_ids = cross_node_untrusted_sensor_ids.intersection(selected_ids)
+        if selected_cross_node_untrusted_sensor_ids and "cross_node_untrusted_sensor_ids" in localize_parameters:
+            localization_kwargs["cross_node_untrusted_sensor_ids"] = selected_cross_node_untrusted_sensor_ids
         if "node_position_std_m" in localize_parameters:
             # Stated node position accuracy widens the solve covariance (owner decision).
             sensor_position_std_m = await self.registry.sensor_position_std_m()
@@ -1868,6 +1879,8 @@ class FusionNode:
             # no cross-node tau lift or clock weighting could ever apply to it.
             if "sensor_node_ids" in localize_2d_parameters:
                 localization_2d_kwargs["sensor_node_ids"] = selected_sensor_node_ids
+            if selected_cross_node_untrusted_sensor_ids and "cross_node_untrusted_sensor_ids" in localize_2d_parameters:
+                localization_2d_kwargs["cross_node_untrusted_sensor_ids"] = selected_cross_node_untrusted_sensor_ids
         localization_branch: LocalizationBranch | None = None
         contributing_centroid_m = (
             np.mean(
@@ -3275,6 +3288,7 @@ class FusionNode:
         *,
         selected_ids: list[str],
         energies: dict[str, float],
+        cross_node_untrusted_sensor_ids: frozenset[str] = frozenset(),
     ) -> list[str]:
         """Admit other nodes' sensors past the top-N energy selection (Phase 5).
 
@@ -3283,7 +3297,10 @@ class FusionNode:
         pairs measured). When enabled and the selection is single-node, sensors
         from OTHER nodes are admitted if they clear a relative energy floor, so
         the solve can span nodes. Clock class never blocks admission: a weak
-        clock's pairs are down-weighted in the solve instead (P9). Default off.
+        clock's pairs are down-weighted in the solve instead (P9), except a
+        clock untrusted for cross-node timing, whose cross-node pairs are all
+        refused: such sensors are never admitted, and nothing is admitted to a
+        selection on such a node. Default off.
         """
         cfg = self.localization_config
         if not getattr(cfg, "localization_cross_node_admission_enabled", False):
@@ -3299,6 +3316,8 @@ class FusionNode:
         if len(selected_nodes) != 1:
             # Already multi-node (or node-less stubs): nothing to admit.
             return selected_ids
+        if cross_node_untrusted_sensor_ids.intersection(selected_ids):
+            return selected_ids
         max_selected_energy = max(energies[sensor_id] for sensor_id in selected_ids)
         energy_floor = (
             cfg.localization_cross_node_relative_energy_floor * max_selected_energy
@@ -3308,6 +3327,7 @@ class FusionNode:
                 (energies[sensor_id], sensor_id)
                 for sensor_id in energies
                 if sensor_id not in selected_ids
+                and sensor_id not in cross_node_untrusted_sensor_ids
                 and node_ids_by_sensor.get(sensor_id) is not None
                 and node_ids_by_sensor[sensor_id] not in selected_nodes
                 and energies[sensor_id] >= energy_floor
@@ -3332,6 +3352,9 @@ class FusionNode:
         if measured is not None:
             self._metrics.localization_cross_node_pairs_measured_count += int(measured)
             self._metrics.last_cross_node_pair_count = int(measured)
+        untrusted_clock_excluded = getattr(localization, "cross_node_pairs_untrusted_clock_excluded", None)
+        if untrusted_clock_excluded is not None:
+            self._metrics.localization_cross_node_pairs_untrusted_clock_excluded_count += int(untrusted_clock_excluded)
 
     def _should_skip_saturated_report_window(self, product: LocalizedCandidate) -> bool:
         """Pre-render report-window gate (cap = 0 disables).

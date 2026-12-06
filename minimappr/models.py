@@ -536,6 +536,9 @@ class LocalizationResult(BaseModel):
     # measure pairs, e.g. Rust-manifest passthrough). Folded into FusionMetrics
     # so a dead cross-node path is distinguishable from a working one.
     cross_node_pairs_measured: int | None = Field(default=None, ge=0)
+    # Cross-node pairs refused for a FREE_RUNNING clock skewed past trust
+    # (core/cross_node_timing_trust.py); None as above.
+    cross_node_pairs_untrusted_clock_excluded: int | None = Field(default=None, ge=0)
 
 
 class ContributorSummary(BaseModel):

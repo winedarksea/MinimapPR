@@ -20,7 +20,7 @@ from minimappr.core.subspace_bearing import (
     esprit_bearing_prior,
     music_bearing_prior,
 )
-from minimappr.core.tdoa_measurements import measure_pair_tdoas, reference_tdoas
+from minimappr.core.tdoa_measurements import PairMeasurementStats, measure_pair_tdoas, reference_tdoas
 from minimappr.models import LocalizationResult
 
 BearingPriorEstimator = Callable[
@@ -61,6 +61,7 @@ def _localize_cartesian(
     amplitude_ratio_strength: float = 0.0,
     far_field_initial_range_m: float = 50.0,
     band_policy: LocalizationBandPolicy | None = None,
+    cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -100,6 +101,7 @@ def _localize_cartesian(
                 )
             except (ValueError, np.linalg.LinAlgError) as exc:
                 raise LocalizationError(str(exc)) from exc
+    pair_stats = PairMeasurementStats()
     measurements = measure_pair_tdoas(
         sensor_positions=sensor_positions,
         sensor_windows=sensor_windows,
@@ -112,6 +114,8 @@ def _localize_cartesian(
         gcc_phat_function=gcc_phat,
         sensor_node_ids=sensor_node_ids,
         pair_front_ends=pair_front_ends,
+        cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        stats=pair_stats,
     )
     bearing_constraints, amplitude_constraints = build_node_spatial_constraints(
         sensor_positions=sensor_positions,
@@ -157,10 +161,15 @@ def _localize_cartesian(
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc
-    return localization_result_from_cartesian_solve(
+    result = localization_result_from_cartesian_solve(
         solve=solve,
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
+    )
+    if sensor_node_ids is None:
+        return result
+    return result.model_copy(
+        update={"cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded}
     )
 
 
@@ -191,6 +200,7 @@ class SRPPhatLocalizer:
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         return _localize_cartesian(
             sensor_positions=sensor_positions,
@@ -207,6 +217,7 @@ class SRPPhatLocalizer:
             amplitude_ratio_strength=self.amplitude_ratio_strength,
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
 
 
@@ -236,6 +247,7 @@ class MusicLocalizer:
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -273,6 +285,7 @@ class MusicLocalizer:
             amplitude_ratio_strength=self.amplitude_ratio_strength,
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
 
 
@@ -299,6 +312,7 @@ class EspritLocalizer:
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -333,4 +347,5 @@ class EspritLocalizer:
             amplitude_ratio_strength=self.amplitude_ratio_strength,
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )

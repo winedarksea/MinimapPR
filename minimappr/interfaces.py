@@ -70,6 +70,7 @@ class Localizer(Protocol):
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         ...
 

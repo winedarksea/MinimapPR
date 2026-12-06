@@ -8,6 +8,7 @@ from typing import Callable
 
 import numpy as np
 
+from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted
 from minimappr.core.localization_band_policy import SensorPairFrontEnds, tukey_taper
 from minimappr.core.pair_timing_uncertainty import (
     MINIMUM_PAIR_MEASUREMENT_QUALITY,
@@ -39,6 +40,9 @@ class PairMeasurementStats:
     indistinguishable from a working one."""
 
     cross_node_pairs_measured: int = 0
+    # Cross-node pairs refused because a sensor's clock is FREE_RUNNING and
+    # skewed past trust (core/cross_node_timing_trust.py).
+    cross_node_pairs_untrusted_clock_excluded: int = 0
 
 
 def normalized_pair_quality(correlation_peak: float) -> float:
@@ -62,6 +66,7 @@ def measure_pair_tdoas(
     cross_node_max_tau_s: float | None = None,
     stats: PairMeasurementStats | None = None,
     pair_front_ends: SensorPairFrontEnds | None = None,
+    cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
 ) -> list[PairTdoaMeasurement]:
     """Measure pairwise TDOAs, optionally enabling true cross-node correlation.
 
@@ -77,11 +82,22 @@ def measure_pair_tdoas(
 
     ``pair_front_ends`` gives each pair its band and window taper
     (``core/localization_band_policy.py``); ``None`` correlates every bin of
-    the windows as given.
+    the windows as given. A cross-node pair with a sensor in
+    ``cross_node_untrusted_sensor_ids`` is not measured
+    (``core/cross_node_timing_trust.py``); same-node pairs always are.
     """
     reference_time_std_s = solver_reference_time_std_seconds(sample_rate_hz, interpolation_factor)
     pair_candidates: list[tuple[float, str, str, float, bool, float]] = []
     for sensor_a, sensor_b in itertools.combinations(sensor_ids, 2):
+        if not cross_node_pair_admitted(
+            sensor_a,
+            sensor_b,
+            sensor_node_ids=sensor_node_ids,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        ):
+            if stats is not None:
+                stats.cross_node_pairs_untrusted_clock_excluded += 1
+            continue
         baseline_m = float(np.linalg.norm(sensor_positions[sensor_a] - sensor_positions[sensor_b]))
         same_node = (
             sensor_node_ids is not None
@@ -209,8 +225,21 @@ def solve_reference_tdoas(
     Windowless counterpart of :func:`reference_tdoas`: the caller chooses the
     reference sensor (e.g. for the Rust middle path, where per-sensor audio
     windows are not available — only the pairwise TDOAs the sidecar measured).
+
+    Only sensors the pair graph connects to the reference get a delay: an
+    unconnected group (e.g. a node whose cross-node pairs were excluded for an
+    untrusted clock) has no common timebase with the reference, and least
+    squares would invent one (the minimum-norm offset).
     """
-    measured_sensor_ids = [sensor_id for sensor_id in sensor_ids if sensor_id != reference_sensor]
+    connected_sensor_ids = _sensors_connected_to(reference_sensor, measurements)
+    measurements = [
+        measurement
+        for measurement in measurements
+        if measurement.sensor_a in connected_sensor_ids and measurement.sensor_b in connected_sensor_ids
+    ]
+    measured_sensor_ids = [
+        sensor_id for sensor_id in sensor_ids if sensor_id != reference_sensor and sensor_id in connected_sensor_ids
+    ]
     sensor_column = {
         sensor_id: column_index
         for column_index, sensor_id in enumerate(measured_sensor_ids)
@@ -240,3 +269,18 @@ def solve_reference_tdoas(
         sensor_id: float(relative_delays[column_index])
         for sensor_id, column_index in sensor_column.items()
     }
+
+
+def _sensors_connected_to(reference_sensor: str, measurements: list[PairTdoaMeasurement]) -> set[str]:
+    neighbours: dict[str, set[str]] = {}
+    for measurement in measurements:
+        neighbours.setdefault(measurement.sensor_a, set()).add(measurement.sensor_b)
+        neighbours.setdefault(measurement.sensor_b, set()).add(measurement.sensor_a)
+    connected = {reference_sensor}
+    frontier = [reference_sensor]
+    while frontier:
+        for neighbour in neighbours.get(frontier.pop(), ()):
+            if neighbour not in connected:
+                connected.add(neighbour)
+                frontier.append(neighbour)
+    return connected

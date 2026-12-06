@@ -125,6 +125,7 @@ class LocalizationDispatcher:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         half_space: str | None = None,
         node_position_std_m: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         result = self._localize_for_strategy(
             sensor_positions=sensor_positions,
@@ -137,6 +138,7 @@ class LocalizationDispatcher:
             sensor_gain_offsets_db=sensor_gain_offsets_db,
             half_space=half_space,
             node_position_std_m=node_position_std_m,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         return self._apply_wavelength_penalty(
             result=result,
@@ -157,6 +159,7 @@ class LocalizationDispatcher:
         fixed_z_m: float | None = None,
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
         sensor_node_ids: dict[str, str] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         fallback = self._fallback
         if not hasattr(fallback, "localize_2d"):
@@ -167,6 +170,8 @@ class LocalizationDispatcher:
                 temperature_c=temperature_c,
                 humidity_fraction=humidity_fraction,
                 sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+                sensor_node_ids=sensor_node_ids,
+                cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             )
         self._last_attempted = "gcc_phat"
         if self.default_algorithm != "gcc_phat":
@@ -193,6 +198,12 @@ class LocalizationDispatcher:
             method_name="localize_2d",
         ):
             optional_kwargs["sensor_node_ids"] = sensor_node_ids
+        if cross_node_untrusted_sensor_ids:
+            if not self._localizer_supports_parameter(
+                fallback, parameter_name="cross_node_untrusted_sensor_ids", method_name="localize_2d"
+            ):
+                raise LocalizationError("2D localizer does not support cross_node_untrusted_sensor_ids")
+            optional_kwargs["cross_node_untrusted_sensor_ids"] = cross_node_untrusted_sensor_ids
         result = fallback.localize_2d(
             sensor_positions=sensor_positions,
             sensor_windows=sensor_windows,
@@ -229,6 +240,7 @@ class LocalizationDispatcher:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         half_space: str | None = None,
         node_position_std_m: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         if self._normalized_strategy() == "cascade":
             return self._localize_with_cascade(
@@ -242,6 +254,7 @@ class LocalizationDispatcher:
                 sensor_gain_offsets_db=sensor_gain_offsets_db,
                 half_space=half_space,
                 node_position_std_m=node_position_std_m,
+                cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             )
         return self._localize_selected_algorithm(
             name=self.select_algorithm_name(sensor_positions),
@@ -255,6 +268,7 @@ class LocalizationDispatcher:
             sensor_gain_offsets_db=sensor_gain_offsets_db,
             half_space=half_space,
             node_position_std_m=node_position_std_m,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
 
     def _localize_selected_algorithm(
@@ -271,6 +285,7 @@ class LocalizationDispatcher:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         half_space: str | None = None,
         node_position_std_m: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         return self._run_algorithm(
             name=name,
@@ -284,6 +299,7 @@ class LocalizationDispatcher:
             sensor_gain_offsets_db=sensor_gain_offsets_db,
             half_space=half_space,
             node_position_std_m=node_position_std_m,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
 
     def _geometry_aware_choice(self, sensor_positions: dict[str, np.ndarray]) -> str:
@@ -311,6 +327,7 @@ class LocalizationDispatcher:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         half_space: str | None = None,
         node_position_std_m: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         result = self._localize_selected_algorithm(
             name=self.default_algorithm,
@@ -324,6 +341,7 @@ class LocalizationDispatcher:
             sensor_gain_offsets_db=sensor_gain_offsets_db,
             half_space=half_space,
             node_position_std_m=node_position_std_m,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         if not self._should_refine_cascade_result(result):
             return result
@@ -346,6 +364,7 @@ class LocalizationDispatcher:
                     sensor_gain_offsets_db=sensor_gain_offsets_db,
                     half_space=half_space,
                     node_position_std_m=node_position_std_m,
+                    cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
                 )
                 if candidate.confidence > best.confidence:
                     best = candidate
@@ -382,6 +401,7 @@ class LocalizationDispatcher:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         half_space: str | None = None,
         node_position_std_m: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         localizer = self.algorithms.get(name, self._fallback)
         attempted = name if name in self.algorithms else "gcc_phat"
@@ -400,6 +420,7 @@ class LocalizationDispatcher:
                 sensor_gain_offsets_db=sensor_gain_offsets_db,
                 half_space=half_space,
                 node_position_std_m=node_position_std_m,
+                cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             )
             self._record_algorithm_provenance(
                 result,
@@ -423,6 +444,7 @@ class LocalizationDispatcher:
                 sensor_gain_offsets_db=sensor_gain_offsets_db,
                 half_space=half_space,
                 node_position_std_m=node_position_std_m,
+                cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             )
             self._fallback_count += 1
             self._record_algorithm_provenance(
@@ -610,6 +632,7 @@ class LocalizationDispatcher:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         half_space: str | None = None,
         node_position_std_m: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         """Call a localizer while preserving compatibility with plugin implementations."""
         localization_kwargs: dict[str, object] = {}
@@ -656,6 +679,14 @@ class LocalizationDispatcher:
             )
         ):
             localization_kwargs["node_position_std_m"] = node_position_std_m
+        if cross_node_untrusted_sensor_ids:
+            # Like timing uncertainty: a localizer that cannot refuse the
+            # untrusted cross-node pairs would silently solve with them.
+            if not self._localizer_supports_parameter(localizer, parameter_name="cross_node_untrusted_sensor_ids"):
+                raise LocalizationError(
+                    f"Localization algorithm '{localizer_name}' does not support cross_node_untrusted_sensor_ids"
+                )
+            localization_kwargs["cross_node_untrusted_sensor_ids"] = cross_node_untrusted_sensor_ids
         return localizer.localize(
             sensor_positions=sensor_positions,
             sensor_windows=sensor_windows,

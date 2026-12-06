@@ -22,6 +22,7 @@ from collections import defaultdict
 import numpy as np
 
 from minimappr.config import OnsetSrpClusteringConfig
+from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted
 from minimappr.core.far_field_model_selection import COMPACT_ARRAY_MAX_APERTURE_M
 from minimappr.core.onset_cluster_geometry_resolution import (
     build_window_spatial_grid,
@@ -97,6 +98,8 @@ def _build_frame(
     sound_speed_mps: float,
     config: OnsetSrpClusteringConfig,
     interpolation_factor: int,
+    sensor_node_ids: dict[str, str],
+    cross_node_untrusted_sensor_ids: frozenset[str] | None,
 ) -> OnsetFrame | None:
     frame_samples = int(round(config.frame_seconds * sample_rate_hz))
     start = onset.sample_index - int(round(config.frame_pre_roll_seconds * sample_rate_hz))
@@ -108,6 +111,13 @@ def _build_frame(
     curves = []
     for sensor_id in sorted(signals):
         if sensor_id == reference_sensor:
+            continue
+        if not cross_node_pair_admitted(
+            reference_sensor,
+            sensor_id,
+            sensor_node_ids=sensor_node_ids,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        ):
             continue
         baseline_m = float(np.linalg.norm(sensor_positions[sensor_id] - sensor_positions[reference_sensor]))
         max_lag = int(np.ceil(baseline_m / sound_speed_mps * sample_rate_hz)) + SEARCH_LAG_MARGIN_SAMPLES
@@ -188,8 +198,10 @@ def localize_onset_clusters(
     far_field_default_range_m: float,
     consumed_onset_samples_by_node: dict[str, tuple[int, ...]] | None = None,
     attribution_audible_snr_db: float | None = None,
+    cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
 ) -> OnsetClusteringResult:
-    """`attribution_audible_snr_db` set (W3-attribution on) attaches per-node level evidence to every cluster."""
+    """`attribution_audible_snr_db` set (W3-attribution on) attaches per-node level evidence to every cluster.
+    `cross_node_untrusted_sensor_ids` join no cross-node curve (core/cross_node_timing_trust.py)."""
     sensor_ids = sorted(sensor_signals)
     signals = {sid: np.asarray(sensor_signals[sid], dtype=np.float64) for sid in sensor_ids}
     positions = {sid: np.asarray(sensor_positions[sid], dtype=np.float64) for sid in sensor_ids}
@@ -205,6 +217,7 @@ def localize_onset_clusters(
         for sid in sensor_ids
     }
     onset_count = 0
+    untrusted_clock_excluded = 0
     for node_id, node_sensors in sorted(nodes.items()):
         node_mix = np.mean(np.vstack([signals[sid] for sid in node_sensors]), axis=0)
         histories[node_id] = build_subband_history(
@@ -240,8 +253,15 @@ def localize_onset_clusters(
                 sound_speed_mps=sound_speed_mps,
                 config=config,
                 interpolation_factor=interpolation_factor,
+                sensor_node_ids=sensor_node_ids,
+                cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             )
             if frame is not None:
+                untrusted_clock_excluded += sum(
+                    not cross_node_pair_admitted(frame.reference_sensor, sensor_id, sensor_node_ids=sensor_node_ids,
+                                                 cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids)
+                    for sensor_id in sensor_ids
+                )
                 frames[frame.frame_index] = frame
 
     consumed_now = {
@@ -249,7 +269,7 @@ def localize_onset_clusters(
         for node in nodes
     }
     if not frames:
-        return OnsetClusteringResult((), onset_count, 0, consumed_now)
+        return OnsetClusteringResult((), onset_count, 0, consumed_now, untrusted_clock_excluded)
 
     node_centroids = {node: np.mean(np.vstack([positions[s] for s in members]), axis=0) for node, members in nodes.items()}
     layout_centroid = np.mean(np.vstack(list(node_centroids.values())), axis=0)
@@ -332,7 +352,7 @@ def localize_onset_clusters(
     ]
     localized = apply_window_level_holds(localized, grid=grid, node_centroids=node_centroids,
                                          sound_speed_mps=sound_speed_mps, config=config)
-    return OnsetClusteringResult(tuple(localized), onset_count, len(frames), consumed_now)
+    return OnsetClusteringResult(tuple(localized), onset_count, len(frames), consumed_now, untrusted_clock_excluded)
 
 
 def _finalize_cluster(

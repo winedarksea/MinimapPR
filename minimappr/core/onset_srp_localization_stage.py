@@ -169,6 +169,7 @@ class OnsetSrpLocalizationStage:
             return []
         length = min(window.size for window in windows.values())
         signals = {sid: np.asarray(window[:length], dtype=np.float64) for sid, window in windows.items()}
+        cross_node_untrusted_sensor_ids = (await fusion.registry.cross_node_untrusted_sensor_ids()).intersection(signals)
         result = await asyncio.to_thread(
             localize_onset_clusters,
             sensor_signals=signals,
@@ -183,10 +184,14 @@ class OnsetSrpLocalizationStage:
             attribution_audible_snr_db=(
                 self.attribution_config.audible_snr_db if self.attribution_config is not None else None
             ),
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         self._remember(result, start_ns, candidate.sample_rate_hz, candidate.event_time_ns)
         metrics = fusion._metrics
         metrics.onset_clustering_window_count += 1
+        metrics.localization_cross_node_pairs_untrusted_clock_excluded_count += (
+            result.cross_node_pairs_untrusted_clock_excluded
+        )
         for cluster in result.clusters:
             if cluster.status == CLUSTER_STATUS_ACCEPTED:
                 metrics.onset_clustering_accepted_cluster_count += 1

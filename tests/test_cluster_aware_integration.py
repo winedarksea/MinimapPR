@@ -31,6 +31,7 @@ class _CapturingLocalizer:
         self.calls = 0
         self.sensor_ids: list[str] = []
         self.sensor_timing_uncertainty_seconds: dict[str, float] | None = None
+        self.cross_node_untrusted_sensor_ids: frozenset[str] | None = None
 
     def localize(
         self,
@@ -40,11 +41,13 @@ class _CapturingLocalizer:
         temperature_c: float,
         humidity_fraction: float,
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         del sensor_windows, sample_rate_hz, temperature_c, humidity_fraction
         self.calls += 1
         self.sensor_ids = sorted(sensor_positions.keys())
         self.sensor_timing_uncertainty_seconds = sensor_timing_uncertainty_seconds
+        self.cross_node_untrusted_sensor_ids = cross_node_untrusted_sensor_ids
         return LocalizationResult(
             position_m=(1.0, 1.0, 2.0),
             confidence=0.8,
@@ -183,6 +186,59 @@ async def test_cluster_aware_localization_uses_cluster_sensor_scope(tmp_path: Pa
             "n2:ch0": pytest.approx(1.0e-6),
             "n3:ch0": pytest.approx(2.0e-3),
         }
+        assert localizer.cross_node_untrusted_sensor_ids is None
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_cluster_solve_hands_the_localizer_a_skewed_free_running_member(tmp_path: Path) -> None:
+    """A member whose clock is FREE_RUNNING and skewed past trust stays in the
+    solve (its within-node pairs count) but is named so the localizer refuses
+    its cross-node pairs (core/cross_node_timing_trust.py)."""
+    cluster_registry = ClusterRegistry()
+    localizer = _CapturingLocalizer()
+    fusion, storage, registry, buffer = await _build_fusion(
+        tmp_path,
+        cluster_aware_localization=True,
+        localizer=localizer,
+        cluster_registry=cluster_registry,
+    )
+    nodes = {"n0": (0.0, 0.0, 2.0), "n1": (2.0, 0.0, 2.0), "n2": (2.0, 2.0, 2.0), "n3": (0.0, 2.0, 2.0)}
+    try:
+        for node_id, position in nodes.items():
+            await registry.upsert(_single_mic_node(node_id, position), last_seen_ns=START_TIME_NS)
+            await registry.record_node_clock_evidence(node_id, NodeClockEvidence(TimeQuality.GPS_LOCKED.value))
+        await registry.record_node_clock_evidence(
+            "n3", NodeClockEvidence(TimeQuality.FREE_RUNNING.value, cross_node_timing_untrusted=True)
+        )
+        await cluster_registry.upsert(
+            ClusterSpec(id="square", member_node_ids=list(nodes), declared_sync_grade=SyncGrade.GPS_PPS)
+        )
+        await cluster_registry.update_node_memberships(registry)
+        for node_id in nodes:
+            await buffer.append(
+                sensor_id=f"{node_id}:ch0",
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                start_time_ns=START_TIME_NS,
+                samples=np.ones(SAMPLE_COUNT, dtype=np.float32) * 0.1,
+            )
+
+        localized = await fusion._localize_candidate(
+            EventCandidate(
+                id="evt-skewed",
+                source_node_id="n0",
+                event_time_ns=EVENT_TIME_NS,
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                source_type="raw_sensor",
+                time_quality=TimeQuality.GPS_LOCKED,
+                source_observation_ids=[],
+            )
+        )
+
+        assert localized is not None
+        assert localizer.sensor_ids == ["n0:ch0", "n1:ch0", "n2:ch0", "n3:ch0"]
+        assert localizer.cross_node_untrusted_sensor_ids == frozenset({"n3:ch0"})
     finally:
         await storage.close()
 

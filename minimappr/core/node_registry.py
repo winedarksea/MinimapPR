@@ -296,6 +296,17 @@ class NodeRegistry:
                 for sensor_id, descriptor in self._sensors.items()
             }
 
+    async def cross_node_untrusted_sensor_ids(self) -> frozenset[str]:
+        """Sensors whose node's latest frame was FREE_RUNNING and skewed past
+        trust: excluded from cross-node TDOA pairs (core/cross_node_timing_trust.py)."""
+        async with self._lock:
+            return frozenset(
+                sensor_id
+                for sensor_id, descriptor in self._sensors.items()
+                if (evidence := self._node_clock_evidence.get(descriptor.node_id)) is not None
+                and evidence.cross_node_timing_untrusted
+            )
+
     async def sensor_node_ids(
         self,
         sensor_ids: list[str] | None = None,

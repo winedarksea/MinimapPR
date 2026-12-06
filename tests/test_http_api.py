@@ -2062,6 +2062,33 @@ def test_node_recent_audio_endpoint_uses_receipt_time_for_free_running_skew(monk
         assert float(response.headers["x-minimappr-audio-age-seconds"]) < 5.0
 
 
+@pytest.mark.parametrize(
+    ("capabilities", "start_offset_ns", "time_quality", "expected_untrusted"),
+    [
+        # Re-timed to server receipt (gps_optional) and kept on packet time: both untrusted.
+        (["audio", "gps_optional"], -21_600_000_000_000, "free_running", True),
+        (["audio"], -21_600_000_000_000, "free_running", True),
+        (["audio"], 0, "free_running", False),
+        (["audio"], -21_600_000_000_000, "gps_locked", False),
+    ],
+)
+def test_ingest_flags_skewed_free_running_clock_as_cross_node_untrusted(
+    monkeypatch, tmp_path: Path, capabilities, start_offset_ns, time_quality, expected_untrusted
+) -> None:
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
+
+    with TestClient(app) as client:
+        _ingest_single_frame(
+            client,
+            start_time_ns=time.time_ns() + start_offset_ns,
+            frame_updates={"time_quality": time_quality},
+            capabilities=capabilities,
+        )
+        # Read without the registry lock: its asyncio.Lock belongs to the app's loop.
+        evidence = client.app.state.registry._node_clock_evidence["http-node-1"]
+        assert evidence.cross_node_timing_untrusted is expected_untrusted
+
+
 def test_nodes_endpoint_exposes_latest_firmware_timing_diagnostics(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
     monkeypatch.setenv("MINIMAPPR_PERSIST_OBSERVATIONS_ON_INGEST", "true")

@@ -1,7 +1,8 @@
 """One clock policy for TDOA pairs on both ingest paths (plan item P9).
 
 Owner decision: weak clocks admit every pair and widen the error; clock class
-never excludes a pair. The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
+never excludes a pair. The one exclusion is a FREE_RUNNING clock skewed past
+trust, whose cross-node pairs are dropped (``core/cross_node_timing_trust.py``). The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
 ``dsp_solve_pair_admission.rs``) so a site behaves the same on either path:
 
 - node timing uncertainty = the largest of its clock-class default, its
@@ -81,17 +82,22 @@ class NodeClockEvidence:
     # 1 us while a nominal-rate timeline saws up to the 5 ms slew threshold; the
     # measurement keeps the claim honest, as the sidecar's assessment does.
     measured_timeline_residual_seconds: float | None = None
+    # FREE_RUNNING and skewed past trust (``core/cross_node_timing_trust.py``):
+    # the node's sensors join no cross-node pair; intra-node pairs are kept.
+    cross_node_timing_untrusted: bool = False
 
 
 def node_clock_evidence_from_frame(
     time_quality: Any,
     timing_diagnostics: Mapping[str, Any] | None,
     measured_timeline_residual_seconds: float | None = None,
+    cross_node_timing_untrusted: bool = False,
 ) -> NodeClockEvidence:
     return NodeClockEvidence(
         time_quality=_time_quality_value(time_quality),
         holdover_predicted_error_seconds=holdover_predicted_error_seconds(timing_diagnostics),
         measured_timeline_residual_seconds=measured_timeline_residual_seconds,
+        cross_node_timing_untrusted=cross_node_timing_untrusted,
     )
 
 

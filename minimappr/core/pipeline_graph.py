@@ -1405,6 +1405,10 @@ def _tdoa_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:
         metrics=[
             _param("Pairs measured", measured),
             _param("Last pair count", int(metrics.get("last_cross_node_pair_count") or 0)),
+            _param(
+                "Untrusted-clock pairs excluded",
+                int(metrics.get("localization_cross_node_pairs_untrusted_clock_excluded_count") or 0),
+            ),
         ],
     )
 

@@ -11,6 +11,7 @@ list is empty on pass.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import heapq
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from minimappr.calibration.bundle import CalibrationBundle
+from minimappr.calibration.frame_timing import NodeFrameTimingTable
 from minimappr.classifiers.factory import create_classifier
 from minimappr.config import Settings
 from minimappr.core.audio_buffer import MultiSensorBuffer
@@ -35,6 +37,7 @@ from minimappr.models import (
     IngestFrameRequest,
     NodeSpec,
     NodeType,
+    TimeQuality,
 )
 from minimappr.sim.replay_scoring import (  # re-exported: replay API surface
     DEFAULT_EXPECTATIONS,
@@ -163,12 +166,32 @@ def _split_channels_into_frames(
     return frames
 
 
+def _replay_time_quality(
+    table: NodeFrameTimingTable | None, sample_offset: int, unreported_time_quality: TimeQuality
+) -> str:
+    """Clock class for the replay frame starting at ``sample_offset``.
+
+    Replay frames are re-cut, so each takes the recorded frame it starts in;
+    a frame (or bundle: simulator bundles have no timing table) with none is
+    sent as ``unreported_time_quality``, like ``use_case_replay_bridge``. Left
+    unset, ingest would assume FREE_RUNNING, and a replayed packet time is
+    always far from server time, so every node would lose its cross-node pairs
+    (core/cross_node_timing_trust.py).
+    """
+    recorded: str | None = None
+    if table is not None and table.frames:
+        offsets = [frame.sample_offset for frame in table.frames]
+        recorded = table.frames[max(0, bisect.bisect_right(offsets, sample_offset) - 1)].time_quality
+    return recorded if recorded is not None else unreported_time_quality.value
+
+
 async def replay_bundle(
     fusion: FusionNode,
     bundle: CalibrationBundle,
     *,
     frame_samples: int = 1024,
     include_reference_nodes: bool | None = None,
+    unreported_time_quality: TimeQuality = TimeQuality.GPS_LOCKED,
 ) -> int:
     """Stream every node's audio through fusion.ingest, interleaved by timestamp.
 
@@ -202,7 +225,7 @@ async def replay_bundle(
     ]
 
     # heap entries: (frame_start_ns, tiebreak, node_index, frame)
-    heap: list[tuple[int, int, int, np.ndarray]] = []
+    heap: list[tuple[int, int, int, np.ndarray, str]] = []
     node_specs: list[NodeSpec] = []
     sequences: list[int] = []
     tiebreak = 0
@@ -211,20 +234,24 @@ async def replay_bundle(
         sequences.append(0)
         channels, sample_rate_hz = bundle.node_audio(node["node_id"])
         start_time_ns = int(node.get("audio_start_time_ns") or 0)
-        for frame_start_ns, frame in _split_channels_into_frames(
-            channels,
-            sample_rate_hz=sample_rate_hz,
-            start_time_ns=start_time_ns,
-            frame_samples=frame_samples,
+        frame_timing = bundle.node_frame_timing(node["node_id"])
+        for frame_index, (frame_start_ns, frame) in enumerate(
+            _split_channels_into_frames(
+                channels,
+                sample_rate_hz=sample_rate_hz,
+                start_time_ns=start_time_ns,
+                frame_samples=frame_samples,
+            )
         ):
-            heapq.heappush(heap, (frame_start_ns, tiebreak, node_index, frame))
+            time_quality = _replay_time_quality(frame_timing, frame_index * frame_samples, unreported_time_quality)
+            heapq.heappush(heap, (frame_start_ns, tiebreak, node_index, frame, time_quality))
             tiebreak += 1
         # sample rate rides on the node manifest for the frame payloads below
         node["_replay_sample_rate_hz"] = sample_rate_hz
 
     accepted = 0
     while heap:
-        frame_start_ns, _, node_index, frame = heapq.heappop(heap)
+        frame_start_ns, _, node_index, frame, time_quality = heapq.heappop(heap)
         node = replay_nodes[node_index]
         sequences[node_index] += 1
         response = await fusion.ingest(
@@ -237,6 +264,7 @@ async def replay_bundle(
                     "encoding": "pcm16le",
                     "samples_b64": encode_pcm16le_b64(frame),
                     "sequence": sequences[node_index],
+                    "time_quality": time_quality,
                 },
                 environment=environment_in,
             )

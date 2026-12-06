@@ -116,3 +116,5 @@ class OnsetClusteringResult:
     onset_count: int
     frame_count: int
     consumed_onset_samples_by_node: dict[str, tuple[int, ...]]
+    # Cross-node curves refused for an untrusted clock (core/cross_node_timing_trust.py).
+    cross_node_pairs_untrusted_clock_excluded: int = 0

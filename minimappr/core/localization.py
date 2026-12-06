@@ -20,6 +20,7 @@ from minimappr.core.localization_uncertainty import (
     covariance_to_nested_list,
     embed_planar_covariance_m2,
 )
+from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.pair_timing_uncertainty import (
     inverse_variance_pair_weight,
@@ -264,6 +265,7 @@ class LocalizationEngine:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         node_position_std_m: dict[str, float] | None = None,
         half_space: str | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         if len(sensor_windows) < 4:
             raise LocalizationError("Need at least 4 active sensors for 3D TDOA localization")
@@ -298,6 +300,7 @@ class LocalizationEngine:
             cross_node_max_tau_s=self.cross_node_max_tau_s,
             stats=pair_stats,
             pair_front_ends=pair_front_ends,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         array_aperture_m = max(
             (
@@ -390,6 +393,7 @@ class LocalizationEngine:
             result = result.model_copy(
                 update={
                     "cross_node_pairs_measured": pair_stats.cross_node_pairs_measured,
+                    "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
                 }
             )
         return result
@@ -404,6 +408,7 @@ class LocalizationEngine:
         fixed_z_m: float | None = None,
         sensor_timing_uncertainty_seconds: dict[str, float] | None = None,
         sensor_node_ids: dict[str, str] | None = None,
+        cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     ) -> LocalizationResult:
         if len(sensor_windows) < 3:
             raise LocalizationError("Need at least 3 active sensors for 2D TDOA localization")
@@ -432,6 +437,14 @@ class LocalizationEngine:
 
         for sensor_id in sensor_ids:
             if sensor_id == reference_sensor:
+                continue
+            if not cross_node_pair_admitted(
+                sensor_id,
+                reference_sensor,
+                sensor_node_ids=sensor_node_ids,
+                cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            ):
+                pair_stats.cross_node_pairs_untrusted_clock_excluded += 1
                 continue
             # Phase 5 (mirrors measure_pair_tdoas): a pair spanning two nodes may
             # correlate over the wider cross-node tau ceiling. Its clock
@@ -598,6 +611,7 @@ class LocalizationEngine:
             result = result.model_copy(
                 update={
                     "cross_node_pairs_measured": pair_stats.cross_node_pairs_measured,
+                    "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
                 }
             )
         return result

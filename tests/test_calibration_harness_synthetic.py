@@ -111,7 +111,11 @@ async def _build_synthetic_bundle(tmp_path: Path) -> Path:
 
     buffer = MultiSensorBuffer(max_duration_seconds=8.0)
     t = np.arange(SAMPLE_RATE) / SAMPLE_RATE
-    excitation = (np.sin(2 * np.pi * 900.0 * t) * 0.4).astype(np.float32)
+    # Broadband: a pure tone has no unambiguous cross-node lag on a 12 m
+    # baseline. It used to pass only because replay sent no clock class
+    # (FREE_RUNNING, cross pairs weighted to nothing) instead of the bundle's
+    # recorded gps_locked.
+    excitation = np.random.default_rng(7).normal(0.0, 0.2, t.size).astype(np.float32)
     _, sensor_windows, _ = synthesize_multinode_windows(
         excitation,
         SAMPLE_RATE,
@@ -180,7 +184,7 @@ async def _build_synthetic_bundle(tmp_path: Path) -> Path:
                 "alt_m": source_geo.alt_m,
                 "start_ns": START_NS,
                 "end_ns": end_ns,
-                "notes": "synthetic 900 Hz tone",
+                "notes": "synthetic broadband source",
             }
         ]
     )
