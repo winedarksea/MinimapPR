@@ -200,3 +200,106 @@ async def test_purge_survives_a_restart_until_discovery_is_resumed(
     assert transport.retained()[AVAILABILITY_TOPIC] == "online"
     assert restarted.status()["discovery_purged"] is False
     await restarted.stop()
+
+
+@pytest.mark.asyncio
+async def test_purge_with_a_full_queue_keeps_failed_entries_for_a_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    queue_size = 20
+    bridge, transport = build_test_bridge(tmp_path, monkeypatch, queue_size=queue_size)
+    bridge.set_state_snapshot_provider(static_snapshot_provider(snapshot(zones=(zone("z1"),))))
+    await bridge._connect_once()
+    assert ZONE_CONFIG_TOPIC in transport.retained()
+    for index in range(queue_size):
+        assert bridge.enqueue(_impulse(f"minimappr/alert/{index}"))
+
+    first = await bridge.purge_discovery()
+    assert first.queued == 0 and first.failed > 0
+    assert ZONE_CONFIG_TOPIC in bridge._ledger.entries(), "failed entry must survive for a retry"
+    assert bridge.status()["discovery_purged"] is True
+
+    await bridge._flush_outbound()
+    retry = await bridge.purge_discovery()
+    await bridge._flush_outbound()
+
+    assert retry.failed == 0 and retry.queued > 0
+    assert bridge._ledger.entries() == {}
+    assert ZONE_CONFIG_TOPIC not in transport.retained()
+    await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_rule_actions_and_live_events_are_suppressed_and_counted_while_purged(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, transport = build_test_bridge(tmp_path, monkeypatch)
+    await bridge._connect_once()
+    await bridge.purge_discovery()
+    await bridge._flush_outbound()
+    transport.clear()
+
+    assert bridge.enqueue_rule_action(_impulse("minimappr/rule/x")) is False
+    bridge.handle_live_event(
+        {"type": "alert", "alert": {"alert_id": "a1", "message": "m", "severity": "high"}}
+    )
+    await bridge._publish_cycle_once()
+
+    assert transport.published == []
+    assert bridge.status()["metrics"]["messages_suppressed_purged"] >= 2
+    await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_batch_drained_before_a_purge_stops_publishing_once_purged(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, transport = build_test_bridge(tmp_path, monkeypatch)
+    await bridge._connect_once()
+    transport.clear()
+    original_publish = transport.publish
+
+    async def publish_then_purge(message: MqttPublish) -> None:
+        await original_publish(message)
+        bridge._ledger.discovery_purged = True  # a purge landing mid-flush
+
+    monkeypatch.setattr(transport, "publish", publish_then_purge)
+    bridge.enqueue(MqttPublish(topic="minimappr/a", payload="1", retain=True))
+    bridge.enqueue(MqttPublish(topic="minimappr/b", payload="2", retain=True))
+    await bridge._flush_outbound()
+
+    assert transport.topics() == ["minimappr/a"]
+    assert bridge.metrics.messages_suppressed_purged == 1
+    await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_config_that_failed_to_enqueue_is_retried_on_the_next_reconcile(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, _ = build_test_bridge(tmp_path, monkeypatch, queue_size=1)
+    bridge.set_state_snapshot_provider(
+        static_snapshot_provider(snapshot(zones=(zone("z1"), zone("z2")), nodes=(node("n1"),)))
+    )
+    await bridge._collect_pending()
+    assert bridge.status()["discovery_entity_count"] == 1
+
+    bridge._outbound.collect_ready(now_ns=0)  # drain, as a flush would
+    bridge.request_reconcile()
+    await bridge._collect_pending()
+    assert bridge.status()["discovery_entity_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_failed_birth_publish_is_redelivered_after_reconnect(
+    tmp_path: Path, monkeypatch
+) -> None:
+    transport = RecordingMqttTransport(fail_publish_once_on={AVAILABILITY_TOPIC})
+    bridge, _ = build_test_bridge(tmp_path, monkeypatch, transport=transport)
+    await bridge._connect_once()
+    assert AVAILABILITY_TOPIC not in transport.retained()
+    assert bridge.connection_state == "error"
+
+    await bridge._connect_once()
+    assert transport.retained()[AVAILABILITY_TOPIC] == "online"
+    await bridge.stop()

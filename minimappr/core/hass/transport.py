@@ -15,8 +15,17 @@ substitute an in-memory recorder at the ``bridge._build_transport`` seam.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
+
+_RECONNECT_JITTER_FRACTION = 0.2
+
+
+def with_reconnect_jitter(delay_seconds: float) -> float:
+    """+/-20% jitter so a fleet of nodes does not stampede one broker in lockstep."""
+    spread = delay_seconds * _RECONNECT_JITTER_FRACTION
+    return max(0.0, delay_seconds + random.uniform(-spread, spread))
 
 
 @dataclass(frozen=True, slots=True)

@@ -4888,8 +4888,13 @@ async def hass_purge_discovery(request: Request) -> dict:
     permanently-unavailable rows in its registry.
     """
     bridge = _require_hass_bridge(_require_state(request))
-    queued = await bridge.purge_discovery()
-    return {"ok": True, "queued_removals": queued}
+    result = await bridge.purge_discovery()
+    # Not ok while any blank failed to queue (queue full): re-run to retry them.
+    return {
+        "ok": result.failed == 0,
+        "queued_removals": result.queued,
+        "failed_removals": result.failed,
+    }
 
 
 @app.post("/api/v1/federation/heartbeat", response_model=FederationAck)

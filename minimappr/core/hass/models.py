@@ -69,6 +69,9 @@ class HassBridgeMetrics:
     reconcile_count: int = 0
     rule_actions_queued: int = 0
     rule_actions_rejected: int = 0
+    messages_suppressed_purged: int = 0
+    """Publishes withheld because discovery is purged (alerts, detections, rule
+    actions, and anything already drained when the purge landed)."""
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -82,4 +85,5 @@ class HassBridgeMetrics:
             "reconcile_count": self.reconcile_count,
             "rule_actions_queued": self.rule_actions_queued,
             "rule_actions_rejected": self.rule_actions_rejected,
+            "messages_suppressed_purged": self.messages_suppressed_purged,
         }

@@ -9,6 +9,7 @@ unavailable entity with no way to clear it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Callable
 
 from minimappr.core.hass.ledger import HassDiscoveryLedger, LedgerEntry, payload_sha256
@@ -63,28 +64,44 @@ def reconcile_discovery(
     ledger.save()
 
 
+@dataclass(frozen=True, slots=True)
+class PurgeResult:
+    queued: int
+    failed: int
+    """Blanks that could not be queued; their ledger entries are kept so a
+    re-run of the purge retries them."""
+
+
 def purge_discovery(
     *,
     mapper: HassStateMapper,
     ledger: HassDiscoveryLedger,
     enqueue: Callable[[MqttPublish], bool],
-) -> int:
+) -> PurgeResult:
     """Queue blanks for every ledgered topic plus availability; mark the ledger
-    purged. Returns how many blanks were queued.
+    purged even on partial failure, so reconcile cannot re-create what was
+    already blanked while the rest awaits a retry.
 
     Availability is blanked too so the broker holds nothing of ours; a running
     bridge then shows unavailable in HA, acceptable for a pre-uninstall action.
     """
-    removed = 0
-    for entry in ledger.entries().values():
-        for message in mapper.removal_publishes(
-            config_topic=entry.config_topic, state_topics=entry.state_topics
-        ):
-            if enqueue(message):
-                removed += 1
+    queued = 0
+    failed = 0
+    for config_topic, entry in ledger.entries().items():
+        outcomes = [
+            enqueue(message)
+            for message in mapper.removal_publishes(
+                config_topic=config_topic, state_topics=entry.state_topics
+            )
+        ]
+        queued += sum(outcomes)
+        failed += len(outcomes) - sum(outcomes)
+        if all(outcomes):
+            ledger.forget(config_topic)
     if enqueue(MqttPublish(topic=mapper.topics.availability, payload="", retain=True)):
-        removed += 1
-    ledger.clear()
+        queued += 1
+    else:
+        failed += 1
     ledger.discovery_purged = True
     ledger.save()
-    return removed
+    return PurgeResult(queued=queued, failed=failed)

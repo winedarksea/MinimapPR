@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import random
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,13 +24,14 @@ from minimappr.core.hass.discovery import PAYLOAD_NOT_AVAILABLE
 from minimappr.core.hass.ledger import HassDiscoveryLedger
 from minimappr.core.hass.models import HassBridgeConfig, HassBridgeMetrics
 from minimappr.core.hass.outbound import OutboundQueue
-from minimappr.core.hass.reconcile import purge_discovery, reconcile_discovery
+from minimappr.core.hass.reconcile import PurgeResult, purge_discovery, reconcile_discovery
 from minimappr.core.hass.state_mapper import HassStateMapper, HassStateSnapshot
 from minimappr.core.hass.transport import (
     MqttPublish,
     MqttTransport,
     MqttTransportConfig,
     MqttWill,
+    with_reconnect_jitter as _with_jitter,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,14 +41,7 @@ StateSnapshotProvider = Callable[[], Awaitable[HassStateSnapshot]]
 
 ConnectionState = str  # disabled | disconnected | connecting | connected | error
 
-_RECONNECT_JITTER_FRACTION = 0.2
 _DROP_LOG_EVERY = 100
-
-
-def _with_jitter(delay_seconds: float) -> float:
-    """+/-20% jitter so a fleet of nodes does not stampede one broker in lockstep."""
-    spread = delay_seconds * _RECONNECT_JITTER_FRACTION
-    return max(0.0, delay_seconds + random.uniform(-spread, spread))
 
 
 def _build_transport(config: HassBridgeConfig) -> MqttTransport | None:
@@ -219,6 +212,8 @@ class HassBridge:
     def enqueue_rule_action(self, message: MqttPublish) -> bool:
         """Queue a rule-authored publish. Synchronous: the caller is on the
         fusion hot path (see ``core/hass/rules_handler.py``)."""
+        if self._suppressed_by_purge(message):
+            return False
         accepted = self.enqueue(message)
         if accepted:
             self._metrics.rule_actions_queued += 1
@@ -249,17 +244,22 @@ class HassBridge:
         self.request_reconcile()
         self._outbound.set_priority(self._mapper.availability(online=True))
 
-    async def purge_discovery(self) -> int:
-        """Blank every retained topic we ever published and clear the ledger.
-
-        Run before uninstalling, otherwise HA keeps the entities forever as
-        permanently-unavailable rows in its registry. Persisted, and sticks (no
-        reconcile, state or birth publishes) until ``resume_discovery``.
-        """
-        removed = purge_discovery(mapper=self._mapper, ledger=self._ledger, enqueue=self.enqueue)
+    async def purge_discovery(self) -> PurgeResult:
+        """Blank every retained topic we ever published (pre-uninstall, or HA
+        keeps the entities forever). Persisted, and sticks (no reconcile, state,
+        rule-action or birth publishes) until ``resume_discovery``. Entries whose
+        blanks could not be queued stay in the ledger for a re-run."""
+        result = purge_discovery(mapper=self._mapper, ledger=self._ledger, enqueue=self.enqueue)
         self._outbound.clear_published_state_topics()
         self._outbound.forget_published()
-        return removed
+        return result
+
+    def _suppressed_by_purge(self, message: MqttPublish) -> bool:
+        """While purged only blanks (retained deletes) may reach the broker."""
+        if not self._ledger.discovery_purged or (message.retain and not message.payload):
+            return False
+        self._metrics.messages_suppressed_purged += 1
+        return True
 
     # -- publish loop -------------------------------------------------------
 
@@ -336,9 +336,7 @@ class HassBridge:
     async def _collect_pending(self) -> None:
         self._drain_inbound()
         if self._ledger.discovery_purged:
-            # Purged: publishing state or discovery would re-create retained
-            # topics the operator deliberately removed.
-            return
+            return  # state/discovery would re-create deliberately purged topics
         snapshot = await self._poll_snapshot()
         if snapshot is not None:
             if self._reconcile_requested or self._reconcile_is_due():
@@ -353,8 +351,6 @@ class HassBridge:
                 payload = self._inbound.get_nowait()
             except asyncio.QueueEmpty:
                 return
-            if self._ledger.discovery_purged:
-                continue
             try:
                 self._handle_inbound_payload(payload)
             except Exception:
@@ -366,12 +362,14 @@ class HassBridge:
             detection = payload.get("detection")
             if isinstance(detection, dict):
                 for message in self._mapper.observe_detection(detection, now_ns=time.time_ns()):
-                    self.enqueue(message)
+                    if not self._suppressed_by_purge(message):
+                        self.enqueue(message)
         elif event_type == "alert":
             # Alerts arrive either flattened or nested depending on the emitter.
             alert = payload.get("alert") if isinstance(payload.get("alert"), dict) else payload
             for message in self._mapper.alert_publish(alert):
-                self.enqueue(message)
+                if not self._suppressed_by_purge(message):
+                    self.enqueue(message)
         elif event_type in ("zone_updated", "zone_deleted", "node_updated", "node_deleted"):
             self._reconcile_requested = True
 
@@ -415,6 +413,10 @@ class HassBridge:
         """
         ready = self._outbound.collect_ready(now_ns=time.time_ns())
         for index, message in enumerate(ready):
+            # Re-checked per message: a purge can land during an earlier await,
+            # and the rest of this batch predates it.
+            if self._suppressed_by_purge(message):
+                continue
             if not await self._publish_one(message):
                 self._outbound.requeue_unsent(ready[index:])
                 return

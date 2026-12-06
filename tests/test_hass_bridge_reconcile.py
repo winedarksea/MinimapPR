@@ -185,10 +185,10 @@ async def test_purge_blanks_everything_and_empties_the_ledger(tmp_path: Path, mo
     await bridge._connect_once()
     transport.clear()
 
-    removed = await bridge.purge_discovery()
+    result = await bridge.purge_discovery()
     await bridge._flush_outbound()
 
-    assert removed > 0
+    assert result.queued > 0 and result.failed == 0
     assert bridge.status()["discovery_entity_count"] == 0
     assert json.loads(bridge.config.discovery_ledger_path.read_text())["entities"] == {}
     assert all(message.payload == "" for message in transport.published)
