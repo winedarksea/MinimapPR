@@ -15,10 +15,16 @@ from minimappr.core.localization import LocalizationEngine
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
-from minimappr.models import GeoPoint, IngestFrameRequest, NodeSpec, NodeType
+from minimappr.models import GeoPoint, IngestFrameRequest, NodeSpec, NodeType, TimeQuality
 from minimappr.storage.db import Storage
 from minimappr.utils.audio import encode_pcm16le_b64
 from tests.helpers import shift_signal
+
+# Synthetic frames are stamped sample-accurately on a fixed 2025 timeline, as a
+# GPS-locked node would be. Left unset, ingest reads FREE_RUNNING, and a
+# FREE_RUNNING clock that far from today's wall clock joins no cross-node pair
+# (core/cross_node_timing_trust.py): point nodes would then have nothing to solve.
+SIMULATED_TIME_QUALITY = TimeQuality.GPS_LOCKED.value
 
 
 @pytest.mark.asyncio
@@ -95,6 +101,7 @@ async def test_integration_harness_multi_node_tdoa_pipeline(tmp_path: Path) -> N
                     "encoding": "pcm16le",
                     "samples_b64": encode_pcm16le_b64(signal[None, :]),
                     "sequence": sequence,
+                    "time_quality": SIMULATED_TIME_QUALITY,
                 },
             )
             response = await fusion.ingest(request)
@@ -183,6 +190,7 @@ async def test_integration_harness_three_node_degrades_to_2d(tmp_path: Path) -> 
                         "encoding": "pcm16le",
                         "samples_b64": encode_pcm16le_b64(signal[None, :]),
                         "sequence": sequence,
+                        "time_quality": SIMULATED_TIME_QUALITY,
                     },
                 )
             )
@@ -274,6 +282,7 @@ async def test_integration_harness_multi_source_simultaneous(tmp_path: Path) -> 
                     "encoding": "pcm16le",
                     "samples_b64": encode_pcm16le_b64(combined[None, :]),
                     "sequence": 1,
+                    "time_quality": SIMULATED_TIME_QUALITY,
                 },
             )
         )
@@ -360,6 +369,7 @@ async def test_integration_harness_mixed_node_types(tmp_path: Path) -> None:
                 "encoding": "pcm16le",
                 "samples_b64": encode_pcm16le_b64(tetra_samples),
                 "sequence": 1,
+                "time_quality": SIMULATED_TIME_QUALITY,
             },
         )
     )
@@ -386,6 +396,7 @@ async def test_integration_harness_mixed_node_types(tmp_path: Path) -> None:
                     "encoding": "pcm16le",
                     "samples_b64": encode_pcm16le_b64(signal[None, :]),
                     "sequence": 1,
+                    "time_quality": SIMULATED_TIME_QUALITY,
                 },
             )
         )
