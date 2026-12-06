@@ -668,6 +668,17 @@ def _warn_when_direct_ingest_falls_back(settings: Settings, sidecar_state: _Side
     )
 
 
+def _process_owns_classifier_runtime(state) -> bool:
+    """True where this process runs the DSP classifier and diagnostics.
+
+    The API role never binds them: they live in the ingest worker, and the
+    diagnostics routes proxy there. Rebuilding them in the API role would crash
+    on the missing attributes, or leak a classifier that is never used.
+    """
+    settings = getattr(state, "settings", None)
+    return getattr(settings, "process_role", "combined") != "api"
+
+
 async def _rebind_site_origin(app: FastAPI, resolved_site_origin) -> None:
     """Swap the process onto a new site origin.
 
@@ -678,19 +689,23 @@ async def _rebind_site_origin(app: FastAPI, resolved_site_origin) -> None:
     """
     state = app.state
     settings: Settings = state.settings
-    candidate_settings = replace(
-        settings,
-        site_origin_lat=resolved_site_origin.origin.lat,
-        site_origin_lon=resolved_site_origin.origin.lon,
-        site_origin_alt_m=resolved_site_origin.origin.alt_m,
-    )
-    new_classifier = _build_runtime_classifier(candidate_settings)
     new_coordinate_frame = LocalCoordinateFrame(
         origin=resolved_site_origin.origin,
         mode=settings.coordinate_mode,
     )
     previous_coordinate_frame = state.coordinate_frame
-    previous_classifier = state.classifier
+    owns_classifier_runtime = _process_owns_classifier_runtime(state)
+    new_classifier = None
+    previous_classifier = None
+    if owns_classifier_runtime:
+        candidate_settings = replace(
+            settings,
+            site_origin_lat=resolved_site_origin.origin.lat,
+            site_origin_lon=resolved_site_origin.origin.lon,
+            site_origin_alt_m=resolved_site_origin.origin.alt_m,
+        )
+        new_classifier = _build_runtime_classifier(candidate_settings)
+        previous_classifier = state.classifier
     fusion_node = getattr(state, "fusion_node", None)
     if fusion_node is not None:
         fusion_node.rebind_runtime_dependencies(
@@ -698,12 +713,14 @@ async def _rebind_site_origin(app: FastAPI, resolved_site_origin) -> None:
             coordinate_frame=new_coordinate_frame,
         )
         fusion_node.reproject_position_estimators(previous_coordinate_frame)
-    state.classifier = new_classifier
+    if owns_classifier_runtime:
+        state.classifier = new_classifier
     state.coordinate_frame = new_coordinate_frame
     registry = getattr(state, "registry", None)
     if registry is not None:
         registry.set_coordinate_frame(new_coordinate_frame)
-    state.diagnostics.replace_classifier(new_classifier)
+    if owns_classifier_runtime:
+        state.diagnostics.replace_classifier(new_classifier)
     _apply_site_origin_resolution(state, resolved_site_origin)
     _request_site_geometry_push(state, PUSH_REASON_SITE_ORIGIN_REBOUND)
 
