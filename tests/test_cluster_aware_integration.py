@@ -187,6 +187,65 @@ async def test_cluster_aware_localization_uses_cluster_sensor_scope(tmp_path: Pa
         await storage.close()
 
 
+@pytest.mark.asyncio
+async def test_cluster_aware_localization_excludes_unplaced_cluster_member(tmp_path: Path) -> None:
+    cluster_registry = ClusterRegistry()
+    localizer = _CapturingLocalizer()
+    fusion, storage, registry, buffer = await _build_fusion(
+        tmp_path,
+        cluster_aware_localization=True,
+        localizer=localizer,
+        cluster_registry=cluster_registry,
+    )
+
+    nodes = {
+        "n0": (0.0, 0.0, 2.0),
+        "n1": (2.0, 0.0, 2.0),
+        "n2": (2.0, 2.0, 2.0),
+        "n3": (0.0, 2.0, 2.0),
+        # No-fix node: its registration position is a placeholder that must not join a solve.
+        "n4": (50.0, 50.0, 2.0),
+    }
+    try:
+        for node_id, position in nodes.items():
+            await registry.upsert(_single_mic_node(node_id, position), last_seen_ns=START_TIME_NS)
+            await registry.record_node_clock_evidence(node_id, NodeClockEvidence(TimeQuality.GPS_LOCKED.value))
+        await registry.set_node_unplaced("n4", True)
+
+        await cluster_registry.upsert(ClusterSpec(
+            id="square",
+            member_node_ids=list(nodes.keys()),
+            declared_sync_grade=SyncGrade.GPS_PPS,
+        ))
+        await cluster_registry.update_node_memberships(registry)
+
+        samples = np.ones(SAMPLE_COUNT, dtype=np.float32) * 0.1
+        for node_id in nodes:
+            await buffer.append(
+                sensor_id=f"{node_id}:ch0",
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                start_time_ns=START_TIME_NS,
+                samples=samples,
+            )
+
+        localized = await fusion._localize_candidate(
+            EventCandidate(
+                id="evt-unplaced",
+                source_node_id="n0",
+                event_time_ns=EVENT_TIME_NS,
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                source_type="raw_sensor",
+                time_quality=TimeQuality.GPS_LOCKED,
+                source_observation_ids=[],
+            )
+        )
+
+        assert localizer.sensor_ids == ["n0:ch0", "n1:ch0", "n2:ch0", "n3:ch0"]
+        assert localized is not None
+    finally:
+        await storage.close()
+
+
 def test_settings_from_env_reads_cluster_aware_localization(monkeypatch) -> None:
     monkeypatch.setenv("MINIMAPPR_CLUSTER_AWARE_LOCALIZATION", "true")
 

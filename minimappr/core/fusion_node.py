@@ -1611,6 +1611,13 @@ class FusionNode:
                 cluster_positions = await self.cluster_registry.cluster_sensor_positions(
                     cluster.id, self.registry
                 )
+                # Cluster membership does not know about no-fix placeholders; intersect with the
+                # already-filtered set so an unplaced member never joins the solve.
+                cluster_positions = {
+                    sensor_id: position
+                    for sensor_id, position in cluster_positions.items()
+                    if sensor_id in sensor_positions
+                }
                 if cluster_positions:
                     sensor_positions = cluster_positions
                     sensor_timing_uncertainty_seconds = (

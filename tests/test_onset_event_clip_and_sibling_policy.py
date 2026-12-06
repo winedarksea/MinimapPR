@@ -32,6 +32,7 @@ from minimappr.core.report_window_sibling_cluster_policy import (
     sibling_report_window_bounds_from_features,
 )
 from minimappr.models import TimeQuality
+from tests.onset_stage_fake_fusion_support import make_onset_stage_fake_fusion
 
 NS = 1_000_000_000
 SAMPLE_RATE_HZ = 16_000
@@ -163,33 +164,17 @@ def _fake_fusion(settings: Settings, buffer: _RecordingBuffer):
             localization_branch=None,
         )
 
-    fusion = SimpleNamespace(
+    registry = SimpleNamespace(
+        sensor_positions=sensor_positions,
+        solve_sensor_positions=lambda _source_node_id: sensor_positions(),
+        sensor_node_ids=sensor_node_ids,
+    )
+    fusion = make_onset_stage_fake_fusion(
         settings=settings,
+        registry=registry,
         buffer=buffer,
-        registry=SimpleNamespace(
-            sensor_positions=sensor_positions,
-            solve_sensor_positions=lambda _source_node_id: sensor_positions(),
-            sensor_node_ids=sensor_node_ids,
-        ),
-        environment_provider=SimpleNamespace(
-            get_conditions=lambda _p: SimpleNamespace(
-                temperature_c=20.0, humidity_fraction=0.5, pressure_pa=101_325.0,
-                wind_speed_mps=0.0, wind_dir_deg=0.0, metadata={},
-            )
-        ),
-        classifier_config=SimpleNamespace(stage_timeout_seconds=30.0),
-        localization_config=SimpleNamespace(
-            gcc_phat_interp_factor=4,
-            localization_far_field_default_range_m=50.0,
-            beamformed_classification_min_sensor_count=4,
-            classification_window_seconds=SURVEY_WINDOW_SECONDS,
-        ),
-        _metrics=SimpleNamespace(
-            onset_clustering_window_count=0, onset_clustering_accepted_cluster_count=0,
-            onset_clustering_tentative_cluster_count=0, onset_clustering_echo_cluster_count=0,
-            onset_attribution_promoted_tentative_count=0,
-        ),
-        _record_silent_drop=lambda *, stage, reason, candidate_id: drops.append(reason),
+        drops=drops,
+        classification_window_seconds=SURVEY_WINDOW_SECONDS,
         _build_reference_sensor_candidate=build_reference,
         _build_localization_branch=lambda **_kwargs: SimpleNamespace(localization_method=None),
     )
