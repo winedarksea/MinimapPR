@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
 
-from minimappr.core.gcc_phat_quality import gcc_phat_search_lag_count, peak_to_sidelobe_quality
+from minimappr.core import gcc_phat_quality
 from minimappr.core.localization_band_policy import (
     LocalizationBandPolicy,
     normalize_band_hz,
@@ -156,7 +156,7 @@ def gcc_phat(
     response = sig * np.conj(ref)
 
     denom = np.abs(response)
-    denom[denom < 1e-12] = 1e-12
+    denom = np.maximum(denom, gcc_phat_quality.GCC_PHAT_WHITENING_MAGNITUDE_FLOOR)
     whitened = response / (denom if phat_beta is None else denom**phat_beta)
     effective_band = normalize_band_hz(band_hz, sample_rate_hz)
     in_band: np.ndarray | None = None
@@ -177,12 +177,9 @@ def gcc_phat(
         # bin, so split it across its two mirror bins as Rust
         # ``zero_pad_hermitian_spectrum`` does (else it counts twice).
         whitened[-1] *= 0.5
-    cross_corr = np.fft.irfft(whitened, n=interp * n)
-
-    max_shift = gcc_phat_search_lag_count(max_tau_s, sample_rate_hz, interp, cross_corr.size)
-
-    cross_corr = np.concatenate((cross_corr[-max_shift:], cross_corr[: max_shift + 1]))
-    magnitudes = np.abs(cross_corr)
+    circular_magnitudes = np.abs(np.fft.irfft(whitened, n=interp * n))
+    max_shift = gcc_phat_quality.gcc_phat_search_lag_count(max_tau_s, sample_rate_hz, interp, circular_magnitudes.size)
+    magnitudes = np.concatenate((circular_magnitudes[-max_shift:], circular_magnitudes[: max_shift + 1]))
     peak_index = int(np.argmax(magnitudes))
     fractional_peak_offset = 0.0
     if 0 < peak_index < magnitudes.size - 1:
@@ -212,7 +209,9 @@ def gcc_phat(
         if phase_tau is not None and abs(phase_tau - tau) < 1.0 / sample_rate_hz:
             tau = phase_tau
 
-    return tau, peak_to_sidelobe_quality(magnitudes)
+    main_lobe_lags = gcc_phat_quality.gcc_phat_main_lobe_half_width_lags(sample_rate_hz, interp, effective_band)
+    peak_lag = peak_index - max_shift
+    return tau, gcc_phat_quality.peak_to_sidelobe_quality(circular_magnitudes, peak_lag, max_shift, main_lobe_lags)
 
 
 @dataclass(slots=True)

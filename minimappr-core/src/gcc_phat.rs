@@ -3,6 +3,8 @@ use std::cmp::Ordering;
 use num_complex::Complex32;
 use rustfft::FftPlanner;
 
+use crate::gcc_phat_quality::{gcc_phat_main_lobe_half_width_lags, peak_to_sidelobe_quality};
+
 /// TDOA result from one microphone pair.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TdoaResult {
@@ -10,7 +12,8 @@ pub struct TdoaResult {
     pub delay_samples: f32,
     /// Delay converted to seconds.
     pub lag_seconds: f32,
-    /// Confidence: peak-to-sidelobe ratio in [0.0, 1.0].
+    /// Confidence: peak / (peak + sidelobe level) in [0.0, 1.0], sidelobes
+    /// taken outside the main lobe (`gcc_phat_quality`); ~0.5 = no evidence.
     pub confidence: f32,
     /// Absolute GCC-PHAT peak magnitude used in SRP confidence scoring.
     #[serde(default)]
@@ -241,21 +244,16 @@ pub(crate) fn phat_correlation_from_spectra(
         }
     }
 
-    let mut sorted_peaks = magnitudes.clone();
-    sorted_peaks.sort_by(|left, right| right.partial_cmp(left).unwrap_or(Ordering::Equal));
-    let sidelobe_count = sorted_peaks.len().saturating_sub(1).min(3);
-    let sidelobe_mean = if sidelobe_count > 0 {
-        sorted_peaks[1..=sidelobe_count].iter().sum::<f32>() / sidelobe_count as f32
-    } else {
-        0.0
-    };
-    let confidence = if peak_value > 0.0 && sidelobe_mean > 0.0 {
-        (peak_value / (peak_value + sidelobe_mean)).clamp(0.0, 1.0)
-    } else if peak_value > 0.0 {
-        1.0
-    } else {
-        0.0
-    };
+    let circular_magnitudes: Vec<f32> = cross_correlation
+        .iter()
+        .map(|value| (value.re * scale).abs())
+        .collect();
+    let confidence = peak_to_sidelobe_quality(
+        &circular_magnitudes,
+        peak_index as isize - lag as isize,
+        lag,
+        gcc_phat_main_lobe_half_width_lags(sample_rate_hz, interp_factor, effective_band),
+    );
 
     GccPhatCorrelation {
         lags_seconds,

@@ -13,6 +13,11 @@ const REGENERATE_ENV_VAR: &str = "MINIMAPPR_REGENERATE_GCC_PHAT_QUALITY_FIXTURE"
 /// to within f32 FFT-planner rounding.
 const RUST_SELF_TOLERANCE: f64 = 1.0e-6;
 const WINDOW_SAMPLES: usize = 512;
+/// Non-512 pair lengths. Only powers of two: Python correlates over
+/// `2 * len` bins and Rust over `next_pow2(2 * len)`, so any other length puts
+/// the two sides on different FFT grids and their correlations differ.
+const SHORT_WINDOW_SAMPLES: usize = 256;
+const LONG_WINDOW_SAMPLES: usize = 1_024;
 
 struct QualityCase {
     name: &'static str,
@@ -70,6 +75,10 @@ fn quality_cases() -> Vec<QualityCase> {
     let noise_a = lcg_noise(0x0bad_cafe, WINDOW_SAMPLES);
     let noise_b = lcg_noise(0x5eed_f00d, WINDOW_SAMPLES);
     let lowpassed = three_tap_lowpass(&base);
+    let short_base = lcg_noise(0x0123_4567, SHORT_WINDOW_SAMPLES);
+    let short_noise = lcg_noise(0x0dd0_beef, SHORT_WINDOW_SAMPLES);
+    let long_base = lcg_noise(0x7654_3210, LONG_WINDOW_SAMPLES);
+    let long_noise = lcg_noise(0x0f0f_0f0f, LONG_WINDOW_SAMPLES);
     vec![
         QualityCase {
             name: "identical_white_noise",
@@ -130,6 +139,38 @@ fn quality_cases() -> Vec<QualityCase> {
             phat_beta: None,
             signal: noise_a.clone(),
             reference_signal: noise_b.clone(),
+        },
+        QualityCase {
+            // 5 cm intra-array search window (+-10 lags) is no wider than the
+            // 50-3430 Hz main lobe: exercises the widened sidelobe ring.
+            name: "intra_array_window_narrower_than_main_lobe",
+            sample_rate_hz: 16_000,
+            max_tau_s: 0.000_15,
+            interp_factor: 4,
+            band_hz: Some([50.0, 3_430.0]),
+            phat_beta: None,
+            signal: mixed(&delayed(&base, 1), &noise_a, 0.5),
+            reference_signal: mixed(&base, &noise_b, 0.5),
+        },
+        QualityCase {
+            name: "short_256_window_delayed_with_noise",
+            sample_rate_hz: 16_000,
+            max_tau_s: 0.00105,
+            interp_factor: 4,
+            band_hz: Some([50.0, 3_430.0]),
+            phat_beta: None,
+            signal: mixed(&delayed(&short_base, 4), &short_noise, 0.6),
+            reference_signal: short_base.clone(),
+        },
+        QualityCase {
+            name: "long_1024_window_wide_band_interp_2",
+            sample_rate_hz: 16_000,
+            max_tau_s: 0.005,
+            interp_factor: 2,
+            band_hz: Some([50.0, 0.0]),
+            phat_beta: None,
+            signal: mixed(&delayed(&long_base, 25), &long_noise, 0.7),
+            reference_signal: long_base.clone(),
         },
         QualityCase {
             name: "no_interpolation_48k",

@@ -11,6 +11,7 @@ pub mod binary_frame_sections;
 pub mod butterworth_biquad;
 pub mod dsp_math;
 pub mod gcc_phat;
+mod gcc_phat_quality;
 // Localization overhaul R0: Rust <-> Python solve-provenance + geometry-push wire types.
 pub mod localization_band_policy;
 pub mod localization_sensor_entry;

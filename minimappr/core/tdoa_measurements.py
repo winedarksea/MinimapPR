@@ -45,10 +45,19 @@ class PairMeasurementStats:
     cross_node_pairs_untrusted_clock_excluded: int = 0
 
 
+# Clip of a pair's quality score; Rust ``MINIMUM/MAXIMUM_NORMALIZED_PAIR_QUALITY``.
+# The floor sits far below the GCC-PHAT peak-to-sidelobe ratio's ~0.5 chance
+# level, so it never binds for that ratio; it binds for the raw onset-curve
+# correlation values (``onset_cluster_refinement.vote_pair_tdoas``) that also
+# pass through here, which is why it is not rescaled to the ratio.
+MINIMUM_NORMALIZED_PAIR_QUALITY = 0.05
+MAXIMUM_NORMALIZED_PAIR_QUALITY = 1.0
+
+
 def normalized_pair_quality(correlation_peak: float) -> float:
     if not np.isfinite(correlation_peak):
         return 0.0
-    return float(np.clip(abs(correlation_peak), 0.05, 1.0))
+    return float(np.clip(abs(correlation_peak), MINIMUM_NORMALIZED_PAIR_QUALITY, MAXIMUM_NORMALIZED_PAIR_QUALITY))
 
 
 def measure_pair_tdoas(

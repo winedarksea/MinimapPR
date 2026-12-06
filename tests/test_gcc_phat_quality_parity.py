@@ -13,13 +13,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from minimappr.core.gcc_phat_quality import peak_to_sidelobe_quality
+from minimappr.core.gcc_phat_quality import gcc_phat_main_lobe_half_width_lags, peak_to_sidelobe_quality
 from minimappr.core.localization import gcc_phat
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "gcc_phat_quality_parity_cases.json"
 # Rust runs the FFTs in f32, Python in f64.
 QUALITY_PARITY_TOLERANCE = 1.0e-6
 FIXTURE_CASES = json.loads(FIXTURE_PATH.read_text())["cases"]
+# Non-512 cases are powers of two only: Python correlates over 2*len bins, Rust
+# over next_pow2(2*len), so other lengths put the sides on different FFT grids.
 
 
 @pytest.mark.parametrize("case", FIXTURE_CASES, ids=[case["name"] for case in FIXTURE_CASES])
@@ -45,7 +47,30 @@ def test_quality_does_not_scale_with_interpolation_factor_cap() -> None:
 
 
 def test_peak_to_sidelobe_quality_edge_cases() -> None:
-    assert peak_to_sidelobe_quality(np.asarray([])) == 0.0
-    assert peak_to_sidelobe_quality(np.zeros(5)) == 0.0
-    assert peak_to_sidelobe_quality(np.asarray([0.0, 2.0, 0.0])) == 1.0
-    assert peak_to_sidelobe_quality(np.asarray([1.0, 3.0, 1.0, 1.0])) == pytest.approx(0.75)
+    assert peak_to_sidelobe_quality(np.asarray([]), 0, 1, 1) == 0.0
+    assert peak_to_sidelobe_quality(np.zeros(16), 0, 1, 1) == 0.0
+    # Too short to hold any lag outside a 2-lag main lobe: unmeasurable.
+    assert peak_to_sidelobe_quality(np.asarray([1.0, 0.5, 0.5, 0.5, 0.5]), 0, 2, 2) == 0.0
+    isolated = np.zeros(32)
+    isolated[0] = 1.0
+    assert peak_to_sidelobe_quality(isolated, 0, 4, 1) == 1.0
+
+
+def test_main_lobe_neighbours_are_not_sidelobes() -> None:
+    magnitudes = np.zeros(64)
+    for lag, value in [(0, 1.0), (1, 0.9), (-1, 0.9), (2, 0.6), (-2, 0.6), (8, 0.25)]:
+        magnitudes[lag % 64] = value
+    assert peak_to_sidelobe_quality(magnitudes, 0, 10, 2) == pytest.approx(1.0 / (1.0 + 0.25 / 3.0))
+
+
+def test_main_lobe_zone_wraps_around_the_circle() -> None:
+    # Lag -7 (index 9) is circularly 2 lags from the peak at lag 7, so it is in the zone.
+    magnitudes = np.zeros(16)
+    magnitudes[[7, 9, 5, 1]] = [1.0, 0.8, 0.8, 0.5]
+    assert peak_to_sidelobe_quality(magnitudes, 7, 7, 2) == pytest.approx(1.0 / (1.0 + 0.5 / 3.0))
+
+
+def test_main_lobe_half_width_matches_band_first_null() -> None:
+    assert gcc_phat_main_lobe_half_width_lags(16_000, 4, None) == 4
+    assert gcc_phat_main_lobe_half_width_lags(48_000, 1, None) == 1
+    assert gcc_phat_main_lobe_half_width_lags(16_000, 4, (50.0, 3_430.0)) == 10
