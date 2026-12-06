@@ -39,6 +39,7 @@ class RecordingMqttTransport:
         *,
         fail_connect_times: int = 0,
         fail_publish_on: set[str] | None = None,
+        fail_publish_once_on: set[str] | None = None,
     ) -> None:
         self.config = config
         self.published: list[MqttPublish] = []
@@ -46,6 +47,8 @@ class RecordingMqttTransport:
         self.disconnect_calls = 0
         self._fail_connect_times = fail_connect_times
         self._fail_publish_on = fail_publish_on or set()
+        # Topics that fail exactly once, simulating a transient session drop.
+        self._fail_publish_once_on = set(fail_publish_once_on or ())
         self._retained: dict[str, str] = {}
 
     @property
@@ -65,6 +68,9 @@ class RecordingMqttTransport:
     async def publish(self, message: MqttPublish) -> None:
         if message.topic in self._fail_publish_on:
             raise MqttTransportError(f"simulated publish failure for {message.topic}")
+        if message.topic in self._fail_publish_once_on:
+            self._fail_publish_once_on.discard(message.topic)
+            raise MqttTransportError(f"simulated one-shot publish failure for {message.topic}")
         self.published.append(message)
         if message.retain:
             # An empty retained payload is a broker-side delete.

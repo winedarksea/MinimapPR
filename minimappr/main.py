@@ -4875,8 +4875,8 @@ async def hass_republish_discovery(request: Request) -> dict:
     ledger would otherwise consider every entity already-published and skip it.
     """
     bridge = _require_hass_bridge(_require_state(request))
-    bridge.forget_published_state()
-    bridge.request_reconcile()
+    # Also the explicit re-enable after a purge, which otherwise sticks.
+    bridge.resume_discovery()
     return {"ok": True, "connection_state": bridge.connection_state}
 
 

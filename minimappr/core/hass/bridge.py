@@ -25,7 +25,7 @@ from minimappr.core.hass.discovery import PAYLOAD_NOT_AVAILABLE
 from minimappr.core.hass.ledger import HassDiscoveryLedger
 from minimappr.core.hass.models import HassBridgeConfig, HassBridgeMetrics
 from minimappr.core.hass.outbound import OutboundQueue
-from minimappr.core.hass.reconcile import reconcile_discovery
+from minimappr.core.hass.reconcile import purge_discovery, reconcile_discovery
 from minimappr.core.hass.state_mapper import HassStateMapper, HassStateSnapshot
 from minimappr.core.hass.transport import (
     MqttPublish,
@@ -161,6 +161,7 @@ class HassBridge:
             "queue_depth": self._outbound.depth,
             "queue_capacity": self._outbound.capacity,
             "discovery_entity_count": len(self._ledger.entries()),
+            "discovery_purged": self._ledger.discovery_purged,
             "published_state_topic_count": self._outbound.published_state_topic_count,
             "metrics": self._sync_metrics().as_dict(),
         }
@@ -192,9 +193,11 @@ class HassBridge:
         transport = self._transport
         if transport is not None:
             # Graceful shutdown: say offline explicitly rather than relying on the
-            # LWT, which only fires on an *ungraceful* disconnect.
-            with contextlib.suppress(Exception):
-                await transport.publish(self._mapper.availability(online=False))
+            # LWT, which only fires on an *ungraceful* disconnect. Skipped after a
+            # purge, which must leave the broker holding nothing of ours.
+            if not self._ledger.discovery_purged:
+                with contextlib.suppress(Exception):
+                    await transport.publish(self._mapper.availability(online=False))
             with contextlib.suppress(Exception):
                 await transport.disconnect()
         self._transport = None
@@ -234,30 +237,26 @@ class HassBridge:
         self._outbound.forget_published()
         self._ledger.invalidate_digests()
 
+    def resume_discovery(self) -> None:
+        """Explicitly undo a purge: the only way discovery publishing resumes.
+
+        Also forces a full republish, so it doubles as the recovery path after
+        retained messages were cleared on the broker by hand.
+        """
+        self._ledger.discovery_purged = False
+        self._ledger.save()
+        self.forget_published_state()
+        self.request_reconcile()
+        self._outbound.set_priority(self._mapper.availability(online=True))
+
     async def purge_discovery(self) -> int:
-        """Blank every retained topic we have ever published, and clear the ledger.
+        """Blank every retained topic we ever published and clear the ledger.
 
         Run before uninstalling, otherwise HA keeps the entities forever as
-        permanently-unavailable rows in its registry.
-
-        The availability topic is blanked too, so the broker is left holding
-        nothing of ours. That means a still-running bridge shows as unavailable in
-        HA until its next reconnect — acceptable, because purge is explicitly a
-        pre-uninstall action, not routine maintenance.
+        permanently-unavailable rows in its registry. Persisted, and sticks (no
+        reconcile, state or birth publishes) until ``resume_discovery``.
         """
-        removed = 0
-        for entry in self._ledger.entries().values():
-            for message in self._mapper.removal_publishes(
-                config_topic=entry.config_topic, state_topics=entry.state_topics
-            ):
-                if self.enqueue(message):
-                    removed += 1
-        if self.enqueue(
-            MqttPublish(topic=self._mapper.topics.availability, payload="", retain=True)
-        ):
-            removed += 1
-        self._ledger.clear()
-        self._ledger.save()
+        removed = purge_discovery(mapper=self._mapper, ledger=self._ledger, enqueue=self.enqueue)
         self._outbound.clear_published_state_topics()
         self._outbound.forget_published()
         return removed
@@ -313,10 +312,14 @@ class HassBridge:
         self._metrics.reconnect_count += 1
         # A broker restart may have lost every retained message, so nothing about
         # what we sent before this connection can be assumed to still be there.
-        self._outbound.forget_published()
+        # Ledger digests too, or discovery would never be republished.
+        self.forget_published_state()
         self._set_connection_state("connected")
 
-        self.enqueue(self._mapper.availability(online=True))
+        if not self._ledger.discovery_purged:
+            # Priority slot, not the bounded queue: an offline backlog must never
+            # leave HA showing every entity unavailable.
+            self._outbound.set_priority(self._mapper.availability(online=True))
         self._reconcile_requested = True
         await self._publish_cycle_once()
         return True
@@ -332,6 +335,10 @@ class HassBridge:
 
     async def _collect_pending(self) -> None:
         self._drain_inbound()
+        if self._ledger.discovery_purged:
+            # Purged: publishing state or discovery would re-create retained
+            # topics the operator deliberately removed.
+            return
         snapshot = await self._poll_snapshot()
         if snapshot is not None:
             if self._reconcile_requested or self._reconcile_is_due():
@@ -346,6 +353,8 @@ class HassBridge:
                 payload = self._inbound.get_nowait()
             except asyncio.QueueEmpty:
                 return
+            if self._ledger.discovery_purged:
+                continue
             try:
                 self._handle_inbound_payload(payload)
             except Exception:
@@ -401,16 +410,18 @@ class HassBridge:
         """Publish everything ``OutboundQueue`` says is ready this cycle.
 
         Stops at the first failure: ``_publish_one`` has already torn the session
-        down by then, so the remaining messages belong to the next connection.
+        down by then, so the failed message and the rest of the batch (already
+        drained from the queue) are requeued, in order, for the next connection.
         """
-        for message in self._outbound.collect_ready(now_ns=time.time_ns()):
+        ready = self._outbound.collect_ready(now_ns=time.time_ns())
+        for index, message in enumerate(ready):
             if not await self._publish_one(message):
+                self._outbound.requeue_unsent(ready[index:])
                 return
 
     async def _publish_one(self, message: MqttPublish) -> bool:
         transport = self._transport
         if transport is None:
-            self.enqueue(message)
             return False
         try:
             await transport.publish(message)

@@ -40,6 +40,9 @@ class HassDiscoveryLedger:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
         self._entries: dict[str, LedgerEntry] = {}
+        # Set by an operator purge; persisted so neither the periodic reconcile
+        # nor a restart quietly re-creates what was deliberately removed.
+        self.discovery_purged = False
 
     @property
     def path(self) -> Path:
@@ -53,6 +56,7 @@ class HassDiscoveryLedger:
 
     def load(self) -> None:
         """Read the ledger from disk. A missing or unreadable file reads as empty."""
+        self.discovery_purged = False
         if not self._path.exists():
             self._entries = {}
             return
@@ -76,6 +80,7 @@ class HassDiscoveryLedger:
                 state_topics=tuple(str(value) for value in item.get("state_topics") or ()),
             )
         self._entries = entries
+        self.discovery_purged = bool(raw.get("discovery_purged", False))
 
     def record(self, entry: LedgerEntry) -> None:
         self._entries[entry.config_topic] = entry
@@ -105,6 +110,7 @@ class HassDiscoveryLedger:
     def save(self) -> None:
         payload = {
             "version": _LEDGER_VERSION,
+            "discovery_purged": self.discovery_purged,
             "entities": {
                 topic: {
                     "payload_sha256": entry.payload_sha256,

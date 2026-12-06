@@ -37,7 +37,10 @@ def reconcile_discovery(
         existing = ledger.get(config_topic)
         if existing is not None and existing.payload_sha256 == digest:
             continue
-        enqueue(message)
+        if not enqueue(message):
+            # Unrecorded, so the next reconcile retries it instead of believing
+            # the broker already holds it.
+            continue
         ledger.record(
             LedgerEntry(
                 config_topic=config_topic,
@@ -49,10 +52,39 @@ def reconcile_discovery(
     for config_topic, entry in ledger.entries().items():
         if config_topic in desired:
             continue
-        for message in mapper.removal_publishes(
+        removals = mapper.removal_publishes(
             config_topic=config_topic, state_topics=entry.state_topics
-        ):
-            enqueue(message)
-        ledger.forget(config_topic)
+        )
+        # Non-short-circuiting so every removal is attempted; keep the entry
+        # while any failed, otherwise the orphan becomes undeletable.
+        if all([enqueue(message) for message in removals]):
+            ledger.forget(config_topic)
 
     ledger.save()
+
+
+def purge_discovery(
+    *,
+    mapper: HassStateMapper,
+    ledger: HassDiscoveryLedger,
+    enqueue: Callable[[MqttPublish], bool],
+) -> int:
+    """Queue blanks for every ledgered topic plus availability; mark the ledger
+    purged. Returns how many blanks were queued.
+
+    Availability is blanked too so the broker holds nothing of ours; a running
+    bridge then shows unavailable in HA, acceptable for a pre-uninstall action.
+    """
+    removed = 0
+    for entry in ledger.entries().values():
+        for message in mapper.removal_publishes(
+            config_topic=entry.config_topic, state_topics=entry.state_topics
+        ):
+            if enqueue(message):
+                removed += 1
+    if enqueue(MqttPublish(topic=mapper.topics.availability, payload="", retain=True)):
+        removed += 1
+    ledger.clear()
+    ledger.discovery_purged = True
+    ledger.save()
+    return removed

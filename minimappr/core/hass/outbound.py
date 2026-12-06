@@ -10,6 +10,7 @@ files inside the size guideline (AGENTS §1.1).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 from minimappr.core.hass.transport import MqttPublish
@@ -30,6 +31,15 @@ class OutboundQueue:
         # Rate-limited messages held for the next cycle.
         self._deferred: list[MqttPublish] = []
         self._published_state_topics: set[str] = set()
+        # Impulses from a batch whose publish failed mid-way; they go out first,
+        # in their original order, on the next collect.
+        self._requeued_impulses: list[MqttPublish] = []
+        # The birth message lives outside the bounded queue so a reconnect after
+        # a long outage can never lose it to QueueFull.
+        self._priority: MqttPublish | None = None
+        # Queue size right after the last compaction: a full queue that has not
+        # grown since cannot shrink by compacting again, so skip the O(n) pass.
+        self._size_after_last_compaction = 0
         self.dropped_count = 0
         self.coalesced_count = 0
         self.suppressed_unchanged_count = 0
@@ -38,7 +48,12 @@ class OutboundQueue:
 
     @property
     def depth(self) -> int:
-        return self._queue.qsize()
+        return (
+            self._queue.qsize()
+            + len(self._requeued_impulses)
+            + len(self._deferred)
+            + (1 if self._priority is not None else 0)
+        )
 
     @property
     def capacity(self) -> int:
@@ -58,17 +73,72 @@ class OutboundQueue:
         dropping the oldest instead would cost a queue pass for no benefit.
         Impulses can genuinely be lost here, which is why ``dropped_count`` is
         surfaced in the status endpoint rather than only logged.
+
+        A full queue is compacted (coalesced by topic) before dropping, so an
+        offline backlog of repeated state polls costs one slot per topic.
         """
         try:
             self._queue.put_nowait(message)
+            return True
         except asyncio.QueueFull:
-            self.dropped_count += 1
-            if self.dropped_count == 1 or self.dropped_count % _DROP_LOG_EVERY == 0:
-                logger.warning(
-                    "hass bridge dropped a publish (queue full, %d total)", self.dropped_count
-                )
-            return False
-        return True
+            pass
+        if self._queue.qsize() > self._size_after_last_compaction:
+            self._compact()
+            with contextlib.suppress(asyncio.QueueFull):
+                self._queue.put_nowait(message)
+                return True
+        self.dropped_count += 1
+        if self.dropped_count == 1 or self.dropped_count % _DROP_LOG_EVERY == 0:
+            logger.warning(
+                "hass bridge dropped a publish (queue full, %d total)", self.dropped_count
+            )
+        return False
+
+    def set_priority(self, message: MqttPublish) -> None:
+        """Hold ``message`` in the single priority slot; it is sent first next
+        collect and bypasses dedupe and the rate floor. A newer call replaces it."""
+        self._priority = message
+
+    def requeue_unsent(self, messages: list[MqttPublish]) -> None:
+        """Return messages ``collect_ready`` handed out but that were never sent.
+
+        Impulses keep their order ahead of anything queued since. Coalescable
+        messages rejoin the deferred set, where a newer payload for the same
+        topic still supersedes them. Neither path touches the bounded queue,
+        so a requeue can never be dropped as QueueFull.
+        """
+        impulses = [message for message in messages if not message.coalescable]
+        self._requeued_impulses = impulses + self._requeued_impulses
+        requeued_topics = {message.topic for message in messages if message.coalescable}
+        self._deferred = [
+            message for message in messages if message.coalescable
+        ] + [message for message in self._deferred if message.topic not in requeued_topics]
+
+    def _compact(self) -> None:
+        """Coalesce the queue in place: latest payload per coalescable topic (at
+        the topic's first position), impulses untouched and in order."""
+        drained: list[MqttPublish] = []
+        while True:
+            try:
+                drained.append(self._queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        latest_index_by_topic: dict[str, int] = {}
+        compacted: list[MqttPublish] = []
+        for message in drained:
+            if not message.coalescable:
+                compacted.append(message)
+                continue
+            index = latest_index_by_topic.get(message.topic)
+            if index is None:
+                latest_index_by_topic[message.topic] = len(compacted)
+                compacted.append(message)
+            else:
+                self.coalesced_count += 1
+                compacted[index] = message
+        for message in compacted:
+            self._queue.put_nowait(message)
+        self._size_after_last_compaction = self._queue.qsize()
 
     # -- flush planning -----------------------------------------------------
 
@@ -83,9 +153,13 @@ class OutboundQueue:
         two identical gunshots are two events, and rate-limiting an alert would
         delay the thing an operator most needs.
         """
+        priority = self._priority
+        self._priority = None
         coalesced: dict[str, MqttPublish] = {message.topic: message for message in self._deferred}
         self._deferred = []
-        impulses: list[MqttPublish] = []
+        impulses: list[MqttPublish] = self._requeued_impulses
+        self._requeued_impulses = []
+        self._size_after_last_compaction = 0
 
         while True:
             try:
@@ -99,8 +173,12 @@ class OutboundQueue:
                 self.coalesced_count += 1
             coalesced[message.topic] = message
 
-        ready: list[MqttPublish] = list(impulses)
+        ready: list[MqttPublish] = [priority] if priority is not None else []
+        ready.extend(impulses)
         for topic, message in coalesced.items():
+            if priority is not None and topic == priority.topic:
+                # The priority copy is newer and already in ``ready``.
+                continue
             if self._last_published.get(topic) == message.payload:
                 self.suppressed_unchanged_count += 1
                 continue
