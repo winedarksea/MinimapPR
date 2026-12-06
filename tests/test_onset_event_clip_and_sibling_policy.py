@@ -166,7 +166,11 @@ def _fake_fusion(settings: Settings, buffer: _RecordingBuffer):
     fusion = SimpleNamespace(
         settings=settings,
         buffer=buffer,
-        registry=SimpleNamespace(sensor_positions=sensor_positions, sensor_node_ids=sensor_node_ids),
+        registry=SimpleNamespace(
+            sensor_positions=sensor_positions,
+            solve_sensor_positions=lambda _source_node_id: sensor_positions(),
+            sensor_node_ids=sensor_node_ids,
+        ),
         environment_provider=SimpleNamespace(
             get_conditions=lambda _p: SimpleNamespace(
                 temperature_c=20.0, humidity_fraction=0.5, pressure_pa=101_325.0,

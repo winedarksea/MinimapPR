@@ -135,7 +135,9 @@ class OnsetSrpLocalizationStage:
 
     # ------------------------------------------------------------------- stage
     async def localize_candidate(self, fusion: FusionNode, candidate: EventCandidate) -> list[LocalizedCandidate]:
-        sensor_positions = await fusion.registry.sensor_positions()
+        # Unplaced nodes' placeholder positions never join a solve (same filter as the
+        # non-onset path in FusionNode._localize_candidate; reuse, do not re-derive).
+        sensor_positions = await fusion.registry.solve_sensor_positions(candidate.source_node_id)
         sensor_ids = sorted(sensor_positions)
         if not sensor_ids:
             fusion._record_silent_drop(stage="localization", reason="no_sensors", candidate_id=candidate.id)
