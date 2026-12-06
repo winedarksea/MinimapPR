@@ -179,10 +179,10 @@ mod tests {
     #[test]
     fn quality_falls_with_snr_and_separates_noise_from_zero_db() {
         // (higher SNR, lower SNR, minimum drop): the Python twin's margins,
-        // on well-separated points (measured here 0.808/0.798/0.726/0.550).
-        // -10 dB and uncorrelated (0.533) are indistinguishable, not asserted.
-        const SNR_STEPS_WITH_MIN_DROP: [(f32, f32, f32); 3] =
-            [(40.0, 10.0, 0.004), (10.0, 0.0, 0.04), (0.0, -10.0, 0.1)];
+        // on well-separated points (measured here 0.798/0.726/0.550). Above
+        // ~10 dB the ratio saturates (~0.81), so 40->10 dB is within trial
+        // noise; -10 dB and uncorrelated (0.533) are indistinguishable.
+        const SNR_STEPS_WITH_MIN_DROP: [(f32, f32, f32); 2] = [(10.0, 0.0, 0.04), (0.0, -10.0, 0.1)];
         const NOISE_BELOW_ZERO_DB_MARGIN: f32 = 0.1;
         for (higher_snr_db, lower_snr_db, min_drop) in SNR_STEPS_WITH_MIN_DROP {
             let higher = mean_quality_at_snr(Some(higher_snr_db));

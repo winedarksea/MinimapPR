@@ -20,10 +20,12 @@ FRACTIONAL_DELAY_SAMPLES = 3.3
 TRIALS = 40
 # (higher SNR, lower SNR, minimum quality drop). Points are spaced so each
 # step clears its margin for every seed: over 10 seed bases the smallest
-# measured drops were 0.0075 (40->10 dB), 0.065 (10->0) and 0.159 (0->-10).
+# measured drops were 0.065 (10->0 dB) and 0.159 (0->-10). Above ~10 dB the
+# ratio saturates at the band's sidelobe ceiling (~0.81), so 40->10 dB
+# (smallest drop 0.0075) is within trial noise and not asserted.
 # -10 dB and uncorrelated noise are indistinguishable (~0.54 both), as they
 # were for the old raw peak, so that pair is not asserted.
-SNR_STEPS_WITH_MIN_DROP = ((40.0, 10.0, 0.004), (10.0, 0.0, 0.04), (0.0, -10.0, 0.1))
+SNR_STEPS_WITH_MIN_DROP = ((10.0, 0.0, 0.04), (0.0, -10.0, 0.1))
 # 0 dB ~0.72 vs uncorrelated 0.53-0.55 (smallest measured gap 0.168).
 NOISE_BELOW_ZERO_DB_MARGIN = 0.1
 
@@ -61,7 +63,7 @@ def _mean_quality(snr_db: float | None) -> float:
 
 
 def test_quality_falls_with_snr_and_separates_noise_from_zero_db() -> None:
-    quality_by_snr_db = {snr_db: _mean_quality(snr_db) for snr_db in (40.0, 10.0, 0.0, -10.0)}
+    quality_by_snr_db = {snr_db: _mean_quality(snr_db) for snr_db in (10.0, 0.0, -10.0)}
     for higher_snr_db, lower_snr_db, min_drop in SNR_STEPS_WITH_MIN_DROP:
         drop = quality_by_snr_db[higher_snr_db] - quality_by_snr_db[lower_snr_db]
         assert drop > min_drop, (higher_snr_db, lower_snr_db, quality_by_snr_db)

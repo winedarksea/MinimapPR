@@ -277,8 +277,8 @@ def test_degraded_scenes_stay_finite_with_no_false_confidence_rise(fault_kwargs:
     This does not test that confidence detects these faults: none of them
     degrades the correlations (18 dB noise, a common-path reflection, and
     clock / position biases the solve absorbs), so no pair-quality metric can
-    see them; confidence never separated them (raw peak: 0.115 clean vs
-    0.110-0.115 here). Separation is tested by the heavy-noise test below.
+    see them; confidence does not separate them (seed 29: 0.654 clean vs
+    0.651-0.659 here). Separation is tested by the heavy-noise test below.
     """
     result = _localize(_degraded_scene(**fault_kwargs))
     covariance = np.asarray(result.position_covariance_m2, dtype=np.float64)

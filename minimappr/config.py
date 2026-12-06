@@ -1155,8 +1155,8 @@ class Settings:
     # pair quality (GCC-PHAT peak-to-sidelobe) is ~0.53 for uncorrelated noise
     # and ~0.72 at 0 dB, so 0.62 (midway) means a fix whose pairs are no better
     # than ~-5 dB always refines however well it fits. 0.45 dated from the raw
-    # peak (always < 0.25, so it refined everything) and let chance-level pairs
-    # with a good fit skip refinement.
+    # peak (<= 1/interp, 0.25 at the default interp 4, so it refined
+    # everything) and let chance-level pairs with a good fit skip refinement.
     localization_refine_confidence_threshold: float = 0.62
     # Default up/down half-space constraint for coplanar (planar) arrays that
     # don't set their own NodeSpec.half_space. "upper" | "lower" | "none".
