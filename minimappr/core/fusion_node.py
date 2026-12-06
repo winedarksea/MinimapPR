@@ -1783,10 +1783,16 @@ class FusionNode:
             ledger=self._solve_sensor_exclusions,
         )
 
+        # A sensor whose node left the registry since selection has no node to
+        # pair by (clock trust fails closed): it leaves the solve.
+        selected_sensor_node_ids = await self.registry.sensor_node_ids(selected_ids)
+        selected_ids = [sensor_id for sensor_id in selected_ids if sensor_id in selected_sensor_node_ids]
+        if not selected_ids:
+            self._record_silent_drop(stage="localization", reason="no_sensors", candidate_id=candidate.id)
+            return None
         tier = self.degradation_model.tier_for_sensor_count(len(selected_ids))
         selected_windows = {sensor_id: windows[sensor_id] for sensor_id in selected_ids}
         selected_positions = {sensor_id: sensor_positions[sensor_id] for sensor_id in selected_ids}
-        selected_sensor_node_ids = await self.registry.sensor_node_ids(selected_ids)
         selected_sensor_gain_offsets_db = await self.registry.sensor_gain_offsets_db(
             selected_ids
         )

@@ -164,6 +164,8 @@ class OnsetSrpLocalizationStage:
             window_seconds=window_seconds,
             sample_rate_hz=candidate.sample_rate_hz,
         )
+        # A sensor whose node left the registry cannot be paired (clock trust fails closed).
+        windows = {sid: window for sid, window in windows.items() if sid in node_ids}
         if not windows:
             fusion._record_silent_drop(stage="localization", reason="onset_span_uncovered", candidate_id=candidate.id)
             return []
@@ -175,7 +177,7 @@ class OnsetSrpLocalizationStage:
             localize_onset_clusters,
             sensor_signals=signals,
             sensor_positions={sid: sensor_positions[sid] for sid in signals},
-            sensor_node_ids={sid: node_ids.get(sid, sid) for sid in signals},
+            sensor_node_ids={sid: node_ids[sid] for sid in signals},
             sample_rate_hz=candidate.sample_rate_hz,
             sound_speed_mps=sound_speed,
             config=self.config,

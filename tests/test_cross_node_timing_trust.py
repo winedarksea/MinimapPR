@@ -17,7 +17,9 @@ from minimappr.core.cross_node_timing_trust import (
     MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS,
     cross_node_pair_admitted,
     cross_node_timing_untrusted,
+    admitted_pairs_among,
     refused_cross_node_pairs,
+    trusted_reference_sensor,
 )
 from minimappr.core.fusion_node import FusionMetrics, FusionNode
 from minimappr.core.localization import LocalizationEngine, gcc_phat
@@ -116,6 +118,42 @@ def test_refused_pairs_are_counted_once_per_pair() -> None:
     node_ids = {"a0": "node-a", "a1": "node-a", "b0": "node-b"}
     refused = refused_cross_node_pairs(["a0", "a0", "b0"], node_ids, node_ids, frozenset({"b0"}))
     assert refused == {frozenset({"a0", "b0"}), frozenset({"a1", "b0"})}
+
+
+def test_reference_group_is_the_one_with_the_most_usable_pairs() -> None:
+    node_ids = {"a0": "node-a", "b0": "node-b", "b1": "node-b", "b2": "node-b"}
+    untrusted = frozenset({"b0", "b1", "b2"})
+    energies = {"a0": 1.0, "b0": 3.0, "b1": 2.0, "b2": 2.5}
+    sensor_ids = sorted(node_ids)
+    pairs = admitted_pairs_among(sensor_ids, node_ids, untrusted)
+    # A trusted singleton has nothing to pair with; node b's own array does.
+    assert trusted_reference_sensor(sensor_ids, energies, pairs, untrusted) == "b0"
+    # Equal usable pairs: the trusted group wins over the louder untrusted one.
+    node_ids.update({"a1": "node-a", "a2": "node-a"})
+    energies.update({"a1": 1.0, "a2": 1.0})
+    sensor_ids = sorted(node_ids)
+    pairs = admitted_pairs_among(sensor_ids, node_ids, untrusted)
+    assert node_ids[trusted_reference_sensor(sensor_ids, energies, pairs, untrusted)] == "node-a"
+
+
+def test_reference_needs_a_sensor() -> None:
+    with pytest.raises(ValueError):
+        trusted_reference_sensor([], {}, [], None)
+
+
+def test_firmware_freerunning_spelling_parses_as_free_running() -> None:
+    from minimappr.models import AudioFrameIn
+
+    frame = AudioFrameIn(
+        start_time_ns=1, sample_rate_hz=16_000, channels=1, encoding="pcm16le", samples_b64="AAA=",
+        time_quality="freerunning",  # exact minimap_node_core timeQualityToWire string
+    )
+    assert frame.time_quality is TimeQuality.FREE_RUNNING
+    assert cross_node_timing_untrusted(
+        time_quality=frame.time_quality,
+        frame_start_time_ns=SERVER_NOW_NS - 2 * MAX_TRUSTED_NODE_CLOCK_SKEW_NS,
+        server_received_ns=SERVER_NOW_NS,
+    )
 
 
 def test_skew_limit_matches_the_sidecar_constant() -> None:

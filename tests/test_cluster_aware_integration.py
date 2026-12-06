@@ -302,6 +302,55 @@ async def test_cluster_aware_localization_excludes_unplaced_cluster_member(tmp_p
         await storage.close()
 
 
+@pytest.mark.asyncio
+async def test_sensor_whose_node_left_the_registry_leaves_the_solve(tmp_path: Path) -> None:
+    """Selected, then its node vanished from the registry (deleted mid-solve):
+    with an untrusted clock in the solve it has no node to pair by, so it is
+    dropped rather than raising out of the solve (clock trust fails closed)."""
+    cluster_registry = ClusterRegistry()
+    localizer = _CapturingLocalizer()
+    fusion, storage, registry, buffer = await _build_fusion(
+        tmp_path, cluster_aware_localization=False, localizer=localizer, cluster_registry=cluster_registry
+    )
+    nodes = {f"n{index}": (2.0 * index, float(index % 2), 2.0) for index in range(5)}
+    try:
+        for node_id, position in nodes.items():
+            await registry.upsert(_single_mic_node(node_id, position), last_seen_ns=START_TIME_NS)
+            await registry.record_node_clock_evidence(node_id, NodeClockEvidence(TimeQuality.GPS_LOCKED.value))
+            await buffer.append(
+                sensor_id=f"{node_id}:ch0",
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                start_time_ns=START_TIME_NS,
+                samples=np.ones(SAMPLE_COUNT, dtype=np.float32) * 0.1,
+            )
+        await registry.record_node_clock_evidence(
+            "n1", NodeClockEvidence(TimeQuality.FREE_RUNNING.value, cross_node_timing_untrusted=True)
+        )
+        registered_sensor_node_ids = registry.sensor_node_ids
+
+        async def sensor_node_ids_after_n4_deleted(sensor_ids=None):
+            return {sid: node for sid, node in (await registered_sensor_node_ids(sensor_ids)).items() if node != "n4"}
+
+        registry.sensor_node_ids = sensor_node_ids_after_n4_deleted
+        localized = await fusion._localize_candidate(
+            EventCandidate(
+                id="evt-deleted-node",
+                source_node_id="n0",
+                event_time_ns=EVENT_TIME_NS,
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                source_type="raw_sensor",
+                time_quality=TimeQuality.GPS_LOCKED,
+                source_observation_ids=[],
+            )
+        )
+
+        assert localized is not None
+        assert localizer.sensor_ids == ["n0:ch0", "n1:ch0", "n2:ch0", "n3:ch0"]
+        assert localizer.cross_node_untrusted_sensor_ids == frozenset({"n1:ch0"})
+    finally:
+        await storage.close()
+
+
 def test_settings_from_env_reads_cluster_aware_localization(monkeypatch) -> None:
     monkeypatch.setenv("MINIMAPPR_CLUSTER_AWARE_LOCALIZATION", "true")
 

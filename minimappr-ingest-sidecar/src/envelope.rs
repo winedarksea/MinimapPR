@@ -1176,7 +1176,7 @@ fn sync_source_from_time_quality(time_quality: Option<&str>) -> Option<String> {
     match time_quality {
         Some("gps_locked") | Some("gps_holdover") => Some("gps".to_string()),
         Some("ntp_disciplined") | Some("ntp_sync") => Some("ntp".to_string()),
-        Some("free_running") => Some("free_running".to_string()),
+        Some("free_running") | Some("freerunning") => Some("free_running".to_string()),
         Some(other) => Some(other.to_string()),
         None => None,
     }

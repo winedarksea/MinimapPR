@@ -252,8 +252,8 @@ def localize_onset_clusters(
         node: tuple(sorted(frame.onset_sample for frame in frames.values() if frame.template_node_id == node))
         for node in nodes
     }
-    untrusted_clock_excluded = len(refused_cross_node_pairs(
-        (frame.reference_sensor for frame in frames.values()), sensor_ids, sensor_node_ids, untrusted))
+    frame_references = [frame.reference_sensor for frame in frames.values()]
+    untrusted_clock_excluded = len(refused_cross_node_pairs(frame_references, sensor_ids, sensor_node_ids, untrusted))
     if not frames:
         return OnsetClusteringResult((), onset_count, 0, consumed_now, untrusted_clock_excluded)
 

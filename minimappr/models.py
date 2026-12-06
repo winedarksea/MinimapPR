@@ -52,12 +52,21 @@ def _validate_overlay_bounds(bounds: list[list[float]]) -> None:
             raise ValueError("overlay bounds contain invalid latitude or longitude")
 
 
+FIRMWARE_FREE_RUNNING_WIRE_VALUE = "freerunning"
+
+
 class TimeQuality(str, Enum):
     GPS_LOCKED = "gps_locked"
     GPS_HOLDOVER = "gps_holdover"
     NTP_DISCIPLINED = "ntp_disciplined"
     FREE_RUNNING = "free_running"
     NTP_SYNC = "ntp_sync"  # Legacy database values; converted to NTP_DISCIPLINED on load
+
+    @classmethod
+    def _missing_(cls, value: object) -> "TimeQuality | None":
+        # minimap_node_core firmware (NodeProtocol.cpp timeQualityToWire) sends
+        # "freerunning"; the sidecar accepts it as free_running too.
+        return cls.FREE_RUNNING if value == FIRMWARE_FREE_RUNNING_WIRE_VALUE else None
 
 
 class RetentionTier(str, Enum):

@@ -223,7 +223,9 @@ pub enum SensorPositionSource {
 
 /// Node timing class; spellings match firmware / Python `TimeQuality`.
 /// Legacy `ntp_sync` is NTP-disciplined (Python converts it the same way on
-/// load); any other value deserializes as `unknown`.
+/// load); `freerunning` (minimap_node_core firmware, `NodeProtocol.cpp`) is
+/// free-running, as Python's `TimeQuality` reads it; any other value
+/// deserializes as `unknown`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeTimeQuality {
@@ -231,6 +233,7 @@ pub enum NodeTimeQuality {
     GpsHoldover,
     #[serde(alias = "ntp_sync")]
     NtpDisciplined,
+    #[serde(alias = "freerunning")]
     FreeRunning,
     #[serde(other)]
     Unknown,
@@ -416,6 +419,15 @@ pub struct SiteGeometryPushAcknowledgement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn firmware_freerunning_spelling_is_free_running() {
+        // Exact wire string of minimap_node_core `timeQualityToWire`.
+        let parsed: NodeTimeQuality = serde_json::from_str("\"freerunning\"").unwrap();
+        assert_eq!(parsed, NodeTimeQuality::FreeRunning);
+        let canonical: NodeTimeQuality = serde_json::from_str("\"free_running\"").unwrap();
+        assert_eq!(canonical, NodeTimeQuality::FreeRunning);
+    }
 
     #[test]
     fn enum_spellings_match_the_contract_doc() {

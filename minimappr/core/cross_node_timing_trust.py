@@ -31,6 +31,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, TypeVar
 
+from minimappr.core.sample_timeline_mapping import NANOSECONDS_PER_SECOND
 from minimappr.models import TimeQuality
 
 SignalT = TypeVar("SignalT")
@@ -38,7 +39,7 @@ SignalT = TypeVar("SignalT")
 # Beyond it a FREE_RUNNING clock is treated as never having been set. Must
 # equal the sidecar's MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS (dsp_preprocess.rs).
 MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS = 300
-MAX_TRUSTED_NODE_CLOCK_SKEW_NS = MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS * 1_000_000_000
+MAX_TRUSTED_NODE_CLOCK_SKEW_NS = MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS * NANOSECONDS_PER_SECOND
 
 
 def node_clock_skew_exceeds_trust(frame_start_time_ns: int, server_received_ns: int) -> bool:
@@ -131,14 +132,19 @@ def trusted_reference_sensor(
     admitted_pairs: Iterable[tuple[str, str]],
     cross_node_untrusted_sensor_ids: Collection[str] | None,
 ) -> str:
-    """Reference sensor: the loudest of the largest trusted connected group.
+    """Reference sensor: the loudest of the group with the most usable pairs.
 
-    Sensors are grouped by the admitted pairs between them. A group with no
-    untrusted sensor beats one with, then the larger group, then the louder.
-    The loudest sensor alone would do when every pair is admitted, but an
-    untrusted loudest sensor would refuse every cross-node pair to it and
-    leave the solve with its own array only.
+    Sensors are grouped by the admitted pairs between them; a reference can
+    only use pairs inside its own group. The group with the most admitted
+    pairs wins (an untrusted node's own array is still sound, and a trusted
+    singleton has nothing to pair with), then on a tie the group with no
+    untrusted sensor, then the louder. With every pair admitted this is the
+    loudest sensor. Callers guarantee at least one sensor (every solve path
+    checks its minimum sensor count first).
     """
+    if not sensor_ids:
+        raise ValueError("a reference sensor needs at least one sensor")
+    admitted_pairs = list(admitted_pairs)
     parent = {sensor_id: sensor_id for sensor_id in sensor_ids}
 
     def root(sensor_id: str) -> str:
@@ -154,10 +160,15 @@ def trusted_reference_sensor(
     for sensor_id in sensor_ids:
         groups.setdefault(root(sensor_id), []).append(sensor_id)
     untrusted = cross_node_untrusted_sensor_ids or ()
+    pair_count_by_group: dict[str, int] = {}
+    for pair in {frozenset(pair) for pair in admitted_pairs if pair[0] in parent and pair[1] in parent}:
+        group_root = root(next(iter(pair)))
+        pair_count_by_group[group_root] = pair_count_by_group.get(group_root, 0) + 1
 
-    def group_rank(group: list[str]) -> tuple[bool, int, float]:
+    def group_rank(group: list[str]) -> tuple[int, bool, float]:
         trusted = not any(sensor_id in untrusted for sensor_id in group)
-        return trusted, len(group), max(sensor_energies[sensor_id] for sensor_id in group)
+        usable_pair_count = pair_count_by_group.get(root(group[0]), 0)
+        return usable_pair_count, trusted, max(sensor_energies[sensor_id] for sensor_id in group)
 
     best_group = max(groups.values(), key=group_rank)
     return max(best_group, key=lambda sensor_id: sensor_energies[sensor_id])
