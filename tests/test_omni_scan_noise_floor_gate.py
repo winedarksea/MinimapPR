@@ -179,12 +179,15 @@ def test_sweep_capture_relative_gate_classifies_quiet_site_calls_the_absolute_ga
     captures, _ = render_admission_capture(scene, QUIET_BACKGROUND, schedule, noise_only_tail_seconds=30.0)
     capture = next(iter(captures.values()))
     sensor_ids = scene.nodes[0].sensor_ids
-    settings = Settings()
-    absolute = replay_omni_scans(capture, sensor_ids, schedule, clearest_channel_gate=False, settings=settings)
+    absolute_only_settings = Settings(omni_scan_noise_floor_relative_enabled=False)
+    absolute = replay_omni_scans(capture, sensor_ids, schedule, clearest_channel_gate=False, settings=absolute_only_settings)
+    # The shipped default (relative gate on) and the explicit config replay identically.
+    default = replay_omni_scans(capture, sensor_ids, schedule, clearest_channel_gate=False, settings=Settings())
     relative = replay_omni_scans(
-        capture, sensor_ids, schedule, clearest_channel_gate=False, settings=settings,
+        capture, sensor_ids, schedule, clearest_channel_gate=False, settings=absolute_only_settings,
         noise_floor_gate_config=ENABLED_CONFIG,
     )
+    assert [result.classified_call_indices for result in default] == [result.classified_call_indices for result in relative]
     assert all(not result.classified_call_indices for result in absolute)
     assert all(result.classified_call_indices for result in relative)
     assert all(result.scans_passing_gate_without_call == 0 for result in relative)

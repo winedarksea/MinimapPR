@@ -1,5 +1,5 @@
 """Omni-scan energy gate relative to each node's tracked noise floor (plan 2E,
-default off; the absolute ``omni_scan_min_rms`` gate stays and is OR'd).
+default on since wave 4; the absolute ``omni_scan_min_rms`` gate stays and is OR'd).
 
 Why: the scanner skipped any window whose full-band RMS sat under the absolute
 ``omni_scan_min_rms`` (0.001), roughly 30 dB over a quiet MEMS site's floor,

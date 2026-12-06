@@ -86,7 +86,7 @@ class ContinuousOmniScanner:
         # the integrator passes the classifier_render_high_band_reference_mic_enabled setting.
         self._high_band_reference_mic_enabled = bool(high_band_reference_mic_enabled)
         self._unsteered_render_config = unsteered_render_config or UnsteeredBandSplitRenderConfig()
-        # Plan 2E (default off): a window also passes when it stands over the
+        # Plan 2E (default on): a window also passes when it stands over the
         # node's tracked floor, so a faint far call is not lost to min_rms.
         # The integrator passes the omni_scan_noise_floor_relative_* projection.
         noise_floor_gate_config = noise_floor_gate_config or OmniScanNoiseFloorGateConfig()

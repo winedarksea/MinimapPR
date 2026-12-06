@@ -105,8 +105,13 @@ def test_omni_replay_scores_the_mean_and_the_clearest_channel_on_identical_audio
     for clearest in (False, True):
         results = replay_omni_scans(capture, sensor_ids, schedule, clearest_channel_gate=clearest, settings=settings)
         assert {result.phase for result in results} >= {"startup"}
-        # The default absolute gate (0.001 RMS over a 21 s window) is far above a quiet site's calls.
-        assert all(not result.classified_call_indices for result in results)
+        # The absolute gate alone (0.001 RMS over a 21 s window) is far above a quiet site's calls;
+        # the default relative gate admits them.
+        assert all(result.classified_call_indices for result in results)
+        absolute_only = replay_omni_scans(
+            capture, sensor_ids, schedule, clearest_channel_gate=clearest, settings=Settings(omni_scan_noise_floor_relative_enabled=False)
+        )
+        assert all(not result.classified_call_indices for result in absolute_only)
     chip = next(call for call in schedule if call.kind_name == "chip")
     assert clearest_over_mean_gain_db(capture, chip) >= 0.0
 

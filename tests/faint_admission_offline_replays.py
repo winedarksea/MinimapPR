@@ -102,6 +102,9 @@ def replay_omni_scans(
     settings: Settings,
     noise_floor_gate_config: OmniScanNoiseFloorGateConfig | None = None,
 ) -> list[OmniScanReplayResult]:
+    if noise_floor_gate_config is None:
+        # The shipped scanner takes its relative gate from Settings (fusion_node); replay the same.
+        noise_floor_gate_config = settings.omni_scan_noise_floor_gate_config()
     received = pcm16_received(capture)
     capture_seconds = received.shape[1] / SAMPLE_RATE_HZ
     scanner_settings = SimpleNamespace(

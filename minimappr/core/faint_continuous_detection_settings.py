@@ -25,7 +25,10 @@ from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGateConf
 _DEFAULT_BEARING_TIMING = BearingFusionTimingConfig()
 _DEFAULT_OMNI_SCAN_GATE = OmniScanNoiseFloorGateConfig()
 
-DEFAULT_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED = False
+# On (wave 4 replay): omni recall 0/26 -> 15-20/26 (the scan-window containment
+# ceiling) on quiet and rain; 30 min rain noise-only: 22 gate passes/h, all
+# classified 'unknown' at 0.0 by the real omni chain (no false detections).
+DEFAULT_OMNI_SCAN_NOISE_FLOOR_RELATIVE_ENABLED = True
 DEFAULT_OMNI_SCAN_RELATIVE_DB = _DEFAULT_OMNI_SCAN_GATE.relative_db
 DEFAULT_MULTI_NODE_BEARING_PROPAGATION_MARGIN_SECONDS = _DEFAULT_BEARING_TIMING.propagation_margin_seconds
 DEFAULT_MULTI_NODE_BEARING_MAXIMUM_PROPAGATION_WINDOW_SECONDS = (
