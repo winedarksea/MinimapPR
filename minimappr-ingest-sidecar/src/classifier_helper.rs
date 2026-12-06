@@ -334,6 +334,8 @@ impl ManifestClassificationAnnotator {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             // Backstop for any path that drops a bridge without retiring it.
+            // Its SIGKILL skips BirdNET's shared-memory cleanup, so a live
+            // bridge should end via `shutdown()` / `retire_after_failure()`.
             .kill_on_drop(true)
             .spawn()
             .map_err(|error| format!("failed to spawn classifier helper: {error}"))?;

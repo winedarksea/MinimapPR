@@ -52,12 +52,22 @@ impl EnvironmentCache {
         }
     }
 
-    /// Forgets nodes with no reading for `idle_evict_after` (node-id churn);
-    /// called from the DSP worker's stale-stream purge. Returns the count.
-    pub async fn evict_idle(&self, now: Instant, idle_evict_after: Duration) -> usize {
+    /// Forgets nodes with no reading for `idle_evict_after` whose audio is
+    /// also gone (node-id churn); called from the DSP worker's stale-stream
+    /// purge. A node still streaming keeps its last readings however rarely
+    /// it posts env, since they still serve sound-speed interpolation.
+    pub async fn evict_idle(
+        &self,
+        now: Instant,
+        idle_evict_after: Duration,
+        node_audio_is_live: impl Fn(&str) -> bool,
+    ) -> usize {
         let mut map = self.inner.write().await;
         let before = map.len();
-        map.retain(|_, ring| now.saturating_duration_since(ring.last_update_at) < idle_evict_after);
+        map.retain(|node_id, ring| {
+            now.saturating_duration_since(ring.last_update_at) < idle_evict_after
+                || node_audio_is_live(node_id)
+        });
         before - map.len()
     }
 
@@ -260,11 +270,28 @@ mod tests {
             rh_pct: 50.0,
         };
         cache.update("n1", sample.clone()).await;
-        assert_eq!(cache.evict_idle(Instant::now(), IDLE_EVICT_AFTER).await, 0);
+        assert_eq!(
+            cache
+                .evict_idle(Instant::now(), IDLE_EVICT_AFTER, |_| false)
+                .await,
+            0
+        );
         assert_eq!(cache.tracked_node_count().await, 1);
 
         let after_ttl = Instant::now() + IDLE_EVICT_AFTER;
-        assert_eq!(cache.evict_idle(after_ttl, IDLE_EVICT_AFTER).await, 1);
+        // Still streaming audio: kept despite the stale env reading.
+        assert_eq!(
+            cache
+                .evict_idle(after_ttl, IDLE_EVICT_AFTER, |_| true)
+                .await,
+            0
+        );
+        assert_eq!(
+            cache
+                .evict_idle(after_ttl, IDLE_EVICT_AFTER, |_| false)
+                .await,
+            1
+        );
         assert_eq!(cache.tracked_node_count().await, 0);
         assert!(cache.interpolate("n1", 1000).await.is_none());
     }

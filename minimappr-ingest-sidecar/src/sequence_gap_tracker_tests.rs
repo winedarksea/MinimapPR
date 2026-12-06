@@ -114,3 +114,28 @@ fn health_snapshot_lists_only_the_worst_nodes() {
         format!("node-{}", node_count - 1)
     );
 }
+
+#[test]
+fn an_evicted_stream_that_reappears_re_anchors_without_a_false_gap() {
+    let tracker = SequenceTracker::new(TEST_IDLE_EVICT_AFTER);
+    let start = Instant::now();
+    assert_eq!(tracker.record("returning-node", 0, 1, 1, start), 0);
+    assert_eq!(tracker.record("returning-node", 0, 4, 4, start), 2);
+    assert_eq!(tracker.record("other-node", 0, 1, 1, start), 0);
+    let after_ttl = start + TEST_IDLE_EVICT_AFTER + SEQUENCE_TRACKER_SWEEP_INTERVAL;
+    // Sweeps returning-node out, then it comes back far ahead in sequence.
+    assert_eq!(tracker.record("other-node", 0, 2, 2, after_ttl), 0);
+    assert_eq!(
+        tracker.record("returning-node", 0, 1_000, 1_000, after_ttl),
+        0
+    );
+    // Tracked again from the new anchor: its next gap counts from zero.
+    assert_eq!(
+        tracker.record("returning-node", 0, 1_003, 1_003, after_ttl),
+        2
+    );
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.tracked_stream_count, 2);
+    assert_eq!(node_gap_count(&snapshot, "returning-node"), Some(2));
+    assert_eq!(snapshot.total_gap_count, 4);
+}

@@ -2444,3 +2444,36 @@ async fn purge_stale_streams_evicts_idle_environment_cache_nodes() {
 
     assert_eq!(env_cache.tracked_node_count().await, 0);
 }
+
+#[tokio::test]
+async fn purge_stale_streams_keeps_env_readings_of_a_node_still_streaming_audio() {
+    use crate::actors::environment::EnvSample;
+    let tmp = tempfile::tempdir().unwrap();
+    let env_cache = EnvironmentCache::new();
+    env_cache
+        .update(
+            "streaming-node",
+            EnvSample {
+                t_ns: 1_000,
+                temp_c: 20.0,
+                rh_pct: 50.0,
+            },
+        )
+        .await;
+    let mut worker = make_test_worker(&tmp)
+        .await
+        .with_env_cache(env_cache.clone());
+    worker.config.stream_inactivity_evict_seconds = 1;
+    // Env reading is past the TTL below, but the node's audio heartbeat is current.
+    worker
+        .last_heartbeat_ns_by_stream
+        .insert("streaming-node__audio_main__0000".to_string(), system_now_ns());
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    worker
+        .last_heartbeat_ns_by_stream
+        .insert("streaming-node__audio_main__0000".to_string(), system_now_ns());
+
+    worker.purge_stale_streams().await;
+
+    assert_eq!(env_cache.tracked_node_count().await, 1);
+}

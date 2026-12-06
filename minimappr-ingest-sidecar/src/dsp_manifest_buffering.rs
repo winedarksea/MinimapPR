@@ -3,38 +3,6 @@
 use super::*;
 use minimappr_core::localization_sensor_entry::SolveBufferScope;
 
-pub(super) struct OwnedManifestAudio {
-    pub(super) manifest: DspManifest,
-    pub(super) stream_key: String,
-    pub(super) buffer_key: String,
-    pub(super) decoded: DecodedAudioPayload,
-    pub(super) source_ids: Vec<String>,
-    pub(super) sr: u32,
-    pub(super) now_ns: u128,
-    pub(super) buffer_channel_count: usize,
-    pub(super) buffer_channel_indices: Vec<usize>,
-    /// Sensor id behind every buffer channel (the registry's current order).
-    pub(super) buffer_sensor_ids: Arc<Vec<String>>,
-    pub(super) classification_window_sec: f64,
-    pub(super) sensor_layout: Arc<SolveSensorLayout>,
-    /// Set when the node's own array failed the geometry gate.
-    pub(super) large_array_omni_fallback_reason: Option<&'static str>,
-    pub(super) effective_sound_speed_mps: f32,
-    pub(super) buffer_start_time_ns: i128,
-    pub(super) buffer_end_time_ns: i128,
-    pub(super) start_sample_index: Option<i64>,
-    pub(super) end_sample_index: Option<i64>,
-    pub(super) node_timestamp_is_available: bool,
-    pub(super) buffer_uses_receipt_time: bool,
-}
-
-pub(super) struct BufferedManifestAudio {
-    pub(super) audio_end_ns: u128,
-    pub(super) end_ns: i128,
-    pub(super) localization_center_time_ns: i128,
-    pub(super) channel_states: Vec<LocalizationChannelState>,
-}
-
 impl DspWorker {
     pub(super) async fn prepare_owned_manifest_audio(
         &mut self,

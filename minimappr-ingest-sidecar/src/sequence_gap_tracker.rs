@@ -151,20 +151,26 @@ impl SequenceTracker {
 
     pub(crate) fn snapshot(&self) -> SequenceTrackerSnapshot {
         let inner = self.inner.lock().expect("sequence tracker poisoned");
-        let mut worst: Vec<NodeSequenceGapCount> = inner
+        // Rank borrowed entries; only the reported rows clone their node_id.
+        let mut ranked: Vec<(&String, u64)> = inner
             .per_node_gap_count
             .iter()
+            .map(|(node_id, gap_count)| (node_id, *gap_count))
+            .collect();
+        let by_worst =
+            |a: &(&String, u64), b: &(&String, u64)| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0));
+        if ranked.len() > SEQUENCE_GAP_HEALTH_WORST_NODE_LIMIT {
+            ranked.select_nth_unstable_by(SEQUENCE_GAP_HEALTH_WORST_NODE_LIMIT, by_worst);
+            ranked.truncate(SEQUENCE_GAP_HEALTH_WORST_NODE_LIMIT);
+        }
+        ranked.sort_by(by_worst);
+        let worst: Vec<NodeSequenceGapCount> = ranked
+            .into_iter()
             .map(|(node_id, gap_count)| NodeSequenceGapCount {
                 node_id: node_id.clone(),
-                gap_count: *gap_count,
+                gap_count,
             })
             .collect();
-        worst.sort_by(|a, b| {
-            b.gap_count
-                .cmp(&a.gap_count)
-                .then_with(|| a.node_id.cmp(&b.node_id))
-        });
-        worst.truncate(SEQUENCE_GAP_HEALTH_WORST_NODE_LIMIT);
         SequenceTrackerSnapshot {
             total_gap_count: self.total_gap_count.load(Ordering::Relaxed),
             tracked_stream_count: inner.last_seen.len(),

@@ -78,6 +78,8 @@ mod dsp_impulse_detector_family;
 mod dsp_localization_trigger;
 #[path = "dsp_manifest_buffering.rs"]
 mod dsp_manifest_buffering;
+#[path = "dsp_owned_manifest_audio.rs"]
+mod dsp_owned_manifest_audio;
 #[path = "dsp_manifest_publish.rs"]
 mod dsp_manifest_publish;
 #[path = "dsp_node_array_geometry_gate.rs"]
@@ -133,7 +135,7 @@ use self::dsp_localization_trigger::*;
 pub(crate) use self::dsp_localization_trigger::LocalizationTriggerSource;
 use self::localization_event_onset::*;
 use self::localization_event_span::*;
-use self::dsp_manifest_buffering::*;
+use self::dsp_owned_manifest_audio::*;
 pub(crate) use self::dsp_manifest_publish::*;
 pub(crate) use self::dsp_node_array_geometry_gate::*;
 pub(crate) use self::dsp_node_clock_assessment::*;
@@ -636,10 +638,17 @@ impl DspWorker {
         self.node_clock_quality.evict_stale(now_ns);
         self.localization_trigger.evict_stale_node_floors(now_ns, ttl_ns);
         if let Some(env_cache) = &self.env_cache {
+            let heartbeats = &self.last_heartbeat_ns_by_stream;
+            let node_audio_is_live = |node_id: &str| {
+                heartbeats.iter().any(|(stream_key, heartbeat_ns)| {
+                    *heartbeat_ns >= cutoff && stream_key_node_id(stream_key) == node_id
+                })
+            };
             env_cache
                 .evict_idle(
                     std::time::Instant::now(),
                     std::time::Duration::from_secs(self.config.stream_inactivity_evict_seconds),
+                    node_audio_is_live,
                 )
                 .await;
         }
