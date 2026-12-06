@@ -113,7 +113,10 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
                 &localization.resolved_algorithm,
                 localization.confidence,
                 payload.config.min_localization_confidence,
-            )
+            );
+            funnel.record_cross_node_pairs_untrusted_clock_excluded(
+                payload.pair_admission.cross_node_clock_untrusted_pair_count(),
+            );
         });
     }
 

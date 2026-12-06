@@ -224,12 +224,14 @@ Every exclusion carries one `reason`:
 | `pair_baseline_below_minimum` | pair | Separation under `localization_min_pair_baseline_m`. |
 | `coverage_below_threshold` | sensor, pair | Window coverage under the minimum ratio. |
 | `timeline_residual_over_limit` | pair | A node's measured timeline residual exceeds `localization_cross_node_max_timeline_residual_seconds`; that node's cross-node pairs are dropped; its intra-node pairs stay admitted (they solve when it is the reporter, section 6.1). |
+| `cross_node_clock_untrusted` | pair | A node has no common timebase with other nodes: its latest segment is off packet time (server or receipt time), or its clock is FREE_RUNNING and its timestamp differed from server time by more than `max_trusted_node_clock_skew_seconds`. Its cross-node pairs are dropped; its intra-node pairs stay admitted. Same rule on the Python path (`minimappr/core/cross_node_timing_trust.py`). |
 | `node_position_untrusted_no_override` | sensor | `fallback_static` node with no pushed placement. |
 | `node_array_geometry_unusable` | sensor | The node's own offsets fail validation for its channel count. |
 | `max_solve_sensors_exceeded` | sensor | Beyond `localization_max_solve_sensors`. |
 
 A weak clock class alone never excludes a pair; it raises that pair's
-`timing_uncertainty_seconds`.
+`timing_uncertainty_seconds`. The one clock exclusion is
+`cross_node_clock_untrusted` (cross-node pairs only).
 
 ### 6.1 Pair admission
 
@@ -247,12 +249,14 @@ sensor exclusion is the record), first match wins:
 3. cross-node pair and either node's measured timeline residual is over
    `localization_cross_node_max_timeline_residual_seconds` -> `timeline_residual_over_limit`
    (that node's intra-node pairs stay admitted);
-4. otherwise admitted.
+4. cross-node pair and either node is `cross_node_clock_untrusted` -> `cross_node_clock_untrusted`
+   (that node's intra-node pairs stay admitted);
+5. otherwise admitted.
 
 Pairs are listed with `sensor_index_a < sensor_index_b`. An excluded pair is
 never correlated, so it is absent from `pair_tdoas` and contributes nothing to
 the SRP grid, the reference TDOAs or the covariance. A node whose timeline is
-over the limit is also left out of the beamformed classifier render (it
+over the limit, or whose clock is cross-node untrusted, is also left out of the beamformed classifier render (it
 cannot be delay-aligned with other nodes); when that node is the reporter,
 the render uses only its own channels.
 

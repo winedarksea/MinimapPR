@@ -71,6 +71,7 @@ fn assessment(
         last_timestamp_step_ns: None,
         timestamp_step_count: 0,
         residual_over_hard_limit,
+        cross_node_clock_untrusted: false,
         timeline_step_reanchor_count: 0,
         timeline_drift_slew_count: 0,
     }
@@ -163,6 +164,56 @@ fn residual_over_limit_drops_only_that_nodes_cross_node_pairs() {
         "own intra-node pair stays admitted"
     );
     assert_eq!(admission.render_excluded_sensor_indices(&layout), [0, 1]);
+}
+
+#[test]
+fn an_untrusted_clock_drops_only_that_nodes_cross_node_pairs() {
+    let healthy = SolvePairAdmission::compute(
+        &layout("point-b"),
+        &ALL_RATE_MATCHED,
+        &gps_locked_clocks(),
+        &LocalizationSolveConfig::default(),
+    );
+    assert_eq!(healthy.cross_node_clock_untrusted_pair_count(), 0);
+
+    let mut node_clock = gps_locked_clocks();
+    node_clock.insert(
+        "tetra-a".to_string(),
+        NodeClockAssessment {
+            cross_node_clock_untrusted: true,
+            ..assessment("tetra-a", NodeTimeQuality::FreeRunning, 0.05, false)
+        },
+    );
+    let layout = layout("point-b");
+    let admission = SolvePairAdmission::compute(
+        &layout,
+        &ALL_RATE_MATCHED,
+        &node_clock,
+        &LocalizationSolveConfig::default(),
+    );
+    assert_eq!(
+        exclusions(&admission),
+        [
+            (0, 2, SolveExclusionReason::CrossNodeClockUntrusted),
+            (0, 3, SolveExclusionReason::CrossNodeClockUntrusted),
+            (1, 2, SolveExclusionReason::CrossNodeClockUntrusted),
+            (1, 3, SolveExclusionReason::CrossNodeClockUntrusted),
+            (2, 3, SolveExclusionReason::PairBaselineBelowMinimum),
+        ]
+    );
+    assert_eq!(admission.cross_node_clock_untrusted_pair_count(), 4);
+    assert!(admission.admits_pair(0, 1), "own intra-node pair stays admitted");
+    assert_eq!(admission.render_excluded_sensor_indices(&layout), [0, 1]);
+    assert_eq!(admission.solve_sensor_indices(), [2], "untrusted node leaves the geometry");
+
+    // Reported by the untrusted node itself: its own array is the solve.
+    let own = SolvePairAdmission::compute(
+        &self::layout("tetra-a"),
+        &ALL_RATE_MATCHED,
+        &node_clock,
+        &LocalizationSolveConfig::default(),
+    );
+    assert_eq!(own.solve_sensor_indices(), [0, 1]);
 }
 
 #[test]

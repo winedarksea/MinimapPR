@@ -6,14 +6,17 @@
 //!
 //! SRP solves only the active sensors joined to the reporting node through
 //! admitted pairs (`solve_sensor_indices`): its reference fit, centroid,
-//! aperture and grid assume one connected array, so a timeline-rejected
+//! aperture and grid assume one connected array, so a cross-node-rejected
 //! node (all its cross-node pairs dropped) must leave the geometry too.
 //!
 //! Policy (owner decision): a weak clock class never excludes a pair, it only
 //! widens `timing_uncertainty_seconds`. A pair is dropped only when it cannot
 //! be measured (missing coverage), cannot carry information (baseline under
-//! the minimum), or a node's measured timeline is known to be wrong (residual
-//! over the hard limit; that node's own intra-node pairs stay admitted).
+//! the minimum), a node's measured timeline is known to be wrong (residual
+//! over the hard limit), or a node's clock has no common timebase with other
+//! nodes (`cross_node_clock_untrusted`: audio off packet time, or FREE_RUNNING
+//! skewed past trust; same rule as Python's `cross_node_timing_trust.py`). In
+//! the last two cases that node's own intra-node pairs stay admitted.
 //! Sensors the layout already excluded (rate, geometry, cap) contribute no
 //! pairs at all: their exclusion is reported once, on the sensor.
 
@@ -38,9 +41,10 @@ pub(crate) struct SolvePairAdmission {
     /// operator's entered accuracy, a stationary estimate's spread); 0 when
     /// none is stated, which adds nothing to the covariance.
     node_position_std_m: Vec<f64>,
-    /// Nodes whose cross-node pairs were dropped for a timeline residual over
-    /// the hard limit; their audio cannot be time-aligned with other nodes.
-    timeline_rejected_node_ids: BTreeSet<String>,
+    /// Nodes whose cross-node pairs were dropped (timeline residual over the
+    /// hard limit, or an untrusted clock); their audio cannot be time-aligned
+    /// with other nodes.
+    cross_node_rejected_node_ids: BTreeSet<String>,
     reporting_node_id: String,
     /// Active sensors connected to the reporting node through admitted pairs,
     /// ascending: the channel set SRP solves on.
@@ -94,6 +98,11 @@ impl SolvePairAdmission {
                 .get(node_id)
                 .is_some_and(|assessment| assessment.residual_over_hard_limit)
         };
+        let cross_node_clock_untrusted = |node_id: &str| {
+            node_clock
+                .get(node_id)
+                .is_some_and(|assessment| assessment.cross_node_clock_untrusted)
+        };
 
         let pair_eligible_sensor_indices: Vec<usize> = (0..layout.sensor_count())
             .filter(|sensor_index| {
@@ -104,21 +113,32 @@ impl SolvePairAdmission {
             })
             .collect();
         let mut excluded_pairs = Vec::new();
-        let mut timeline_rejected_node_ids = BTreeSet::new();
+        let mut cross_node_rejected_node_ids = BTreeSet::new();
         for (left_position, &sensor_index_a) in pair_eligible_sensor_indices.iter().enumerate() {
             for &sensor_index_b in &pair_eligible_sensor_indices[left_position + 1..] {
                 let node_a = layout.sensors[sensor_index_a].node_id.as_str();
                 let node_b = layout.sensors[sensor_index_b].node_id.as_str();
-                let timeline_rejected_nodes: Vec<&str> = if node_a == node_b {
-                    Vec::new()
+                let cross_node_nodes: &[&str] = if node_a == node_b {
+                    &[]
                 } else {
-                    [node_a, node_b]
-                        .into_iter()
-                        .filter(|node_id| residual_over_hard_limit(node_id))
-                        .collect()
+                    &[node_a, node_b]
                 };
-                timeline_rejected_node_ids
-                    .extend(timeline_rejected_nodes.iter().map(|id| id.to_string()));
+                let timeline_rejected_nodes: Vec<&str> = cross_node_nodes
+                    .iter()
+                    .copied()
+                    .filter(|node_id| residual_over_hard_limit(node_id))
+                    .collect();
+                let clock_untrusted_nodes: Vec<&str> = cross_node_nodes
+                    .iter()
+                    .copied()
+                    .filter(|node_id| cross_node_clock_untrusted(node_id))
+                    .collect();
+                cross_node_rejected_node_ids.extend(
+                    timeline_rejected_nodes
+                        .iter()
+                        .chain(&clock_untrusted_nodes)
+                        .map(|id| id.to_string()),
+                );
                 let reason = if !active_sensor_indices.contains(&sensor_index_a)
                     || !active_sensor_indices.contains(&sensor_index_b)
                 {
@@ -129,6 +149,8 @@ impl SolvePairAdmission {
                     Some(SolveExclusionReason::PairBaselineBelowMinimum)
                 } else if !timeline_rejected_nodes.is_empty() {
                     Some(SolveExclusionReason::TimelineResidualOverLimit)
+                } else if !clock_untrusted_nodes.is_empty() {
+                    Some(SolveExclusionReason::CrossNodeClockUntrusted)
                 } else {
                     None
                 };
@@ -156,7 +178,7 @@ impl SolvePairAdmission {
             sensor_node_indices,
             node_timing_uncertainty_seconds,
             node_position_std_m,
-            timeline_rejected_node_ids,
+            cross_node_rejected_node_ids,
             reporting_node_id: layout.reporting_node_id.clone(),
             solve_sensor_indices,
         }
@@ -183,6 +205,14 @@ impl SolvePairAdmission {
 
     pub(crate) fn excluded_pairs(&self) -> &[ExcludedSensorPair] {
         &self.excluded_pairs
+    }
+
+    /// Cross-node pairs refused for an untrusted clock (funnel counter).
+    pub(crate) fn cross_node_clock_untrusted_pair_count(&self) -> usize {
+        self.excluded_pairs
+            .iter()
+            .filter(|pair| pair.reason == SolveExclusionReason::CrossNodeClockUntrusted)
+            .count()
     }
 
     /// 1-sigma timing uncertainty of a pair: 0 for two sensors of one node
@@ -224,15 +254,16 @@ impl SolvePairAdmission {
     }
 
     /// Buffer channels the beamformed render must leave out: a node whose
-    /// timeline is over the limit cannot be delay-aligned with other nodes.
+    /// timeline is over the limit, or whose clock is untrusted across nodes,
+    /// cannot be delay-aligned with other nodes.
     /// When that node is the reporter, its own channels are the render (as
     /// its own pairs are the solve); otherwise the rejected node drops out.
     pub(crate) fn render_excluded_sensor_indices(&self, layout: &SolveSensorLayout) -> Vec<usize> {
-        if self.timeline_rejected_node_ids.is_empty() {
+        if self.cross_node_rejected_node_ids.is_empty() {
             return Vec::new();
         }
         let reporter_rejected = self
-            .timeline_rejected_node_ids
+            .cross_node_rejected_node_ids
             .contains(&self.reporting_node_id);
         layout
             .sensors
@@ -242,7 +273,7 @@ impl SolvePairAdmission {
                 if reporter_rejected {
                     sensor.node_id != self.reporting_node_id
                 } else {
-                    self.timeline_rejected_node_ids.contains(&sensor.node_id)
+                    self.cross_node_rejected_node_ids.contains(&sensor.node_id)
                 }
             })
             .map(|(sensor_index, _)| sensor_index)

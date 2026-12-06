@@ -199,6 +199,7 @@ pub struct DspDetectionFunnelCounters {
     localization_solves_usable: AtomicU64,
     localization_drops_by_reason: [AtomicU64; LocalizationDropReason::ALL.len()],
     classification_drops_by_reason: [AtomicU64; ClassificationDropReason::ALL.len()],
+    localization_cross_node_pairs_untrusted_clock_excluded: AtomicU64,
 }
 
 /// `/api/v1/dsp/status` `detection_funnel`. Reason maps omit zero counts,
@@ -211,6 +212,9 @@ pub struct DspDetectionFunnelSnapshot {
     pub localization_solves_usable: u64,
     pub localization_drops_by_reason: BTreeMap<String, u64>,
     pub classification_drops_by_reason: BTreeMap<String, u64>,
+    /// Cross-node pairs refused for an untrusted clock (`CrossNodeClockUntrusted`);
+    /// Python's FusionMetrics `localization_cross_node_pairs_untrusted_clock_excluded_count`.
+    pub localization_cross_node_pairs_untrusted_clock_excluded: u64,
 }
 
 fn bump(counter: &AtomicU64) {
@@ -263,6 +267,11 @@ impl DspDetectionFunnelCounters {
         }
     }
 
+    pub(crate) fn record_cross_node_pairs_untrusted_clock_excluded(&self, pair_count: usize) {
+        self.localization_cross_node_pairs_untrusted_clock_excluded
+            .fetch_add(pair_count as u64, Ordering::Relaxed);
+    }
+
     pub(crate) fn record_localization_drop(&self, reason: LocalizationDropReason) {
         bump(&self.localization_drops_by_reason[reason as usize]);
     }
@@ -297,6 +306,9 @@ impl DspDetectionFunnelCounters {
                 &self.classification_drops_by_reason,
                 ClassificationDropReason::as_str,
             ),
+            localization_cross_node_pairs_untrusted_clock_excluded: self
+                .localization_cross_node_pairs_untrusted_clock_excluded
+                .load(Ordering::Relaxed),
         }
     }
 }

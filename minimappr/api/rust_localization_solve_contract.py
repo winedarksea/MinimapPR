@@ -121,6 +121,7 @@ class SolveExclusionReason(StrEnum):
     PAIR_BASELINE_BELOW_MINIMUM = "pair_baseline_below_minimum"
     COVERAGE_BELOW_THRESHOLD = "coverage_below_threshold"
     TIMELINE_RESIDUAL_OVER_LIMIT = "timeline_residual_over_limit"
+    CROSS_NODE_CLOCK_UNTRUSTED = "cross_node_clock_untrusted"
     NODE_POSITION_UNTRUSTED_NO_OVERRIDE = "node_position_untrusted_no_override"
     NODE_ARRAY_GEOMETRY_UNUSABLE = "node_array_geometry_unusable"
     MAX_SOLVE_SENSORS_EXCEEDED = "max_solve_sensors_exceeded"

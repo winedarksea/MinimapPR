@@ -26,8 +26,11 @@
 //! uncertainty until the holdoff clears it.
 //!
 //! A node whose latest segment is not on packet time (no node timestamp, so
-//! its audio sits on server or receipt time) is assessed as an unknown clock:
-//! its frames' claimed class says nothing about where its audio landed.
+//! its audio sits on server or receipt time) has no common timebase with any
+//! other node: it is flagged cross-node untrusted (its cross-node pairs are
+//! excluded at admission) and timed no tighter than a FREE_RUNNING clock. So
+//! is a FREE_RUNNING node whose segment was skewed from server time past
+//! `max_trusted_node_clock_skew_seconds`, though its audio stays on packet time.
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -135,6 +138,7 @@ struct NodeClockState {
     step_penalty: Option<StepPenalty>,
     timeline_control: NodeTimelineControl,
     latest_segment_on_packet_time: bool,
+    latest_segment_clock_skew_exceeds_trust: bool,
     last_heard_ns: u128,
 }
 
@@ -152,6 +156,7 @@ impl NodeClockState {
             step_penalty: None,
             timeline_control: NodeTimelineControl::new(policy.timeline),
             latest_segment_on_packet_time: true,
+            latest_segment_clock_skew_exceeds_trust: false,
             last_heard_ns: 0,
         }
     }
@@ -308,14 +313,19 @@ impl NodeClockState {
 
     fn assessment(&self, node_id: &str, policy: &NodeClockPolicy) -> NodeClockAssessment {
         if !self.latest_segment_on_packet_time {
+            // Server/receipt-placed audio is no better timed than a free-running
+            // clock: the unknown default (5 ms) alone would rank it 10x tighter.
             return NodeClockAssessment {
                 node_id: node_id.to_string(),
                 time_quality: NodeTimeQuality::Unknown,
-                timing_uncertainty_seconds: policy.unknown_uncertainty_seconds,
+                timing_uncertainty_seconds: policy
+                    .unknown_uncertainty_seconds
+                    .max(policy.class_default_seconds(NodeTimeQuality::FreeRunning)),
                 timeline_residual_seconds: None,
                 last_timestamp_step_ns: self.last_timestamp_step_ns,
                 timestamp_step_count: self.timestamp_step_count,
                 residual_over_hard_limit: false,
+                cross_node_clock_untrusted: true,
                 timeline_step_reanchor_count: self.timeline_control.step_reanchor_count,
                 timeline_drift_slew_count: self.timeline_control.drift_slew_count,
             };
@@ -338,6 +348,8 @@ impl NodeClockState {
             last_timestamp_step_ns: self.last_timestamp_step_ns,
             timestamp_step_count: self.timestamp_step_count,
             residual_over_hard_limit: self.residual_over_hard_limit,
+            cross_node_clock_untrusted: self.time_quality == NodeTimeQuality::FreeRunning
+                && self.latest_segment_clock_skew_exceeds_trust,
             timeline_step_reanchor_count: self.timeline_control.step_reanchor_count,
             timeline_drift_slew_count: self.timeline_control.drift_slew_count,
         }
@@ -367,6 +379,10 @@ pub(crate) struct NodeFrameTimingObservation<'a> {
     /// was not (no node timestamp: server or receipt time), the node is
     /// assessed as an unknown clock until a segment is on packet time again.
     pub(crate) segment_on_packet_time: bool,
+    /// The segment's node timestamp differed from server time by more than
+    /// `max_trusted_node_clock_skew_seconds`; with a FREE_RUNNING class the
+    /// node is cross-node untrusted.
+    pub(crate) segment_clock_skew_exceeds_trust: bool,
     /// The node's buffer timeline after this segment was appended (before
     /// this segment's own corrections, which `observe` returns); `None` when
     /// that buffer is not on packet time (receipt-time alignment).
@@ -414,6 +430,7 @@ impl NodeClockQualityTracker {
             state.timeline_control.forget_fitted_span();
         }
         state.latest_segment_on_packet_time = observation.segment_on_packet_time;
+        state.latest_segment_clock_skew_exceeds_trust = observation.segment_clock_skew_exceeds_trust;
         let mut timeline = observation.buffer_timeline;
         let mut corrections = NodeTimelineCorrections::default();
         for frame in observation.frame_timing {

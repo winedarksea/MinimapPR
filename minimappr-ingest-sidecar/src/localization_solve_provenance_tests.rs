@@ -125,6 +125,7 @@ fn node_timing_and_sensor_clock_fields_come_from_the_payload_snapshot() {
                 last_timestamp_step_ns: step,
                 timestamp_step_count: count,
                 residual_over_hard_limit: false,
+                cross_node_clock_untrusted: false,
                 timeline_step_reanchor_count: count,
                 timeline_drift_slew_count: 2 * count,
             },

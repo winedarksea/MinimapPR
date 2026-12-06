@@ -94,6 +94,17 @@ fn observe_segment(
     timeline: Option<SampleTimelineMapping>,
     segment_on_packet_time: bool,
 ) {
+    observe_segment_with_skew(tracker, upload, extra_ns, timeline, segment_on_packet_time, false);
+}
+
+fn observe_segment_with_skew(
+    tracker: &mut NodeClockQualityTracker,
+    upload: &Upload,
+    extra_ns: impl Fn(i64) -> i128,
+    timeline: Option<SampleTimelineMapping>,
+    segment_on_packet_time: bool,
+    segment_clock_skew_exceeds_trust: bool,
+) {
     let frame_timing = upload.frame_timing(extra_ns);
     tracker.observe(NodeFrameTimingObservation {
         node_id: NODE,
@@ -101,6 +112,7 @@ fn observe_segment(
         segment_start_sample_index: Some(upload.first_frame * FRAME_SAMPLES as i64),
         sample_rate_hz: RATE_HZ,
         segment_on_packet_time,
+        segment_clock_skew_exceeds_trust,
         buffer_timeline: timeline,
         buffer_reanchored: false,
         now_ns: NOW_NS,
@@ -511,7 +523,7 @@ fn the_hard_limit_flag_clears_only_under_the_hysteresis_ratio() {
 }
 
 #[test]
-fn a_segment_off_packet_time_is_assessed_as_an_unknown_clock() {
+fn a_segment_off_packet_time_is_an_unknown_cross_node_untrusted_clock() {
     let defaults = config();
     let window = residual_window_frames();
     let mut tracker = NodeClockQualityTracker::new(&defaults);
@@ -533,10 +545,12 @@ fn a_segment_off_packet_time_is_assessed_as_an_unknown_clock() {
     );
     let assessment = tracker.assessment(NODE);
     assert_eq!(assessment.time_quality, NodeTimeQuality::Unknown);
-    assert_eq!(
-        assessment.timing_uncertainty_seconds,
-        defaults.localization_clock_unknown_uncertainty_seconds
-    );
+    // Never tighter than a free-running clock (the 5 ms unknown default was).
+    let free_running_seconds =
+        defaults.localization_clock_class_uncertainty_seconds.0["free_running"];
+    assert!(free_running_seconds > defaults.localization_clock_unknown_uncertainty_seconds);
+    assert_eq!(assessment.timing_uncertainty_seconds, free_running_seconds);
+    assert!(assessment.cross_node_clock_untrusted);
     assert_eq!(assessment.timeline_residual_seconds, None);
     assert!(!assessment.residual_over_hard_limit);
 
@@ -549,4 +563,29 @@ fn a_segment_off_packet_time_is_assessed_as_an_unknown_clock() {
     let back_on_packet_time = tracker.assessment(NODE);
     assert_eq!(back_on_packet_time.time_quality, NodeTimeQuality::GpsLocked);
     assert_eq!(back_on_packet_time.timeline_residual_seconds, Some(0.0));
+    assert!(!back_on_packet_time.cross_node_clock_untrusted);
+}
+
+#[test]
+fn only_a_free_running_clock_skewed_past_trust_is_cross_node_untrusted() {
+    let untrusted_after = |time_quality: NodeTimeQuality, skew_exceeds_trust: bool| {
+        let mut tracker = NodeClockQualityTracker::new(&config());
+        let upload = Upload {
+            time_quality,
+            ..Upload::gps(0, 4)
+        };
+        observe_segment_with_skew(
+            &mut tracker,
+            &upload,
+            on_time,
+            Some(timeline_anchored_at(0, 0)),
+            true,
+            skew_exceeds_trust,
+        );
+        tracker.assessment(NODE).cross_node_clock_untrusted
+    };
+    assert!(untrusted_after(NodeTimeQuality::FreeRunning, true));
+    assert!(!untrusted_after(NodeTimeQuality::FreeRunning, false));
+    assert!(!untrusted_after(NodeTimeQuality::GpsLocked, true));
+    assert!(!untrusted_after(NodeTimeQuality::NtpDisciplined, true));
 }

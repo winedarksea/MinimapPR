@@ -164,19 +164,16 @@ pub(super) fn should_use_receipt_time_alignment(
     skew_ns: u128,
     max_trusted_node_clock_skew_ns: u128,
 ) -> bool {
-    // Preserve packet/node timing for TDOA whenever firmware timing exists.
+    // Preserve packet/node timing whenever firmware timing exists.
     // Receipt-time alignment is a last-resort fallback only when node timing
     // is absent and skew is beyond the trusted horizon.
     //
-    // Receipt-time-fallback policy — intentional asymmetry with the Python ingest
-    // path. Python's `_buffer_timestamps_for_frame` (ingest.py:688) *overrides*
-    // firmware timestamps when time_quality=FREE_RUNNING + gps_optional capability
-    // + node clock skew > max_trusted, so debug audio stays playable on dev nodes
-    // that lack GPS/NTP lock. The Rust sidecar deliberately does *not* override:
-    // TDOA correctness depends on consistent packet-time alignment across nodes,
-    // and silently rewriting timestamps masks clock issues that operators must
-    // see to act on. Do not align the two implementations — this divergence is
-    // covered by parity tests as an expected difference, not a bug.
+    // Python's `_buffer_timestamps_for_frame` also re-times FREE_RUNNING +
+    // gps_optional frames skewed past trust, for playable debug audio. That
+    // difference only moves where such audio sits: on both paths a segment
+    // off packet time, or a FREE_RUNNING clock skewed past trust, joins no
+    // cross-node pair (`CrossNodeClockUntrusted` in dsp_solve_pair_admission.rs;
+    // `minimappr/core/cross_node_timing_trust.py`).
     !node_timestamp_is_available && skew_ns > max_trusted_node_clock_skew_ns
 }
 

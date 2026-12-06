@@ -170,3 +170,13 @@ fn snapshot_serializes_with_python_field_names() {
     }
     assert_eq!(json["classification_drops_by_reason"]["queue_full"], 1);
 }
+
+#[test]
+fn untrusted_clock_pair_exclusions_accumulate_in_the_snapshot() {
+    let counters = DspDetectionFunnelCounters::default();
+    assert_eq!(counters.snapshot().localization_cross_node_pairs_untrusted_clock_excluded, 0);
+    counters.record_cross_node_pairs_untrusted_clock_excluded(4);
+    counters.record_cross_node_pairs_untrusted_clock_excluded(0);
+    counters.record_cross_node_pairs_untrusted_clock_excluded(16);
+    assert_eq!(counters.snapshot().localization_cross_node_pairs_untrusted_clock_excluded, 20);
+}

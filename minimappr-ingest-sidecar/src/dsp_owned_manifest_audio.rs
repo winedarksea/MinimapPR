@@ -26,6 +26,8 @@ pub(super) struct OwnedManifestAudio {
     pub(super) end_sample_index: Option<i64>,
     pub(super) node_timestamp_is_available: bool,
     pub(super) buffer_uses_receipt_time: bool,
+    /// Node timestamp vs server time beyond `max_trusted_node_clock_skew_seconds`.
+    pub(super) node_clock_skew_exceeds_trust: bool,
 }
 
 pub(super) struct BufferedManifestAudio {

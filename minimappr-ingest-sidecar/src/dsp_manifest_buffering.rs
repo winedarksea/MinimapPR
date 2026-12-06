@@ -210,6 +210,7 @@ impl DspWorker {
                 end_sample_index,
                 node_timestamp_is_available,
                 buffer_uses_receipt_time,
+                node_clock_skew_exceeds_trust: skew_ns > max_skew_ns,
             });
         }
         Some(owned_segments)
@@ -358,6 +359,7 @@ impl DspWorker {
             segment_start_sample_index: owned.start_sample_index,
             sample_rate_hz: owned.sr,
             segment_on_packet_time,
+            segment_clock_skew_exceeds_trust: owned.node_clock_skew_exceeds_trust,
             buffer_timeline: buffers.get(reference_buffer_index).and_then(|buffer| {
                 packet_time_buffer_timeline(
                     buffer,

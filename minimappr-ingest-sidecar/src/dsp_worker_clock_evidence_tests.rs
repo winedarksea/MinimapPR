@@ -323,6 +323,60 @@ async fn a_residual_over_the_hard_limit_drops_only_that_nodes_cross_node_pairs()
     assert!(solves_with_both_nodes_active > 0);
 }
 
+/// Marks every frame of a store-forward manifest's payload FREE_RUNNING.
+fn mark_free_running(manifest: &mut DspManifest) {
+    let raw_payload = manifest.raw_payload.as_ref().expect("in-memory payload");
+    let mut payload: serde_json::Value = serde_json::from_slice(raw_payload).unwrap();
+    for buffered in payload["buffered_frames"].as_array_mut().unwrap() {
+        buffered["frame"]["time_quality"] = serde_json::Value::from("free_running");
+    }
+    replace_raw_payload(manifest, serde_json::to_vec(&payload).unwrap());
+}
+
+#[tokio::test]
+async fn a_skewed_free_running_node_loses_only_its_cross_node_pairs() {
+    const FRAME_COUNT: usize = 40;
+    let mut harness = RaceHarness::new(race_config(true)).await;
+    // Fixture packet times sit near the epoch, far past the 300 s skew trust.
+    for frame_index in 0..FRAME_COUNT {
+        harness.advance_clock_ms(FIXTURE_FRAME_DURATION_NS / 1_000_000);
+        harness.deliver(NODE_A, frame_index).await;
+        let mut manifest = harness.cluster_frame_manifest(NODE_B, frame_index).await;
+        mark_free_running(&mut manifest);
+        harness.deliver_manifest(manifest).await;
+    }
+    assert!(harness.node_clock_assessment(NODE_B).cross_node_clock_untrusted);
+    assert!(!harness.node_clock_assessment(NODE_A).cross_node_clock_untrusted);
+
+    let published = drain_published_manifests(&mut harness.events);
+    let mut solves_with_both_nodes_active = 0;
+    for manifest in attempted_localization_results(&published) {
+        let provenance = solve_provenance(manifest);
+        let node_of = |sensor_index: usize| provenance.sensors[sensor_index].node_id.as_str();
+        for pair in &provenance.excluded_pairs {
+            if pair.reason == SolveExclusionReason::CrossNodeClockUntrusted {
+                assert_ne!(node_of(pair.sensor_index_a), node_of(pair.sensor_index_b));
+            }
+        }
+        assert_eq!(cross_node_pair_count(manifest), 0);
+        let active = &provenance.active_sensor_indices;
+        let active_on = |node_id: &str| active.iter().any(|index| node_of(*index) == node_id);
+        if !(active_on(NODE_A) && active_on(NODE_B)) {
+            continue;
+        }
+        solves_with_both_nodes_active += 1;
+        let untrusted_pair_count = provenance
+            .excluded_pairs
+            .iter()
+            .filter(|pair| pair.reason == SolveExclusionReason::CrossNodeClockUntrusted)
+            .count();
+        let node_a_active = active.iter().filter(|index| node_of(**index) == NODE_A).count();
+        let node_b_active = active.iter().filter(|index| node_of(**index) == NODE_B).count();
+        assert_eq!(untrusted_pair_count, node_a_active * node_b_active);
+    }
+    assert!(solves_with_both_nodes_active > 0);
+}
+
 #[tokio::test]
 async fn gap_segments_of_one_upload_do_not_each_copy_the_upload_body() {
     const GAP_FRAMES: [usize; 2] = [10, 20];

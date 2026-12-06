@@ -83,6 +83,7 @@ impl LifecycleNode {
                 segment_start_sample_index: Some(upload_start * FRAME_SAMPLES as i64),
                 sample_rate_hz: RATE_HZ,
                 segment_on_packet_time: on_packet_time,
+                segment_clock_skew_exceeds_trust: false,
                 buffer_timeline: on_packet_time.then_some(self.buffer_timeline),
                 buffer_reanchored: std::mem::take(&mut self.buffer_reanchored),
                 now_ns: NOW_NS,

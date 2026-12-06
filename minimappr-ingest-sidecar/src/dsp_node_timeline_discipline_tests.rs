@@ -62,6 +62,7 @@ impl DisciplinedNode {
             segment_start_sample_index: Some(first * FRAME_SAMPLES as i64),
             sample_rate_hz: RATE_HZ,
             segment_on_packet_time: true,
+            segment_clock_skew_exceeds_trust: false,
             buffer_timeline: Some(self.buffer_timeline),
             buffer_reanchored: false,
             now_ns: NOW_NS,
