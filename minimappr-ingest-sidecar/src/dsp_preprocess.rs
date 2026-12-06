@@ -416,9 +416,42 @@ pub(crate) struct NodeAudioState {
     sample_rate_hz: u32,
     channel_count: usize,
     stages: Vec<CompiledStage>,
+    /// Sample index right after the last filtered segment, when known.
+    next_contiguous_sample_index: Option<i64>,
 }
 
 impl NodeAudioState {
+    /// Filters one decoded segment of the node's stream. Filter memory
+    /// carries only across a provably contiguous boundary: after a capture
+    /// gap, a retransmitted or out-of-order segment, the old memory belongs
+    /// to unrelated audio and would ring into the new samples, so it is
+    /// zeroed. Segments without sample indices give no gap evidence and
+    /// keep the memory (as `apply` always does).
+    pub(crate) fn apply_segment(
+        &mut self,
+        channels: &mut [Vec<f32>],
+        config: &NodeAudioConfig,
+        sample_rate_hz: u32,
+        start_sample_index: Option<i64>,
+        end_sample_index: Option<i64>,
+    ) {
+        let proven_discontinuity = matches!(
+            (self.next_contiguous_sample_index, start_sample_index),
+            (Some(expected_start), Some(start)) if expected_start != start
+        );
+        if proven_discontinuity {
+            self.reset_filter_memory();
+        }
+        self.apply(channels, config, sample_rate_hz);
+        self.next_contiguous_sample_index = end_sample_index;
+    }
+
+    /// Forces a recompile (zeroed memory) on the next `apply`.
+    fn reset_filter_memory(&mut self) {
+        self.config_signature.clear();
+        self.stages.clear();
+    }
+
     pub(crate) fn apply(
         &mut self,
         channels: &mut [Vec<f32>],

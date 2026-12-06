@@ -217,6 +217,58 @@ fn cascade_preserves_state_across_frame_boundaries() {
 }
 
 #[test]
+fn segment_filter_memory_resets_across_a_sample_gap_and_carries_when_contiguous() {
+    const SEGMENT_SAMPLES: usize = 512;
+    const GAP_SAMPLES: i64 = 160;
+    let cfg = NodeAudioConfig {
+        stages: vec![PreprocessStage::Highpass {
+            cutoff_hz: 200.0,
+            order: 4,
+        }],
+        ..NodeAudioConfig::default()
+    };
+    let sr = 16_000;
+    let first = sine_wave(50.0, sr, SEGMENT_SAMPLES);
+    let second = sine_wave(1_000.0, sr, SEGMENT_SAMPLES);
+    let segment_len = SEGMENT_SAMPLES as i64;
+    let filtered_from_zero_state = |samples: &[f32]| {
+        let mut channels = vec![samples.to_vec()];
+        NodeAudioState::default().apply(&mut channels, &cfg, sr);
+        channels.remove(0)
+    };
+
+    // Second segment starts after a gap: its output must not carry the
+    // first segment's memory.
+    let mut state = NodeAudioState::default();
+    let mut channels = vec![first.clone()];
+    state.apply_segment(&mut channels, &cfg, sr, Some(0), Some(segment_len));
+    let mut after_gap = vec![second.clone()];
+    let gap_start = segment_len + GAP_SAMPLES;
+    state.apply_segment(
+        &mut after_gap,
+        &cfg,
+        sr,
+        Some(gap_start),
+        Some(gap_start + segment_len),
+    );
+    assert_eq!(after_gap[0], filtered_from_zero_state(&second));
+
+    // A contiguous second segment keeps the memory: not the zero-state output.
+    let mut state = NodeAudioState::default();
+    let mut channels = vec![first];
+    state.apply_segment(&mut channels, &cfg, sr, Some(0), Some(segment_len));
+    let mut contiguous = vec![second.clone()];
+    state.apply_segment(
+        &mut contiguous,
+        &cfg,
+        sr,
+        Some(segment_len),
+        Some(2 * segment_len),
+    );
+    assert_ne!(contiguous[0], filtered_from_zero_state(&second));
+}
+
+#[test]
 fn config_change_recompiles_and_resets_state() {
     let mut state = NodeAudioState::default();
     let sr = 16_000;

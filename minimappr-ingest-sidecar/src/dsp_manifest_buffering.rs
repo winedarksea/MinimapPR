@@ -147,7 +147,13 @@ impl DspWorker {
                         .node_audio_state
                         .entry(node_id_key.to_string())
                         .or_default();
-                    node_state.apply(&mut decoded.channels, &cfg, decoded.sample_rate_hz);
+                    node_state.apply_segment(
+                        &mut decoded.channels,
+                        &cfg,
+                        decoded.sample_rate_hz,
+                        decoded.start_sample_index,
+                        decoded.end_sample_index,
+                    );
                 }
             }
 
