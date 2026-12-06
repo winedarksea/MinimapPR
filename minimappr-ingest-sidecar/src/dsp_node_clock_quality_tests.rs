@@ -586,6 +586,8 @@ fn only_a_free_running_clock_skewed_past_trust_is_cross_node_untrusted() {
     };
     assert!(untrusted_after(NodeTimeQuality::FreeRunning, true));
     assert!(!untrusted_after(NodeTimeQuality::FreeRunning, false));
+    assert!(untrusted_after(NodeTimeQuality::Unknown, true));
+    assert!(!untrusted_after(NodeTimeQuality::Unknown, false));
     assert!(!untrusted_after(NodeTimeQuality::GpsLocked, true));
     assert!(!untrusted_after(NodeTimeQuality::NtpDisciplined, true));
 }

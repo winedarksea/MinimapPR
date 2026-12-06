@@ -3,6 +3,8 @@ no cross-node TDOA pair; its within-node pairs stay (core/cross_node_timing_trus
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,8 +14,10 @@ from minimappr.config import Settings
 from minimappr.core import onset_srp_clustering as onset_module
 from minimappr.core.cross_node_timing_trust import (
     MAX_TRUSTED_NODE_CLOCK_SKEW_NS,
+    MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS,
     cross_node_pair_admitted,
     cross_node_timing_untrusted,
+    refused_cross_node_pairs,
 )
 from minimappr.core.fusion_node import FusionMetrics, FusionNode
 from minimappr.core.localization import LocalizationEngine, gcc_phat
@@ -93,6 +97,32 @@ def test_pair_admission_refuses_only_cross_node_pairs_with_an_untrusted_sensor()
     assert admitted("a0", "c0")  # healthy cross-node pair
     assert not admitted("a0", "b0")
     assert not admitted("b1", "c0")
+
+
+def test_pair_admission_fails_closed_without_node_membership() -> None:
+    untrusted = frozenset({"b0"})
+    with pytest.raises(ValueError):
+        cross_node_pair_admitted("a0", "b0", sensor_node_ids=None, cross_node_untrusted_sensor_ids=untrusted)
+    with pytest.raises(ValueError):
+        cross_node_pair_admitted(
+            "a0", "b0", sensor_node_ids={"b0": "node-b"}, cross_node_untrusted_sensor_ids=untrusted
+        )
+    # Nothing untrusted (or neither sensor untrusted): membership is not needed.
+    assert cross_node_pair_admitted("a0", "b0", sensor_node_ids=None, cross_node_untrusted_sensor_ids=None)
+    assert cross_node_pair_admitted("a0", "a1", sensor_node_ids=None, cross_node_untrusted_sensor_ids=untrusted)
+
+
+def test_refused_pairs_are_counted_once_per_pair() -> None:
+    node_ids = {"a0": "node-a", "a1": "node-a", "b0": "node-b"}
+    refused = refused_cross_node_pairs(["a0", "a0", "b0"], node_ids, node_ids, frozenset({"b0"}))
+    assert refused == {frozenset({"a0", "b0"}), frozenset({"a1", "b0"})}
+
+
+def test_skew_limit_matches_the_sidecar_constant() -> None:
+    rust_source = (Path(__file__).resolve().parents[1] / "minimappr-ingest-sidecar/src/dsp_preprocess.rs").read_text()
+    match = re.search(r"MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS: f64 = ([0-9.]+);", rust_source)
+    assert match is not None
+    assert float(match.group(1)) == MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS
 
 
 @pytest.mark.asyncio

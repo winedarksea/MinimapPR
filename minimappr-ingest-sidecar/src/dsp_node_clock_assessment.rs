@@ -6,7 +6,7 @@
 //! `localization_cross_node_max_timeline_residual_seconds` drops that node's
 //! cross-node pairs (`residual_over_hard_limit`); its own channels still solve
 //! its own triggers. A node with no common timebase (audio off packet time,
-//! or a FREE_RUNNING clock skewed past trust) likewise loses its cross-node
+//! or a FREE_RUNNING / unreported clock skewed past trust) likewise loses its cross-node
 //! pairs (`cross_node_clock_untrusted`), as on the Python path
 //! (`minimappr/core/cross_node_timing_trust.py`). The flag comes from a windowed residual with hysteresis;
 //! with the timeline discipline on, steps are re-anchored and drift slewed
@@ -38,7 +38,7 @@ pub(crate) struct NodeClockAssessment {
     /// Set when the windowed residual exceeds the hard limit; cleared only
     /// below the limit times the configured clear ratio (hysteresis).
     pub(crate) residual_over_hard_limit: bool,
-    /// Latest segment off packet time, or a FREE_RUNNING clock skewed from
+    /// Latest segment off packet time, or a FREE_RUNNING (or unreported) clock skewed from
     /// server time past `max_trusted_node_clock_skew_seconds`: its packet
     /// time cannot be compared with another node's.
     pub(crate) cross_node_clock_untrusted: bool,

@@ -272,7 +272,7 @@ pub enum SolveExclusionReason {
     TimelineResidualOverLimit,
     /// Pair: cross-node, and a node's clock has no common timebase with the
     /// other: audio not on packet time (server or receipt time), or a
-    /// FREE_RUNNING clock skewed from server time past
+    /// FREE_RUNNING (or unreported-class) clock skewed from server time past
     /// `max_trusted_node_clock_skew_seconds`. Its intra-node pairs stay.
     CrossNodeClockUntrusted,
     /// Sensor: `fallback_static` node with no pushed placement.

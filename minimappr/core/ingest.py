@@ -208,6 +208,11 @@ class IngestProcessor:
         # Plan 4G (flag-gated): the buffer's measured timeline residual joins the
         # node's clock evidence, as the sidecar's assessment always does.
         self._measured_timeline_residual_widens_timing = measured_timeline_residual_widens_timing
+        # Receipt time the clock-trust decisions (skew past trust, receipt
+        # re-timing) compare packet time with. None: the server wall clock. A
+        # bundle replay sets it to the recorded timeline (sim/replay.py), so a
+        # replay hours later reaches the live capture's decision.
+        self.clock_trust_receipt_ns: Callable[[], int] | None = None
         self._fusion_config = fusion_config
         self._registry = registry
         # Plan 4I (flag-gated): placement from the firmware's 0x0080 position_fix section.
@@ -435,6 +440,9 @@ class IngestProcessor:
             has_retained_estimate=self._has_retained_position_estimate(normalized_node.id),
         )
         server_received_ns = time.time_ns()
+        clock_trust_received_ns = (
+            self.clock_trust_receipt_ns() if self.clock_trust_receipt_ns is not None else server_received_ns
+        )
         runtime = await self._registry.upsert(normalized_node, server_received_ns)
         frame_sync_grade = sync_grade_from_time_quality(frame.time_quality)
         await self._registry.update_node_sensor_sync_grade(
@@ -486,7 +494,7 @@ class IngestProcessor:
             sample_count=processed.shape[1],
             sample_rate_hz=frame.sample_rate_hz,
             time_quality=frame.time_quality,
-            server_received_ns=server_received_ns,
+            server_received_ns=clock_trust_received_ns,
             # Firmware nodes advertise GPS optional; only they need receipt-time
             # debug audio while waiting for a real NTP/GPS discipline source.
             allow_receipt_time_fallback="gps_optional" in normalized_node.capabilities,
@@ -654,7 +662,7 @@ class IngestProcessor:
                 cross_node_timing_untrusted=cross_node_timing_untrusted(
                     time_quality=frame.time_quality,
                     frame_start_time_ns=frame.start_time_ns,
-                    server_received_ns=server_received_ns,
+                    server_received_ns=clock_trust_received_ns,
                 ),
             ),
         )

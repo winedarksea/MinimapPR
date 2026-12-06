@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// Clock skew (node timestamp vs server time) past which a clock is not
+/// trusted. Must equal Python's `MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS`
+/// (`minimappr/core/cross_node_timing_trust.py`); a Python test pins the two.
+pub const MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS: f64 = 300.0;
+
 #[derive(Clone, Debug)]
 pub struct DspWorkerConfig {
     /// Global fixed/causal ingest chain used when a node has no replacement override.
@@ -71,8 +76,10 @@ pub struct DspWorkerConfig {
     /// When false, the worker stays fully memory-path for raw audio and does not
     /// poll ManifestStore for raw_journal_append items.
     pub query_persisted_raw_manifests: bool,
-    /// Maximum trusted node clock skew in seconds before falling back to
-    /// receipt-time alignment. Matching Python's _MAX_TRUSTED_NODE_CLOCK_SKEW_NS.
+    /// Maximum trusted node clock skew in seconds: past it a segment without
+    /// a node timestamp is placed on receipt time, and a FREE_RUNNING (or
+    /// unreported) clock joins no cross-node pair. Defaults to
+    /// `MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS`.
     pub max_trusted_node_clock_skew_seconds: f64,
     /// Coverage race fix (`localization_coverage_wait.rs`): hold a cluster
     /// localization until every streaming member channel covers the window.
@@ -140,7 +147,7 @@ impl Default for DspWorkerConfig {
             localization_rms_gate: 0.015,
             trigger_cooldown_seconds: 0.8,
             query_persisted_raw_manifests: true,
-            max_trusted_node_clock_skew_seconds: 300.0,
+            max_trusted_node_clock_skew_seconds: MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS,
             localization_coverage_wait_all_streaming_nodes_enabled: true,
             localization_coverage_stall_budget_seconds: 0.5,
             localization_coverage_total_cap_seconds: 0.0,

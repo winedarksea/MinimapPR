@@ -27,7 +27,7 @@ from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
 from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.geo import LocalCoordinateFrame
-from minimappr.models import ClassificationResult, GeoPoint
+from minimappr.models import ClassificationResult, GeoPoint, TimeQuality
 from minimappr.sim.replay import build_fusion_for_bundle, evaluate_bundle, replay_bundle
 from minimappr.sim.sim_scenario_scoring import collect_settled_detections, drain_fusion_queues
 from tests.helpers import synthesize_multinode_windows
@@ -112,9 +112,8 @@ async def _build_synthetic_bundle(tmp_path: Path) -> Path:
     buffer = MultiSensorBuffer(max_duration_seconds=8.0)
     t = np.arange(SAMPLE_RATE) / SAMPLE_RATE
     # Broadband: a pure tone has no unambiguous cross-node lag on a 12 m
-    # baseline. It used to pass only because replay sent no clock class
-    # (FREE_RUNNING, cross pairs weighted to nothing) instead of the bundle's
-    # recorded gps_locked.
+    # baseline. It used to pass only because replay sent no clock class, so
+    # ingest read FREE_RUNNING and weighted the cross pairs to nothing.
     excitation = np.random.default_rng(7).normal(0.0, 0.2, t.size).astype(np.float32)
     _, sensor_windows, _ = synthesize_multinode_windows(
         excitation,
@@ -223,7 +222,8 @@ async def _replay_synthetic_bundle(tmp_path: Path, *, slowed_node_ingest_delay_s
 
         fusion.ingest = _slowed_ingest  # type: ignore[method-assign]
     try:
-        accepted = await replay_bundle(fusion, bundle)
+        # The synthetic capture appends with no clock class; its clocks are perfect.
+        accepted = await replay_bundle(fusion, bundle, unreported_time_quality=TimeQuality.GPS_LOCKED)
         assert accepted > 0
 
         # Drain the stage queues, then wait for the rows to stop changing: the

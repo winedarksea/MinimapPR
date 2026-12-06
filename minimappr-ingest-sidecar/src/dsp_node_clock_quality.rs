@@ -29,8 +29,9 @@
 //! its audio sits on server or receipt time) has no common timebase with any
 //! other node: it is flagged cross-node untrusted (its cross-node pairs are
 //! excluded at admission) and timed no tighter than a FREE_RUNNING clock. So
-//! is a FREE_RUNNING node whose segment was skewed from server time past
-//! `max_trusted_node_clock_skew_seconds`, though its audio stays on packet time.
+//! is a FREE_RUNNING (or unreported-class) node whose segment was skewed from
+//! server time past `max_trusted_node_clock_skew_seconds`, though its audio
+//! stays on packet time.
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -348,8 +349,12 @@ impl NodeClockState {
             last_timestamp_step_ns: self.last_timestamp_step_ns,
             timestamp_step_count: self.timestamp_step_count,
             residual_over_hard_limit: self.residual_over_hard_limit,
-            cross_node_clock_untrusted: self.time_quality == NodeTimeQuality::FreeRunning
-                && self.latest_segment_clock_skew_exceeds_trust,
+            // Unknown covers frames that report no class, which Python reads
+            // as FREE_RUNNING: both paths reach the same decision.
+            cross_node_clock_untrusted: matches!(
+                self.time_quality,
+                NodeTimeQuality::FreeRunning | NodeTimeQuality::Unknown
+            ) && self.latest_segment_clock_skew_exceeds_trust,
             timeline_step_reanchor_count: self.timeline_control.step_reanchor_count,
             timeline_drift_slew_count: self.timeline_control.drift_slew_count,
         }

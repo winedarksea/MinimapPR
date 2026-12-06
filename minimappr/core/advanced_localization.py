@@ -166,6 +166,9 @@ def _localize_cartesian(
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
     )
+    # Node-blind solve: no pair can be shown cross-node, so the counter stays
+    # None ("not measured"); naming untrusted sensors without node ids raises
+    # (cross_node_pair_admitted fails closed).
     if sensor_node_ids is None:
         return result
     return result.model_copy(

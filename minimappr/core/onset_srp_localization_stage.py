@@ -169,7 +169,8 @@ class OnsetSrpLocalizationStage:
             return []
         length = min(window.size for window in windows.values())
         signals = {sid: np.asarray(window[:length], dtype=np.float64) for sid, window in windows.items()}
-        cross_node_untrusted_sensor_ids = (await fusion.registry.cross_node_untrusted_sensor_ids()).intersection(signals)
+        all_untrusted_sensor_ids = await fusion.registry.cross_node_untrusted_sensor_ids()
+        cross_node_untrusted_sensor_ids = all_untrusted_sensor_ids.intersection(signals)
         result = await asyncio.to_thread(
             localize_onset_clusters,
             sensor_signals=signals,

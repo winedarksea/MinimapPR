@@ -2,7 +2,8 @@
 
 Owner decision: weak clocks admit every pair and widen the error; clock class
 never excludes a pair. The one exclusion is a FREE_RUNNING clock skewed past
-trust, whose cross-node pairs are dropped (``core/cross_node_timing_trust.py``). The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
+trust, whose cross-node pairs are dropped (``core/cross_node_timing_trust.py``).
+The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
 ``dsp_solve_pair_admission.rs``) so a site behaves the same on either path:
 
 - node timing uncertainty = the largest of its clock-class default, its

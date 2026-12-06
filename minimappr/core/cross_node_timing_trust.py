@@ -1,30 +1,44 @@
 """Which sensors' packet times may be compared across nodes (both ingest paths).
 
-Owner decision (2026-12-05): a FREE_RUNNING node whose clock is skewed from
-server wallclock by more than ``MAX_TRUSTED_NODE_CLOCK_SKEW_NS`` has no usable
-common timebase with any other node, so every cross-node TDOA pair it is part
-of is excluded. Its intra-node pairs stay: one clock cancels inside a pair, so
-its own bearing and amplitude ratios are still sound. Frames Python re-times
-to server receipt (``ingest._buffer_timestamps_for_frame``) are a subset of
-this condition (they additionally need the ``gps_optional`` capability).
+Owner decision (2026-12-05): a node whose clock claims no discipline
+(FREE_RUNNING) and is skewed from server wallclock by more than
+``MAX_TRUSTED_NODE_CLOCK_SKEW_NS`` has no usable common timebase with any
+other node, so every cross-node TDOA pair it is part of is excluded. Its
+intra-node pairs stay: one clock cancels inside a pair, so its own bearing and
+amplitude ratios are still sound. Frames Python re-times to server receipt
+(``ingest._buffer_timestamps_for_frame``) are a subset of this condition (they
+additionally need the ``gps_optional`` capability).
 
 This is the one exclusion the clock policy makes; everything else is widened,
 never dropped (``core/pair_timing_uncertainty.py``). The sidecar applies the
-same rule in ``dsp_solve_pair_admission.rs`` (``CrossNodeClockUntrusted``)
-with ``max_trusted_node_clock_skew_seconds``, whose default this mirrors.
+same rule in ``dsp_solve_pair_admission.rs`` (``CrossNodeClockUntrusted``).
+The threshold is one named constant on each side and must match:
+``MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS`` in ``dsp_preprocess.rs``
+(``tests/test_cross_node_timing_trust.py`` pins the two).
+
+A frame with no reported class: Python reads it as FREE_RUNNING (``AudioFrame``
+default), the sidecar as ``Unknown``; the sidecar's rule therefore covers both
+``FreeRunning`` and ``Unknown``, so the trust decision agrees. (Their
+uncertainty defaults still differ: FREE_RUNNING 50 ms here, unknown 5 ms there.)
+
+"Server receipt" is the wall clock at ingest, except in a bundle replay, which
+anchors it to the recorded timeline (``sim/replay.py``) so a replay reaches the
+live capture's decision.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
-from typing import Any
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any, TypeVar
 
-from minimappr.core.pair_timing_uncertainty import sensors_spanning_two_nodes
 from minimappr.models import TimeQuality
 
-# Sidecar `max_trusted_node_clock_skew_seconds` default (300 s): beyond it a
-# FREE_RUNNING clock is treated as never having been set.
-MAX_TRUSTED_NODE_CLOCK_SKEW_NS = 300_000_000_000
+SignalT = TypeVar("SignalT")
+
+# Beyond it a FREE_RUNNING clock is treated as never having been set. Must
+# equal the sidecar's MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS (dsp_preprocess.rs).
+MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS = 300
+MAX_TRUSTED_NODE_CLOCK_SKEW_NS = MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS * 1_000_000_000
 
 
 def node_clock_skew_exceeds_trust(frame_start_time_ns: int, server_received_ns: int) -> bool:
@@ -48,12 +62,64 @@ def cross_node_pair_admitted(
 ) -> bool:
     """Pair admission shared by every Python TDOA pair builder.
 
-    A same-node pair (or one whose node membership is unknown) is always
-    admitted; a cross-node pair is refused when either sensor's node clock is
-    untrusted for cross-node timing.
+    A same-node pair is always admitted; a cross-node pair is refused when
+    either sensor's node clock is untrusted for cross-node timing. Fails
+    closed: with untrusted sensors named, a pair whose node membership is not
+    known cannot be shown to be intra-node, so the caller must supply both
+    sensors' nodes (``ValueError`` otherwise). With none named every pair is
+    admitted, node ids or not.
     """
     if not cross_node_untrusted_sensor_ids:
         return True
-    if not sensors_spanning_two_nodes(sensor_a, sensor_b, sensor_node_ids):
+    if sensor_a not in cross_node_untrusted_sensor_ids and sensor_b not in cross_node_untrusted_sensor_ids:
         return True
-    return sensor_a not in cross_node_untrusted_sensor_ids and sensor_b not in cross_node_untrusted_sensor_ids
+    node_a = sensor_node_ids.get(sensor_a) if sensor_node_ids is not None else None
+    node_b = sensor_node_ids.get(sensor_b) if sensor_node_ids is not None else None
+    if node_a is None or node_b is None:
+        raise ValueError(f"cross-node trust needs the nodes of {sensor_a!r} and {sensor_b!r}")
+    return node_a == node_b
+
+
+def refused_cross_node_pairs(
+    reference_sensor_ids: Iterable[str],
+    sensor_ids: Iterable[str],
+    sensor_node_ids: Mapping[str, str] | None,
+    cross_node_untrusted_sensor_ids: Collection[str] | None,
+) -> set[frozenset[str]]:
+    """Distinct (reference, sensor) pairs the admission refuses, for funnel counters."""
+    sensor_ids = list(sensor_ids)
+    return {
+        frozenset((reference, sensor_id))
+        for reference in set(reference_sensor_ids)
+        for sensor_id in sensor_ids
+        if sensor_id != reference
+        and not cross_node_pair_admitted(
+            reference,
+            sensor_id,
+            sensor_node_ids=sensor_node_ids,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        )
+    }
+
+
+def admitted_partner_signals(
+    node_sensor_ids: Sequence[str],
+    signals: Mapping[str, SignalT],
+    sensor_node_ids: Mapping[str, str] | None,
+    cross_node_untrusted_sensor_ids: Collection[str] | None,
+) -> dict[str, SignalT]:
+    """The signals one node's sensors may pair with (onset frames correlate a
+    node's reference sensor against these). Trust is per node, so any of the
+    node's sensors decides for all of them."""
+    representative = node_sensor_ids[0]
+    return {
+        sensor_id: signal
+        for sensor_id, signal in signals.items()
+        if sensor_id == representative
+        or cross_node_pair_admitted(
+            representative,
+            sensor_id,
+            sensor_node_ids=sensor_node_ids,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        )
+    }
