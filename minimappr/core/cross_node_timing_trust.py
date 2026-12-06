@@ -123,3 +123,59 @@ def admitted_partner_signals(
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
     }
+
+
+def trusted_reference_sensor(
+    sensor_ids: Sequence[str],
+    sensor_energies: Mapping[str, float],
+    admitted_pairs: Iterable[tuple[str, str]],
+    cross_node_untrusted_sensor_ids: Collection[str] | None,
+) -> str:
+    """Reference sensor: the loudest of the largest trusted connected group.
+
+    Sensors are grouped by the admitted pairs between them. A group with no
+    untrusted sensor beats one with, then the larger group, then the louder.
+    The loudest sensor alone would do when every pair is admitted, but an
+    untrusted loudest sensor would refuse every cross-node pair to it and
+    leave the solve with its own array only.
+    """
+    parent = {sensor_id: sensor_id for sensor_id in sensor_ids}
+
+    def root(sensor_id: str) -> str:
+        while parent[sensor_id] != sensor_id:
+            parent[sensor_id] = parent[parent[sensor_id]]
+            sensor_id = parent[sensor_id]
+        return sensor_id
+
+    for sensor_a, sensor_b in admitted_pairs:
+        if sensor_a in parent and sensor_b in parent:
+            parent[root(sensor_a)] = root(sensor_b)
+    groups: dict[str, list[str]] = {}
+    for sensor_id in sensor_ids:
+        groups.setdefault(root(sensor_id), []).append(sensor_id)
+    untrusted = cross_node_untrusted_sensor_ids or ()
+
+    def group_rank(group: list[str]) -> tuple[bool, int, float]:
+        trusted = not any(sensor_id in untrusted for sensor_id in group)
+        return trusted, len(group), max(sensor_energies[sensor_id] for sensor_id in group)
+
+    best_group = max(groups.values(), key=group_rank)
+    return max(best_group, key=lambda sensor_id: sensor_energies[sensor_id])
+
+
+def admitted_pairs_among(
+    sensor_ids: Sequence[str],
+    sensor_node_ids: Mapping[str, str] | None,
+    cross_node_untrusted_sensor_ids: Collection[str] | None,
+) -> list[tuple[str, str]]:
+    return [
+        (sensor_a, sensor_b)
+        for index, sensor_a in enumerate(sensor_ids)
+        for sensor_b in sensor_ids[index + 1 :]
+        if cross_node_pair_admitted(
+            sensor_a,
+            sensor_b,
+            sensor_node_ids=sensor_node_ids,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        )
+    ]

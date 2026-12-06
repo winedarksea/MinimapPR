@@ -8,7 +8,7 @@ from typing import Callable
 
 import numpy as np
 
-from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted
+from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted, trusted_reference_sensor
 from minimappr.core.localization_band_policy import SensorPairFrontEnds, tukey_taper
 from minimappr.core.pair_timing_uncertainty import (
     MINIMUM_PAIR_MEASUREMENT_QUALITY,
@@ -104,6 +104,10 @@ def measure_pair_tdoas(
             sensor_node_ids=sensor_node_ids,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         ):
+            # Rust counts a pair under the first reason that applies (coverage,
+            # baseline, timeline residual, untrusted clock). Python solves only
+            # covered sensors and has no baseline or residual gate, so this is
+            # the first reason here and the counts agree.
             if stats is not None:
                 stats.cross_node_pairs_untrusted_clock_excluded += 1
             continue
@@ -214,8 +218,15 @@ def reference_tdoas(
     measurements: list[PairTdoaMeasurement],
     sensor_windows: dict[str, np.ndarray],
     sensor_ids: list[str],
+    cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
 ) -> tuple[str, dict[str, float]]:
-    reference_sensor = max(sensor_ids, key=lambda sensor_id: rms(sensor_windows[sensor_id]))
+    """Reference = loudest sensor of the largest trusted group the measured pairs join."""
+    reference_sensor = trusted_reference_sensor(
+        sensor_ids,
+        {sensor_id: rms(sensor_windows[sensor_id]) for sensor_id in sensor_ids},
+        ((measurement.sensor_a, measurement.sensor_b) for measurement in measurements),
+        cross_node_untrusted_sensor_ids,
+    )
     return reference_sensor, solve_reference_tdoas(
         measurements=measurements,
         sensor_ids=sensor_ids,

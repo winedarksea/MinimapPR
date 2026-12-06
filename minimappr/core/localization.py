@@ -20,7 +20,11 @@ from minimappr.core.localization_uncertainty import (
     covariance_to_nested_list,
     embed_planar_covariance_m2,
 )
-from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted
+from minimappr.core.cross_node_timing_trust import (
+    admitted_pairs_among,
+    cross_node_pair_admitted,
+    trusted_reference_sensor,
+)
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.pair_timing_uncertainty import (
     inverse_variance_pair_weight,
@@ -336,6 +340,7 @@ class LocalizationEngine:
             measurements=measurements,
             sensor_windows=sensor_windows,
             sensor_ids=sensor_ids,
+            cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         try:
             solve = solve_cartesian_tdoa(
@@ -416,7 +421,14 @@ class LocalizationEngine:
         reference_time_std_s = solver_reference_time_std_seconds(sample_rate_hz, self.interp_factor)
         sensor_ids = sorted(sensor_windows.keys())
         energies = {sensor_id: rms(sensor_windows[sensor_id]) for sensor_id in sensor_ids}
-        reference_sensor = max(energies.items(), key=lambda item: item[1])[0]
+        # Every pair is to the reference: an untrusted loudest sensor would
+        # refuse all its cross-node pairs, so pick from the trusted group.
+        reference_sensor = trusted_reference_sensor(
+            sensor_ids,
+            energies,
+            admitted_pairs_among(sensor_ids, sensor_node_ids, cross_node_untrusted_sensor_ids),
+            cross_node_untrusted_sensor_ids,
+        )
         reference_signal = sensor_windows[reference_sensor]
         ref_pos = sensor_positions[reference_sensor]
 

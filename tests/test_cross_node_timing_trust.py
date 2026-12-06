@@ -211,6 +211,33 @@ def test_engine_3d_and_2d_solves_report_excluded_pairs() -> None:
     assert healthy_2d.cross_node_pairs_untrusted_clock_excluded == 0
 
 
+def test_2d_reference_comes_from_the_trusted_group_when_the_loudest_sensor_is_untrusted() -> None:
+    # Node b is loudest and untrusted: with it as the reference every pair to
+    # node a and node c was refused, leaving node b's own array (fix ~(4, 4)).
+    origins = {"node-a": (0.0, 0.0, 0.0), "node-b": (12.0, 0.0, 0.0), "node-c": (0.0, 12.0, 0.0)}
+    truth_xy = np.asarray([6.0, 5.0])
+    signal = np.random.default_rng(31).normal(0.0, 0.3, size=int(0.4 * SAMPLE_RATE_HZ)).astype(np.float32)
+    positions, windows, node_ids = synthesize_multinode_windows(
+        signal, SAMPLE_RATE_HZ, source_position_m=(6.0, 5.0, 0.0), node_origins_m=origins,
+        tetra_node_ids=tuple(origins), sound_speed_mps=SOUND_SPEED_MPS,
+    )
+    loudest_node_gain = 3.0
+    windows = {
+        sid: (window * loudest_node_gain if node_ids[sid] == "node-b" else window) for sid, window in windows.items()
+    }
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_max_tau_s=0.35)
+    healthy = engine.localize_2d(positions, windows, SAMPLE_RATE_HZ, 20.0, 0.5, sensor_node_ids=node_ids)
+    gated = engine.localize_2d(
+        positions, windows, SAMPLE_RATE_HZ, 20.0, 0.5,
+        sensor_node_ids=node_ids, cross_node_untrusted_sensor_ids=_node_b_sensors(node_ids),
+    )
+    assert node_ids[gated.reference_sensor] != "node-b"
+    assert gated.cross_node_pairs_measured == TETRA_CHANNELS  # node a <-> node c
+    assert np.linalg.norm(np.asarray(gated.position_m[:2]) - truth_xy) < 0.25
+    assert np.linalg.norm(np.asarray(healthy.position_m[:2]) - truth_xy) < 0.25
+    assert gated.confidence >= 0.9 * healthy.confidence
+
+
 def test_reference_delays_skip_a_group_the_pair_graph_does_not_connect() -> None:
     measurements = [
         PairTdoaMeasurement("a0", "a1", 1.0e-4, 1.0, 1.0),

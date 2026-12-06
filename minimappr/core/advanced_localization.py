@@ -143,6 +143,7 @@ def _localize_cartesian(
         measurements=measurements,
         sensor_windows=sensor_windows,
         sensor_ids=sensor_ids,
+        cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
     )
     try:
         solve = solve_cartesian_tdoa(
