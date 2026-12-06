@@ -1,0 +1,43 @@
+Input #0, lavfi, from 'testsrc=size=320x240:rate=30':
+  Duration: N/A, start: 0.000000, bitrate: N/A
+  Stream #0:0: Video: wrapped_avframe, rgb24, 320x240 [SAR 1:1 DAR 4:3], 30 fps, 30 tbr, 30 tbn
+Stream mapping:
+  Stream #0:0 -> #0:0 (wrapped_avframe (native) -> h264 (libx264))
+Press [q] to stop, [?] for help
+[Parsed_showinfo_0 @ 0x0] config in time_base: 1/30, frame_rate: 30/1
+[Parsed_showinfo_0 @ 0x0] config out time_base: 0/0, frame_rate: 0/0
+[Parsed_showinfo_0 @ 0x0] n:   0 pts:      0 pts_time:0       duration:      1 duration_time:0.0333333 fmt:rgb24 cl:unspecified sar:1/1 s:320x240 i:P iskey:1 type:I
+[Parsed_showinfo_0 @ 0x0] color_range:pc color_space:gbr color_primaries:unknown color_trc:unknown
+[libx264 @ 0x0] using SAR=1/1
+[libx264 @ 0x0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0x0] profile High 4:4:4 Predictive, level 1.3, 4:4:4, 8-bit
+Output #0, mp4, to 'output.mp4':
+  Metadata:
+    encoder         : Lavf63.1.102
+  Stream #0:0: Video: h264 (avc1 / 0x31637661), yuv444p(tv, progressive), 320x240 [SAR 1:1 DAR 4:3], q=2-31, 30 fps, 15360 tbn
+    Metadata:
+      encoder         : Lavc63.1.102 libx264
+    Side data:
+      CPB properties: bitrate max/min/avg: 0/0/0 buffer size: 0 vbv_delay: N/A
+[Parsed_showinfo_0 @ 0x0] n:   1 pts:      1 pts_time:0.0333333 duration:      1 duration_time:0.0333333 fmt:rgb24 cl:unspecified sar:1/1 s:320x240 i:P iskey:1 type:I
+[Parsed_showinfo_0 @ 0x0] color_range:pc color_space:gbr color_primaries:unknown color_trc:unknown
+[Parsed_showinfo_0 @ 0x0] n:   2 pts:      2 pts_time:0.0666667 duration:      1 duration_time:0.0333333 fmt:rgb24 cl:unspecified sar:1/1 s:320x240 i:P iskey:1 type:I
+[Parsed_showinfo_0 @ 0x0] color_range:pc color_space:gbr color_primaries:unknown color_trc:unknown
+[Parsed_showinfo_0 @ 0x0] n:   3 pts:      3 pts_time:0.1     duration:      1 duration_time:0.0333333 fmt:rgb24 cl:unspecified sar:1/1 s:320x240 i:P iskey:1 type:I
+[Parsed_showinfo_0 @ 0x0] color_range:pc color_space:gbr color_primaries:unknown color_trc:unknown
+[out#0/mp4 @ 0x0] video:4KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 21.200838%
+frame=    3 fps=0.0 q=-1.0 Lsize=       5KiB time=00:00:00.03 bitrate=1249.9kbits/s speed=2.44x elapsed=0:00:00.01
+[libx264 @ 0x0] frame I:1     Avg QP:14.89  size:  3005
+[libx264 @ 0x0] frame P:1     Avg QP:14.52  size:   442
+[libx264 @ 0x0] frame B:1     Avg QP:11.74  size:   162
+[libx264 @ 0x0] consecutive B-frames: 33.3% 66.7%  0.0%  0.0%
+[libx264 @ 0x0] mb I  I16..4: 64.3% 10.0% 25.7%
+[libx264 @ 0x0] mb P  I16..4:  4.7%  4.3%  0.0%  P16..4:  9.0%  4.3%  0.3%  0.0%  0.0%    skip:77.3%
+[libx264 @ 0x0] mb B  I16..4:  1.0%  0.0%  0.0%  B16..8:  3.0%  0.0%  0.0%  direct: 2.7%  skip:93.3%  L0:11.1% L1:88.9% BI: 0.0%
+[libx264 @ 0x0] 8x8 transform intra:13.0% inter:2.4%
+[libx264 @ 0x0] coded y,u,v intra: 16.2% 13.3% 12.8% inter: 1.3% 1.8% 1.4%
+[libx264 @ 0x0] i16 v,h,dc,p: 83% 10%  3%  3%
+[libx264 @ 0x0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 81%  5% 12%  2%  0%  0%  0%  0%  0%
+[libx264 @ 0x0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 51% 21% 22%  1%  2%  1%  0%  1%  1%
+[libx264 @ 0x0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0x0] kb/s:288.72

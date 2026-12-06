@@ -44,6 +44,25 @@ def _libcamera_source_args() -> list[str]:
     return []
 
 
+# showinfo prints one line per frame; checksum=0 skips per-frame plane hashing
+# and mean/stdev, which would cost real CPU at 1080p on a Pi.
+_SHOWINFO_FILTER = "showinfo=checksum=0"
+_SHOWINFO_LOG_TAG = b"Parsed_showinfo"
+# Frame 0's line, e.g. "[Parsed_showinfo_0 @ 0x..] n:   0 pts:      0 pts_time:0  duration: ..."
+# `-progress` output never carries pts_time, so showinfo is the frame-accurate source.
+_FIRST_FRAME_SHOWINFO_PATTERN = re.compile(
+    rb"\bn:\s*0\s+pts:\s*-?\d+\s+pts_time:(-?\d+(?:\.\d*)?)"
+)
+
+
+def parse_first_frame_pts_time_seconds(stderr_line: bytes) -> float | None:
+    """Return frame 0's ``pts_time`` (s) from an ffmpeg showinfo stderr line, else None."""
+    match = _FIRST_FRAME_SHOWINFO_PATTERN.search(stderr_line)
+    if match is None:
+        return None
+    return float(match.group(1))
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -59,8 +78,11 @@ class VideoCaptureConfig:
     """ffmpeg input source string.  None = autodetect."""
     libcamera_mode: bool = False
     """Use libcamera-vid | ffmpeg pipe on Raspberry Pi Bookworm."""
-    stats_period_s: float = 0.1
-    """ffmpeg -stats_period for pts_time extraction."""
+    first_frame_timeout_s: float = 5.0
+    """How long start() waits for the first-frame showinfo line before
+    anchoring to process-spawn time."""
+    stderr_tail_line_count: int = 20
+    """Non-showinfo stderr lines kept for failure diagnostics."""
 
 
 @dataclass
@@ -125,9 +147,12 @@ class VideoCapture:
             name="video_capture_stderr_reader",
         )
 
-        # Wait up to 5 s for the first frame pts_time before returning.
+        # Wait for the first frame's showinfo line before returning.
+        first_frame_timeout_s = self._config.first_frame_timeout_s
         try:
-            await asyncio.wait_for(self._pts_event.wait(), timeout=5.0)
+            await asyncio.wait_for(
+                self._pts_event.wait(), timeout=first_frame_timeout_s
+            )
         except asyncio.TimeoutError:
             if self._process.returncode is not None:
                 raise VideoCaptureError(
@@ -135,8 +160,9 @@ class VideoCapture:
                     + _format_stderr_tail(self._stderr_tail)
                 )
             logger.warning(
-                "video capture: first pts_time not received within 5 s; "
-                "using process-spawn time as fallback"
+                "video capture: first-frame pts_time not received within %.1f s; "
+                "using process-spawn time as fallback",
+                first_frame_timeout_s,
             )
             self._first_frame_pts_ns = self._process_start_ns
 
@@ -214,10 +240,9 @@ class VideoCapture:
                 "bash", "-c",
                 f"libcamera-vid -o - --codec h264 --width {cfg.width} "
                 f"--height {cfg.height} --framerate {cfg.fps} -t 0 | "
-                f"ffmpeg -f h264 -i pipe:0 "
+                f"ffmpeg -f h264 -i pipe:0 -vf {_SHOWINFO_FILTER} "
                 + " ".join(cfg.codec_args)
-                + f" -progress pipe:2 -stats_period {cfg.stats_period_s} "
-                f"-y {cfg.output_path}",
+                + f" -y {cfg.output_path}",
             ]
 
         # Standard ffmpeg path.
@@ -227,11 +252,11 @@ class VideoCapture:
         # Capture input options must precede the input they configure.
         cmd += _source_input_args(source, cfg)
 
+        # showinfo logs each frame's pts_time to stderr for first-frame anchoring.
+        cmd += ["-vf", _SHOWINFO_FILTER]
+
         # Codec.
         cmd += cfg.codec_args
-
-        # Progress reporting to stderr so we can parse pts_time.
-        cmd += ["-progress", "pipe:2", "-stats_period", str(cfg.stats_period_s)]
 
         # Output (overwrite without prompt).
         cmd += ["-y", str(cfg.output_path)]
@@ -239,10 +264,9 @@ class VideoCapture:
         return cmd
 
     async def _parse_stderr(self, proc: asyncio.subprocess.Process) -> None:
-        """Read ffmpeg's stderr progress stream and extract the first pts_time."""
+        """Read ffmpeg's stderr and anchor frame 0's showinfo pts_time to wall clock."""
         assert proc.stderr is not None
-        # Pattern: pts_time=1.234567
-        pts_pattern = re.compile(rb"pts_time=(\d+\.?\d*)")
+        tail_line_count = self._config.stderr_tail_line_count
 
         while True:
             try:
@@ -251,18 +275,20 @@ class VideoCapture:
                 break
             if not line:
                 break
-            decoded_line = line.decode("utf-8", errors="replace").strip()
-            if decoded_line:
-                self._stderr_tail.append(decoded_line)
-                self._stderr_tail = self._stderr_tail[-20:]
+            # Per-frame showinfo lines would flush real errors out of the tail.
+            if _SHOWINFO_LOG_TAG not in line:
+                decoded_line = line.decode("utf-8", errors="replace").strip()
+                if decoded_line:
+                    self._stderr_tail.append(decoded_line)
+                    self._stderr_tail = self._stderr_tail[-tail_line_count:]
 
             if not self._pts_event.is_set():
-                match = pts_pattern.search(line)
-                if match:
-                    pts_s = float(match.group(1))
-                    # Derive the wall-clock time of PTS=0 (first frame) by
-                    # subtracting pts_s from the current wall clock at parse
-                    # time.  This corrects for camera init latency (50–500 ms)
+                pts_s = parse_first_frame_pts_time_seconds(line)
+                if pts_s is not None:
+                    # showinfo logs frame 0 as it enters the filter graph, so
+                    # parse time ~= its arrival; ffmpeg rebases input start_time
+                    # so pts_s ~= 0.  Subtracting pts_s gives the wall clock of
+                    # PTS=0, i.e. the MP4's time origin.  This corrects for camera init latency (50–500 ms)
                     # that makes process_start_ns an inaccurate video origin.
                     # process_start_ns + pts_s would anchor to spawn time, but
                     # the camera may not have delivered its first frame until
