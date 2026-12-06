@@ -203,7 +203,7 @@ class IngestStreamConsumer:
         self._task: asyncio.Task | None = None
         self._last_event_id: str | None = None
         # Current reconnect delay. Doubles on each failed attempt and returns to the
-        # configured base once a connection is established, so a blip after hours of
+        # configured base once an event arrives on a connection, so a blip after hours of
         # healthy streaming retries at base cadence rather than the accumulated backoff.
         self._reconnect_delay_seconds = config.reconnect_delay_seconds
         self._latest_node_snapshots: dict[str, SidecarNodeSnapshot] = {}
@@ -289,8 +289,6 @@ class IngestStreamConsumer:
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream("GET", url, headers=self._stream_request_headers()) as response:
                 response.raise_for_status()
-                # Connection established: the next failure starts backoff from the base delay.
-                self._reconnect_delay_seconds = self._config.reconnect_delay_seconds
                 logger.debug("IngestStreamConsumer SSE connected")
                 current_data_lines: list[str] = []
                 current_event_type = "message"
@@ -353,6 +351,9 @@ class IngestStreamConsumer:
         payload = "\n".join(data_lines).strip()
         if not payload:
             return
+        # A received event proves the connection is live. Gating on HTTP 200 alone let a
+        # connect-then-drop crash loop reset backoff on every cycle.
+        self._reconnect_delay_seconds = self._config.reconnect_delay_seconds
         if event_type == "replay_gap":
             self._handle_replay_gap(payload)
             return
@@ -388,16 +389,25 @@ class IngestStreamConsumer:
             return
 
         manifest_type = str(manifest.get("manifest_type", ""))
-        if manifest_type == "localization_result":
-            await self._handle_localization_result(manifest)
-        elif manifest_type == "classifier_render":
-            await self._handle_classifier_render(manifest)
-        elif manifest_type == "env_sample_append":
-            await self._handle_env_sample_append(manifest)
-        elif manifest_type == "raw_audio_frame":
-            await self._handle_raw_audio_frame(manifest)
-        else:
-            logger.debug("IngestStreamConsumer ignoring manifest_type=%s", manifest_type)
+        # Catch-all so one bad manifest cannot escape _dispatch_sse_event: an escaped
+        # exception skips the Last-Event-ID update and the reconnect replays it forever.
+        # CancelledError is a BaseException and still propagates.
+        try:
+            if manifest_type == "localization_result":
+                await self._handle_localization_result(manifest)
+            elif manifest_type == "classifier_render":
+                await self._handle_classifier_render(manifest)
+            elif manifest_type == "env_sample_append":
+                await self._handle_env_sample_append(manifest)
+            elif manifest_type == "raw_audio_frame":
+                await self._handle_raw_audio_frame(manifest)
+            else:
+                logger.debug("IngestStreamConsumer ignoring manifest_type=%s", manifest_type)
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "IngestStreamConsumer failed handling manifest_type=%s; advancing stream cursor",
+                manifest_type,
+            )
 
     async def _handle_raw_audio_frame(self, manifest: dict[str, Any]) -> None:
         """Mirror sidecar raw ingest frames into Python's bounded live buffer."""

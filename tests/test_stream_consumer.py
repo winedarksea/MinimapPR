@@ -760,9 +760,16 @@ async def test_stream_consumer_reconnect_backoff_resets_after_successful_connect
         delays_seen_at_attempt_start.append(consumer._reconnect_delay_seconds)
         attempt_number = len(delays_seen_at_attempt_start)
         if attempt_number == 3:
-            # Healthy stream that closes cleanly after connecting.
+            # Connects, then closes without any event: must NOT reset backoff.
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=b"")
-        if attempt_number == 4:
+        if attempt_number == 5:
+            # Connects and delivers one event: must reset backoff to base.
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=b'data: {"manifest_type": "unhandled_for_test"}\n\n',
+            )
+        if attempt_number == 6:
             consumer._running = False
         raise httpx.ConnectError("synthetic sidecar refusal")
 
@@ -776,10 +783,18 @@ async def test_stream_consumer_reconnect_backoff_resets_after_successful_connect
     consumer._running = True
     await asyncio.wait_for(consumer._run_loop(), timeout=5.0)
 
-    # Attempts 1-2 double the delay; attempt 3 connects (delay grew to the cap
-    # before the reset); attempt 4 must start again from the base delay.
+    # Attempts 1-2 double to the cap. Attempt 3 connects with no events, so attempt 4
+    # still sees the capped delay. Attempt 5 delivers an event, so attempt 6 restarts
+    # from the base delay.
     assert delays_seen_at_attempt_start == pytest.approx(
-        [base_delay_seconds, base_delay_seconds * 2, max_delay_seconds, base_delay_seconds]
+        [
+            base_delay_seconds,
+            base_delay_seconds * 2,
+            max_delay_seconds,
+            max_delay_seconds,
+            max_delay_seconds,
+            base_delay_seconds,
+        ]
     )
 
 
@@ -828,12 +843,18 @@ async def test_stream_consumer_environment_delivery_failure_advances_event_curso
     event_id: str,
 ) -> None:
     class _RaisingEnvironmentTransport(_RecordingIngestTransport):
+        def __init__(self) -> None:
+            super().__init__()
+            self.environment_call_count = 0
+
         async def deliver_environment_sample(self, *, node_id, sample) -> None:
+            self.environment_call_count += 1
             raise RuntimeError("synthetic environment store failure")
 
+    transport = _RaisingEnvironmentTransport()
     consumer = IngestStreamConsumer(
         config=StreamConsumerConfig(sidecar_base_url="http://127.0.0.1:8081"),
-        ingest_transport=_RaisingEnvironmentTransport(),
+        ingest_transport=transport,
     )
 
     await consumer._dispatch_sse_event(
@@ -842,4 +863,71 @@ async def test_stream_consumer_environment_delivery_failure_advances_event_curso
         data_lines=[json.dumps(manifest_payload)],
     )
 
+    # Guards against a vacuous pass where the raising path was never reached.
+    assert transport.environment_call_count >= 1
     assert consumer._last_event_id == event_id
+
+
+def _localization_manifest_for_node(node_id: str) -> dict:
+    return {
+        "manifest_type": "localization_result",
+        "created_ns": 555,
+        "node_context": {
+            "toa_ns": 123456789,
+            "node": {
+                "id": node_id,
+                "node_type": "sirith_tetra",
+                "position_m": [0.0, 0.0, 0.0],
+                "sensor_offsets_m": [[0.0, 0.0, 0.0]],
+                "capabilities": ["audio"],
+                "metadata": {},
+            },
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_stream_consumer_snapshot_failure_advances_event_cursor(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    consumer = IngestStreamConsumer(
+        config=StreamConsumerConfig(sidecar_base_url="http://127.0.0.1:8081"),
+        ingest_transport=_RecordingIngestTransport(),
+    )
+
+    def raising_record_node_snapshot(**_kwargs) -> None:
+        raise RuntimeError("synthetic snapshot failure")
+
+    consumer._record_node_snapshot = raising_record_node_snapshot  # type: ignore[method-assign]
+
+    with caplog.at_level("ERROR", logger="minimappr.api.stream_consumer"):
+        await consumer._dispatch_sse_event(
+            event_type="message",
+            event_id="601",
+            data_lines=[json.dumps(_localization_manifest_for_node("sirith-snapshot-raise"))],
+        )
+
+    assert consumer._last_event_id == "601"
+    assert "manifest_type=localization_result" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_stream_consumer_handler_cancellation_still_propagates() -> None:
+    consumer = IngestStreamConsumer(
+        config=StreamConsumerConfig(sidecar_base_url="http://127.0.0.1:8081"),
+        ingest_transport=_RecordingIngestTransport(),
+    )
+
+    def cancelled_record_node_snapshot(**_kwargs) -> None:
+        raise asyncio.CancelledError()
+
+    consumer._record_node_snapshot = cancelled_record_node_snapshot  # type: ignore[method-assign]
+
+    with pytest.raises(asyncio.CancelledError):
+        await consumer._dispatch_sse_event(
+            event_type="message",
+            event_id="602",
+            data_lines=[json.dumps(_localization_manifest_for_node("sirith-cancel"))],
+        )
+
+    assert consumer._last_event_id is None
