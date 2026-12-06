@@ -216,10 +216,11 @@ fn cascade_preserves_state_across_frame_boundaries() {
     }
 }
 
+const SEGMENT_SAMPLES: usize = 512;
+const GAP_SAMPLES: i64 = 160;
+
 #[test]
 fn segment_filter_memory_resets_across_a_sample_gap_and_carries_when_contiguous() {
-    const SEGMENT_SAMPLES: usize = 512;
-    const GAP_SAMPLES: i64 = 160;
     let cfg = NodeAudioConfig {
         stages: vec![PreprocessStage::Highpass {
             cutoff_hz: 200.0,
@@ -266,6 +267,70 @@ fn segment_filter_memory_resets_across_a_sample_gap_and_carries_when_contiguous(
         Some(2 * segment_len),
     );
     assert_ne!(contiguous[0], filtered_from_zero_state(&second));
+}
+
+#[test]
+fn segment_after_gap_starts_at_steady_state_with_no_onset_step() {
+    // Zeroed memory would turn a DC-offset first sample into a step that rings
+    // identically on every channel; primed memory gives ~0 high-pass output
+    // from the first sample.
+    let cfg = NodeAudioConfig {
+        stages: vec![
+            PreprocessStage::Gain { db: 6.0 },
+            PreprocessStage::Highpass {
+                cutoff_hz: 200.0,
+                order: 4,
+            },
+            PreprocessStage::DcBlock,
+        ],
+        ..NodeAudioConfig::default()
+    };
+    let sr = 16_000;
+    let segment_len = SEGMENT_SAMPLES as i64;
+    let mut state = NodeAudioState::default();
+    let mut channels = vec![sine_wave(1_000.0, sr, SEGMENT_SAMPLES); 2];
+    state.apply_segment(&mut channels, &cfg, sr, Some(0), Some(segment_len));
+    let mut after_gap = vec![
+        vec![0.4_f32; SEGMENT_SAMPLES],
+        vec![-0.25_f32; SEGMENT_SAMPLES],
+    ];
+    let gap_start = segment_len + GAP_SAMPLES;
+    state.apply_segment(
+        &mut after_gap,
+        &cfg,
+        sr,
+        Some(gap_start),
+        Some(gap_start + segment_len),
+    );
+    for channel in &after_gap {
+        let peak = channel
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        assert!(peak < 1e-4, "onset transient after gap: peak {peak}");
+    }
+
+    // Lowpass passes the DC level straight through from the first sample.
+    let lowpass_cfg = NodeAudioConfig {
+        stages: vec![PreprocessStage::Lowpass {
+            cutoff_hz: 2_000.0,
+            order: 4,
+        }],
+        ..NodeAudioConfig::default()
+    };
+    let mut state = NodeAudioState::default();
+    let mut channels = vec![sine_wave(1_000.0, sr, SEGMENT_SAMPLES)];
+    state.apply_segment(&mut channels, &lowpass_cfg, sr, Some(0), Some(segment_len));
+    let mut after_gap = vec![vec![0.4_f32; SEGMENT_SAMPLES]];
+    state.apply_segment(
+        &mut after_gap,
+        &lowpass_cfg,
+        sr,
+        Some(gap_start),
+        Some(gap_start + segment_len),
+    );
+    assert!(after_gap[0]
+        .iter()
+        .all(|sample| (sample - 0.4).abs() < 1e-4));
 }
 
 #[test]

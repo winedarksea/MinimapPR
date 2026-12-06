@@ -29,6 +29,17 @@ impl BiquadCoefficients {
         state.z2 = self.b2 * x - self.a2 * y;
         y
     }
+
+    /// DF2T memory of a section that has seen constant `x` forever, and its
+    /// settled output `x * H(1)`. Seeding a section with it starts a segment
+    /// with no onset step (the scipy `sosfilt_zi(sos) * x[0]` convention).
+    pub fn steady_state_for_constant_input(&self, x: f32) -> (BiquadState, f32) {
+        let dc_gain = (self.b0 + self.b1 + self.b2) / (1.0 + self.a1 + self.a2);
+        let y = dc_gain * x;
+        let z2 = self.b2 * x - self.a2 * y;
+        let z1 = self.b1 * x - self.a1 * y + z2;
+        (BiquadState { z1, z2 }, y)
+    }
 }
 
 /// Even-order Butterworth lowpass as a cascade of `order/2` biquads.

@@ -343,6 +343,43 @@ impl CompiledStage {
         }
     }
 
+    /// Steady-state memory for a constant per-channel input (`None` = empty
+    /// channel, left untouched); rewrites each value to the stage's settled output.
+    fn prime(&mut self, settled_values: &mut [Option<f32>]) {
+        for (channel_index, slot) in settled_values.iter_mut().enumerate() {
+            let Some(value) = slot.as_mut() else {
+                continue;
+            };
+            match self {
+                CompiledStage::Gain { linear } => *value *= *linear,
+                CompiledStage::ChannelGain { linear_by_channel } => {
+                    *value *= linear_by_channel.get(channel_index).copied().unwrap_or(1.0);
+                }
+                CompiledStage::Cascade { coeffs, state } => {
+                    let Some(channel_state) = state.get_mut(channel_index) else {
+                        continue;
+                    };
+                    for (coef, section_state) in coeffs.iter().zip(channel_state.iter_mut()) {
+                        let (primed_state, settled_output) =
+                            coef.steady_state_for_constant_input(*value);
+                        *section_state = primed_state;
+                        *value = settled_output;
+                    }
+                }
+                CompiledStage::DcBlock { prev_x, prev_y, .. } => {
+                    if let (Some(px), Some(py)) =
+                        (prev_x.get_mut(channel_index), prev_y.get_mut(channel_index))
+                    {
+                        *px = *value;
+                        *py = 0.0;
+                    }
+                    *value = 0.0;
+                }
+                CompiledStage::Passthrough => {}
+            }
+        }
+    }
+
     fn apply(&mut self, channels: &mut [Vec<f32>]) {
         match self {
             CompiledStage::Gain { linear } => {
@@ -418,6 +455,8 @@ pub(crate) struct NodeAudioState {
     stages: Vec<CompiledStage>,
     /// Sample index right after the last filtered segment, when known.
     next_contiguous_sample_index: Option<i64>,
+    /// Set after a proven gap: the next `apply` seeds memory from its first samples.
+    prime_from_first_sample_pending: bool,
 }
 
 impl NodeAudioState {
@@ -425,8 +464,11 @@ impl NodeAudioState {
     /// carries only across a provably contiguous boundary: after a capture
     /// gap, a retransmitted or out-of-order segment, the old memory belongs
     /// to unrelated audio and would ring into the new samples, so it is
-    /// zeroed. Segments without sample indices give no gap evidence and
-    /// keep the memory (as `apply` always does).
+    /// replaced by the steady state for the segment's first sample. Zeroed
+    /// memory would instead make that sample a step whose ringing is
+    /// common-mode across channels at lag 0, biasing GCC-PHAT toward zero
+    /// delay (Python's `process_window` uses the same convention). Segments
+    /// without sample indices give no gap evidence and keep the memory.
     pub(crate) fn apply_segment(
         &mut self,
         channels: &mut [Vec<f32>],
@@ -440,16 +482,22 @@ impl NodeAudioState {
             (Some(expected_start), Some(start)) if expected_start != start
         );
         if proven_discontinuity {
-            self.reset_filter_memory();
+            self.prime_from_first_sample_pending = true;
         }
         self.apply(channels, config, sample_rate_hz);
         self.next_contiguous_sample_index = end_sample_index;
     }
 
-    /// Forces a recompile (zeroed memory) on the next `apply`.
-    fn reset_filter_memory(&mut self) {
-        self.config_signature.clear();
-        self.stages.clear();
+    /// Seeds every stage as if each channel had held its first sample forever,
+    /// propagating each stage's settled output into the next stage.
+    fn prime_from_first_samples(&mut self, channels: &[Vec<f32>]) {
+        let mut settled_values: Vec<Option<f32>> = channels
+            .iter()
+            .map(|channel| channel.first().copied())
+            .collect();
+        for stage in self.stages.iter_mut() {
+            stage.prime(&mut settled_values);
+        }
     }
 
     pub(crate) fn apply(
@@ -458,6 +506,7 @@ impl NodeAudioState {
         config: &NodeAudioConfig,
         sample_rate_hz: u32,
     ) {
+        let prime_from_first_sample = std::mem::take(&mut self.prime_from_first_sample_pending);
         let stages = config.effective_stages();
         if stages.is_empty() {
             // Passthrough — reset signature so a later config change recompiles cleanly.
@@ -480,6 +529,9 @@ impl NodeAudioState {
                 .iter()
                 .map(|stage| CompiledStage::from_stage(stage, sample_rate_hz, channel_count))
                 .collect();
+        }
+        if prime_from_first_sample {
+            self.prime_from_first_samples(channels);
         }
         for stage in self.stages.iter_mut() {
             stage.apply(channels);
