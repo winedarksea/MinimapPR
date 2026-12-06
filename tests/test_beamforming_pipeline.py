@@ -1099,6 +1099,9 @@ class TestPreprocessingRegistry:
             def process(self, samples, sample_rate_hz, *, node_id=None):
                 return (samples * self.gain).astype(np.float32)
 
+            def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+                return self.process(samples, sample_rate_hz, node_id=node_id)
+
         register_stage("test_gain", _GainStage)
         try:
             assert "test_gain" in available_stages()

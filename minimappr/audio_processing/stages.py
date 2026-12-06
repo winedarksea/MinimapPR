@@ -11,6 +11,13 @@ from minimappr.audio_processing.levels import apply_bounded_rms_gain
 from minimappr.interfaces import AudioPreprocessor
 
 
+def _require_mono_window(samples: np.ndarray) -> None:
+    # Initial state is derived from samples[0]; a 2-D block would broadcast
+    # one channel's first sample across all, so callers pass one channel.
+    if np.ndim(samples) != 1:
+        raise ValueError(f"process_window expects one 1-D channel, got shape {np.shape(samples)}")
+
+
 def _clamp_cutoff(cutoff_hz: float, sample_rate_hz: int) -> float:
     return float(min(max(cutoff_hz, 1.0), 0.5 * sample_rate_hz * 0.95))
 
@@ -26,17 +33,11 @@ class _StatelessStage:
 
 @dataclass(slots=True)
 class _CausalButterworthStage(AudioPreprocessor):
-    """Causal SOS filter with two entry points.
-
-    ``process`` streams: per-channel biquad memory carries across calls, so it is
-    only correct for contiguous audio of one channel. ``process_window`` filters
-    an isolated window and never reads or writes stored state, so its output
-    depends on the window alone (the Rust sidecar likewise discards biquad
-    memory on a non-contiguous segment). It starts at the filter's steady state
-    for the window's first sample rather than literal zeros: zero memory turns
-    that first sample into a step whose ringing is identical on every sensor at
-    lag 0, which pulls GCC-PHAT toward zero delay (measured: localization of the
-    house-finch fixture fails with zero state, passes with this).
+    """Causal SOS filter. ``process`` streams contiguous audio per channel
+    (memory carries across calls); ``process_window`` filters an isolated
+    window from the steady state at its first sample, never touching memory.
+    Zero memory would make sample 0 a step whose ringing is common-mode across
+    sensors at lag 0, biasing GCC-PHAT toward zero delay.
     """
 
     order: int = 4
@@ -64,6 +65,7 @@ class _CausalButterworthStage(AudioPreprocessor):
 
     def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         del node_id, channel_idx
+        _require_mono_window(samples)
         sos = self._design_sos(sample_rate_hz) if samples.size >= 16 else None
         if sos is None:
             return samples
@@ -180,6 +182,7 @@ class DCBlockStage(AudioPreprocessor):
 
     def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         del node_id, channel_idx
+        _require_mono_window(samples)
         if samples.size == 0:
             return samples
         # Steady state for a constant x[0] input (output already settled to 0),

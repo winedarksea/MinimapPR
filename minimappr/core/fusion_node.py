@@ -1590,6 +1590,20 @@ class FusionNode:
         self._localizer_signature_cache = (localizer, localize_parameters, localize_2d_parameters)
         return localize_parameters, localize_2d_parameters
 
+    def _condition_localization_windows(
+        self,
+        sensor_windows: dict[str, np.ndarray],
+        sample_rate_hz: int,
+    ) -> dict[str, np.ndarray]:
+        if self.localization_preprocessor is None:
+            return sensor_windows
+        # Each sensor window is isolated audio: the stateless path keeps any
+        # sensor from inheriting another's (or an older window's) filter memory.
+        return {
+            sensor_id: self.localization_preprocessor.process_window(window, sample_rate_hz)
+            for sensor_id, window in sensor_windows.items()
+        }
+
     async def _localize_candidate(
         self, candidate: EventCandidate
     ) -> LocalizedCandidate | list[LocalizedCandidate] | None:
@@ -1821,14 +1835,7 @@ class FusionNode:
         if self.localization_config.skip_localization_for_classification:
             return fallback_candidate
 
-        localization_windows = selected_windows
-        if self.localization_preprocessor is not None:
-            # Each sensor window is isolated audio: filter from zero state so no
-            # sensor inherits another's (or an older window's) biquad memory.
-            localization_windows = {
-                sensor_id: self.localization_preprocessor.process_window(window, candidate.sample_rate_hz)
-                for sensor_id, window in selected_windows.items()
-            }
+        localization_windows = self._condition_localization_windows(selected_windows, candidate.sample_rate_hz)
 
         localization_kwargs: dict[str, object] = {}
         localize_parameters, localize_2d_parameters = self._localizer_signature_parameters()

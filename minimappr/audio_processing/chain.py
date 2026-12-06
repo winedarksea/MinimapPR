@@ -30,9 +30,21 @@ from minimappr.models import NodeSpec
 logger = logging.getLogger(__name__)
 
 
+def _require_window_path(stage_or_class: object) -> None:
+    # Window callers must never fall back to stateful process(): that would
+    # reintroduce memory shared across sensors and clips.
+    if not callable(getattr(stage_or_class, "process_window", None)):
+        name = getattr(stage_or_class, "__name__", type(stage_or_class).__name__)
+        raise TypeError(f"Preprocessing stage {name} must implement process_window()")
+
+
 @dataclass(slots=True)
 class AudioProcessingChain(AudioPreprocessor):
     stages: list[AudioPreprocessor]
+
+    def __post_init__(self) -> None:
+        for stage in self.stages:
+            _require_window_path(stage)
 
     def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         output = np.asarray(samples, dtype=np.float32)
@@ -70,6 +82,7 @@ _STAGE_REGISTRY: dict[str, type] = {
 
 
 def register_stage(name: str, cls: type) -> None:
+    _require_window_path(cls)
     _STAGE_REGISTRY[name.strip().lower()] = cls
 
 

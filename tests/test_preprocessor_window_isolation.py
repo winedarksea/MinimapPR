@@ -10,7 +10,7 @@ from minimappr.audio_processing import (
     create_classification_preprocessor,
     create_localization_preprocessor,
 )
-from minimappr.audio_processing.chain import build_preprocessing_chain
+from minimappr.audio_processing.chain import AudioProcessingChain, build_preprocessing_chain, register_stage
 from minimappr.audio_processing.stages import (
     BandpassFilterStage,
     DCBlockStage,
@@ -20,6 +20,7 @@ from minimappr.audio_processing.stages import (
 from minimappr.classifiers.preprocessed import PreprocessedClassifier
 from minimappr.config import Settings
 from minimappr.core.classification import ClassificationOrchestrator
+from minimappr.core.fusion_node import FusionNode
 from minimappr.models import ClassificationResult
 
 SAMPLE_RATE_HZ = 16_000
@@ -142,9 +143,56 @@ def test_member_preprocessed_classifier_conditions_each_clip_independently() -> 
     np.testing.assert_array_equal(reused_recorder.seen[-1], fresh_recorder.seen[0])
 
 
-def test_window_path_has_no_onset_step_on_a_dc_offset_window() -> None:
-    # A constant input is a settled filter: a high-pass window must output ~0,
-    # not ring from an implied step at sample 0 (common-mode on every sensor).
+@pytest.mark.parametrize(
+    ("stage", "settled_gain"),
+    [
+        (HighpassFilterStage(cutoff_hz=300.0), 0.0),
+        (LowpassFilterStage(cutoff_hz=2_000.0), 1.0),
+        (BandpassFilterStage(low_hz=300.0, high_hz=3_000.0), 0.0),
+        (DCBlockStage(), 0.0),
+    ],
+)
+def test_window_path_has_no_onset_step_on_a_dc_offset_window(stage, settled_gain: float) -> None:
+    # A constant input is a settled filter: output is the DC gain times the
+    # input from sample 0, with no ringing from an implied onset step.
     constant = np.full(WINDOW_SAMPLES, 0.5, dtype=np.float32)
-    for stage in (HighpassFilterStage(cutoff_hz=300.0), DCBlockStage()):
-        assert np.max(np.abs(stage.process_window(constant, SAMPLE_RATE_HZ))) < 1e-5
+    np.testing.assert_allclose(stage.process_window(constant, SAMPLE_RATE_HZ), 0.5 * settled_gain, atol=1e-5)
+
+
+@pytest.mark.parametrize("stage", [HighpassFilterStage(cutoff_hz=300.0), DCBlockStage()])
+def test_window_path_rejects_multichannel_blocks(stage) -> None:
+    with pytest.raises(ValueError, match="1-D"):
+        stage.process_window(np.zeros((2, WINDOW_SAMPLES), dtype=np.float32), SAMPLE_RATE_HZ)
+
+
+class _StreamingOnlyStage:
+    def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
+        return samples
+
+
+def test_chain_rejects_a_stage_without_a_window_path() -> None:
+    with pytest.raises(TypeError, match="process_window"):
+        AudioProcessingChain([_StreamingOnlyStage()])
+    with pytest.raises(TypeError, match="process_window"):
+        create_localization_preprocessor(
+            Settings(localization_band_min_hz=300.0).localization_config(), extra_stages=[_StreamingOnlyStage()]
+        )
+
+
+def test_register_stage_rejects_a_class_without_a_window_path() -> None:
+    with pytest.raises(TypeError, match="process_window"):
+        register_stage("streaming_only_test_stage", _StreamingOnlyStage)
+
+
+def test_fusion_localization_windows_use_the_stateless_path() -> None:
+    fusion = object.__new__(FusionNode)
+    fusion.localization_preprocessor = _localization_chain()
+    sensor_windows = {f"node-a:ch{index}": _window(40 + index, offset=0.4 * index) for index in range(3)}
+    isolated = {
+        sensor_id: _localization_chain().process_window(window, SAMPLE_RATE_HZ)
+        for sensor_id, window in sensor_windows.items()
+    }
+    fusion._condition_localization_windows({"node-b:ch0": _window(50, offset=-0.7)}, SAMPLE_RATE_HZ)
+    conditioned = fusion._condition_localization_windows(sensor_windows, SAMPLE_RATE_HZ)
+    for sensor_id, window in conditioned.items():
+        np.testing.assert_array_equal(window, isolated[sensor_id])
