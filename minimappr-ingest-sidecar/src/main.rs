@@ -46,6 +46,7 @@ mod render_mvdr;
 mod runtime;
 mod site_geometry_oracle;
 mod spatial_audio;
+mod sequence_gap_tracker;
 mod storage_class;
 mod store_forward_sample_count;
 mod tdoa_solver_oracle;
@@ -924,6 +925,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         raw_manifest_channel_capacity,
         raw_manifest_queue_backpressure: Some(raw_manifest_queue_backpressure.clone()),
         raw_manifest_tx: Some(raw_manifest_tx),
+        sequence_tracker_idle_evict_seconds: args.dsp_stream_inactivity_evict_seconds,
     };
     let backend = IngestBackend::open(
         args.storage_dir,

@@ -2366,3 +2366,29 @@ async fn purge_stale_streams_evicts_node_audio_state_when_all_channels_gone() {
         "node_audio_state should be removed when all its streams are evicted"
     );
 }
+
+#[tokio::test]
+async fn purge_stale_streams_evicts_idle_environment_cache_nodes() {
+    use crate::actors::environment::EnvSample;
+    let tmp = tempfile::tempdir().unwrap();
+    let env_cache = EnvironmentCache::new();
+    env_cache
+        .update(
+            "churned-node",
+            EnvSample {
+                t_ns: 1_000,
+                temp_c: 20.0,
+                rh_pct: 50.0,
+            },
+        )
+        .await;
+    let mut worker = make_test_worker(&tmp)
+        .await
+        .with_env_cache(env_cache.clone());
+    // A zero TTL makes every reading already idle.
+    worker.config.stream_inactivity_evict_seconds = 0;
+
+    worker.purge_stale_streams().await;
+
+    assert_eq!(env_cache.tracked_node_count().await, 0);
+}

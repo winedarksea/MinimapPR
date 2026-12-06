@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -29,6 +29,8 @@ use crate::geo_restriction::excludes_audio_ingest;
 use crate::journal_reader::{stable_segment_path, JournalPayloadHandle};
 use crate::leases::{LeaseStore, PinLeaseRequest, PinLeaseResponse};
 use crate::manifests::{DspManifest, ManifestStore};
+use crate::sequence_gap_tracker::SequenceTracker;
+pub use crate::sequence_gap_tracker::SequenceTrackerSnapshot;
 use crate::storage_class::{validate_journal_storage_class, StorageClassReport};
 
 type BoxedError = Box<dyn std::error::Error + Send + Sync>;
@@ -49,7 +51,12 @@ pub struct JournalRuntimeConfig {
     /// Bounded so overload is surfaced immediately to the ingest client instead
     /// of accumulating raw audio payloads unbounded in heap memory.
     pub raw_manifest_tx: Option<mpsc::Sender<QueuedRawManifest>>,
+    /// Sequence-gap streams idle this long are forgotten (node-id churn).
+    pub sequence_tracker_idle_evict_seconds: u64,
 }
+
+/// Same default as the DSP worker's `stream_inactivity_evict_seconds`.
+pub const DEFAULT_SEQUENCE_TRACKER_IDLE_EVICT_SECONDS: u64 = 3600;
 
 impl Default for JournalRuntimeConfig {
     fn default() -> Self {
@@ -63,6 +70,7 @@ impl Default for JournalRuntimeConfig {
             raw_manifest_channel_capacity: 2048,
             raw_manifest_queue_backpressure: None,
             raw_manifest_tx: None,
+            sequence_tracker_idle_evict_seconds: DEFAULT_SEQUENCE_TRACKER_IDLE_EVICT_SECONDS,
         }
     }
 }
@@ -336,15 +344,6 @@ pub struct IngestBackendHealth {
     pub sequence_gaps: SequenceTrackerSnapshot,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct SequenceTrackerSnapshot {
-    /// Cumulative gap-frame count per node_id (summed across boot sessions).
-    /// "Gap-frame count" means: number of *missing* sequence numbers detected.
-    /// E.g. expected 4, received 7 → contributes 3 to this counter.
-    pub per_node_gap_count: HashMap<String, u64>,
-    pub total_gap_count: u64,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct JournalHealth {
     pub journal_root: PathBuf,
@@ -353,84 +352,6 @@ pub struct JournalHealth {
     pub admission_reserve_bytes: u64,
     pub derived_cache_budget_bytes: u64,
     pub active_pin_leases: usize,
-}
-
-/// Tracks per-(node_id, boot_session) firmware sequence numbers across
-/// inbound payloads to surface dropped frames.
-///
-/// A *gap* means the firmware reported a sequence > expected_next; the
-/// difference is added to the per-node and total counters. Reboots (boot_session
-/// change) re-anchor the tracker without warning.
-#[derive(Debug, Default)]
-pub(crate) struct SequenceTracker {
-    inner: std::sync::Mutex<SequenceTrackerInner>,
-    total_gap_count: std::sync::atomic::AtomicU64,
-}
-
-#[derive(Debug, Default)]
-struct SequenceTrackerInner {
-    last_seen: HashMap<(String, u32), u64>,
-    per_node_gap_count: HashMap<String, u64>,
-}
-
-impl SequenceTracker {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    /// Record the (first_sequence, last_sequence) range of a payload from
-    /// `(node_id, boot_session)` and return any newly-detected gap size.
-    /// A gap of 0 means contiguous with the prior payload (or first ever).
-    ///
-    /// Out-of-order / duplicate payloads do *not* rewind `last_seen` — the
-    /// high-water mark only advances. This guards against the following
-    /// false-gap pattern: prev_last=15 → payload {first=5, last=8} arrives
-    /// out-of-order → if we naively rewrote last_seen=8, the next legitimate
-    /// payload {first=16, ...} would appear to have a gap of 16-(8+1)=7.
-    pub(crate) fn record(
-        &self,
-        node_id: &str,
-        boot_session: u32,
-        first_sequence: u64,
-        last_sequence: u64,
-    ) -> u64 {
-        let key = (node_id.to_string(), boot_session);
-        let mut inner = self.inner.lock().expect("sequence tracker poisoned");
-        let (gap, advance_high_water) = match inner.last_seen.get(&key) {
-            Some(&prev_last) => {
-                // Use saturating arithmetic to defend against an adversarial
-                // prev_last = u64::MAX (not reachable in practice but cheap to guard).
-                let expected = prev_last.saturating_add(1);
-                let gap = first_sequence.saturating_sub(expected);
-                // Only advance the high-water mark when this payload extends
-                // it. Out-of-order/duplicate payloads observe but do not rewrite.
-                (gap, last_sequence > prev_last)
-            }
-            None => (0, true),
-        };
-        if advance_high_water {
-            inner.last_seen.insert(key, last_sequence);
-        }
-        if gap > 0 {
-            *inner
-                .per_node_gap_count
-                .entry(node_id.to_string())
-                .or_insert(0) += gap;
-            self.total_gap_count
-                .fetch_add(gap, std::sync::atomic::Ordering::Relaxed);
-        }
-        gap
-    }
-
-    pub(crate) fn snapshot(&self) -> SequenceTrackerSnapshot {
-        let inner = self.inner.lock().expect("sequence tracker poisoned");
-        SequenceTrackerSnapshot {
-            per_node_gap_count: inner.per_node_gap_count.clone(),
-            total_gap_count: self
-                .total_gap_count
-                .load(std::sync::atomic::Ordering::Relaxed),
-        }
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -684,6 +605,9 @@ impl SegmentJournalBackend {
             runtime_config.memory_only_live_path,
         )
         .await?;
+        let sequence_tracker = Arc::new(SequenceTracker::new(Duration::from_secs(
+            runtime_config.sequence_tracker_idle_evict_seconds,
+        )));
         Ok(Self {
             journal_root,
             runtime_config,
@@ -695,7 +619,7 @@ impl SegmentJournalBackend {
                 journal_epoch,
                 streams,
             }),
-            sequence_tracker: Arc::new(SequenceTracker::new()),
+            sequence_tracker,
         })
     }
 
@@ -818,6 +742,7 @@ impl SegmentJournalBackend {
             boot_session,
             first_sequence,
             last_sequence,
+            Instant::now(),
         );
         if gap > 0 {
             let expected_sequence = first_sequence - gap;
@@ -1338,86 +1263,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn sequence_tracker_isolates_per_node_counters() {
-        let tracker = SequenceTracker::new();
-
-        // node-a streams contiguously: 1, 2, 3 → no gaps.
-        assert_eq!(tracker.record("node-a", 0, 1, 1), 0);
-        assert_eq!(tracker.record("node-a", 0, 2, 2), 0);
-        assert_eq!(tracker.record("node-a", 0, 3, 3), 0);
-
-        // node-b starts fresh: no prior state, no gap.
-        assert_eq!(tracker.record("node-b", 0, 100, 100), 0);
-
-        // node-a drops sequences 4..=6, jumps to 7 → gap of 3 frames.
-        assert_eq!(tracker.record("node-a", 0, 7, 7), 3);
-
-        let snapshot = tracker.snapshot();
-        assert_eq!(snapshot.per_node_gap_count.get("node-a"), Some(&3));
-        // node-b must remain clean — one node's gaps must not pollute another's counter.
-        assert_eq!(snapshot.per_node_gap_count.get("node-b"), None);
-        assert_eq!(snapshot.total_gap_count, 3);
-
-        // boot-session change re-anchors: a reboot from sequence 7 down to 1
-        // under a new boot_session must not register as a gap.
-        assert_eq!(tracker.record("node-a", 1, 1, 1), 0);
-        let snapshot = tracker.snapshot();
-        assert_eq!(snapshot.per_node_gap_count.get("node-a"), Some(&3));
-        assert_eq!(snapshot.total_gap_count, 3);
-    }
-
-    #[test]
-    fn sequence_tracker_handles_multi_frame_payloads() {
-        let tracker = SequenceTracker::new();
-
-        // Payload carrying frames 1..=4 in one shot.
-        assert_eq!(tracker.record("node-a", 0, 1, 4), 0);
-        // Next payload carries frames 5..=8 — contiguous.
-        assert_eq!(tracker.record("node-a", 0, 5, 8), 0);
-        // Next payload carries frames 12..=14 — gap of 3 (9, 10, 11 missing).
-        assert_eq!(tracker.record("node-a", 0, 12, 14), 3);
-
-        let snapshot = tracker.snapshot();
-        assert_eq!(snapshot.per_node_gap_count.get("node-a"), Some(&3));
-        assert_eq!(snapshot.total_gap_count, 3);
-    }
-
-    #[test]
-    fn sequence_tracker_out_of_order_payload_does_not_rewind_high_water() {
-        // Guards the false-gap pattern: a late/out-of-order payload arriving
-        // *after* a contiguous run must not appear to "reset" the high-water
-        // mark — otherwise the next legitimate payload would falsely register
-        // a gap relative to the older sequence.
-        let tracker = SequenceTracker::new();
-
-        // Establish contiguous run 1..=15.
-        assert_eq!(tracker.record("node-a", 0, 1, 15), 0);
-
-        // Late-arriving out-of-order payload covering 5..=8.
-        // Already-observed range — no gap to report, no high-water change.
-        assert_eq!(tracker.record("node-a", 0, 5, 8), 0);
-
-        // Next legitimate payload picks up where the high-water mark really
-        // was (15), not where the out-of-order payload ended (8).
-        assert_eq!(tracker.record("node-a", 0, 16, 20), 0);
-
-        let snapshot = tracker.snapshot();
-        assert_eq!(snapshot.per_node_gap_count.get("node-a"), None);
-        assert_eq!(snapshot.total_gap_count, 0);
-    }
-
-    #[test]
-    fn sequence_tracker_does_not_overflow_at_u64_max() {
-        // Defensive: a tracker observing prev_last = u64::MAX must not panic
-        // on the next record() — `prev_last + 1` would overflow in debug.
-        let tracker = SequenceTracker::new();
-        assert_eq!(tracker.record("node-a", 0, u64::MAX, u64::MAX), 0);
-        // Any subsequent first_sequence is by definition ≤ u64::MAX, so no
-        // gap and no overflow. saturating_add(1) clamps to u64::MAX.
-        assert_eq!(tracker.record("node-a", 0, u64::MAX, u64::MAX), 0);
-    }
-
     fn store_forward_body(node_id: &str, sequence: u64, start_sample_index: u64) -> String {
         json!({
             "node": {
@@ -1515,6 +1360,7 @@ mod tests {
             raw_manifest_channel_capacity: 2048,
             raw_manifest_queue_backpressure: None,
             raw_manifest_tx: None,
+            sequence_tracker_idle_evict_seconds: DEFAULT_SEQUENCE_TRACKER_IDLE_EVICT_SECONDS,
         }
     }
 

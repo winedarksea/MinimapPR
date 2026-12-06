@@ -635,6 +635,14 @@ impl DspWorker {
         self.sensor_registry.evict_stale_sensors(now_ns);
         self.node_clock_quality.evict_stale(now_ns);
         self.localization_trigger.evict_stale_node_floors(now_ns, ttl_ns);
+        if let Some(env_cache) = &self.env_cache {
+            env_cache
+                .evict_idle(
+                    std::time::Instant::now(),
+                    std::time::Duration::from_secs(self.config.stream_inactivity_evict_seconds),
+                )
+                .await;
+        }
         let stale: Vec<String> = self
             .last_heartbeat_ns_by_stream
             .iter()

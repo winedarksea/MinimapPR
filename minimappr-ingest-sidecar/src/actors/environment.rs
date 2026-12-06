@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use tokio::sync::RwLock;
 
@@ -14,7 +18,15 @@ pub struct EnvSample {
 /// interpolation when binary payload environment data is absent.
 #[derive(Clone, Debug, Default)]
 pub struct EnvironmentCache {
-    inner: Arc<RwLock<HashMap<String, Vec<EnvSample>>>>,
+    inner: Arc<RwLock<HashMap<String, NodeEnvironmentRing>>>,
+}
+
+/// `last_update_at` is receipt time: `t_ns` is the node's own clock and
+/// cannot age an entry reliably.
+#[derive(Clone, Debug)]
+struct NodeEnvironmentRing {
+    samples: Vec<EnvSample>,
+    last_update_at: Instant,
 }
 
 const RING_SIZE: usize = 64;
@@ -26,18 +38,39 @@ impl EnvironmentCache {
 
     pub async fn update(&self, node_id: &str, sample: EnvSample) {
         let mut map = self.inner.write().await;
-        let ring = map.entry(node_id.to_string()).or_default();
-        ring.push(sample);
-        if ring.len() > RING_SIZE {
-            ring.remove(0);
+        let now = Instant::now();
+        let ring = map
+            .entry(node_id.to_string())
+            .or_insert_with(|| NodeEnvironmentRing {
+                samples: Vec::new(),
+                last_update_at: now,
+            });
+        ring.last_update_at = now;
+        ring.samples.push(sample);
+        if ring.samples.len() > RING_SIZE {
+            ring.samples.remove(0);
         }
+    }
+
+    /// Forgets nodes with no reading for `idle_evict_after` (node-id churn);
+    /// called from the DSP worker's stale-stream purge. Returns the count.
+    pub async fn evict_idle(&self, now: Instant, idle_evict_after: Duration) -> usize {
+        let mut map = self.inner.write().await;
+        let before = map.len();
+        map.retain(|_, ring| now.saturating_duration_since(ring.last_update_at) < idle_evict_after);
+        before - map.len()
+    }
+
+    #[cfg(test)]
+    pub async fn tracked_node_count(&self) -> usize {
+        self.inner.read().await.len()
     }
 
     /// Returns `(temp_c, humidity_fraction)` linearly interpolated at `query_ns`
     /// for `node_id`, or `None` if no readings are stored.
     pub async fn interpolate(&self, node_id: &str, query_ns: u64) -> Option<(f32, f32)> {
         let map = self.inner.read().await;
-        let ring = map.get(node_id)?;
+        let ring = &map.get(node_id)?.samples;
         if ring.is_empty() {
             return None;
         }
@@ -215,5 +248,24 @@ mod tests {
             (t - 1.0).abs() < 1e-4,
             "expected evicted first sample, oldest should be temp=1.0, got {t}"
         );
+    }
+
+    #[tokio::test]
+    async fn idle_nodes_are_evicted_and_active_nodes_kept() {
+        const IDLE_EVICT_AFTER: Duration = Duration::from_secs(3600);
+        let cache = EnvironmentCache::new();
+        let sample = EnvSample {
+            t_ns: 1000,
+            temp_c: 20.0,
+            rh_pct: 50.0,
+        };
+        cache.update("n1", sample.clone()).await;
+        assert_eq!(cache.evict_idle(Instant::now(), IDLE_EVICT_AFTER).await, 0);
+        assert_eq!(cache.tracked_node_count().await, 1);
+
+        let after_ttl = Instant::now() + IDLE_EVICT_AFTER;
+        assert_eq!(cache.evict_idle(after_ttl, IDLE_EVICT_AFTER).await, 1);
+        assert_eq!(cache.tracked_node_count().await, 0);
+        assert!(cache.interpolate("n1", 1000).await.is_none());
     }
 }
