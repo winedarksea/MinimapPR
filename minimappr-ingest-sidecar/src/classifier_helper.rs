@@ -23,7 +23,7 @@ use crate::classifier_helper_protocol::{
     CLASSIFIER_HELPER_PROTOCOL_VERSION_V1,
 };
 
-const _CLASSIFIER_HELPER_TIMEOUT: Duration = Duration::from_secs(120);
+const CLASSIFIER_HELPER_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const CLASSIFIER_HELPER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
@@ -100,6 +100,9 @@ struct ClassifierBridge {
     stdout: BufReader<ChildStdout>,
     /// Asked once per helper process, before its first non-pcm16le render.
     sample_encoding_support: Option<ClassifierHelperSampleEncodingSupport>,
+    /// Set when an exchange timed out: the helper is hung and gets killed
+    /// rather than offered the EOF cleanup path.
+    timed_out: bool,
 }
 
 impl ClassifierBridge {
@@ -128,12 +131,70 @@ impl ClassifierBridge {
         }
         Ok(response_line)
     }
+
+    async fn exchange_line_within(
+        &mut self,
+        request_line: &str,
+        request_timeout: Duration,
+    ) -> Result<String, String> {
+        match timeout(request_timeout, self.exchange_line(request_line)).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.timed_out = true;
+                Err("classifier helper timed out".to_string())
+            }
+        }
+    }
+
+    /// Ends a failed helper before a replacement spawns. A hung helper is
+    /// killed and reaped here, so it cannot linger beside its replacement;
+    /// any other failure gets EOF and the shutdown grace in the background,
+    /// keeping BirdNET's shared-memory cleanup.
+    async fn retire_after_failure(mut self) {
+        if self.timed_out {
+            warn!("classifier helper hung; killing it before respawn");
+            if let Err(error) = self.child.kill().await {
+                warn!(%error, "failed to kill hung classifier helper");
+            }
+            return;
+        }
+        tokio::spawn(self.close_and_wait());
+    }
+
+    /// Close stdin and wait for the helper's normal cleanup, killing it only
+    /// if it does not exit within the shutdown grace.
+    async fn close_and_wait(self) {
+        let Self {
+            mut child,
+            stdin,
+            stdout,
+            ..
+        } = self;
+        drop(stdin);
+        drop(stdout);
+        match timeout(CLASSIFIER_HELPER_SHUTDOWN_TIMEOUT, child.wait()).await {
+            Ok(Ok(status)) if status.success() => {}
+            Ok(Ok(status)) => {
+                warn!(%status, "classifier helper exited unsuccessfully after stdin close");
+            }
+            Ok(Err(error)) => {
+                warn!(%error, "failed to wait for classifier helper after stdin close");
+            }
+            Err(_) => {
+                warn!("classifier helper did not exit after stdin close; terminating it");
+                if let Err(error) = child.kill().await {
+                    warn!(%error, "failed to terminate classifier helper after shutdown timeout");
+                }
+            }
+        }
+    }
 }
 
 pub struct ManifestClassificationAnnotator {
     command_argv: Vec<String>,
     bridge: Option<ClassifierBridge>,
     next_request_id: u64,
+    request_timeout: Duration,
 }
 
 impl ManifestClassificationAnnotator {
@@ -153,6 +214,7 @@ impl ManifestClassificationAnnotator {
             command_argv,
             bridge: None,
             next_request_id: 1,
+            request_timeout: CLASSIFIER_HELPER_REQUEST_TIMEOUT,
         }))
     }
 
@@ -170,7 +232,9 @@ impl ManifestClassificationAnnotator {
             .exchange_classification(render_bytes, render_encoding, sample_rate_hz, options)
             .await;
         if response_result.is_err() {
-            self.bridge = None;
+            if let Some(failed_bridge) = self.bridge.take() {
+                failed_bridge.retire_after_failure().await;
+            }
         }
         response_result
     }
@@ -187,6 +251,7 @@ impl ManifestClassificationAnnotator {
             |request_options| request_options.protocol_version,
         );
         self.ensure_bridge().await?;
+        let request_timeout = self.request_timeout;
         // Disjoint field borrows: the bridge and the request-id counter.
         let next_request_id = &mut self.next_request_id;
         let mut take_request_id = || {
@@ -204,9 +269,7 @@ impl ManifestClassificationAnnotator {
                 capabilities_request_id,
             ))
             .map_err(|error| format!("failed to serialize classifier capabilities query: {error}"))?;
-            let response_line = timeout(_CLASSIFIER_HELPER_TIMEOUT, bridge.exchange_line(&query))
-                .await
-                .map_err(|_| "classifier helper timed out".to_string())??;
+            let response_line = bridge.exchange_line_within(&query, request_timeout).await?;
             bridge.sample_encoding_support =
                 Some(parse_capabilities_response(capabilities_request_id, &response_line)?);
         }
@@ -225,9 +288,9 @@ impl ManifestClassificationAnnotator {
             options,
         ))
         .map_err(|error| format!("failed to serialize classifier request: {error}"))?;
-        let response_line = timeout(_CLASSIFIER_HELPER_TIMEOUT, bridge.exchange_line(&request))
-            .await
-            .map_err(|_| "classifier helper timed out".to_string())??;
+        let response_line = bridge
+            .exchange_line_within(&request, request_timeout)
+            .await?;
         Self::parse_response(request_id, requested_protocol_version, &response_line)
     }
 
@@ -270,6 +333,8 @@ impl ManifestClassificationAnnotator {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
+            // Backstop for any path that drops a bridge without retiring it.
+            .kill_on_drop(true)
             .spawn()
             .map_err(|error| format!("failed to spawn classifier helper: {error}"))?;
         let stdin = child
@@ -285,6 +350,7 @@ impl ManifestClassificationAnnotator {
             stdin,
             stdout: BufReader::new(stdout),
             sample_encoding_support: None,
+            timed_out: false,
         })
     }
 
@@ -298,33 +364,7 @@ impl ManifestClassificationAnnotator {
         let Some(bridge) = self.bridge.take() else {
             return;
         };
-        let ClassifierBridge {
-            mut child,
-            stdin,
-            stdout,
-            sample_encoding_support: _,
-        } = bridge;
-        drop(stdin);
-        drop(stdout);
-
-        match timeout(CLASSIFIER_HELPER_SHUTDOWN_TIMEOUT, child.wait()).await {
-            Ok(Ok(status)) if status.success() => {}
-            Ok(Ok(status)) => {
-                warn!(%status, "classifier helper exited unsuccessfully during shutdown");
-            }
-            Ok(Err(error)) => {
-                warn!(%error, "failed to wait for classifier helper during shutdown");
-            }
-            Err(_) => {
-                warn!("classifier helper did not exit after stdin close; terminating it");
-                if let Err(error) = child.start_kill() {
-                    warn!(%error, "failed to terminate classifier helper after shutdown timeout");
-                }
-                if let Err(error) = child.wait().await {
-                    warn!(%error, "failed to reap classifier helper after shutdown timeout");
-                }
-            }
-        }
+        bridge.close_and_wait().await;
     }
 
     fn parse_response(
@@ -413,5 +453,36 @@ mod tests {
         assert_eq!(parsed.helper_output, NegotiatedClassifierHelperOutput::default());
         let rows_in_v1 = r#"{"request_id": 1, "label": "Robin", "segment_rows": []}"#;
         assert!(ManifestClassificationAnnotator::parse_response(1, 2, rows_in_v1).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hung_helper_is_killed_and_reaped_on_timeout() {
+        const TEST_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
+        let tmp = tempfile::tempdir().unwrap();
+        let pid_path = tmp.path().join("helper.pid");
+        // `exec` keeps the pid: the hung helper is the process written out.
+        let script = format!("echo $$ > '{}'; exec sleep 600", pid_path.display());
+        let command_json = serde_json::to_string(&["sh", "-c", script.as_str()]).unwrap();
+        let mut annotator = ManifestClassificationAnnotator::from_command_json(Some(&command_json))
+            .unwrap()
+            .unwrap();
+        annotator.request_timeout = TEST_REQUEST_TIMEOUT;
+
+        let error = annotator
+            .classify_render_with_options(&[0, 0], PcmSampleEncoding::Pcm16Le, 16_000, None)
+            .await
+            .expect_err("a helper that never answers times out");
+        assert!(error.contains("timed out"), "{error}");
+        assert!(annotator.bridge.is_none());
+
+        let pid = std::fs::read_to_string(&pid_path).unwrap();
+        let still_alive = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!still_alive, "hung helper {pid} must not outlive its timeout");
     }
 }
