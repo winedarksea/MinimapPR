@@ -675,8 +675,7 @@ def _process_owns_classifier_runtime(state) -> bool:
     diagnostics routes proxy there. Rebuilding them in the API role would crash
     on the missing attributes, or leak a classifier that is never used.
     """
-    settings = getattr(state, "settings", None)
-    return getattr(settings, "process_role", "combined") != "api"
+    return state.settings.process_role != "api"
 
 
 async def _rebind_site_origin(app: FastAPI, resolved_site_origin) -> None:
@@ -3023,6 +3022,7 @@ async def get_config(request: Request) -> dict:
         "retention_drone_audio_seconds": settings.retention_drone_audio_seconds,
         "retention_alert_audio_seconds": settings.retention_alert_audio_seconds,
         "retention_detection_metadata_seconds": settings.retention_detection_metadata_seconds,
+        "retention_effector_snapshot_seconds": settings.retention_effector_snapshot_seconds,
         "retention_policy_path": str(settings.retention_policy_path),
         "retention": {
             "ephemeral_seconds": settings.retention_ephemeral_seconds,
@@ -3960,6 +3960,7 @@ async def patch_config(request: Request) -> dict:
             "retention_drone_audio_seconds",
             "retention_alert_audio_seconds",
             "retention_detection_metadata_seconds",
+            "retention_effector_snapshot_seconds",
         } and value <= 0:
             errors.append(f"{key}: must be > 0")
         elif key in {

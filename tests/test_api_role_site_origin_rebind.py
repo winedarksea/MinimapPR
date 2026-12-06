@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -60,6 +61,43 @@ def test_api_role_rebind_moves_origin_without_building_classifier(
         assert app.state.settings.site_origin_lat == new_origin.lat
         assert app.state.site_origin_resolution_source == SOURCE_MANUAL
     assert classifier_build_calls == []
+
+
+@pytest.mark.parametrize("process_role", ["combined", "ingest"])
+def test_classifier_owning_roles_rebuild_classifier_and_diagnostics_on_rebind(
+    monkeypatch, tmp_path: Path, process_role: str
+) -> None:
+    # Inverse of the API-role guard: roles that own the DSP runtime must still
+    # rebuild the classifier and hand it to diagnostics on an origin change.
+    _configure_api_role_env(monkeypatch, tmp_path, tmp_path / f"{process_role}-rebind.db")
+    monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", process_role)
+    built_classifiers: list[SimpleNamespace] = []
+
+    def fake_build_runtime_classifier(settings):
+        classifier = SimpleNamespace(settings=settings, close=lambda: None)
+        built_classifiers.append(classifier)
+        return classifier
+
+    monkeypatch.setattr(main, "_build_runtime_classifier", fake_build_runtime_classifier)
+    new_origin = GeoPoint(lat=SITE_ORIGIN.lat + 0.01, lon=SITE_ORIGIN.lon, alt_m=SITE_ORIGIN.alt_m)
+    with TestClient(app) as client:
+        diagnostics_swaps: list[object] = []
+        monkeypatch.setattr(
+            app.state.diagnostics,
+            "replace_classifier",
+            lambda classifier: diagnostics_swaps.append(classifier),
+        )
+        # The lifespan builds the startup classifier; only the rebind's build counts.
+        startup_classifier_count = len(built_classifiers)
+        client.portal.call(
+            main._rebind_site_origin,
+            app,
+            SiteOriginResolution(origin=new_origin, source=SOURCE_MANUAL),
+        )
+        assert len(built_classifiers) == startup_classifier_count + 1
+        assert app.state.classifier is built_classifiers[-1]
+        assert app.state.coordinate_frame.origin == new_origin
+    assert diagnostics_swaps == [built_classifiers[-1]]
 
 
 def test_api_role_live_poll_adopts_persisted_origin_without_building_classifier(
