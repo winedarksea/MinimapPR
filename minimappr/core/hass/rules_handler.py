@@ -70,6 +70,8 @@ class HassRuleActionHandler(RuleActionHandler):
             coalescable=False,
         )
         if not self._bridge.enqueue_rule_action(message):
+            if self._bridge.discovery_purged:
+                return _rejected("purged", "HA discovery is purged; republish discovery to resume")
             return _rejected("queue_full", "the outbound publish queue is full")
         return {
             "delivered": True,

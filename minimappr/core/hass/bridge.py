@@ -120,6 +120,10 @@ class HassBridge:
         return self._sync_metrics()
 
     @property
+    def discovery_purged(self) -> bool:
+        return self._ledger.discovery_purged
+
+    @property
     def connection_state(self) -> ConnectionState:
         return self._connection_state
 
@@ -206,14 +210,13 @@ class HassBridge:
             self._count_live_event_drop()
 
     def enqueue(self, message: MqttPublish) -> bool:
-        """Queue one message. False means it was dropped (queue full)."""
-        return self._outbound.enqueue(message)
+        """Queue one message. False means dropped: queue full, or a non-blank
+        while purged — refused here so no path can coalesce over a pending blank."""
+        return not self._suppressed_by_purge(message) and self._outbound.enqueue(message)
 
     def enqueue_rule_action(self, message: MqttPublish) -> bool:
         """Queue a rule-authored publish. Synchronous: the caller is on the
         fusion hot path (see ``core/hass/rules_handler.py``)."""
-        if self._suppressed_by_purge(message):
-            return False
         accepted = self.enqueue(message)
         if accepted:
             self._metrics.rule_actions_queued += 1
@@ -338,7 +341,7 @@ class HassBridge:
         if self._ledger.discovery_purged:
             return  # state/discovery would re-create deliberately purged topics
         snapshot = await self._poll_snapshot()
-        if snapshot is not None:
+        if snapshot is not None and not self._ledger.discovery_purged:  # purge may land mid-poll
             if self._reconcile_requested or self._reconcile_is_due():
                 await self._reconcile(snapshot)
             for message in self._mapper.snapshot_publishes(snapshot, now_ns=time.time_ns()):
@@ -362,14 +365,12 @@ class HassBridge:
             detection = payload.get("detection")
             if isinstance(detection, dict):
                 for message in self._mapper.observe_detection(detection, now_ns=time.time_ns()):
-                    if not self._suppressed_by_purge(message):
-                        self.enqueue(message)
+                    self.enqueue(message)
         elif event_type == "alert":
             # Alerts arrive either flattened or nested depending on the emitter.
             alert = payload.get("alert") if isinstance(payload.get("alert"), dict) else payload
             for message in self._mapper.alert_publish(alert):
-                if not self._suppressed_by_purge(message):
-                    self.enqueue(message)
+                self.enqueue(message)
         elif event_type in ("zone_updated", "zone_deleted", "node_updated", "node_deleted"):
             self._reconcile_requested = True
 

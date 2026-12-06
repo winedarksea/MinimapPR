@@ -303,3 +303,79 @@ async def test_failed_birth_publish_is_redelivered_after_reconnect(
     await bridge._connect_once()
     assert transport.retained()[AVAILABILITY_TOPIC] == "online"
     await bridge.stop()
+
+
+
+_GUNSHOT_DETECTION_EVENT = {
+    "type": "detection",
+    "detection": {
+        "id": "d1",
+        "label": "gunshot",
+        "label_category": "security",
+        "label_confidence": 0.9,
+        "zone_ids": ["z1"],
+        "spl_db": 104.0,
+        "timestamp_ns": 1,
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_purge_landing_during_the_snapshot_poll_still_blanks_the_broker(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, transport = build_test_bridge(tmp_path, monkeypatch)
+    bridge.set_state_snapshot_provider(static_snapshot_provider(snapshot(zones=(zone("z1"),))))
+    await bridge._connect_once()
+    assert ZONE_CONFIG_TOPIC in transport.retained()
+
+    async def provider_that_races_a_purge():
+        await bridge.purge_discovery()
+        return snapshot(zones=(zone("z1"),))
+
+    bridge.set_state_snapshot_provider(provider_that_races_a_purge)
+    bridge.request_reconcile()
+    await bridge._publish_cycle_once()
+
+    assert transport.payload_for(ZONE_CONFIG_TOPIC) == ""
+    assert ZONE_CONFIG_TOPIC not in transport.retained()
+    assert bridge.status()["discovery_entity_count"] == 0
+    await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_detections_are_suppressed_and_counted_while_purged(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, transport = build_test_bridge(tmp_path, monkeypatch)
+    await bridge._connect_once()
+    await bridge.purge_discovery()
+    await bridge._flush_outbound()
+    transport.clear()
+
+    bridge.handle_live_event(_GUNSHOT_DETECTION_EVENT)
+    await bridge._publish_cycle_once()
+
+    assert transport.published == []
+    assert bridge.metrics.messages_suppressed_purged >= 1
+    await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_alerts_and_rule_actions_resume_after_resume_discovery(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, transport = build_test_bridge(tmp_path, monkeypatch)
+    await bridge._connect_once()
+    await bridge.purge_discovery()
+    await bridge._flush_outbound()
+
+    bridge.resume_discovery()
+    transport.clear()
+    assert bridge.enqueue_rule_action(_impulse("minimappr/rule/x")) is True
+    bridge.handle_live_event({"type": "alert", "alert_id": "a1", "priority": "high"})
+    await bridge._publish_cycle_once()
+
+    assert "minimappr/rule/x" in transport.topics()
+    assert "minimappr/event/alert" in transport.topics()
+    await bridge.stop()

@@ -243,3 +243,20 @@ async def test_rule_actions_are_never_coalesced(tmp_path: Path, monkeypatch) -> 
     assert transport.count_for("minimappr/alerts/high") == 3
     assert bridge.metrics.messages_coalesced == 0
     await bridge.stop()
+
+
+
+@pytest.mark.asyncio
+async def test_purged_bridge_rejects_rule_actions_as_purged_not_queue_full(
+    tmp_path: Path, monkeypatch
+) -> None:
+    bridge, _ = build_test_bridge(tmp_path, monkeypatch)
+    handler = HassRuleActionHandler(bridge)
+    await bridge._connect_once()
+    await bridge.purge_discovery()
+
+    result = await handler.handle(_descriptor(topic="a"))
+
+    assert result["delivered"] is False
+    assert result["failure_class"] == "purged"
+    await bridge.stop()
