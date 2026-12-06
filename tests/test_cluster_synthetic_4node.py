@@ -92,7 +92,13 @@ async def test_4node_square_cluster_recovers_known_source() -> None:
         delay_s = distance / SOUND_SPEED_MPS
         sensor_windows[sid] = shift_signal(padded, SAMPLE_RATE_HZ, delay_s)
 
-    # Localize through the dispatcher (matches what fusion_node uses).
+    # Localize through the dispatcher (matches what fusion_node uses). The four
+    # mics are coplanar (z = 2.0), so z = 2 - h and z = 2 + h fit every TDOA
+    # with bit-identical cost and the unconstrained solve picks a mirror by
+    # floating-point tie-break (it flipped when the pair-quality weights
+    # changed). Production resolves this with a half-space
+    # (localization_planar_half_space); the nodes here are ceiling-height and
+    # the source below them, so declare "lower".
     dispatcher = LocalizationDispatcher()
     result = dispatcher.localize(
         sensor_positions=sensor_positions,
@@ -101,6 +107,7 @@ async def test_4node_square_cluster_recovers_known_source() -> None:
         temperature_c=20.0,
         humidity_fraction=0.5,
         sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
+        half_space="lower",
     )
 
     estimate = np.array(result.position_m)

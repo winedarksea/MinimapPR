@@ -59,7 +59,8 @@ class _WavelengthObservability:
 class LocalizationDispatcher:
     strategy: str = "fixed"
     default_algorithm: str = "gcc_phat"
-    refine_confidence_threshold: float = 0.45
+    # Settings.localization_refine_confidence_threshold (see its rationale).
+    refine_confidence_threshold: float = 0.62
     wavelength_gating_enabled: bool = True
     wavelength_penalty_floor: float = 0.25
     algorithms: dict[str, Localizer] = field(default_factory=dict)

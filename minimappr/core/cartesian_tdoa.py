@@ -65,6 +65,11 @@ EPSILON = 1.0e-12
 # 0.0 = legacy behavior. The per-mode confidence caps still apply after it.
 BEARING_OBSERVED_OBS_FACTOR_FLOOR = 1.0
 MAX_REFINEMENT_START_COUNT = 4
+# Peak quality of an amplitude-only solve (no TDOA pairs, no bearings): it has
+# no correlation evidence, so none. The old 0.5 outranked every real pair under
+# the raw-peak metric and now sits at the GCC-PHAT ratio's chance level, i.e.
+# a guess either way. Rust ``NO_CORRELATION_EVIDENCE_PEAK_QUALITY``.
+NO_CORRELATION_EVIDENCE_PEAK_QUALITY = 0.0
 MAX_REFINEMENT_EVALUATIONS = 100
 MAX_RETRY_REFINEMENT_EVALUATIONS = 500
 COMPACT_ARRAY_RADIAL_REFINEMENT_APERTURE_MULTIPLIER = 2.0
@@ -595,7 +600,7 @@ def solve_cartesian_tdoa(
             np.mean([constraint.quality for constraint in bearing_constraints])
         )
     else:
-        peak_quality = 0.5
+        peak_quality = NO_CORRELATION_EVIDENCE_PEAK_QUALITY
     fit_scale_s = max(sample_time_std_s * 4.0, EPSILON)
     fit_quality = float(math.exp(-residual_rms_s / fit_scale_s))
     if _norm_mode == RANGE_BEARING_PROJECTED:

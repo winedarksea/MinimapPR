@@ -349,6 +349,8 @@ class LocalizationConfig:
     # metadata at all (an un-rebuilt sidecar). Set it from observed values if that
     # applies to your deployment; the localization_rejected_low_quality metric and
     # the "low_localization_confidence" drop reason report what it catches.
+    # Scale (main-lobe-excluded GCC-PHAT pair quality, 2026-12 scene sweep):
+    # 3D solves ~0.72-0.83 at 0-20 dB, ~0.26 median at -10 dB, ~0.08 noise-only.
     localization_min_reportable_confidence: float = 0.0
     # Optional absolute GDOP ceiling; 0 (default) disables it.
     #
@@ -1149,7 +1151,13 @@ class Settings:
     localization_music_elevation_step_deg: float = 8.0
     localization_subspace_freq_min_hz: float = 300.0
     localization_subspace_freq_max_hz: float = 3500.0
-    localization_refine_confidence_threshold: float = 0.45
+    # Cascade strategy only. Confidence = mean pair quality x fit x observability;
+    # pair quality (GCC-PHAT peak-to-sidelobe) is ~0.53 for uncorrelated noise
+    # and ~0.72 at 0 dB, so 0.62 (midway) means a fix whose pairs are no better
+    # than ~-5 dB always refines however well it fits. 0.45 dated from the raw
+    # peak (always < 0.25, so it refined everything) and let chance-level pairs
+    # with a good fit skip refinement.
+    localization_refine_confidence_threshold: float = 0.62
     # Default up/down half-space constraint for coplanar (planar) arrays that
     # don't set their own NodeSpec.half_space. "upper" | "lower" | "none".
     localization_planar_half_space: str = "upper"
@@ -3146,7 +3154,7 @@ class Settings:
             localization_planar_half_space=_env_str("MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE", "upper"),
             localization_refine_confidence_threshold=_env_float(
                 "MINIMAPPR_LOCALIZATION_REFINE_CONFIDENCE_THRESHOLD",
-                0.45,
+                0.62,
             ),
             localization_single_node_solver=_env_str(
                 "MINIMAPPR_LOCALIZATION_SINGLE_NODE_SOLVER", "python_cartesian"

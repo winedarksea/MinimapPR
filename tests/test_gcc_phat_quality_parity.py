@@ -24,10 +24,9 @@ FIXTURE_CASES = json.loads(FIXTURE_PATH.read_text())["cases"]
 # over next_pow2(2*len), so other lengths put the sides on different FFT grids.
 
 
-@pytest.mark.parametrize("case", FIXTURE_CASES, ids=[case["name"] for case in FIXTURE_CASES])
-def test_gcc_phat_quality_matches_rust(case: dict) -> None:
+def _python_gcc_phat(case: dict) -> tuple[float, float]:
     band_hz = tuple(case["band_hz"]) if case["band_hz"] is not None else None
-    _, quality = gcc_phat(
+    return gcc_phat(
         signal=np.asarray(case["signal"], dtype=np.float32).astype(np.float64),
         reference_signal=np.asarray(case["reference_signal"], dtype=np.float32).astype(np.float64),
         sample_rate_hz=case["sample_rate_hz"],
@@ -36,7 +35,22 @@ def test_gcc_phat_quality_matches_rust(case: dict) -> None:
         band_hz=band_hz,
         phat_beta=case["phat_beta"],
     )
+
+
+@pytest.mark.parametrize("case", FIXTURE_CASES, ids=[case["name"] for case in FIXTURE_CASES])
+def test_gcc_phat_quality_matches_rust(case: dict) -> None:
+    # The fixture stores Rust's f32 inputs (max_tau_s, band edges) at full f64
+    # precision, so both sides ceil the same f64 values.
+    _, quality = _python_gcc_phat(case)
     assert quality == pytest.approx(case["rust_quality"], abs=QUALITY_PARITY_TOLERANCE)
+
+
+def test_equal_maxima_pick_the_first_lag_like_rust() -> None:
+    """Every lag of a silent pair ties; np.argmax and Rust both take the first."""
+    case = next(case for case in FIXTURE_CASES if case["name"] == "silent_pair_every_lag_ties")
+    tau_s, _ = _python_gcc_phat(case)
+    assert tau_s == pytest.approx(case["rust_lag_seconds"], rel=1e-6)
+    assert tau_s < 0.0
 
 
 def test_quality_does_not_scale_with_interpolation_factor_cap() -> None:

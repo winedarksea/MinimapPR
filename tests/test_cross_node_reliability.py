@@ -271,18 +271,20 @@ def _degraded_scene(seed: int = 29, **fault_kwargs) -> CrossNodeSyntheticScene:
         {"node_position_errors_m": {"point-b": (3.0, 0.0, 0.0)}},
     ],
 )
-def test_degraded_scenes_remain_finite_and_do_not_claim_high_confidence(fault_kwargs: dict) -> None:
+def test_degraded_scenes_stay_finite_with_no_false_confidence_rise(fault_kwargs: dict) -> None:
+    """Finite position/covariance plus a *no false rise* check only.
+
+    This does not test that confidence detects these faults: none of them
+    degrades the correlations (18 dB noise, a common-path reflection, and
+    clock / position biases the solve absorbs), so no pair-quality metric can
+    see them; confidence never separated them (raw peak: 0.115 clean vs
+    0.110-0.115 here). Separation is tested by the heavy-noise test below.
+    """
     result = _localize(_degraded_scene(**fault_kwargs))
     covariance = np.asarray(result.position_covariance_m2, dtype=np.float64)
     assert np.all(np.isfinite(np.asarray(result.position_m)))
     assert np.all(np.isfinite(covariance))
     assert np.min(np.linalg.eigvalsh(covariance)) >= -1e-9
-    # None of these faults degrades the correlations themselves (18 dB noise,
-    # a common-path reflection, and consistent clock / position biases the
-    # solve absorbs), so pair quality cannot separate them from clean and
-    # confidence never could (raw peak: 0.115 clean vs 0.110-0.115 here). The
-    # bound is therefore relative: a degraded fix must not claim more than the
-    # clean fix of the same scene. Heavy noise below must actually separate.
     clean_confidence = _localize(_degraded_scene()).confidence
     assert result.confidence <= clean_confidence + DEGRADED_OVER_CLEAN_CONFIDENCE_TOLERANCE
 

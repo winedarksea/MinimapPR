@@ -27,8 +27,9 @@ pub const BEARING_OBSERVED_CONDITION_THRESHOLD: f64 = 1.0e8;
 pub const CONE_RADIAL_STD_RANGE_MULTIPLIER: f64 = 4.0;
 /// …and at least this many metres (mirrors `srp_phat.rs`).
 pub const CONE_RADIAL_STD_FLOOR_M: f64 = 200.0;
-/// Peak quality used when neither TDOA pairs nor bearing constraints exist.
-pub const NEUTRAL_PEAK_QUALITY: f64 = 0.5;
+/// Peak quality when neither TDOA pairs nor bearing constraints exist (an
+/// amplitude-only solve): no correlation evidence, so none. Mirrors Python.
+pub const NO_CORRELATION_EVIDENCE_PEAK_QUALITY: f64 = 0.0;
 /// Fit-quality scale in sample periods: `exp(-rms / (4 · σ_sample))`.
 pub const FIT_QUALITY_SAMPLE_PERIODS: f64 = 4.0;
 /// Weight of radial observability in the observability factor.
@@ -284,7 +285,7 @@ pub fn finalize_cartesian_solution(
             .sum::<f64>()
             / request.bearing_constraints.len() as f64
     } else {
-        NEUTRAL_PEAK_QUALITY
+        NO_CORRELATION_EVIDENCE_PEAK_QUALITY
     };
     let fit_scale_s = (inputs.sample_time_std_s * FIT_QUALITY_SAMPLE_PERIODS).max(EPSILON);
     let fit_quality = (-inputs.residual_rms_s / fit_scale_s).exp();

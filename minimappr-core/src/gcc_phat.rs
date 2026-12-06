@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 
 use num_complex::Complex32;
 use rustfft::FftPlanner;
@@ -183,9 +182,10 @@ pub(crate) fn phat_correlation_from_spectra(
     ifft.process(&mut cross_correlation);
 
     let scale = 1.0 / upsampled_fft_len as f32;
-    let lag = ((max_tau_s.max(1.0 / sample_rate_hz as f32))
-        * sample_rate_hz as f32
-        * interp_factor as f32)
+    // f64 before the ceil, as Python does, so integer boundaries match.
+    let lag = ((f64::from(max_tau_s).max(1.0 / f64::from(sample_rate_hz)))
+        * f64::from(sample_rate_hz)
+        * interp_factor as f64)
         .ceil() as usize;
     let lag = lag.clamp(1, upsampled_fft_len / 2);
 
@@ -203,12 +203,11 @@ pub(crate) fn phat_correlation_from_spectra(
         magnitudes.push((cross_val.re * scale).abs());
     }
 
-    let (peak_index, peak_value) = magnitudes
-        .iter()
-        .copied()
-        .enumerate()
-        .max_by(|(_, left), (_, right)| left.partial_cmp(right).unwrap_or(Ordering::Equal))
-        .unwrap_or((lag, 0.0));
+    // First of equal maxima, as Python's np.argmax (max_by would take the last).
+    let (peak_index, peak_value) = magnitudes.iter().copied().enumerate().fold(
+        (0, magnitudes[0]),
+        |best, (index, value)| if value > best.1 { (index, value) } else { best },
+    );
     let fractional_peak_offset = if peak_index > 0 && peak_index + 1 < magnitudes.len() {
         let left_peak = magnitudes[peak_index - 1];
         let center_peak = magnitudes[peak_index];

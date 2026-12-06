@@ -18,10 +18,14 @@ BAND_HZ = (50.0, 3_430.0)
 MAX_TAU_S = 0.00105
 FRACTIONAL_DELAY_SAMPLES = 3.3
 TRIALS = 40
-SNR_SWEEP_DB = (40.0, 20.0, 10.0, 0.0, -10.0)
-# Sweep: 0 dB ~0.72, uncorrelated ~0.54 (trial sd ~0.05).
+# (higher SNR, lower SNR, minimum quality drop). Points are spaced so each
+# step clears its margin for every seed: over 10 seed bases the smallest
+# measured drops were 0.0075 (40->10 dB), 0.065 (10->0) and 0.159 (0->-10).
+# -10 dB and uncorrelated noise are indistinguishable (~0.54 both), as they
+# were for the old raw peak, so that pair is not asserted.
+SNR_STEPS_WITH_MIN_DROP = ((40.0, 10.0, 0.004), (10.0, 0.0, 0.04), (0.0, -10.0, 0.1))
+# 0 dB ~0.72 vs uncorrelated 0.53-0.55 (smallest measured gap 0.168).
 NOISE_BELOW_ZERO_DB_MARGIN = 0.1
-
 
 def _band_limited_noise(rng: np.random.Generator, length: int) -> np.ndarray:
     spectrum = np.fft.rfft(rng.standard_normal(length))
@@ -57,8 +61,9 @@ def _mean_quality(snr_db: float | None) -> float:
 
 
 def test_quality_falls_with_snr_and_separates_noise_from_zero_db() -> None:
-    sweep = [_mean_quality(snr_db) for snr_db in SNR_SWEEP_DB]
-    assert all(lower < higher for higher, lower in zip(sweep, sweep[1:])), sweep
+    quality_by_snr_db = {snr_db: _mean_quality(snr_db) for snr_db in (40.0, 10.0, 0.0, -10.0)}
+    for higher_snr_db, lower_snr_db, min_drop in SNR_STEPS_WITH_MIN_DROP:
+        drop = quality_by_snr_db[higher_snr_db] - quality_by_snr_db[lower_snr_db]
+        assert drop > min_drop, (higher_snr_db, lower_snr_db, quality_by_snr_db)
     uncorrelated = _mean_quality(None)
-    zero_db = sweep[SNR_SWEEP_DB.index(0.0)]
-    assert uncorrelated < zero_db - NOISE_BELOW_ZERO_DB_MARGIN, (uncorrelated, sweep)
+    assert uncorrelated < quality_by_snr_db[0.0] - NOISE_BELOW_ZERO_DB_MARGIN, (uncorrelated, quality_by_snr_db)

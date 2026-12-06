@@ -173,6 +173,32 @@ fn quality_cases() -> Vec<QualityCase> {
             reference_signal: long_base.clone(),
         },
         QualityCase {
+            // Every lag ties at zero: both sides must pick the first (Rust
+            // max_by took the last), which the fixture's lag pins.
+            name: "silent_pair_every_lag_ties",
+            sample_rate_hz: 16_000,
+            max_tau_s: 0.00105,
+            interp_factor: 4,
+            band_hz: None,
+            phat_beta: None,
+            signal: vec![0.0; WINDOW_SAMPLES],
+            reference_signal: vec![0.0; WINDOW_SAMPLES],
+        },
+        QualityCase {
+            // Non-dyadic f32 inputs on integer boundaries: 0.00025 s * 64 kHz
+            // and 64 kHz / (2 * (0.1 + 3999.9)) are exactly 16 and 8 in real
+            // numbers, so the ceil depends on f32 rounding; both sides promote
+            // the f32 values to f64 first.
+            name: "non_dyadic_band_and_window_on_integer_boundaries",
+            sample_rate_hz: 16_000,
+            max_tau_s: 0.000_25,
+            interp_factor: 4,
+            band_hz: Some([0.1, 3_999.9]),
+            phat_beta: None,
+            signal: mixed(&delayed(&base, 2), &noise_a, 0.4),
+            reference_signal: mixed(&base, &noise_b, 0.4),
+        },
+        QualityCase {
             name: "no_interpolation_48k",
             sample_rate_hz: 48_000,
             max_tau_s: 0.000_31,
@@ -185,7 +211,7 @@ fn quality_cases() -> Vec<QualityCase> {
     ]
 }
 
-fn rust_quality(case: &QualityCase) -> f32 {
+fn rust_tdoa(case: &QualityCase) -> TdoaResult {
     let fft_len = phat_fft_len(case.signal.len());
     let x1 = phat_forward_spectrum(&case.signal, fft_len);
     let x2 = phat_forward_spectrum(&case.reference_signal, fft_len);
@@ -200,7 +226,6 @@ fn rust_quality(case: &QualityCase) -> f32 {
         case.interp_factor,
     )
     .tdoa
-    .confidence
 }
 
 fn case_json(case: &QualityCase) -> serde_json::Value {
@@ -213,7 +238,8 @@ fn case_json(case: &QualityCase) -> serde_json::Value {
         "phat_beta": case.phat_beta,
         "signal": case.signal,
         "reference_signal": case.reference_signal,
-        "rust_quality": rust_quality(case),
+        "rust_quality": rust_tdoa(case).confidence,
+        "rust_lag_seconds": rust_tdoa(case).lag_seconds,
     })
 }
 
@@ -239,7 +265,7 @@ fn gcc_phat_quality_matches_the_parity_fixture() {
     for (case, fixture_case) in cases.iter().zip(fixture_cases) {
         assert_eq!(fixture_case["name"].as_str(), Some(case.name));
         let expected = fixture_case["rust_quality"].as_f64().expect("rust_quality");
-        let actual = f64::from(rust_quality(case));
+        let actual = f64::from(rust_tdoa(case).confidence);
         assert!(
             (actual - expected).abs() <= RUST_SELF_TOLERANCE,
             "{}: rust quality {actual} drifted from fixture {expected}; regenerate with {REGENERATE_ENV_VAR}=1",

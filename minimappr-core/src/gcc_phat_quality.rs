@@ -178,19 +178,25 @@ mod tests {
     /// and scored uncorrelated noise *above* a 0 dB pair.
     #[test]
     fn quality_falls_with_snr_and_separates_noise_from_zero_db() {
+        // (higher SNR, lower SNR, minimum drop): the Python twin's margins,
+        // on well-separated points (measured here 0.808/0.798/0.726/0.550).
+        // -10 dB and uncorrelated (0.533) are indistinguishable, not asserted.
+        const SNR_STEPS_WITH_MIN_DROP: [(f32, f32, f32); 3] =
+            [(40.0, 10.0, 0.004), (10.0, 0.0, 0.04), (0.0, -10.0, 0.1)];
         const NOISE_BELOW_ZERO_DB_MARGIN: f32 = 0.1;
-        let sweep: Vec<f32> = [40.0, 20.0, 10.0, 0.0, -10.0]
-            .into_iter()
-            .map(|snr_db| mean_quality_at_snr(Some(snr_db)))
-            .collect();
-        for step in sweep.windows(2) {
-            assert!(step[1] < step[0], "quality must fall with SNR: {sweep:?}");
+        for (higher_snr_db, lower_snr_db, min_drop) in SNR_STEPS_WITH_MIN_DROP {
+            let higher = mean_quality_at_snr(Some(higher_snr_db));
+            let lower = mean_quality_at_snr(Some(lower_snr_db));
+            assert!(
+                higher - lower > min_drop,
+                "{higher_snr_db} dB {higher} -> {lower_snr_db} dB {lower}: drop below {min_drop}"
+            );
         }
+        let zero_db = mean_quality_at_snr(Some(0.0));
         let uncorrelated = mean_quality_at_snr(None);
         assert!(
-            uncorrelated < sweep[3] - NOISE_BELOW_ZERO_DB_MARGIN,
-            "uncorrelated {uncorrelated} not clearly below 0 dB {}: {sweep:?}",
-            sweep[3]
+            uncorrelated < zero_db - NOISE_BELOW_ZERO_DB_MARGIN,
+            "uncorrelated {uncorrelated} not clearly below 0 dB {zero_db}"
         );
     }
 
