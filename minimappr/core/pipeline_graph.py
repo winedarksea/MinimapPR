@@ -438,6 +438,7 @@ def build_pipeline_graph(
                 suffix=" s",
             ),
             *_settings_params(settings, _EVENT_SPAN_GEOMETRY_PARAM_SPECS),
+            *_settings_params(settings, _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _DETECTOR_FAMILY_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
@@ -746,6 +747,11 @@ _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Sidecar trigger over floor", "localization_trigger_noise_floor_relative_db", " dB"),
     ("Sidecar short-block excess", "localization_trigger_short_block_excess_enabled", ""),
     ("Sidecar short block", "localization_trigger_short_block_seconds", " s"),
+)
+# Compact-array near-field collapse guard (core/far_field_model_selection.py).
+_COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Curvature evidence timing floor", "localization_curvature_evidence_timing_floor_seconds", " s"),
+    ("Compact-array min near-field range", "localization_compact_array_minimum_near_field_range_apertures", " apertures"),
 )
 _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Max solve sensors", "localization_max_solve_sensors", ""),

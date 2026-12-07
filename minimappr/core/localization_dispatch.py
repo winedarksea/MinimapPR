@@ -721,6 +721,10 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             cfg, "localization_obs_factor_bearing_floor", 1.0
         ),
         band_policy=band_policy,
+        curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
+        compact_array_minimum_near_field_range_apertures=(
+            cfg.localization_compact_array_minimum_near_field_range_apertures
+        ),
     )
     algorithms: dict[str, Localizer] = {
         "gcc_phat": gcc,

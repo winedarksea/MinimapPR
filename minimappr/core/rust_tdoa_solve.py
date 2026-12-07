@@ -158,6 +158,8 @@ def solve_localization_from_rust_tdoas(
     bearing_strength: float = 1.0,
     bearing_observed_obs_floor: float | None = None,
     node_position_uncertainty: NodePositionUncertainty | None = None,
+    curvature_evidence_timing_floor_seconds: float = 0.0,
+    minimum_near_field_range_apertures: float = 0.0,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
 
@@ -221,6 +223,8 @@ def solve_localization_from_rust_tdoas(
             radial_refinement_enabled=True,
             far_field_max_range_m=far_field_max_range_m,
             node_position_uncertainty=node_position_uncertainty,
+            curvature_evidence_timing_floor_seconds=curvature_evidence_timing_floor_seconds,
+            minimum_near_field_range_apertures=minimum_near_field_range_apertures,
             **(
                 {"bearing_observed_obs_floor": bearing_observed_obs_floor}
                 if bearing_observed_obs_floor is not None

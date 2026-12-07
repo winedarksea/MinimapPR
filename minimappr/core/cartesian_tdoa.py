@@ -10,6 +10,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from minimappr.core.far_field_model_selection import (
+    curvature_evidence_timing_noise_std_seconds,
     far_field_alternative_if_curvature_unsupported,
 )
 from minimappr.core.localization_uncertainty import covariance_to_nested_list
@@ -243,12 +244,18 @@ def solve_cartesian_tdoa(
     far_field_max_range_m: float | None = None,
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR,
     node_position_uncertainty: NodePositionUncertainty | None = None,
+    curvature_evidence_timing_floor_seconds: float = 0.0,
+    minimum_near_field_range_apertures: float = 0.0,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
     solve's sensitivity (``core/node_position_covariance.py``); ``None`` keeps
     the timing-only covariance. ``far_field_max_range_m`` bounds the radial
-    range search (``radial_range_refinement.py``); ``None`` leaves it unbounded."""
+    range search (``radial_range_refinement.py``); ``None`` leaves it unbounded.
+    ``curvature_evidence_timing_floor_seconds`` and
+    ``minimum_near_field_range_apertures`` tune the compact-array collapse guard
+    (``far_field_model_selection.py``); their 0.0 defaults are the legacy guard
+    the Rust port mirrors."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)
@@ -460,9 +467,12 @@ def solve_cartesian_tdoa(
             plane_wave_direction=direction,
             residual_function=combined_residual_seconds,
             near_field_residual_rms_seconds=residual_rms_s,
-            timing_noise_std_seconds=sample_time_std_s,
+            timing_noise_std_seconds=curvature_evidence_timing_noise_std_seconds(
+                sample_time_std_s, curvature_evidence_timing_floor_seconds
+            ),
             far_field_radius_m=max(far_field_initial_range_m, aperture_m, minimum_position_std_m),
             array_aperture_m=aperture_m,
+            minimum_near_field_range_apertures=minimum_near_field_range_apertures,
         )
         if far_field_alternative is not None:
             best_position = far_field_alternative.position_m

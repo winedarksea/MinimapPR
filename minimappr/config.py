@@ -286,6 +286,9 @@ class LocalizationConfig:
     # obs_factor floor for bearing-observed Cartesian solves (see
     # cartesian_tdoa.BEARING_OBSERVED_OBS_FACTOR_FLOOR). 0.0 = legacy crushing.
     localization_obs_factor_bearing_floor: float = 1.0
+    # Compact-array collapse guard (core/far_field_model_selection.py); see Settings.
+    localization_curvature_evidence_timing_floor_seconds: float = 20.0e-6
+    localization_compact_array_minimum_near_field_range_apertures: float = 3.0
     # Cross-node TDOA (Phase 5). These previously lived only on Settings, and
     # production builds the localizer from a LocalizationConfig
     # (runtime_bootstrap → build_localizer_from_settings), whose getattr
@@ -1173,6 +1176,16 @@ class Settings:
     # 2026-08-01 live box. 1.0 = full escape (confidence = peak × fit quality);
     # 0.0 restores the legacy behavior.
     localization_obs_factor_bearing_floor: float = 1.0
+    # Compact-array near-field collapse guard (core/far_field_model_selection.py).
+    # Timing noise a near-field fix's curvature must beat: live 5 cm GCC-PHAT
+    # jitter is 10-50 us, not the ~5 us interpolated sample the guard used, so
+    # noise-fitted points 2-3 cm from the node kept "range_refined". 0 = legacy.
+    localization_curvature_evidence_timing_floor_seconds: float = 20.0e-6
+    # A compact-array fix closer than this many apertures to the centroid is
+    # replaced by a bearing: an exactly determined solve always has a
+    # zero-residual point there. At 40 us jitter the floor alone still kept
+    # ~0.6% of 100 m fixes, all within 1 cm of the node. 0 = off.
+    localization_compact_array_minimum_near_field_range_apertures: float = 3.0
     wavelength_gating_enabled: bool = True
     wavelength_penalty_floor: float = 0.25
     skip_localization_for_classification: bool = False
@@ -2371,6 +2384,18 @@ class Settings:
             )
         if not (0.0 <= self.localization_obs_factor_bearing_floor <= 1.0):
             raise ValueError("MINIMAPPR_LOCALIZATION_OBS_FACTOR_BEARING_FLOOR must be in [0, 1]")
+        if not (
+            math.isfinite(self.localization_curvature_evidence_timing_floor_seconds)
+            and self.localization_curvature_evidence_timing_floor_seconds >= 0.0
+        ):
+            raise ValueError("MINIMAPPR_LOCALIZATION_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS must be finite and >= 0")
+        if not (
+            math.isfinite(self.localization_compact_array_minimum_near_field_range_apertures)
+            and self.localization_compact_array_minimum_near_field_range_apertures >= 0.0
+        ):
+            raise ValueError(
+                "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES must be finite and >= 0"
+            )
         if self.localization_node_bearing_strength < 0.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_NODE_BEARING_STRENGTH must be >= 0")
         if self.localization_amplitude_ratio_strength < 0.0:
@@ -3172,6 +3197,14 @@ class Settings:
             localization_obs_factor_bearing_floor=_env_float(
                 "MINIMAPPR_LOCALIZATION_OBS_FACTOR_BEARING_FLOOR",
                 1.0,
+            ),
+            localization_curvature_evidence_timing_floor_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS",
+                20.0e-6,
+            ),
+            localization_compact_array_minimum_near_field_range_apertures=_env_float(
+                "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES",
+                3.0,
             ),
             localization_amplitude_ratio_strength=_env_float(
                 "MINIMAPPR_LOCALIZATION_AMPLITUDE_RATIO_STRENGTH",
@@ -4157,6 +4190,12 @@ class Settings:
             localization_node_bearing_strength=self.localization_node_bearing_strength,
             localization_amplitude_ratio_strength=self.localization_amplitude_ratio_strength,
             localization_obs_factor_bearing_floor=self.localization_obs_factor_bearing_floor,
+            localization_curvature_evidence_timing_floor_seconds=(
+                self.localization_curvature_evidence_timing_floor_seconds
+            ),
+            localization_compact_array_minimum_near_field_range_apertures=(
+                self.localization_compact_array_minimum_near_field_range_apertures
+            ),
             localization_cross_node_tdoa_enabled=self.localization_cross_node_tdoa_enabled,
             localization_cross_node_max_tau_seconds=self.localization_cross_node_max_tau_seconds,
             localization_cross_node_admission_enabled=self.localization_cross_node_admission_enabled,

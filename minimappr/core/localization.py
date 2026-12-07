@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import least_squares
 
 from minimappr.core import gcc_phat_quality
 from minimappr.core.localization_band_policy import (
@@ -15,20 +14,20 @@ from minimappr.core.localization_band_policy import (
     solve_pair_front_ends,
     tukey_taper,
 )
-from minimappr.core.localization_uncertainty import (
-    covariance_from_jacobian,
-    covariance_to_nested_list,
-    embed_planar_covariance_m2,
-)
 from minimappr.core.cross_node_timing_trust import (
     admitted_pairs_among,
     cross_node_pair_admitted,
     trusted_reference_sensor,
 )
 from minimappr.core.node_position_covariance import NodePositionUncertainty
+from minimappr.core.planar_tdoa_solve import (
+    CompactArrayModelSelection,
+    PlanarTdoaMeasurements,
+    PlanarTdoaSolveError,
+    solve_planar_tdoa,
+)
 from minimappr.core.pair_timing_uncertainty import (
     inverse_variance_pair_weight,
-    optimizer_residual_scale,
     pair_timing_uncertainty_seconds,
     sensors_spanning_two_nodes,
     solver_reference_time_std_seconds,
@@ -41,11 +40,6 @@ from minimappr.utils.audio import rms
 
 class LocalizationError(RuntimeError):
     pass
-
-
-def _minimum_position_std_m(sound_speed_mps: float, sample_rate_hz: int, interp_factor: int) -> float:
-    sample_period_s = 1.0 / max(sample_rate_hz * max(interp_factor, 1), 1)
-    return max(sound_speed_mps * sample_period_s, 0.05)
 
 
 def _node_position_uncertainty(
@@ -236,6 +230,18 @@ class LocalizationEngine:
     # Per-pair GCC-PHAT band and taper (intra-array vs cross-node); None
     # correlates every bin of the windows as given.
     band_policy: LocalizationBandPolicy | None = None
+    # Compact-array collapse guard (far_field_model_selection.py): measured
+    # GCC jitter floor the near-field curvature must beat, and the radius in
+    # apertures inside which a compact-array fix is never believed. 0.0 = legacy.
+    curvature_evidence_timing_floor_seconds: float = 0.0
+    compact_array_minimum_near_field_range_apertures: float = 0.0
+
+    def _compact_array_model_selection(self) -> CompactArrayModelSelection:
+        return CompactArrayModelSelection(
+            far_field_default_range_m=self.far_field_default_range_m,
+            curvature_evidence_timing_floor_seconds=self.curvature_evidence_timing_floor_seconds,
+            minimum_near_field_range_apertures=self.compact_array_minimum_near_field_range_apertures,
+        )
 
     def _validate_inputs(
         self,
@@ -357,6 +363,8 @@ class LocalizationEngine:
                 far_field_max_range_m=self.far_field_max_range_m,
                 radial_refinement_enabled=True,
                 bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+                curvature_evidence_timing_floor_seconds=self.curvature_evidence_timing_floor_seconds,
+                minimum_near_field_range_apertures=self.compact_array_minimum_near_field_range_apertures,
                 node_position_uncertainty=_node_position_uncertainty(
                     sensor_ids, sensor_node_ids, node_position_std_m
                 ),
@@ -440,11 +448,7 @@ class LocalizationEngine:
             sensor_node_ids,
             speed_of_sound_mps(temperature_c=temperature_c, humidity_fraction=humidity_fraction),
         )
-        tdoa_s: dict[str, float] = {}
-        pair_weights: dict[str, float] = {}
-        pair_timing_uncertainty_s: dict[str, float] = {}
-        pair_qualities: list[float] = []
-        meas_ids: list[str] = []
+        planar_measurements = PlanarTdoaMeasurements(reference_sensor=reference_sensor)
 
         for sensor_id in sensor_ids:
             if sensor_id == reference_sensor:
@@ -467,13 +471,17 @@ class LocalizationEngine:
                 sensor_node_ids=sensor_node_ids,
                 sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
             )
+            # Every pair searches no wider than its own baseline / c + 1 sample
+            # (mirrors measure_pair_tdoas and Rust `pair_max_tau_s`). Without
+            # this a 5 cm same-node pair searched the ±20 ms global ceiling and
+            # reported physically impossible 0.2–19 ms TDOAs live.
+            pair_physical_max_tau_s = float(
+                np.linalg.norm(np.asarray(sensor_positions[sensor_id], dtype=np.float64) - np.asarray(ref_pos, dtype=np.float64))
+            ) / speed_of_sound_mps(temperature_c, humidity_fraction) + 1.0 / sample_rate_hz
             effective_max_tau_s = self.max_tau_s
             if is_cross_node and self.cross_node_max_tau_s is not None:
-                # Up to the pair's own baseline / c (mirrors measure_pair_tdoas).
-                pair_physical_max_tau_s = float(np.linalg.norm(np.asarray(sensor_positions[sensor_id], dtype=np.float64) - np.asarray(ref_pos, dtype=np.float64))) / speed_of_sound_mps(
-                    temperature_c, humidity_fraction
-                ) + 1.0 / sample_rate_hz
                 effective_max_tau_s = max(self.max_tau_s, float(self.cross_node_max_tau_s), pair_physical_max_tau_s)
+            effective_max_tau_s = min(effective_max_tau_s, max(pair_physical_max_tau_s, 1.0 / sample_rate_hz))
             front_end = pair_front_ends.pair_front_end(sensor_id, reference_sensor) if pair_front_ends else None
             taper_fraction = front_end.taper_fraction if front_end is not None else None
             tau_s, pair_quality = gcc_phat(
@@ -489,135 +497,32 @@ class LocalizationEngine:
                 raise LocalizationError(f"Non-finite GCC-PHAT output for sensor {sensor_id}")
             if is_cross_node:
                 pair_stats.cross_node_pairs_measured += 1
-            tdoa_s[sensor_id] = tau_s
-            pair_timing_uncertainty_s[sensor_id] = timing_uncertainty_s
+            planar_measurements.tdoa_seconds[sensor_id] = tau_s
+            planar_measurements.pair_timing_uncertainty_seconds[sensor_id] = timing_uncertainty_s
             # Residual rows are scaled by sqrt(inverse-variance weight), so the
-            # covariance below widens with the pair's clock uncertainty.
-            pair_weights[sensor_id] = math.sqrt(
+            # solve covariance widens with the pair's clock uncertainty.
+            planar_measurements.pair_weights[sensor_id] = math.sqrt(
                 inverse_variance_pair_weight(
                     measurement_quality=1.0,
                     timing_uncertainty_seconds=timing_uncertainty_s,
                     reference_time_std_seconds=reference_time_std_s,
                 )
             )
-            pair_qualities.append(pair_quality)
-            meas_ids.append(sensor_id)
+            planar_measurements.pair_qualities.append(pair_quality)
 
-        if len(meas_ids) < 2:
-            raise LocalizationError("Insufficient independent TDOA measurements for 2D solve")
-
-        sound_speed = speed_of_sound_mps(temperature_c=temperature_c, humidity_fraction=humidity_fraction)
-        points = np.vstack([sensor_positions[sid] for sid in sensor_ids])
-        z_m = float(fixed_z_m if fixed_z_m is not None else np.mean(points[:, 2]))
-        xy0 = np.mean(points[:, :2], axis=0)
-
-        pair_weight_vector = np.asarray([pair_weights[sid] for sid in meas_ids], dtype=np.float64)
-
-        def unweighted_residuals_xy(xy: np.ndarray) -> np.ndarray:
-            pos = np.asarray([xy[0], xy[1], z_m], dtype=np.float64)
-            dist_ref = np.linalg.norm(pos - ref_pos) + 1e-9
-            rows = []
-            for sid in meas_ids:
-                dist_i = np.linalg.norm(pos - sensor_positions[sid]) + 1e-9
-                predicted = (dist_i - dist_ref) / sound_speed
-                rows.append(predicted - tdoa_s[sid])
-            return np.asarray(rows, dtype=np.float64)
-
-        def residuals_xy(xy: np.ndarray) -> np.ndarray:
-            return pair_weight_vector * unweighted_residuals_xy(xy)
-
-        residual_scale = optimizer_residual_scale(multiplier**2 for multiplier in pair_weights.values())
-        solved = least_squares(
-            lambda xy: residuals_xy(xy) * residual_scale, x0=xy0, method="trf", loss="soft_l1"
-        )
-        if not solved.success:
-            raise LocalizationError("2D TDOA least-squares solve failed")
-
-        xy = solved.x
-        if not np.all(np.isfinite(xy)):
-            raise LocalizationError("2D localization solver returned non-finite position")
-        position = np.asarray([xy[0], xy[1], z_m], dtype=np.float64)
-        residual = residuals_xy(xy)
-        if not np.all(np.isfinite(residual)):
-            raise LocalizationError("2D localization residual contains non-finite values")
-        rmse_s = float(np.sqrt(np.mean(np.square(residual))))
-        # Confidence scores each pair's expected timing error (its unweighted
-        # fit residual combined with its clock 1-sigma), not the weighted
-        # residual: down-weighting a weak-clock pair shrinks its residual row,
-        # which would otherwise raise confidence as clocks get worse. With no
-        # clock uncertainty every weight is 1, so this equals rmse_s.
-        expected_pair_timing_error_s = np.hypot(
-            unweighted_residuals_xy(xy),
-            np.asarray([pair_timing_uncertainty_s[sid] for sid in meas_ids], dtype=np.float64),
-        )
-        confidence_rmse_s = float(np.sqrt(np.mean(np.square(expected_pair_timing_error_s))))
-        tau_scale = max(max(abs(v) for v in tdoa_s.values()), 1e-5)
-        confidence = max(0.0, min(1.0, 1.0 - (confidence_rmse_s / tau_scale)))
-        if pair_qualities:
-            confidence *= float(np.clip(np.mean(pair_qualities), 0.0, 1.0))
-
-        gdop = self._gdop_2d(
-            position=position,
-            meas_ids=meas_ids,
-            sensor_positions=sensor_positions,
-            reference_sensor=reference_sensor,
-            sound_speed=sound_speed,
-        )
-        if np.isnan(gdop):
-            raise LocalizationError("2D GDOP computation produced NaN")
-
-        minimum_position_std_m = _minimum_position_std_m(
-            sound_speed,
-            sample_rate_hz,
-            self.interp_factor,
-        )
-        planar_covariance_m2 = covariance_from_jacobian(
-            solved.jac / residual_scale,
-            rmse_s,
-            minimum_time_std_s=1.0 / max(sample_rate_hz * max(self.interp_factor, 1), 1),
-            minimum_std_m=minimum_position_std_m,
-        )
-        position_covariance_m2 = embed_planar_covariance_m2(
-            planar_covariance_m2,
-            vertical_std_m=minimum_position_std_m,
-            minimum_std_m=minimum_position_std_m,
-        )
-        # Range-mode provenance (Phase 5): the 2D solver historically returned
-        # mode=None, which bearing-fusion gate G3 treats as "not fuseable" — so
-        # 2D-tier solves (~98% of a compact-array site's output) could never
-        # participate in multi-node bearing fusion. RANGE_REFINED renders
-        # localized exactly like None did (no haircut applies), so display
-        # semantics are unchanged.
-        centroid = np.mean(np.vstack([sensor_positions[sid] for sid in sensor_ids]), axis=0)
-        radial_offset = position - centroid
-        radial_norm = float(np.linalg.norm(radial_offset))
-        if radial_norm > 1e-9:
-            radial_axis = radial_offset / radial_norm
-            radial_variance_m2 = float(radial_axis @ position_covariance_m2 @ radial_axis)
-            lateral_variance_m2 = max(
-                (float(np.trace(position_covariance_m2)) - radial_variance_m2) / 2.0,
-                minimum_position_std_m**2,
+        try:
+            result = solve_planar_tdoa(
+                sensor_positions=sensor_positions,
+                sensor_ids=sensor_ids,
+                measurements=planar_measurements,
+                sound_speed_mps=speed_of_sound_mps(temperature_c=temperature_c, humidity_fraction=humidity_fraction),
+                sample_rate_hz=sample_rate_hz,
+                interpolation_factor=self.interp_factor,
+                fixed_z_m=fixed_z_m,
+                model_selection=self._compact_array_model_selection(),
             )
-            range_observability = float(
-                np.clip(
-                    np.sqrt(lateral_variance_m2 / max(radial_variance_m2, lateral_variance_m2)),
-                    0.0,
-                    1.0,
-                )
-            )
-        else:
-            range_observability = 0.0
-        result = LocalizationResult(
-            position_m=(float(position[0]), float(position[1]), float(position[2])),
-            confidence=float(np.clip(confidence, 0.0, 1.0)),
-            gdop=gdop,
-            reference_sensor=reference_sensor,
-            tdoa_s=tdoa_s,
-            position_covariance_m2=covariance_to_nested_list(position_covariance_m2),
-            residual_rms_seconds=rmse_s,
-            range_projection_mode="range_refined",
-            range_observability=range_observability,
-        )
+        except PlanarTdoaSolveError as exc:
+            raise LocalizationError(str(exc)) from exc
         if sensor_node_ids is not None:
             result = result.model_copy(
                 update={
@@ -626,60 +531,3 @@ class LocalizationEngine:
                 }
             )
         return result
-
-    @staticmethod
-    def _gdop(
-        position: np.ndarray,
-        meas_ids: list[str],
-        sensor_positions: dict[str, np.ndarray],
-        reference_sensor: str,
-        sound_speed: float,
-    ) -> float:
-        ref_pos = sensor_positions[reference_sensor]
-        dist_ref = np.linalg.norm(position - ref_pos) + 1e-9
-
-        jacobian_rows: list[np.ndarray] = []
-        for sid in meas_ids:
-            pos_i = sensor_positions[sid]
-            dist_i = np.linalg.norm(position - pos_i) + 1e-9
-
-            grad = ((position - pos_i) / (dist_i * sound_speed)) - (
-                (position - ref_pos) / (dist_ref * sound_speed)
-            )
-            jacobian_rows.append(grad)
-
-        jacobian = np.vstack(jacobian_rows)
-        info = jacobian.T @ jacobian
-        if np.linalg.cond(info) > 1e12:
-            return float("inf")
-
-        covariance = np.linalg.pinv(info)
-        trace = float(np.trace(covariance))
-        return float(np.sqrt(max(0.0, trace)))
-
-    @staticmethod
-    def _gdop_2d(
-        position: np.ndarray,
-        meas_ids: list[str],
-        sensor_positions: dict[str, np.ndarray],
-        reference_sensor: str,
-        sound_speed: float,
-    ) -> float:
-        ref_pos = sensor_positions[reference_sensor]
-        dist_ref = np.linalg.norm(position - ref_pos) + 1e-9
-        jacobian_rows: list[np.ndarray] = []
-        for sid in meas_ids:
-            pos_i = sensor_positions[sid]
-            dist_i = np.linalg.norm(position - pos_i) + 1e-9
-            grad3 = ((position - pos_i) / (dist_i * sound_speed)) - (
-                (position - ref_pos) / (dist_ref * sound_speed)
-            )
-            jacobian_rows.append(grad3[:2])
-
-        jacobian = np.vstack(jacobian_rows)
-        info = jacobian.T @ jacobian
-        if np.linalg.cond(info) > 1e12:
-            return float("inf")
-        covariance = np.linalg.pinv(info)
-        trace = float(np.trace(covariance))
-        return float(np.sqrt(max(0.0, trace)))

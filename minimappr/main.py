@@ -3330,6 +3330,12 @@ async def get_config(request: Request) -> dict:
         "onset_window_label_reconciliation_timeout_seconds": settings.onset_window_label_reconciliation_timeout_seconds,
         "onset_sibling_report_max_per_analysis_window": settings.onset_sibling_report_max_per_analysis_window,
         "localization_collinear_mirror_max_aspect_ratio": settings.localization_collinear_mirror_max_aspect_ratio,
+        "localization_curvature_evidence_timing_floor_seconds": (
+            settings.localization_curvature_evidence_timing_floor_seconds
+        ),
+        "localization_compact_array_minimum_near_field_range_apertures": (
+            settings.localization_compact_array_minimum_near_field_range_apertures
+        ),
         "trigger_noise_floor_relative_enabled": settings.trigger_noise_floor_relative_enabled,
         "trigger_noise_floor_relative_snr_db": settings.trigger_noise_floor_relative_snr_db,
         "trigger_noise_floor_rise_seconds": settings.trigger_noise_floor_rise_seconds,

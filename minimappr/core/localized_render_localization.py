@@ -188,6 +188,8 @@ def python_cartesian_estimate_from_rust_tdoas(
         bearing_strength=cfg.localization_node_bearing_strength,
         bearing_observed_obs_floor=getattr(cfg, "localization_obs_factor_bearing_floor", None),
         node_position_uncertainty=node_position_uncertainty,
+        curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
+        minimum_near_field_range_apertures=cfg.localization_compact_array_minimum_near_field_range_apertures,
     )
     if solved is None:
         host._metrics.localization_single_node_python_fallback_count += 1

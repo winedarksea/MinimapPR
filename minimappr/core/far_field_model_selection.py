@@ -28,11 +28,25 @@ range matrix, `100m-single_tetra-*`, after R4's onset trigger left most of the
 80 ms solve window before the burst). Without a cutoff, a lone tetra 1-3 m from
 a source reports a bearing, which is what its aperture can honestly observe
 (the E5 oracle's verdict for that cell too).
+
+Noise floor: one interpolated sample period (~5 us at 48 kHz x4) is the
+quantisation step, not the timing noise. Live 5 cm GCC-PHAT jitter is 10-50 us,
+so near-field points with 13-21 us residuals beat the plane wave "by more than
+the noise" and kept RANGE_REFINED. Callers pass the measured-jitter floor
+(`localization_curvature_evidence_timing_floor_seconds`) through
+`curvature_evidence_timing_noise_std_seconds`. A fix within
+`minimum_near_field_range_apertures` of the centroid is replaced regardless:
+an exactly determined solve (3 mics in 2D, 4 in 3D) always has a zero-residual
+point near the array, which no residual comparison can tell from curvature.
+Defaults keep the legacy behaviour so the Rust port (minimappr-core
+`tdoa_solver/far_field_model_selection.rs`) stays in parity until it takes the
+same inputs.
 """
 
 from __future__ import annotations
 
 import math
+import itertools
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -67,6 +81,25 @@ def _unit(vector: np.ndarray | None) -> np.ndarray | None:
     return np.asarray(vector, dtype=np.float64) / norm if norm > EPSILON else None
 
 
+def sensor_array_aperture_m(sensor_positions: dict[str, np.ndarray], sensor_ids: list[str]) -> float:
+    """Largest sensor-to-sensor distance: the baseline curvature is measured over."""
+    return max(
+        (
+            float(np.linalg.norm(np.asarray(sensor_positions[a]) - np.asarray(sensor_positions[b])))
+            for a, b in itertools.combinations(sensor_ids, 2)
+        ),
+        default=0.0,
+    )
+
+
+def curvature_evidence_timing_noise_std_seconds(
+    sample_time_std_seconds: float, timing_floor_seconds: float
+) -> float:
+    """Timing noise the curvature evidence must beat: the measured GCC jitter
+    floor, never less than the interpolated sample quantisation."""
+    return max(float(sample_time_std_seconds), float(timing_floor_seconds))
+
+
 def far_field_alternative_if_curvature_unsupported(
     *,
     centroid_m: np.ndarray,
@@ -77,15 +110,20 @@ def far_field_alternative_if_curvature_unsupported(
     timing_noise_std_seconds: float,
     far_field_radius_m: float,
     array_aperture_m: float,
+    minimum_near_field_range_apertures: float = 0.0,
 ) -> FarFieldAlternative | None:
     """Return a plane-wave projection when a compact-array solve has collapsed.
 
     None means keep the near-field solution: the array is not compact, or its
-    curvature evidence beats the noise.
+    curvature evidence beats the noise and it lies at least
+    ``minimum_near_field_range_apertures`` apertures from the centroid.
     """
     if array_aperture_m > COMPACT_ARRAY_MAX_APERTURE_M:
         return None
     near_offset = np.asarray(near_field_position_m, dtype=np.float64) - centroid_m
+    inside_minimum_near_field_range = float(np.linalg.norm(near_offset)) < (
+        minimum_near_field_range_apertures * array_aperture_m
+    )
     candidate_directions = [
         direction
         for direction in (_unit(near_offset), _unit(plane_wave_direction))
@@ -106,6 +144,8 @@ def far_field_alternative_if_curvature_unsupported(
             )
     if best is None:
         return None
+    if inside_minimum_near_field_range:
+        return best
     curvature_evidence_s = best.residual_rms_seconds - near_field_residual_rms_seconds
     if curvature_evidence_s > CURVATURE_EVIDENCE_NOISE_MULTIPLIER * timing_noise_std_seconds:
         return None
