@@ -1050,6 +1050,7 @@ class Settings:
     ingest_spool_failed_ttl_seconds: float = 86_400.0
     ingest_spool_tmp_ttl_seconds: float = 300.0
     ingest_spool_poll_interval_seconds: float = 0.05
+    ingest_spool_cleanup_interval_seconds: float = 5.0
     ingest_spool_worker_count: int = 1
     ingest_storage_mode: str = "spool"
     ingest_consumer_name: str = "python-ingest"
@@ -2232,6 +2233,8 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_SPOOL_TMP_TTL_SECONDS must be >= 0")
         if self.ingest_spool_poll_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_INGEST_SPOOL_POLL_INTERVAL_SECONDS must be > 0")
+        if self.ingest_spool_cleanup_interval_seconds < 0.0:
+            raise ValueError("MINIMAPPR_INGEST_SPOOL_CLEANUP_INTERVAL_SECONDS must be >= 0")
         if self.ingest_spool_worker_count < 1:
             raise ValueError("MINIMAPPR_INGEST_SPOOL_WORKER_COUNT must be >= 1")
         self.fusion_backpressure_drop_policy = str(self.fusion_backpressure_drop_policy).strip().lower()
@@ -2962,6 +2965,9 @@ class Settings:
             ingest_spool_failed_ttl_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_FAILED_TTL_SECONDS", 86_400.0),
             ingest_spool_tmp_ttl_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_TMP_TTL_SECONDS", 300.0),
             ingest_spool_poll_interval_seconds=_env_float("MINIMAPPR_INGEST_SPOOL_POLL_INTERVAL_SECONDS", 0.05),
+            ingest_spool_cleanup_interval_seconds=_env_float(
+                "MINIMAPPR_INGEST_SPOOL_CLEANUP_INTERVAL_SECONDS", 5.0
+            ),
             ingest_spool_worker_count=_env_int("MINIMAPPR_INGEST_SPOOL_WORKER_COUNT", 1),
             ingest_storage_mode=ingest_storage_mode,
             ingest_consumer_name=_env_str("MINIMAPPR_INGEST_CONSUMER_NAME", "python-ingest"),

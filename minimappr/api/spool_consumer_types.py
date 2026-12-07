@@ -25,6 +25,8 @@ class IngestSpoolConfig:
     storage_mode: IngestStorageMode = "spool"
     consumer_name: str = "python-ingest"
     rust_dsp_claim_batch_size: int = 2
+    # 0 runs the TTL cleanup sweeps on every poll tick.
+    cleanup_interval_seconds: float = 5.0
 
     @property
     def tmp_dir(self) -> Path:

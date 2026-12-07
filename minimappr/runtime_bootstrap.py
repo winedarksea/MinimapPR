@@ -300,6 +300,7 @@ def _build_combined_runtime_core_services(
             failed_ttl_seconds=settings.ingest_spool_failed_ttl_seconds,
             tmp_ttl_seconds=settings.ingest_spool_tmp_ttl_seconds,
             poll_interval_seconds=settings.ingest_spool_poll_interval_seconds,
+            cleanup_interval_seconds=settings.ingest_spool_cleanup_interval_seconds,
             worker_count=settings.ingest_spool_worker_count,
             storage_mode=settings.ingest_storage_mode,
             consumer_name=settings.ingest_consumer_name,

@@ -26,7 +26,11 @@ from minimappr.api.spool_consumer_claims import (
     _localized_manifest_item_is_cursor_covered,
     _move_claimed_item_to_failed,
 )
-from minimappr.api.spool_consumer_cleanup import _delete_files_older_than, _delete_orphan_ready_bodies
+from minimappr.api.spool_consumer_cleanup import (
+    SpoolCleanupSummary,
+    _delete_files_older_than,
+    _delete_orphan_ready_bodies,
+)
 from minimappr.api.spool_consumer_strategy import IngestStorageStrategy
 from minimappr.api.spool_consumer_types import (
     ClaimedIngestItem,
@@ -52,6 +56,8 @@ class IngestSpoolConsumer:
             config=config,
             consume_rust_dsp_manifests=self._should_consume_rust_dsp_manifests(),
         )
+        # Shared by every spool worker task using this consumer instance.
+        self._last_cleanup_policy_ns: int | None = None
 
     def ensure_directories(self) -> None:
         self._storage_strategy.ensure_directories()
@@ -87,13 +93,27 @@ class IngestSpoolConsumer:
                 logger.exception("Ingest spool worker %s failed a polling cycle: %s", worker_name, exc)
             await asyncio.sleep(self._config.poll_interval_seconds)
 
+    def _cleanup_policy_is_due(self, now_ns: int) -> bool:
+        last_cleanup_ns = self._last_cleanup_policy_ns
+        if last_cleanup_ns is None or now_ns < last_cleanup_ns:
+            return True
+        cleanup_interval_ns = int(self._config.cleanup_interval_seconds * 1_000_000_000)
+        return now_ns - last_cleanup_ns >= cleanup_interval_ns
+
     async def run_once(self, *, now_ns: int | None = None) -> SpoolProcessingSummary:
         self.ensure_directories()
         effective_now_ns = time.time_ns() if now_ns is None else now_ns
-        cleanup_summary = await asyncio.to_thread(
-            self._storage_strategy.run_cleanup_policy,
-            now_ns=effective_now_ns,
-        )
+        # TTL sweeps stat every file in tmp/ready/failed (cost grows with backlog) and
+        # the TTLs are seconds or longer, so they don't belong at the 50 ms claim cadence.
+        if self._cleanup_policy_is_due(effective_now_ns):
+            # Stamp before awaiting so a concurrent worker task can't run a second sweep.
+            self._last_cleanup_policy_ns = effective_now_ns
+            cleanup_summary = await asyncio.to_thread(
+                self._storage_strategy.run_cleanup_policy,
+                now_ns=effective_now_ns,
+            )
+        else:
+            cleanup_summary = SpoolCleanupSummary()
 
         processed = 0
         expired = 0
