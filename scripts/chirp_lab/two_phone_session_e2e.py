@@ -5,7 +5,7 @@ the host's SYNC_STATUS is polled over dumpsys until enough chirp rounds have
 completed. Asserts every joiner joined, rounds keep completing and the live
 range is within --tolerance-m of --tape-distance-m (one joiner: the host's
 peer range; N joiners: every side of the N+1-phone figure in ranged_pairs,
-e.g. the 50 cm triangle). With --lock the screens are turned off after the
+e.g. the 50 cm triangle; --pair-tape-distance-m DEVICE_A DEVICE_B METRES gives each pair its own tape). With --lock the screens are turned off after the
 join and the run continues (the 15-minute locked run).
 
 Joiners: repeat --joiner-device (``--joiner-device sm_a037f --joiner-device
@@ -43,7 +43,9 @@ from field_app_flow import (  # noqa: E402
 from play_test_calls import add_playlist_arguments, playback_options_from_arguments, playlist_from_arguments  # noqa: E402
 from score_session import add_scoring_arguments, format_report, score_from_arguments  # noqa: E402
 from session_device_roles import ROLE_HOST, add_device_selection_arguments, joiner_devices, session_devices_from_arguments  # noqa: E402
-from session_health_checks import evaluate_live_ranges, peer_rows, roles_not_joined, stale_diagnostics_failure  # noqa: E402
+from session_health_checks import (  # noqa: E402
+    evaluate_live_ranges, node_pair_tape_distances, peer_rows, roles_not_joined, stale_diagnostics_failure,
+)
 from session_launch_extras import SessionEntryOptions, parse_models_argument, session_launch_extras  # noqa: E402
 from session_picture_pulls import read_pull_records  # noqa: E402
 
@@ -55,11 +57,25 @@ HOST_START_LEAD_S = 3.0
 DEFAULT_PLAY_AFTER_ROUNDS = 3
 
 
+def parse_pair_tape_distance_arguments(parser: argparse.ArgumentParser, rows: list[list[str]] | None) -> list[tuple[str, str, float]]:
+    parsed = []
+    for first_name, second_name, metres_text in rows or []:
+        try:
+            parsed.append((first_name, second_name, float(metres_text)))
+        except ValueError:
+            parser.error(f"--pair-tape-distance-m METRES must be a number, got {metres_text!r}")
+    return parsed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--wifi", action="store_true")
     parser.add_argument("--label", default="session")
-    parser.add_argument("--tape-distance-m", type=float, required=True)
+    parser.add_argument("--tape-distance-m", type=float, help="single tape distance for every side (or the fallback for pairs without --pair-tape-distance-m)")
+    parser.add_argument(
+        "--pair-tape-distance-m", nargs=3, action="append", metavar=("DEVICE_A", "DEVICE_B", "METRES"),
+        help="tape distance for one pair of devices.json names; repeat per pair (3-phone bench). Works with or without --tape-distance-m",
+    )
     parser.add_argument("--tolerance-m", type=float, default=0.05)
     parser.add_argument("--minimum-rounds", type=int, default=10)
     parser.add_argument("--duration-s", type=float, default=120.0)
@@ -81,8 +97,17 @@ def main() -> int:
     add_playlist_arguments(parser)
     add_scoring_arguments(parser, include_temperature=False)
     arguments = parser.parse_args()
+    if arguments.tape_distance_m is None and not arguments.pair_tape_distance_m:
+        parser.error("give --tape-distance-m, --pair-tape-distance-m, or both")
+    pair_tape_distances = parse_pair_tape_distance_arguments(parser, arguments.pair_tape_distance_m)
 
     config, devices_by_role = session_devices_from_arguments(arguments)
+    device_names_in_session = {device.name for device in devices_by_role.values()}
+    for first_name, second_name, _ in pair_tape_distances:
+        if {first_name, second_name} - device_names_in_session:
+            parser.error(f"--pair-tape-distance-m names a device not in this session: {first_name} {second_name}")
+    if len({frozenset((first_name, second_name)) for first_name, second_name, _ in pair_tape_distances}) != len(pair_tape_distances):
+        parser.error("--pair-tape-distance-m given twice for the same pair")
     host, joiners_by_role = devices_by_role[ROLE_HOST], joiner_devices(devices_by_role)
     print("roles: " + ", ".join(f"{role}={device.name} ({device.serial})" for role, device in devices_by_role.items()))
     for device in devices_by_role.values():
@@ -124,9 +149,11 @@ def main() -> int:
     joined_at_by_role: dict[str, float] = {}
     locked = False
     last_host_status: dict = {}
+    node_id_by_role: dict[str, int] = {}
     while time.time() - started < arguments.duration_s or (playback is not None and playback.started and not playback.done):
         time.sleep(POLL_INTERVAL_S)
         statuses = {role: service_status(config, device).get("SYNC_STATUS", {}) for role, device in devices_by_role.items()}
+        node_id_by_role.update({role: status["node_id"] for role, status in statuses.items() if status.get("node_id") is not None})
         host_status = statuses[ROLE_HOST]
         # "joiner" stays the first joiner's status so old polls.jsonl readers keep working.
         polls.write(json.dumps({"t": time.time() - started, "host": host_status, "joiner": statuses.get("join", {}),
@@ -176,7 +203,14 @@ def main() -> int:
     rounds = last_host_status.get("rounds_completed", 0)
     if rounds < arguments.minimum_rounds:
         failures.append(f"only {rounds} rounds completed (need {arguments.minimum_rounds})")
-    ranges = evaluate_live_ranges(last_host_status, len(joiners_by_role), arguments.tape_distance_m, arguments.tolerance_m)
+    pair_tape_distance_by_node_pair = None
+    if pair_tape_distances:
+        node_id_by_device_name = {device.name: node_id_by_role[role] for role, device in devices_by_role.items() if role in node_id_by_role}
+        pair_tape_distance_by_node_pair, pair_failures = node_pair_tape_distances(pair_tape_distances, node_id_by_device_name)
+        failures += pair_failures
+    ranges = evaluate_live_ranges(
+        last_host_status, len(joiners_by_role), arguments.tape_distance_m, arguments.tolerance_m, pair_tape_distance_by_node_pair,
+    )
     for line in ranges.lines:
         print(f"final {line}")
     failures += ranges.failures

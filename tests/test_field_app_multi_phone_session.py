@@ -22,7 +22,8 @@ from session_entry_status import (  # noqa: E402
     SessionEntryLineMissing, parse_session_entry, session_entry_from_dumpsys, wrong_join_code_with_same_lookup,
 )
 from session_health_checks import (  # noqa: E402
-    evaluate_live_ranges, pictures_with_wrong_node_count, roles_not_joined, roles_not_sealed, roles_without_pictures,
+    evaluate_live_ranges, node_pair_tape_distances, pictures_with_wrong_node_count, roles_not_joined, roles_not_sealed,
+    roles_without_pictures,
 )
 from session_launch_extras import SessionEntryOptions, parse_models_argument, session_launch_extras  # noqa: E402
 from session_picture_pulls import pull_record_from_raw_dump  # noqa: E402
@@ -175,6 +176,70 @@ def test_triangle_range_check_needs_every_side():
     assert len(outcome.lines) == 3 and len(outcome.failures) == 1 and "22-33" in outcome.failures[0]
     short = evaluate_live_ranges({"ranged_pairs": pairs[:2]}, 2, 0.50, 0.05)
     assert any("only 2 of 3" in failure for failure in short.failures)
+
+
+def ranged_pair(first_node_id, second_node_id, distance_m):
+    return {"first_node_id": first_node_id, "second_node_id": second_node_id, "distance_m": distance_m}
+
+
+TRIANGLE_RANGED_PAIRS = [ranged_pair(11, 22, 0.51), ranged_pair(11, 33, 0.41), ranged_pair(22, 33, 0.58)]
+
+
+def test_per_pair_tape_distances_score_each_pair_against_its_own_tape():
+    tapes = {frozenset((11, 22)): 0.50, frozenset((11, 33)): 0.40, frozenset((22, 33)): 0.60}
+    outcome = evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05, tapes)
+    assert outcome.failures == [] and len(outcome.lines) == 3
+    assert "11-22" in outcome.lines[0] and "vs tape 0.500" in outcome.lines[0]
+    assert "vs tape 0.600" in outcome.lines[2]
+
+
+def test_per_pair_tape_distance_failure_names_only_the_off_pair():
+    tapes = {frozenset((11, 22)): 0.50, frozenset((11, 33)): 0.40, frozenset((22, 33)): 0.80}
+    outcome = evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05, tapes)
+    assert len(outcome.failures) == 1 and "22-33" in outcome.failures[0]
+
+
+def test_pair_without_a_tape_distance_is_unscored_not_failed():
+    tapes = {frozenset((11, 22)): 0.50, frozenset((11, 33)): 0.40}
+    outcome = evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05, tapes)
+    assert outcome.failures == []
+    assert any("22-33" in line and "unscored" in line for line in outcome.lines)
+
+
+def test_pair_without_a_tape_distance_falls_back_to_the_single_distance_when_given():
+    tapes = {frozenset((11, 22)): 0.50}
+    outcome = evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, 0.60, 0.05, tapes)
+    assert not any("unscored" in line for line in outcome.lines)
+    assert any("22-33" in line and "vs tape 0.600" in line for line in outcome.lines)
+    assert len(outcome.failures) == 1 and "11-33" in outcome.failures[0]  # 0.41 m measured against the 0.60 m fallback
+
+
+def test_per_pair_tape_distance_is_order_independent():
+    reversed_pairs = [ranged_pair(22, 11, 0.51), ranged_pair(33, 11, 0.41), ranged_pair(33, 22, 0.58)]
+    tapes = {frozenset((11, 22)): 0.50, frozenset((33, 11)): 0.40, frozenset((22, 33)): 0.60}
+    assert evaluate_live_ranges({"ranged_pairs": reversed_pairs}, 2, None, 0.05, tapes).failures == []
+    assert evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05, tapes).failures == []
+
+
+def test_mapped_pair_that_never_ranged_is_a_failure():
+    tapes = {frozenset((11, 22)): 0.50, frozenset((11, 33)): 0.40, frozenset((22, 44)): 0.60}
+    outcome = evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05, tapes)
+    assert any("22-44" in failure and "no live range" in failure for failure in outcome.failures)
+
+
+def test_per_pair_mapping_needs_exactly_two_node_ids_per_key():
+    with pytest.raises(ValueError):
+        evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05, {frozenset((11,)): 0.5})
+    with pytest.raises(ValueError):
+        evaluate_live_ranges({"ranged_pairs": TRIANGLE_RANGED_PAIRS}, 2, None, 0.05)
+
+
+def test_cli_pair_rows_map_device_names_to_node_id_keys():
+    node_ids = {"pixel7a": 11, "sm_a037f": 22}
+    mapping, failures = node_pair_tape_distances([("sm_a037f", "pixel7a", 0.5)], node_ids)
+    assert mapping == {frozenset((11, 22)): 0.5} and failures == []
+    mapping, failures = node_pair_tape_distances([("pixel7a", "pixel3a", 0.5)], node_ids)
+    assert mapping == {} and "pixel3a" in failures[0]
 
 
 def node_picture(node_ids):
