@@ -186,7 +186,8 @@ class CaptureSessionManager:
         # Mirror frame-sized chunks into a bounded session-local buffer so the
         # live rolling buffer can continue pruning normally.
         in_memory_bound_seconds = min(
-            max_duration_seconds, self._write_through_config.in_memory_capture_bound_seconds
+            max_duration_seconds + self._write_through_config.in_memory_capture_headroom_seconds,
+            self._write_through_config.in_memory_capture_bound_seconds,
         )
         record.capture_audio_buffer = await request.multi_sensor_buffer.start_capture(
             session_id,

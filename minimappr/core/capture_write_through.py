@@ -46,6 +46,12 @@ class CaptureWriteThroughConfig:
     # float32 is ~230 MB per node, the most a Pi-class host should pre-allocate.
     # Longer sessions render from the raw store (write-through must be on).
     in_memory_capture_bound_seconds: float = 300.0
+    # Mirror headroom past the session's wall-clock cap. The auto-stop lands
+    # up to a poll late and frames already in flight (ingest queue, packet
+    # timestamps ahead of server time) still arrive; without headroom a
+    # session stopped at its cap overflowed by ~0.4 s, was marked incomplete
+    # and, with no raw store (calibration), lost its whole capture.
+    in_memory_capture_headroom_seconds: float = 5.0
     # Wall-clock auto-stop check period; the stop lands at most this late.
     auto_stop_poll_interval_seconds: float = 0.5
     # Writer close (drain queue + finalize RF64 headers). A 10 s queue of
@@ -58,6 +64,7 @@ class CaptureWriteThroughConfig:
     def __post_init__(self) -> None:
         for name in (
             "in_memory_capture_bound_seconds",
+            "in_memory_capture_headroom_seconds",
             "auto_stop_poll_interval_seconds",
             "raw_store_close_timeout_seconds",
             "finished_session_memory_retention_seconds",

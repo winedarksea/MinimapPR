@@ -342,3 +342,26 @@ async def test_finished_sessions_leave_the_in_memory_map_after_retention(tmp_pat
     now_ns[0] += 11 * 1_000_000_000
     assert manager.list_sessions() == []
     assert manager.get(record.session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_session_stopped_at_its_cap_keeps_frames_that_land_just_past_it(tmp_path):
+    """Live 2026-12-07: a 120 s calibration session (no raw store) auto-stopped at
+    its cap with ~0.4 s of frames still in flight; the mirror sized exactly to
+    the cap overflowed, the session failed and the whole capture was lost."""
+    cap_seconds = 10.0
+    in_flight_seconds = 0.5
+    manager = CaptureSessionManager(
+        write_through_config=CaptureWriteThroughConfig(in_memory_capture_bound_seconds=300.0),
+        object_recording_config_provider=functools.partial(
+            _object_recording_config, tmp_path, max_duration_seconds=cap_seconds, write_through=False
+        ),
+    )
+    record = await manager.start(_request(tmp_path, max_duration_seconds=cap_seconds))
+    assert record.state is CaptureState.RECORDING
+    capture_buffer = record.capture_audio_buffer
+    rng = np.random.default_rng(5)
+    for frame_index in range(int(round((cap_seconds + in_flight_seconds) / FRAME_SECONDS))):
+        _append_frame(capture_buffer, frame_index, _pcm16_exact_frame(rng))
+    assert capture_buffer.in_memory_completeness().complete
+    await manager.stop(record.session_id)
