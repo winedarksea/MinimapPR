@@ -41,7 +41,7 @@ from minimappr.core.ingest_trigger_funnel_counters import (
 )
 from minimappr.core.ingest_same_event_gate import IngestTrigger, SameEventTriggerGate, default_same_event_gate
 from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
-from minimappr.core.localization_sensor_participation import (
+from minimappr.core.sensor_level_tracker import (
     FrameChannelLevels,
     SensorLevelTracker,
     measure_frame_channel_levels,
@@ -428,12 +428,15 @@ class IngestProcessor:
         *,
         storage_batch_ctx,
         decoded_audio: np.ndarray | None = None,
+        decoded_full_scale: float = 1.0,
     ) -> IngestResult:
         """Decode, preprocess, persist observations, and evaluate trigger.
 
         Returns an ``IngestResult`` containing the response to send back to the
         node, along with trigger metadata if the frame qualified for downstream
-        processing.
+        processing. ``decoded_full_scale`` is the magnitude a full-scale sample
+        decodes to (1 for pcm16le JSON / legacy binary; 2^-shift for a
+        gain-shifted wire format), for clipping detection.
         """
         frame = request.frame
         raw_node = request.node
@@ -684,7 +687,7 @@ class IngestProcessor:
         # not catastrophic, but worth keeping off the event loop alongside the
         # other to_thread'd hot-path numpy work.
         frame_energy, frame_peak_short_block_rms, frame_channel_levels = await asyncio.to_thread(
-            self._frame_trigger_levels, audio, processed, frame.sample_rate_hz
+            self._frame_trigger_levels, audio, processed, frame.sample_rate_hz, decoded_full_scale
         )
         await self._publish_audio_summary_if_due(
             node_id=normalized_node.id,
@@ -744,7 +747,6 @@ class IngestProcessor:
             self._sensor_level_tracker.observe_frame(
                 sensor_ids=runtime.sensor_ids,
                 channel_levels=frame_channel_levels,
-                frame_seconds=processed.shape[1] / frame.sample_rate_hz,
                 frame_end_ns=buf_end_ns,
             )
         # Read before the frame moves the floor: the state this frame is judged under.
@@ -869,7 +871,7 @@ class IngestProcessor:
         )
 
     def _frame_trigger_levels(
-        self, raw_audio: np.ndarray, processed: np.ndarray, sample_rate_hz: int
+        self, raw_audio: np.ndarray, processed: np.ndarray, sample_rate_hz: int, decoded_full_scale: float
     ) -> tuple[float, float | None, FrameChannelLevels | None]:
         """Strongest-channel frame RMS, the loudest short block when that
         candidate is on, and per-channel levels when the sensor level tracker is."""
@@ -878,7 +880,11 @@ class IngestProcessor:
             None
             if self._sensor_level_tracker is None
             else measure_frame_channel_levels(
-                raw_audio, processed, self._sensor_level_tracker.config.clipping_full_scale_fraction
+                raw_audio,
+                processed,
+                sample_rate_hz=sample_rate_hz,
+                block_seconds=self._sensor_level_tracker.config.event_block_seconds,
+                clipping_level=self._sensor_level_tracker.config.clipping_full_scale_fraction * decoded_full_scale,
             )
         )
         if self._relative_trigger_short_block_seconds is None:

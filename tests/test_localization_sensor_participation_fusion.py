@@ -57,20 +57,20 @@ class _TierRecordingLocalizer:
         return self._result(sensor_windows)
 
 
-def _node() -> NodeSpec:
+def _node(boot_count: int = 1) -> NodeSpec:
     return NodeSpec(
         id=NODE_ID,
         node_type=NodeType.SIRITH_TETRA,
         position_m=(0.0, 0.0, 1.0),
         sensor_offsets_m=[(-0.05, -0.03, 0.0), (0.05, -0.03, 0.0), (0.0, 0.0, 0.07), (0.0, 0.06, 0.0)],
         capabilities=["audio"],
-        metadata={},
+        metadata={"boot_count": boot_count},
     )
 
 
-def _request(channels_first: np.ndarray, frame_index: int) -> IngestFrameRequest:
+def _request(channels_first: np.ndarray, frame_index: int, *, boot_count: int = 1) -> IngestFrameRequest:
     return IngestFrameRequest(
-        node=_node(),
+        node=_node(boot_count),
         frame={
             "start_time_ns": START_NS + frame_index * FRAME_NS,
             "sample_rate_hz": SAMPLE_RATE_HZ,
@@ -83,7 +83,7 @@ def _request(channels_first: np.ndarray, frame_index: int) -> IngestFrameRequest
     )
 
 
-async def _solve_after_event(tmp_path: Path, channel_gains: tuple[float, ...], *, event_rms: float = EVENT_RMS, **overrides):
+def _settings(tmp_path: Path, **overrides) -> Settings:
     settings = Settings(
         db_path=tmp_path / "participation.db",
         snippet_dir=tmp_path / "snippets",
@@ -98,6 +98,10 @@ async def _solve_after_event(tmp_path: Path, channel_gains: tuple[float, ...], *
         **overrides,
     )
     settings.snippet_dir.mkdir(parents=True, exist_ok=True)
+    return settings
+
+
+async def _fusion(settings: Settings):
     storage = Storage(settings.db_path)
     await storage.initialize()
     registry = NodeRegistry()
@@ -115,6 +119,18 @@ async def _solve_after_event(tmp_path: Path, channel_gains: tuple[float, ...], *
         coordinate_frame=LocalCoordinateFrame(origin=GeoPoint(lat=37.0, lon=-122.0, alt_m=0.0), mode="flat"),
         zone_matcher=ZoneMatcher(storage=storage),
     )
+    return fusion, storage, registry, buffer, localizer
+
+
+async def _solve_after_event(
+    tmp_path: Path,
+    channel_gains: tuple[float, ...],
+    *,
+    event_rms: float = EVENT_RMS,
+    clipped_channels: tuple[int, ...] = (),
+    **overrides,
+):
+    fusion, storage, registry, buffer, localizer = await _fusion(_settings(tmp_path, **overrides))
     try:
         rng = np.random.default_rng(7)
         for frame_index in range(WARMUP_FRAMES):
@@ -123,6 +139,9 @@ async def _solve_after_event(tmp_path: Path, channel_gains: tuple[float, ...], *
         event_frame = rng.normal(0.0, NOISE_RMS, size=(4, FRAME_SAMPLES))
         for channel_index, gain in enumerate(channel_gains):
             event_frame[channel_index] += gain * source
+        for channel_index in clipped_channels:
+            # Overdriven capsule: a quarter of the frame pinned at the rail.
+            event_frame[channel_index, : FRAME_SAMPLES // 4] = 1.0
         await fusion.ingest(_request(event_frame, WARMUP_FRAMES))
 
         sensor_ids = sorted(await registry.solve_sensor_positions(NODE_ID))
@@ -178,3 +197,66 @@ async def test_faint_far_event_under_the_array_bar_reaches_full_3d(tmp_path: Pat
     )
 
     assert localizer.calls == [("full_3d", sensor_ids)]
+
+
+@pytest.mark.asyncio
+async def test_a_channel_clipping_alone_leaves_the_solve(tmp_path: Path) -> None:
+    _product, localizer, sensor_ids, metrics = await _solve_after_event(
+        tmp_path, (1.0, 1.0, WEAK_GAIN, 1.0), clipped_channels=(1,)
+    )
+
+    assert localizer.calls == [("2d", [sensor_ids[0], sensor_ids[2], sensor_ids[3]])]
+    assert metrics.localization_sensor_clipping_excluded_count == 1
+
+
+@pytest.mark.asyncio
+async def test_under_selection_fallback_does_not_readmit_the_clipping_channel(tmp_path: Path) -> None:
+    """The review repro: ch1 clips (loudest), ch2 dead. Only ch0/ch3 pass, the
+    fallback tops up to three from the clean channels, never ch1."""
+    _product, localizer, sensor_ids, metrics = await _solve_after_event(
+        tmp_path, (1.0, 1.0, 0.0, 1.0), clipped_channels=(1,)
+    )
+
+    assert localizer.calls == [("2d", [sensor_ids[0], sensor_ids[2], sensor_ids[3]])]
+    assert metrics.localization_sensor_clipping_excluded_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_node_reset_through_ingest_clears_its_channel_floors(tmp_path: Path) -> None:
+    fusion, storage, registry, _buffer, _localizer = await _fusion(_settings(tmp_path))
+    try:
+        rng = np.random.default_rng(9)
+        for frame_index in range(WARMUP_FRAMES):
+            await fusion.ingest(_request(rng.normal(0.0, NOISE_RMS, size=(4, FRAME_SAMPLES)), frame_index))
+        sensor_ids = sorted(await registry.solve_sensor_positions(NODE_ID))
+        tracker = fusion._sensor_level_tracker
+        assert all(tracker.noise_reference(sensor_id) is not None for sensor_id in sensor_ids)
+
+        # A reboot (new boot session): the floors restart from this frame.
+        await fusion.ingest(
+            _request(rng.normal(0.0, NOISE_RMS, size=(4, FRAME_SAMPLES)), WARMUP_FRAMES, boot_count=2)
+        )
+
+        assert all(tracker.noise_reference(sensor_id) is None for sensor_id in sensor_ids)
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_gain_shifted_binary_frames_detect_clipping_at_their_own_full_scale(tmp_path: Path) -> None:
+    """Wire sample mode 1 (gain shift 4) decodes full scale to 1/16."""
+    full_scale = 2.0**-4
+    fusion, storage, registry, buffer, _localizer = await _fusion(_settings(tmp_path))
+    try:
+        rng = np.random.default_rng(10)
+        frame = rng.normal(0.0, NOISE_RMS * full_scale, size=(4, FRAME_SAMPLES)).astype(np.float32)
+        frame[1, : FRAME_SAMPLES // 4] = full_scale
+        await fusion.ingest_decoded(_request(frame, 0), frame, decoded_full_scale=full_scale)
+        sensor_ids = sorted(await registry.solve_sensor_positions(NODE_ID))
+        end_ns = await buffer.sensor_end_time_ns(sensor_ids[0])
+
+        tracker = fusion._sensor_level_tracker
+        assert tracker.clipped_within(sensor_ids[1], end_ns - FRAME_NS, end_ns)
+        assert not tracker.clipped_within(sensor_ids[0], end_ns - FRAME_NS, end_ns)
+    finally:
+        await storage.close()

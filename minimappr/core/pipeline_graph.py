@@ -747,7 +747,9 @@ _EVENT_SPAN_GEOMETRY_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
 _SENSOR_PARTICIPATION_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Keep channels over own floor", "localization_sensor_own_floor_gate_enabled", ""),
     ("Channel event SNR", "localization_sensor_event_snr_db", " dB"),
+    ("Channel fluctuation allowance", "localization_sensor_noise_fluctuation_multiplier", " x"),
     ("Channel event block", "localization_sensor_event_block_seconds", " s"),
+    ("Sibling event anchor radius", "localization_sensor_event_anchor_radius_blocks", " blocks"),
     ("Channel floor rise", "localization_sensor_noise_floor_rise_seconds", " s"),
     ("Channel floor fall", "localization_sensor_noise_floor_fall_seconds", " s"),
     ("Channel floor warm-up", "localization_sensor_noise_floor_warmup_seconds", " s"),

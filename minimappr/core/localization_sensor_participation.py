@@ -9,221 +9,89 @@ tetra's apex mic sat 7-21 dB down in every band yet stayed coherent ~0.7 above
 full_3d tier to 2d on three mics. TDOA needs the event's *timing* on a
 channel, which is a property of the channel's own SNR, not of its gain.
 
-So each channel is also judged against its OWN noise floor: a channel whose
-loudest short block in the solve window stands ``event_snr_db`` over the floor
-it has shown at ingest carries the event and is kept, however quiet it is in
-absolute terms. Event SNR is gain-invariant, so no per-channel gain
-normalisation is needed (a learned gain cannot tell a weak capsule from a
-dead one at a quiet site: both just read low).
+Own-floor admission. A channel is also kept when, at the blocks where its
+node SIBLINGS show the event, its own block level clears its own admission bar
+(``core/sensor_level_tracker.py``: floor + ``event_snr_db`` + fluctuation
+allowance). Event SNR is gain-invariant, so no per-channel gain normalisation
+is needed (a learned gain cannot tell a weak capsule from a dead one at a quiet
+site: both just read low).
 
-- OR, not replace: a channel that clears the legacy bar is still kept. A loud
-  source that lasts past the floor's rise time (a hovering drone) lifts every
-  floor into itself; the legacy bar keeps those solves at full strength. So
-  this gate only ever adds channels, never newly blocks a faint far event.
-- A dead channel (noise floor only, or digital silence) shows no excess over
-  its own floor, so it is not admitted by this path.
-- Clipping is a channel fault only when a sibling on the same node is NOT
-  clipping in the window (overdriven capsule, stuck rail): that channel is
-  excluded. When every channel of a node clips, the source is just loud and
-  close (the 1 m end of the range); clipped onsets still time consistently
-  across the array, so dropping them all would only push close-range solves
-  down a tier. Clipping is measured on the raw decoded samples at ingest,
-  before preprocessing gain/filters move full scale.
+Why leave-one-out anchoring, not "the channel's loudest block in the window":
+the max over N blocks of a noise-only channel grows with N, so a window-wide
+peak test admits more noise-only channels the longer the window (cross-node
+spans are seconds long). Here the anchor is the block where the siblings'
+floor-normalised energy peaks, and the channel is read only on the anchor
+block +- ``event_anchor_radius_blocks`` (one block absorbs an intra-node delay
+straddling a block edge). A noise-only channel's own noise is independent of
+its siblings' (self-noise is uncorrelated across capsules), so it is tested on
+a fixed handful of blocks whatever the window length. A weak but live channel
+carries the event exactly where its siblings do. Ambience that is correlated
+across a node's capsules (a gust) can admit a live channel during that gust; it
+is then a working mic hearing the same field, which is what TDOA needs.
+
+- OR with the legacy bar for admission: a loud source that lasts past the
+  floor's rise time (a hovering drone) lifts every floor into itself; the
+  legacy bar keeps those channels. So admission never newly blocks an event,
+  faint far ones included.
+- The one deliberate exclusion: a channel clipping while a sibling on the same
+  node is not (overdriven capsule, stuck rail) leaves the solve even when the
+  legacy bar or the under-selection fallback would keep it. When every channel
+  of a node clips, the source is just loud and close (the 1 m end of the
+  range): clipped onsets still time consistently across the array, so dropping
+  them all would only push close-range solves down a tier. Clipping needs no
+  noise floor, so it applies from a node's first frame (unlike admission).
+- A dead channel (self-noise only, or digital silence) shows no excess at its
+  siblings' event blocks, so it is not admitted by this path.
 - No floor yet (cold start, just after a node reset, replays that write the
-  buffer directly): only the legacy bar applies, exactly as before.
+  buffer directly) or no sibling with a floor: only the legacy bar admits.
 
-The floor follows each channel's ingest frame RMS in dB with the asymmetric
-one-pole of ``ingest_relative_trigger.py`` (fast fall into quiet gaps, slow
-rise), per sensor instead of per node. O(1) per channel per frame; the level
-measurement is one numpy pass over the frame, run in the ingest's existing
-worker thread. The Rust sidecar has no per-sensor selection at all (it solves
-every covered sensor), so this has no sidecar twin.
+The Rust sidecar has no per-sensor selection at all (it solves every covered
+sensor), so this has no sidecar twin. Pure function of a tracker snapshot:
+the solve runs it in a worker thread (O(window) numpy per sensor; 24 sensors x
+6 s at 48 kHz measured ~30 ms, too long for the event loop the ingest shares).
 """
 
 from __future__ import annotations
 
-import math
-from collections import OrderedDict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
 
-# Not ingest_relative_trigger's peak_short_block_rms: that module imports
-# minimappr.config, which imports this one (via sensor_participation_settings).
-from minimappr.core.short_block_excess_decision import level_db, one_pole_smoothing, rms_from_db
+from minimappr.core.sensor_level_tracker import ChannelNoiseReference, SensorLevelSnapshot, block_sample_count
 
-# Least-recently-heard sensor states are evicted beyond this (memory bound only;
-# far above any real deployment's sensor count).
-MAX_TRACKED_SENSOR_LEVELS = 4096
+_DECIBELS_PER_POWER_DECADE = 10.0
 
 
-@dataclass(frozen=True, slots=True)
-class SensorParticipationConfig:
-    """Settings: ``localization_sensor_*`` (core/sensor_participation_settings.py)."""
-
-    own_floor_gate_enabled: bool
-    event_snr_db: float
-    event_block_seconds: float
-    noise_floor_rise_seconds: float
-    noise_floor_fall_seconds: float
-    noise_floor_warmup_seconds: float
-    noise_floor_minimum_rms: float
-    clipping_full_scale_fraction: float
-    clipping_sample_fraction: float
-
-
-@dataclass(frozen=True, slots=True)
-class FrameChannelLevels:
-    """One ingest frame, per channel: processed RMS and the raw clipped-sample fraction."""
-
-    processed_rms: tuple[float, ...]
-    raw_clipped_sample_fraction: tuple[float, ...]
-
-
-def measure_frame_channel_levels(
-    raw_channels_first: np.ndarray,
-    processed_channels_first: np.ndarray,
-    clipping_full_scale_fraction: float,
-) -> FrameChannelLevels:
-    """Per-channel levels of one frame. RMS is read on the processed samples
-    (the domain the solve windows are buffered in); clipping on the raw decoded
-    samples, whose full scale is +-1 regardless of preprocessing gain."""
-    if processed_channels_first.ndim != 2 or raw_channels_first.ndim != 2:
-        raise ValueError("Expected channels-first arrays")
-    if processed_channels_first.shape[1] == 0:
-        channel_count = processed_channels_first.shape[0]
-        return FrameChannelLevels((0.0,) * channel_count, (0.0,) * channel_count)
-    processed_rms = np.sqrt(np.mean(np.square(processed_channels_first, dtype=np.float64), axis=1))
-    clipped_counts = np.count_nonzero(np.abs(raw_channels_first) >= clipping_full_scale_fraction, axis=1)
-    clipped_fraction = clipped_counts / float(max(raw_channels_first.shape[1], 1))
-    return FrameChannelLevels(
-        processed_rms=tuple(float(value) for value in processed_rms),
-        raw_clipped_sample_fraction=tuple(float(value) for value in clipped_fraction),
-    )
-
-
-def peak_block_rms(samples: np.ndarray, sample_rate_hz: float, block_seconds: float) -> float:
-    """Loudest non-overlapping ``block_seconds`` block RMS of one channel (a
-    remainder is covered by one tail block ending at the last sample, so every
-    block has full length); a window no longer than a block yields its RMS."""
+def window_block_mean_squares(samples: np.ndarray, block_samples: int) -> np.ndarray:
+    """Mean square of each non-overlapping block from sample 0; a remainder is
+    covered by one tail block ending at the last sample (overlapping its
+    neighbour) so every block has full length and the same noise variance.
+    A window no longer than one block is one block."""
     squared = np.square(np.asarray(samples, dtype=np.float64))
     sample_count = squared.size
     if sample_count == 0:
-        return 0.0
-    # floor(x + 0.5): the same block length ingest_relative_trigger.short_block_samples yields.
-    block_samples = max(1, int(math.floor(block_seconds * sample_rate_hz + 0.5)))
+        return np.zeros(0)
     if block_samples >= sample_count:
-        return math.sqrt(float(squared.mean()))
+        return np.array([float(squared.mean())])
     full_block_count = sample_count // block_samples
-    peak_mean_square = float(squared[: full_block_count * block_samples].reshape(full_block_count, block_samples).mean(axis=1).max())
+    mean_squares = squared[: full_block_count * block_samples].reshape(full_block_count, block_samples).mean(axis=1)
     if sample_count % block_samples:
-        peak_mean_square = max(peak_mean_square, float(squared[sample_count - block_samples :].mean()))
-    return math.sqrt(peak_mean_square)
-
-
-@dataclass(slots=True)
-class _SensorLevelState:
-    floor_db: float
-    observed_seconds: float
-    # Latest run of clipped frames on the buffer timeline (contiguous frames merge).
-    clipped_start_ns: int | None = None
-    clipped_end_ns: int | None = None
-
-
-class SensorLevelTracker:
-    """Per-sensor noise floor and recent clipping, fed once per ingest frame."""
-
-    def __init__(self, config: SensorParticipationConfig) -> None:
-        self._config = config
-        self._state_by_sensor: OrderedDict[str, _SensorLevelState] = OrderedDict()
-
-    @property
-    def config(self) -> SensorParticipationConfig:
-        return self._config
-
-    def tracked_sensor_count(self) -> int:
-        return len(self._state_by_sensor)
-
-    def forget_sensors(self, sensor_ids: Iterable[str]) -> None:
-        """Drop the sensors' state (node reboot or stream gap: gains may have changed)."""
-        for sensor_id in sensor_ids:
-            self._state_by_sensor.pop(sensor_id, None)
-
-    def observe_frame(
-        self,
-        *,
-        sensor_ids: Sequence[str],
-        channel_levels: FrameChannelLevels,
-        frame_seconds: float,
-        frame_end_ns: int | None,
-    ) -> None:
-        """Fold one frame into each channel's floor and clipping record.
-
-        ``frame_end_ns`` is the frame's end on the buffer timeline (the one
-        solve windows are cut on); None records levels but cannot place a clip.
-        """
-        if not math.isfinite(frame_seconds) or frame_seconds <= 0.0:
-            return
-        config = self._config
-        frame_duration_ns = int(round(frame_seconds * 1_000_000_000))
-        for channel_index, sensor_id in enumerate(sensor_ids):
-            if channel_index >= len(channel_levels.processed_rms):
-                break
-            channel_rms = channel_levels.processed_rms[channel_index]
-            state = self._state_by_sensor.get(sensor_id)
-            # Digital silence (a dropout, a zero-filled frame) is not ambience:
-            # letting it pull the floor down would make the next noise-only
-            # frames read as a large "event" for a full rise time.
-            if math.isfinite(channel_rms) and channel_rms > config.noise_floor_minimum_rms:
-                frame_level_db = level_db(channel_rms, config.noise_floor_minimum_rms)
-                if state is None:
-                    state = _SensorLevelState(floor_db=frame_level_db, observed_seconds=frame_seconds)
-                    self._state_by_sensor[sensor_id] = state
-                    if len(self._state_by_sensor) > MAX_TRACKED_SENSOR_LEVELS:
-                        self._state_by_sensor.popitem(last=False)
-                else:
-                    excess_db = frame_level_db - state.floor_db
-                    time_constant_seconds = (
-                        config.noise_floor_fall_seconds if excess_db < 0.0 else config.noise_floor_rise_seconds
-                    )
-                    state.floor_db += one_pole_smoothing(frame_seconds, time_constant_seconds) * excess_db
-                    state.observed_seconds += frame_seconds
-                    self._state_by_sensor.move_to_end(sensor_id)
-            if state is None or frame_end_ns is None:
-                continue
-            if channel_levels.raw_clipped_sample_fraction[channel_index] >= config.clipping_sample_fraction:
-                frame_start_ns = frame_end_ns - frame_duration_ns
-                if state.clipped_end_ns is not None and frame_start_ns <= state.clipped_end_ns + frame_duration_ns:
-                    state.clipped_end_ns = max(state.clipped_end_ns, frame_end_ns)
-                else:
-                    state.clipped_start_ns = frame_start_ns
-                    state.clipped_end_ns = frame_end_ns
-
-    def floor_rms(self, sensor_id: str) -> float | None:
-        """The channel's floor, or None until it has ``noise_floor_warmup_seconds`` of frames."""
-        state = self._state_by_sensor.get(sensor_id)
-        if state is None or state.observed_seconds < self._config.noise_floor_warmup_seconds:
-            return None
-        return rms_from_db(state.floor_db)
-
-    def clipped_within(self, sensor_id: str, start_ns: int, end_ns: int) -> bool:
-        """True when the channel's latest clipped run overlaps ``[start_ns, end_ns]``."""
-        state = self._state_by_sensor.get(sensor_id)
-        if state is None or state.clipped_start_ns is None or state.clipped_end_ns is None:
-            return False
-        return state.clipped_start_ns <= end_ns and state.clipped_end_ns >= start_ns
+        mean_squares = np.append(mean_squares, float(squared[sample_count - block_samples :].mean()))
+    return mean_squares
 
 
 @dataclass(frozen=True, slots=True)
 class SensorParticipationDecision:
     selected_ids: list[str]
-    # Kept only because they stood over their own floor (the legacy bar dropped them).
+    # Kept by the legacy bar or own-floor admission, before clipping exclusion.
+    gate_eligible_ids: tuple[str, ...]
+    # Kept only because they cleared their own bar (the legacy bar dropped them).
     own_floor_admitted_ids: tuple[str, ...]
-    # Clipping while a sibling on the same node was not.
-    clipping_excluded_ids: tuple[str, ...]
-    # Event SNR over the channel's own floor, for sensors with a warmed floor.
-    event_snr_db_by_sensor: dict[str, float]
+    # Every channel clipping while a sibling on its node was not (never solved).
+    clipping_fault_ids: frozenset[str]
+    # Excess over the channel's floor (dB) at its siblings' event blocks.
+    anchored_excess_db_by_sensor: dict[str, float]
 
 
 def select_participating_sensors(
@@ -232,98 +100,146 @@ def select_participating_sensors(
     windows: Mapping[str, np.ndarray],
     sample_rate_hz: int,
     absolute_threshold_rms: float,
-    level_tracker: SensorLevelTracker | None,
+    level_snapshot: SensorLevelSnapshot | None,
     sensor_node_ids: Mapping[str, str],
-    window_start_ns: int,
-    window_end_ns: int,
 ) -> SensorParticipationDecision:
-    """Sensors kept for the solve, in ``energies`` order.
-
-    Without a tracker (gate disabled) this is exactly the legacy bar.
-    """
+    """Gate decision, in ``energies`` order. Without a snapshot (gate disabled)
+    this is exactly the legacy bar."""
     legacy_selected = {sensor_id for sensor_id, energy in energies.items() if energy > absolute_threshold_rms}
-    if level_tracker is None:
+    if level_snapshot is None:
+        legacy_ids = [sensor_id for sensor_id in energies if sensor_id in legacy_selected]
         return SensorParticipationDecision(
-            selected_ids=[sensor_id for sensor_id in energies if sensor_id in legacy_selected],
+            selected_ids=legacy_ids,
+            gate_eligible_ids=tuple(legacy_ids),
             own_floor_admitted_ids=(),
-            clipping_excluded_ids=(),
-            event_snr_db_by_sensor={},
+            clipping_fault_ids=frozenset(),
+            anchored_excess_db_by_sensor={},
         )
-    config = level_tracker.config
-    event_snr_db_by_sensor: dict[str, float] = {}
-    own_floor_admitted: set[str] = set()
-    for sensor_id in energies:
-        floor_rms = level_tracker.floor_rms(sensor_id)
-        window = windows.get(sensor_id)
-        if floor_rms is None or window is None or window.size == 0:
-            continue
-        event_rms = peak_block_rms(window, float(sample_rate_hz), config.event_block_seconds)
-        event_snr_db = level_db(event_rms, config.noise_floor_minimum_rms) - level_db(
-            floor_rms, config.noise_floor_minimum_rms
-        )
-        event_snr_db_by_sensor[sensor_id] = event_snr_db
-        if event_rms > config.noise_floor_minimum_rms and event_snr_db >= config.event_snr_db:
-            own_floor_admitted.add(sensor_id)
-    clipping_excluded = _clipping_fault_sensor_ids(
-        sensor_ids=list(energies),
-        level_tracker=level_tracker,
-        sensor_node_ids=sensor_node_ids,
-        window_start_ns=window_start_ns,
-        window_end_ns=window_end_ns,
-    )
-    selected_ids = [
-        sensor_id
-        for sensor_id in energies
-        if (sensor_id in legacy_selected or sensor_id in own_floor_admitted) and sensor_id not in clipping_excluded
-    ]
-    return SensorParticipationDecision(
-        selected_ids=selected_ids,
-        own_floor_admitted_ids=tuple(
-            sensor_id for sensor_id in selected_ids if sensor_id in own_floor_admitted and sensor_id not in legacy_selected
-        ),
-        clipping_excluded_ids=tuple(
-            sensor_id
-            for sensor_id in energies
-            if sensor_id in clipping_excluded and (sensor_id in legacy_selected or sensor_id in own_floor_admitted)
-        ),
-        event_snr_db_by_sensor=event_snr_db_by_sensor,
-    )
-
-
-def _clipping_fault_sensor_ids(
-    *,
-    sensor_ids: list[str],
-    level_tracker: SensorLevelTracker,
-    sensor_node_ids: Mapping[str, str],
-    window_start_ns: int,
-    window_end_ns: int,
-) -> set[str]:
-    """Clipping sensors with an unclipped sibling on the same node (see module doc).
-    A sensor with no known node has no sibling to compare with and is never judged."""
     sensors_by_node: dict[str, list[str]] = {}
-    for sensor_id in sensor_ids:
+    for sensor_id in energies:
         node_id = sensor_node_ids.get(sensor_id)
         if node_id is not None:
             sensors_by_node.setdefault(node_id, []).append(sensor_id)
-    excluded: set[str] = set()
+    anchored_excess_db_by_sensor: dict[str, float] = {}
+    own_floor_admitted: set[str] = set()
     for node_sensor_ids in sensors_by_node.values():
-        clipped = {
-            sensor_id
-            for sensor_id in node_sensor_ids
-            if level_tracker.clipped_within(sensor_id, window_start_ns, window_end_ns)
-        }
-        if clipped and len(clipped) < len(node_sensor_ids):
-            excluded |= clipped
-    return excluded
+        for sensor_id, (excess_db, admission_excess_db) in _anchored_excess_db(
+            node_sensor_ids, windows, sample_rate_hz, level_snapshot
+        ).items():
+            anchored_excess_db_by_sensor[sensor_id] = excess_db
+            if excess_db >= admission_excess_db:
+                own_floor_admitted.add(sensor_id)
+    clipping_faults = frozenset(
+        sensor_id
+        for node_sensor_ids in sensors_by_node.values()
+        for sensor_id in _clipping_fault_sensor_ids(node_sensor_ids, level_snapshot.clipped_sensor_ids)
+    )
+    gate_eligible = [sensor_id for sensor_id in energies if sensor_id in legacy_selected or sensor_id in own_floor_admitted]
+    selected_ids = [sensor_id for sensor_id in gate_eligible if sensor_id not in clipping_faults]
+    return SensorParticipationDecision(
+        selected_ids=selected_ids,
+        gate_eligible_ids=tuple(gate_eligible),
+        own_floor_admitted_ids=tuple(
+            sensor_id for sensor_id in selected_ids if sensor_id in own_floor_admitted and sensor_id not in legacy_selected
+        ),
+        clipping_fault_ids=clipping_faults,
+        anchored_excess_db_by_sensor=anchored_excess_db_by_sensor,
+    )
+
+
+def finalize_solve_sensor_selection(
+    *,
+    decision: SensorParticipationDecision,
+    energies: Mapping[str, float],
+    reads_every_covered_sensor: bool,
+    minimum_sensor_count: int,
+) -> tuple[list[str], int]:
+    """The solve's sensors after the family override and the under-selection
+    fallback, neither of which may re-admit a clipping fault; and how many
+    faults that kept out (what the same rules would have chosen without the
+    clipping exclusion, minus what they chose)."""
+    clean_pool = [sensor_id for sensor_id in energies if sensor_id not in decision.clipping_fault_ids]
+    selected = _apply_override_and_fallback(
+        decision.selected_ids, clean_pool, energies, reads_every_covered_sensor, minimum_sensor_count
+    )
+    if not decision.clipping_fault_ids:
+        return selected, 0
+    without_exclusion = _apply_override_and_fallback(
+        list(decision.gate_eligible_ids), list(energies), energies, reads_every_covered_sensor, minimum_sensor_count
+    )
+    return selected, sum(1 for sensor_id in without_exclusion if sensor_id in decision.clipping_fault_ids)
+
+
+def _apply_override_and_fallback(
+    gate_selected: list[str],
+    pool: list[str],
+    energies: Mapping[str, float],
+    reads_every_covered_sensor: bool,
+    minimum_sensor_count: int,
+) -> list[str]:
+    # A sustained-narrowband solve keeps every covered sensor (its detector judged the call in band).
+    selected = list(pool) if reads_every_covered_sensor else list(gate_selected)
+    # Under-selection: keep the strongest sensors a localization attempt needs.
+    if len(selected) < minimum_sensor_count and len(pool) >= minimum_sensor_count:
+        selected = sorted(pool, key=lambda sensor_id: energies[sensor_id], reverse=True)[:minimum_sensor_count]
+    return selected
+
+
+def _anchored_excess_db(
+    node_sensor_ids: list[str],
+    windows: Mapping[str, np.ndarray],
+    sample_rate_hz: int,
+    level_snapshot: SensorLevelSnapshot,
+) -> dict[str, tuple[float, float]]:
+    """Per referenced channel: (best block excess over its floor within the
+    anchor +- radius, its admission excess); the anchor is its siblings'
+    floor-normalised energy peak."""
+    config = level_snapshot.config
+    block_samples = block_sample_count(float(sample_rate_hz), config.event_block_seconds)
+    reference_by_sensor: dict[str, ChannelNoiseReference] = {}
+    block_mean_squares_by_sensor: dict[str, np.ndarray] = {}
+    for sensor_id in node_sensor_ids:
+        reference = level_snapshot.noise_reference_by_sensor.get(sensor_id)
+        window = windows.get(sensor_id)
+        if reference is None or window is None or window.size == 0:
+            continue
+        reference_by_sensor[sensor_id] = reference
+        block_mean_squares_by_sensor[sensor_id] = window_block_mean_squares(window, block_samples)
+    if len(block_mean_squares_by_sensor) < 2:
+        return {}
+    block_count = min(mean_squares.size for mean_squares in block_mean_squares_by_sensor.values())
+    floor_normalised = {
+        sensor_id: mean_squares[:block_count]
+        / 10.0 ** (reference_by_sensor[sensor_id].floor_db / _DECIBELS_PER_POWER_DECADE)
+        for sensor_id, mean_squares in block_mean_squares_by_sensor.items()
+    }
+    node_total = np.sum(np.vstack(list(floor_normalised.values())), axis=0)
+    radius = max(0, int(config.event_anchor_radius_blocks))
+    minimum_mean_square = config.noise_floor_minimum_rms**2
+    anchored_excess_db: dict[str, tuple[float, float]] = {}
+    for sensor_id, own in floor_normalised.items():
+        anchor = int(np.argmax(node_total - own))
+        own_mean_squares = block_mean_squares_by_sensor[sensor_id][max(0, anchor - radius) : anchor + radius + 1]
+        best_mean_square = float(own_mean_squares.max())
+        if best_mean_square <= minimum_mean_square:
+            continue
+        reference = reference_by_sensor[sensor_id]
+        anchored_excess_db[sensor_id] = (
+            _DECIBELS_PER_POWER_DECADE * float(np.log10(best_mean_square)) - reference.floor_db,
+            reference.admission_excess_db,
+        )
+    return anchored_excess_db
+
+
+def _clipping_fault_sensor_ids(node_sensor_ids: list[str], clipped_sensor_ids: frozenset[str]) -> set[str]:
+    """Clipping channels of one node that has an unclipped channel too (see module doc)."""
+    clipped = {sensor_id for sensor_id in node_sensor_ids if sensor_id in clipped_sensor_ids}
+    return clipped if clipped and len(clipped) < len(node_sensor_ids) else set()
 
 
 __all__ = [
-    "MAX_TRACKED_SENSOR_LEVELS",
-    "FrameChannelLevels",
-    "SensorLevelTracker",
-    "SensorParticipationConfig",
     "SensorParticipationDecision",
-    "measure_frame_channel_levels",
-    "peak_block_rms",
+    "finalize_solve_sensor_selection",
     "select_participating_sensors",
+    "window_block_mean_squares",
 ]

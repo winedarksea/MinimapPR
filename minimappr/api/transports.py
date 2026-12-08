@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from minimappr.api.binary_ingest import BinaryIngestPayload
+from minimappr.api.binary_ingest_sections import decoded_full_scale_of
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.core.fusion_node import FusionNode
 from minimappr.interfaces import IngestTransport
@@ -112,7 +113,11 @@ class HttpIngestTransport(IngestTransport):
                 if decoded_audio is None:
                     frame_response = await self.deliver_frame(request)
                 else:
-                    frame_response = await self._fusion_node.ingest_decoded(request, decoded_audio)
+                    frame_response = await self._fusion_node.ingest_decoded(
+                        request,
+                        decoded_audio,
+                        decoded_full_scale=decoded_full_scale_of(getattr(buffered, "audio_sample_format", None)),
+                    )
             except ValueError as exc:
                 rejected_frames += 1
                 results.append(

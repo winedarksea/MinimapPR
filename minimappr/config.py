@@ -2088,8 +2088,14 @@ class Settings:
         sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_OWN_FLOOR_GATE_ENABLED
     )
     localization_sensor_event_snr_db: float = sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_EVENT_SNR_DB
+    localization_sensor_noise_fluctuation_multiplier: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_NOISE_FLUCTUATION_MULTIPLIER
+    )
     localization_sensor_event_block_seconds: float = (
         sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_EVENT_BLOCK_SECONDS
+    )
+    localization_sensor_event_anchor_radius_blocks: int = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_EVENT_ANCHOR_RADIUS_BLOCKS
     )
     localization_sensor_noise_floor_rise_seconds: float = (
         sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_NOISE_FLOOR_RISE_SECONDS

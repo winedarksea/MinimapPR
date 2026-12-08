@@ -35,6 +35,7 @@ from starlette.requests import ClientDisconnect
 from minimappr.effector_snapshot_retention import delete_node_with_snapshot_files
 from minimappr.api.transcript_live_relay import start_transcript_live_relay, stop_transcript_live_relay
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
+from minimappr.api.binary_ingest_sections import decoded_full_scale_of
 from minimappr.api.live import LiveEventHub
 from minimappr.api.live_event_relay import api_process_should_run_live_event_relay
 from minimappr.api.live_event_relay_stream import live_event_relay_router
@@ -2111,7 +2112,9 @@ async def _ingest_binary_impl(state, request: Request) -> StoreForwardIngestResp
                     frame=item.frame,
                     environment=item.environment,
                 )
-                resp = await state.fusion_node.ingest_decoded(req, item.decoded_audio)
+                resp = await state.fusion_node.ingest_decoded(
+                    req, item.decoded_audio, decoded_full_scale=decoded_full_scale_of(item.audio_sample_format)
+                )
                 results.append(StoreForwardBufferedFrameResponse(
                     sequence=item.frame.sequence,
                     start_time_ns=item.frame.start_time_ns,

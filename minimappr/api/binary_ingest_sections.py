@@ -61,6 +61,12 @@ class AudioSampleFormat:
         return bool(self.flags & AUDIO_SAMPLE_FORMAT_TPDF_DITHER_FLAG)
 
     @property
+    def decoded_full_scale(self) -> float:
+        """Magnitude a full-scale integer decodes to: the gain shift moves it to
+        2^-shift (legacy pcm16 and pcm24 decode to +-1)."""
+        return 2.0 ** -self.gain_shift_bits
+
+    @property
     def bytes_per_sample(self) -> int:
         return self.bits_per_sample // 8
 
@@ -89,6 +95,11 @@ class AudioSampleFormat:
 LEGACY_PCM16_AUDIO_SAMPLE_FORMAT = AudioSampleFormat(
     bits_per_sample=PCM16_BITS_PER_SAMPLE, gain_shift_bits=0, flags=0
 )
+
+
+def decoded_full_scale_of(sample_format: AudioSampleFormat | None) -> float:
+    """A frame's decoded full scale; no 0x0040 section is legacy pcm16 (+-1)."""
+    return (sample_format or LEGACY_PCM16_AUDIO_SAMPLE_FORMAT).decoded_full_scale
 
 
 def _packed_pcm24le_to_float32(raw_audio: bytes) -> np.ndarray:
