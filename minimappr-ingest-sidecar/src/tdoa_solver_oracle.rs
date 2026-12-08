@@ -15,6 +15,9 @@ use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{
     solve_cartesian_tdoa, CartesianRefinementEngine, CartesianTdoaSolveRequest,
     BEARING_OBSERVED_OBS_FACTOR_FLOOR, DEFAULT_FAR_FIELD_INITIAL_RANGE_M,
 };
+use minimappr_core::tdoa_solver::far_field_model_selection::{
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS, DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+};
 use minimappr_core::tdoa_solver::measurement_types::{
     AmplitudeRatioConstraint, BearingPrior, PairTdoaMeasurement, SpatialBearingConstraint,
 };
@@ -57,6 +60,14 @@ fn default_true() -> bool {
 fn default_obs_floor() -> f64 {
     BEARING_OBSERVED_OBS_FACTOR_FLOOR
 }
+// Absent keys take the Rust defaults while Python's `run_python_case` takes
+// its own: the goldens' default-keyed cases pin that both equal the live config.
+fn default_curvature_evidence_timing_floor_seconds() -> f64 {
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+}
+fn default_minimum_near_field_range_apertures() -> f64 {
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+}
 
 #[derive(Deserialize)]
 struct CartesianCaseInput {
@@ -81,6 +92,10 @@ struct CartesianCaseInput {
     radial_refinement_enabled: bool,
     #[serde(default = "default_obs_floor")]
     bearing_observed_obs_floor: f64,
+    #[serde(default = "default_curvature_evidence_timing_floor_seconds")]
+    curvature_evidence_timing_floor_seconds: f64,
+    #[serde(default = "default_minimum_near_field_range_apertures")]
+    minimum_near_field_range_apertures: f64,
 }
 
 #[derive(Deserialize)]
@@ -159,6 +174,8 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
         canopy_height_prior: None,
         refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
         node_position_uncertainty: None,
+        curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
+        minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
     };
     match solve_cartesian_tdoa(&request) {
         Ok(solve) => json!({

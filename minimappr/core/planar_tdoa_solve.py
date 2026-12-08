@@ -23,6 +23,8 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from minimappr.core.far_field_model_selection import (
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
     curvature_evidence_timing_noise_std_seconds,
     far_field_alternative_if_curvature_unsupported,
     sensor_array_aperture_m,
@@ -72,8 +74,8 @@ class CompactArrayModelSelection:
     """Inputs for the compact-array near-field collapse guard (see module doc)."""
 
     far_field_default_range_m: float = 50.0
-    curvature_evidence_timing_floor_seconds: float = 0.0
-    minimum_near_field_range_apertures: float = 0.0
+    curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+    minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
 
 
 def minimum_position_std_m(sound_speed_mps: float, sample_rate_hz: int, interpolation_factor: int) -> float:

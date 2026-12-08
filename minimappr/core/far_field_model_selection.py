@@ -38,9 +38,9 @@ the noise" and kept RANGE_REFINED. Callers pass the measured-jitter floor
 `minimum_near_field_range_apertures` of the centroid is replaced regardless:
 an exactly determined solve (3 mics in 2D, 4 in 3D) always has a zero-residual
 point near the array, which no residual comparison can tell from curvature.
-Defaults keep the legacy behaviour so the Rust port (minimappr-core
-`tdoa_solver/far_field_model_selection.rs`) stays in parity until it takes the
-same inputs.
+The defaults below are the live Settings defaults; the Rust port (minimappr-core
+`tdoa_solver/far_field_model_selection.rs`) carries the same constants and
+inputs (parity gate: `tests/test_tdoa_solver_cross_language_parity.py`).
 """
 
 from __future__ import annotations
@@ -62,6 +62,12 @@ CURVATURE_EVIDENCE_NOISE_MULTIPLIER = 1.0
 # keep the legacy answer and its low confidence. 0.5 m covers tetra nodes and
 # stereo phones with margin.
 COMPACT_ARRAY_MAX_APERTURE_M = 0.5
+# Settings `localization_curvature_evidence_timing_floor_seconds` default: the
+# measured live GCC-PHAT jitter floor (0 = legacy one-sample floor).
+DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS = 20.0e-6
+# Settings `localization_compact_array_minimum_near_field_range_apertures`
+# default (0 = off).
+DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES = 3.0
 
 
 @dataclass(frozen=True, slots=True)

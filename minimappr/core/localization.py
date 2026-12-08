@@ -19,6 +19,10 @@ from minimappr.core.cross_node_timing_trust import (
     cross_node_pair_admitted,
     trusted_reference_sensor,
 )
+from minimappr.core.far_field_model_selection import (
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+)
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.planar_tdoa_solve import (
     CompactArrayModelSelection,
@@ -233,8 +237,8 @@ class LocalizationEngine:
     # Compact-array collapse guard (far_field_model_selection.py): measured
     # GCC jitter floor the near-field curvature must beat, and the radius in
     # apertures inside which a compact-array fix is never believed. 0.0 = legacy.
-    curvature_evidence_timing_floor_seconds: float = 0.0
-    compact_array_minimum_near_field_range_apertures: float = 0.0
+    curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+    compact_array_minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
 
     def _compact_array_model_selection(self) -> CompactArrayModelSelection:
         return CompactArrayModelSelection(

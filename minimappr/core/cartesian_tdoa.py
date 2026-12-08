@@ -10,6 +10,8 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from minimappr.core.far_field_model_selection import (
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
     curvature_evidence_timing_noise_std_seconds,
     far_field_alternative_if_curvature_unsupported,
 )
@@ -244,8 +246,8 @@ def solve_cartesian_tdoa(
     far_field_max_range_m: float | None = None,
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR,
     node_position_uncertainty: NodePositionUncertainty | None = None,
-    curvature_evidence_timing_floor_seconds: float = 0.0,
-    minimum_near_field_range_apertures: float = 0.0,
+    curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
@@ -254,8 +256,9 @@ def solve_cartesian_tdoa(
     range search (``radial_range_refinement.py``); ``None`` leaves it unbounded.
     ``curvature_evidence_timing_floor_seconds`` and
     ``minimum_near_field_range_apertures`` tune the compact-array collapse guard
-    (``far_field_model_selection.py``); their 0.0 defaults are the legacy guard
-    the Rust port mirrors."""
+    (``far_field_model_selection.py``); their defaults are the live Settings
+    defaults, as in the Rust port's ``CartesianTdoaSolveRequest::with_defaults``
+    (0.0 for both restores the legacy guard)."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)

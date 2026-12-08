@@ -27,6 +27,10 @@ from minimappr.core.cartesian_tdoa import (
     localization_result_from_cartesian_solve,
     solve_cartesian_tdoa,
 )
+from minimappr.core.far_field_model_selection import (
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+)
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.subspace_bearing import BearingPrior
 from minimappr.core.pair_timing_uncertainty import (
@@ -158,8 +162,8 @@ def solve_localization_from_rust_tdoas(
     bearing_strength: float = 1.0,
     bearing_observed_obs_floor: float | None = None,
     node_position_uncertainty: NodePositionUncertainty | None = None,
-    curvature_evidence_timing_floor_seconds: float = 0.0,
-    minimum_near_field_range_apertures: float = 0.0,
+    curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
 
