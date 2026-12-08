@@ -120,3 +120,40 @@ async def test_a_frame_upsert_racing_an_override_swap_cannot_restore_the_old_geo
     await asyncio.gather(frame_upsert, override_swap)
 
     assert positions_match(await registry.sensor_positions(), FIXED_GEOMETRY)
+
+
+@pytest.mark.asyncio
+async def test_a_swapped_orientation_override_undoes_the_baked_heading_from_the_raw_report() -> None:
+    """Firmware-baked offsets are stored raw; the swap de-rotates them and a clear restores them."""
+    baked_heading_deg = 90.0
+    registry = NodeRegistry()
+    await registry.upsert(
+        tetra_node_spec(NODE_ID, position_m=NODE_POSITION_M, sensor_offsets_m=TETRA_SENSOR_OFFSETS_M),
+        last_seen_ns=1,
+        baked_heading_deg=baked_heading_deg,
+    )
+    baked_geometry = expected_sensor_positions(NODE_ID, NODE_POSITION_M, 0.0, TETRA_SENSOR_OFFSETS_M)
+    assert positions_match(await registry.sensor_positions(), baked_geometry)
+
+    await registry.load_overrides({NODE_ID: {"orientation": {"yaw_deg": 30.0}}})
+    # Body offsets are the baked ones rotated back by the baked heading; yaw 30 then applies.
+    assert positions_match(
+        await registry.sensor_positions(),
+        expected_sensor_positions(NODE_ID, NODE_POSITION_M, 30.0 - baked_heading_deg, TETRA_SENSOR_OFFSETS_M),
+    )
+
+    await registry.load_overrides({})
+    assert positions_match(await registry.sensor_positions(), baked_geometry)
+
+
+@pytest.mark.asyncio
+async def test_a_swapped_position_override_places_an_unplaced_node() -> None:
+    registry = await _registered_registry()
+    other_node_id = "other-node"
+    await registry.upsert(tetra_node_spec(other_node_id, position_m=(0.0, 0.0, 0.0)), last_seen_ns=1)
+    await registry.set_node_unplaced(NODE_ID, True)
+    assert not any(sensor_id.startswith(NODE_ID) for sensor_id in await registry.solve_sensor_positions(other_node_id))
+
+    await registry.load_overrides({NODE_ID: {"position_m": [1.0, 2.0, 0.5]}})
+
+    assert any(sensor_id.startswith(NODE_ID) for sensor_id in await registry.solve_sensor_positions(other_node_id))

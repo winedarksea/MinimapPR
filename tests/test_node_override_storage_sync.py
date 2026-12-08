@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from minimappr import main
+from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_override_storage_sync import NodeOverrideStorageSync
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.main import app
@@ -169,6 +170,26 @@ def test_api_patch_reaches_a_running_ingest_registry_without_restart(monkeypatch
         assert propagation_seconds < PROPAGATION_DEADLINE_SECONDS
     finally:
         ingest.stop()
+
+
+def test_a_yaw_only_patch_keeps_the_stored_pitch_and_roll(monkeypatch, tmp_path: Path) -> None:
+    db_path = tmp_path / "yaw-only.db"
+    _configure_role_env(monkeypatch, tmp_path, db_path, "api")
+    asyncio.run(_seed_node_row(db_path))
+    with TestClient(app) as client:
+        full = {"overrides": {"orientation": {"yaw_deg": 98.5, "pitch_deg": 3.0, "roll_deg": -2.0}}}
+        assert client.patch(f"/api/v1/nodes/{NODE_ID}", json=full).status_code == 200
+
+        response = client.patch(f"/api/v1/nodes/{NODE_ID}", json={"overrides": {"orientation": {"yaw_deg": 104.0}}})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["orientation"] == {"yaw_deg": 104.0, "pitch_deg": 3.0, "roll_deg": -2.0}
+
+
+def test_a_first_yaw_only_override_keeps_the_reported_pitch_and_roll() -> None:
+    merged = merged_orientation_override(None, {"yaw_deg": 0.0, "pitch_deg": 1.5, "roll_deg": 0.5}, {"yaw_deg": 104.0})
+
+    assert merged == {"yaw_deg": 104.0, "pitch_deg": 1.5, "roll_deg": 0.5}
 
 
 async def _task_names() -> set[str]:

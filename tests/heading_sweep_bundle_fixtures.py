@@ -53,6 +53,8 @@ def write_synthetic_bundle(
     *,
     channel_timing_error_s: np.ndarray | None = None,
     seed: int = 0,
+    reflection_gain: float = REFLECTION_GAIN,
+    pitch_deg: float = 0.0,
 ) -> Path:
     """A bundle directory whose one tetra hears the reference sweep from ``source_position_m``."""
     delays = true_arrival_delays_s(source_position_m)
@@ -75,7 +77,7 @@ def write_synthetic_bundle(
         arrivals = np.zeros(frequencies.shape[0], dtype=np.complex128)
         for start_s in SWEEP_STARTS_SECONDS:
             arrivals += np.exp(-2j * np.pi * frequencies * (start_s + delay_s))
-            arrivals += REFLECTION_GAIN * np.exp(-2j * np.pi * frequencies * (start_s + reflection_delay_s))
+            arrivals += reflection_gain * np.exp(-2j * np.pi * frequencies * (start_s + reflection_delay_s))
         channels.append(np.fft.irfft(sweep_spectrum * arrivals, fft_length)[:sample_count])
     audio = np.stack(channels, axis=1)
     audio *= PEAK_AMPLITUDE / np.abs(audio).max()
@@ -95,7 +97,7 @@ def write_synthetic_bundle(
                 "audio_file": audio_file,
                 "sample_rate_hz": BUNDLE_SAMPLE_RATE_HZ,
                 "sensor_offsets_m": [list(offset) for offset in TETRA_SENSOR_OFFSETS_M],
-                "orientation": {"yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0},
+                "orientation": {"yaw_deg": 0.0, "pitch_deg": pitch_deg, "roll_deg": 0.0},
             }
         ],
     }

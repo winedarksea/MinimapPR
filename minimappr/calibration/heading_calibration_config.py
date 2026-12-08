@@ -19,28 +19,45 @@ class SweepImpulseResponseConfig:
     sweep_detection_threshold_fraction: float = 0.3
     # Sweeps in the stimulus are 1.5 s apart; closer peaks are one sweep's sidelobes.
     minimum_sweep_separation_seconds: float = 0.4
-    # Audio kept before the matched-filter peak so the direct arrival is not cut.
-    pre_sweep_margin_seconds: float = 0.01
+    # Audio kept before the matched-filter peak. The channel-sum matched filter
+    # peaks on the loudest path, which can be a reflection arriving after the
+    # direct path, so the margin must exceed that delay plus the noise window.
+    pre_sweep_margin_seconds: float = 0.025
     # Room tail kept after the sweep in each deconvolution segment.
     impulse_response_tail_seconds: float = 0.25
     # Deconvolution band: below ~500 Hz the 5 cm array has no timing resolution
     # and the apex mic is weakest; above 10 kHz the phone speakers roll off.
     deconvolution_band_low_hz: float = 500.0
     deconvolution_band_high_hz: float = 10_000.0
+    # Tukey window over the pass band (1.0 = Hann). A brick-wall band gives each
+    # arrival sinc sidelobes at -13 dB that ring before it and pass for an
+    # earlier arrival; a Hann band keeps them under -31 dB, below the
+    # first-arrival threshold, at the cost of a wider main lobe.
+    deconvolution_band_tukey_alpha: float = 1.0
     # Tikhonov term as a fraction of the peak sweep power spectrum.
     deconvolution_regularization_fraction: float = 1e-3
     # Only the start of the impulse response can hold the direct path.
     impulse_response_search_seconds: float = 0.05
     # Frequency-domain upsampling of the impulse response (32 kHz x 16 = 2 µs grid).
     upsample_factor: int = 16
-    # A channel's direct arrival is its first sample reaching this fraction of
-    # that channel's impulse-response peak: the FIRST strong arrival, not the
-    # strongest, since a reflection off a wall can be louder than the direct path.
-    first_arrival_fraction_of_peak: float = 0.5
+    # The direct arrival is the FIRST significant arrival, not the strongest: a
+    # reflection can be 5-13 dB louder than a weak direct path (bench 7a). A
+    # channel's first arrival is where its impulse response first exceeds
+    # max(noise_floor_factor x its pre-arrival RMS, minimum_fraction x its peak),
+    # refined to the local peak just after that crossing.
+    # Leading stretch of the impulse response (before any arrival) whose RMS is
+    # the noise floor; it must end before the earliest direct arrival.
+    first_arrival_noise_floor_window_seconds: float = 0.005
+    first_arrival_noise_floor_factor: float = 10.0
+    # Floor on the threshold relative to the channel's peak (-26 dB): reflections
+    # up to ~26 dB over the direct path still leave the direct path detectable.
+    first_arrival_minimum_fraction_of_peak: float = 0.05
+    # After the crossing, the arrival is the largest sample within this span.
+    first_arrival_peak_search_seconds: float = 0.2e-3
     # Half width of the window around the first arrival that is cross-correlated
     # between mics: wide enough for every mic's direct arrival (a 5 cm array
     # spans ±150 µs), short enough to exclude the first reflection.
-    direct_path_gate_half_width_seconds: float = 0.25e-3
+    direct_path_gate_half_width_seconds: float = 0.4e-3
     direct_path_gate_tukey_alpha: float = 0.4
 
 
@@ -62,6 +79,16 @@ class HeadingFitConfig:
     maximum_source_fit_rms_microseconds: float = 5.0
     # Sources needing fewer clean sweeps than this are rejected.
     minimum_sweeps_per_source: int = 1
+    # A yaw is only trusted (``consistent``, ``--apply``) when this many sources
+    # agree on it: one source fits itself perfectly at some yaw even when its
+    # timing is a reflection's, so a single source cannot check itself.
+    minimum_sources_for_consistency: int = 2
+    # A source whose own-fit yaw differs from the joint yaw of the OTHER sources
+    # by more than this disagrees: a mistimed source (reflection picked) still
+    # fits itself well with yaw and elevation free, so only agreement catches it.
+    # Bench sources agree within ~4 deg (2026-12-07 round 3); a mispicked
+    # reflection moves a source's own yaw by 10+ deg.
+    maximum_yaw_disagreement_deg: float = 5.0
 
 
 @dataclass(frozen=True, slots=True)

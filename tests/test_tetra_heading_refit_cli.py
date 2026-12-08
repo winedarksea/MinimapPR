@@ -43,7 +43,8 @@ def synthetic_cli_arguments(tmp_path: Path) -> list[str]:
 class _FakeNodeServer:
     """GET/PATCH /api/v1/nodes/{id} on 127.0.0.1, recording PATCH bodies."""
 
-    def __init__(self, sensor_offsets_m: list) -> None:
+    def __init__(self, sensor_offsets_m: list, orientation: dict | None = None) -> None:
+        orientation = orientation or {"yaw_deg": 98.5, "pitch_deg": 0.0, "roll_deg": 0.0}
         self.patches: list[dict] = []
         fake = self
 
@@ -60,7 +61,7 @@ class _FakeNodeServer:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
-                self._reply({"id": SYNTHETIC_NODE_ID, "sensor_offsets_m": sensor_offsets_m})
+                self._reply({"id": SYNTHETIC_NODE_ID, "sensor_offsets_m": sensor_offsets_m, "orientation": orientation})
 
             def do_PATCH(self) -> None:
                 length = int(self.headers["Content-Length"])
@@ -113,6 +114,27 @@ def test_apply_patches_the_yaw_with_the_fitted_pitch_and_roll(synthetic_cli_argu
     assert orientation["yaw_deg"] == round(orientation["yaw_deg"], 1)
     assert (orientation["pitch_deg"], orientation["roll_deg"]) == (0.0, 0.0)
     assert "sensor_offsets_m" not in patch["body"]["overrides"]
+
+
+def test_a_single_source_exits_unverified(synthetic_cli_arguments, capsys) -> None:
+    single_source_arguments = synthetic_cli_arguments[:6]  # --reference + the first --source
+    exit_code = tetra_heading_refit.main([*single_source_arguments, "--apply"])
+
+    assert exit_code == tetra_heading_refit.EXIT_NO_CONSISTENT_YAW
+    assert "UNVERIFIED" in capsys.readouterr().out
+
+
+def test_apply_refuses_to_overwrite_a_different_server_pitch_and_roll(synthetic_cli_arguments) -> None:
+    tilted = {"yaw_deg": 98.5, "pitch_deg": 2.0, "roll_deg": -1.0}
+    with _FakeNodeServer([list(offset) for offset in TETRA_SENSOR_OFFSETS_M], tilted) as server:
+        refused = tetra_heading_refit.main([*synthetic_cli_arguments, "--apply", "--server-url", server.url])
+        forced = tetra_heading_refit.main(
+            [*synthetic_cli_arguments, "--apply", "--overwrite-pitch-roll", "--server-url", server.url]
+        )
+
+    assert refused == tetra_heading_refit.EXIT_APPLY_REFUSED
+    assert forced == 0
+    assert len(server.patches) == 1
 
 
 def test_apply_refuses_when_the_server_offsets_differ_from_the_fitted_ones(synthetic_cli_arguments) -> None:

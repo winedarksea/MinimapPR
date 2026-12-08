@@ -58,6 +58,9 @@ class NodeRuntime:
     # The spec as reported, before operator overrides: an override change
     # re-derives the geometry from it at once instead of on the next frame.
     reported_spec: NodeSpec | None = None
+    # Heading the firmware baked into the reported offsets (undone under an
+    # orientation override; see effective_node_spec).
+    baked_heading_deg: float | None = None
 
 
 class NodeRegistry:
@@ -83,20 +86,28 @@ class NodeRegistry:
         """Adopt a new site frame; nodes re-register in it on their next upsert."""
         self._coordinate_frame = coordinate_frame
 
-    async def upsert(self, spec: NodeSpec, last_seen_ns: int) -> NodeRuntime:
+    async def upsert(
+        self,
+        spec: NodeSpec,
+        last_seen_ns: int,
+        *,
+        baked_heading_deg: float | None = None,
+    ) -> NodeRuntime:
+        """Register ``spec`` as reported (raw offsets); overrides apply here, not upstream."""
         # Overrides are read and applied under the lock: geometry derived from
         # overrides that a concurrent swap just replaced can never be stored.
         async with self._lock:
             existing = self._nodes.get(spec.id)
             if existing is not None and last_seen_ns < existing.last_seen_ns:
                 return existing
-            return self._register_locked(spec, last_seen_ns, existing)
+            return self._register_locked(spec, last_seen_ns, existing, baked_heading_deg)
 
     def _register_locked(
         self,
         reported_spec: NodeSpec,
         last_seen_ns: int,
         existing: NodeRuntime | None,
+        baked_heading_deg: float | None,
     ) -> NodeRuntime:
         """Derive the node's sensors from ``reported_spec`` + current overrides and store them.
 
@@ -104,7 +115,9 @@ class NodeRegistry:
         lock sees either the whole old geometry or the whole new one (never old
         offsets with a new yaw).
         """
-        spec = effective_node_spec(reported_spec, self._overrides.get(reported_spec.id), self._coordinate_frame)
+        spec = effective_node_spec(
+            reported_spec, self._overrides.get(reported_spec.id), self._coordinate_frame, baked_heading_deg
+        )
         if spec.position_m is None:
             raise ValueError("NodeSpec.position_m must be present for runtime registration")
         base = np.asarray(spec.position_m, dtype=np.float64)
@@ -131,6 +144,7 @@ class NodeRegistry:
             last_sequence_seen=existing.last_sequence_seen if existing is not None else None,
             boot_session=existing.boot_session if existing is not None else None,
             reported_spec=reported_spec,
+            baked_heading_deg=baked_heading_deg,
         )
         self._nodes[spec.id] = runtime
         self._sensors.update(sensor_descriptors)
@@ -176,11 +190,20 @@ class NodeRegistry:
         )
         rederived_node_ids: list[str] = []
         for node_id in changed_node_ids:
+            # A newly pinned position places a node its last frame left unplaced;
+            # the reverse waits for the next frame's placement decision.
+            replacement_override = replacement.get(node_id)
+            if replacement_override is not None and (
+                replacement_override.position_m is not None or replacement_override.position_geo is not None
+            ):
+                self._unplaced_node_ids.discard(node_id)
             existing = self._nodes.get(node_id)
             if existing is None or existing.reported_spec is None:
                 continue
             try:
-                self._register_locked(existing.reported_spec, existing.last_seen_ns, existing)
+                self._register_locked(
+                    existing.reported_spec, existing.last_seen_ns, existing, existing.baked_heading_deg
+                )
             except ValueError as exc:
                 # The node keeps its previous geometry; its next frame's upsert
                 # raises the same error on the ingest path.
@@ -205,10 +228,6 @@ class NodeRegistry:
         """Whether an operator pinned this node's position (no I/O; read before normalization)."""
         override = self._overrides.get(node_id)
         return override is not None and (override.position_m is not None or override.position_geo is not None)
-
-    def has_operator_orientation_override(self, node_id: str) -> bool:
-        override = self._overrides.get(node_id)
-        return override is not None and override.orientation is not None
 
     async def set_node_unplaced(self, node_id: str, unplaced: bool) -> None:
         async with self._lock:

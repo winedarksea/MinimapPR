@@ -912,7 +912,11 @@ class FusionNode:
         """Refresh runtime liveness and persist only a changed registration."""
         normalized_node, position_geo = self._ingest_processor._normalize_node_spec(node)
         effective_last_seen_ns = time.time_ns() if last_seen_ns is None else last_seen_ns
-        await self.registry.upsert(normalized_node, effective_last_seen_ns)
+        await self.registry.upsert(
+            normalized_node,
+            effective_last_seen_ns,
+            baked_heading_deg=self._ingest_processor._reported_position_fix.baked_heading_deg(node),
+        )
         await self._persist_node_registration_if_changed(
             normalized_node,
             last_seen_ns=effective_last_seen_ns,

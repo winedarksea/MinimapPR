@@ -115,6 +115,35 @@ def _parabolic_peak_index(values: NDArray[np.float64]) -> float:
     return peak + 0.5 * (left - right) / curvature
 
 
+def _first_arrival_index(
+    channel_magnitude: NDArray[np.float64],
+    noise_floor_samples: int,
+    peak_search_samples: int,
+    config: SweepImpulseResponseConfig,
+) -> int:
+    """Index of a channel's first significant arrival (not its strongest)."""
+    noise_floor = float(np.sqrt(np.mean(channel_magnitude[:noise_floor_samples] ** 2)))
+    threshold = max(
+        config.first_arrival_noise_floor_factor * noise_floor,
+        config.first_arrival_minimum_fraction_of_peak * float(channel_magnitude.max()),
+    )
+    above = np.flatnonzero(channel_magnitude[noise_floor_samples:] >= threshold)
+    if above.shape[0] == 0:
+        return int(np.argmax(channel_magnitude))
+    crossing = noise_floor_samples + int(above[0])
+    return crossing + int(np.argmax(channel_magnitude[crossing : crossing + peak_search_samples]))
+
+
+def _band_mask(frequencies: NDArray[np.float64], config: SweepImpulseResponseConfig) -> NDArray[np.float64]:
+    """Tukey-windowed pass band: low arrival sidelobes, so pre-ringing is not an arrival."""
+    in_band = np.flatnonzero(
+        (frequencies > config.deconvolution_band_low_hz) & (frequencies < config.deconvolution_band_high_hz)
+    )
+    mask = np.zeros(frequencies.shape[0], dtype=np.float64)
+    mask[in_band] = tukey(in_band.shape[0], config.deconvolution_band_tukey_alpha)
+    return mask
+
+
 def _direct_path_arrivals_for_segment(
     segment: NDArray[np.float64],
     inverse_filter: NDArray[np.complex128],
@@ -127,13 +156,15 @@ def _direct_path_arrivals_for_segment(
     # Zero-padding the spectrum interpolates the impulse response onto a finer grid.
     impulse = np.fft.irfft(transfer, segment_length * upsample, axis=0)
     impulse = impulse[: int(config.impulse_response_search_seconds * sample_rate_hz) * upsample]
-    # First crossing per channel (a summed envelope lets a reflection whose
+    # First arrival per channel (a summed envelope lets a reflection whose
     # channels line up in time outweigh a direct path spread across the
     # aperture); the gate centres on their median so the taper never clips an
     # edge channel and one blocked channel cannot drag the gate.
     magnitude = np.abs(impulse)
+    noise_floor_samples = int(config.first_arrival_noise_floor_window_seconds * sample_rate_hz) * upsample
+    peak_search_samples = max(int(config.first_arrival_peak_search_seconds * sample_rate_hz * upsample), 1)
     channel_first_indices = [
-        int(np.flatnonzero(magnitude[:, channel] >= config.first_arrival_fraction_of_peak * magnitude[:, channel].max())[0])
+        _first_arrival_index(magnitude[:, channel], noise_floor_samples, peak_search_samples, config)
         for channel in range(magnitude.shape[1])
     ]
     gate_centre = int(np.median(channel_first_indices))
@@ -166,7 +197,7 @@ def measure_direct_path_arrivals(
     segment_length = _next_power_of_two(sweep.shape[0] + int(config.impulse_response_tail_seconds * sample_rate_hz))
     sweep_spectrum = np.fft.rfft(sweep, segment_length)
     frequencies = np.fft.rfftfreq(segment_length, 1.0 / sample_rate_hz)
-    band = (frequencies > config.deconvolution_band_low_hz) & (frequencies < config.deconvolution_band_high_hz)
+    band = _band_mask(frequencies, config)
     sweep_power = np.abs(sweep_spectrum) ** 2
     inverse_filter = (
         np.conj(sweep_spectrum) / (sweep_power + config.deconvolution_regularization_fraction * sweep_power.max())
