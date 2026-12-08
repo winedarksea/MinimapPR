@@ -25,6 +25,7 @@ from typing import Any
 import yaml
 
 from minimappr.core.recording_objects_settings_registry import RECORDING_OBJECTS_PATCH_ALLOWLIST
+from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_PATCH_ALLOWLIST
 
 logger = logging.getLogger(__name__)
 
@@ -479,6 +480,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
 }
 # Recording objects + speech contract keys (core/recording_objects_settings_registry.py).
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)
+# Per-channel solve participation gate (core/sensor_participation_settings.py).
+CONFIG_PATCH_ALLOWLIST.update(SENSOR_PARTICIPATION_PATCH_ALLOWLIST)
 
 
 def config_overrides_path(configured: str | os.PathLike[str] | None = None) -> Path:

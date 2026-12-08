@@ -28,6 +28,7 @@ from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
+from minimappr.core import sensor_participation_settings as sensor_participation_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
@@ -2082,6 +2083,33 @@ class Settings:
         front_end_fidelity_defaults.DEFAULT_POSITION_FIX_KDE_ADMISSION_MAX_SIGMA_M
     )
     # --- end use-case Wave 4 ---
+    # --- per-channel solve participation --- meanings: core/sensor_participation_settings.py.
+    localization_sensor_own_floor_gate_enabled: bool = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_OWN_FLOOR_GATE_ENABLED
+    )
+    localization_sensor_event_snr_db: float = sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_EVENT_SNR_DB
+    localization_sensor_event_block_seconds: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_EVENT_BLOCK_SECONDS
+    )
+    localization_sensor_noise_floor_rise_seconds: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_NOISE_FLOOR_RISE_SECONDS
+    )
+    localization_sensor_noise_floor_fall_seconds: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_NOISE_FLOOR_FALL_SECONDS
+    )
+    localization_sensor_noise_floor_warmup_seconds: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_NOISE_FLOOR_WARMUP_SECONDS
+    )
+    localization_sensor_noise_floor_minimum_rms: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_NOISE_FLOOR_MINIMUM_RMS
+    )
+    localization_sensor_clipping_full_scale_fraction: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_CLIPPING_FULL_SCALE_FRACTION
+    )
+    localization_sensor_clipping_sample_fraction: float = (
+        sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_CLIPPING_SAMPLE_FRACTION
+    )
+    # --- end per-channel solve participation ---
 
     # --- recording objects contract (C1) --- meanings: core/object_recording_config.py.
     # Env/PATCH/flat-config wiring is generated from the specs there
@@ -2740,6 +2768,9 @@ class Settings:
         front_end_fidelity_errors = front_end_fidelity_defaults.front_end_fidelity_setting_errors(self)
         if front_end_fidelity_errors:
             raise ValueError("; ".join(front_end_fidelity_errors))
+        sensor_participation_errors = sensor_participation_defaults.sensor_participation_setting_errors(self)
+        if sensor_participation_errors:
+            raise ValueError("; ".join(sensor_participation_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -4128,6 +4159,7 @@ class Settings:
             # --- end use-case Wave 4 ---
         )
         kwargs.update(recording_objects_settings_from_env())  # recording objects + speech contracts
+        kwargs.update(sensor_participation_defaults.sensor_participation_settings_from_env())
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
         kwargs["config_overrides_path"] = overrides_path

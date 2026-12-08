@@ -78,6 +78,8 @@ from minimappr.core.sensor_span_coverage_wait import SensorStreamActivityTracker
 from minimappr.core.onset_cluster_attribution_stage import OnsetClusterAttributor  # Field Mode W3-attribution
 from minimappr.core.onset_window_label_reconciliation import OnsetWindowLabelReconciler, WindowSibling
 from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger  # Field Mode W3-attribution
+from minimappr.core.localization_sensor_participation import SensorLevelTracker, select_participating_sensors
+from minimappr.core.sensor_participation_settings import sensor_participation_config_from_settings
 from minimappr.core.ingest_same_event_gate import same_event_gate_from_settings
 from minimappr.core.ingest_detector_family_adapters import build_python_ingest_detector_family_dispatcher
 from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
@@ -248,6 +250,11 @@ class FusionMetrics:
     # Other-node sensors admitted past the top-N energy selection (Phase 5
     # cross-node admission; 0 unless localization_cross_node_admission_enabled).
     localization_cross_node_admitted_sensor_count: int = 0
+    # Solve channels kept only because they stood over their own noise floor
+    # (the array-wide trigger_rms bar dropped them; core/localization_sensor_participation.py).
+    localization_sensor_own_floor_admitted_count: int = 0
+    # Solve channels dropped for clipping while a sibling on their node was not.
+    localization_sensor_clipping_excluded_count: int = 0
     localization_rejected_out_of_range_count: int = 0
     # Solves demoted to omni by the quality gate because their geometry could not
     # support a point fix (see _localization_quality_is_reportable).
@@ -518,6 +525,14 @@ class FusionNode:
             "log": LoggingRuleActionHandler(),
         }
         self._live_ingest_state = LiveIngestState()
+        # Per-channel noise floor + clipping, fed at ingest, read by the solve's
+        # participation gate. None (gate off): the array-wide bar only.
+        sensor_participation_config = sensor_participation_config_from_settings(settings)
+        self._sensor_level_tracker = (
+            SensorLevelTracker(sensor_participation_config)
+            if sensor_participation_config.own_floor_gate_enabled
+            else None
+        )
 
         # -- extracted subsystem components ------------------------------------
         # One same-event gate for the broadband trigger and every family (plan 2C).
@@ -570,6 +585,7 @@ class FusionNode:
                 settings.localization_clock_measured_residual_uncertainty_enabled
             ),
             reported_position_fix_policy=ReportedPositionFixPolicy.from_settings(settings),
+            sensor_level_tracker=self._sensor_level_tracker,
         )
         self._classification_orchestrator = ClassificationOrchestrator(
             classifier=classifier,
@@ -1746,7 +1762,26 @@ class FusionNode:
 
         energies = {sensor_id: rms(sig) for sensor_id, sig in windows.items()}
         threshold = self.localization_config.trigger_rms * self.fusion_config.sensor_energy_threshold_multiplier
-        selected_ids = [sid for sid, energy in energies.items() if energy > threshold]
+        # A channel joins on the array-wide bar OR on its own event SNR, so a
+        # consistently quiet but live mic keeps the solve in its full tier.
+        half_window_ns = int(window_seconds / 2 * 1_000_000_000)
+        participation = select_participating_sensors(
+            energies=energies,
+            windows=windows,
+            sample_rate_hz=candidate.sample_rate_hz,
+            absolute_threshold_rms=threshold,
+            level_tracker=self._sensor_level_tracker,
+            sensor_node_ids=(
+                await self.registry.sensor_node_ids(sorted(energies))
+                if self._sensor_level_tracker is not None
+                else {}
+            ),
+            window_start_ns=candidate.event_time_ns - half_window_ns,
+            window_end_ns=candidate.event_time_ns + half_window_ns,
+        )
+        selected_ids = participation.selected_ids
+        self._metrics.localization_sensor_own_floor_admitted_count += len(participation.own_floor_admitted_ids)
+        self._metrics.localization_sensor_clipping_excluded_count += len(participation.clipping_excluded_ids)
         if family_solve_reads_every_covered_sensor(candidate):
             selected_ids = list(energies)
         # If thresholding under-selects, keep the strongest sensors needed for a localization attempt.

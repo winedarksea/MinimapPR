@@ -11,7 +11,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 _logger = logging.getLogger(__name__)
 
@@ -41,6 +41,11 @@ from minimappr.core.ingest_trigger_funnel_counters import (
 )
 from minimappr.core.ingest_same_event_gate import IngestTrigger, SameEventTriggerGate, default_same_event_gate
 from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
+from minimappr.core.localization_sensor_participation import (
+    FrameChannelLevels,
+    SensorLevelTracker,
+    measure_frame_channel_levels,
+)
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.node_position_estimator import StationaryKdeState, compute_stationary_kde
 from minimappr.core.pair_timing_uncertainty import node_clock_evidence_from_frame
@@ -184,8 +189,12 @@ class IngestProcessor:
         node_trigger_state_reset: NodeTriggerStateResetTracker | None = None,
         measured_timeline_residual_widens_timing: bool = False,
         reported_position_fix_policy: ReportedPositionFixPolicy | None = None,
+        sensor_level_tracker: SensorLevelTracker | None = None,
     ) -> None:
         self._localization_config = localization_config
+        # Per-channel floor + clipping for the solve's participation gate
+        # (core/localization_sensor_participation.py); None = not tracked.
+        self._sensor_level_tracker = sensor_level_tracker
         # Field Mode W3-attribution: optional noise-floor-relative trigger, OR'd with trigger_rms.
         # Also built for the impulse family alone (plan 2A), which then opens on its
         # short-block sub-decision while the broadband trigger ignores the floor.
@@ -405,9 +414,11 @@ class IngestProcessor:
         if self._detector_family_dispatcher is not None:
             self._detector_family_dispatcher.commit(opening)
 
-    def _forget_node_trigger_state(self, node_id: str) -> None:
+    def _forget_node_trigger_state(self, node_id: str, sensor_ids: Sequence[str]) -> None:
         if self._relative_trigger is not None:
             self._relative_trigger.forget_node(node_id)
+        if self._sensor_level_tracker is not None:
+            self._sensor_level_tracker.forget_sensors(sensor_ids)
         if self._detector_family_dispatcher is not None:
             self._detector_family_dispatcher.forget_node(node_id)
 
@@ -672,8 +683,8 @@ class IngestProcessor:
         # Concurrent-ingest audit measured this at ~1 ms on a 32-channel frame —
         # not catastrophic, but worth keeping off the event loop alongside the
         # other to_thread'd hot-path numpy work.
-        frame_energy, frame_peak_short_block_rms = await asyncio.to_thread(
-            self._frame_trigger_levels, processed, frame.sample_rate_hz
+        frame_energy, frame_peak_short_block_rms, frame_channel_levels = await asyncio.to_thread(
+            self._frame_trigger_levels, audio, processed, frame.sample_rate_hz
         )
         await self._publish_audio_summary_if_due(
             node_id=normalized_node.id,
@@ -727,7 +738,15 @@ class IngestProcessor:
         if self._node_trigger_state_reset is not None and self._node_trigger_state_reset.observe(
             normalized_node.id, boot_session, server_received_ns
         ):
-            self._forget_node_trigger_state(normalized_node.id)
+            self._forget_node_trigger_state(normalized_node.id, runtime.sensor_ids)
+        if self._sensor_level_tracker is not None and frame_channel_levels is not None:
+            # After the reset check, so a rebooted node's floors start from this frame.
+            self._sensor_level_tracker.observe_frame(
+                sensor_ids=runtime.sensor_ids,
+                channel_levels=frame_channel_levels,
+                frame_seconds=processed.shape[1] / frame.sample_rate_hz,
+                frame_end_ns=buf_end_ns,
+            )
         # Read before the frame moves the floor: the state this frame is judged under.
         relative_trigger_warming_up = (
             self._relative_trigger is not None
@@ -849,12 +868,26 @@ class IngestProcessor:
             attempt_kind=attempt_kind,
         )
 
-    def _frame_trigger_levels(self, processed: np.ndarray, sample_rate_hz: int) -> tuple[float, float | None]:
-        """Strongest-channel frame RMS, and the loudest short block when that candidate is on."""
+    def _frame_trigger_levels(
+        self, raw_audio: np.ndarray, processed: np.ndarray, sample_rate_hz: int
+    ) -> tuple[float, float | None, FrameChannelLevels | None]:
+        """Strongest-channel frame RMS, the loudest short block when that
+        candidate is on, and per-channel levels when the sensor level tracker is."""
         frame_energy = trigger_rms(processed)
+        channel_levels = (
+            None
+            if self._sensor_level_tracker is None
+            else measure_frame_channel_levels(
+                raw_audio, processed, self._sensor_level_tracker.config.clipping_full_scale_fraction
+            )
+        )
         if self._relative_trigger_short_block_seconds is None:
-            return frame_energy, None
-        return frame_energy, peak_short_block_rms(processed, sample_rate_hz, self._relative_trigger_short_block_seconds)
+            return frame_energy, None, channel_levels
+        return (
+            frame_energy,
+            peak_short_block_rms(processed, sample_rate_hz, self._relative_trigger_short_block_seconds),
+            channel_levels,
+        )
 
     async def _publish_audio_summary_if_due(
         self,
