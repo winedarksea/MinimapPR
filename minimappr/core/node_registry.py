@@ -113,6 +113,16 @@ class NodeRegistry:
                 update["position_geo"] = override.position_geo
             if override.orientation is not None:
                 update["orientation"] = override.orientation
+            if override.sensor_offsets_m is not None:
+                if len(override.sensor_offsets_m) == len(spec.sensor_offsets_m):
+                    update["sensor_offsets_m"] = list(override.sensor_offsets_m)
+                else:
+                    logger.warning(
+                        "Ignoring sensor_offsets_m override for node %s: %d offsets for %d reported channels",
+                        spec.id,
+                        len(override.sensor_offsets_m),
+                        len(spec.sensor_offsets_m),
+                    )
             if override.mobility is not None:
                 update["mobility"] = override.mobility
             if override.capabilities is not None:

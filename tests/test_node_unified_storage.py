@@ -146,3 +146,22 @@ async def test_initialize_does_not_resurrect_legacy_effectors_table(tmp_path: Pa
     row = await storage2.get_node_by_id("cam-legacy")
     assert row is not None
     await storage2.close()
+
+
+@pytest.mark.asyncio
+async def test_sensor_offset_override_read_is_effective_and_keeps_reported(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "nodes.db")
+    await storage.initialize()
+    reported = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    spec = NodeSpec(id="node-1", node_type=NodeType.POINT, position_m=(0.0, 0.0, 0.0), sensor_offsets_m=reported)
+    await storage.upsert_node(spec, last_seen_ns=10)
+    await storage.set_node_overrides(
+        "node-1",
+        NodeOverrides(sensor_offsets_m=[reported[1], reported[0]], updated_ns=time.time_ns()),
+    )
+
+    row = await storage.get_node_by_id("node-1")
+
+    assert row is not None
+    assert row["sensor_offsets_m"] == [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
+    assert row["reported_sensor_offsets_m"] == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]

@@ -140,7 +140,7 @@ Validates TDM framing and channel ordering on a bare board:
 3. At boot a TX channel on the same I²S port (full duplex, sharing the RX channel's BCLK/FSYNC)
    emits `0x111111` in slot 0, `0x222222` in slot 1, `0x333333` in slot 2, `0x444444` in slot 3. The
    test asserts every slot decodes to the right PCM16 value in the right output-channel position —
-   with the default slot map (`{1, 0, 3, 2}`) that is `8738, 4369, 17476, 13107` on channels 0–3.
+   with the default slot map (`{0, 1, 2, 3}`) that is `4369, 8738, 13107, 17476` on channels 0–3.
 
 ```
 I (…) mmpr-i2s-lb: PASS 4 frames, channels decode to 8738 4369 17476 13107 (slots 1 0 3 2)

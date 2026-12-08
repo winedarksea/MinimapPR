@@ -460,13 +460,13 @@ static constexpr uint8_t kBasePlaneRotationSteps = 0;
 // This is the authoritative orientation when automatic compass orientation is not available
 static constexpr float kProvisionedWorldHeadingDeg = 0.0f;
 
-// TDM slot mapping from ADAU7112 strap configuration.
-// Per schematic I2S / TDM channel assignments:
-//   TDM1 (slot 0) = MK2 = mic 1   (DATA1-Left,  i2s1)
-//   TDM2 (slot 1) = MK1 = mic 0   (DATA2-Right, i2s1)
-//   TDM3 (slot 2) = MK4 = mic 3   (DATA1-Left,  i2s2)
-//   TDM4 (slot 3) = MK3 = mic 2   (DATA2-Right, i2s2)
-static constexpr uint8_t kSlotToPhysicalMic[4] = {1, 0, 3, 2};
+// TDM slot -> physical mic. Measured, not the schematic: swept-chirp impulse
+// responses from three taped phone sources (2026-12-07, node 6b9b) fit only
+// with slot s = mic s (7.9 us RMS over 9 TDOAs; the schematic order
+// {1, 0, 3, 2} put every source at one wrong bearing). The schematic reads:
+//   TDM1 = MK2, TDM2 = MK1, TDM3 = MK4, TDM4 = MK3,
+// so the L/R pair inside each ADAU7112 is the other way round on the board.
+static constexpr uint8_t kSlotToPhysicalMic[4] = {0, 1, 2, 3};
 
 #if MMPR_ENABLE_BLE_SCAN
 static constexpr const char* kTdmCapabilities[] = {

@@ -307,12 +307,12 @@ static constexpr mmpr::Vec3 kPhysicalSensorOffsetsM[4] = {
     { 0.005413f,  0.000000f,  0.030615f},  // MK4 (top)
 };
 
-// TDM slot mapping from the ADAU7112 strap configuration:
-//   TDM1 (slot 0) = MK2 = mic 1, TDM2 (slot 1) = MK1 = mic 0,
-//   TDM3 (slot 2) = MK4 = mic 3, TDM4 (slot 3) = MK3 = mic 2.
-// Output channel i -> slot kOutputChannelToSlot[i], so channel i still
-// corresponds to kPhysicalSensorOffsetsM[i].
-static constexpr uint8_t kOutputChannelToSlot[4] = {1, 0, 3, 2};
+// TDM slot s carries mic s on this array board. That's measured on the Pico
+// tetra (2026-12-07 swept-chirp bearings, see sirith_tetrahedral node_config.h);
+// the schematic's TDM1 = MK2, TDM2 = MK1, TDM3 = MK4, TDM4 = MK3 has each
+// ADAU7112 L/R pair reversed. Output channel i -> slot kOutputChannelToSlot[i],
+// so channel i corresponds to kPhysicalSensorOffsetsM[i].
+static constexpr uint8_t kOutputChannelToSlot[4] = {0, 1, 2, 3};
 
 static constexpr const char* kCapabilitiesList[] = {
     "audio",

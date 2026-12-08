@@ -205,6 +205,10 @@ class NodeOverrides(BaseModel):
     # where hand-measured nodes mix with GPS or surveyed ones.
     position_std_m: float | None = Field(default=None, ge=0.0)
     orientation: NodeOrientation | None = None
+    # Body-frame mic offsets in channel order. Replaces the firmware-reported
+    # geometry, so a measured channel order or mic position takes effect without
+    # a reflash. Applied only when the count matches the reported channel count.
+    sensor_offsets_m: list[Vec3] | None = Field(default=None, min_length=1)
     mobility: Literal["stationary", "mobile"] | None = None
     # Absent means the server derives the filter from mobility: KDE for fixed
     # installations and Kalman for mobile nodes.

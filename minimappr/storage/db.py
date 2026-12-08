@@ -1766,6 +1766,15 @@ class Storage(
         effective_position_geo = overrides.get("position_geo", reported_position_geo)
         effective_orientation = overrides.get("orientation", reported_orientation)
         effective_capabilities = overrides.get("capabilities", reported_capabilities)
+        reported_sensor_offsets_m = _json_loads(row["sensor_offsets_json"], [])
+        override_sensor_offsets_m = overrides.get("sensor_offsets_m")
+        # Same count rule as NodeRegistry.upsert, so the stored view matches the solve.
+        effective_sensor_offsets_m = (
+            override_sensor_offsets_m
+            if isinstance(override_sensor_offsets_m, list)
+            and len(override_sensor_offsets_m) == len(reported_sensor_offsets_m)
+            else reported_sensor_offsets_m
+        )
         effective_mobility = overrides.get("mobility", reported_mobility)
         requested_position_filter = overrides.get("position_filter")
         effective_position_filter = requested_position_filter or (
@@ -1778,7 +1787,8 @@ class Storage(
             "position_geo": effective_position_geo,
             "reported_position_m": reported_position_m,
             "reported_position_geo": reported_position_geo,
-            "sensor_offsets_m": _json_loads(row["sensor_offsets_json"], []),
+            "sensor_offsets_m": effective_sensor_offsets_m,
+            "reported_sensor_offsets_m": reported_sensor_offsets_m,
             "capabilities": effective_capabilities,
             "reported_capabilities": reported_capabilities,
             "mobility": effective_mobility,
