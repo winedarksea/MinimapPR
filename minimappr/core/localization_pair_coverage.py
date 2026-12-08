@@ -134,6 +134,39 @@ class SensorPairCoverage:
         does not anchor every pair of a solve."""
         return [(sensor_a, sensor_b) for sensor_a, sensor_b in pairs if self.admits_pair(sensor_a, sensor_b)]
 
+    def covered_samples(self, sensor_id: str, window: np.ndarray) -> np.ndarray:
+        """The really received samples of ``sensor_id``'s window (for level
+        estimates: zero fill would bias an RMS low by its fraction)."""
+        mask = self._masks.get(sensor_id)
+        samples = np.asarray(window)
+        if mask is None or mask.size != samples.size:
+            return samples
+        return samples[mask]
+
+    def jointly_masked_windows(
+        self, sensor_windows: Mapping[str, np.ndarray], sensor_ids: list[str]
+    ) -> tuple[dict[str, np.ndarray], float]:
+        """``sensor_ids``' windows zeroed wherever *any* of them is zero fill,
+        and that joint covered fraction.
+
+        Subspace bearing priors (MUSIC / ESPRIT) compare channel phases on one
+        common time support; zeroing a gap on every channel keeps the support
+        common, where one channel's fill alone would skew its phase. Windows
+        without a gap come back unchanged.
+        """
+        sizes = {np.asarray(sensor_windows[sensor_id]).size for sensor_id in sensor_ids}
+        masks = [self._masks[sensor_id] for sensor_id in sensor_ids if sensor_id in self._masks]
+        if not masks or len(sizes) != 1 or any(mask.size not in sizes for mask in masks):
+            return {sensor_id: sensor_windows[sensor_id] for sensor_id in sensor_ids}, 1.0
+        joint_mask = np.logical_and.reduce(masks)
+        masked = {
+            sensor_id: np.where(joint_mask, np.asarray(sensor_windows[sensor_id]), 0.0).astype(
+                np.asarray(sensor_windows[sensor_id]).dtype, copy=False
+            )
+            for sensor_id in sensor_ids
+        }
+        return masked, float(np.count_nonzero(joint_mask)) / float(joint_mask.size)
+
     def scaled_pair_weight(self, sensor_a: str, sensor_b: str, weight: float) -> float:
         """``weight`` scaled by the pair's joint covered fraction (unchanged at full coverage)."""
         covered_fraction = self.pair_covered_fraction(sensor_a, sensor_b)
@@ -176,6 +209,12 @@ def sensor_pair_coverage_for_solve(
         {sensor_id: window_coverage_masks[sensor_id] for sensor_id in solve_sensor_ids if sensor_id in window_coverage_masks},
         sample_rate_hz,
     )
+
+
+def coverage_removed_every_pair(pair_stats: object, measurements: list) -> bool:
+    """True when window coverage dropped pairs and none was measured: amplitude
+    ratios (or priors) must not carry a solve whose timing evidence was zero fill."""
+    return int(getattr(pair_stats, "pairs_coverage_excluded", 0)) > 0 and not measurements
 
 
 def pair_coverage_result_update(pair_coverage: SensorPairCoverage | None, pair_stats: object) -> dict[str, int]:

@@ -19,7 +19,11 @@ from minimappr.core.cross_node_timing_trust import (
     cross_node_pair_admitted,
     trusted_reference_sensor,
 )
-from minimappr.core.localization_pair_coverage import SensorPairCoverage, pair_coverage_result_update
+from minimappr.core.localization_pair_coverage import (
+    SensorPairCoverage,
+    coverage_removed_every_pair,
+    pair_coverage_result_update,
+)
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.planar_tdoa_solve import (
     CompactArrayModelSelection,
@@ -338,7 +342,10 @@ class LocalizationEngine:
             pair_measurements=measurements,
             sensor_gain_offsets_db=sensor_gain_offsets_db,
             pair_front_ends=pair_front_ends,
+            pair_coverage=sensor_pair_coverage,
         )
+        if coverage_removed_every_pair(pair_stats, measurements):
+            raise LocalizationError("Every TDOA pair was excluded for zero-filled window coverage")
         if (
             len(measurements) < 3
             and len(bearing_constraints) < 2

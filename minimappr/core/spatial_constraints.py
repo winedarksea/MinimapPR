@@ -10,6 +10,7 @@ from typing import Callable
 import numpy as np
 
 from minimappr.core.localization_band_policy import SensorPairFrontEnds
+from minimappr.core.localization_pair_coverage import SensorPairCoverage
 from minimappr.core.tdoa_measurements import (
     PairTdoaMeasurement,
     measure_pair_tdoas,
@@ -71,6 +72,15 @@ def broadband_direction_from_tdoas(
     return direction / norm
 
 
+def _covered_rms(window: np.ndarray, sensor_id: str, pair_coverage: SensorPairCoverage | None) -> float:
+    """RMS over the received samples only (``pair_coverage``): zero fill would
+    bias a node's level, and so its amplitude ratios, low by its fraction."""
+    if pair_coverage is None:
+        return rms(window)
+    covered = pair_coverage.covered_samples(sensor_id, window)
+    return rms(covered) if covered.size else 0.0
+
+
 def build_node_spatial_constraints(
     *,
     sensor_positions: dict[str, np.ndarray],
@@ -93,6 +103,7 @@ def build_node_spatial_constraints(
         | None
     ) = None,
     pair_front_ends: SensorPairFrontEnds | None = None,
+    pair_coverage: SensorPairCoverage | None = None,
 ) -> tuple[list[SpatialBearingConstraint], list[AmplitudeRatioConstraint]]:
     if not sensor_node_ids:
         return [], []
@@ -120,7 +131,7 @@ def build_node_spatial_constraints(
             np.sqrt(
                 np.mean(
                     [
-                        rms(sensor_windows[sensor_id]) ** 2
+                        _covered_rms(sensor_windows[sensor_id], sensor_id, pair_coverage) ** 2
                         * (10.0 ** (gain_offsets_db.get(sensor_id, 0.0) / 10.0))
                         for sensor_id in node_sensor_ids
                     ]

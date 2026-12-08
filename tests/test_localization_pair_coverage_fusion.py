@@ -12,7 +12,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 
+from minimappr.core.fusion_node import FusionNode
 from tests.point_network_fusion_harness import (
     TruthLocalizer,
     python_ingest_candidate,
@@ -95,7 +97,15 @@ async def _localized_product(tmp_path: Path, gap_seconds: float):
     return product, localizer, metrics, plain_windows
 
 
-async def test_heavy_gap_leaves_the_solve_but_still_renders(tmp_path: Path) -> None:
+async def test_heavy_gap_leaves_the_solve_but_still_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    branch_centroids = []
+    build_branch = FusionNode._build_localization_branch
+
+    def recording_build_branch(self, **kwargs):
+        branch_centroids.append(kwargs["contributing_centroid_m"])
+        return build_branch(self, **kwargs)
+
+    monkeypatch.setattr(FusionNode, "_build_localization_branch", recording_build_branch)
     product, localizer, metrics, plain_windows = await _localized_product(tmp_path, gap_seconds=0.1)
 
     assert product is not None and product.localization_branch is not None
@@ -111,6 +121,10 @@ async def test_heavy_gap_leaves_the_solve_but_still_renders(tmp_path: Path) -> N
     assert quality.missing_samples == 1600 and quality.coverage_ratio < 0.85
     assert metrics["localization_sensors_coverage_excluded_count"] == 1
     assert metrics["localization_frames_zero_padded_degraded"] == 1
+    # Range / covariance are measured from the sensors that solved, not the excluded one.
+    solve_ids = sorted(call["windows"])
+    [centroid] = branch_centroids
+    np.testing.assert_allclose(centroid, np.mean([product.selected_positions[sid] for sid in solve_ids], axis=0))
 
 
 async def test_light_gap_reaches_the_localizer_as_pair_coverage(tmp_path: Path) -> None:

@@ -1918,14 +1918,15 @@ class FusionNode:
             if localize_2d_parameters is not None and "sensor_pair_coverage" in localize_2d_parameters:
                 localization_2d_kwargs["sensor_pair_coverage"] = sensor_pair_coverage
         localization_branch: LocalizationBranch | None = None
+        # The solve's own sensors: a coverage-excluded sensor contributed nothing.
         contributing_centroid_m = (
             np.mean(
                 np.vstack(
-                    [np.asarray(pos, dtype=np.float64) for pos in selected_positions.values()]
+                    [np.asarray(pos, dtype=np.float64) for pos in localization_positions.values()]
                 ),
                 axis=0,
             )
-            if selected_positions
+            if localization_positions
             else None
         )
         if tier == "full_3d":

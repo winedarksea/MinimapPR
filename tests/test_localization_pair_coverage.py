@@ -9,14 +9,18 @@ fully covered solve is byte-identical to the unweighted path.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
-from scipy.signal import butter, sosfilt
 
-from minimappr.audio_processing.stages import HighpassFilterStage
+from minimappr.config import Settings
+from minimappr.core.advanced_localization import SRPPhatLocalizer, _localize_cartesian
 from minimappr.core.audio_buffer import MultiSensorBuffer, SensorStreamBuffer
-from minimappr.core.localization import LocalizationEngine, gcc_phat
+from minimappr.core.localization import LocalizationEngine, LocalizationError, gcc_phat
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
+from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.localization_pair_coverage import (
     PairCoveragePolicy,
     SensorPairCoverage,
@@ -24,22 +28,26 @@ from minimappr.core.localization_pair_coverage import (
     dilate_gaps_forward,
     sensor_pair_coverage_for_solve,
 )
-from minimappr.core.sound_speed import speed_of_sound_mps
+from minimappr.core.spatial_constraints import build_node_spatial_constraints
+from minimappr.core.subspace_bearing import esprit_bearing_prior
 from minimappr.core.tdoa_measurements import PairMeasurementStats, measure_pair_tdoas
-from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
+from tests.tetra_call_scene import (
+    HUMIDITY_FRACTION,
+    SAMPLE_RATE_HZ,
+    SOUND_SPEED_MPS,
+    TEMPERATURE_C,
+    TETRA_HEIGHT_M,
+    TETRA_NODE_ID,
+    TETRA_NODE_IDS,
+    TETRA_POSITIONS,
+    WINDOW_SAMPLES,
+    bird_call_windows as _bird_call_windows,
+    bearing_error_deg as _bearing_error_deg,
+    conditioned_windows as _conditioned,
+    full_coverage_solve_outputs,
+)
 
-SAMPLE_RATE_HZ = 16_000
-WINDOW_SAMPLES = 1280  # the shipped 80 ms localization window
-TEMPERATURE_C = 20.0
-HUMIDITY_FRACTION = 0.5
-SOUND_SPEED_MPS = speed_of_sound_mps(TEMPERATURE_C, HUMIDITY_FRACTION)
-TETRA_HEIGHT_M = 1.5
-TETRA_NODE_ID = "tetra"
-TETRA_POSITIONS = {
-    f"{TETRA_NODE_ID}:ch{index}": np.asarray(offset) + np.array([0.0, 0.0, TETRA_HEIGHT_M])
-    for index, offset in enumerate(SIRITH_TETRA_SENSOR_OFFSETS_M)
-}
-TETRA_NODE_IDS = {sensor_id: TETRA_NODE_ID for sensor_id in TETRA_POSITIONS}
+GOLDEN_PATH = Path(__file__).parent / "fixtures" / "localization_full_coverage_golden.json"
 GAPPED_SENSOR = f"{TETRA_NODE_ID}:ch0"
 DEFAULT_POLICY = PairCoveragePolicy()
 
@@ -134,41 +142,6 @@ def test_window_with_coverage_is_none_outside_the_buffer() -> None:
 
 
 # ----------------------------------------------------- synthetic tetra scene
-def _bird_call_windows(seed: int, azimuth_deg: float) -> tuple[dict[str, np.ndarray], np.ndarray]:
-    """A 40 ms 500-3000 Hz call centred in the window, far-field from ``azimuth_deg``, 20 dB SNR."""
-    rng = np.random.default_rng(seed)
-    padding = 2000
-    band = butter(4, [500.0, 3000.0], btype="bandpass", fs=SAMPLE_RATE_HZ, output="sos")
-    source = sosfilt(band, rng.standard_normal(WINDOW_SAMPLES + 2 * padding))
-    envelope = np.zeros_like(source)
-    call_samples = WINDOW_SAMPLES // 2
-    call_start = padding + (WINDOW_SAMPLES - call_samples) // 2
-    envelope[call_start : call_start + call_samples] = np.hanning(call_samples)
-    source *= envelope
-    direction = np.array([np.cos(np.radians(azimuth_deg)), np.sin(np.radians(azimuth_deg)), 0.0])
-    centroid = np.mean(list(TETRA_POSITIONS.values()), axis=0)
-    frequencies_hz = np.fft.rfftfreq(source.size, 1.0 / SAMPLE_RATE_HZ)
-    noise_rms = float(np.sqrt(np.mean(source[padding : padding + WINDOW_SAMPLES] ** 2))) * 0.1
-    windows = {}
-    for sensor_id, position in TETRA_POSITIONS.items():
-        delay_s = -float(np.dot(position - centroid, direction)) / SOUND_SPEED_MPS
-        delayed = np.fft.irfft(np.fft.rfft(source) * np.exp(-2j * np.pi * frequencies_hz * delay_s), n=source.size)
-        windows[sensor_id] = delayed[padding : padding + WINDOW_SAMPLES] + noise_rms * rng.standard_normal(WINDOW_SAMPLES)
-    return windows, direction
-
-
-def _conditioned(windows: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """The live localization high-pass (50 Hz, isolated-window steady state)."""
-    highpass = HighpassFilterStage(cutoff_hz=50.0)
-    return {sensor_id: highpass.process_window(window.astype(np.float32), SAMPLE_RATE_HZ) for sensor_id, window in windows.items()}
-
-
-def _bearing_error_deg(position_m, direction: np.ndarray) -> float:
-    offset = np.asarray(position_m)[:2] - np.mean(list(TETRA_POSITIONS.values()), axis=0)[:2]
-    unit = offset / np.linalg.norm(offset)
-    return float(np.degrees(np.arccos(np.clip(np.dot(unit, direction[:2]), -1.0, 1.0))))
-
-
 SCENE_CASES = [(seed, azimuth_deg) for seed in range(6) for azimuth_deg in (30.0, 120.0, 250.0)]
 # 20 ms lost packet through the call on ch0 only: 75 % covered, under the 0.85 floor.
 GAP_START = WINDOW_SAMPLES // 2 - 160
@@ -248,12 +221,28 @@ def _measure(windows, coverage, stats=None):
     )
 
 
-def test_full_coverage_measurements_are_byte_identical() -> None:
-    windows = _conditioned(_bird_call_windows(1, 120.0)[0])
-    all_covered = SensorPairCoverage(
-        DEFAULT_POLICY, {sensor_id: np.ones(WINDOW_SAMPLES, dtype=np.bool_) for sensor_id in TETRA_POSITIONS}
+def test_full_coverage_matches_the_pre_coverage_golden() -> None:
+    """Gap-free windows through the production shortcut reproduce what the code
+    before per-pair coverage computed (recorded from 569a7527): pair TDOAs,
+    weights and both production-localizer results."""
+    masks = {sensor_id: np.ones(WINDOW_SAMPLES, dtype=np.bool_) for sensor_id in TETRA_POSITIONS}
+    production_coverage = sensor_pair_coverage_for_solve(Settings(), masks, sorted(TETRA_POSITIONS), SAMPLE_RATE_HZ)
+    assert production_coverage is None
+    outputs = full_coverage_solve_outputs(
+        build_localizer_from_settings(Settings()),
+        {"pair_coverage": production_coverage},
+        {"sensor_pair_coverage": production_coverage},
     )
-    assert _measure(windows, all_covered) == _measure(windows, None)
+    golden = json.loads(GOLDEN_PATH.read_text())["outputs"]
+    assert len(outputs) == len(golden)
+    for output, recorded in zip(outputs, golden):
+        assert output["pairs"] == recorded["pairs"]
+        for key in ("localize", "localize_2d"):
+            # Fields added since the recording are the coverage counters, None here.
+            added = set(output[key]) - set(recorded[key])
+            assert added <= {"pairs_coverage_excluded", "pairs_coverage_downweighted"}
+            assert all(output[key][field] is None for field in added)
+            assert {field: output[key][field] for field in recorded[key]} == recorded[key]
 
 
 def test_light_gap_scales_weights_and_keeps_every_tau() -> None:
@@ -283,3 +272,91 @@ def test_heavy_gap_drops_the_gapped_pairs_and_reports_them() -> None:
     assert len(measurements) == 3
     assert all(GAPPED_SENSOR not in (m.sensor_a, m.sensor_b) for m in measurements)
     assert stats.pairs_coverage_excluded == 3
+
+
+# ------------------------------------------------- constraints beyond pairs
+def _three_node_disjoint_gap_scene():
+    """4 sensors on 3 nodes, each 50 % covered with disjoint gaps: every pair excluded."""
+    rng = np.random.default_rng(0)
+    positions = {
+        "a1": np.array([0.0, 0.0, 1.5]),
+        "a2": np.array([0.3, 0.0, 1.5]),
+        "b1": np.array([3.0, 0.0, 1.5]),
+        "c1": np.array([0.0, 3.0, 1.5]),
+    }
+    node_ids = {"a1": "A", "a2": "A", "b1": "B", "c1": "C"}
+    windows = {sensor_id: rng.standard_normal(WINDOW_SAMPLES).astype(np.float32) for sensor_id in positions}
+    first_half = np.arange(WINDOW_SAMPLES) < WINDOW_SAMPLES // 2
+    masks = {"a1": first_half, "a2": ~first_half, "b1": first_half, "c1": ~first_half}
+    coverage = SensorPairCoverage.from_coverage_masks(DEFAULT_POLICY, masks, SAMPLE_RATE_HZ)
+    return positions, node_ids, windows, coverage
+
+
+@pytest.mark.parametrize("localizer", [LocalizationEngine(band_policy=LocalizationBandPolicy()), SRPPhatLocalizer()])
+def test_amplitude_ratios_cannot_carry_a_solve_coverage_emptied(localizer) -> None:
+    positions, node_ids, windows, coverage = _three_node_disjoint_gap_scene()
+    with pytest.raises(LocalizationError, match="zero-filled window coverage"):
+        localizer.localize(
+            positions, windows, SAMPLE_RATE_HZ, TEMPERATURE_C, HUMIDITY_FRACTION,
+            sensor_node_ids=node_ids, sensor_pair_coverage=coverage,
+        )
+
+
+def test_amplitude_levels_use_received_samples_only() -> None:
+    rng = np.random.default_rng(5)
+    positions = {"a": np.array([0.0, 0.0, 1.5]), "b": np.array([10.0, 0.0, 1.5])}
+    windows = {sensor_id: rng.standard_normal(16 * WINDOW_SAMPLES) for sensor_id in positions}
+    windows["b"][: windows["b"].size // 2] = 0.0
+    coverage = SensorPairCoverage.from_coverage_masks(
+        DEFAULT_POLICY, {"b": np.arange(windows["b"].size) >= windows["b"].size // 2}, SAMPLE_RATE_HZ
+    )
+
+    def log_ratio(pair_coverage):
+        _, [amplitude] = build_node_spatial_constraints(
+            sensor_positions=positions, sensor_windows=windows, sensor_node_ids={"a": "A", "b": "B"},
+            sample_rate_hz=SAMPLE_RATE_HZ, sound_speed_mps=SOUND_SPEED_MPS, max_tau_s=0.05,
+            interpolation_factor=4, gcc_phat_function=gcc_phat, bearing_strength=1.0,
+            amplitude_ratio_strength=0.15, pair_measurements=[], pair_coverage=pair_coverage,
+        )
+        return amplitude.measured_log_amplitude_ratio
+
+    # Zero fill reads as a 3 dB quieter node B unless only received samples count.
+    assert log_ratio(None) == pytest.approx(np.log(np.sqrt(2.0)), abs=0.03)
+    assert log_ratio(coverage) == pytest.approx(0.0, abs=0.03)
+
+
+def test_joint_masking_zeroes_every_gap_on_every_channel() -> None:
+    windows = {"a": np.ones(40), "b": np.full(40, 2.0), "c": np.full(40, 3.0)}
+    coverage = SensorPairCoverage(DEFAULT_POLICY, {"a": _mask(0, 4, size=40), "b": _mask(30, 6, size=40)})
+    masked, joint_fraction = coverage.jointly_masked_windows(windows, ["a", "b", "c"])
+    assert joint_fraction == pytest.approx(30 / 40)
+    for sensor_id, level in (("a", 1.0), ("b", 2.0), ("c", 3.0)):
+        assert np.all(masked[sensor_id][:4] == 0.0) and np.all(masked[sensor_id][30:36] == 0.0)
+        assert np.all(masked[sensor_id][4:30] == level) and np.all(masked[sensor_id][36:] == level)
+
+
+def test_subspace_bearing_prior_reads_jointly_masked_windows() -> None:
+    windows = _conditioned(_bird_call_windows(3, 30.0)[0])
+    windows[GAPPED_SENSOR][600:760] = 0.0  # 10 ms: admitted, weighted
+    coverage = SensorPairCoverage.from_coverage_masks(DEFAULT_POLICY, {GAPPED_SENSOR: _mask(600, 160)}, SAMPLE_RATE_HZ)
+    seen_windows = []
+
+    def recording_prior(positions, prior_windows, sensor_ids, sample_rate_hz, sound_speed_mps):
+        seen_windows.append(prior_windows)
+        return esprit_bearing_prior(
+            sensor_positions=positions, sensor_windows=prior_windows, sensor_ids=sensor_ids,
+            sample_rate_hz=sample_rate_hz, sound_speed_mps=sound_speed_mps,
+            minimum_frequency_hz=300.0, maximum_frequency_hz=3500.0,
+        )
+
+    result = _localize_cartesian(
+        sensor_positions=TETRA_POSITIONS, sensor_windows=windows, sample_rate_hz=SAMPLE_RATE_HZ,
+        temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION, max_tau_s=0.02, interpolation_factor=4,
+        sensor_timing_uncertainty_seconds=None, bearing_prior_estimator=recording_prior,
+        sensor_node_ids=TETRA_NODE_IDS, band_policy=LocalizationBandPolicy(), sensor_pair_coverage=coverage,
+    )
+    [prior_windows] = seen_windows
+    for sensor_id in TETRA_POSITIONS:
+        assert np.all(prior_windows[sensor_id][600:760] == 0.0)
+        np.testing.assert_array_equal(prior_windows[sensor_id][:600], windows[sensor_id][:600])
+    assert result.pairs_coverage_downweighted == 3
