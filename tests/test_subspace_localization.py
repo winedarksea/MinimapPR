@@ -53,9 +53,13 @@ def test_subspace_frequency_band_changes_configured_result(algorithm_name: str) 
         # GCC-PHAT pairs over every bin: on this noiseless two-tone fixture the
         # tetra's 50-3266 Hz pair mask drops the coherent leakage bins, the
         # pairs mix both tones and their fit swamps the subspace prior, so the
-        # subspace band under test would not reach the result.
+        # subspace band under test would not reach the result. The intra-array
+        # taper and PHAT-beta clean those pairs up enough to do the same, so
+        # they are off here too.
         "localization_band_min_hz": 0.0,
         "localization_band_max_hz": 8000.0,
+        "localization_intra_array_window_taper_fraction": 0.0,
+        "localization_intra_array_phat_beta": 1.0,
     }
     low_band_result = build_localizer_from_settings(
         Settings(

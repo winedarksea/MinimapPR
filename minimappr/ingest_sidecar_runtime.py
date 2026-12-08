@@ -25,6 +25,10 @@ from minimappr.core.continuous_classifier_clip_settings import sidecar_continuou
 from minimappr.core.detector_family_settings import sidecar_detector_family_environment
 from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
 from minimappr.core.front_end_fidelity_settings import sidecar_front_end_fidelity_environment
+from minimappr.core.localization_band_policy import (
+    INTRA_ARRAY_PHAT_BETA_DEFAULT,
+    INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
+)
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
 from minimappr.core.localization_overhaul_config import (
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -288,6 +292,16 @@ def build_ingest_sidecar_environment(
         ),
         "MINIMAPPR_LOCALIZATION_CROSS_NODE_WINDOW_TAPER_FRACTION": str(
             getattr(settings, "localization_cross_node_window_taper_fraction", 0.2)
+        ),
+        "MINIMAPPR_LOCALIZATION_INTRA_ARRAY_WINDOW_TAPER_FRACTION": str(
+            getattr(
+                settings,
+                "localization_intra_array_window_taper_fraction",
+                INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
+            )
+        ),
+        "MINIMAPPR_LOCALIZATION_INTRA_ARRAY_PHAT_BETA": str(
+            getattr(settings, "localization_intra_array_phat_beta", INTRA_ARRAY_PHAT_BETA_DEFAULT)
         ),
         "MINIMAPPR_LOCALIZATION_CROSS_NODE_PHAT_BETA": str(
             getattr(settings, "localization_cross_node_phat_beta", 0.7)

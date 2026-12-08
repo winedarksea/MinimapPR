@@ -46,13 +46,16 @@ fn intra_array_pairs_use_their_array_ceiling_and_cross_node_pairs_the_wide_band(
         SOUND_SPEED_MPS,
     );
     let intra = fronts.pair_front_end(0, 3);
-    assert_eq!(intra.taper_fraction, None);
+    assert_eq!(intra.taper_fraction, Some(0.05));
+    assert_eq!(intra.phat_beta, Some(0.7));
+    assert!(intra.positive_peak_only);
     assert_eq!(intra.band_hz[0], 50.0);
     assert!((intra.band_hz[1] - 3266.0).abs() < 2.0);
     let cross = fronts.pair_front_end(2, 4);
     assert_eq!(cross.band_hz, [50.0, 11_000.0]);
     assert_eq!(cross.taper_fraction, Some(0.2));
     assert_eq!(cross.phat_beta, Some(0.7));
+    assert!(!cross.positive_peak_only);
     assert!(fronts.is_cross_node_pair(4, 5));
 }
 
@@ -82,7 +85,12 @@ fn an_explicit_intra_array_ceiling_overrides_the_geometry() {
     );
     assert_eq!(
         fronts.pair_front_end(1, 2),
-        PairFrontEnd { band_hz: [300.0, 3500.0], taper_fraction: None, phat_beta: None }
+        PairFrontEnd {
+            band_hz: [300.0, 3500.0],
+            taper_fraction: Some(0.05),
+            phat_beta: Some(0.7),
+            positive_peak_only: true,
+        }
     );
 }
 
@@ -97,7 +105,16 @@ fn no_partition_puts_every_channel_on_one_array() {
         SOUND_SPEED_MPS,
     );
     assert!(!fronts.is_cross_node_pair(0, 3));
-    assert_eq!(fronts.pair_front_end(0, 3).taper_fraction, None);
+    assert_eq!(fronts.pair_front_end(0, 3).taper_fraction, Some(0.05));
+}
+
+#[test]
+fn zero_taper_keeps_the_rectangular_window_on_intra_array_pairs() {
+    let positions = tetra_plus_points();
+    let policy = LocalizationBandPolicy { intra_array_window_taper_fraction: 0.0, ..LocalizationBandPolicy::default() };
+    let fronts = ChannelPairFrontEnds::resolve(policy, &[0, 1, 4], &positions, Some(&[0, 0, 0, 0, 1, 2]), SOUND_SPEED_MPS);
+    assert_eq!(fronts.pair_front_end(0, 1).taper_fraction, None);
+    assert_eq!(fronts.pair_front_end(0, 4).taper_fraction, Some(0.2));
 }
 
 #[test]
@@ -106,6 +123,15 @@ fn zero_taper_keeps_the_rectangular_window_on_cross_node_pairs() {
     let policy = LocalizationBandPolicy { cross_node_window_taper_fraction: 0.0, ..LocalizationBandPolicy::default() };
     let fronts = ChannelPairFrontEnds::resolve(policy, &[0, 4], &positions, Some(&[0, 0, 0, 0, 1, 2]), SOUND_SPEED_MPS);
     assert_eq!(fronts.pair_front_end(0, 4).taper_fraction, None);
+}
+
+#[test]
+fn beta_of_one_is_plain_phat_on_intra_array_pairs() {
+    let positions = tetra_plus_points();
+    let policy = LocalizationBandPolicy { intra_array_phat_beta: 1.0, ..LocalizationBandPolicy::default() };
+    let fronts = ChannelPairFrontEnds::resolve(policy, &[0, 1, 4], &positions, Some(&[0, 0, 0, 0, 1, 2]), SOUND_SPEED_MPS);
+    assert_eq!(fronts.pair_front_end(0, 1).phat_beta, None);
+    assert_eq!(fronts.pair_front_end(0, 4).phat_beta, Some(0.7));
 }
 
 #[test]

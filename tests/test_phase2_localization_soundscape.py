@@ -17,6 +17,7 @@ from minimappr.core.beamforming import DelayAndSumBeamformer
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.localization_dispatch import LocalizationDispatcher, build_localizer_from_settings
+from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.core.tracking import TrackManager
@@ -110,7 +111,7 @@ def test_tight_array_srp_far_field_is_not_replaced_with_near_array_position() ->
         grid_resolution_m=0.5,
         search_padding_m=1.0,
         far_field_default_range_m=60.0,
-        far_field_max_range_m=250.0,
+        far_field_max_range_m=DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M,
     ).localize(
         sensor_positions=sensor_positions,
         sensor_windows=windows,
@@ -118,12 +119,14 @@ def test_tight_array_srp_far_field_is_not_replaced_with_near_array_position() ->
         temperature_c=20.0,
         humidity_fraction=0.5,
     )
+    # Grid resolution and padding are legacy fields the Cartesian solve ignores
+    # (far_field_max_range_m is not: it bounds the radial search).
     result_with_different_legacy_ranges = SRPPhatLocalizer(
         max_tau_s=0.003,
-        grid_resolution_m=0.5,
+        grid_resolution_m=1.5,
         search_padding_m=8.0,
         far_field_default_range_m=60.0,
-        far_field_max_range_m=500.0,
+        far_field_max_range_m=DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M,
     ).localize(
         sensor_positions=sensor_positions,
         sensor_windows=windows,
@@ -196,7 +199,7 @@ def test_tight_array_srp_far_field_reports_bearing_with_honest_range_uncertainty
         grid_resolution_m=0.5,
         search_padding_m=1.0,
         far_field_default_range_m=60.0,
-        far_field_max_range_m=250.0,
+        far_field_max_range_m=DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M,
     ).localize(
         sensor_positions=sensor_positions,
         sensor_windows=windows,
@@ -326,16 +329,22 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_near_field() -> N
     assert result.attempted_algorithm == "srp_phat"
     assert result.resolved_algorithm == "srp_phat"
     # 0.27 m from a 7 cm array the wavefront curvature beats the best plane wave
-    # by ~2 us RMS, under the solver's one-interpolated-sample (5.2 us) timing
-    # noise, so the honest answer is the bearing with an unobservable range
-    # (far_field_model_selection.py). It used to be published as range_refined
-    # only because the solve landed outside a fixed 4-aperture guard zone.
+    # by about the solver's one-interpolated-sample (5.2 us) timing noise, so
+    # either a correct refined range or the bearing with an unobservable range
+    # is honest (far_field_model_selection.py). It used to be published as
+    # range_refined only because the solve landed outside a fixed 4-aperture
+    # guard zone; the guard against that collapse is the 5 cm bound below.
     centroid = np.mean(np.vstack(list(sensor_positions.values())), axis=0)
     estimated_direction = (estimate - centroid) / np.linalg.norm(estimate - centroid)
     expected_direction = (source - centroid) / np.linalg.norm(source - centroid)
     assert float(np.dot(estimated_direction, expected_direction)) > 0.95
-    assert range_mode_is_unobservable(result.range_projection_mode)
     assert result.position_covariance_m2 is not None
+    if result.range_projection_mode == "range_refined":
+        # On the c / 2d intra-array band the near-field residual is ~0.1 us
+        # against ~5.6 us for the best plane wave.
+        assert float(np.linalg.norm(estimate - source)) <= 0.05
+    else:
+        assert range_mode_is_unobservable(result.range_projection_mode)
 
 
 def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_far_field() -> None:

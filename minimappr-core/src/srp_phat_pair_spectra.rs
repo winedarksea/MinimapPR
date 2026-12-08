@@ -12,11 +12,13 @@ use crate::localization_band_policy::{apply_tukey_taper, PairFrontEnd};
 /// Each channel's forward spectrum over its whole window, computed the first
 /// time a pair needs it. With N channels a solve correlates up to N(N-1)/2
 /// pairs, and the per-pair forward FFTs were the bulk of its cost. A channel
-/// in both intra-array and cross-node pairs needs two spectra: rectangular
-/// and tapered (one taper fraction per solve, from its band policy).
+/// in both intra-array and cross-node pairs may need one spectrum per window
+/// taper (the policy's intra-array and cross-node fractions can differ), so
+/// spectra are cached per taper fraction.
 pub(super) struct FullWindowSpectra {
-    rectangular_by_channel: Vec<Option<Vec<Complex32>>>,
-    tapered_by_channel: Vec<Option<Vec<Complex32>>>,
+    channel_count: usize,
+    /// (taper fraction bits, `None` = rectangular) -> per-channel spectrum.
+    by_taper: Vec<(Option<u32>, Vec<Option<Vec<Complex32>>>)>,
 }
 
 /// The forward spectrum of `samples`, Tukey-tapered first when asked.
@@ -33,35 +35,32 @@ fn window_spectrum(samples: &[f32], fft_len: usize, taper_fraction: Option<f32>)
 
 impl FullWindowSpectra {
     pub(super) fn new(channel_count: usize) -> Self {
-        Self {
-            rectangular_by_channel: vec![None; channel_count],
-            tapered_by_channel: vec![None; channel_count],
-        }
+        Self { channel_count, by_taper: Vec::with_capacity(2) }
     }
 
-    fn cache(&mut self, taper_fraction: Option<f32>) -> &mut Vec<Option<Vec<Complex32>>> {
-        if taper_fraction.is_some() {
-            &mut self.tapered_by_channel
-        } else {
-            &mut self.rectangular_by_channel
+    fn cache_index(&mut self, taper_fraction: Option<f32>) -> usize {
+        let key = taper_fraction.map(f32::to_bits);
+        if let Some(index) = self.by_taper.iter().position(|(cached, _)| *cached == key) {
+            return index;
         }
+        self.by_taper.push((key, vec![None; self.channel_count]));
+        self.by_taper.len() - 1
     }
 
     fn compute_once(&mut self, windows: &[Vec<f32>], channel: usize, taper_fraction: Option<f32>) {
         let window = &windows[channel];
-        self.cache(taper_fraction)[channel].get_or_insert_with(|| {
+        let index = self.cache_index(taper_fraction);
+        self.by_taper[index].1[channel].get_or_insert_with(|| {
             window_spectrum(window, phat_fft_len(window.len()), taper_fraction)
         });
     }
 
     fn computed(&self, channel: usize, taper_fraction: Option<f32>) -> &[Complex32] {
-        let cache = if taper_fraction.is_some() {
-            &self.tapered_by_channel
-        } else {
-            &self.rectangular_by_channel
-        };
-        cache[channel]
-            .as_deref()
+        let key = taper_fraction.map(f32::to_bits);
+        self.by_taper
+            .iter()
+            .find(|(cached, _)| *cached == key)
+            .and_then(|(_, spectra)| spectra[channel].as_deref())
             .expect("compute_once runs before computed")
     }
 }
@@ -112,6 +111,7 @@ pub(super) fn pair_phat_correlation(
         Some(front_end.band_hz),
         front_end.phat_beta,
         interp_factor,
+        front_end.positive_peak_only,
     )
 }
 

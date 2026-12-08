@@ -13,16 +13,27 @@
 //! meaningless for a broadband TDOA, so they use a wide band and a Tukey
 //! taper. The taper removes the broadband step a rectangular cut through a
 //! loud call leaves at the same sample on every channel, which PHAT turns
-//! into a zero-lag peak (E8 point-network bake-off). It is not applied to
-//! intra-array pairs: there the true lag is already near zero, and on tonal
-//! calls a taper measurably worsened tetra and planar bearings (less
-//! rectangular-window leakage leaves fewer coherent bins after whitening).
+//! into a zero-lag peak (E8 point-network bake-off).
+//!
+//! Intra-array pairs search only the positive correlation lobe: c / 2d keeps
+//! the next same-sign peak one period away, but a magnitude search also takes
+//! the negative lobe half a period away, inside +/- d / c above c / (4 d)
+//! (~1.6 kHz on the tetra). With that fixed, a small taper removes the
+//! rectangular cut's leakage, which drags strong narrowband lags toward zero
+//! (2026-12-07 bench sweep windows: 66 deg median error untapered, 1.7 deg
+//! tapered), and PHAT-beta lets a tone's few bins outweigh the band's
+//! noise-only bins. The earlier "taper worsened tonal bearings" result was the
+//! magnitude-search lobe flip, not the taper.
 
 /// Below this widest-pair spacing an array is treated as coincident: no
 /// spatial aliasing, so its intra-array ceiling is Nyquist.
 const COINCIDENT_ARRAY_SPACING_M: f32 = 1.0e-6;
 /// Whitening exponent of plain PHAT (every bin to unit magnitude).
 const PLAIN_PHAT_BETA: f32 = 1.0;
+/// Shipped intra-array taper (Python `INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT`).
+pub const INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT: f32 = 0.05;
+/// Shipped intra-array PHAT-beta (Python `INTRA_ARRAY_PHAT_BETA_DEFAULT`).
+pub const INTRA_ARRAY_PHAT_BETA_DEFAULT: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalizationBandPolicy {
@@ -36,6 +47,12 @@ pub struct LocalizationBandPolicy {
     /// Fraction of a cross-node pair's window that is cosine-ramped (half at
     /// each end); `0` keeps the rectangular cut.
     pub cross_node_window_taper_fraction: f32,
+    /// Fraction of an intra-array pair's window that is cosine-ramped (half at
+    /// each end); `0` keeps the rectangular cut.
+    pub intra_array_window_taper_fraction: f32,
+    /// Whitening exponent of intra-array pairs: below 1 a tone's few bins
+    /// outweigh the band's noise-only bins (`1` is plain PHAT).
+    pub intra_array_phat_beta: f32,
     /// Whitening exponent of cross-node pairs (PHAT-beta): `1` is plain PHAT.
     /// Below 1 a bin keeps some of its magnitude, so the empty bins a
     /// band-limited source leaves in the wide band count less than its signal
@@ -50,6 +67,8 @@ impl Default for LocalizationBandPolicy {
             intra_array_band_max_hz: 0.0,
             cross_node_band_max_hz: 11_000.0,
             cross_node_window_taper_fraction: 0.2,
+            intra_array_window_taper_fraction: INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
+            intra_array_phat_beta: INTRA_ARRAY_PHAT_BETA_DEFAULT,
             cross_node_phat_beta: 0.7,
         }
     }
@@ -98,6 +117,9 @@ pub struct PairFrontEnd {
     pub taper_fraction: Option<f32>,
     /// PHAT-beta whitening exponent; `None` is plain PHAT.
     pub phat_beta: Option<f32>,
+    /// Search only the positive correlation lobe (intra-array pairs: one
+    /// array's mics share polarity; see `phat_correlation_from_spectra`).
+    pub positive_peak_only: bool,
 }
 
 /// Per-array ceilings of one solve, resolved once and looked up per pair.
@@ -160,6 +182,7 @@ impl ChannelPairFrontEnds {
                 band_hz: [self.policy.band_min_hz, self.policy.cross_node_band_max_hz],
                 taper_fraction: (taper > 0.0).then_some(taper),
                 phat_beta: (beta != PLAIN_PHAT_BETA).then_some(beta),
+                positive_peak_only: false,
             };
         }
         let ceiling_hz = self
@@ -168,10 +191,13 @@ impl ChannelPairFrontEnds {
             .and_then(|array| self.intra_array_ceiling_hz.get(*array))
             .copied()
             .unwrap_or(0.0);
+        let taper = self.policy.intra_array_window_taper_fraction;
+        let beta = self.policy.intra_array_phat_beta;
         PairFrontEnd {
             band_hz: [self.policy.band_min_hz, ceiling_hz],
-            taper_fraction: None,
-            phat_beta: None,
+            taper_fraction: (taper > 0.0).then_some(taper),
+            phat_beta: (beta != PLAIN_PHAT_BETA).then_some(beta),
+            positive_peak_only: true,
         }
     }
 }

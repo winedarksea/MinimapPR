@@ -3043,7 +3043,8 @@ def test_frequency_covariance_scaling_inflates_lateral_dispatch_path() -> None:
     settings = Settings(localization_algorithm="gcc_phat", localization_strategy="fixed")
     dispatcher = build_localizer_from_settings(settings)
 
-    # 5 cm tetra; alias cutoff ~2 kHz. Source in the near field so a covariance exists.
+    # 5 cm tetra: intra-array pairs stop at its c / (2 d_max) ~3.4 kHz. Source in
+    # the near field so a covariance exists.
     sensor_positions = {
         "n:ch0": np.array([0.0, 0.050, 0.0]),
         "n:ch1": np.array([0.0433, 0.025, 0.0]),
@@ -3074,7 +3075,9 @@ def test_frequency_covariance_scaling_inflates_lateral_dispatch_path() -> None:
         return _lateral_variance_perp_to_bearing(result.position_covariance_m2, bearing)
 
     low = _lateral(400.0)
-    high = _lateral(6_000.0)
+    # The high tone sits inside the pair band: a 6 kHz tone aliases on this
+    # array and is masked out of every intra-array pair.
+    high = _lateral(2_000.0)
     assert low > high * 1.2, f"expected lateral inflation on dispatch path, low={low} high={high}"
 
 

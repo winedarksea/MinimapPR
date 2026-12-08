@@ -229,11 +229,12 @@ a property of each array's geometry):
   plain PHAT, spectrum rescaled to unit mean magnitude so SRP sums stay
   level-independent).
 - `localization_band_min_hz` (50 Hz) applies to both. The Python window
-  filter is now that floor only. The Python solvers apply the cross-node
-  front end like the sidecar but leave their intra-array pairs on every bin,
-  as before: their old 50–3430 Hz time-domain bandpass was undone by PHAT
-  whitening, and masking them moved single-tetra house finch solves onto the
-  radial-refinement divergence (TODO "Re-solve radial divergence").
+  filter is now that floor only. The Python solvers applied the cross-node
+  front end like the sidecar but left their intra-array pairs on every bin
+  (masking them moved single-tetra house finch solves onto the
+  radial-refinement divergence). Superseded 2026-12-07: both engines mask
+  intra-array pairs, and the divergence was the Python SRP path ignoring the
+  far-field radial bound (TODO "Single-node GCC-PHAT front end").
 
 **Why β.** Plain PHAT over the wide band raises a band-limited source's empty
 bins to the signal's weight. Two sub-sample contracts caught it: the mixed
@@ -288,8 +289,10 @@ same bearing error within noise on noise bursts, harmonic calls and tones,
 and the same share of range-projected solves at 3–8 m; the planar is
 unchanged (3432 Hz). A taper on intra-array pairs made tonal and harmonic
 bearings clearly worse (tetra 16 kHz harmonic call p90 4° → 69°, 1.5 kHz
-tone median 9° → 35°; planar FM sweep median 11° → 30°), so the taper is
-scoped to cross-node pairs. Three white-noise SRP fixtures sit on a knife
+tone median 9° → 35°; planar FM sweep median 11° → 30°), so the taper was
+scoped to cross-node pairs. (2026-12-07: that came from the magnitude peak
+search taking the negative lobe half a period away; with a positive-lobe
+search and PHAT-β 0.7, intra-array pairs now take a 0.05 taper, see TODO.) Three white-noise SRP fixtures sit on a knife
 edge that flips with the band or β alone (single tetra near/far at ~5 m and
 ~90 m; the tight multinode layout at 10 m); they are pinned to the setting
 they were written at, with the probe in their comments.

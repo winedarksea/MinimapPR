@@ -51,11 +51,33 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
     ];
     let mut spectra = FullWindowSpectra::new(windows.len());
     let front_ends = [
-        (1.0e-4, PairFrontEnd { band_hz: [50.0, 3430.0], taper_fraction: None, phat_beta: None }),
-        (0.012, PairFrontEnd { band_hz: [0.0, 0.0], taper_fraction: None, phat_beta: None }),
+        (
+            1.0e-4,
+            PairFrontEnd { band_hz: [50.0, 3430.0], taper_fraction: None, phat_beta: None, positive_peak_only: false },
+        ),
+        // An intra-array taper different from the cross-node one below: the
+        // cache must keep one spectrum per fraction.
+        (
+            1.0e-4,
+            PairFrontEnd {
+                band_hz: [50.0, 3266.0],
+                taper_fraction: Some(0.1),
+                phat_beta: None,
+                positive_peak_only: true,
+            },
+        ),
         (
             0.012,
-            PairFrontEnd { band_hz: [50.0, 11_000.0], taper_fraction: Some(0.2), phat_beta: Some(0.8) },
+            PairFrontEnd { band_hz: [0.0, 0.0], taper_fraction: None, phat_beta: None, positive_peak_only: false },
+        ),
+        (
+            0.012,
+            PairFrontEnd {
+                band_hz: [50.0, 11_000.0],
+                taper_fraction: Some(0.2),
+                phat_beta: Some(0.8),
+                positive_peak_only: false,
+            },
         ),
     ];
     let windowed = |channel: usize, n: usize, taper_fraction: Option<f32>| {
@@ -67,8 +89,9 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
     };
     for ch_a in 0..windows.len() {
         for ch_b in ch_a + 1..windows.len() {
-            // The cache holds rectangular and tapered spectra side by side, so
-            // a channel's earlier pairs must not leak into a later front end.
+            // The cache holds rectangular and per-fraction tapered spectra side
+            // by side, so a channel's earlier pairs must not leak into a later
+            // front end.
             for (max_tau_s, front_end) in front_ends {
                 let shared = pair_phat_correlation(
                     &windows,
@@ -94,6 +117,7 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
                         Some(front_end.band_hz),
                         front_end.phat_beta,
                         4,
+                        front_end.positive_peak_only,
                     )
                 };
                 assert_bit_identical(&shared, &per_pair);

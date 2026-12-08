@@ -40,6 +40,7 @@ from minimappr.core.localization_band_policy import band_policy_from_config
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.preprocessing import create_localization_preprocessor
+from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
 from minimappr.models import EnvironmentSampleIn, GeoPoint, IngestFrameRequest, NodeSpec, NodeType
@@ -75,6 +76,8 @@ TIGHT_SRP_SEARCH_PADDING_M = 0.3
 # the quantity the geometry can actually recover.  Observed angular error is ~2-3 deg
 # at 48 kHz and ~6-9 deg at 16 kHz; 12 deg leaves margin for both rates.
 TIGHT_BEARING_MAX_ERROR_DEG = 12.0
+# A range_refined house-finch fix must land this close to the 0.4 m source.
+HOUSE_FINCH_REFINED_RANGE_MAX_ERROR_M = 0.2
 PRODUCTION_BIRDNET_CHUNK_OVERLAP_SECONDS = 2.0
 BIRDNET_TEST_TARGET_CONTEXT_SECONDS = 3.0
 MINIMAPPR_ROOT = Path(__file__).resolve().parents[1]
@@ -640,6 +643,19 @@ def _bearing_error_deg(position_m: tuple[float, float, float] | list[float]) -> 
     return float(np.degrees(np.arccos(cos_angle)))
 
 
+def _assert_geo_is_the_localized_bearing(detection: dict, coord_frame: LocalCoordinateFrame) -> None:
+    """The stored lat/lon is the localized position, on the true bearing.
+
+    Range is unobservable at the house finch's 0.4 m (TIGHT_BEARING_MAX_ERROR_DEG),
+    so the fix may sit anywhere along the ray out to the far-field envelope.
+    """
+    position_m = detection["position_m"]
+    expected_geo = coord_frame.local_to_geo(position_m)
+    assert detection["position_geo"]["lat"] == pytest.approx(expected_geo.lat, abs=1e-7)
+    assert detection["position_geo"]["lon"] == pytest.approx(expected_geo.lon, abs=1e-7)
+    assert _bearing_error_deg(position_m) < TIGHT_BEARING_MAX_ERROR_DEG
+
+
 def _estimate_integer_sample_lag(reference: np.ndarray, candidate: np.ndarray) -> int:
     correlation = correlate(candidate, reference, mode="full", method="fft")
     return int(np.argmax(correlation) - (reference.size - 1))
@@ -1039,9 +1055,7 @@ async def test_birdnet_hybrid_production_detects_localized_house_finch(
         # Requirement: detections carry lat/lon derived from the localized position.
         assert detection["position_geo"] is not None
         coord_frame = LocalCoordinateFrame(origin=DEFAULT_SITE_ORIGIN, mode=settings.coordinate_mode)
-        expected_geo = coord_frame.local_to_geo(HOUSE_FINCH_SOURCE_POSITION_M)
-        assert detection["position_geo"]["lat"] == pytest.approx(expected_geo.lat, abs=1e-3)
-        assert detection["position_geo"]["lon"] == pytest.approx(expected_geo.lon, abs=1e-3)
+        _assert_geo_is_the_localized_bearing(detection, coord_frame)
 
         # Requirement: no audio written to disk when snippet_retention_seconds=0.
         assert detection["snippet_path"] is None
@@ -1078,9 +1092,7 @@ async def test_birdnet_hybrid_production_detects_house_finch_at_native_48k(
         # Requirement: detections carry lat/lon derived from the localized position.
         assert detection["position_geo"] is not None
         coord_frame = LocalCoordinateFrame(origin=DEFAULT_SITE_ORIGIN, mode=settings.coordinate_mode)
-        expected_geo = coord_frame.local_to_geo(HOUSE_FINCH_SOURCE_POSITION_M)
-        assert detection["position_geo"]["lat"] == pytest.approx(expected_geo.lat, abs=1e-3)
-        assert detection["position_geo"]["lon"] == pytest.approx(expected_geo.lon, abs=1e-3)
+        _assert_geo_is_the_localized_bearing(detection, coord_frame)
 
         # Requirement: no audio written to disk when snippet_retention_seconds=0.
         assert detection["snippet_path"] is None
@@ -1193,11 +1205,15 @@ def test_birdnet_hybrid_production_rust_sidecar_uses_reported_environment(
         assert localization["resolved_algorithm"] == "srp_phat"
         assert localization["sound_speed_mps"] == pytest.approx(expected_sound_speed_mps, rel=1e-4)
         assert localization["position_m"] is not None
-        # Near-field source (~0.4 m from the array): range is genuinely
-        # observable, so the canonical mode is range_refined (matches the
-        # Python solver on the same fixture post range-projection parity).
-        assert localization["range_projection_mode"] == "range_refined"
+        # ~0.4 m from the array the wavefront curvature is near the timing
+        # resolution (TIGHT_BEARING_MAX_ERROR_DEG): a refined range must be
+        # the true one; otherwise the bearing is reported with range declared
+        # unobservable (the Python solver's answer on this fixture).
         assert _bearing_error_deg(localization["position_m"]) < TIGHT_BEARING_MAX_ERROR_DEG
+        if localization["range_projection_mode"] == "range_refined":
+            assert _localization_error_m(localization["position_m"]) < HOUSE_FINCH_REFINED_RANGE_MAX_ERROR_M
+        else:
+            assert range_mode_is_unobservable(localization["range_projection_mode"])
         assert localization_manifest["classifier_render"] is not None
         assert localization_manifest["classifier_render"]["sample_count"] > 0
 

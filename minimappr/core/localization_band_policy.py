@@ -11,8 +11,19 @@ The SIRITH tetra's widest pair (52.5 mm) gives ~3266 Hz, the planar's 50 mm
 diagonal ~3432 Hz. Cross-node pairs have long baselines where c / 2d means
 nothing for a broadband TDOA, so they get a wide band plus a Tukey taper that
 removes the zero-lag peak a rectangular cut through a loud call leaves on
-every channel (E8 bake-off). Intra-array pairs are not tapered: on tonal calls
-the taper measurably worsened tetra and planar bearings.
+every channel (E8 bake-off).
+
+Intra-array pairs (2026-12-07): both engines mask them to the c / 2d band
+(the Python solvers once correlated every bin, which pulled +100/-120/+147 us
+tetra lags to +39/-5/-3 us). They search only the positive correlation lobe:
+c / 2d keeps the next same-sign peak one period away, but a magnitude search
+also takes the negative lobe half a period away, which falls inside
++/- d / c above c / (4 d) (~1.6 kHz on the tetra) and flipped tonal bearings.
+A small taper removes the leakage of the rectangular cut, which otherwise
+drags strong narrowband lags toward zero (bench sweep windows: 66 deg median
+error untapered, 1.7 deg tapered), and PHAT-beta lets a tone's few bins
+outweigh the band's noise-only bins once that leakage is gone. The old "taper
+worsened tonal bearings" finding was the magnitude-search lobe flip.
 """
 
 from __future__ import annotations
@@ -26,6 +37,10 @@ import numpy as np
 COINCIDENT_ARRAY_SPACING_M = 1.0e-6
 # Whitening exponent of plain PHAT (every bin to unit magnitude).
 PLAIN_PHAT_BETA = 1.0
+# Shipped intra-array front end (Rust ``INTRA_ARRAY_*_DEFAULT``); evidence in
+# the module docstring and TODO "Single-node GCC-PHAT front end".
+INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT = 0.05
+INTRA_ARRAY_PHAT_BETA_DEFAULT = 0.7
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +51,11 @@ class LocalizationBandPolicy:
     intra_array_band_max_hz: float = 0.0
     cross_node_band_max_hz: float = 11_000.0
     cross_node_window_taper_fraction: float = 0.2
+    # Tukey taper fraction for intra-array pairs; 0 keeps the rectangular cut.
+    intra_array_window_taper_fraction: float = INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT
+    # Intra-array PHAT-beta: a tone's few bins outweigh the noise-only bins of
+    # the band (1 = plain PHAT).
+    intra_array_phat_beta: float = INTRA_ARRAY_PHAT_BETA_DEFAULT
     # Cross-node PHAT-beta whitening exponent (1 = plain PHAT): below 1 the
     # empty bins a band-limited source leaves in the wide band count less than
     # its signal bins instead of being raised to equal weight.
@@ -44,11 +64,13 @@ class LocalizationBandPolicy:
 
 @dataclass(frozen=True, slots=True)
 class PairFrontEnd:
-    # ``None``: every bin (the Python solvers' intra-array pairs, see
-    # ``SensorPairFrontEnds``).
+    # ``None``: every bin.
     band_hz: tuple[float, float] | None
     taper_fraction: float | None
     phat_beta: float | None = None
+    # Search only the positive correlation lobe (intra-array pairs: one
+    # array's mics share polarity; see ``gcc_phat``).
+    positive_peak_only: bool = False
 
 
 def array_alias_ceiling_hz(mic_positions_m: Iterable[np.ndarray], sound_speed_mps: float) -> float:
@@ -86,13 +108,6 @@ class SensorPairFrontEnds:
     ``sensor_node_ids`` says which rigid array (node) each sensor is on;
     ``None`` puts every sensor on one array (a single-node solve). Only the
     given (solving) sensors set an array's geometry.
-
-    ``mask_intra_array_pairs=False`` leaves intra-array pairs on every bin.
-    The Python solvers use it: their old time-domain 50-3430 Hz bandpass was
-    undone by PHAT whitening, so their intra-array pairs always correlated the
-    full band, and masking them (the Rust behaviour) moved single-tetra house
-    finch solves onto the radial-refinement divergence (TODO "Re-solve radial
-    divergence"). Cross-node pairs get the policy in both engines.
     """
 
     def __init__(
@@ -101,11 +116,8 @@ class SensorPairFrontEnds:
         sensor_positions: Mapping[str, np.ndarray],
         sensor_node_ids: Mapping[str, str] | None,
         sound_speed_mps: float,
-        *,
-        mask_intra_array_pairs: bool = True,
     ) -> None:
         self._policy = policy
-        self._mask_intra_array_pairs = mask_intra_array_pairs
         self._array_by_sensor = {
             sensor_id: (sensor_node_ids.get(sensor_id, sensor_id) if sensor_node_ids is not None else "")
             for sensor_id in sensor_positions
@@ -130,10 +142,15 @@ class SensorPairFrontEnds:
                 taper_fraction=taper if taper > 0.0 else None,
                 phat_beta=beta if beta != PLAIN_PHAT_BETA else None,
             )
-        if not self._mask_intra_array_pairs:
-            return PairFrontEnd(band_hz=None, taper_fraction=None)
         ceiling_hz = self._intra_array_ceiling_hz.get(self._array_by_sensor.get(sensor_a, sensor_a), 0.0)
-        return PairFrontEnd(band_hz=(float(self._policy.band_min_hz), ceiling_hz), taper_fraction=None)
+        taper = float(self._policy.intra_array_window_taper_fraction)
+        beta = float(self._policy.intra_array_phat_beta)
+        return PairFrontEnd(
+            band_hz=(float(self._policy.band_min_hz), ceiling_hz),
+            taper_fraction=taper if taper > 0.0 else None,
+            phat_beta=beta if beta != PLAIN_PHAT_BETA else None,
+            positive_peak_only=True,
+        )
 
 
 def solve_pair_front_ends(
@@ -143,12 +160,11 @@ def solve_pair_front_ends(
     sensor_node_ids: Mapping[str, str] | None,
     sound_speed_mps: float,
 ) -> SensorPairFrontEnds | None:
-    """The Python solvers' front ends over ``sensor_ids`` (intra-array pairs on
-    every bin, see ``SensorPairFrontEnds``); ``None`` without a policy."""
+    """The Python solvers' front ends over ``sensor_ids``; ``None`` without a policy."""
     if policy is None:
         return None
     positions = {sensor_id: sensor_positions[sensor_id] for sensor_id in sensor_ids}
-    return SensorPairFrontEnds(policy, positions, sensor_node_ids, sound_speed_mps, mask_intra_array_pairs=False)
+    return SensorPairFrontEnds(policy, positions, sensor_node_ids, sound_speed_mps)
 
 
 def tukey_taper(window: np.ndarray, taper_fraction: float | None) -> np.ndarray:
@@ -182,6 +198,14 @@ def band_policy_from_config(config: object) -> LocalizationBandPolicy:
         ),
         cross_node_window_taper_fraction=float(
             getattr(config, "localization_cross_node_window_taper_fraction", defaults.cross_node_window_taper_fraction)
+        ),
+        intra_array_window_taper_fraction=float(
+            getattr(
+                config, "localization_intra_array_window_taper_fraction", defaults.intra_array_window_taper_fraction
+            )
+        ),
+        intra_array_phat_beta=float(
+            getattr(config, "localization_intra_array_phat_beta", defaults.intra_array_phat_beta)
         ),
         cross_node_phat_beta=float(getattr(config, "localization_cross_node_phat_beta", defaults.cross_node_phat_beta)),
     )

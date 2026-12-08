@@ -34,6 +34,7 @@ def _python_gcc_phat(case: dict) -> tuple[float, float]:
         interp=case["interp_factor"],
         band_hz=band_hz,
         phat_beta=case["phat_beta"],
+        positive_peak_only=case["positive_peak_only"],
     )
 
 
@@ -51,6 +52,18 @@ def test_equal_maxima_pick_the_first_lag_like_rust() -> None:
     tau_s, _ = _python_gcc_phat(case)
     assert tau_s == pytest.approx(case["rust_lag_seconds"], rel=1e-6)
     assert tau_s < 0.0
+
+
+def test_positive_peak_search_keeps_the_true_lag_like_rust() -> None:
+    """A tone's negative lobe inside the window: both engines keep the +2 sample lag."""
+    case = next(case for case in FIXTURE_CASES if case["name"] == "positive_peak_only_tone_negative_lobe_in_window")
+    tau_s, _ = _python_gcc_phat(case)
+    sample_s = 1.0 / case["sample_rate_hz"]
+    assert tau_s == pytest.approx(case["rust_lag_seconds"], abs=0.05 * sample_s)
+    # A bare tone's sub-sample estimate is loose; the point is the lobe.
+    assert tau_s == pytest.approx(2.0 * sample_s, abs=0.5 * sample_s)
+    magnitude_tau_s, _ = _python_gcc_phat({**case, "positive_peak_only": False})
+    assert magnitude_tau_s == pytest.approx(-1.2 * sample_s, abs=0.5 * sample_s)
 
 
 def test_quality_does_not_scale_with_interpolation_factor_cap() -> None:

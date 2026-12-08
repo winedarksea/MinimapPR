@@ -137,6 +137,7 @@ def gcc_phat(
     interp: int = 4,
     band_hz: tuple[float, float] | None = None,
     phat_beta: float | None = None,
+    positive_peak_only: bool = False,
 ) -> tuple[float, float]:
     """Return ``(tau_s, quality)``; ``quality`` is the Rust peak-to-sidelobe
     ratio (``gcc_phat_quality``), not the raw peak, which an ``interp``-times
@@ -144,7 +145,10 @@ def gcc_phat(
 
     ``band_hz`` masks the whitened cross-spectrum to that band (a 0 ceiling
     is Nyquist), mirroring the Rust ``bin_in_band``; ``None`` keeps every bin.
-    ``phat_beta`` is the PHAT-beta whitening exponent (``None`` = plain PHAT)."""
+    ``phat_beta`` is the PHAT-beta whitening exponent (``None`` = plain PHAT).
+    ``positive_peak_only`` searches the positive part of the correlation
+    instead of its magnitude (Rust ``phat_correlation_from_spectra``); the
+    quality stays on the magnitude."""
     n = signal.size + reference_signal.size
     if n <= 0:
         return 0.0, 0.0
@@ -175,9 +179,15 @@ def gcc_phat(
         # bin, so split it across its two mirror bins as Rust
         # ``zero_pad_hermitian_spectrum`` does (else it counts twice).
         whitened[-1] *= 0.5
-    circular_magnitudes = np.abs(np.fft.irfft(whitened, n=interp * n))
+    circular_correlation = np.fft.irfft(whitened, n=interp * n)
+    circular_magnitudes = np.abs(circular_correlation)
+    # On a narrowband pair the negative lobe half a period from the true lag is
+    # as tall as the peak; for f > c / (4 d) it falls inside +/- d / c, so a
+    # magnitude search flips such pairs. Same-polarity mics never correlate
+    # negatively at the true lag.
+    search_correlation = np.maximum(circular_correlation, 0.0) if positive_peak_only else circular_magnitudes
     max_shift = gcc_phat_quality.gcc_phat_search_lag_count(max_tau_s, sample_rate_hz, interp, circular_magnitudes.size)
-    magnitudes = np.concatenate((circular_magnitudes[-max_shift:], circular_magnitudes[: max_shift + 1]))
+    magnitudes = np.concatenate((search_correlation[-max_shift:], search_correlation[: max_shift + 1]))
     peak_index = int(np.argmax(magnitudes))
     fractional_peak_offset = 0.0
     if 0 < peak_index < magnitudes.size - 1:
@@ -492,6 +502,7 @@ class LocalizationEngine:
                 interp=max(1, self.interp_factor),
                 band_hz=front_end.band_hz if front_end is not None else None,
                 phat_beta=front_end.phat_beta if front_end is not None else None,
+                positive_peak_only=front_end.positive_peak_only if front_end is not None else False,
             )
             if not np.isfinite(tau_s) or not np.isfinite(pair_quality):
                 raise LocalizationError(f"Non-finite GCC-PHAT output for sensor {sensor_id}")
