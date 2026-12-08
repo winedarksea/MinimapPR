@@ -49,7 +49,10 @@ class _CausalButterworthStage(AudioPreprocessor):
 
     def process(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         del node_id
-        sos = self._design_sos(sample_rate_hz) if samples.size >= 16 else None
+        # Every frame is filtered, however short: firmware cuts packets at UTC
+        # second boundaries, so 1-2 sample frames are routine. Passing them raw
+        # leaked the unfiltered DC offset as a 2-sample click every second.
+        sos = self._design_sos(sample_rate_hz) if samples.size > 0 else None
         if sos is None:
             return samples
         if self._sample_rate_hz != sample_rate_hz:
@@ -66,7 +69,7 @@ class _CausalButterworthStage(AudioPreprocessor):
     def process_window(self, samples, sample_rate_hz, *, node_id=None, channel_idx=0):
         del node_id, channel_idx
         _require_mono_window(samples)
-        sos = self._design_sos(sample_rate_hz) if samples.size >= 16 else None
+        sos = self._design_sos(sample_rate_hz) if samples.size > 0 else None
         if sos is None:
             return samples
         samples64 = samples.astype(np.float64, copy=False)

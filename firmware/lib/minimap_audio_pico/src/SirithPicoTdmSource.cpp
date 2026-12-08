@@ -232,6 +232,11 @@ bool SirithPicoTdmSource::initPioStateMachine() {
   pio_sm_put_blocking(selectedPio, selectedSm, bitsPerFrame - 1u);
   pio_sm_exec(selectedPio, selectedSm, pio_encode_pull(false, false));
   pio_sm_exec(selectedPio, selectedSm, pio_encode_mov(pio_y, pio_osr));
+  // Y is loaded, so TX is done: give RX all 8 entries (2 TDM frames). This SM
+  // drives BCLK/FSYNC itself, so a full RX FIFO stalls the ADAU7112's clock and
+  // corrupts samples. Unjoined, 4 entries give the DMA re-arm only 31 us at
+  // 32 kHz when it collides with the PPS IRQ; joining doubles that margin.
+  hw_set_bits(&selectedPio->sm[selectedSm].shiftctrl, PIO_SM0_SHIFTCTRL_FJOIN_RX_BITS);
 
   pio_ = selectedPio;
   sm_ = selectedSm;
@@ -298,6 +303,9 @@ bool SirithPicoTdmSource::initDmaCapture() {
 
   gActiveDmaSource = this;
   irq_set_exclusive_handler(DMA_IRQ_0, sDmaIrq);
+  // The re-arm must beat the RX FIFO filling (see initPioStateMachine), so it
+  // preempts the PPS capture and network IRQs rather than queueing behind them.
+  irq_set_priority(DMA_IRQ_0, PICO_HIGHEST_IRQ_PRIORITY);
   dma_channel_acknowledge_irq0(static_cast<uint>(dmaChannel_));
   dma_channel_set_irq0_enabled(static_cast<uint>(dmaChannel_), true);
   irq_set_enabled(DMA_IRQ_0, true);
@@ -517,15 +525,16 @@ bool SirithPicoTdmSource::snapshotProducerState(
     return false;
   }
 
-  const uint32_t irqState = callerAlreadyInIrqContext ? 0u : save_and_disable_interrupts();
+  // Masked even from the PPS IRQ: the higher-priority DMA IRQ could otherwise
+  // advance the block between these reads and skew the snapshot by one block.
+  (void)callerAlreadyInIrqContext;
+  const uint32_t irqState = save_and_disable_interrupts();
   const uint64_t activeBlockStartSampleIndex = nextProducedStartSampleIndex_;
   const uint64_t completedBlockCount = nextCompletedBlockCount_;
   const uint32_t dmaRingSlotIndex = dmaWriteFrameIndex_;
   dma_channel_hw_t* channelHw = dma_channel_hw_addr(static_cast<uint>(dmaChannel_));
   const uint32_t wordsRemaining = channelHw->transfer_count;
-  if (!callerAlreadyInIrqContext) {
-    restore_interrupts(irqState);
-  }
+  restore_interrupts(irqState);
 
   const uint32_t clampedWordsRemaining = std::min<uint32_t>(wordsRemaining, static_cast<uint32_t>(wordsPerFrame_));
   const uint32_t wordsTransferred = static_cast<uint32_t>(wordsPerFrame_) - clampedWordsRemaining;
@@ -541,7 +550,8 @@ bool SirithPicoTdmSource::snapshotProducerState(
   return true;
 }
 
-void SirithPicoTdmSource::onDmaIrq() {
+// RAM-resident: an XIP cache miss would eat into the FIFO margin.
+void __not_in_flash_func(SirithPicoTdmSource::onDmaIrq)() {
   if (dmaChannel_ < 0 || !dma_channel_get_irq0_status(static_cast<uint>(dmaChannel_))) {
     return;
   }
@@ -569,7 +579,7 @@ void SirithPicoTdmSource::onDmaIrq() {
   dma_channel_set_trans_count(static_cast<uint>(dmaChannel_), static_cast<uint32_t>(wordsPerFrame_), true);
 }
 
-void SirithPicoTdmSource::sDmaIrq() {
+void __not_in_flash_func(SirithPicoTdmSource::sDmaIrq)() {
   if (gActiveDmaSource != nullptr) {
     gActiveDmaSource->onDmaIrq();
   }
