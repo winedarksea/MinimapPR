@@ -137,6 +137,9 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_coverage_wait_all_streaming_nodes_enabled",
             "localization_coverage_stall_budget_seconds",
             "localization_coverage_total_cap_seconds",
+            # --- per-pair window coverage (core/localization_pair_coverage.py) ---
+            "localization_pair_min_covered_fraction",
+            "localization_pair_coverage_gap_dilation_seconds",
             # --- geometry-derived event span (core/localization_event_timing.py) ---
             "localization_coverage_delivery_margin_seconds",
             "localization_event_span_clock_margin_sigma",

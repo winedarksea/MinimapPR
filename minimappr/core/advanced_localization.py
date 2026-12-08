@@ -14,6 +14,7 @@ from minimappr.core.cartesian_tdoa import (
 from minimappr.core.localization import LocalizationError, gcc_phat
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
+from minimappr.core.localization_pair_coverage import SensorPairCoverage, pair_coverage_result_update
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import (
     BearingPrior,
@@ -62,6 +63,7 @@ def _localize_cartesian(
     far_field_initial_range_m: float = 50.0,
     band_policy: LocalizationBandPolicy | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+    sensor_pair_coverage: SensorPairCoverage | None = None,
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -116,6 +118,7 @@ def _localize_cartesian(
         pair_front_ends=pair_front_ends,
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         stats=pair_stats,
+        pair_coverage=sensor_pair_coverage,
     )
     bearing_constraints, amplitude_constraints = build_node_spatial_constraints(
         sensor_positions=sensor_positions,
@@ -170,10 +173,14 @@ def _localize_cartesian(
     # Node-blind solve: no pair can be shown cross-node, so the counter stays
     # None ("not measured"); naming untrusted sensors without node ids raises
     # (cross_node_pair_admitted fails closed).
+    coverage_update = pair_coverage_result_update(sensor_pair_coverage, pair_stats)
     if sensor_node_ids is None:
-        return result
+        return result.model_copy(update=coverage_update) if coverage_update else result
     return result.model_copy(
-        update={"cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded}
+        update={
+            "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
+            **coverage_update,
+        }
     )
 
 
@@ -205,6 +212,7 @@ class SRPPhatLocalizer:
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        sensor_pair_coverage: SensorPairCoverage | None = None,
     ) -> LocalizationResult:
         return _localize_cartesian(
             sensor_positions=sensor_positions,
@@ -222,6 +230,7 @@ class SRPPhatLocalizer:
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            sensor_pair_coverage=sensor_pair_coverage,
         )
 
 
@@ -252,6 +261,7 @@ class MusicLocalizer:
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        sensor_pair_coverage: SensorPairCoverage | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -290,6 +300,7 @@ class MusicLocalizer:
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            sensor_pair_coverage=sensor_pair_coverage,
         )
 
 
@@ -317,6 +328,7 @@ class EspritLocalizer:
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        sensor_pair_coverage: SensorPairCoverage | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -352,4 +364,5 @@ class EspritLocalizer:
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            sensor_pair_coverage=sensor_pair_coverage,
         )

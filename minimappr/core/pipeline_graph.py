@@ -437,6 +437,18 @@ def build_pipeline_graph(
                 "localization_coverage_total_cap_seconds",
                 suffix=" s",
             ),
+            # Zero-filled spans: pair weight x joint covered fraction, dropped below the floor.
+            _param(
+                "Pair min covered fraction",
+                float(settings.localization_pair_min_covered_fraction),
+                "localization_pair_min_covered_fraction",
+            ),
+            _param(
+                "Pair gap dilation",
+                float(settings.localization_pair_coverage_gap_dilation_seconds),
+                "localization_pair_coverage_gap_dilation_seconds",
+                suffix=" s",
+            ),
             *_settings_params(settings, _EVENT_SPAN_GEOMETRY_PARAM_SPECS),
             *_settings_params(settings, _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS),
             *_settings_params(settings, _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS),

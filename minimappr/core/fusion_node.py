@@ -48,7 +48,7 @@ from minimappr.core.bearing_fusion_partial_constraints import (
     partial_constraints_from_bearing_fusion,
 )
 from minimappr.core.bearing_fusion_track_velocity import track_velocity_on_cone
-from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer
+from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer, coverage_stats_for_mask
 from minimappr.core.beamforming import create_beamformer
 from minimappr.core.classification_chunking import ClassificationChunkingPolicy
 from minimappr.core.classification import ClassificationOrchestrator, ClassifiedResult
@@ -113,6 +113,7 @@ from minimappr.core.python_ingest_solve_exclusions import (
 from minimappr.core.position_observation_pipeline import classified_solve_resolver
 from minimappr.core.speech_pipeline_factory import build_speech_pipeline  # speech contract (C3)
 from minimappr.core.localization import LocalizationError
+from minimappr.core.localization_pair_coverage import coverage_admitted_sensor_ids, sensor_pair_coverage_for_solve
 from minimappr.core.localization_uncertainty import (
     clamp_covariance_eigenvalues_range_proportional,
     range_observability_from_covariance,
@@ -192,6 +193,14 @@ class FusionMetrics:
     frames_accepted: int = 0
     frames_rejected: int = 0
     frames_zero_padded_degraded: int = 0
+    # Selected sensors whose *localization* window was degraded by zero fill
+    # (frames_zero_padded_degraded counts classification windows), the sensors
+    # left out of a solve for it, and the pairs that coverage dropped /
+    # down-weighted (core/localization_pair_coverage.py).
+    localization_frames_zero_padded_degraded: int = 0
+    localization_sensors_coverage_excluded_count: int = 0
+    localization_pairs_coverage_excluded_count: int = 0
+    localization_pairs_coverage_downweighted_count: int = 0
     frame_sequence_gaps: int = 0
     triggers_enqueued: int = 0
     triggers_dropped_queue_full: int = 0
@@ -1720,7 +1729,9 @@ class FusionNode:
             )
             return None
 
-        windows = await self.buffer.get_synchronized_window(
+        # Coverage from the same snapshot as the samples: zero-filled (lost
+        # packet) spans weight or drop the pairs they touch.
+        windows, window_coverage_masks = await self.buffer.get_synchronized_window_with_coverage(
             sensor_ids=sensor_ids,
             center_time_ns=candidate.event_time_ns,
             window_seconds=window_seconds,
@@ -1790,7 +1801,13 @@ class FusionNode:
         if not selected_ids:
             self._record_silent_drop(stage="localization", reason="no_sensors", candidate_id=candidate.id)
             return None
-        tier = self.degradation_model.tier_for_sensor_count(len(selected_ids))
+        # A sensor whose window is mostly zero fill (lost packets) leaves the
+        # solve and its tier count; it still renders and classifies.
+        localization_solve_ids = coverage_admitted_sensor_ids(
+            self.localization_config, window_coverage_masks, selected_ids, candidate.sample_rate_hz
+        )
+        self._metrics.localization_sensors_coverage_excluded_count += len(selected_ids) - len(localization_solve_ids)
+        tier = self.degradation_model.tier_for_sensor_count(len(localization_solve_ids))
         selected_windows = {sensor_id: windows[sensor_id] for sensor_id in selected_ids}
         selected_positions = {sensor_id: sensor_positions[sensor_id] for sensor_id in selected_ids}
         selected_sensor_gain_offsets_db = await self.registry.sensor_gain_offsets_db(
@@ -1804,11 +1821,13 @@ class FusionNode:
             if len(selected_node_ids) == 1
             else None
         )
-        localization_audio_quality = await self.buffer.get_synchronized_window_coverage_stats(
-            sensor_ids=selected_ids,
-            center_time_ns=candidate.event_time_ns,
-            window_seconds=window_seconds,
-            sample_rate_hz=candidate.sample_rate_hz,
+        localization_audio_quality = {
+            sensor_id: coverage_stats_for_mask(window_coverage_masks[sensor_id], candidate.sample_rate_hz)
+            for sensor_id in selected_ids
+            if sensor_id in window_coverage_masks
+        }
+        self._metrics.localization_frames_zero_padded_degraded += sum(
+            1 for stats in localization_audio_quality.values() if stats.degraded
         )
         classification_windows = await self._classification_windows_for_event(
             candidate=candidate,
@@ -1849,7 +1868,10 @@ class FusionNode:
         if self.localization_config.skip_localization_for_classification:
             return fallback_candidate
 
-        localization_windows = self._condition_localization_windows(selected_windows, candidate.sample_rate_hz)
+        localization_windows = self._condition_localization_windows(
+            {sensor_id: selected_windows[sensor_id] for sensor_id in localization_solve_ids}, candidate.sample_rate_hz
+        )
+        localization_positions = {sensor_id: selected_positions[sensor_id] for sensor_id in localization_solve_ids}
 
         localization_kwargs: dict[str, object] = {}
         localize_parameters, localize_2d_parameters = self._localizer_signature_parameters()
@@ -1887,6 +1909,14 @@ class FusionNode:
                 localization_2d_kwargs["sensor_node_ids"] = selected_sensor_node_ids
             if selected_cross_node_untrusted_sensor_ids and "cross_node_untrusted_sensor_ids" in localize_2d_parameters:
                 localization_2d_kwargs["cross_node_untrusted_sensor_ids"] = selected_cross_node_untrusted_sensor_ids
+        sensor_pair_coverage = sensor_pair_coverage_for_solve(
+            self.localization_config, window_coverage_masks, localization_solve_ids, candidate.sample_rate_hz
+        )
+        if sensor_pair_coverage is not None:
+            if "sensor_pair_coverage" in localize_parameters:
+                localization_kwargs["sensor_pair_coverage"] = sensor_pair_coverage
+            if localize_2d_parameters is not None and "sensor_pair_coverage" in localize_2d_parameters:
+                localization_2d_kwargs["sensor_pair_coverage"] = sensor_pair_coverage
         localization_branch: LocalizationBranch | None = None
         contributing_centroid_m = (
             np.mean(
@@ -1903,7 +1933,7 @@ class FusionNode:
             try:
                 localization = await asyncio.to_thread(
                     self.localizer.localize,
-                    selected_positions,
+                    localization_positions,
                     localization_windows,
                     candidate.sample_rate_hz,
                     conditions.temperature_c,
@@ -1927,10 +1957,10 @@ class FusionNode:
             if getattr(self.localizer, "default_algorithm", "gcc_phat") != "gcc_phat":
                 self._metrics.localization_config_bypassed_count += 1
             try:
-                mean_z = float(np.mean([pos[2] for pos in selected_positions.values()]))
+                mean_z = float(np.mean([pos[2] for pos in localization_positions.values()]))
                 localization = await asyncio.to_thread(
                     self.localizer.localize_2d,
-                    selected_positions,
+                    localization_positions,
                     localization_windows,
                     candidate.sample_rate_hz,
                     conditions.temperature_c,
@@ -3361,6 +3391,12 @@ class FusionNode:
         untrusted_clock_excluded = getattr(localization, "cross_node_pairs_untrusted_clock_excluded", None)
         if untrusted_clock_excluded is not None:
             self._metrics.localization_cross_node_pairs_untrusted_clock_excluded_count += int(untrusted_clock_excluded)
+        self._metrics.localization_pairs_coverage_excluded_count += int(
+            getattr(localization, "pairs_coverage_excluded", None) or 0
+        )
+        self._metrics.localization_pairs_coverage_downweighted_count += int(
+            getattr(localization, "pairs_coverage_downweighted", None) or 0
+        )
 
     def _should_skip_saturated_report_window(self, product: LocalizedCandidate) -> bool:
         """Pre-render report-window gate (cap = 0 disables).

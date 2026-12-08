@@ -410,6 +410,12 @@ class LocalizationConfig:
     # > 0 = explicit override, which also bounds the cross-node event span.
     localization_coverage_total_cap_seconds: float = 0.0
     # --- end coverage race fix ---
+    # Zero-filled (lost-packet) spans in a localization window: a TDOA pair is
+    # weighted by the fraction of the window both its sensors really cover and
+    # dropped below this fraction; gaps are first dilated forward by the second
+    # key (high-pass ring). Measured defaults: core/localization_pair_coverage.py.
+    localization_pair_min_covered_fraction: float = 0.85
+    localization_pair_coverage_gap_dilation_seconds: float = 0.0
     # Range-proportional covariance caps (Phase 1b). The effective per-axis std
     # ceiling scales with distance from the contributing sensors:
     #   min(max(std_range_factor * range_m, position_std_floor_m), max_position_std_m)
@@ -1224,6 +1230,9 @@ class Settings:
     # 0 = derived from node geometry; > 0 = explicit override (see LocalizationConfig).
     localization_coverage_total_cap_seconds: float = 0.0
     # --- end coverage race fix ---
+    # Per-pair window coverage (see LocalizationConfig; core/localization_pair_coverage.py).
+    localization_pair_min_covered_fraction: float = 0.85
+    localization_pair_coverage_gap_dilation_seconds: float = 0.0
 
     default_temperature_c: float = 20.0
     default_humidity: float = 0.5
@@ -2412,6 +2421,10 @@ class Settings:
         if self.localization_coverage_total_cap_seconds < 0.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_COVERAGE_TOTAL_CAP_SECONDS must be >= 0")
         # --- end coverage race fix ---
+        if not 0.0 <= self.localization_pair_min_covered_fraction <= 1.0:
+            raise ValueError("MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION must be in [0, 1]")
+        if self.localization_pair_coverage_gap_dilation_seconds < 0.0:
+            raise ValueError("MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS must be >= 0")
         self.beamformer_type = self.beamformer_type.strip().lower()
         if self.beamformer_type == "das":
             # Preserve the more descriptive config name internally while
@@ -3268,6 +3281,10 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_COVERAGE_TOTAL_CAP_SECONDS", 0.0
             ),
             # --- end coverage race fix ---
+            localization_pair_min_covered_fraction=_env_float("MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION", 0.85),
+            localization_pair_coverage_gap_dilation_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS", 0.0
+            ),
             default_temperature_c=_env_float("MINIMAPPR_DEFAULT_TEMPERATURE_C", 20.0),
             default_humidity=_env_float("MINIMAPPR_DEFAULT_HUMIDITY", 0.5),
             environment_reading_max_age_seconds=_env_float("MINIMAPPR_ENVIRONMENT_READING_MAX_AGE_SECONDS", 300.0),
@@ -4221,6 +4238,8 @@ class Settings:
             localization_coverage_stall_budget_seconds=self.localization_coverage_stall_budget_seconds,
             localization_coverage_total_cap_seconds=self.localization_coverage_total_cap_seconds,
             # --- end coverage race fix ---
+            localization_pair_min_covered_fraction=self.localization_pair_min_covered_fraction,
+            localization_pair_coverage_gap_dilation_seconds=self.localization_pair_coverage_gap_dilation_seconds,
         )
 
     def tracking_config(self) -> TrackingConfig:
