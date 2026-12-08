@@ -20,7 +20,12 @@ from minimappr.core.subspace_bearing import (
     esprit_bearing_prior,
     music_bearing_prior,
 )
-from minimappr.core.tdoa_measurements import PairMeasurementStats, measure_pair_tdoas, reference_tdoas
+from minimappr.core.tdoa_measurements import (
+    PairMeasurementStats,
+    measure_pair_tdoas,
+    polarity_check_update,
+    reference_tdoas,
+)
 from minimappr.models import LocalizationResult
 
 BearingPriorEstimator = Callable[
@@ -168,7 +173,7 @@ def _localize_cartesian(
         solve=solve,
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
-    )
+    ).model_copy(update=polarity_check_update(pair_stats))
     # Node-blind solve: no pair can be shown cross-node, so the counter stays
     # None ("not measured"); naming untrusted sensors without node ids raises
     # (cross_node_pair_admitted fails closed).

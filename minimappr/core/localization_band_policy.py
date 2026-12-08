@@ -15,7 +15,11 @@ every channel (E8 bake-off).
 
 Intra-array pairs (2026-12-07): both engines mask them to the c / 2d band
 (the Python solvers once correlated every bin, which pulled +100/-120/+147 us
-tetra lags to +39/-5/-3 us). They search only the positive correlation lobe:
+tetra lags to +39/-5/-3 us). An array whose ceiling falls at or below the
+band floor (d_max over ~3.4 m: mis-entered offsets) has no valid band, and its
+pairs are excluded, never correlated unmasked. They search only the positive
+correlation lobe, assuming one array's mics share polarity (a sign-inverted
+mic is flagged by ``core/sensor_polarity.py``):
 c / 2d keeps the next same-sign peak one period away, but a magnitude search
 also takes the negative lobe half a period away, which falls inside
 +/- d / c above c / (4 d) (~1.6 kHz on the tetra) and flipped tonal bearings.
@@ -28,10 +32,13 @@ worsened tonal bearings" finding was the magnitude-search lobe flip.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # Below this widest-pair spacing an array cannot alias: its ceiling is Nyquist.
 COINCIDENT_ARRAY_SPACING_M = 1.0e-6
@@ -41,6 +48,8 @@ PLAIN_PHAT_BETA = 1.0
 # the module docstring and TODO "Single-node GCC-PHAT front end".
 INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT = 0.05
 INTRA_ARRAY_PHAT_BETA_DEFAULT = 0.7
+# Arrays already warned about a ceiling at or below the band floor (once per process).
+_WARNED_ARRAYS_WITHOUT_BAND: set[str] = set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,8 +77,8 @@ class PairFrontEnd:
     band_hz: tuple[float, float] | None
     taper_fraction: float | None
     phat_beta: float | None = None
-    # Search only the positive correlation lobe (intra-array pairs: one
-    # array's mics share polarity; see ``gcc_phat``).
+    # Search only the positive correlation lobe (intra-array pairs, assuming
+    # one array's mics share polarity; ``core/sensor_polarity.py`` checks).
     positive_peak_only: bool = False
 
 
@@ -107,7 +116,8 @@ class SensorPairFrontEnds:
 
     ``sensor_node_ids`` says which rigid array (node) each sensor is on;
     ``None`` puts every sensor on one array (a single-node solve). Only the
-    given (solving) sensors set an array's geometry.
+    given (solving) sensors set an array's geometry. Callers skip pairs that
+    fail ``pair_has_valid_band`` (Rust ``ChannelPairFrontEnds::pair_has_valid_band``).
     """
 
     def __init__(
@@ -129,6 +139,28 @@ class SensorPairFrontEnds:
                 continue
             members = [sensor_positions[sensor] for sensor, array in self._array_by_sensor.items() if array == array_id]
             self._intra_array_ceiling_hz[array_id] = array_alias_ceiling_hz(members, sound_speed_mps)
+        # 0 is Nyquist (coincident mics); a positive ceiling at or below the
+        # floor leaves no band, so those pairs fail closed.
+        self._arrays_without_band = {
+            array_id
+            for array_id, ceiling_hz in self._intra_array_ceiling_hz.items()
+            if 0.0 < ceiling_hz <= float(policy.band_min_hz)
+        }
+        for array_id in self._arrays_without_band - _WARNED_ARRAYS_WITHOUT_BAND:
+            _WARNED_ARRAYS_WITHOUT_BAND.add(array_id)
+            logger.warning(
+                "Array %r: c / (2 d_max) = %.1f Hz is at or below the %.1f Hz band floor (sensor offsets too far "
+                "apart?); its intra-array GCC-PHAT pairs are excluded.",
+                array_id,
+                self._intra_array_ceiling_hz[array_id],
+                float(policy.band_min_hz),
+            )
+
+    def pair_has_valid_band(self, sensor_a: str, sensor_b: str) -> bool:
+        """False for an intra-array pair whose array has no band above the floor."""
+        if self.is_cross_node_pair(sensor_a, sensor_b):
+            return True
+        return self._array_by_sensor.get(sensor_a, sensor_a) not in self._arrays_without_band
 
     def is_cross_node_pair(self, sensor_a: str, sensor_b: str) -> bool:
         return self._array_by_sensor.get(sensor_a, sensor_a) != self._array_by_sensor.get(sensor_b, sensor_b)

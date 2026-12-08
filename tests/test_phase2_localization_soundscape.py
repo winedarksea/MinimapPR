@@ -329,22 +329,18 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_near_field() -> N
     assert result.attempted_algorithm == "srp_phat"
     assert result.resolved_algorithm == "srp_phat"
     # 0.27 m from a 7 cm array the wavefront curvature beats the best plane wave
-    # by about the solver's one-interpolated-sample (5.2 us) timing noise, so
-    # either a correct refined range or the bearing with an unobservable range
-    # is honest (far_field_model_selection.py). It used to be published as
-    # range_refined only because the solve landed outside a fixed 4-aperture
-    # guard zone; the guard against that collapse is the 5 cm bound below.
+    # by about the solver's one-interpolated-sample (5.2 us) timing noise
+    # (far_field_model_selection.py). On the c / 2d intra-array band the
+    # near-field residual is ~0.1 us against ~5.6 us for the best plane wave,
+    # so the range is refined, and to the true source (an earlier version was
+    # range_refined only because it landed outside a 4-aperture guard zone).
     centroid = np.mean(np.vstack(list(sensor_positions.values())), axis=0)
     estimated_direction = (estimate - centroid) / np.linalg.norm(estimate - centroid)
     expected_direction = (source - centroid) / np.linalg.norm(source - centroid)
     assert float(np.dot(estimated_direction, expected_direction)) > 0.95
     assert result.position_covariance_m2 is not None
-    if result.range_projection_mode == "range_refined":
-        # On the c / 2d intra-array band the near-field residual is ~0.1 us
-        # against ~5.6 us for the best plane wave.
-        assert float(np.linalg.norm(estimate - source)) <= 0.05
-    else:
-        assert range_mode_is_unobservable(result.range_projection_mode)
+    assert result.range_projection_mode == "range_refined"
+    assert float(np.linalg.norm(estimate - source)) <= 0.05
 
 
 def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_far_field() -> None:

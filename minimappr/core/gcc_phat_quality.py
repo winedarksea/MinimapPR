@@ -16,9 +16,10 @@ import numpy as np
 
 # Mean of this many largest out-of-main-lobe magnitudes is the sidelobe level.
 GCC_PHAT_SIDELOBE_COUNT = 3
-# PHAT divides each cross-spectrum bin by its magnitude; empty bins are held at
-# this floor so they whiten to ~0 instead of dividing by zero.
-GCC_PHAT_WHITENING_MAGNITUDE_FLOOR = 1e-12
+# PHAT divides each cross-spectrum bin by its magnitude; a bin at or below this
+# magnitude is empty and whitens to exactly 0 (not counted by the PHAT-beta
+# normalisation either). Rust ``phat_correlation_from_spectra`` ``EPSILON``.
+GCC_PHAT_EMPTY_BIN_MAGNITUDE = 1e-9
 
 
 def gcc_phat_search_lag_count(max_tau_s: float, sample_rate_hz: int, interp: int, upsampled_length: int) -> int:

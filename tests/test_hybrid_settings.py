@@ -40,7 +40,6 @@ from minimappr.core.localization_band_policy import band_policy_from_config
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.preprocessing import create_localization_preprocessor
-from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
 from minimappr.models import EnvironmentSampleIn, GeoPoint, IngestFrameRequest, NodeSpec, NodeType
@@ -76,8 +75,6 @@ TIGHT_SRP_SEARCH_PADDING_M = 0.3
 # the quantity the geometry can actually recover.  Observed angular error is ~2-3 deg
 # at 48 kHz and ~6-9 deg at 16 kHz; 12 deg leaves margin for both rates.
 TIGHT_BEARING_MAX_ERROR_DEG = 12.0
-# A range_refined house-finch fix must land this close to the 0.4 m source.
-HOUSE_FINCH_REFINED_RANGE_MAX_ERROR_M = 0.2
 PRODUCTION_BIRDNET_CHUNK_OVERLAP_SECONDS = 2.0
 BIRDNET_TEST_TARGET_CONTEXT_SECONDS = 3.0
 MINIMAPPR_ROOT = Path(__file__).resolve().parents[1]
@@ -1205,15 +1202,12 @@ def test_birdnet_hybrid_production_rust_sidecar_uses_reported_environment(
         assert localization["resolved_algorithm"] == "srp_phat"
         assert localization["sound_speed_mps"] == pytest.approx(expected_sound_speed_mps, rel=1e-4)
         assert localization["position_m"] is not None
-        # ~0.4 m from the array the wavefront curvature is near the timing
-        # resolution (TIGHT_BEARING_MAX_ERROR_DEG): a refined range must be
-        # the true one; otherwise the bearing is reported with range declared
-        # unobservable (the Python solver's answer on this fixture).
+        # ~0.4 m from the array the wavefront curvature is below the timing
+        # resolution (TIGHT_BEARING_MAX_ERROR_DEG), so the sidecar reports the
+        # bearing with range declared unobservable, as the Python solver does
+        # on this fixture (it was range_refined before the intra-array taper).
         assert _bearing_error_deg(localization["position_m"]) < TIGHT_BEARING_MAX_ERROR_DEG
-        if localization["range_projection_mode"] == "range_refined":
-            assert _localization_error_m(localization["position_m"]) < HOUSE_FINCH_REFINED_RANGE_MAX_ERROR_M
-        else:
-            assert range_mode_is_unobservable(localization["range_projection_mode"])
+        assert localization["range_projection_mode"] == "range_bearing_projected"
         assert localization_manifest["classifier_render"] is not None
         assert localization_manifest["classifier_render"]["sample_count"] > 0
 

@@ -164,3 +164,31 @@ fn tukey_taper_of_zero_fraction_or_tiny_window_is_a_no_op() {
     apply_tukey_taper(&mut single, 1.0);
     assert_eq!(single, vec![1.0]);
 }
+
+#[test]
+fn an_array_with_no_band_above_the_floor_fails_closed() {
+    // Offsets mis-entered ~80x too far apart: c / (2 d_max) ~41 Hz, under the
+    // 50 Hz floor. Same values as the Python test.
+    let mut positions = tetra_plus_points();
+    for position in positions.iter_mut().take(4) {
+        *position = [position[0] * 80.0, position[1] * 80.0, position[2] * 80.0];
+    }
+    let fronts = ChannelPairFrontEnds::resolve(
+        LocalizationBandPolicy::default(),
+        &[0, 1, 2, 3, 4, 5],
+        &positions,
+        Some(&[0, 0, 0, 0, 1, 2]),
+        SOUND_SPEED_MPS,
+    );
+    assert!(!fronts.pair_has_valid_band(0, 3));
+    assert!(fronts.pair_has_valid_band(0, 4));
+    assert!(fronts.pair_has_valid_band(4, 5));
+}
+
+#[test]
+fn coincident_mics_keep_the_nyquist_band() {
+    let positions = vec![[0.0_f32; 3], [0.0; 3]];
+    let fronts =
+        ChannelPairFrontEnds::resolve(LocalizationBandPolicy::default(), &[0, 1], &positions, None, SOUND_SPEED_MPS);
+    assert!(fronts.pair_has_valid_band(0, 1));
+}

@@ -202,3 +202,40 @@ def test_subspace_compact_far_field_preserves_distant_estimate(localizer) -> Non
     assert result.range_observability < 0.10
     # Bearing well-determined → bearing_projected instead of plain asymptotic
     assert result.range_projection_mode == "range_bearing_projected"
+
+
+@pytest.mark.parametrize("algorithm_name", ["music", "esprit"])
+def test_subspace_far_field_bearing_on_shipped_front_end(algorithm_name: str) -> None:
+    """The far-field case through the dispatcher with the shipped settings: the
+    intra-array pairs get the c / 2d band, taper and PHAT-beta, and the radial
+    search its far-field bound."""
+    sample_rate_hz = 48_000
+    sample_count = int(sample_rate_hz * 0.18)
+    rng = np.random.default_rng(194)
+    excitation = (rng.standard_normal(sample_count) * np.hanning(sample_count)).astype(np.float32)
+    sensor_positions = _sensor_positions()
+    source_direction = np.asarray([0.89, 0.41, 0.18], dtype=np.float64)
+    source_direction /= np.linalg.norm(source_direction)
+    distances_m = {
+        sensor_id: float(np.linalg.norm(source_direction * 100.0 - sensor_position))
+        for sensor_id, sensor_position in sensor_positions.items()
+    }
+    minimum_delay_s = min(distances_m.values()) / 343.2
+    sensor_windows = {
+        sensor_id: shift_signal(excitation, sample_rate_hz, (distance_m / 343.2) - minimum_delay_s)
+        for sensor_id, distance_m in distances_m.items()
+    }
+    settings = Settings(
+        localization_algorithm=algorithm_name,
+        localization_strategy="fixed",
+        localization_subspace_freq_min_hz=300.0,
+        localization_subspace_freq_max_hz=700.0,
+    )
+    result = build_localizer_from_settings(settings).localize(sensor_positions, sensor_windows, sample_rate_hz, 20.0, 0.5)
+
+    assert result.resolved_algorithm == algorithm_name
+    centroid_m = np.mean(np.vstack(list(sensor_positions.values())), axis=0)
+    offset_m = np.asarray(result.position_m) - centroid_m
+    assert float(np.dot(offset_m / np.linalg.norm(offset_m), source_direction)) > 0.99
+    assert 20.0 < float(np.linalg.norm(offset_m)) <= settings.localization_far_field_max_range_m * 1.001
+    assert result.range_projection_mode == "range_bearing_projected"

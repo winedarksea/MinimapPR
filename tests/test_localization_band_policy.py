@@ -21,6 +21,7 @@ from minimappr.core.localization_band_policy import (
     tukey_taper,
 )
 from minimappr.config import Settings
+from minimappr.core.tdoa_measurements import measure_pair_tdoas
 from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M
 
 SOUND_SPEED_MPS = 343.2
@@ -203,3 +204,37 @@ def test_cross_node_front_end_recovers_a_call_lag_the_array_band_misses(true_lag
     )
     assert abs(split_tau_s - true_lag_s) < 2.0 / sample_rate_hz
     assert abs(legacy_tau_s - true_lag_s) > 10.0 / sample_rate_hz
+
+
+def test_an_array_with_no_band_above_the_floor_fails_closed() -> None:
+    # Offsets mis-entered ~80x too far apart: c / (2 d_max) ~41 Hz, under the
+    # 50 Hz floor. normalize_band_hz would return None (every bin), so the
+    # pairs must be excluded instead. Same values as the Rust test.
+    positions, node_ids = _tetra_plus_points()
+    for sensor_id in list(positions):
+        if sensor_id.startswith("tetra:"):
+            positions[sensor_id] = positions[sensor_id] * 80.0
+    fronts = SensorPairFrontEnds(LocalizationBandPolicy(), positions, node_ids, SOUND_SPEED_MPS)
+    assert not fronts.pair_has_valid_band("tetra:ch0", "tetra:ch3")
+    assert fronts.pair_has_valid_band("tetra:ch0", "point-a:ch0")
+    assert fronts.pair_has_valid_band("point-a:ch0", "point-b:ch0")
+    measurements = measure_pair_tdoas(
+        sensor_positions=positions,
+        sensor_windows={sensor_id: np.random.default_rng(1).standard_normal(512) for sensor_id in positions},
+        sensor_ids=[sensor_id for sensor_id in positions if sensor_id.startswith("tetra:")],
+        sample_rate_hz=16_000,
+        sound_speed_mps=SOUND_SPEED_MPS,
+        max_tau_s=0.02,
+        interpolation_factor=4,
+        sensor_timing_uncertainty_seconds=None,
+        gcc_phat_function=gcc_phat,
+        sensor_node_ids=node_ids,
+        pair_front_ends=fronts,
+    )
+    assert measurements == []
+
+
+def test_coincident_mics_keep_the_nyquist_band() -> None:
+    positions = {"a": np.zeros(3), "b": np.zeros(3)}
+    fronts = SensorPairFrontEnds(LocalizationBandPolicy(), positions, None, SOUND_SPEED_MPS)
+    assert fronts.pair_has_valid_band("a", "b")

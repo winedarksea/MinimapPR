@@ -14,6 +14,7 @@ from minimappr.core.localization_band_policy import (
     solve_pair_front_ends,
     tukey_taper,
 )
+from minimappr.core.sensor_polarity import GccPhatLobeProbe
 from minimappr.core.cross_node_timing_trust import (
     admitted_pairs_among,
     cross_node_pair_admitted,
@@ -33,8 +34,8 @@ from minimappr.core.pair_timing_uncertainty import (
     solver_reference_time_std_seconds,
 )
 from minimappr.core.sound_speed import speed_of_sound_mps
-from minimappr.core.tdoa_measurements import PairMeasurementStats
-from minimappr.models import LocalizationResult
+from minimappr.core.tdoa_measurements import PairMeasurementStats, polarity_check_update
+from minimappr.models import LocalizationResult, PairPolarityCheck
 from minimappr.utils.audio import rms
 
 
@@ -138,6 +139,7 @@ def gcc_phat(
     band_hz: tuple[float, float] | None = None,
     phat_beta: float | None = None,
     positive_peak_only: bool = False,
+    lobe_probe: GccPhatLobeProbe | None = None,
 ) -> tuple[float, float]:
     """Return ``(tau_s, quality)``; ``quality`` is the Rust peak-to-sidelobe
     ratio (``gcc_phat_quality``), not the raw peak, which an ``interp``-times
@@ -148,7 +150,8 @@ def gcc_phat(
     ``phat_beta`` is the PHAT-beta whitening exponent (``None`` = plain PHAT).
     ``positive_peak_only`` searches the positive part of the correlation
     instead of its magnitude (Rust ``phat_correlation_from_spectra``); the
-    quality stays on the magnitude."""
+    quality stays on the magnitude. ``lobe_probe``, on such a search, receives
+    the window's negative-to-positive peak ratio (``core/sensor_polarity.py``)."""
     n = signal.size + reference_signal.size
     if n <= 0:
         return 0.0, 0.0
@@ -157,9 +160,10 @@ def gcc_phat(
     ref = np.fft.rfft(reference_signal, n=n)
     response = sig * np.conj(ref)
 
-    denom = np.abs(response)
-    denom = np.maximum(denom, gcc_phat_quality.GCC_PHAT_WHITENING_MAGNITUDE_FLOOR)
-    whitened = response / (denom if phat_beta is None else denom**phat_beta)
+    magnitude = np.abs(response)
+    empty_bin = magnitude <= gcc_phat_quality.GCC_PHAT_EMPTY_BIN_MAGNITUDE
+    denom = np.where(empty_bin, 1.0, magnitude)
+    whitened = np.where(empty_bin, 0.0, response / (denom if phat_beta is None else denom**phat_beta))
     effective_band = normalize_band_hz(band_hz, sample_rate_hz)
     in_band: np.ndarray | None = None
     if effective_band is not None:
@@ -183,11 +187,18 @@ def gcc_phat(
     circular_magnitudes = np.abs(circular_correlation)
     # On a narrowband pair the negative lobe half a period from the true lag is
     # as tall as the peak; for f > c / (4 d) it falls inside +/- d / c, so a
-    # magnitude search flips such pairs. Same-polarity mics never correlate
-    # negatively at the true lag.
+    # magnitude search flips such pairs. Assuming the two mics share polarity
+    # (core/sensor_polarity.py flags a mic that does not), the true lag is
+    # never a negative lobe.
     search_correlation = np.maximum(circular_correlation, 0.0) if positive_peak_only else circular_magnitudes
     max_shift = gcc_phat_quality.gcc_phat_search_lag_count(max_tau_s, sample_rate_hz, interp, circular_magnitudes.size)
     magnitudes = np.concatenate((search_correlation[-max_shift:], search_correlation[: max_shift + 1]))
+    if positive_peak_only and lobe_probe is not None:
+        window = np.concatenate((circular_correlation[-max_shift:], circular_correlation[: max_shift + 1]))
+        most_positive = float(np.max(window))
+        lobe_probe.negative_to_positive_peak_ratio = (
+            max(float(-np.min(window)), 0.0) / most_positive if most_positive > 0.0 else math.inf
+        )
     peak_index = int(np.argmax(magnitudes))
     fractional_peak_offset = 0.0
     if 0 < peak_index < magnitudes.size - 1:
@@ -411,6 +422,7 @@ class LocalizationEngine:
         )
         if half_space in ("upper", "lower"):
             result = result.model_copy(update={"half_space_applied": True})
+        result = result.model_copy(update=polarity_check_update(pair_stats))
         if sensor_node_ids is not None:
             result = result.model_copy(
                 update={
@@ -492,8 +504,12 @@ class LocalizationEngine:
             if is_cross_node and self.cross_node_max_tau_s is not None:
                 effective_max_tau_s = max(self.max_tau_s, float(self.cross_node_max_tau_s), pair_physical_max_tau_s)
             effective_max_tau_s = min(effective_max_tau_s, max(pair_physical_max_tau_s, 1.0 / sample_rate_hz))
+            if pair_front_ends is not None and not pair_front_ends.pair_has_valid_band(sensor_id, reference_sensor):
+                continue
             front_end = pair_front_ends.pair_front_end(sensor_id, reference_sensor) if pair_front_ends else None
             taper_fraction = front_end.taper_fraction if front_end is not None else None
+            positive_peak_only = front_end.positive_peak_only if front_end is not None else False
+            lobe_probe = GccPhatLobeProbe() if positive_peak_only else None
             tau_s, pair_quality = gcc_phat(
                 signal=tukey_taper(sensor_windows[sensor_id], taper_fraction),
                 reference_signal=tukey_taper(reference_signal, taper_fraction),
@@ -502,8 +518,17 @@ class LocalizationEngine:
                 interp=max(1, self.interp_factor),
                 band_hz=front_end.band_hz if front_end is not None else None,
                 phat_beta=front_end.phat_beta if front_end is not None else None,
-                positive_peak_only=front_end.positive_peak_only if front_end is not None else False,
+                positive_peak_only=positive_peak_only,
+                lobe_probe=lobe_probe,
             )
+            if lobe_probe is not None:
+                pair_stats.intra_array_polarity_checks.append(
+                    PairPolarityCheck(
+                        sensor_a=sensor_id,
+                        sensor_b=reference_sensor,
+                        negative_to_positive_peak_ratio=lobe_probe.negative_to_positive_peak_ratio,
+                    )
+                )
             if not np.isfinite(tau_s) or not np.isfinite(pair_quality):
                 raise LocalizationError(f"Non-finite GCC-PHAT output for sensor {sensor_id}")
             if is_cross_node:
@@ -534,6 +559,7 @@ class LocalizationEngine:
             )
         except PlanarTdoaSolveError as exc:
             raise LocalizationError(str(exc)) from exc
+        result = result.model_copy(update=polarity_check_update(pair_stats))
         if sensor_node_ids is not None:
             result = result.model_copy(
                 update={

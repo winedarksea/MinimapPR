@@ -667,6 +667,9 @@ fn build_admitted_pair_observations(
             if admitted_pair_filter.is_some_and(|admits_pair| !admits_pair(ch_a, ch_b)) {
                 continue;
             }
+            if !pair_front_ends.pair_has_valid_band(ch_a, ch_b) {
+                continue;
+            }
             let max_tau_s = pair_max_tau_s(
                 mic_positions_m[ch_a],
                 mic_positions_m[ch_b],

@@ -9,6 +9,8 @@
 
 use std::fmt::Write as _;
 
+use minimappr_core::localization_band_policy::LocalizationBandPolicy;
+
 use crate::bakeoff_candidate_fix::ReportabilityGateConfig;
 use crate::bakeoff_config::{PointBakeoffConfig, ProductionCandidateConfig};
 
@@ -56,9 +58,18 @@ impl PointBakeoffConfig {
         let mut config = Self::default();
         config.settings_profile = profile;
         if profile == BakeoffSettingsProfile::HistoricalPreKilometreRange {
+            // Every E8 node is its own array, so no pair is intra-array and the
+            // intra-array front end (2026-12-07 taper / PHAT-beta / positive-lobe
+            // search) cannot touch this run; the legacy taper and beta are
+            // pinned anyway so the printed settings say what it carried.
             config.production = ProductionCandidateConfig {
                 far_field_max_range_m: HISTORICAL_FAR_FIELD_MAX_RANGE_M,
                 resolve_far_field_max_range_m: None,
+                localization_band_policy: LocalizationBandPolicy {
+                    intra_array_window_taper_fraction: 0.0,
+                    intra_array_phat_beta: 1.0,
+                    ..config.production.localization_band_policy
+                },
                 ..config.production
             };
             config.reportability = ReportabilityGateConfig {
@@ -92,6 +103,10 @@ pub fn effective_settings_markdown(config: &PointBakeoffConfig) -> String {
         (
             "cross-node band (Hz) / taper / PHAT-β",
             format!("{}–{} / {} / {}", band.band_min_hz, band.cross_node_band_max_hz, band.cross_node_window_taper_fraction, band.cross_node_phat_beta),
+        ),
+        (
+            "intra-array ceiling (Hz, 0 = c/2d) / taper / PHAT-β (no E8 pair is intra-array)",
+            format!("{} / {} / {}", band.intra_array_band_max_hz, band.intra_array_window_taper_fraction, band.intra_array_phat_beta),
         ),
         ("SRP grid resolution / padding (m)", format!("{} / {}", production.grid_resolution_m, production.search_padding_m)),
         ("GCC interpolation factor", format!("{}", production.interpolation_factor)),
@@ -129,6 +144,9 @@ mod tests {
         assert_eq!(historical.production.far_field_max_range_m, 1_000.0);
         assert_eq!(historical.production.resolve_far_field_max_range_m, None);
         assert_eq!(historical.reportability.origin_backstop_m, Some(5_000.0));
+        // The intra-array front end is pinned to its pre-2026-12-07 values.
+        assert_eq!(historical.production.localization_band_policy.intra_array_window_taper_fraction, 0.0);
+        assert_eq!(historical.production.localization_band_policy.intra_array_phat_beta, 1.0);
     }
 
     #[test]

@@ -142,8 +142,10 @@ pub(crate) fn phat_forward_spectrum(samples: &[f32], fft_len: usize) -> Vec<Comp
 /// steering samples) the positive part of the correlation instead of its
 /// magnitude. On a narrowband pair the negative lobe half a period from the
 /// true lag is as tall as the peak, and for f > c / (4 d) it lies inside
-/// +/- d / c; mics of one array share polarity, so their true lag is never a
-/// negative lobe. The quality stays on the magnitude.
+/// +/- d / c. Assuming the mics share polarity (true of one array's mics
+/// unless one is wired inverted; the Python `core/sensor_polarity.py` flags
+/// that), their true lag is never a negative lobe. The quality stays on the
+/// magnitude.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn phat_correlation_from_spectra(
     x1: &[Complex32],

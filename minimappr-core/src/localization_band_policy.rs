@@ -15,7 +15,13 @@
 //! loud call leaves at the same sample on every channel, which PHAT turns
 //! into a zero-lag peak (E8 point-network bake-off).
 //!
-//! Intra-array pairs search only the positive correlation lobe: c / 2d keeps
+//! An array whose ceiling falls at or below the band floor (d_max over
+//! ~3.4 m: mis-entered offsets) has no valid band: its intra-array pairs are
+//! excluded (`pair_has_valid_band`), never correlated unmasked.
+//!
+//! Intra-array pairs search only the positive correlation lobe, assuming one
+//! array's mics share polarity (the Python `core/sensor_polarity.py` flags a
+//! sign-inverted mic; the sidecar has no such check yet): c / 2d keeps
 //! the next same-sign peak one period away, but a magnitude search also takes
 //! the negative lobe half a period away, inside +/- d / c above c / (4 d)
 //! (~1.6 kHz on the tetra). With that fixed, a small taper removes the
@@ -117,8 +123,8 @@ pub struct PairFrontEnd {
     pub taper_fraction: Option<f32>,
     /// PHAT-beta whitening exponent; `None` is plain PHAT.
     pub phat_beta: Option<f32>,
-    /// Search only the positive correlation lobe (intra-array pairs: one
-    /// array's mics share polarity; see `phat_correlation_from_spectra`).
+    /// Search only the positive correlation lobe (intra-array pairs, assuming
+    /// one array's mics share polarity; see `phat_correlation_from_spectra`).
     pub positive_peak_only: bool,
 }
 
@@ -172,6 +178,22 @@ impl ChannelPairFrontEnds {
 
     pub fn is_cross_node_pair(&self, ch_a: usize, ch_b: usize) -> bool {
         self.array_index_by_channel.get(ch_a) != self.array_index_by_channel.get(ch_b)
+    }
+
+    /// False for an intra-array pair whose array's ceiling is at or below the
+    /// band floor (`0` = Nyquist is valid): such pairs fail closed. Mirrors
+    /// the Python `SensorPairFrontEnds.pair_has_valid_band`.
+    pub fn pair_has_valid_band(&self, ch_a: usize, ch_b: usize) -> bool {
+        if self.is_cross_node_pair(ch_a, ch_b) {
+            return true;
+        }
+        let ceiling_hz = self
+            .array_index_by_channel
+            .get(ch_a)
+            .and_then(|array| self.intra_array_ceiling_hz.get(*array))
+            .copied()
+            .unwrap_or(0.0);
+        !(ceiling_hz > 0.0 && ceiling_hz <= self.policy.band_min_hz)
     }
 
     pub fn pair_front_end(&self, ch_a: usize, ch_b: usize) -> PairFrontEnd {
