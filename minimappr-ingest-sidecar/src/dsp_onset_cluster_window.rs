@@ -364,6 +364,7 @@ fn release_window(
         sound_speed_mps: f64::from(payload.effective_sound_speed_mps),
         interpolation_factor: payload.config.gcc_phat_interp_factor,
         far_field_default_range_m: f64::from(payload.config.localization_far_field_default_range_m),
+        compact_array_guard: payload.config.compact_array_guard,
         consumed_onset_samples_by_node: Default::default(),
         attribution_audible_snr_db: None,
     };

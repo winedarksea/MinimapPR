@@ -119,3 +119,19 @@ fn srp_defaults_match_the_sidecar_cli_and_worker_defaults() {
     assert_eq!(sidecar_cli_default(&sidecar_cli, "MINIMAPPR_GCC_PHAT_INTERP_FACTOR"), f64::from(production.interpolation_factor));
     assert_eq!(rust_struct_literal_field(&sidecar_worker, "gcc_phat_interp_factor"), f64::from(production.interpolation_factor));
 }
+
+#[test]
+fn compact_array_guard_defaults_match_the_python_solver_and_settings() {
+    // config.py's Settings defaults read these same module constants.
+    let guard_module = repository_file("minimappr/core/far_field_model_selection.py");
+    let floor_s = python_module_constant(&guard_module, "DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS");
+    let radius_apertures = python_module_constant(&guard_module, "DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES");
+    let config = PointBakeoffConfig::default();
+    for guard in [config.production.compact_array_guard, config.onset.compact_array_guard] {
+        assert_eq!(guard.curvature_evidence_timing_floor_seconds, floor_s);
+        assert_eq!(guard.minimum_near_field_range_apertures, radius_apertures);
+    }
+    let settings = repository_file("minimappr/config.py");
+    assert!(settings.contains("far_field_model_selection_defaults.DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS"));
+    assert!(settings.contains("far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES"));
+}

@@ -38,6 +38,26 @@ pub const DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS: f64 = 20.0e-6;
 /// `localization_compact_array_minimum_near_field_range_apertures`). 0 = off.
 pub const DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES: f64 = 3.0;
 
+/// The two operator knobs of the guard (Settings
+/// `localization_curvature_evidence_timing_floor_seconds` and
+/// `localization_compact_array_minimum_near_field_range_apertures`), bundled
+/// so callers thread one value from config to the solver. Python mirror:
+/// `far_field_model_selection.CompactArrayGuardSettings`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompactArrayGuardSettings {
+    pub curvature_evidence_timing_floor_seconds: f64,
+    pub minimum_near_field_range_apertures: f64,
+}
+
+impl Default for CompactArrayGuardSettings {
+    fn default() -> Self {
+        Self {
+            curvature_evidence_timing_floor_seconds: DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+            minimum_near_field_range_apertures: DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+        }
+    }
+}
+
 /// A plane-wave projection replacing a collapsed near-field solve.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FarFieldAlternative {
@@ -61,8 +81,8 @@ pub struct FarFieldGuardInputs<'model> {
 }
 
 /// Timing noise the curvature evidence must beat: the measured GCC jitter
-/// floor, never less than the interpolated sample quantisation. `f64::max`
-/// ignores a NaN operand exactly as Python's `max(sample, nan)` does.
+/// floor, never less than the interpolated sample quantisation. A NaN operand
+/// is ignored (`f64::max`); Python spells the same rule out explicitly.
 pub fn curvature_evidence_timing_noise_std_seconds(
     sample_time_std_seconds: f64,
     timing_floor_seconds: f64,
@@ -90,7 +110,8 @@ fn unit_or_none(vector: Option<Vector3<f64>>) -> Option<Vector3<f64>> {
 pub fn far_field_alternative_if_curvature_unsupported(
     inputs: &FarFieldGuardInputs<'_>,
 ) -> Option<FarFieldAlternative> {
-    // `!(a <= b)` so a NaN aperture also leaves the solve untouched.
+    // `!(a <= b)` so a NaN aperture also leaves the solve untouched (Python
+    // uses the same negated comparison).
     if !(inputs.array_aperture_m <= COMPACT_ARRAY_MAX_APERTURE_M) {
         return None;
     }

@@ -16,7 +16,8 @@ use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{
     BEARING_OBSERVED_OBS_FACTOR_FLOOR, DEFAULT_FAR_FIELD_INITIAL_RANGE_M,
 };
 use minimappr_core::tdoa_solver::far_field_model_selection::{
-    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS, DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+    CompactArrayGuardSettings, DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 };
 use minimappr_core::tdoa_solver::measurement_types::{
     AmplitudeRatioConstraint, BearingPrior, PairTdoaMeasurement, SpatialBearingConstraint,
@@ -174,8 +175,10 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
         canopy_height_prior: None,
         refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
         node_position_uncertainty: None,
-        curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
-        minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
+        compact_array_guard: CompactArrayGuardSettings {
+            curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
+            minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
+        },
     };
     match solve_cartesian_tdoa(&request) {
         Ok(solve) => json!({

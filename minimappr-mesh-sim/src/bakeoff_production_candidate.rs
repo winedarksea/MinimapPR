@@ -183,6 +183,7 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
     request.far_field_initial_range_m = config.far_field_default_range_m;
     request.far_field_max_range_m = config.resolve_far_field_max_range_m;
     request.bearing_observed_obs_floor = config.bearing_observed_obs_floor;
+    request.compact_array_guard = config.compact_array_guard;
     // One sensor per node: the sensor id doubles as the node id.
     request.node_position_uncertainty = Some(NodePositionUncertainty {
         sensor_node_ids: sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect(),

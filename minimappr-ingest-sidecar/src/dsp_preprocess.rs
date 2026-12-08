@@ -26,6 +26,11 @@ pub struct DspWorkerConfig {
     pub localization_search_padding_m: f32,
     pub localization_far_field_default_range_m: f32,
     pub localization_far_field_max_range_m: f32,
+    /// Compact-array collapse guard for onset-cluster single-array refinement
+    /// (Settings `localization_curvature_evidence_timing_floor_seconds`,
+    /// `localization_compact_array_minimum_near_field_range_apertures`).
+    pub compact_array_guard:
+        minimappr_core::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings,
     /// Amplitude/SNR range prior (Phase 1c). When enabled, the projection distance
     /// for unobservable-range solves is derived from the reference-channel received
     /// level via inverse-square spreading instead of the fixed default. Ships off.
@@ -118,6 +123,7 @@ impl Default for DspWorkerConfig {
             localization_search_padding_m: 2.0,
             localization_far_field_default_range_m: 50.0,
             localization_far_field_max_range_m: 5000.0,
+            compact_array_guard: Default::default(),
             localization_amplitude_range_prior_enabled: false,
             localization_amplitude_reference_level_db: 100.0,
             localization_amplitude_prior_min_range_m: 5.0,

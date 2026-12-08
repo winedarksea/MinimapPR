@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use minimappr_core::onset_clustering::attribution_evidence::ClusterAttributionEvidence;
 use minimappr_core::onset_clustering::trace::OnsetClusteringTrace;
+use minimappr_core::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings;
 use minimappr_core::onset_clustering::{
     localize_onset_clusters_traced, OnsetClusteringConfig, OnsetClusteringInput,
 };
@@ -33,6 +34,11 @@ struct WindowCase {
     sound_speed_mps: f64,
     interpolation_factor: usize,
     far_field_default_range_m: f64,
+    /// Absent: the Rust defaults (Python's case runner uses its own, equal ones).
+    #[serde(default)]
+    curvature_evidence_timing_floor_seconds: Option<f64>,
+    #[serde(default)]
+    minimum_near_field_range_apertures: Option<f64>,
     sensors: Vec<SensorInput>,
     #[serde(default)]
     consumed_onset_samples_by_node: BTreeMap<String, Vec<i64>>,
@@ -129,6 +135,17 @@ fn run_window(case: WindowCase) -> Result<Value, String> {
         sound_speed_mps: case.sound_speed_mps,
         interpolation_factor: case.interpolation_factor,
         far_field_default_range_m: case.far_field_default_range_m,
+        compact_array_guard: {
+            let defaults = CompactArrayGuardSettings::default();
+            CompactArrayGuardSettings {
+                curvature_evidence_timing_floor_seconds: case
+                    .curvature_evidence_timing_floor_seconds
+                    .unwrap_or(defaults.curvature_evidence_timing_floor_seconds),
+                minimum_near_field_range_apertures: case
+                    .minimum_near_field_range_apertures
+                    .unwrap_or(defaults.minimum_near_field_range_apertures),
+            }
+        },
         consumed_onset_samples_by_node: case.consumed_onset_samples_by_node,
         attribution_audible_snr_db: case.attribution_audible_snr_db,
     };

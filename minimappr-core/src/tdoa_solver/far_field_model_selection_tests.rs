@@ -7,7 +7,7 @@ use nalgebra::{DMatrix, DVector, Vector3};
 use super::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveRequest};
 use super::far_field_model_selection::{
     curvature_evidence_timing_noise_std_seconds, far_field_alternative_if_curvature_unsupported,
-    FarFieldGuardInputs, COMPACT_ARRAY_MAX_APERTURE_M,
+    CompactArrayGuardSettings, FarFieldGuardInputs, COMPACT_ARRAY_MAX_APERTURE_M,
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS, DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 };
 use super::levenberg_marquardt_driver::PositionResidualModel;
@@ -70,13 +70,16 @@ fn guard_inputs<'model>(
 
 #[test]
 fn wide_arrays_are_never_offered_a_far_field_alternative() {
-    let inputs = guard_inputs(
-        Vector3::new(0.5, 0.0, 0.0),
-        &ZeroResidual,
-        COMPACT_ARRAY_MAX_APERTURE_M * 2.0,
-        DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
-    );
-    assert!(far_field_alternative_if_curvature_unsupported(&inputs).is_none());
+    // A NaN aperture is treated like a wide one (keep), as in Python.
+    for aperture_m in [COMPACT_ARRAY_MAX_APERTURE_M * 2.0, f64::NAN] {
+        let inputs = guard_inputs(
+            Vector3::new(0.5, 0.0, 0.0),
+            &ZeroResidual,
+            aperture_m,
+            DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+        );
+        assert!(far_field_alternative_if_curvature_unsupported(&inputs).is_none());
+    }
 }
 
 #[test]
@@ -119,19 +122,21 @@ fn compact_array_fix_inside_minimum_near_field_range_is_replaced_despite_evidenc
 fn curvature_noise_floor_never_drops_below_the_sample_quantisation() {
     assert_eq!(curvature_evidence_timing_noise_std_seconds(5.0e-6, 20.0e-6), 20.0e-6);
     assert_eq!(curvature_evidence_timing_noise_std_seconds(5.0e-6, 0.0), 5.0e-6);
-    // Python `max(5e-6, nan)` keeps the sample period; so does `f64::max`.
+    // A NaN operand is ignored on either side (Python matches explicitly).
     assert_eq!(curvature_evidence_timing_noise_std_seconds(5.0e-6, f64::NAN), 5.0e-6);
+    assert_eq!(curvature_evidence_timing_noise_std_seconds(f64::NAN, 20.0e-6), 20.0e-6);
 }
 
 #[test]
 fn request_defaults_are_the_live_config_defaults() {
     let request = request_for(scaled_tetra(1.0, [0.0, 0.0, 1.5]), Vec::new());
+    assert_eq!(request.compact_array_guard, CompactArrayGuardSettings::default());
     assert_eq!(
-        request.curvature_evidence_timing_floor_seconds,
+        request.compact_array_guard.curvature_evidence_timing_floor_seconds,
         DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
     );
     assert_eq!(
-        request.minimum_near_field_range_apertures,
+        request.compact_array_guard.minimum_near_field_range_apertures,
         DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
     );
     assert_eq!(DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS, 20.0e-6);
@@ -173,8 +178,10 @@ fn with_guard(
     timing_floor_seconds: f64,
     minimum_near_field_range_apertures: f64,
 ) -> CartesianTdoaSolveRequest {
-    request.curvature_evidence_timing_floor_seconds = timing_floor_seconds;
-    request.minimum_near_field_range_apertures = minimum_near_field_range_apertures;
+    request.compact_array_guard = CompactArrayGuardSettings {
+        curvature_evidence_timing_floor_seconds: timing_floor_seconds,
+        minimum_near_field_range_apertures,
+    };
     request
 }
 

@@ -19,6 +19,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
+from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_uncertainty import (
     covariance_from_jacobian,
     covariance_to_nested_list,
@@ -207,9 +208,11 @@ def refine_cluster_position(
     far_field_default_range_m: float,
     minimum_position_std_m: float,
     vertical_bounds_m: tuple[float, float] | None = None,
+    compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
 ) -> RefinedClusterPosition:
     """`vertical_bounds_m` (Field Mode S-fixes) bounds the multi-node LM's z to the
-    ground..canopy slab; only passed for non-planar layouts, where no mirror twin exists."""
+    ground..canopy slab; only passed for non-planar layouts, where no mirror twin exists.
+    `compact_array_guard` tunes the single-array Cartesian solve's collapse guard."""
     reference_counts = Counter(frames[index].reference_sensor for index in cluster.frame_indices)
     reference_sensor = reference_counts.most_common(1)[0][0]
     measurements = vote_pair_tdoas(
@@ -237,6 +240,7 @@ def refine_cluster_position(
             sample_rate_hz=sample_rate_hz,
             interpolation_factor=interpolation_factor,
             far_field_default_range_m=far_field_default_range_m,
+            compact_array_guard=compact_array_guard,
         )
     else:
         refined = _refine_position_from_seed(
@@ -273,6 +277,7 @@ def _refine_bearing_with_cartesian_solver(
     sample_rate_hz,
     interpolation_factor,
     far_field_default_range_m,
+    compact_array_guard: CompactArrayGuardSettings,
 ) -> RefinedClusterPosition | None:
     """Single compact array: the solver's bearing (range unobservable) at the
     far-field default range, the range convention of RANGE_BEARING_PROJECTED."""
@@ -286,6 +291,8 @@ def _refine_bearing_with_cartesian_solver(
             reference_sensor=reference_sensor,
             reference_tdoa_s=reference_tdoa_s,
             far_field_initial_range_m=far_field_default_range_m,
+            curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
+            minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
         )
     except (ValueError, np.linalg.LinAlgError):
         return None

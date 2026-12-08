@@ -45,6 +45,8 @@ pub struct OnsetClipLocalizerConfig {
     pub interpolation_factor: usize,
     /// Range a bearing-only cluster is projected to (server default 50 m).
     pub far_field_default_range_m: f64,
+    /// Compact-array collapse guard (server Settings defaults).
+    pub compact_array_guard: crate::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings,
     /// Attribution's audibility threshold (S5 evidence); None skips evidence.
     pub attribution_audible_snr_db: Option<f64>,
     /// A clip covering less of the shared window than this is not used.
@@ -88,6 +90,7 @@ impl Default for OnsetClipLocalizerConfig {
             sound_speed_mps: 343.0,
             interpolation_factor: 4,
             far_field_default_range_m: 50.0,
+            compact_array_guard: Default::default(),
             attribution_audible_snr_db: Some(AttributionThresholds::default().audible_snr_db),
             minimum_clip_coverage_fraction: 0.5,
             pair_timing_std_floor_s: 25e-6,
@@ -218,6 +221,7 @@ impl OnsetClipSetLocalizer {
             sound_speed_mps: self.config.sound_speed_mps,
             interpolation_factor: self.config.interpolation_factor,
             far_field_default_range_m: self.config.far_field_default_range_m,
+            compact_array_guard: self.config.compact_array_guard,
             consumed_onset_samples_by_node: BTreeMap::new(),
             attribution_audible_snr_db: self.config.attribution_audible_snr_db,
         };

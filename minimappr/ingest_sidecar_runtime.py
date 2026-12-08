@@ -300,6 +300,21 @@ def build_ingest_sidecar_environment(
         "MINIMAPPR_LOCALIZATION_FAR_FIELD_MAX_RANGE_M": str(
             getattr(settings, "localization_far_field_max_range_m", _settings_dataclass_default("localization_far_field_max_range_m"))
         ),
+        # Compact-array collapse guard for the sidecar's single-array onset refinement.
+        "MINIMAPPR_LOCALIZATION_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS": str(
+            getattr(
+                settings,
+                "localization_curvature_evidence_timing_floor_seconds",
+                _settings_dataclass_default("localization_curvature_evidence_timing_floor_seconds"),
+            )
+        ),
+        "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES": str(
+            getattr(
+                settings,
+                "localization_compact_array_minimum_near_field_range_apertures",
+                _settings_dataclass_default("localization_compact_array_minimum_near_field_range_apertures"),
+            )
+        ),
         "MINIMAPPR_DEFAULT_TEMPERATURE_C": str(getattr(settings, "default_temperature_c", 20.0)),
         "MINIMAPPR_DEFAULT_HUMIDITY": str(getattr(settings, "default_humidity", 0.5)),
         "MINIMAPPR_SITE_ORIGIN_LAT": str(getattr(settings, "site_origin_lat", 0.0)),

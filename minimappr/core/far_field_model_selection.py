@@ -98,12 +98,39 @@ def sensor_array_aperture_m(sensor_positions: dict[str, np.ndarray], sensor_ids:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CompactArrayGuardSettings:
+    """The guard's two operator knobs (Settings
+    ``localization_curvature_evidence_timing_floor_seconds`` and
+    ``localization_compact_array_minimum_near_field_range_apertures``), bundled
+    so callers thread one value from config to the solver. Rust mirror:
+    ``far_field_model_selection::CompactArrayGuardSettings``."""
+
+    curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+    minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+
+    @classmethod
+    def from_config(cls, config) -> CompactArrayGuardSettings:
+        """From a ``Settings`` or ``LocalizationConfig`` (same key names)."""
+        return cls(
+            curvature_evidence_timing_floor_seconds=config.localization_curvature_evidence_timing_floor_seconds,
+            minimum_near_field_range_apertures=config.localization_compact_array_minimum_near_field_range_apertures,
+        )
+
+
 def curvature_evidence_timing_noise_std_seconds(
     sample_time_std_seconds: float, timing_floor_seconds: float
 ) -> float:
     """Timing noise the curvature evidence must beat: the measured GCC jitter
-    floor, never less than the interpolated sample quantisation."""
-    return max(float(sample_time_std_seconds), float(timing_floor_seconds))
+    floor, never less than the interpolated sample quantisation. A NaN operand
+    is ignored, matching Rust ``f64::max`` (builtin ``max`` is order-dependent
+    on NaN)."""
+    sample_s, floor_s = float(sample_time_std_seconds), float(timing_floor_seconds)
+    if math.isnan(sample_s):
+        return floor_s
+    if math.isnan(floor_s):
+        return sample_s
+    return max(sample_s, floor_s)
 
 
 def far_field_alternative_if_curvature_unsupported(
@@ -116,7 +143,7 @@ def far_field_alternative_if_curvature_unsupported(
     timing_noise_std_seconds: float,
     far_field_radius_m: float,
     array_aperture_m: float,
-    minimum_near_field_range_apertures: float = 0.0,
+    minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 ) -> FarFieldAlternative | None:
     """Return a plane-wave projection when a compact-array solve has collapsed.
 
@@ -124,7 +151,8 @@ def far_field_alternative_if_curvature_unsupported(
     curvature evidence beats the noise and it lies at least
     ``minimum_near_field_range_apertures`` apertures from the centroid.
     """
-    if array_aperture_m > COMPACT_ARRAY_MAX_APERTURE_M:
+    # Negated `<=` so a NaN aperture keeps the solve, as in the Rust port.
+    if not array_aperture_m <= COMPACT_ARRAY_MAX_APERTURE_M:
         return None
     near_offset = np.asarray(near_field_position_m, dtype=np.float64) - centroid_m
     inside_minimum_near_field_range = float(np.linalg.norm(near_offset)) < (

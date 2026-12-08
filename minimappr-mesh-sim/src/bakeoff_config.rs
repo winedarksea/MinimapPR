@@ -7,6 +7,7 @@
 //! decision rule is fixed here, before any held-out seed is scored.
 
 use minimappr_core::localization_band_policy::LocalizationBandPolicy;
+use minimappr_core::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings;
 
 /// Clock classes a point node reports, with the declared 1-sigma offset the
 /// server assigns each (`localization_clock_class_uncertainty_seconds`).
@@ -190,6 +191,9 @@ pub struct ProductionCandidateConfig {
     /// re-solve's radial range search (`localized_render_localization.py`);
     /// `None` leaves that search unbounded (the pre-km-range behaviour).
     pub resolve_far_field_max_range_m: Option<f64>,
+    /// `localization_curvature_evidence_timing_floor_seconds` and
+    /// `localization_compact_array_minimum_near_field_range_apertures`.
+    pub compact_array_guard: CompactArrayGuardSettings,
     /// `localization_solver_floor_relative_db`.
     pub solver_floor_relative_db: f32,
     /// `localization_node_bearing_strength`.
@@ -219,6 +223,7 @@ impl Default for ProductionCandidateConfig {
             far_field_default_range_m: 50.0,
             far_field_max_range_m: 5_000.0,
             resolve_far_field_max_range_m: Some(5_000.0),
+            compact_array_guard: CompactArrayGuardSettings::default(),
             solver_floor_relative_db: 3.0,
             node_bearing_strength: 1.0,
             bearing_observed_obs_floor: 1.0,
@@ -242,6 +247,7 @@ pub struct OnsetCandidateConfig {
     pub window_post_roll_s: f64,
     pub interpolation_factor: usize,
     pub far_field_default_range_m: f64,
+    pub compact_array_guard: CompactArrayGuardSettings,
     /// Tuned on the tuning seeds: the SRP grid (and range profile) reach at
     /// least this multiple of the layout aperture; 0 keeps the core default.
     pub grid_range_aperture_multiple: f64,
@@ -257,6 +263,7 @@ impl Default for OnsetCandidateConfig {
             window_post_roll_s: 1.0,
             interpolation_factor: 4,
             far_field_default_range_m: 50.0,
+            compact_array_guard: CompactArrayGuardSettings::default(),
             grid_range_aperture_multiple: 0.0,
             minimum_loudest_node_band_snr_db: 6.0,
             minimum_contributing_nodes: 3,

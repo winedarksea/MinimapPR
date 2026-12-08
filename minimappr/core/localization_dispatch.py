@@ -17,6 +17,7 @@ from minimappr.core.localization import (
     dominant_frequency_hz,
 )
 from minimappr.core.sound_speed import speed_of_sound_mps
+from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_band_policy import band_policy_from_config
 from minimappr.core.localization_uncertainty import (
     apply_frequency_covariance_scaling,
@@ -705,6 +706,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
     # window, no cross-node pair is formed, so this is intrinsically a no-op.
     cross_node_enabled = bool(getattr(settings, "localization_cross_node_tdoa_enabled", True))
     band_policy = band_policy_from_config(cfg)
+    compact_array_guard = CompactArrayGuardSettings.from_config(cfg)
     gcc = LocalizationEngine(
         max_tau_s=cfg.localization_max_tau_seconds,
         interp_factor=cfg.gcc_phat_interp_factor,
@@ -740,6 +742,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             node_bearing_strength=cfg.localization_node_bearing_strength,
             amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
             band_policy=band_policy,
+            compact_array_guard=compact_array_guard,
         ),
         "music": MusicLocalizer(
             max_tau_s=cfg.localization_max_tau_seconds,
@@ -753,6 +756,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             node_bearing_strength=cfg.localization_node_bearing_strength,
             amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
             band_policy=band_policy,
+            compact_array_guard=compact_array_guard,
         ),
         "esprit": EspritLocalizer(
             max_tau_s=cfg.localization_max_tau_seconds,
@@ -764,6 +768,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             node_bearing_strength=cfg.localization_node_bearing_strength,
             amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
             band_policy=band_policy,
+            compact_array_guard=compact_array_guard,
         ),
     }
     return LocalizationDispatcher(
