@@ -3014,6 +3014,7 @@ async def get_config(request: Request) -> dict:
         "ingest_host": settings.ingest_host,
         "ingest_port": settings.ingest_port,
         "ingest_base_url": settings.ingest_base_url,
+        "node_override_sync_interval_seconds": settings.node_override_sync_interval_seconds,
         "trigger_cooldown_seconds": settings.trigger_cooldown_seconds,
         "localization_window_seconds": settings.localization_window_seconds,
         "capture_final_tracks_settle_seconds": settings.capture_final_tracks_settle_seconds,

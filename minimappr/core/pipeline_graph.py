@@ -206,6 +206,7 @@ def build_pipeline_graph(
                     _param("Mics", mic_count),
                     _param("Type", node_type),
                     *_settings_params(settings, _FRONT_END_FIDELITY_SOURCE_PARAM_SPECS),
+                    *_settings_params(settings, _NODE_OVERRIDE_SYNC_SOURCE_PARAM_SPECS),
                 ],
                 status=_node_audio_status(node_id, sidecar_dsp_status, fusion_available),
                 link=lane_link,
@@ -799,6 +800,10 @@ _FRONT_END_FIDELITY_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("GPS UERE (HDOP x)", "position_fix_gps_uere_m", " m"),
     ("Stationary std floor", "position_fix_stationary_std_floor_m", " m"),
     ("KDE admission max sigma", "position_fix_kde_admission_max_sigma_m", " m"),
+)
+# Split-process ingest re-reads operator node overrides (core/node_override_storage_sync.py).
+_NODE_OVERRIDE_SYNC_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Override sync (split ingest)", "node_override_sync_interval_seconds", " s"),
 )
 _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Timeline rate fit", "localization_timeline_rate_fit_enabled", ""),

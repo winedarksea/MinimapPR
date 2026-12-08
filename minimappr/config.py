@@ -1028,6 +1028,10 @@ class Settings:
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
     ingest_request_timeout_seconds: float = 5.0
+    # How often a split ``process_role=ingest`` process re-reads operator node
+    # overrides (orientation, sensor offsets, position) from the shared DB, so a
+    # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
+    node_override_sync_interval_seconds: float = 2.0
     ingest_base_url: str = ""
     ingest_backend: str = "python"
     db_path: Path = Path("data/minimappr.db")
@@ -2206,6 +2210,8 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
             raise ValueError("MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS must be > 0")
+        if not math.isfinite(self.node_override_sync_interval_seconds) or self.node_override_sync_interval_seconds < 0.0:
+            raise ValueError("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS must be a finite value >= 0")
         if not self.ingest_base_url:
             self.ingest_base_url = f"http://127.0.0.1:{self.ingest_port}"
         self.ingest_sidecar_port = self.ingest_port
@@ -2973,6 +2979,7 @@ class Settings:
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
             ingest_request_timeout_seconds=_env_float("MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS", 5.0),
+            node_override_sync_interval_seconds=_env_float("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS", 2.0),
             ingest_base_url=_env_str("MINIMAPPR_INGEST_BASE_URL", ""),
             ingest_backend=ingest_backend,
             db_path=Path(_env_str("MINIMAPPR_DB_PATH", "data/minimappr.db")),

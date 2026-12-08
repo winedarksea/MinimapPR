@@ -32,6 +32,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "ingest_host",
             "ingest_port",
             "process_role",
+            "node_override_sync_interval_seconds",
             # --- use-case Wave 4 --- raw frame encoding, reported node position (MMB3 0x0080)
             "raw_audio_frame_pcm24le_enabled",
             "reported_position_fix_enabled",

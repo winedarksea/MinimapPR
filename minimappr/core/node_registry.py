@@ -10,6 +10,12 @@ import numpy as np
 from pydantic import ValidationError
 
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.node_override_application import (
+    DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M,
+    effective_node_spec,
+    operator_override_position_m,
+    operator_override_position_std_m,
+)
 from minimappr.core.pair_timing_uncertainty import (
     ClockUncertaintyPolicy,
     NodeClockEvidence,
@@ -17,47 +23,19 @@ from minimappr.core.pair_timing_uncertainty import (
 )
 from minimappr.core.reported_position_fix import solve_sensor_positions_excluding_unplaced
 from minimappr.core.sensor_world_position import sensor_world_position_m
-from minimappr.models import NodeOverrides, NodeSpec, SyncGrade, Vec3
+from minimappr.models import NodeOverrides, NodeSpec, SyncGrade
 
 logger = logging.getLogger(__name__)
 
-
-def operator_override_position_m(
-    override: NodeOverrides,
-    coordinate_frame: LocalCoordinateFrame | None,
-) -> Vec3 | None:
-    """Site-frame position an operator pinned, or None if position is not overridden.
-
-    A local ``position_m`` wins when both are entered. A ``position_geo``-only
-    override is projected into the site frame: leaving ``position_m`` at the
-    reported GPS value would place the node somewhere the operator did not say.
-    """
-    if override.position_m is not None:
-        return (float(override.position_m[0]), float(override.position_m[1]), float(override.position_m[2]))
-    if override.position_geo is None:
-        return None
-    if coordinate_frame is None:
-        raise ValueError("a position_geo override needs the site coordinate frame to map it to position_m")
-    return coordinate_frame.geo_to_local(override.position_geo)
-
-
-# Accuracy assumed for an operator-entered position with no stated accuracy: a
-# tape- or laser-measured placement is good to about a decimetre. Operators
-# with a survey-grade or phone-GPS placement enter position_std_m explicitly.
-DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M = 0.1
-
-
-def operator_override_position_std_m(override: NodeOverrides) -> float | None:
-    """1-sigma accuracy of an operator-pinned position; None when position is not pinned.
-
-    The same value the geometry push sends the sidecar, so both ingest paths
-    widen a hand-measured node's solves alike.
-    """
-    if override.position_m is None and override.position_geo is None:
-        return None
-    if override.position_std_m is not None:
-        return float(override.position_std_m)
-    return DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M
+# Re-exported: callers import the override helpers from the registry module.
+__all__ = [
+    "DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M",
+    "NodeRegistry",
+    "NodeRuntime",
+    "SensorDescriptor",
+    "operator_override_position_m",
+    "operator_override_position_std_m",
+]
 
 
 @dataclass(slots=True)
@@ -77,6 +55,9 @@ class NodeRuntime:
     last_seen_ns: int
     last_sequence_seen: int | None = None
     boot_session: str | None = None
+    # The spec as reported, before operator overrides: an override change
+    # re-derives the geometry from it at once instead of on the next frame.
+    reported_spec: NodeSpec | None = None
 
 
 class NodeRegistry:
@@ -103,70 +84,60 @@ class NodeRegistry:
         self._coordinate_frame = coordinate_frame
 
     async def upsert(self, spec: NodeSpec, last_seen_ns: int) -> NodeRuntime:
-        override = self._overrides.get(spec.id)
-        if override is not None:
-            update: dict[str, object] = {}
-            override_position_m = operator_override_position_m(override, self._coordinate_frame)
-            if override_position_m is not None:
-                update["position_m"] = override_position_m
-            if override.position_geo is not None:
-                update["position_geo"] = override.position_geo
-            if override.orientation is not None:
-                update["orientation"] = override.orientation
-            if override.sensor_offsets_m is not None:
-                if len(override.sensor_offsets_m) == len(spec.sensor_offsets_m):
-                    update["sensor_offsets_m"] = list(override.sensor_offsets_m)
-                else:
-                    logger.warning(
-                        "Ignoring sensor_offsets_m override for node %s: %d offsets for %d reported channels",
-                        spec.id,
-                        len(override.sensor_offsets_m),
-                        len(spec.sensor_offsets_m),
-                    )
-            if override.mobility is not None:
-                update["mobility"] = override.mobility
-            if override.capabilities is not None:
-                update["capabilities"] = override.capabilities
-            if update:
-                spec = spec.model_copy(update=update)
+        # Overrides are read and applied under the lock: geometry derived from
+        # overrides that a concurrent swap just replaced can never be stored.
+        async with self._lock:
+            existing = self._nodes.get(spec.id)
+            if existing is not None and last_seen_ns < existing.last_seen_ns:
+                return existing
+            return self._register_locked(spec, last_seen_ns, existing)
+
+    def _register_locked(
+        self,
+        reported_spec: NodeSpec,
+        last_seen_ns: int,
+        existing: NodeRuntime | None,
+    ) -> NodeRuntime:
+        """Derive the node's sensors from ``reported_spec`` + current overrides and store them.
+
+        Every descriptor is built before any is stored, so a reader holding the
+        lock sees either the whole old geometry or the whole new one (never old
+        offsets with a new yaw).
+        """
+        spec = effective_node_spec(reported_spec, self._overrides.get(reported_spec.id), self._coordinate_frame)
         if spec.position_m is None:
             raise ValueError("NodeSpec.position_m must be present for runtime registration")
         base = np.asarray(spec.position_m, dtype=np.float64)
         sensor_ids: list[str] = []
         sensor_descriptors: dict[str, SensorDescriptor] = {}
-
         for index, offset in enumerate(spec.sensor_offsets_m):
             sensor_id = f"{spec.id}:ch{index}"
             sensor_ids.append(sensor_id)
-            sensor_descriptors[sensor_id] = SensorDescriptor(
+            descriptor = SensorDescriptor(
                 sensor_id=sensor_id,
                 node_id=spec.id,
                 channel_index=index,
                 position_m=sensor_world_position_m(base, spec.orientation, offset),
             )
-
-        async with self._lock:
-            existing = self._nodes.get(spec.id)
-            if existing is not None and last_seen_ns < existing.last_seen_ns:
-                return existing
-            for sensor_id, descriptor in sensor_descriptors.items():
-                existing_descriptor = self._sensors.get(sensor_id)
-                if existing_descriptor is not None:
-                    descriptor.effective_sync_grade = existing_descriptor.effective_sync_grade
-                    descriptor.cluster_id = existing_descriptor.cluster_id
-            runtime = NodeRuntime(
-                spec=spec,
-                sensor_ids=sensor_ids,
-                last_seen_ns=last_seen_ns,
-                last_sequence_seen=existing.last_sequence_seen if existing is not None else None,
-                boot_session=existing.boot_session if existing is not None else None,
-            )
-            self._nodes[spec.id] = runtime
-            for sensor_id, descriptor in sensor_descriptors.items():
-                self._sensors[sensor_id] = descriptor
+            existing_descriptor = self._sensors.get(sensor_id)
+            if existing_descriptor is not None:
+                descriptor.effective_sync_grade = existing_descriptor.effective_sync_grade
+                descriptor.cluster_id = existing_descriptor.cluster_id
+            sensor_descriptors[sensor_id] = descriptor
+        runtime = NodeRuntime(
+            spec=spec,
+            sensor_ids=sensor_ids,
+            last_seen_ns=last_seen_ns,
+            last_sequence_seen=existing.last_sequence_seen if existing is not None else None,
+            boot_session=existing.boot_session if existing is not None else None,
+            reported_spec=reported_spec,
+        )
+        self._nodes[spec.id] = runtime
+        self._sensors.update(sensor_descriptors)
         return runtime
 
-    async def load_overrides(self, overrides_by_node_id: dict[str, dict]) -> None:
+    async def load_overrides(self, overrides_by_node_id: dict[str, dict]) -> list[str]:
+        """Replace every node's overrides; return the registered nodes whose geometry was re-derived."""
         parsed: dict[str, NodeOverrides] = {}
         for node_id, payload in overrides_by_node_id.items():
             if not isinstance(payload, dict) or not payload:
@@ -178,15 +149,45 @@ class NodeRegistry:
                 # position) must not stop every other node from loading.
                 logger.warning("Ignoring unusable stored overrides for node %s: %s", node_id, exc)
         async with self._lock:
-            self._overrides = parsed
+            return self._swap_overrides_locked(parsed)
 
-    async def set_overrides(self, node_id: str, overrides: NodeOverrides | dict) -> None:
+    async def set_overrides(self, node_id: str, overrides: NodeOverrides | dict) -> list[str]:
         parsed = overrides if isinstance(overrides, NodeOverrides) else NodeOverrides.model_validate(overrides)
         async with self._lock:
+            replacement = dict(self._overrides)
             if parsed.model_dump(exclude_none=True):
-                self._overrides[node_id] = parsed
+                replacement[node_id] = parsed
             else:
-                self._overrides.pop(node_id, None)
+                replacement.pop(node_id, None)
+            return self._swap_overrides_locked(replacement)
+
+    def _swap_overrides_locked(self, replacement: dict[str, NodeOverrides]) -> list[str]:
+        """Adopt ``replacement`` and re-derive registered nodes whose overrides changed.
+
+        Runs in one lock hold, so an in-flight solve's position snapshot is taken
+        wholly before or wholly after the swap.
+        """
+        previous = self._overrides
+        self._overrides = replacement
+        changed_node_ids = sorted(
+            node_id
+            for node_id in previous.keys() | replacement.keys()
+            if previous.get(node_id) != replacement.get(node_id)
+        )
+        rederived_node_ids: list[str] = []
+        for node_id in changed_node_ids:
+            existing = self._nodes.get(node_id)
+            if existing is None or existing.reported_spec is None:
+                continue
+            try:
+                self._register_locked(existing.reported_spec, existing.last_seen_ns, existing)
+            except ValueError as exc:
+                # The node keeps its previous geometry; its next frame's upsert
+                # raises the same error on the ingest path.
+                logger.warning("Could not apply changed overrides to node %s: %s", node_id, exc)
+                continue
+            rederived_node_ids.append(node_id)
+        return rederived_node_ids
 
     def position_policy_for(self, node_id: str, reported_mobility: str) -> tuple[str, str]:
         """Return operator-effective mobility and position filter without I/O.
