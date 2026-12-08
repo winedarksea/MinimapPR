@@ -70,6 +70,23 @@ def test_the_direct_path_is_timed_under_a_reflection_up_to_13_db_louder(tmp_path
     np.testing.assert_allclose(measurement.median_arrival_s, truth - truth[0], atol=1e-6)
 
 
+@pytest.mark.parametrize("reflection_gain", [3.0, -3.0])
+def test_the_direct_path_is_timed_under_a_late_loud_reflection_of_either_polarity(
+    tmp_path: Path, reflection_gain: float
+) -> None:
+    """A wall 5 m beyond the north source: the 3x reflection lags the direct path by ~25 ms."""
+    bundle = write_synthetic_bundle(
+        tmp_path / "north", SOURCE_NORTH_M, reflection_gain=reflection_gain, wall_beyond_source_m=5.0
+    )
+    recording = load_bundle_node_recording(bundle)
+    measurement = measure_direct_path_arrivals(
+        recording.audio, recording.sample_rate_hz, synthetic_reference_sweep(), SweepImpulseResponseConfig()
+    )
+    truth = true_arrival_delays_s(SOURCE_NORTH_M)
+    assert measurement.sweep_count == 3
+    np.testing.assert_allclose(measurement.median_arrival_s, truth - truth[0], atol=1e-6)
+
+
 def test_a_single_source_yaw_is_never_consistent(tmp_path: Path) -> None:
     """One source fits itself at some yaw whatever it timed, so it cannot verify itself."""
     bundle = write_synthetic_bundle(tmp_path / "north", SOURCE_NORTH_M)
@@ -148,10 +165,22 @@ def test_bundles_captured_at_different_pitch_need_an_explicit_pitch(tmp_path: Pa
 
     with pytest.raises(ValueError, match="pitch/roll"):
         calibrate_heading(sources, reference_sweep=synthetic_reference_sweep(), node_position_m=(0.0, 0.0, 0.0))
+    # Only the angle that differs needs to be given; the rolls agree.
     result = calibrate_heading(
-        sources, reference_sweep=synthetic_reference_sweep(), node_position_m=(0.0, 0.0, 0.0), pitch_deg=0.0, roll_deg=0.0
+        sources, reference_sweep=synthetic_reference_sweep(), node_position_m=(0.0, 0.0, 0.0), pitch_deg=0.0
     )
-    assert result.pitch_deg == 0.0
+    assert (result.pitch_deg, result.roll_deg) == (0.0, 0.0)
+
+
+def test_a_consistency_minimum_below_two_is_refused(tmp_path: Path) -> None:
+    bundle = write_synthetic_bundle(tmp_path / "north", SOURCE_NORTH_M)
+    with pytest.raises(ValueError, match=">= 2"):
+        calibrate_heading(
+            [HeadingSourceInput("north", bundle, SOURCE_NORTH_M)],
+            reference_sweep=synthetic_reference_sweep(),
+            node_position_m=(0.0, 0.0, 0.0),
+            fit_config=replace(HeadingFitConfig(), minimum_sources_for_consistency=1),
+        )
 
 
 def test_joint_yaw_is_recovered_and_a_bad_source_is_rejected(tmp_path: Path) -> None:

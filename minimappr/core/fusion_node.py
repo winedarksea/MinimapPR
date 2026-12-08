@@ -117,7 +117,7 @@ from minimappr.core.localization_uncertainty import (
     clamp_covariance_eigenvalues_range_proportional,
     range_observability_from_covariance,
 )
-from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistry
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
@@ -912,10 +912,12 @@ class FusionNode:
         """Refresh runtime liveness and persist only a changed registration."""
         normalized_node, position_geo = self._ingest_processor._normalize_node_spec(node)
         effective_last_seen_ns = time.time_ns() if last_seen_ns is None else last_seen_ns
+        # JSON heartbeats normally lack the 0x0080 section; keep the frame path's baked heading then.
+        baked_heading_deg = self._ingest_processor._reported_position_fix.baked_heading_deg(node)
         await self.registry.upsert(
             normalized_node,
             effective_last_seen_ns,
-            baked_heading_deg=self._ingest_processor._reported_position_fix.baked_heading_deg(node),
+            baked_heading_deg=BAKED_HEADING_NOT_REPORTED if baked_heading_deg is None else baked_heading_deg,
         )
         await self._persist_node_registration_if_changed(
             normalized_node,

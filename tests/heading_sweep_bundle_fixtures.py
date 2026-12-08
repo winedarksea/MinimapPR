@@ -55,12 +55,13 @@ def write_synthetic_bundle(
     seed: int = 0,
     reflection_gain: float = REFLECTION_GAIN,
     pitch_deg: float = 0.0,
+    wall_beyond_source_m: float = WALL_BEYOND_SOURCE_M,
 ) -> Path:
     """A bundle directory whose one tetra hears the reference sweep from ``source_position_m``."""
     delays = true_arrival_delays_s(source_position_m)
     away_from_node = 1.0 if source_position_m[0] >= 0.0 else -1.0
     image_source_m = (
-        source_position_m[0] + 2.0 * away_from_node * WALL_BEYOND_SOURCE_M,
+        source_position_m[0] + 2.0 * away_from_node * wall_beyond_source_m,
         source_position_m[1],
         source_position_m[2],
     )

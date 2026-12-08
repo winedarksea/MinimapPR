@@ -115,22 +115,33 @@ def _parabolic_peak_index(values: NDArray[np.float64]) -> float:
     return peak + 0.5 * (left - right) / curvature
 
 
+def _quietest_block_rms(channel_magnitude: NDArray[np.float64], block_samples: int) -> float:
+    block_count = channel_magnitude.shape[0] // block_samples
+    if block_count == 0:
+        return float(np.sqrt(np.mean(channel_magnitude**2)))
+    blocks = channel_magnitude[: block_count * block_samples].reshape(block_count, block_samples)
+    return float(np.sqrt(np.mean(blocks**2, axis=1)).min())
+
+
 def _first_arrival_index(
     channel_magnitude: NDArray[np.float64],
-    noise_floor_samples: int,
+    noise_floor_block_samples: int,
     peak_search_samples: int,
     config: SweepImpulseResponseConfig,
-) -> int:
-    """Index of a channel's first significant arrival (not its strongest)."""
-    noise_floor = float(np.sqrt(np.mean(channel_magnitude[:noise_floor_samples] ** 2)))
+) -> int | None:
+    """Index of a channel's first significant arrival (not its strongest); polarity-blind.
+
+    None when nothing rises above the noise floor (no usable arrival in this sweep).
+    """
+    noise_floor = _quietest_block_rms(channel_magnitude, noise_floor_block_samples)
     threshold = max(
         config.first_arrival_noise_floor_factor * noise_floor,
         config.first_arrival_minimum_fraction_of_peak * float(channel_magnitude.max()),
     )
-    above = np.flatnonzero(channel_magnitude[noise_floor_samples:] >= threshold)
+    above = np.flatnonzero(channel_magnitude >= threshold)
     if above.shape[0] == 0:
-        return int(np.argmax(channel_magnitude))
-    crossing = noise_floor_samples + int(above[0])
+        return None
+    crossing = int(above[0])
     return crossing + int(np.argmax(channel_magnitude[crossing : crossing + peak_search_samples]))
 
 
@@ -149,7 +160,8 @@ def _direct_path_arrivals_for_segment(
     inverse_filter: NDArray[np.complex128],
     sample_rate_hz: int,
     config: SweepImpulseResponseConfig,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
+    """(arrivals rel. ch0 in s, direct levels in dB), or None when a channel has no arrival."""
     segment_length = segment.shape[0]
     upsample = config.upsample_factor
     transfer = np.fft.rfft(segment, segment_length, axis=0) * inverse_filter[:, None]
@@ -161,12 +173,14 @@ def _direct_path_arrivals_for_segment(
     # aperture); the gate centres on their median so the taper never clips an
     # edge channel and one blocked channel cannot drag the gate.
     magnitude = np.abs(impulse)
-    noise_floor_samples = int(config.first_arrival_noise_floor_window_seconds * sample_rate_hz) * upsample
+    noise_floor_block_samples = max(int(config.first_arrival_noise_floor_block_seconds * sample_rate_hz) * upsample, 1)
     peak_search_samples = max(int(config.first_arrival_peak_search_seconds * sample_rate_hz * upsample), 1)
     channel_first_indices = [
-        _first_arrival_index(magnitude[:, channel], noise_floor_samples, peak_search_samples, config)
+        _first_arrival_index(magnitude[:, channel], noise_floor_block_samples, peak_search_samples, config)
         for channel in range(magnitude.shape[1])
     ]
+    if any(index is None for index in channel_first_indices):
+        return None
     gate_centre = int(np.median(channel_first_indices))
     gate_half_width = int(config.direct_path_gate_half_width_seconds * sample_rate_hz * upsample)
     gate_start = max(gate_centre - gate_half_width, 0)
@@ -210,9 +224,10 @@ def measure_direct_path_arrivals(
         segment = audio[segment_start : segment_start + segment_length]
         if segment.shape[0] < segment_length:
             continue
-        sweep_arrivals, sweep_levels = _direct_path_arrivals_for_segment(
-            segment, inverse_filter, sample_rate_hz, config
-        )
+        timed = _direct_path_arrivals_for_segment(segment, inverse_filter, sample_rate_hz, config)
+        if timed is None:
+            continue
+        sweep_arrivals, sweep_levels = timed
         arrivals.append(sweep_arrivals)
         levels.append(sweep_levels)
     channels = audio.shape[1]

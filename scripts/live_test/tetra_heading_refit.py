@@ -23,7 +23,11 @@ consistent: one source always fits itself, even off a reflection.
 ``minimappr ingest`` process picks it up within its override poll interval.
 It refuses when the fit is not consistent, or when the server's current sensor
 offsets or pitch/roll differ from the ones the yaw was fitted at (pass
-``--sensor-offsets`` / ``--overwrite-pitch-roll`` to send them too).
+``--sensor-offsets`` / ``--overwrite-pitch-roll`` to send them too). When the
+fitted offsets are firmware-reported ones with a baked heading theta, the
+registry de-rotates them under the override, so the applied yaw is the fitted
+yaw + theta (``minimappr/calibration/heading_apply_frame.py``); if the server
+can't say theta, ``--baked-heading-deg`` is required.
 """
 
 from __future__ import annotations
@@ -41,6 +45,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from minimappr.calibration.heading_apply_frame import (  # noqa: E402
+    BakedHeadingUnknownError,
+    override_yaw_deg,
+    registry_baked_heading_deg,
+)
 from minimappr.calibration.heading_calibration import (  # noqa: E402
     HeadingCalibrationResult,
     HeadingSourceInput,
@@ -54,6 +63,7 @@ from minimappr.calibration.sweep_direct_path_arrivals import bench_reference_swe
 
 DEFAULT_SERVER_URL = "http://192.168.1.250:8080"
 NODES_PATH = "/api/v1/nodes"
+CONFIG_PATH = "/api/v1/config"
 HTTP_TIMEOUT_S = 10.0
 EXIT_NO_CONSISTENT_YAW = 2
 EXIT_APPLY_REFUSED = 3
@@ -100,6 +110,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--overwrite-pitch-roll", action="store_true",
         help="with --apply: replace the server's pitch/roll with the ones the yaw was fitted at",
+    )
+    parser.add_argument(
+        "--baked-heading-deg", type=float,
+        help="with --apply: heading the firmware baked into the reported offsets, when the server can't say",
     )
     return parser
 
@@ -159,10 +173,11 @@ def apply_yaw(
     *,
     send_offsets: bool,
     overwrite_pitch_roll: bool = False,
-) -> str:
-    """PATCH the yaw (with the pitch/roll it was fitted at); returns a refusal reason or ''."""
+    explicit_baked_heading_deg: float | None = None,
+) -> tuple[str, float | None]:
+    """PATCH the yaw (with the pitch/roll it was fitted at); returns (refusal reason or '', applied yaw)."""
     if not result.consistent or result.yaw_deg is None:
-        return "the fit is not consistent; nothing applied"
+        return "the fit is not consistent; nothing applied", None
     node_url = f"{server_url.rstrip('/')}{NODES_PATH}/{result.node_id}"
     current = _http_json("GET", node_url)
     server_offsets = np.asarray(current.get("sensor_offsets_m") or [], dtype=np.float64)
@@ -170,7 +185,7 @@ def apply_yaw(
         server_offsets.shape != fitted_offsets_m.shape
         or not np.allclose(server_offsets, fitted_offsets_m, atol=OFFSET_MATCH_TOLERANCE_M)
     ):
-        return "the server's sensor offsets differ from the fitted ones; pass --sensor-offsets to send both"
+        return "the server's sensor offsets differ from the fitted ones; pass --sensor-offsets to send both", None
     server_orientation = current.get("orientation") or {}
     server_pitch_roll = (float(server_orientation.get("pitch_deg", 0.0)), float(server_orientation.get("roll_deg", 0.0)))
     if not overwrite_pitch_roll and not np.allclose(
@@ -179,10 +194,21 @@ def apply_yaw(
         return (
             f"the server's pitch/roll {server_pitch_roll} differ from the fitted {(result.pitch_deg, result.roll_deg)}; "
             "refit at --pitch-deg/--roll-deg or pass --overwrite-pitch-roll"
+        ), None
+    server_config = _http_json("GET", f"{server_url.rstrip('/')}{CONFIG_PATH}")
+    try:
+        baked_heading_deg = registry_baked_heading_deg(
+            current,
+            reported_position_fix_enabled=bool(server_config.get("reported_position_fix_enabled", False)),
+            sending_offsets_override=send_offsets,
+            explicit_baked_heading_deg=explicit_baked_heading_deg,
         )
+    except BakedHeadingUnknownError as exc:
+        return str(exc), None
+    applied_yaw_deg = round(override_yaw_deg(result.yaw_deg, baked_heading_deg), APPLIED_YAW_DECIMALS)
     overrides: dict = {
         "orientation": {
-            "yaw_deg": round(result.yaw_deg, APPLIED_YAW_DECIMALS),
+            "yaw_deg": applied_yaw_deg,
             "pitch_deg": result.pitch_deg,
             "roll_deg": result.roll_deg,
         }
@@ -190,11 +216,14 @@ def apply_yaw(
     if send_offsets:
         overrides["sensor_offsets_m"] = fitted_offsets_m.tolist()
     _http_json("PATCH", node_url, {"overrides": overrides})
-    return ""
+    return "", applied_yaw_deg
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args.min_sources < 2:
+        parser.error("--min-sources must be >= 2: one source fits itself and cannot verify a yaw")
     fit_config = dataclasses.replace(
         HeadingFitConfig(),
         speed_of_sound_mps=args.speed_of_sound,
@@ -229,17 +258,21 @@ def main(argv: list[str] | None = None) -> int:
     if not result.consistent:
         return EXIT_NO_CONSISTENT_YAW
     if args.apply:
-        refusal = apply_yaw(
+        refusal, applied_yaw_deg = apply_yaw(
             result,
             np.asarray(result.sensor_offsets_m),
             args.server_url,
             send_offsets=explicit_offsets is not None,
             overwrite_pitch_roll=args.overwrite_pitch_roll,
+            explicit_baked_heading_deg=args.baked_heading_deg,
         )
         if refusal:
             print(f"--apply refused: {refusal}", file=sys.stderr)
             return EXIT_APPLY_REFUSED
-        print(f"applied yaw {round(result.yaw_deg, APPLIED_YAW_DECIMALS)} to {result.node_id} on {args.server_url}")
+        print(
+            f"applied yaw {applied_yaw_deg} to {result.node_id} on {args.server_url} "
+            f"(fitted {result.yaw_deg:.1f} in the captured offsets' frame)"
+        )
     return 0
 
 

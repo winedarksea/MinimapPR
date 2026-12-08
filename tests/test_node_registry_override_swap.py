@@ -157,3 +157,17 @@ async def test_a_swapped_position_override_places_an_unplaced_node() -> None:
     await registry.load_overrides({NODE_ID: {"position_m": [1.0, 2.0, 0.5]}})
 
     assert any(sensor_id.startswith(NODE_ID) for sensor_id in await registry.solve_sensor_positions(other_node_id))
+
+
+@pytest.mark.asyncio
+async def test_a_position_override_that_cannot_apply_keeps_the_node_unplaced() -> None:
+    """A position_geo override before the site frame exists fails to apply; the node must stay out of solves."""
+    registry = await _registered_registry()  # no coordinate frame
+    other_node_id = "other-node"
+    await registry.upsert(tetra_node_spec(other_node_id, position_m=(0.0, 0.0, 0.0)), last_seen_ns=1)
+    await registry.set_node_unplaced(NODE_ID, True)
+
+    rederived = await registry.load_overrides({NODE_ID: {"position_geo": {"lat": 47.6, "lon": -122.3, "alt_m": 0.0}}})
+
+    assert rederived == []
+    assert not any(sensor_id.startswith(NODE_ID) for sensor_id in await registry.solve_sensor_positions(other_node_id))

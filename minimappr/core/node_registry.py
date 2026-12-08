@@ -27,8 +27,16 @@ from minimappr.models import NodeOverrides, NodeSpec, SyncGrade
 
 logger = logging.getLogger(__name__)
 
+
+class _BakedHeadingNotReported:
+    """Sentinel: this report carries no 0x0080 section (JSON heartbeat descriptors never do)."""
+
+
+BAKED_HEADING_NOT_REPORTED = _BakedHeadingNotReported()
+
 # Re-exported: callers import the override helpers from the registry module.
 __all__ = [
+    "BAKED_HEADING_NOT_REPORTED",
     "DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M",
     "NodeRegistry",
     "NodeRuntime",
@@ -91,15 +99,30 @@ class NodeRegistry:
         spec: NodeSpec,
         last_seen_ns: int,
         *,
-        baked_heading_deg: float | None = None,
+        baked_heading_deg: float | None | _BakedHeadingNotReported = BAKED_HEADING_NOT_REPORTED,
     ) -> NodeRuntime:
-        """Register ``spec`` as reported (raw offsets); overrides apply here, not upstream."""
+        """Register ``spec`` as reported (raw offsets); overrides apply here, not upstream.
+
+        ``baked_heading_deg``: the heading the firmware baked into the offsets
+        (None = none baked). A report without the position-fix section (the default)
+        passes ``BAKED_HEADING_NOT_REPORTED`` to keep the node's last known baked
+        heading while its reported offsets are unchanged: the binary frame path
+        carries the section, the JSON heartbeat path never does, and dropping it
+        there would flip an overridden node between de-rotated and baked geometry.
+        """
         # Overrides are read and applied under the lock: geometry derived from
         # overrides that a concurrent swap just replaced can never be stored.
         async with self._lock:
             existing = self._nodes.get(spec.id)
             if existing is not None and last_seen_ns < existing.last_seen_ns:
                 return existing
+            if isinstance(baked_heading_deg, _BakedHeadingNotReported):
+                same_offsets = (
+                    existing is not None
+                    and existing.reported_spec is not None
+                    and existing.reported_spec.sensor_offsets_m == spec.sensor_offsets_m
+                )
+                baked_heading_deg = existing.baked_heading_deg if same_offsets else None
             return self._register_locked(spec, last_seen_ns, existing, baked_heading_deg)
 
     def _register_locked(
@@ -190,13 +213,6 @@ class NodeRegistry:
         )
         rederived_node_ids: list[str] = []
         for node_id in changed_node_ids:
-            # A newly pinned position places a node its last frame left unplaced;
-            # the reverse waits for the next frame's placement decision.
-            replacement_override = replacement.get(node_id)
-            if replacement_override is not None and (
-                replacement_override.position_m is not None or replacement_override.position_geo is not None
-            ):
-                self._unplaced_node_ids.discard(node_id)
             existing = self._nodes.get(node_id)
             if existing is None or existing.reported_spec is None:
                 continue
@@ -205,10 +221,18 @@ class NodeRegistry:
                     existing.reported_spec, existing.last_seen_ns, existing, existing.baked_heading_deg
                 )
             except ValueError as exc:
-                # The node keeps its previous geometry; its next frame's upsert
-                # raises the same error on the ingest path.
+                # The node keeps its previous geometry (and its unplaced flag);
+                # its next frame's upsert raises the same error on the ingest path.
                 logger.warning("Could not apply changed overrides to node %s: %s", node_id, exc)
                 continue
+            # A newly pinned position places a node its last frame left unplaced,
+            # but only once that position actually took effect; the reverse
+            # waits for the next frame's placement decision.
+            replacement_override = replacement.get(node_id)
+            if replacement_override is not None and (
+                replacement_override.position_m is not None or replacement_override.position_geo is not None
+            ):
+                self._unplaced_node_ids.discard(node_id)
             rederived_node_ids.append(node_id)
         return rederived_node_ids
 

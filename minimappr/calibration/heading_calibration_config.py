@@ -21,8 +21,9 @@ class SweepImpulseResponseConfig:
     minimum_sweep_separation_seconds: float = 0.4
     # Audio kept before the matched-filter peak. The channel-sum matched filter
     # peaks on the loudest path, which can be a reflection arriving after the
-    # direct path, so the margin must exceed that delay plus the noise window.
-    pre_sweep_margin_seconds: float = 0.025
+    # direct path, so the margin bounds the reflection lag the pick survives
+    # (60 ms = 20 m of extra path).
+    pre_sweep_margin_seconds: float = 0.06
     # Room tail kept after the sweep in each deconvolution segment.
     impulse_response_tail_seconds: float = 0.25
     # Deconvolution band: below ~500 Hz the 5 cm array has no timing resolution
@@ -36,18 +37,20 @@ class SweepImpulseResponseConfig:
     deconvolution_band_tukey_alpha: float = 1.0
     # Tikhonov term as a fraction of the peak sweep power spectrum.
     deconvolution_regularization_fraction: float = 1e-3
-    # Only the start of the impulse response can hold the direct path.
-    impulse_response_search_seconds: float = 0.05
+    # Only the start of the impulse response can hold the direct path: the
+    # pre-sweep margin plus a short span after the matched-filter peak.
+    impulse_response_search_seconds: float = 0.08
     # Frequency-domain upsampling of the impulse response (32 kHz x 16 = 2 µs grid).
     upsample_factor: int = 16
     # The direct arrival is the FIRST significant arrival, not the strongest: a
     # reflection can be 5-13 dB louder than a weak direct path (bench 7a). A
     # channel's first arrival is where its impulse response first exceeds
-    # max(noise_floor_factor x its pre-arrival RMS, minimum_fraction x its peak),
+    # max(noise_floor_factor x its noise floor, minimum_fraction x its peak),
     # refined to the local peak just after that crossing.
-    # Leading stretch of the impulse response (before any arrival) whose RMS is
-    # the noise floor; it must end before the earliest direct arrival.
-    first_arrival_noise_floor_window_seconds: float = 0.005
+    # The noise floor is the RMS of the quietest block of this length in the
+    # search window: no fixed "pre-arrival" stretch is guaranteed to be empty
+    # (the direct path lands anywhere up to the margin before the peak).
+    first_arrival_noise_floor_block_seconds: float = 0.001
     first_arrival_noise_floor_factor: float = 10.0
     # Floor on the threshold relative to the channel's peak (-26 dB): reflections
     # up to ~26 dB over the direct path still leave the direct path detectable.

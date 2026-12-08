@@ -126,6 +126,8 @@ def calibrate_heading(
         raise ValueError("calibrate_heading needs at least one source bundle")
     if len({item.label for item in source_inputs}) != len(source_inputs):
         raise ValueError("source labels must be unique")
+    if fit_config.minimum_sources_for_consistency < 2:
+        raise ValueError("minimum_sources_for_consistency must be >= 2: one source cannot verify its own yaw")
     recordings = [load_bundle_node_recording(item.bundle_path, node_id) for item in source_inputs]
     if sensor_offsets_m is None:
         sensor_offsets_m = recordings[0].sensor_offsets_m
@@ -137,10 +139,11 @@ def calibrate_heading(
     for item, recording in zip(source_inputs, recordings):
         if np.asarray(sensor_offsets_m).shape[0] != recording.audio.shape[1]:
             raise ValueError(f"{item.bundle_path}: sensor offsets do not match its {recording.audio.shape[1]} channels")
-    if pitch_deg is None or roll_deg is None:
-        for item, recording in zip(source_inputs, recordings):
-            if (recording.pitch_deg, recording.roll_deg) != (recordings[0].pitch_deg, recordings[0].roll_deg):
-                raise ValueError(f"{item.bundle_path} captured a different pitch/roll; pass the pitch and roll to fit at")
+    for item, recording in zip(source_inputs, recordings):
+        if pitch_deg is None and recording.pitch_deg != recordings[0].pitch_deg:
+            raise ValueError(f"{item.bundle_path} captured a different pitch/roll (pitch); pass the pitch to fit at")
+        if roll_deg is None and recording.roll_deg != recordings[0].roll_deg:
+            raise ValueError(f"{item.bundle_path} captured a different pitch/roll (roll); pass the roll to fit at")
     pitch = recordings[0].pitch_deg if pitch_deg is None else float(pitch_deg)
     roll = recordings[0].roll_deg if roll_deg is None else float(roll_deg)
     model = ArrivalModel(np.asarray(sensor_offsets_m), pitch_deg=pitch, roll_deg=roll, config=fit_config)

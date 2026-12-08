@@ -41,10 +41,26 @@ def synthetic_cli_arguments(tmp_path: Path) -> list[str]:
 
 
 class _FakeNodeServer:
-    """GET/PATCH /api/v1/nodes/{id} on 127.0.0.1, recording PATCH bodies."""
+    """GET/PATCH /api/v1/nodes/{id} and GET /api/v1/config on 127.0.0.1, recording PATCH bodies."""
 
-    def __init__(self, sensor_offsets_m: list, orientation: dict | None = None) -> None:
+    def __init__(
+        self,
+        sensor_offsets_m: list,
+        orientation: dict | None = None,
+        *,
+        reported_sensor_offsets_m: list | None = None,
+        metadata: dict | None = None,
+        reported_position_fix_enabled: bool = False,
+    ) -> None:
         orientation = orientation or {"yaw_deg": 98.5, "pitch_deg": 0.0, "roll_deg": 0.0}
+        node_detail = {
+            "id": SYNTHETIC_NODE_ID,
+            "sensor_offsets_m": sensor_offsets_m,
+            "reported_sensor_offsets_m": reported_sensor_offsets_m or sensor_offsets_m,
+            "orientation": orientation,
+            "metadata": metadata or {},
+        }
+        config = {"reported_position_fix_enabled": reported_position_fix_enabled}
         self.patches: list[dict] = []
         fake = self
 
@@ -61,7 +77,7 @@ class _FakeNodeServer:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
-                self._reply({"id": SYNTHETIC_NODE_ID, "sensor_offsets_m": sensor_offsets_m, "orientation": orientation})
+                self._reply(config if self.path == "/api/v1/config" else node_detail)
 
             def do_PATCH(self) -> None:
                 length = int(self.headers["Content-Length"])
@@ -135,6 +151,50 @@ def test_apply_refuses_to_overwrite_a_different_server_pitch_and_roll(synthetic_
     assert refused == tetra_heading_refit.EXIT_APPLY_REFUSED
     assert forced == 0
     assert len(server.patches) == 1
+
+
+BAKED_SECTION = {"reported_position_fix": {"baked_heading_deg": 90.0}}
+
+
+def test_apply_adds_the_baked_heading_the_registry_will_undo(synthetic_cli_arguments) -> None:
+    offsets = [list(offset) for offset in TETRA_SENSOR_OFFSETS_M]
+    with _FakeNodeServer(offsets, metadata=BAKED_SECTION, reported_position_fix_enabled=True) as server:
+        assert tetra_heading_refit.main([*synthetic_cli_arguments, "--apply", "--server-url", server.url]) == 0
+
+    applied_yaw_deg = server.patches[0]["body"]["overrides"]["orientation"]["yaw_deg"]
+    assert abs(applied_yaw_deg - (SYNTHETIC_TRUE_YAW_DEG + 90.0)) < 0.5
+
+
+def test_apply_refuses_an_unknown_baked_heading_unless_given(synthetic_cli_arguments) -> None:
+    offsets = [list(offset) for offset in TETRA_SENSOR_OFFSETS_M]
+    with _FakeNodeServer(offsets, reported_position_fix_enabled=True) as server:
+        refused = tetra_heading_refit.main([*synthetic_cli_arguments, "--apply", "--server-url", server.url])
+        given = tetra_heading_refit.main(
+            [*synthetic_cli_arguments, "--apply", "--baked-heading-deg", "0", "--server-url", server.url]
+        )
+
+    assert refused == tetra_heading_refit.EXIT_APPLY_REFUSED
+    assert given == 0
+    assert abs(server.patches[0]["body"]["overrides"]["orientation"]["yaw_deg"] - SYNTHETIC_TRUE_YAW_DEG) < 0.5
+
+
+def test_an_offsets_override_is_not_derotated(synthetic_cli_arguments) -> None:
+    offsets = [list(offset) for offset in TETRA_SENSOR_OFFSETS_M]
+    with _FakeNodeServer(
+        offsets,
+        reported_sensor_offsets_m=[list(offset) for offset in TETRA_SENSOR_OFFSETS_PRE_FIX_M],
+        metadata=BAKED_SECTION,
+        reported_position_fix_enabled=True,
+    ) as server:
+        assert tetra_heading_refit.main([*synthetic_cli_arguments, "--apply", "--server-url", server.url]) == 0
+
+    assert abs(server.patches[0]["body"]["overrides"]["orientation"]["yaw_deg"] - SYNTHETIC_TRUE_YAW_DEG) < 0.5
+
+
+def test_fewer_than_two_required_sources_is_a_usage_error(synthetic_cli_arguments) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        tetra_heading_refit.main([*synthetic_cli_arguments, "--min-sources", "1"])
+    assert exit_info.value.code == 2
 
 
 def test_apply_refuses_when_the_server_offsets_differ_from_the_fitted_ones(synthetic_cli_arguments) -> None:
