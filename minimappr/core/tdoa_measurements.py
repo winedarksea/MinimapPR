@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
@@ -17,6 +17,8 @@ from minimappr.core.pair_timing_uncertainty import (
     pair_timing_uncertainty_seconds,
     solver_reference_time_std_seconds,
 )
+from minimappr.core.sensor_polarity import GccPhatLobeProbe
+from minimappr.models import PairPolarityCheck
 from minimappr.utils.audio import rms
 
 
@@ -43,6 +45,15 @@ class PairMeasurementStats:
     # Cross-node pairs refused because a sensor's clock is FREE_RUNNING and
     # skewed past trust (core/cross_node_timing_trust.py).
     cross_node_pairs_untrusted_clock_excluded: int = 0
+    # Positive-lobe intra-array pairs' lobe ratios (core/sensor_polarity.py).
+    intra_array_polarity_checks: list[PairPolarityCheck] = field(default_factory=list)
+
+
+def polarity_check_update(stats: PairMeasurementStats) -> dict[str, object]:
+    """``model_copy`` update carrying a solve's polarity checks (empty when none)."""
+    if not stats.intra_array_polarity_checks:
+        return {}
+    return {"intra_array_polarity_checks": list(stats.intra_array_polarity_checks)}
 
 
 # Clip of a pair's quality score; Rust ``MINIMUM/MAXIMUM_NORMALIZED_PAIR_QUALITY``.
@@ -110,6 +121,8 @@ def measure_pair_tdoas(
             # the first reason here and the counts agree.
             if stats is not None:
                 stats.cross_node_pairs_untrusted_clock_excluded += 1
+            continue
+        if pair_front_ends is not None and not pair_front_ends.pair_has_valid_band(sensor_a, sensor_b):
             continue
         baseline_m = float(np.linalg.norm(sensor_positions[sensor_a] - sensor_positions[sensor_b]))
         same_node = (
@@ -182,6 +195,9 @@ def measure_pair_tdoas(
             reference_signal = tukey_taper(reference_signal, front_end.taper_fraction)
             front_end_kwargs["band_hz"] = front_end.band_hz
             front_end_kwargs["phat_beta"] = front_end.phat_beta
+            if front_end.positive_peak_only:
+                front_end_kwargs["positive_peak_only"] = True
+                front_end_kwargs["lobe_probe"] = lobe_probe = GccPhatLobeProbe()
         tdoa_seconds, correlation_peak = gcc_phat_function(
             signal=signal,
             reference_signal=reference_signal,
@@ -194,6 +210,14 @@ def measure_pair_tdoas(
             continue
         if stats is not None and sensor_node_ids is not None and not same_node:
             stats.cross_node_pairs_measured += 1
+        if stats is not None and "lobe_probe" in front_end_kwargs:
+            stats.intra_array_polarity_checks.append(
+                PairPolarityCheck(
+                    sensor_a=sensor_a,
+                    sensor_b=sensor_b,
+                    negative_to_positive_peak_ratio=lobe_probe.negative_to_positive_peak_ratio,
+                )
+            )
         measurements.append(
             PairTdoaMeasurement(
                 sensor_a=sensor_a,

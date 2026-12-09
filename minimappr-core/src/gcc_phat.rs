@@ -86,6 +86,7 @@ pub(crate) fn phat_correlation(
         band_hz,
         None,
         interp_factor,
+        false,
     )
 }
 
@@ -136,6 +137,15 @@ pub(crate) fn phat_forward_spectrum(samples: &[f32], fft_len: usize) -> Vec<Comp
 /// bin is divided by |cross|^beta, so `None` / 1.0 is plain PHAT and a lower
 /// beta keeps some magnitude weighting, letting empty (noise-only) bins of a
 /// wide band count less than the signal's bins.
+///
+/// `positive_peak_only` makes `magnitudes` (the lag search and the SRP
+/// steering samples) the positive part of the correlation instead of its
+/// magnitude. On a narrowband pair the negative lobe half a period from the
+/// true lag is as tall as the peak, and for f > c / (4 d) it lies inside
+/// +/- d / c. Assuming the mics share polarity (true of one array's mics
+/// unless one is wired inverted; the Python `core/sensor_polarity.py` flags
+/// that), their true lag is never a negative lobe. The quality stays on the
+/// magnitude.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn phat_correlation_from_spectra(
     x1: &[Complex32],
@@ -146,6 +156,7 @@ pub(crate) fn phat_correlation_from_spectra(
     band_hz: Option<[f32; 2]>,
     phat_beta: Option<f32>,
     interp_factor: usize,
+    positive_peak_only: bool,
 ) -> GccPhatCorrelation {
     const EPSILON: f32 = 1e-9;
 
@@ -191,16 +202,24 @@ pub(crate) fn phat_correlation_from_spectra(
 
     let mut lags_seconds = Vec::with_capacity((2 * lag) + 1);
     let mut magnitudes = Vec::with_capacity((2 * lag) + 1);
+    let search_value = |value: &Complex32| {
+        let correlation = value.re * scale;
+        if positive_peak_only {
+            correlation.max(0.0)
+        } else {
+            correlation.abs()
+        }
+    };
 
     for delay in (1..=lag).rev() {
         lags_seconds.push(-(delay as f32) / (sample_rate_hz as f32 * interp_factor as f32));
-        magnitudes.push((cross_correlation[upsampled_fft_len - delay].re * scale).abs());
+        magnitudes.push(search_value(&cross_correlation[upsampled_fft_len - delay]));
     }
     lags_seconds.push(0.0);
-    magnitudes.push((cross_correlation[0].re * scale).abs());
+    magnitudes.push(search_value(&cross_correlation[0]));
     for (delay, cross_val) in cross_correlation.iter().enumerate().skip(1).take(lag) {
         lags_seconds.push(delay as f32 / (sample_rate_hz as f32 * interp_factor as f32));
-        magnitudes.push((cross_val.re * scale).abs());
+        magnitudes.push(search_value(cross_val));
     }
 
     // First of equal maxima, as Python's np.argmax (max_by would take the last).

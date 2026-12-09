@@ -21,7 +21,12 @@ from minimappr.core.subspace_bearing import (
     esprit_bearing_prior,
     music_bearing_prior,
 )
-from minimappr.core.tdoa_measurements import PairMeasurementStats, measure_pair_tdoas, reference_tdoas
+from minimappr.core.tdoa_measurements import (
+    PairMeasurementStats,
+    measure_pair_tdoas,
+    polarity_check_update,
+    reference_tdoas,
+)
 from minimappr.models import LocalizationResult
 
 BearingPriorEstimator = Callable[
@@ -61,6 +66,7 @@ def _localize_cartesian(
     node_bearing_strength: float = 1.0,
     amplitude_ratio_strength: float = 0.0,
     far_field_initial_range_m: float = 50.0,
+    far_field_max_range_m: float | None = None,
     band_policy: LocalizationBandPolicy | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
@@ -163,6 +169,7 @@ def _localize_cartesian(
             radial_refinement_enabled=True,
             curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
+            far_field_max_range_m=far_field_max_range_m,
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc
@@ -170,7 +177,7 @@ def _localize_cartesian(
         solve=solve,
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
-    )
+    ).model_copy(update=polarity_check_update(pair_stats))
     # Node-blind solve: no pair can be shown cross-node, so the counter stays
     # None ("not measured"); naming untrusted sensors without node ids raises
     # (cross_node_pair_admitted fails closed).
@@ -183,14 +190,16 @@ def _localize_cartesian(
 
 @dataclass(slots=True)
 class SRPPhatLocalizer:
-    # Legacy grid/max-range fields are ignored; default range seeds unbounded radial search.
+    # Legacy grid fields are ignored. The default range seeds the radial search,
+    # which stops at ``far_field_max_range_m`` (None = unbounded): a cost still
+    # falling there is reported as an asymptotic bearing, not a 10^6 m fix.
     max_tau_s: float = 0.02
     grid_resolution_m: float = 0.5
     search_padding_m: float = 2.0
     interp: int = 4
     max_grid_points: int = 60_000
     far_field_default_range_m: float = 50.0
-    far_field_max_range_m: float = 250.0
+    far_field_max_range_m: float | None = None
     far_field_azimuth_step_deg: float = 6.0
     far_field_elevation_step_deg: float = 8.0
     node_bearing_strength: float = 1.0
@@ -226,6 +235,7 @@ class SRPPhatLocalizer:
             node_bearing_strength=self.node_bearing_strength,
             amplitude_ratio_strength=self.amplitude_ratio_strength,
             far_field_initial_range_m=self.far_field_default_range_m,
+            far_field_max_range_m=self.far_field_max_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
@@ -242,7 +252,7 @@ class MusicLocalizer:
     source_count: int | None = None
     interp: int = 4
     far_field_default_range_m: float = 50.0
-    far_field_max_range_m: float = 250.0
+    far_field_max_range_m: float | None = None
     node_bearing_strength: float = 1.0
     amplitude_ratio_strength: float = 0.15
     # Per-pair GCC-PHAT band and taper; None correlates every bin.
@@ -297,6 +307,7 @@ class MusicLocalizer:
             node_bearing_strength=self.node_bearing_strength,
             amplitude_ratio_strength=self.amplitude_ratio_strength,
             far_field_initial_range_m=self.far_field_default_range_m,
+            far_field_max_range_m=self.far_field_max_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
@@ -310,7 +321,7 @@ class EspritLocalizer:
     freq_max_hz: float = 3500.0
     interp: int = 4
     far_field_default_range_m: float = 50.0
-    far_field_max_range_m: float = 250.0
+    far_field_max_range_m: float | None = None
     node_bearing_strength: float = 1.0
     amplitude_ratio_strength: float = 0.15
     # Per-pair GCC-PHAT band and taper; None correlates every bin.
@@ -362,6 +373,7 @@ class EspritLocalizer:
             node_bearing_strength=self.node_bearing_strength,
             amplitude_ratio_strength=self.amplitude_ratio_strength,
             far_field_initial_range_m=self.far_field_default_range_m,
+            far_field_max_range_m=self.far_field_max_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,

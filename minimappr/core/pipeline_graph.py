@@ -406,6 +406,31 @@ def build_pipeline_graph(
                 "localization_band_max_hz",
                 suffix=" Hz",
             ),
+            _param(
+                "Array window taper",
+                float(settings.localization_intra_array_window_taper_fraction),
+                "localization_intra_array_window_taper_fraction",
+            ),
+            _param(
+                "Array PHAT beta (1 = plain)",
+                float(settings.localization_intra_array_phat_beta),
+                "localization_intra_array_phat_beta",
+            ),
+            _param(
+                "Inverted-mic lobe ratio",
+                float(settings.localization_polarity_check_decisive_lobe_ratio),
+                "localization_polarity_check_decisive_lobe_ratio",
+            ),
+            _param(
+                "Inverted-mic min pairs",
+                int(settings.localization_polarity_check_min_decisive_pairs),
+                "localization_polarity_check_min_decisive_pairs",
+            ),
+            _param(
+                "Inverted-mic pair share",
+                float(settings.localization_polarity_check_inverted_fraction),
+                "localization_polarity_check_inverted_fraction",
+            ),
             _param("Min sensors 3D", settings.min_sensors_for_3d, "min_sensors_for_3d"),
             _param("Min sensors 2D", settings.min_sensors_for_2d, "min_sensors_for_2d"),
             _param("Wavelength gating", bool(settings.wavelength_gating_enabled), "wavelength_gating_enabled"),

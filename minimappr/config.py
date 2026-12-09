@@ -31,6 +31,10 @@ from minimappr.core import fast_target_tracking_settings as fast_target_tracking
 from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core import localization_overhaul_config as overhaul_defaults
+from minimappr.core.localization_band_policy import (
+    INTRA_ARRAY_PHAT_BETA_DEFAULT,
+    INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
+)
 from minimappr.core.localization_overhaul_config import localization_overhaul_setting_errors
 from minimappr.core import object_recording_config as object_recording_defaults
 from minimappr.core.object_recording_config import ObjectRecordingConfig, object_recording_config_from_settings
@@ -382,6 +386,8 @@ class LocalizationConfig:
     localization_band_max_hz: float = 0.0
     localization_cross_node_band_max_hz: float = 11_000.0
     localization_cross_node_window_taper_fraction: float = 0.2
+    localization_intra_array_window_taper_fraction: float = INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT
+    localization_intra_array_phat_beta: float = INTRA_ARRAY_PHAT_BETA_DEFAULT
     localization_cross_node_phat_beta: float = 0.7
     skip_localization_for_classification: bool = False
     # Classification audio source: "beamformed" | "omni" | "nearest_node_omni".
@@ -1114,10 +1120,20 @@ class Settings:
     # cut through a loud call; E8 point-network recall 0.30 -> 0.46. Cross-node
     # pairs whiten with PHAT-beta (|X|^beta, 1 = plain PHAT) so the empty bins a
     # band-limited source leaves in the wide band count less than its signal.
+    # Intra-array pairs get their own taper (removes the leakage that drags a
+    # strong tone's lag toward zero; bench sweep windows 66 -> 1.7 deg) and
+    # PHAT-beta (a tone's few bins outweigh the band's noise-only bins); see
+    # core/localization_band_policy.py for the evidence.
     localization_band_min_hz: float = 50.0
     localization_band_max_hz: float = 0.0
     localization_cross_node_band_max_hz: float = 11_000.0
     localization_cross_node_window_taper_fraction: float = 0.2
+    localization_intra_array_window_taper_fraction: float = INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT
+    localization_intra_array_phat_beta: float = INTRA_ARRAY_PHAT_BETA_DEFAULT
+    # Inverted-mic check on positive-lobe intra-array pairs (core/sensor_polarity.py).
+    localization_polarity_check_decisive_lobe_ratio: float = 2.0
+    localization_polarity_check_min_decisive_pairs: int = 30
+    localization_polarity_check_inverted_fraction: float = 0.8
     localization_cross_node_phat_beta: float = 0.7
     localization_srp_grid_resolution_m: float = 0.5
     localization_search_padding_m: float = 2.0
@@ -2332,8 +2348,18 @@ class Settings:
             raise ValueError("MINIMAPPR_LOCALIZATION_CROSS_NODE_BAND_MAX_HZ must be > MIN when set")
         if not 0.0 <= self.localization_cross_node_window_taper_fraction <= 1.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_CROSS_NODE_WINDOW_TAPER_FRACTION must be in [0, 1]")
+        if not 0.0 <= self.localization_intra_array_window_taper_fraction <= 1.0:
+            raise ValueError("MINIMAPPR_LOCALIZATION_INTRA_ARRAY_WINDOW_TAPER_FRACTION must be in [0, 1]")
         if not 0.0 < self.localization_cross_node_phat_beta <= 1.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_CROSS_NODE_PHAT_BETA must be in (0, 1]")
+        if not 0.0 < self.localization_intra_array_phat_beta <= 1.0:
+            raise ValueError("MINIMAPPR_LOCALIZATION_INTRA_ARRAY_PHAT_BETA must be in (0, 1]")
+        if self.localization_polarity_check_decisive_lobe_ratio <= 1.0:
+            raise ValueError("MINIMAPPR_LOCALIZATION_POLARITY_CHECK_DECISIVE_LOBE_RATIO must be > 1")
+        if self.localization_polarity_check_min_decisive_pairs < 1:
+            raise ValueError("MINIMAPPR_LOCALIZATION_POLARITY_CHECK_MIN_DECISIVE_PAIRS must be >= 1")
+        if not 0.5 < self.localization_polarity_check_inverted_fraction <= 1.0:
+            raise ValueError("MINIMAPPR_LOCALIZATION_POLARITY_CHECK_INVERTED_FRACTION must be in (0.5, 1]")
         if self.localization_srp_grid_resolution_m <= 0.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_SRP_GRID_RESOLUTION_M must be > 0")
         if self.localization_search_padding_m <= 0.0:
@@ -3080,6 +3106,21 @@ class Settings:
             localization_cross_node_band_max_hz=_env_float("MINIMAPPR_LOCALIZATION_CROSS_NODE_BAND_MAX_HZ", 11_000.0),
             localization_cross_node_window_taper_fraction=_env_float(
                 "MINIMAPPR_LOCALIZATION_CROSS_NODE_WINDOW_TAPER_FRACTION", 0.2
+            ),
+            localization_intra_array_window_taper_fraction=_env_float(
+                "MINIMAPPR_LOCALIZATION_INTRA_ARRAY_WINDOW_TAPER_FRACTION", INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT
+            ),
+            localization_intra_array_phat_beta=_env_float(
+                "MINIMAPPR_LOCALIZATION_INTRA_ARRAY_PHAT_BETA", INTRA_ARRAY_PHAT_BETA_DEFAULT
+            ),
+            localization_polarity_check_decisive_lobe_ratio=_env_float(
+                "MINIMAPPR_LOCALIZATION_POLARITY_CHECK_DECISIVE_LOBE_RATIO", 2.0
+            ),
+            localization_polarity_check_min_decisive_pairs=_env_int(
+                "MINIMAPPR_LOCALIZATION_POLARITY_CHECK_MIN_DECISIVE_PAIRS", 30
+            ),
+            localization_polarity_check_inverted_fraction=_env_float(
+                "MINIMAPPR_LOCALIZATION_POLARITY_CHECK_INVERTED_FRACTION", 0.8
             ),
             localization_cross_node_phat_beta=_env_float("MINIMAPPR_LOCALIZATION_CROSS_NODE_PHAT_BETA", 0.7),
             localization_srp_grid_resolution_m=_env_float("MINIMAPPR_LOCALIZATION_SRP_GRID_RESOLUTION_M", 0.5),
@@ -4174,6 +4215,8 @@ class Settings:
             localization_band_max_hz=self.localization_band_max_hz,
             localization_cross_node_band_max_hz=self.localization_cross_node_band_max_hz,
             localization_cross_node_window_taper_fraction=self.localization_cross_node_window_taper_fraction,
+            localization_intra_array_window_taper_fraction=self.localization_intra_array_window_taper_fraction,
+            localization_intra_array_phat_beta=self.localization_intra_array_phat_beta,
             localization_cross_node_phat_beta=self.localization_cross_node_phat_beta,
             localization_srp_grid_resolution_m=self.localization_srp_grid_resolution_m,
             localization_search_padding_m=self.localization_search_padding_m,

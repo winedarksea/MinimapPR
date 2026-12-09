@@ -96,7 +96,8 @@ def test_both_engines_split_the_band_by_pair_type_and_agree_on_cross_node_lags()
         assert rust["band_hz"] == pytest.approx(list(front.band_hz), abs=0.5)
         assert rust["window_taper_fraction"] == pytest.approx(front.taper_fraction)
         if array_index_by_channel[ch_a] == array_index_by_channel[ch_b]:
-            assert front.taper_fraction is None
+            assert front.taper_fraction == pytest.approx(0.05)
+            assert front.positive_peak_only
             assert front.band_hz[1] == pytest.approx(3266.0, abs=2.0)
             continue
         assert front.band_hz == (50.0, 11_000.0)

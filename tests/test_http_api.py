@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.helpers import synthesize_delayed_array_channels
 from tests.hybrid_settings import hybrid_production_settings
 from minimappr.api.stream_consumer import SidecarNodeSnapshot
 from minimappr.config import Settings
@@ -148,6 +149,11 @@ def _configure_env(
     return db_path
 
 
+HTTP_TETRA_SENSOR_OFFSETS_M = ((0.0, 0.0, 0.0), (0.05, 0.0, 0.0), (0.0, 0.05, 0.0), (0.0, 0.0, 0.05))
+# ~1 m away, so the farthest mic's delay (~3 ms) leaves most of the 64 ms frame.
+HTTP_TETRA_SOURCE_POSITION_M = (0.6, 0.7, 0.3)
+
+
 def _ingest_single_frame(
     client: TestClient,
     *,
@@ -159,19 +165,19 @@ def _ingest_single_frame(
 ) -> dict:
     # A 4-sensor tetra array with a coherent signal: triggered classification is
     # beamformed-only, so a single-sensor point node would never yield detections.
+    # The channels carry a real source's propagation delays: identical channels
+    # (every lag 0) have no direction on a non-coplanar array, and the solver
+    # now reports that as degenerate instead of fitting round-off.
     base = np.random.default_rng(1234).normal(0.0, 0.5, size=1024).astype(np.float32)
-    samples = np.vstack([base, base, base, base])
+    samples = synthesize_delayed_array_channels(
+        base, 16_000, source_position_m=HTTP_TETRA_SOURCE_POSITION_M, sensor_offsets_m=HTTP_TETRA_SENSOR_OFFSETS_M
+    )
     payload = {
         "node": {
             "id": "http-node-1",
             "node_type": "sirith_tetra",
             "position_m": [0.0, 0.0, 0.0],
-            "sensor_offsets_m": [
-                [0.0, 0.0, 0.0],
-                [0.05, 0.0, 0.0],
-                [0.0, 0.05, 0.0],
-                [0.0, 0.0, 0.05],
-            ],
+            "sensor_offsets_m": [list(offset_m) for offset_m in HTTP_TETRA_SENSOR_OFFSETS_M],
             "capabilities": capabilities or ["audio"],
             "metadata": metadata or {},
             "properties": {},

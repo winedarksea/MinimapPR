@@ -26,6 +26,7 @@ struct QualityCase {
     interp_factor: usize,
     band_hz: Option<[f32; 2]>,
     phat_beta: Option<f32>,
+    positive_peak_only: bool,
     signal: Vec<f32>,
     reference_signal: Vec<f32>,
 }
@@ -70,6 +71,20 @@ fn three_tap_lowpass(source: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// A 2.5 kHz tone, `delay` (fractional samples) later in `signal`, with a
+/// little independent noise: its correlation's negative lobe half a period
+/// (3.2 samples at 16 kHz) from the true lag is as tall as the peak.
+fn delayed_tone_pair(delay_samples: f32, len: usize) -> (Vec<f32>, Vec<f32>) {
+    let noise_a = lcg_noise(0x7a7a_7a7a, len);
+    let noise_b = lcg_noise(0x3c3c_3c3c, len);
+    let tone = |index: usize, delay: f32| {
+        (2.0 * std::f32::consts::PI * 2_500.0 * (index as f32 - delay) / 16_000.0).sin()
+    };
+    let signal = (0..len).map(|index| tone(index, delay_samples) + 0.05 * noise_a[index]).collect();
+    let reference = (0..len).map(|index| tone(index, 0.0) + 0.05 * noise_b[index]).collect();
+    (signal, reference)
+}
+
 fn quality_cases() -> Vec<QualityCase> {
     let base = lcg_noise(0x1234_5678, WINDOW_SAMPLES);
     let noise_a = lcg_noise(0x0bad_cafe, WINDOW_SAMPLES);
@@ -79,6 +94,7 @@ fn quality_cases() -> Vec<QualityCase> {
     let short_noise = lcg_noise(0x0dd0_beef, SHORT_WINDOW_SAMPLES);
     let long_base = lcg_noise(0x7654_3210, LONG_WINDOW_SAMPLES);
     let long_noise = lcg_noise(0x0f0f_0f0f, LONG_WINDOW_SAMPLES);
+    let (tone_signal, tone_reference) = delayed_tone_pair(2.0, WINDOW_SAMPLES);
     vec![
         QualityCase {
             name: "identical_white_noise",
@@ -87,6 +103,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: None,
             phat_beta: None,
+            positive_peak_only: false,
             signal: base.clone(),
             reference_signal: base.clone(),
         },
@@ -97,6 +114,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: None,
             phat_beta: None,
+            positive_peak_only: false,
             signal: delayed(&base, 3),
             reference_signal: base.clone(),
         },
@@ -107,6 +125,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: None,
             phat_beta: None,
+            positive_peak_only: false,
             signal: mixed(&delayed(&base, 5), &noise_a, 0.8),
             reference_signal: mixed(&base, &noise_b, 0.8),
         },
@@ -117,6 +136,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: Some([50.0, 3_430.0]),
             phat_beta: None,
+            positive_peak_only: false,
             signal: delayed(&lowpassed, 2),
             reference_signal: lowpassed.clone(),
         },
@@ -127,6 +147,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: Some([50.0, 0.0]),
             phat_beta: Some(0.7),
+            positive_peak_only: false,
             signal: mixed(&delayed(&base, 40), &noise_a, 0.5),
             reference_signal: base.clone(),
         },
@@ -137,6 +158,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: None,
             phat_beta: None,
+            positive_peak_only: false,
             signal: noise_a.clone(),
             reference_signal: noise_b.clone(),
         },
@@ -149,6 +171,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: Some([50.0, 3_430.0]),
             phat_beta: None,
+            positive_peak_only: false,
             signal: mixed(&delayed(&base, 1), &noise_a, 0.5),
             reference_signal: mixed(&base, &noise_b, 0.5),
         },
@@ -159,6 +182,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: Some([50.0, 3_430.0]),
             phat_beta: None,
+            positive_peak_only: false,
             signal: mixed(&delayed(&short_base, 4), &short_noise, 0.6),
             reference_signal: short_base.clone(),
         },
@@ -169,6 +193,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 2,
             band_hz: Some([50.0, 0.0]),
             phat_beta: None,
+            positive_peak_only: false,
             signal: mixed(&delayed(&long_base, 25), &long_noise, 0.7),
             reference_signal: long_base.clone(),
         },
@@ -181,6 +206,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: None,
             phat_beta: None,
+            positive_peak_only: false,
             signal: vec![0.0; WINDOW_SAMPLES],
             reference_signal: vec![0.0; WINDOW_SAMPLES],
         },
@@ -195,6 +221,7 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 4,
             band_hz: Some([0.1, 3_999.9]),
             phat_beta: None,
+            positive_peak_only: false,
             signal: mixed(&delayed(&base, 2), &noise_a, 0.4),
             reference_signal: mixed(&base, &noise_b, 0.4),
         },
@@ -205,8 +232,23 @@ fn quality_cases() -> Vec<QualityCase> {
             interp_factor: 1,
             band_hz: None,
             phat_beta: None,
+            positive_peak_only: false,
             signal: mixed(&delayed(&base, 7), &noise_a, 0.3),
             reference_signal: base,
+        },
+        QualityCase {
+            // Intra-array tone pair: the positive-lobe search must keep the
+            // true +2 sample lag where a magnitude search may take the
+            // negative lobe at -1.2 samples; both sides store the lag.
+            name: "positive_peak_only_tone_negative_lobe_in_window",
+            sample_rate_hz: 16_000,
+            max_tau_s: 0.000_21,
+            interp_factor: 4,
+            band_hz: Some([50.0, 3_266.0]),
+            phat_beta: None,
+            positive_peak_only: true,
+            signal: tone_signal,
+            reference_signal: tone_reference,
         },
     ]
 }
@@ -224,6 +266,7 @@ fn rust_tdoa(case: &QualityCase) -> TdoaResult {
         case.band_hz,
         case.phat_beta,
         case.interp_factor,
+        case.positive_peak_only,
     )
     .tdoa
 }
@@ -236,6 +279,7 @@ fn case_json(case: &QualityCase) -> serde_json::Value {
         "interp_factor": case.interp_factor,
         "band_hz": case.band_hz,
         "phat_beta": case.phat_beta,
+        "positive_peak_only": case.positive_peak_only,
         "signal": case.signal,
         "reference_signal": case.reference_signal,
         "rust_quality": rust_tdoa(case).confidence,

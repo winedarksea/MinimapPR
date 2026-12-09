@@ -528,6 +528,15 @@ class TranscriptRecord(BaseModel):
     word_timings: list[dict] | None = None  # [{word, start_ns, end_ns, confidence}], None = engine has none
 
 
+class PairPolarityCheck(BaseModel):
+    """One intra-array pair's |most negative| / most positive correlation in its
+    lag window (``core/sensor_polarity.py``)."""
+
+    sensor_a: str
+    sensor_b: str
+    negative_to_positive_peak_ratio: float
+
+
 class LocalizationResult(BaseModel):
     position_m: Vec3
     confidence: float = Field(ge=0.0, le=1.0)
@@ -552,6 +561,9 @@ class LocalizationResult(BaseModel):
     # Cross-node pairs refused for a FREE_RUNNING clock skewed past trust
     # (core/cross_node_timing_trust.py); None as above.
     cross_node_pairs_untrusted_clock_excluded: int | None = Field(default=None, ge=0)
+    # Positive-lobe intra-array pairs' lobe ratios, for the inverted-mic check
+    # in FusionNode (in-process only, never serialized).
+    intra_array_polarity_checks: list[PairPolarityCheck] | None = Field(default=None, exclude=True)
 
 
 class ContributorSummary(BaseModel):

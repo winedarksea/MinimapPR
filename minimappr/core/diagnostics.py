@@ -64,6 +64,10 @@ class DiagnosticsService:
                     "band_max_hz": self._settings.localization_band_max_hz,
                     "cross_node_band_max_hz": self._settings.localization_cross_node_band_max_hz,
                     "cross_node_window_taper_fraction": self._settings.localization_cross_node_window_taper_fraction,
+                    "intra_array_window_taper_fraction": (
+                        self._settings.localization_intra_array_window_taper_fraction
+                    ),
+                    "intra_array_phat_beta": self._settings.localization_intra_array_phat_beta,
                     "cross_node_phat_beta": self._settings.localization_cross_node_phat_beta,
                     "window_seconds": self._settings.localization_window_seconds,
                     "classification_window_seconds": self._settings.classification_window_seconds,

@@ -21,6 +21,7 @@ from minimappr.core.localization_band_policy import (
     tukey_taper,
 )
 from minimappr.config import Settings
+from minimappr.core.tdoa_measurements import measure_pair_tdoas
 from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M
 
 SOUND_SPEED_MPS = 343.2
@@ -61,7 +62,9 @@ def test_intra_array_pairs_use_their_array_ceiling_and_cross_node_pairs_the_wide
     positions, node_ids = _tetra_plus_points()
     fronts = SensorPairFrontEnds(LocalizationBandPolicy(), positions, node_ids, SOUND_SPEED_MPS)
     intra = fronts.pair_front_end("tetra:ch0", "tetra:ch3")
-    assert intra.taper_fraction is None
+    assert intra.taper_fraction == 0.05
+    assert intra.phat_beta == 0.7
+    assert intra.positive_peak_only
     assert intra.band_hz[0] == 50.0
     assert intra.band_hz[1] == pytest.approx(3266.0, abs=2.0)
     assert fronts.pair_front_end("tetra:ch2", "point-a:ch0") == PairFrontEnd(
@@ -81,14 +84,16 @@ def test_an_explicit_intra_array_ceiling_overrides_the_geometry() -> None:
     positions, node_ids = _tetra_plus_points()
     policy = LocalizationBandPolicy(band_min_hz=300.0, intra_array_band_max_hz=3500.0)
     fronts = SensorPairFrontEnds(policy, positions, node_ids, SOUND_SPEED_MPS)
-    assert fronts.pair_front_end("tetra:ch1", "tetra:ch2") == PairFrontEnd(band_hz=(300.0, 3500.0), taper_fraction=None)
+    assert fronts.pair_front_end("tetra:ch1", "tetra:ch2") == PairFrontEnd(
+        band_hz=(300.0, 3500.0), taper_fraction=0.05, phat_beta=0.7, positive_peak_only=True
+    )
 
 
 def test_no_node_ids_put_every_sensor_on_one_array() -> None:
     positions = {f"ch{index}": np.asarray(offset) for index, offset in enumerate(SIRITH_MIC_POSITIONS_M)}
     fronts = SensorPairFrontEnds(LocalizationBandPolicy(), positions, None, SOUND_SPEED_MPS)
     assert not fronts.is_cross_node_pair("ch0", "ch3")
-    assert fronts.pair_front_end("ch0", "ch3").taper_fraction is None
+    assert fronts.pair_front_end("ch0", "ch3").taper_fraction == 0.05
 
 
 def test_zero_taper_keeps_the_rectangular_window_on_cross_node_pairs() -> None:
@@ -99,11 +104,27 @@ def test_zero_taper_keeps_the_rectangular_window_on_cross_node_pairs() -> None:
     assert fronts.pair_front_end("tetra:ch0", "point-a:ch0").taper_fraction is None
 
 
-def test_python_solver_front_ends_leave_intra_array_pairs_on_every_bin() -> None:
+def test_zero_taper_and_unit_beta_keep_plain_rectangular_phat_on_intra_array_pairs() -> None:
+    positions, node_ids = _tetra_plus_points()
+    policy = LocalizationBandPolicy(intra_array_window_taper_fraction=0.0, intra_array_phat_beta=1.0)
+    fronts = SensorPairFrontEnds(policy, positions, node_ids, SOUND_SPEED_MPS)
+    intra = fronts.pair_front_end("tetra:ch0", "tetra:ch1")
+    assert intra.taper_fraction is None
+    assert intra.phat_beta is None
+    assert fronts.pair_front_end("tetra:ch0", "point-a:ch0").taper_fraction == 0.2
+
+
+def test_python_solver_front_ends_mask_intra_array_pairs_like_rust() -> None:
+    # The Python solvers once left intra-array pairs on every bin (0 to
+    # Nyquist), which reversed compact-array bearings; they now get the
+    # same per-array c / (2 d_max) front end as the sidecar.
     positions, node_ids = _tetra_plus_points()
     fronts = solve_pair_front_ends(LocalizationBandPolicy(), positions, list(positions), node_ids, SOUND_SPEED_MPS)
     assert fronts is not None
-    assert fronts.pair_front_end("tetra:ch0", "tetra:ch3") == PairFrontEnd(band_hz=None, taper_fraction=None)
+    intra = fronts.pair_front_end("tetra:ch0", "tetra:ch3")
+    assert intra.band_hz is not None
+    assert intra.band_hz[1] == pytest.approx(3266.0, abs=2.0)
+    assert intra.positive_peak_only
     assert fronts.pair_front_end("tetra:ch0", "point-a:ch0").band_hz == (50.0, 11_000.0)
     assert solve_pair_front_ends(None, positions, list(positions), node_ids, SOUND_SPEED_MPS) is None
 
@@ -183,3 +204,37 @@ def test_cross_node_front_end_recovers_a_call_lag_the_array_band_misses(true_lag
     )
     assert abs(split_tau_s - true_lag_s) < 2.0 / sample_rate_hz
     assert abs(legacy_tau_s - true_lag_s) > 10.0 / sample_rate_hz
+
+
+def test_an_array_with_no_band_above_the_floor_fails_closed() -> None:
+    # Offsets mis-entered ~80x too far apart: c / (2 d_max) ~41 Hz, under the
+    # 50 Hz floor. normalize_band_hz would return None (every bin), so the
+    # pairs must be excluded instead. Same values as the Rust test.
+    positions, node_ids = _tetra_plus_points()
+    for sensor_id in list(positions):
+        if sensor_id.startswith("tetra:"):
+            positions[sensor_id] = positions[sensor_id] * 80.0
+    fronts = SensorPairFrontEnds(LocalizationBandPolicy(), positions, node_ids, SOUND_SPEED_MPS)
+    assert not fronts.pair_has_valid_band("tetra:ch0", "tetra:ch3")
+    assert fronts.pair_has_valid_band("tetra:ch0", "point-a:ch0")
+    assert fronts.pair_has_valid_band("point-a:ch0", "point-b:ch0")
+    measurements = measure_pair_tdoas(
+        sensor_positions=positions,
+        sensor_windows={sensor_id: np.random.default_rng(1).standard_normal(512) for sensor_id in positions},
+        sensor_ids=[sensor_id for sensor_id in positions if sensor_id.startswith("tetra:")],
+        sample_rate_hz=16_000,
+        sound_speed_mps=SOUND_SPEED_MPS,
+        max_tau_s=0.02,
+        interpolation_factor=4,
+        sensor_timing_uncertainty_seconds=None,
+        gcc_phat_function=gcc_phat,
+        sensor_node_ids=node_ids,
+        pair_front_ends=fronts,
+    )
+    assert measurements == []
+
+
+def test_coincident_mics_keep_the_nyquist_band() -> None:
+    positions = {"a": np.zeros(3), "b": np.zeros(3)}
+    fronts = SensorPairFrontEnds(LocalizationBandPolicy(), positions, None, SOUND_SPEED_MPS)
+    assert fronts.pair_has_valid_band("a", "b")

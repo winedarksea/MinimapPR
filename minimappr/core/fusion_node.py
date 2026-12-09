@@ -34,6 +34,7 @@ from minimappr.classifiers.clip_kind_routing import classifier_clip_kind_scope
 from minimappr.classifiers.score_pooling import product_score_pooling_override
 from minimappr.classifiers.birdnet_two_threshold import detection_is_below_display_threshold
 from minimappr.config import Settings
+from minimappr.core.sensor_polarity import SensorPolarityMonitor, polarity_check_config_from_settings
 from minimappr.core.assembly import DetectionAssembler
 from minimappr.core.assembly_track_resolution import label_observed_solve_track_without_report
 from minimappr.core.multi_node_bearing_fusion import (
@@ -245,6 +246,12 @@ class FusionMetrics:
     # FREE_RUNNING and skewed past trust (core/cross_node_timing_trust.py),
     # from the solve paths and the onset-SRP stage.
     localization_cross_node_pairs_untrusted_clock_excluded_count: int = 0
+    # Inverted-mic check (core/sensor_polarity.py): decisive positive-lobe
+    # intra-array pairs, those whose correlation peaked negative, and the
+    # sensors whose pairs mostly do.
+    localization_polarity_decisive_pair_count: int = 0
+    localization_polarity_inverted_pair_count: int = 0
+    sensors_suspected_inverted_polarity: list[str] = field(default_factory=list)
     # Other-node sensors admitted past the top-N energy selection (Phase 5
     # cross-node admission; 0 unless localization_cross_node_admission_enabled).
     localization_cross_node_admitted_sensor_count: int = 0
@@ -683,6 +690,7 @@ class FusionNode:
         self._classification_workers: list[asyncio.Task] = []
         self._rules_workers: list[asyncio.Task] = []
         self._metrics = FusionMetrics()
+        self._sensor_polarity_monitor = SensorPolarityMonitor(polarity_check_config_from_settings(self.settings))
         self._solve_sensor_exclusions = SolveSensorExclusionLedger()
         # Phase 4: windowed multi-node bearing triangulation store (server-side,
         # feature-flagged off by default). Bounded + TTL-pruned.
@@ -3352,8 +3360,16 @@ class FusionNode:
         return [*selected_ids, *extra]
 
     def _record_cross_node_pair_stats(self, localization) -> None:
-        """Fold a solve's cross-node pair stats into FusionMetrics. None fields
-        (solve path measures no pairs) leave the counters untouched."""
+        """Fold a solve's pair stats into FusionMetrics: cross-node counters
+        (None fields: the solve path measures no pairs) and the intra-array
+        polarity checks."""
+        polarity_checks = getattr(localization, "intra_array_polarity_checks", None)
+        if polarity_checks:
+            monitor = self._sensor_polarity_monitor
+            monitor.record(polarity_checks)
+            self._metrics.localization_polarity_decisive_pair_count = monitor.decisive_pair_count
+            self._metrics.localization_polarity_inverted_pair_count = monitor.inverted_pair_count
+            self._metrics.sensors_suspected_inverted_polarity = monitor.suspected_inverted_sensors()
         measured = getattr(localization, "cross_node_pairs_measured", None)
         if measured is not None:
             self._metrics.localization_cross_node_pairs_measured_count += int(measured)

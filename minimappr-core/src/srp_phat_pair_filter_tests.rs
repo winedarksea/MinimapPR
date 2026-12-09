@@ -66,6 +66,10 @@ fn point_source_windows(mics: &[[f32; 3]]) -> Vec<Vec<f32>> {
 fn config() -> SrpPhatConfig {
     SrpPhatConfig {
         grid_resolution_m: 0.25,
+        // These entry points take no node partition, so all six mics form one
+        // "array" 4 m wide whose derived c / 2d (~43 Hz) is under the floor
+        // and would exclude every pair; pin the band explicitly.
+        band_policy: crate::localization_band_policy::LocalizationBandPolicy::with_intra_array_band([50.0, 3430.0]),
         ..SrpPhatConfig::default()
     }
 }
