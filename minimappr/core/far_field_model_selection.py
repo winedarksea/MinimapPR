@@ -35,7 +35,8 @@ so near-field points with 13-21 us residuals beat the plane wave "by more than
 the noise" and kept RANGE_REFINED. Callers pass the measured-jitter floor
 (`localization_curvature_evidence_timing_floor_seconds`) through
 `curvature_evidence_timing_noise_std_seconds`. A fix within
-`minimum_near_field_range_apertures` of the centroid is replaced regardless:
+`minimum_near_field_range_apertures` of the centroid (capped at
+COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M) is replaced regardless:
 an exactly determined solve (3 mics in 2D, 4 in 3D) always has a zero-residual
 point near the array, which no residual comparison can tell from curvature.
 The defaults below are the live Settings defaults; the Rust port (minimappr-core
@@ -62,6 +63,10 @@ CURVATURE_EVIDENCE_NOISE_MULTIPLIER = 1.0
 # keep the legacy answer and its low confidence. 0.5 m covers tetra nodes and
 # stereo phones with margin.
 COMPACT_ARRAY_MAX_APERTURE_M = 0.5
+# Ceiling on the k-aperture minimum range, so a wide compact array (up to the
+# 0.5 m above, where 3 apertures = 1.5 m) can still fix sources 0.5 m out; the
+# release target is localization from 1 m. Rust mirror of the same name.
+COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M = 0.5
 # Settings `localization_curvature_evidence_timing_floor_seconds` default: the
 # measured live GCC-PHAT jitter floor (0 = legacy one-sample floor).
 DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS = 20.0e-6
@@ -155,9 +160,11 @@ def far_field_alternative_if_curvature_unsupported(
     if not array_aperture_m <= COMPACT_ARRAY_MAX_APERTURE_M:
         return None
     near_offset = np.asarray(near_field_position_m, dtype=np.float64) - centroid_m
-    inside_minimum_near_field_range = float(np.linalg.norm(near_offset)) < (
-        minimum_near_field_range_apertures * array_aperture_m
-    )
+    minimum_near_field_range_m = minimum_near_field_range_apertures * array_aperture_m
+    # Conditional, not min(): a NaN threshold stays NaN (never forces), as in Rust.
+    if minimum_near_field_range_m > COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M:
+        minimum_near_field_range_m = COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M
+    inside_minimum_near_field_range = float(np.linalg.norm(near_offset)) < minimum_near_field_range_m
     candidate_directions = [
         direction
         for direction in (_unit(near_offset), _unit(plane_wave_direction))

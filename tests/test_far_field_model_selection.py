@@ -15,6 +15,7 @@ import pytest
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
 from minimappr.core.far_field_model_selection import (
     COMPACT_ARRAY_MAX_APERTURE_M,
+    COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M,
     curvature_evidence_timing_noise_std_seconds,
     far_field_alternative_if_curvature_unsupported,
 )
@@ -330,6 +331,31 @@ def test_compact_array_fix_inside_minimum_near_field_range_is_replaced_despite_e
         minimum_near_field_range_apertures=3.0,
     )
     assert alternative is not None
+
+
+def _strong_evidence_alternative(near_point_m, array_aperture_m):
+    return far_field_alternative_if_curvature_unsupported(
+        centroid_m=np.zeros(3),
+        near_field_position_m=near_point_m,
+        plane_wave_direction=np.asarray([1.0, 0.0, 0.0]),
+        residual_function=lambda position_m: np.asarray([np.linalg.norm(position_m - near_point_m) * 1e-3]),
+        near_field_residual_rms_seconds=0.0,
+        timing_noise_std_seconds=1e-5,
+        far_field_radius_m=50.0,
+        array_aperture_m=array_aperture_m,
+        minimum_near_field_range_apertures=3.0,
+    )
+
+
+def test_minimum_near_field_range_is_capped_for_wide_compact_arrays() -> None:
+    # 0.4 m array: 3 apertures would be 1.2 m and block a real 0.8 m fix with
+    # strong curvature; the cap keeps the minimum range at 0.5 m.
+    assert COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M == 0.5
+    assert _strong_evidence_alternative(np.asarray([0.8, 0.0, 0.0]), 0.4) is None
+    assert _strong_evidence_alternative(np.asarray([0.4, 0.0, 0.0]), 0.4) is not None
+    # A 5 cm tetra (3 apertures = 15 cm) is unaffected by the cap.
+    assert _strong_evidence_alternative(np.asarray([0.12, 0.0, 0.0]), 0.05) is not None
+    assert _strong_evidence_alternative(np.asarray([0.2, 0.0, 0.0]), 0.05) is None
 
 
 def test_curvature_noise_floor_never_drops_below_the_sample_quantisation() -> None:

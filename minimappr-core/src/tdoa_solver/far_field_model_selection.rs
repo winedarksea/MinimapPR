@@ -13,8 +13,9 @@
 //! Noise floor: one interpolated sample (~5 us) is quantisation, not timing
 //! noise; live 5 cm GCC-PHAT jitter is 10-50 us, so callers raise the floor
 //! with [`curvature_evidence_timing_noise_std_seconds`]. A fix closer than
-//! `minimum_near_field_range_apertures` apertures to the centroid is replaced
-//! regardless: an exactly determined solve (4 mics in 3-D) always has a
+//! `minimum_near_field_range_apertures` apertures to the centroid (capped at
+//! [`COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M`]) is replaced regardless: an
+//! exactly determined solve (4 mics in 3-D) always has a
 //! zero-residual point near the array, which no residual test can tell from
 //! curvature. Thresholds and defaults must stay equal to the Python constants
 //! (parity gate).
@@ -30,6 +31,10 @@ pub const CURVATURE_EVIDENCE_NOISE_MULTIPLIER: f64 = 1.0;
 /// phones with margin. Wider layouts observe range; a near/far tie there means
 /// inconsistent TDOAs and keeps the legacy low-confidence answer.
 pub const COMPACT_ARRAY_MAX_APERTURE_M: f64 = 0.5;
+/// Ceiling (metres) on the k-aperture minimum range, so a wide compact array
+/// (3 x 0.5 m = 1.5 m) can still fix sources 0.5 m out. Python mirror of the
+/// same name.
+pub const COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M: f64 = 0.5;
 /// Python `DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS` (Settings
 /// `localization_curvature_evidence_timing_floor_seconds`): measured live
 /// GCC-PHAT jitter floor a near-field fix's curvature must beat. 0 = legacy.
@@ -117,8 +122,13 @@ pub fn far_field_alternative_if_curvature_unsupported(
     }
     let near_offset = inputs.near_field_position_m - inputs.centroid_m;
     // Plain `<` as in Python: a NaN threshold never forces the replacement.
-    let inside_minimum_near_field_range = near_offset.norm()
-        < inputs.minimum_near_field_range_apertures * inputs.array_aperture_m;
+    let mut minimum_near_field_range_m =
+        inputs.minimum_near_field_range_apertures * inputs.array_aperture_m;
+    // Conditional, not `f64::min` (which would turn a NaN threshold into the cap).
+    if minimum_near_field_range_m > COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M {
+        minimum_near_field_range_m = COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M;
+    }
+    let inside_minimum_near_field_range = near_offset.norm() < minimum_near_field_range_m;
     let mut best: Option<FarFieldAlternative> = None;
     // Order matters for exact ties: near-offset direction first, as in Python.
     for direction in [

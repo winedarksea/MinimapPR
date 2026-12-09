@@ -8,6 +8,7 @@ use super::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveReques
 use super::far_field_model_selection::{
     curvature_evidence_timing_noise_std_seconds, far_field_alternative_if_curvature_unsupported,
     CompactArrayGuardSettings, FarFieldGuardInputs, COMPACT_ARRAY_MAX_APERTURE_M,
+    COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M,
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS, DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 };
 use super::levenberg_marquardt_driver::PositionResidualModel;
@@ -233,6 +234,18 @@ fn minimum_near_field_range_replaces_a_fix_inside_three_apertures() {
     let live = solve_cartesian_tdoa(&request).unwrap();
     assert!(is_unobservable(Some(live.range_projection_mode)));
     assert!((live.position_m - centroid(&layout)).norm() > 10.0);
+}
+
+#[test]
+fn minimum_near_field_range_is_capped_for_wide_compact_arrays() {
+    // 0.4 m array, source ~0.8 m out: 3 apertures (1.2 m) would replace it,
+    // but the 0.5 m cap keeps the strongly curved fix (Python mirror test).
+    assert_eq!(COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M, 0.5);
+    let layout = scaled_tetra(8.0, [0.0, 0.0, 1.5]);
+    let source_m = centroid(&layout) + Vector3::new(0.6, 0.5, 0.1);
+    let live = solve_cartesian_tdoa(&noise_free_request(&layout, source_m)).unwrap();
+    assert_eq!(live.range_projection_mode, RANGE_REFINED);
+    assert!((live.position_m - source_m).norm() < 0.01);
 }
 
 #[test]
