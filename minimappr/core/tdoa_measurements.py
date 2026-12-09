@@ -10,6 +10,7 @@ import numpy as np
 
 from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted, trusted_reference_sensor
 from minimappr.core.localization_band_policy import SensorPairFrontEnds, tukey_taper
+from minimappr.core.localization_pair_coverage import SensorPairCoverage
 from minimappr.core.pair_timing_uncertainty import (
     MINIMUM_PAIR_MEASUREMENT_QUALITY,
     inverse_variance_pair_weight,
@@ -47,6 +48,10 @@ class PairMeasurementStats:
     cross_node_pairs_untrusted_clock_excluded: int = 0
     # Positive-lobe intra-array pairs' lobe ratios (core/sensor_polarity.py).
     intra_array_polarity_checks: list[PairPolarityCheck] = field(default_factory=list)
+    # Pairs not measured / weight-scaled for zero-filled spans in the window
+    # (core/localization_pair_coverage.py).
+    pairs_coverage_excluded: int = 0
+    pairs_coverage_downweighted: int = 0
 
 
 def polarity_check_update(stats: PairMeasurementStats) -> dict[str, object]:
@@ -87,6 +92,7 @@ def measure_pair_tdoas(
     stats: PairMeasurementStats | None = None,
     pair_front_ends: SensorPairFrontEnds | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+    pair_coverage: SensorPairCoverage | None = None,
 ) -> list[PairTdoaMeasurement]:
     """Measure pairwise TDOAs, optionally enabling true cross-node correlation.
 
@@ -105,6 +111,10 @@ def measure_pair_tdoas(
     the windows as given. A cross-node pair with a sensor in
     ``cross_node_untrusted_sensor_ids`` is not measured
     (``core/cross_node_timing_trust.py``); same-node pairs always are.
+
+    ``pair_coverage`` (``core/localization_pair_coverage.py``) leaves out a
+    pair whose window is too zero-filled and scales the rest's weight by their
+    joint covered fraction; ``None`` (no gap) weights every pair as before.
     """
     reference_time_std_s = solver_reference_time_std_seconds(sample_rate_hz, interpolation_factor)
     pair_candidates: list[tuple[float, str, str, float, bool, float]] = []
@@ -123,6 +133,10 @@ def measure_pair_tdoas(
                 stats.cross_node_pairs_untrusted_clock_excluded += 1
             continue
         if pair_front_ends is not None and not pair_front_ends.pair_has_valid_band(sensor_a, sensor_b):
+            continue
+        if pair_coverage is not None and not pair_coverage.admits_pair(sensor_a, sensor_b):
+            if stats is not None:
+                stats.pairs_coverage_excluded += 1
             continue
         baseline_m = float(np.linalg.norm(sensor_positions[sensor_a] - sensor_positions[sensor_b]))
         same_node = (
@@ -218,20 +232,26 @@ def measure_pair_tdoas(
                     negative_to_positive_peak_ratio=lobe_probe.negative_to_positive_peak_ratio,
                 )
             )
+        weight = inverse_variance_pair_weight(
+            measurement_quality=max(
+                MINIMUM_PAIR_MEASUREMENT_QUALITY,
+                normalized_pair_quality(correlation_peak),
+            ),
+            timing_uncertainty_seconds=timing_uncertainty_s,
+            reference_time_std_seconds=reference_time_std_s,
+        )
+        if pair_coverage is not None:
+            covered_weight = pair_coverage.scaled_pair_weight(sensor_a, sensor_b, weight)
+            if stats is not None and covered_weight != weight:
+                stats.pairs_coverage_downweighted += 1
+            weight = covered_weight
         measurements.append(
             PairTdoaMeasurement(
                 sensor_a=sensor_a,
                 sensor_b=sensor_b,
                 tdoa_seconds=float(tdoa_seconds),
                 correlation_peak=float(correlation_peak),
-                weight=inverse_variance_pair_weight(
-                    measurement_quality=max(
-                        MINIMUM_PAIR_MEASUREMENT_QUALITY,
-                        normalized_pair_quality(correlation_peak),
-                    ),
-                    timing_uncertainty_seconds=timing_uncertainty_s,
-                    reference_time_std_seconds=reference_time_std_s,
-                ),
+                weight=weight,
             )
         )
     return measurements

@@ -15,6 +15,11 @@ from minimappr.core.localization import LocalizationError, gcc_phat
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
+from minimappr.core.localization_pair_coverage import (
+    SensorPairCoverage,
+    coverage_removed_every_pair,
+    pair_coverage_result_update,
+)
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import (
     BearingPrior,
@@ -48,6 +53,23 @@ def _uses_multiple_sensor_nodes(
     ) > 1
 
 
+def _prior_windows(
+    sensor_pair_coverage: SensorPairCoverage | None,
+    sensor_windows: dict[str, np.ndarray],
+    sensor_ids: list[str],
+) -> dict[str, np.ndarray]:
+    """Bearing-prior input with every gap zeroed on all channels (one common time support).
+
+    Not dropped below the pair floor: with the support common, a gap only
+    costs signal energy, as a gap on both channels of a pair (measured
+    harmless), and the prior is what keeps a solve whose gapped sensor lost
+    its pairs from a coplanar ambiguity.
+    """
+    if sensor_pair_coverage is None:
+        return sensor_windows
+    return sensor_pair_coverage.jointly_masked_windows(sensor_windows, sensor_ids)[0]
+
+
 def _localize_cartesian(
     *,
     sensor_positions: dict[str, np.ndarray],
@@ -70,6 +92,7 @@ def _localize_cartesian(
     band_policy: LocalizationBandPolicy | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
+    sensor_pair_coverage: SensorPairCoverage | None = None,
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -89,7 +112,7 @@ def _localize_cartesian(
         ) -> tuple[np.ndarray, float]:
             prior = bearing_prior_estimator(
                 node_positions,
-                node_windows,
+                _prior_windows(sensor_pair_coverage, node_windows, node_sensor_ids),
                 node_sensor_ids,
                 sample_rate_hz,
                 sound_speed_mps,
@@ -102,7 +125,7 @@ def _localize_cartesian(
             try:
                 bearing_prior = bearing_prior_estimator(
                     sensor_positions,
-                    sensor_windows,
+                    _prior_windows(sensor_pair_coverage, sensor_windows, sensor_ids),
                     sensor_ids,
                     sample_rate_hz,
                     sound_speed_mps,
@@ -124,6 +147,7 @@ def _localize_cartesian(
         pair_front_ends=pair_front_ends,
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         stats=pair_stats,
+        pair_coverage=sensor_pair_coverage,
     )
     bearing_constraints, amplitude_constraints = build_node_spatial_constraints(
         sensor_positions=sensor_positions,
@@ -140,7 +164,10 @@ def _localize_cartesian(
         sensor_gain_offsets_db=sensor_gain_offsets_db,
         node_bearing_estimator=active_node_bearing_estimator,
         pair_front_ends=pair_front_ends,
+        pair_coverage=sensor_pair_coverage,
     )
+    if coverage_removed_every_pair(pair_stats, measurements):
+        raise LocalizationError("Every TDOA pair was excluded for zero-filled window coverage")
     if (
         len(measurements) < 3
         and len(bearing_constraints) < 2
@@ -181,10 +208,14 @@ def _localize_cartesian(
     # Node-blind solve: no pair can be shown cross-node, so the counter stays
     # None ("not measured"); naming untrusted sensors without node ids raises
     # (cross_node_pair_admitted fails closed).
+    coverage_update = pair_coverage_result_update(sensor_pair_coverage, pair_stats)
     if sensor_node_ids is None:
-        return result
+        return result.model_copy(update=coverage_update) if coverage_update else result
     return result.model_copy(
-        update={"cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded}
+        update={
+            "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
+            **coverage_update,
+        }
     )
 
 
@@ -220,6 +251,7 @@ class SRPPhatLocalizer:
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        sensor_pair_coverage: SensorPairCoverage | None = None,
     ) -> LocalizationResult:
         return _localize_cartesian(
             sensor_positions=sensor_positions,
@@ -239,6 +271,7 @@ class SRPPhatLocalizer:
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
+            sensor_pair_coverage=sensor_pair_coverage,
         )
 
 
@@ -271,6 +304,7 @@ class MusicLocalizer:
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        sensor_pair_coverage: SensorPairCoverage | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -311,6 +345,7 @@ class MusicLocalizer:
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
+            sensor_pair_coverage=sensor_pair_coverage,
         )
 
 
@@ -340,6 +375,7 @@ class EspritLocalizer:
         sensor_node_ids: dict[str, str] | None = None,
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+        sensor_pair_coverage: SensorPairCoverage | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -377,4 +413,5 @@ class EspritLocalizer:
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
+            sensor_pair_coverage=sensor_pair_coverage,
         )

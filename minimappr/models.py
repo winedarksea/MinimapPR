@@ -564,6 +564,10 @@ class LocalizationResult(BaseModel):
     # Positive-lobe intra-array pairs' lobe ratios, for the inverted-mic check
     # in FusionNode (in-process only, never serialized).
     intra_array_polarity_checks: list[PairPolarityCheck] | None = Field(default=None, exclude=True)
+    # Pairs dropped / down-weighted for zero-filled (lost-packet) spans in the
+    # window (core/localization_pair_coverage.py); None = no coverage was given.
+    pairs_coverage_excluded: int | None = Field(default=None, ge=0)
+    pairs_coverage_downweighted: int | None = Field(default=None, ge=0)
 
 
 class ContributorSummary(BaseModel):

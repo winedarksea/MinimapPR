@@ -108,6 +108,12 @@ def _coverage_stats(coverage: np.ndarray, sample_rate_hz: int) -> AudioCoverageS
     )
 
 
+def coverage_stats_for_mask(coverage: np.ndarray, sample_rate_hz: int) -> AudioCoverageStats:
+    """Coverage stats of an already-read mask (e.g. from
+    ``get_synchronized_window_with_coverage``), so stats and samples share a snapshot."""
+    return _coverage_stats(coverage, sample_rate_hz)
+
+
 @dataclass(frozen=True, slots=True)
 class _BufferState:
     """Immutable snapshot of a SensorStreamBuffer's mutable timeline state.
@@ -509,19 +515,44 @@ class SensorStreamBuffer:
         state = self._state
         if state.start_time_ns is None or state.samples.size == 0:
             return None
+        offsets = self._centered_offsets(state, center_time_ns, window_seconds, state.samples.size)
+        if offsets is None:
+            return None
+        relative_start_index, relative_end_index = offsets
+        return state.samples[relative_start_index:relative_end_index].copy()
 
+    def get_window_with_coverage(
+        self, center_time_ns: int, window_seconds: float
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """``(samples, coverage)`` of the centered window from one state
+        snapshot: a late packet landing between two reads cannot pair
+        zero-filled samples with ``covered`` flags (localization weights pairs
+        by this coverage, ``core/localization_pair_coverage.py``)."""
+        state = self._state
+        if state.start_time_ns is None or state.samples.size == 0:
+            return None
+        offsets = self._centered_offsets(state, center_time_ns, window_seconds, state.samples.size)
+        if offsets is None:
+            return None
+        relative_start_index, relative_end_index = offsets
+        return (
+            state.samples[relative_start_index:relative_end_index].copy(),
+            state.coverage[relative_start_index:relative_end_index].copy(),
+        )
+
+    def _centered_offsets(
+        self, state: _BufferState, center_time_ns: int, window_seconds: float, buffered_samples: int
+    ) -> tuple[int, int] | None:
+        """``[start, end)`` buffer offsets of the window centered on
+        ``center_time_ns``; None unless the whole window is buffered."""
         window_samples = max(1, int(round(window_seconds * self.sample_rate_hz)))
         center_sample_index = self._time_to_sample_index(state, center_time_ns)
         start_sample_index = center_sample_index - (window_samples // 2)
-        end_sample_index = start_sample_index + window_samples
-
         relative_start_index = start_sample_index - state.buffer_start_sample_index
-        relative_end_index = end_sample_index - state.buffer_start_sample_index
-
-        if relative_start_index < 0 or relative_end_index > state.samples.size:
+        relative_end_index = relative_start_index + window_samples
+        if relative_start_index < 0 or relative_end_index > buffered_samples:
             return None
-
-        return state.samples[relative_start_index:relative_end_index].copy()
+        return relative_start_index, relative_end_index
 
     def get_window_coverage_stats(self, center_time_ns: int, window_seconds: float) -> AudioCoverageStats | None:
         coverage = self._coverage_window(center_time_ns=center_time_ns, window_seconds=window_seconds)
@@ -600,14 +631,10 @@ class SensorStreamBuffer:
         state = self._state
         if state.start_time_ns is None or state.coverage.size == 0:
             return None
-        window_samples = max(1, int(round(window_seconds * self.sample_rate_hz)))
-        center_sample_index = self._time_to_sample_index(state, center_time_ns)
-        start_sample_index = center_sample_index - (window_samples // 2)
-        end_sample_index = start_sample_index + window_samples
-        relative_start_index = start_sample_index - state.buffer_start_sample_index
-        relative_end_index = end_sample_index - state.buffer_start_sample_index
-        if relative_start_index < 0 or relative_end_index > state.coverage.size:
+        offsets = self._centered_offsets(state, center_time_ns, window_seconds, state.coverage.size)
+        if offsets is None:
             return None
+        relative_start_index, relative_end_index = offsets
         return state.coverage[relative_start_index:relative_end_index].copy()
 
     def _coverage_window_ending_at(self, end_time_ns: int, window_seconds: float) -> np.ndarray | None:
@@ -1013,6 +1040,29 @@ class MultiSensorBuffer:
                 if window is not None:
                     result[sensor_id] = window
             return result
+
+    async def get_synchronized_window_with_coverage(
+        self,
+        sensor_ids: list[str],
+        center_time_ns: int,
+        window_seconds: float,
+        sample_rate_hz: int,
+    ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+        """``get_synchronized_window`` plus each window's coverage mask, both
+        from the same per-sensor snapshot: ``(windows, coverage_masks)``."""
+        async with self._lock:
+            windows: dict[str, np.ndarray] = {}
+            coverage_masks: dict[str, np.ndarray] = {}
+            for sensor_id in sensor_ids:
+                buffer = self._buffer_for_synchronized_read(sensor_id, sample_rate_hz)
+                if buffer is None:
+                    continue
+                window_and_coverage = buffer.get_window_with_coverage(
+                    center_time_ns=center_time_ns, window_seconds=window_seconds
+                )
+                if window_and_coverage is not None:
+                    windows[sensor_id], coverage_masks[sensor_id] = window_and_coverage
+            return windows, coverage_masks
 
     async def snapshot_state(
         self,

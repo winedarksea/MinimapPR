@@ -3255,6 +3255,8 @@ async def get_config(request: Request) -> dict:
         "localization_coverage_wait_all_streaming_nodes_enabled": settings.localization_coverage_wait_all_streaming_nodes_enabled,
         "localization_coverage_stall_budget_seconds": settings.localization_coverage_stall_budget_seconds,
         "localization_coverage_total_cap_seconds": settings.localization_coverage_total_cap_seconds,
+        "localization_pair_min_covered_fraction": settings.localization_pair_min_covered_fraction,
+        "localization_pair_coverage_gap_dilation_seconds": settings.localization_pair_coverage_gap_dilation_seconds,
         # --- Field Mode W2-onset-srp ---
         "localization_onset_clustering_enabled": settings.localization_onset_clustering_enabled,
         "onset_analysis_pre_trigger_seconds": settings.onset_analysis_pre_trigger_seconds,
@@ -3994,6 +3996,10 @@ async def patch_config(request: Request) -> dict:
             "localization_intra_array_window_taper_fraction",
         } and not 0.0 <= value <= 1.0:  # type: ignore[operator]
             errors.append(f"{key}: must be in [0, 1]")
+        elif key == "localization_pair_min_covered_fraction" and not 0.0 <= value <= 1.0:  # type: ignore[operator]
+            errors.append(f"{key}: must be in [0, 1]")
+        elif key == "localization_pair_coverage_gap_dilation_seconds" and value < 0.0:  # type: ignore[operator]
+            errors.append(f"{key}: must be >= 0")
         elif key == "tracking_filter" and value not in _TRACKING_FILTERS:
             errors.append(f"tracking_filter: must be one of {sorted(_TRACKING_FILTERS)}")
         elif key == "association_distance_m" and value <= 0.0:  # type: ignore[operator]
