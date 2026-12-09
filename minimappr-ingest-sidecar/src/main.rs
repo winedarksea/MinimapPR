@@ -383,6 +383,21 @@ struct Args {
     )]
     localization_far_field_max_range_m: f32,
 
+    /// Compact-array collapse guard (onset-cluster single-array refinement).
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS",
+        default_value_t = minimappr_core::tdoa_solver::far_field_model_selection::DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+    )]
+    localization_curvature_evidence_timing_floor_seconds: f64,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES",
+        default_value_t = minimappr_core::tdoa_solver::far_field_model_selection::DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+    )]
+    localization_compact_array_minimum_near_field_range_apertures: f64,
+
     #[arg(
         long,
         env = "MINIMAPPR_LOCALIZATION_AMPLITUDE_RANGE_PRIOR_ENABLED",
@@ -1066,6 +1081,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 localization_amplitude_prior_std_factor: args
                     .localization_amplitude_prior_std_factor,
                 localization_far_field_max_range_m: args.localization_far_field_max_range_m,
+                compact_array_guard:
+                    minimappr_core::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings {
+                        curvature_evidence_timing_floor_seconds: args
+                            .localization_curvature_evidence_timing_floor_seconds,
+                        minimum_near_field_range_apertures: args
+                            .localization_compact_array_minimum_near_field_range_apertures,
+                    },
                 band_split_highpass_hz: args.birdnet_pre_blend_highpass_hz,
                 band_split_max_clamp_hz: args.birdnet_spatial_blend_max_hz,
                 classifier_render_high_band_reference_mic_enabled: args

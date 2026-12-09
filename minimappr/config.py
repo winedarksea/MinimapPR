@@ -26,6 +26,7 @@ from minimappr.core.entity_reporting_config import (
 from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
 from minimappr.core import detector_family_settings as detector_family_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
+from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
@@ -287,8 +288,12 @@ class LocalizationConfig:
     # cartesian_tdoa.BEARING_OBSERVED_OBS_FACTOR_FLOOR). 0.0 = legacy crushing.
     localization_obs_factor_bearing_floor: float = 1.0
     # Compact-array collapse guard (core/far_field_model_selection.py); see Settings.
-    localization_curvature_evidence_timing_floor_seconds: float = 20.0e-6
-    localization_compact_array_minimum_near_field_range_apertures: float = 3.0
+    localization_curvature_evidence_timing_floor_seconds: float = (
+        far_field_model_selection_defaults.DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+    )
+    localization_compact_array_minimum_near_field_range_apertures: float = (
+        far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+    )
     # Cross-node TDOA (Phase 5). These previously lived only on Settings, and
     # production builds the localizer from a LocalizationConfig
     # (runtime_bootstrap → build_localizer_from_settings), whose getattr
@@ -1180,12 +1185,16 @@ class Settings:
     # Timing noise a near-field fix's curvature must beat: live 5 cm GCC-PHAT
     # jitter is 10-50 us, not the ~5 us interpolated sample the guard used, so
     # noise-fitted points 2-3 cm from the node kept "range_refined". 0 = legacy.
-    localization_curvature_evidence_timing_floor_seconds: float = 20.0e-6
+    localization_curvature_evidence_timing_floor_seconds: float = (
+        far_field_model_selection_defaults.DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+    )
     # A compact-array fix closer than this many apertures to the centroid is
     # replaced by a bearing: an exactly determined solve always has a
     # zero-residual point there. At 40 us jitter the floor alone still kept
     # ~0.6% of 100 m fixes, all within 1 cm of the node. 0 = off.
-    localization_compact_array_minimum_near_field_range_apertures: float = 3.0
+    localization_compact_array_minimum_near_field_range_apertures: float = (
+        far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+    )
     wavelength_gating_enabled: bool = True
     wavelength_penalty_floor: float = 0.25
     skip_localization_for_classification: bool = False
@@ -3200,11 +3209,11 @@ class Settings:
             ),
             localization_curvature_evidence_timing_floor_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS",
-                20.0e-6,
+                far_field_model_selection_defaults.DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
             ),
             localization_compact_array_minimum_near_field_range_apertures=_env_float(
                 "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES",
-                3.0,
+                far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
             ),
             localization_amplitude_ratio_strength=_env_float(
                 "MINIMAPPR_LOCALIZATION_AMPLITUDE_RATIO_STRENGTH",

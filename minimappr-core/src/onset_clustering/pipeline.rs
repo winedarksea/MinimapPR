@@ -31,7 +31,9 @@ use super::onset_detection::{
 use super::srp_grid::{build_direction_grid, distance, Point3};
 use super::trace::{ClusterSummary, FrameSummary, OnsetClusteringTrace};
 use super::types::{LocalizedOnsetCluster, OnsetClusteringResult, OnsetFrame};
-use crate::tdoa_solver::far_field_model_selection::COMPACT_ARRAY_MAX_APERTURE_M;
+use crate::tdoa_solver::far_field_model_selection::{
+    CompactArrayGuardSettings, COMPACT_ARRAY_MAX_APERTURE_M,
+};
 
 /// One analysis window: every sensor on the shared sample timeline.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +47,10 @@ pub struct OnsetClusteringInput {
     pub sound_speed_mps: f64,
     pub interpolation_factor: usize,
     pub far_field_default_range_m: f64,
+    /// Settings `localization_curvature_evidence_timing_floor_seconds` and
+    /// `localization_compact_array_minimum_near_field_range_apertures` for a
+    /// single compact array's Cartesian refinement.
+    pub compact_array_guard: CompactArrayGuardSettings,
     /// Onsets already localized by an overlapping earlier window, per node,
     /// as sample offsets from this window's start. Signed: an onset just
     /// before the window still suppresses one within the separation

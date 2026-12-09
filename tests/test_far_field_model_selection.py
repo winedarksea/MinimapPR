@@ -335,3 +335,21 @@ def test_compact_array_fix_inside_minimum_near_field_range_is_replaced_despite_e
 def test_curvature_noise_floor_never_drops_below_the_sample_quantisation() -> None:
     assert curvature_evidence_timing_noise_std_seconds(5e-6, 20e-6) == 20e-6
     assert curvature_evidence_timing_noise_std_seconds(5e-6, 0.0) == 5e-6
+
+
+def test_nan_handling_matches_the_rust_port() -> None:
+    # Rust `f64::max` ignores a NaN on either side; builtin max would not.
+    assert curvature_evidence_timing_noise_std_seconds(float("nan"), 20e-6) == 20e-6
+    assert curvature_evidence_timing_noise_std_seconds(5e-6, float("nan")) == 5e-6
+    # Rust `!(aperture <= 0.5)`: a NaN aperture keeps the solve, like a wide one.
+    alternative = far_field_alternative_if_curvature_unsupported(
+        centroid_m=np.zeros(3),
+        near_field_position_m=np.asarray([0.3, 0.0, 0.0]),
+        plane_wave_direction=np.asarray([1.0, 0.0, 0.0]),
+        residual_function=lambda position_m: np.zeros(3),
+        near_field_residual_rms_seconds=0.0,
+        timing_noise_std_seconds=1e-5,
+        far_field_radius_m=50.0,
+        array_aperture_m=float("nan"),
+    )
+    assert alternative is None

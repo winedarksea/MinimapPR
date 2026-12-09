@@ -17,7 +17,8 @@ use super::canopy_height_prior::CanopyHeightPrior;
 use super::cartesian_initial_positions::{array_aperture_m, initial_positions};
 use super::cartesian_solve_quality::{finalize_cartesian_solution, CartesianFinalizationInputs};
 use super::far_field_model_selection::{
-    far_field_alternative_if_curvature_unsupported, FarFieldGuardInputs,
+    curvature_evidence_timing_noise_std_seconds, far_field_alternative_if_curvature_unsupported,
+    CompactArrayGuardSettings, FarFieldGuardInputs,
 };
 use super::levenberg_marquardt_driver::{
     refine_position_with_retry, residual_cost, PositionResidualModel,
@@ -95,6 +96,11 @@ pub struct CartesianTdoaSolveRequest {
     /// widen the covariance (`tdoa_node_position_covariance`); `None` keeps
     /// the timing-only covariance.
     pub node_position_uncertainty: Option<NodePositionUncertainty>,
+    /// Python `curvature_evidence_timing_floor_seconds` and
+    /// `minimum_near_field_range_apertures`: the compact-array guard's timing
+    /// floor (0 = legacy one-interpolated-sample floor) and near-field radius
+    /// in apertures (0 = off).
+    pub compact_array_guard: CompactArrayGuardSettings,
 }
 
 /// Sensor id -> node id, and each node's per-axis 1-sigma position error (m).
@@ -135,6 +141,7 @@ impl CartesianTdoaSolveRequest {
             canopy_height_prior: None,
             refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
             node_position_uncertainty: None,
+            compact_array_guard: CompactArrayGuardSettings::default(),
         }
     }
 }
@@ -401,12 +408,18 @@ pub fn solve_cartesian_tdoa(
                 plane_wave_direction,
                 residual_model: &model,
                 near_field_residual_rms_seconds: residual_rms_s,
-                timing_noise_std_seconds: sample_time_std_s,
+                timing_noise_std_seconds: curvature_evidence_timing_noise_std_seconds(
+                    sample_time_std_s,
+                    request.compact_array_guard.curvature_evidence_timing_floor_seconds,
+                ),
                 far_field_radius_m: request
                     .far_field_initial_range_m
                     .max(aperture_m)
                     .max(minimum_position_std_m),
                 array_aperture_m: aperture_m,
+                minimum_near_field_range_apertures: request
+                    .compact_array_guard
+                    .minimum_near_field_range_apertures,
             })
         {
             best_position = alternative.position_m;

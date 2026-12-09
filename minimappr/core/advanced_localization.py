@@ -13,6 +13,7 @@ from minimappr.core.cartesian_tdoa import (
 )
 from minimappr.core.localization import LocalizationError, gcc_phat
 from minimappr.core.sound_speed import speed_of_sound_mps
+from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import (
@@ -62,6 +63,7 @@ def _localize_cartesian(
     far_field_initial_range_m: float = 50.0,
     band_policy: LocalizationBandPolicy | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
+    compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -159,6 +161,8 @@ def _localize_cartesian(
             amplitude_constraints=amplitude_constraints,
             far_field_initial_range_m=far_field_initial_range_m,
             radial_refinement_enabled=True,
+            curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
+            minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc
@@ -193,6 +197,8 @@ class SRPPhatLocalizer:
     amplitude_ratio_strength: float = 0.15
     # Per-pair GCC-PHAT band and taper; None correlates every bin.
     band_policy: LocalizationBandPolicy | None = None
+    # Settings' compact-array collapse guard (far_field_model_selection.py).
+    compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
 
     def localize(
         self,
@@ -222,6 +228,7 @@ class SRPPhatLocalizer:
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            compact_array_guard=self.compact_array_guard,
         )
 
 
@@ -240,6 +247,8 @@ class MusicLocalizer:
     amplitude_ratio_strength: float = 0.15
     # Per-pair GCC-PHAT band and taper; None correlates every bin.
     band_policy: LocalizationBandPolicy | None = None
+    # Settings' compact-array collapse guard (far_field_model_selection.py).
+    compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
 
     def localize(
         self,
@@ -290,6 +299,7 @@ class MusicLocalizer:
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            compact_array_guard=self.compact_array_guard,
         )
 
 
@@ -305,6 +315,8 @@ class EspritLocalizer:
     amplitude_ratio_strength: float = 0.15
     # Per-pair GCC-PHAT band and taper; None correlates every bin.
     band_policy: LocalizationBandPolicy | None = None
+    # Settings' compact-array collapse guard (far_field_model_selection.py).
+    compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
 
     def localize(
         self,
@@ -352,4 +364,5 @@ class EspritLocalizer:
             far_field_initial_range_m=self.far_field_default_range_m,
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            compact_array_guard=self.compact_array_guard,
         )

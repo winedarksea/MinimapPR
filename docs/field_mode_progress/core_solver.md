@@ -48,6 +48,14 @@ triggered it, so 3 tetra cases were added (17 cases total): the guard fires for 
 Rust guard disabled, case 9 fails parity. Start-point construction moved to
 `cartesian_initial_positions.rs` to keep `cartesian_tdoa_solve.rs` under 500 lines.
 
+**2026-12-07 addendum:** the guard's curvature-evidence timing floor (default 20 µs, was one
+interpolated sample ≈ 5.2 µs) and its minimum near-field range (default 3 apertures) are ported too:
+`CartesianTdoaSolveRequest::{curvature_evidence_timing_floor_seconds,
+minimum_near_field_range_apertures}`, with the same defaults as Python `solve_cartesian_tdoa` and
+Settings. Four cases were added: a 0.2 m array whose fix beats the plane wave by ~10 µs (default →
+bearing, legacy 0/0 → refined) and a 0.4 m array whose fix 0.9 apertures out beats it by ~90 µs
+(default → bearing, floor only → refined). Setting the Rust default floor to 0 fails case 12.
+
 Measured worst relative error, Rust vs Python goldens: position 4.9e-8, covariance 1.4e-7,
 scalars (confidence, GDOP, residual RMS, radial observability, condition number) 3.2e-7.
 Range-projection mode and fusion rejection reasons match exactly.

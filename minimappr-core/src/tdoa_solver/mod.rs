@@ -43,6 +43,8 @@ mod cartesian_solver_tests;
 #[cfg(test)]
 mod degenerate_input_tests;
 #[cfg(test)]
+mod far_field_model_selection_tests;
+#[cfg(test)]
 mod radial_range_ceiling_tests;
 #[cfg(test)]
 mod joint_objective_tests;

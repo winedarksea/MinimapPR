@@ -39,6 +39,7 @@ from minimappr.config import OnsetSrpClusteringConfig
 from minimappr.core.array_spatial_alias import ArraySpatialAliasModel
 from minimappr.core.offline_source_activity import BandSnrTimeline, BandSnrTimelineBuilder
 from minimappr.core.onset_detection import SubbandHistory, build_subband_history
+from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.onset_srp_clustering import localize_onset_clusters
 from minimappr.core.onset_srp_types import CLUSTER_STATUS_ACCEPTED, CLUSTER_STATUS_TENTATIVE, LocalizedOnsetCluster
 from minimappr.object_render.listener_frame_trajectories import polar_from_cartesian
@@ -79,6 +80,7 @@ class OfflineMultiSourceLocalizationConfig:
     within_span_persistence_min_independent_onsets: int = 1
     onset_flux_threshold_mad_multiplier: float = 1.5
     far_field_default_range_m: float = 50.0
+    compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     correlation_interpolation_factor: int = 4
     min_detection_band_snr_db: float = 9.0
     noise_floor_percentile: float = 20.0
@@ -347,6 +349,7 @@ class _NodeSpanAnalyser:
             config=self.onset_config,
             interpolation_factor=self.config.correlation_interpolation_factor,
             far_field_default_range_m=self.config.far_field_default_range_m,
+            compact_array_guard=self.config.compact_array_guard,
         )
         detections = []
         for cluster in result.clusters:

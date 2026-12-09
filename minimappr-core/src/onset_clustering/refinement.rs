@@ -21,6 +21,7 @@ use super::types::OnsetCluster;
 use super::uncertainty::{covariance_from_jacobian, range_observability_from_covariance};
 use crate::range_projection::{is_unobservable, RANGE_BEARING_PROJECTED, RANGE_REFINED};
 use crate::tdoa_solver::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveRequest};
+use crate::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings;
 use crate::tdoa_solver::levenberg_marquardt_driver::PositionResidualModel;
 use crate::tdoa_solver::measurement_types::{PairTdoaMeasurement, SensorPositions};
 use crate::tdoa_solver::robust_linear_algebra::sorted_singular_values;
@@ -122,6 +123,8 @@ pub struct RefinementSettings {
     pub sample_rate_hz: u32,
     pub interpolation_factor: usize,
     pub far_field_default_range_m: f64,
+    /// Compact-array collapse guard knobs for the single-array Cartesian solve.
+    pub compact_array_guard: CompactArrayGuardSettings,
     pub minimum_position_std_m: f64,
     /// Ground..canopy z slab (non-planar layouts only, where no mirror twin exists).
     pub vertical_bounds_m: Option<(f64, f64)>,
@@ -238,6 +241,7 @@ fn refine_bearing_with_cartesian_solver(
         reference_tdoa_s.clone(),
     );
     request.far_field_initial_range_m = settings.far_field_default_range_m;
+    request.compact_array_guard = settings.compact_array_guard;
     let solve = solve_cartesian_tdoa(&request).ok()?;
     let centroid = Vector3::new(
         settings.centroid_m[0],

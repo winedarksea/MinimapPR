@@ -9,7 +9,15 @@
 //! the timing-noise floor: that test is the range-observability question, so
 //! no distance cutoff applies (a 4-aperture cutoff let collapses 4-6 apertures
 //! out through as refined fixes). Multi-node layouts keep the legacy answer.
-//! Thresholds must stay equal to the Python constants (parity gate).
+//!
+//! Noise floor: one interpolated sample (~5 us) is quantisation, not timing
+//! noise; live 5 cm GCC-PHAT jitter is 10-50 us, so callers raise the floor
+//! with [`curvature_evidence_timing_noise_std_seconds`]. A fix closer than
+//! `minimum_near_field_range_apertures` apertures to the centroid is replaced
+//! regardless: an exactly determined solve (4 mics in 3-D) always has a
+//! zero-residual point near the array, which no residual test can tell from
+//! curvature. Thresholds and defaults must stay equal to the Python constants
+//! (parity gate).
 
 use nalgebra::{DVector, Vector3};
 
@@ -22,6 +30,33 @@ pub const CURVATURE_EVIDENCE_NOISE_MULTIPLIER: f64 = 1.0;
 /// phones with margin. Wider layouts observe range; a near/far tie there means
 /// inconsistent TDOAs and keeps the legacy low-confidence answer.
 pub const COMPACT_ARRAY_MAX_APERTURE_M: f64 = 0.5;
+/// Python `DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS` (Settings
+/// `localization_curvature_evidence_timing_floor_seconds`): measured live
+/// GCC-PHAT jitter floor a near-field fix's curvature must beat. 0 = legacy.
+pub const DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS: f64 = 20.0e-6;
+/// Python `DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES` (Settings
+/// `localization_compact_array_minimum_near_field_range_apertures`). 0 = off.
+pub const DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES: f64 = 3.0;
+
+/// The two operator knobs of the guard (Settings
+/// `localization_curvature_evidence_timing_floor_seconds` and
+/// `localization_compact_array_minimum_near_field_range_apertures`), bundled
+/// so callers thread one value from config to the solver. Python mirror:
+/// `far_field_model_selection.CompactArrayGuardSettings`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CompactArrayGuardSettings {
+    pub curvature_evidence_timing_floor_seconds: f64,
+    pub minimum_near_field_range_apertures: f64,
+}
+
+impl Default for CompactArrayGuardSettings {
+    fn default() -> Self {
+        Self {
+            curvature_evidence_timing_floor_seconds: DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+            minimum_near_field_range_apertures: DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+        }
+    }
+}
 
 /// A plane-wave projection replacing a collapsed near-field solve.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,6 +75,19 @@ pub struct FarFieldGuardInputs<'model> {
     pub timing_noise_std_seconds: f64,
     pub far_field_radius_m: f64,
     pub array_aperture_m: f64,
+    /// A compact-array fix closer than this many apertures to the centroid is
+    /// replaced whatever its curvature evidence; 0 disables the rule.
+    pub minimum_near_field_range_apertures: f64,
+}
+
+/// Timing noise the curvature evidence must beat: the measured GCC jitter
+/// floor, never less than the interpolated sample quantisation. A NaN operand
+/// is ignored (`f64::max`); Python spells the same rule out explicitly.
+pub fn curvature_evidence_timing_noise_std_seconds(
+    sample_time_std_seconds: f64,
+    timing_floor_seconds: f64,
+) -> f64 {
+    sample_time_std_seconds.max(timing_floor_seconds)
 }
 
 fn root_mean_square(values: &DVector<f64>) -> f64 {
@@ -57,15 +105,20 @@ fn unit_or_none(vector: Option<Vector3<f64>>) -> Option<Vector3<f64>> {
 
 /// `Some` = replace the solve with this plane-wave projection; `None` = keep
 /// the near-field solution (not compact, or curvature evidence beats the
-/// noise).
+/// noise and the fix lies at least `minimum_near_field_range_apertures`
+/// apertures from the centroid).
 pub fn far_field_alternative_if_curvature_unsupported(
     inputs: &FarFieldGuardInputs<'_>,
 ) -> Option<FarFieldAlternative> {
-    // `!(a <= b)` so a NaN aperture also leaves the solve untouched.
+    // `!(a <= b)` so a NaN aperture also leaves the solve untouched (Python
+    // uses the same negated comparison).
     if !(inputs.array_aperture_m <= COMPACT_ARRAY_MAX_APERTURE_M) {
         return None;
     }
     let near_offset = inputs.near_field_position_m - inputs.centroid_m;
+    // Plain `<` as in Python: a NaN threshold never forces the replacement.
+    let inside_minimum_near_field_range = near_offset.norm()
+        < inputs.minimum_near_field_range_apertures * inputs.array_aperture_m;
     let mut best: Option<FarFieldAlternative> = None;
     // Order matters for exact ties: near-offset direction first, as in Python.
     for direction in [
@@ -93,6 +146,9 @@ pub fn far_field_alternative_if_curvature_unsupported(
         }
     }
     let best = best?;
+    if inside_minimum_near_field_range {
+        return Some(best);
+    }
     let curvature_evidence_s = best.residual_rms_seconds - inputs.near_field_residual_rms_seconds;
     if curvature_evidence_s > CURVATURE_EVIDENCE_NOISE_MULTIPLIER * inputs.timing_noise_std_seconds
     {

@@ -98,6 +98,14 @@ pub fn effective_settings_markdown(config: &PointBakeoffConfig) -> String {
         ("far-field default range (m)", format!("{}", production.far_field_default_range_m)),
         ("SRP far-field max range (m)", format!("{}", production.far_field_max_range_m)),
         ("re-solve radial search bound", optional_metres(production.resolve_far_field_max_range_m)),
+        (
+            "compact-array guard: curvature floor (s) / min near-field range (apertures)",
+            format!(
+                "{} / {}",
+                production.compact_array_guard.curvature_evidence_timing_floor_seconds,
+                production.compact_array_guard.minimum_near_field_range_apertures
+            ),
+        ),
         ("solver floor relative (dB)", format!("{}", production.solver_floor_relative_db)),
         ("re-solve minimum sensors / pairs", format!("{} / {}", production.resolve_minimum_sensor_count, production.resolve_minimum_pair_count)),
         ("trigger relative dB / cooldown (s)", format!("{} / {}", config.trigger.relative_db, config.trigger.cooldown_seconds)),

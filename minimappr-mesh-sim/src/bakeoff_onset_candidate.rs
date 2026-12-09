@@ -104,6 +104,7 @@ pub fn run_onset_candidate(scene: &BakeoffScene, trigger: &BakeoffTrigger, confi
         sound_speed_mps: scene.sound_speed_mps,
         interpolation_factor: config.interpolation_factor,
         far_field_default_range_m: config.far_field_default_range_m,
+        compact_array_guard: config.compact_array_guard,
         consumed_onset_samples_by_node: BTreeMap::new(),
         attribution_audible_snr_db: Some(AttributionThresholds::default().audible_snr_db),
     };

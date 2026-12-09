@@ -73,6 +73,7 @@ pub(super) fn finalize_cluster(
             sample_rate_hz: input.sample_rate_hz,
             interpolation_factor: input.interpolation_factor,
             far_field_default_range_m: input.far_field_default_range_m,
+            compact_array_guard: input.compact_array_guard,
             minimum_position_std_m: minimum_std_m,
             vertical_bounds_m: if context.prior.is_planar {
                 None

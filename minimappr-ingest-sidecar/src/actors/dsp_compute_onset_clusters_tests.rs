@@ -190,6 +190,7 @@ fn analysis_window(
         sound_speed_mps: SOUND_SPEED_MPS,
         interpolation_factor: 4,
         far_field_default_range_m: 50.0,
+        compact_array_guard: Default::default(),
         consumed_onset_samples_by_node: opened.consumed_onset_samples_by_node,
         attribution_audible_snr_db: None,
     };

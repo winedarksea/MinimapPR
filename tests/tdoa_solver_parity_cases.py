@@ -21,6 +21,10 @@ from pathlib import Path
 import numpy as np
 
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
+from minimappr.core.far_field_model_selection import (
+    DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
+    DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+)
 from minimappr.core.multi_node_bearing_fusion import BearingObservation, fuse_bearings
 from minimappr.core.spatial_constraints import AmplitudeRatioConstraint, SpatialBearingConstraint
 from minimappr.core.subspace_bearing import BearingPrior
@@ -115,6 +119,14 @@ def _fusion_observation(
     }
 
 
+def _scaled_tetra(node: str, origin: tuple[float, float, float], scale: float) -> dict[str, list[float]]:
+    """Sirith tetra geometry scaled up, still compact (aperture 0.05 m x scale <= 0.5 m)."""
+    return {
+        f"{node}:ch{index}": [origin[axis] + scale * offset[axis] for axis in range(3)]
+        for index, offset in enumerate(SIRITH_TETRA_OFFSETS_M)
+    }
+
+
 def build_cases() -> list[dict]:
     one_sample_s = 1.0 / (SAMPLE_RATE_HZ * INTERPOLATION_FACTOR)
     distributed = {
@@ -162,6 +174,23 @@ def build_cases() -> list[dict]:
         _cartesian_case(sensor_positions=_tetra("t", (0.0, 0.0, 1.5)), source_m=(400.0, 100.0, 30.0), noise_std_s=0.2 * one_sample_s, seed=100),
         _cartesian_case(sensor_positions=_tetra("t", (0.0, 0.0, 1.5)), source_m=(1.0, 0.2, 1.6), noise_std_s=one_sample_s, seed=102),
         _cartesian_case(sensor_positions=_tetra("t", (0.0, 0.0, 1.5)), source_m=(80.0, -40.0, 10.0), noise_std_s=0.2 * one_sample_s, seed=105),
+        # Curvature-evidence floor (localization_curvature_evidence_timing_floor_seconds):
+        # a 0.2 m array's exact fix 3.8 apertures out beats the plane wave by
+        # ~11 us, between the legacy one-sample floor (5.2 us, kept refined)
+        # and the live 20 us default (bearing). Outside the 3-aperture radius.
+        _cartesian_case(sensor_positions=_scaled_tetra("w", (0.0, 0.0, 1.5), 4.0), source_m=(0.6, 0.5, 1.8), noise_std_s=0.2 * one_sample_s, seed=501),
+        _cartesian_case(
+            sensor_positions=_scaled_tetra("w", (0.0, 0.0, 1.5), 4.0), source_m=(0.6, 0.5, 1.8), noise_std_s=0.2 * one_sample_s, seed=501,
+            curvature_evidence_timing_floor_seconds=0.0, minimum_near_field_range_apertures=0.0,
+        ),
+        # k-aperture rule (localization_compact_array_minimum_near_field_range_apertures):
+        # a 0.4 m array's fix 0.9 apertures out has ~97 us of curvature evidence,
+        # which passes either floor, so only the 3-aperture radius replaces it.
+        _cartesian_case(sensor_positions=_scaled_tetra("w", (0.0, 0.0, 1.5), 8.0), source_m=(0.3, 0.2, 1.6), noise_std_s=0.2 * one_sample_s, seed=500),
+        _cartesian_case(
+            sensor_positions=_scaled_tetra("w", (0.0, 0.0, 1.5), 8.0), source_m=(0.3, 0.2, 1.6), noise_std_s=0.2 * one_sample_s, seed=500,
+            minimum_near_field_range_apertures=0.0,
+        ),
         {"kind": "bearing_fusion", "observations": [
             _fusion_observation("a", (0.0, 0.0, 1.5), (20.0, 30.0, 6.0)),
             _fusion_observation("b", (40.0, 0.0, 1.5), (20.5, 29.0, 5.0), lateral_std_m=1.2, confidence=0.6, event_time_ns=200_000_000),
@@ -290,6 +319,14 @@ def run_python_case(case: dict) -> dict:
         far_field_initial_range_m=case.get("far_field_initial_range_m", 50.0),
         far_field_prior_radial_std_m=case.get("far_field_prior_radial_std_m"),
         radial_refinement_enabled=case.get("radial_refinement_enabled", True),
+        # Absent keys take Python's defaults and the oracle takes Rust's, so
+        # default-keyed compact-array cases pin that both equal the live config.
+        curvature_evidence_timing_floor_seconds=case.get(
+            "curvature_evidence_timing_floor_seconds", DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
+        ),
+        minimum_near_field_range_apertures=case.get(
+            "minimum_near_field_range_apertures", DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+        ),
     )
     return {
         "position_m": np.asarray(solve.position_m).tolist(),
