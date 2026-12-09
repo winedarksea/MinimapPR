@@ -35,6 +35,7 @@ from starlette.requests import ClientDisconnect
 from minimappr.effector_snapshot_retention import delete_node_with_snapshot_files
 from minimappr.api.transcript_live_relay import start_transcript_live_relay, stop_transcript_live_relay
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
+from minimappr.api.binary_ingest_sections import decoded_full_scale_of
 from minimappr.api.live import LiveEventHub
 from minimappr.api.live_event_relay import api_process_should_run_live_event_relay
 from minimappr.api.live_event_relay_stream import live_event_relay_router
@@ -102,6 +103,11 @@ from minimappr.core.front_end_fidelity_settings import (
     FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS,
     front_end_fidelity_flat_config_entries,
     front_end_fidelity_patch_errors,
+)
+from minimappr.core.sensor_participation_settings import (
+    SENSOR_PARTICIPATION_SETTING_KEYS,
+    sensor_participation_flat_config_entries,
+    sensor_participation_patch_errors,
 )
 from minimappr.core.localization_overhaul_config import (
     LOCALIZATION_OVERHAUL_SETTING_KEYS,
@@ -2107,7 +2113,9 @@ async def _ingest_binary_impl(state, request: Request) -> StoreForwardIngestResp
                     frame=item.frame,
                     environment=item.environment,
                 )
-                resp = await state.fusion_node.ingest_decoded(req, item.decoded_audio)
+                resp = await state.fusion_node.ingest_decoded(
+                    req, item.decoded_audio, decoded_full_scale=decoded_full_scale_of(item.audio_sample_format)
+                )
                 results.append(StoreForwardBufferedFrameResponse(
                     sequence=item.frame.sequence,
                     start_time_ns=item.frame.start_time_ns,
@@ -3383,6 +3391,7 @@ async def get_config(request: Request) -> dict:
         **fast_target_tracking_flat_config_entries(settings),
         **continuous_classifier_clip_flat_config_entries(settings),
         **front_end_fidelity_flat_config_entries(settings),  # use-case Wave 4
+        **sensor_participation_flat_config_entries(settings),  # per-channel solve participation
         "rules_config_path": str(settings.rules_config_path),
         "taxonomy_config_path": str(settings.taxonomy_config_path),
         "site_origin": {
@@ -3601,6 +3610,8 @@ def _startup_snapshot_restart_required_keys() -> frozenset[str]:
     # Use-case Wave 4: read when ingest buffers / localization are built.
     keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SETTING_KEYS)
     keys.add("localization_timeline_rate_fit_enabled")
+    # The per-sensor level tracker and its config are built in FusionNode.__init__.
+    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in SENSOR_PARTICIPATION_SETTING_KEYS)
     # Use-case Wave 2: the ingest relative trigger, family dispatcher, omni scanner
     # and bearing-fusion store are built once in FusionNode.__init__ / start().
     keys.update(
@@ -4142,6 +4153,7 @@ async def patch_config(request: Request) -> dict:
     errors.extend(fast_target_tracking_patch_errors(coerced, settings))
     errors.extend(continuous_classifier_clip_patch_errors(coerced, settings))
     errors.extend(front_end_fidelity_patch_errors(coerced, settings))
+    errors.extend(sensor_participation_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:

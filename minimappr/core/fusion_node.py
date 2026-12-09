@@ -79,6 +79,12 @@ from minimappr.core.sensor_span_coverage_wait import SensorStreamActivityTracker
 from minimappr.core.onset_cluster_attribution_stage import OnsetClusterAttributor  # Field Mode W3-attribution
 from minimappr.core.onset_window_label_reconciliation import OnsetWindowLabelReconciler, WindowSibling
 from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger  # Field Mode W3-attribution
+from minimappr.core.localization_sensor_participation import (
+    finalize_solve_sensor_selection,
+    select_participating_sensors,
+)
+from minimappr.core.sensor_level_tracker import SensorLevelTracker
+from minimappr.core.sensor_participation_settings import sensor_participation_config_from_settings
 from minimappr.core.ingest_same_event_gate import same_event_gate_from_settings
 from minimappr.core.ingest_detector_family_adapters import build_python_ingest_detector_family_dispatcher
 from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
@@ -264,6 +270,11 @@ class FusionMetrics:
     # Other-node sensors admitted past the top-N energy selection (Phase 5
     # cross-node admission; 0 unless localization_cross_node_admission_enabled).
     localization_cross_node_admitted_sensor_count: int = 0
+    # Solve channels kept only because they stood over their own noise floor
+    # (the array-wide trigger_rms bar dropped them; core/localization_sensor_participation.py).
+    localization_sensor_own_floor_admitted_count: int = 0
+    # Solve channels dropped for clipping while a sibling on their node was not.
+    localization_sensor_clipping_excluded_count: int = 0
     localization_rejected_out_of_range_count: int = 0
     # Solves demoted to omni by the quality gate because their geometry could not
     # support a point fix (see _localization_quality_is_reportable).
@@ -534,6 +545,14 @@ class FusionNode:
             "log": LoggingRuleActionHandler(),
         }
         self._live_ingest_state = LiveIngestState()
+        # Per-channel noise floor + clipping, fed at ingest, read by the solve's
+        # participation gate. None (gate off): the array-wide bar only.
+        sensor_participation_config = sensor_participation_config_from_settings(settings)
+        self._sensor_level_tracker = (
+            SensorLevelTracker(sensor_participation_config)
+            if sensor_participation_config.own_floor_gate_enabled
+            else None
+        )
 
         # -- extracted subsystem components ------------------------------------
         # One same-event gate for the broadband trigger and every family (plan 2C).
@@ -586,6 +605,7 @@ class FusionNode:
                 settings.localization_clock_measured_residual_uncertainty_enabled
             ),
             reported_position_fix_policy=ReportedPositionFixPolicy.from_settings(settings),
+            sensor_level_tracker=self._sensor_level_tracker,
         )
         self._classification_orchestrator = ClassificationOrchestrator(
             classifier=classifier,
@@ -917,8 +937,14 @@ class FusionNode:
     async def ingest(self, request: IngestFrameRequest) -> IngestFrameResponse:
         return await self._ingest_request(request, decoded_audio=None)
 
-    async def ingest_decoded(self, request: IngestFrameRequest, decoded_audio: np.ndarray) -> IngestFrameResponse:
-        return await self._ingest_request(request, decoded_audio=decoded_audio)
+    async def ingest_decoded(
+        self, request: IngestFrameRequest, decoded_audio: np.ndarray, *, decoded_full_scale: float = 1.0
+    ) -> IngestFrameResponse:
+        """``decoded_full_scale``: what a full-scale sample decodes to (binary
+        ``AudioSampleFormat.decoded_full_scale``; 1 for legacy pcm16)."""
+        return await self._ingest_request(
+            request, decoded_audio=decoded_audio, decoded_full_scale=decoded_full_scale
+        )
 
     async def refresh_live_node(
         self,
@@ -1122,6 +1148,7 @@ class FusionNode:
         request: IngestFrameRequest,
         *,
         decoded_audio: np.ndarray | None,
+        decoded_full_scale: float = 1.0,
     ) -> IngestFrameResponse:
         if self._stopping:
             raise ValueError("Fusion node is stopping")
@@ -1131,6 +1158,7 @@ class FusionNode:
                 request,
                 storage_batch_ctx=self._storage_batch,
                 decoded_audio=decoded_audio,
+                decoded_full_scale=decoded_full_scale,
             )
         except ValueError:
             self._metrics.frames_rejected += 1
@@ -1771,13 +1799,42 @@ class FusionNode:
 
         energies = {sensor_id: rms(sig) for sensor_id, sig in windows.items()}
         threshold = self.localization_config.trigger_rms * self.fusion_config.sensor_energy_threshold_multiplier
-        selected_ids = [sid for sid, energy in energies.items() if energy > threshold]
-        if family_solve_reads_every_covered_sensor(candidate):
-            selected_ids = list(energies)
-        # If thresholding under-selects, keep the strongest sensors needed for a localization attempt.
-        if len(selected_ids) < min_localization_sensors and len(energies) >= min_localization_sensors:
-            ranked = sorted(energies.items(), key=lambda item: item[1], reverse=True)
-            selected_ids = [sensor_id for sensor_id, _ in ranked[:min_localization_sensors]]
+        # A channel joins on the array-wide bar OR on its own event SNR at its
+        # siblings' event blocks, so a consistently quiet but live mic keeps the
+        # solve in its full tier; a channel clipping alone never joins.
+        # Snapshot on the loop (the tracker is loop-owned); the O(window)
+        # block measurement then runs off it.
+        half_window_ns = int(window_seconds / 2 * 1_000_000_000)
+        level_snapshot = (
+            None
+            if self._sensor_level_tracker is None
+            else self._sensor_level_tracker.snapshot(
+                energies,
+                candidate.event_time_ns - half_window_ns,
+                candidate.event_time_ns + half_window_ns,
+            )
+        )
+        participation = await asyncio.to_thread(
+            select_participating_sensors,
+            energies=energies,
+            windows=windows,
+            sample_rate_hz=candidate.sample_rate_hz,
+            absolute_threshold_rms=threshold,
+            level_snapshot=level_snapshot,
+            sensor_node_ids=(
+                await self.registry.sensor_node_ids(sorted(energies)) if level_snapshot is not None else {}
+            ),
+        )
+        selected_ids, clipping_excluded_count = finalize_solve_sensor_selection(
+            decision=participation,
+            energies=energies,
+            reads_every_covered_sensor=family_solve_reads_every_covered_sensor(candidate),
+            minimum_sensor_count=min_localization_sensors,
+        )
+        self._metrics.localization_sensor_own_floor_admitted_count += len(
+            set(participation.own_floor_admitted_ids).intersection(selected_ids)
+        )
+        self._metrics.localization_sensor_clipping_excluded_count += clipping_excluded_count
         if len(selected_ids) < 1:
             self._record_silent_drop(
                 stage="localization",
@@ -1796,7 +1853,12 @@ class FusionNode:
         cross_node_untrusted_sensor_ids = await self.registry.cross_node_untrusted_sensor_ids()
         selected_ids = await self._admit_cross_node_sensors(
             selected_ids=selected_ids,
-            energies=energies,
+            # A clipping fault stays out of the solve whatever admits it.
+            energies={
+                sensor_id: energy
+                for sensor_id, energy in energies.items()
+                if sensor_id not in participation.clipping_fault_ids
+            },
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
         # P8: a sensor buffered at another rate is excluded, not resampled; say so per solve.
@@ -2328,7 +2390,9 @@ class FusionNode:
         classification_windows: dict[str, np.ndarray],
         environment_summary: dict[str, Any],
     ) -> LocalizedCandidate:
-        reference_sensor = max(energies.items(), key=lambda item: item[1])[0]
+        # The loudest SOLVED sensor: the loudest overall can be a clipping fault
+        # kept out of the solve (core/localization_sensor_participation.py).
+        reference_sensor = max(selected_ids, key=lambda sensor_id: energies[sensor_id])
         ref_signal = selected_windows[reference_sensor]
         ref_pos = sensor_positions[reference_sensor]
         return LocalizedCandidate(

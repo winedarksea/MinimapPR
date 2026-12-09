@@ -481,6 +481,7 @@ def build_pipeline_graph(
             *_settings_params(settings, _DETECTOR_FAMILY_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
             *_settings_params(settings, _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS),
+            *_settings_params(settings, _SENSOR_PARTICIPATION_SOLVE_PARAM_SPECS),
         ],
         status=_solve_status_with_detection_funnel(
             _solve_status(metrics, fusion_available),
@@ -776,6 +777,23 @@ _EVENT_SPAN_GEOMETRY_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Same-event clock margin", "localization_event_span_clock_margin_sigma", " sigma"),
     ("Max cross-node lag", "localization_event_span_max_cross_node_lag_seconds", " s"),
     ("Max parked solves per buffer", "localization_coverage_max_pending_per_buffer", ""),
+)
+
+
+# Per-channel solve participation (core/localization_sensor_participation.py):
+# which buffered channels join a Python-ingest solve, and so its 2d/full_3d tier.
+_SENSOR_PARTICIPATION_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Keep channels over own floor", "localization_sensor_own_floor_gate_enabled", ""),
+    ("Channel event SNR", "localization_sensor_event_snr_db", " dB"),
+    ("Channel fluctuation allowance", "localization_sensor_noise_fluctuation_multiplier", " x"),
+    ("Channel event block", "localization_sensor_event_block_seconds", " s"),
+    ("Sibling event anchor radius", "localization_sensor_event_anchor_radius_blocks", " blocks"),
+    ("Channel floor rise", "localization_sensor_noise_floor_rise_seconds", " s"),
+    ("Channel floor fall", "localization_sensor_noise_floor_fall_seconds", " s"),
+    ("Channel floor warm-up", "localization_sensor_noise_floor_warmup_seconds", " s"),
+    ("Channel digital-silence RMS", "localization_sensor_noise_floor_minimum_rms", ""),
+    ("Clipping level (of full scale)", "localization_sensor_clipping_full_scale_fraction", ""),
+    ("Clipped-sample fraction", "localization_sensor_clipping_sample_fraction", ""),
 )
 
 
