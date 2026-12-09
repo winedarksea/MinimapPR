@@ -218,7 +218,9 @@ async def _ingest_node(processor: IngestProcessor, registry: NodeRegistry, spec:
     normalized = await stage.resolve_placement(
         normalized, section, has_retained_estimate=processor._has_retained_position_estimate(normalized.id)
     )
-    await registry.upsert(normalized, 1)
+    await registry.upsert(
+        normalized, 1, baked_heading_deg=section.baked_heading_deg if section is not None else None
+    )
     return normalized
 
 

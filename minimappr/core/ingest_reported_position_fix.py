@@ -4,8 +4,9 @@ Two hooks around ``IngestProcessor._normalize_node_spec``:
 
 - ``prepare_node_spec`` (before the site-origin anchor and the estimators):
   section lat/lon + sigma replace the f32 header, a no-fix node is relabelled
-  untrusted, and sensor offsets are de-rotated by the firmware's baked heading
-  when an operator orientation override will rotate them again.
+  untrusted. The firmware's baked heading is NOT undone here: the registry
+  de-rotates the raw offsets under an orientation override (``baked_heading_deg``),
+  so an override swap re-derives from the raw report.
 - ``resolve_placement`` (after normalization, before registry upsert): the
   authority order decides whether the node is placed; an unplaced node is
   flagged and kept out of cross-node solves, a reported-GPS node gets its
@@ -23,7 +24,6 @@ from minimappr.core.reported_position_fix import (
     ReportedPositionFix,
     ReportedPositionFixPolicy,
     apply_reported_position_fix_to_node_spec,
-    derotate_sensor_offsets_by_baked_heading,
     floored_stationary_position_std_m,
     legacy_header_position_trusted,
     mark_node_spec_unplaced,
@@ -48,16 +48,14 @@ class IngestReportedPositionFixStage:
         section = reported_position_fix_from_node_metadata(spec.metadata)
         if section is None:
             return spec, None
-        prepared = apply_reported_position_fix_to_node_spec(spec, section, self._policy)
-        if section.baked_heading_deg is not None and self._registry.has_operator_orientation_override(spec.id):
-            prepared = prepared.model_copy(
-                update={
-                    "sensor_offsets_m": derotate_sensor_offsets_by_baked_heading(
-                        prepared.sensor_offsets_m, section.baked_heading_deg
-                    )
-                }
-            )
-        return prepared, section
+        return apply_reported_position_fix_to_node_spec(spec, section, self._policy), section
+
+    def baked_heading_deg(self, spec: NodeSpec) -> float | None:
+        """Heading the firmware baked into ``spec``'s offsets, for ``NodeRegistry.upsert``."""
+        if not self._policy.enabled:
+            return None
+        section = reported_position_fix_from_node_metadata(spec.metadata)
+        return section.baked_heading_deg if section is not None else None
 
     async def resolve_placement(
         self,

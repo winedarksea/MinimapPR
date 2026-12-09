@@ -190,6 +190,7 @@ from minimappr.core.ble_tracking import BleTracker
 from minimappr.core.bit_report import BITReportEvaluator
 from minimappr.core.cluster_registry import ClusterRegistry
 from minimappr.core.effectors.registry import EffectorManager
+from minimappr.core.node_override_application import merged_orientation_override
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.sidecar_json_http import SidecarRequestError, request_sidecar_json
 from minimappr.sidecar_site_geometry_publisher import (
@@ -2582,6 +2583,14 @@ async def patch_node(node_id: str, payload: NodePatchRequest, request: Request) 
         existing_overrides.pop(field_name, None)
     if payload.overrides is not None:
         override_payload = payload.overrides.model_dump(mode="json", exclude_none=True)
+        if payload.overrides.orientation is not None:
+            # NodeOrientation defaults unset angles to 0; merge per field so a
+            # yaw-only PATCH keeps the stored pitch/roll.
+            override_payload["orientation"] = merged_orientation_override(
+                existing_overrides.get("orientation"),
+                node.get("reported_orientation"),
+                payload.overrides.orientation.model_dump(mode="json", exclude_unset=True),
+            )
         existing_overrides.update(override_payload)
     if payload.overrides is not None or payload.clear_overrides:
         if existing_overrides:
@@ -3014,6 +3023,7 @@ async def get_config(request: Request) -> dict:
         "ingest_host": settings.ingest_host,
         "ingest_port": settings.ingest_port,
         "ingest_base_url": settings.ingest_base_url,
+        "node_override_sync_interval_seconds": settings.node_override_sync_interval_seconds,
         "trigger_cooldown_seconds": settings.trigger_cooldown_seconds,
         "localization_window_seconds": settings.localization_window_seconds,
         "capture_final_tracks_settle_seconds": settings.capture_final_tracks_settle_seconds,

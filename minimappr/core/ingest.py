@@ -443,7 +443,11 @@ class IngestProcessor:
         clock_trust_received_ns = (
             self.clock_trust_receipt_ns() if self.clock_trust_receipt_ns is not None else server_received_ns
         )
-        runtime = await self._registry.upsert(normalized_node, server_received_ns)
+        runtime = await self._registry.upsert(
+            normalized_node,
+            server_received_ns,
+            baked_heading_deg=reported_position_fix.baked_heading_deg if reported_position_fix is not None else None,
+        )
         frame_sync_grade = sync_grade_from_time_quality(frame.time_quality)
         await self._registry.update_node_sensor_sync_grade(
             runtime.spec.id,

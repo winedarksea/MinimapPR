@@ -41,6 +41,7 @@ from minimappr.recording_render.rerender_seam import register_recording_rerender
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.site_origin import load_or_resolve_site_origin
 from minimappr.core.cluster_registry import ClusterRegistry
+from minimappr.core.node_override_storage_sync import maybe_start_node_override_sync_task
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
@@ -89,6 +90,7 @@ class _CombinedRuntimeTaskHandles:
     ingest_spool_tasks: list[asyncio.Task] = field(default_factory=list)
     ingest_stream_consumer_watchdog_task: asyncio.Task | None = None
     ble_tracking_task: asyncio.Task | None = None
+    node_override_sync_task: asyncio.Task | None = None
 
 
 @dataclass
@@ -554,6 +556,9 @@ async def _start_combined_runtime_background_tasks(
     # deferred reconciliation this replaces, it is event-driven, so it still fires
     # on a box where nodes only come online after ingest has started.
     install_site_origin_anchor(app)
+    task_handles.node_override_sync_task = maybe_start_node_override_sync_task(
+        settings, storage=storage, registry=fusion_node.registry
+    )
     return task_handles
 
 
@@ -565,6 +570,7 @@ async def _stop_combined_runtime_background_tasks(
     shutdown_timeout_seconds: float,
 ) -> None:
     await _cancel_task(task_handles.ble_tracking_task, timeout_seconds=shutdown_timeout_seconds)
+    await _cancel_task(task_handles.node_override_sync_task, timeout_seconds=shutdown_timeout_seconds)
     if task_handles.cleanup_task is not None:
         task_handles.cleanup_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
