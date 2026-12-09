@@ -168,7 +168,9 @@ def _ingest_single_frame(
     # The channels carry a real source's propagation delays: identical channels
     # (every lag 0) have no direction on a non-coplanar array, and the solver
     # now reports that as degenerate instead of fitting round-off.
-    base = np.random.default_rng(1234).normal(0.0, 0.5, size=1024).astype(np.float32)
+    # sigma 0.15 keeps the pcm16 frame unclipped: at 0.5 a third of the samples
+    # hit full scale and the participation gate rightly drops clipping channels.
+    base = np.random.default_rng(1234).normal(0.0, 0.15, size=1024).astype(np.float32)
     samples = synthesize_delayed_array_channels(
         base, 16_000, source_position_m=HTTP_TETRA_SOURCE_POSITION_M, sensor_offsets_m=HTTP_TETRA_SENSOR_OFFSETS_M
     )

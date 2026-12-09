@@ -169,7 +169,7 @@ def test_one_gapped_tetra_channel_keeps_a_correct_bearing() -> None:
         windows, direction = _bird_call_windows(seed, azimuth_deg)
         gapped, masks = _gapped(windows)
         conditioned = _conditioned(gapped)
-        # Today: four sensors, so the full-3D tier, with the zero fill at full weight.
+        # Unmasked: four sensors, so the full-3D tier, with the zero fill at full weight.
         unmasked = engine.localize(
             TETRA_POSITIONS, conditioned, SAMPLE_RATE_HZ, TEMPERATURE_C, HUMIDITY_FRACTION,
             sensor_node_ids=TETRA_NODE_IDS,
@@ -195,7 +195,10 @@ def test_one_gapped_tetra_channel_keeps_a_correct_bearing() -> None:
         assert pair_dropped.reference_sensor != GAPPED_SENSOR
         assert pair_dropped.pairs_coverage_excluded == 1
         pair_drop_errors_deg.append(_bearing_error_deg(pair_dropped.position_m, direction))
-    assert max(unmasked_errors_deg) > 30.0 and float(np.mean(unmasked_errors_deg)) > 8.0
+    # Before the intra-array band fix (c/2d mask + taper) the unmasked solve was
+    # off by up to 174 deg here; the band fix alone now holds it to a few deg, so
+    # only an upper bound is pinned for it.
+    assert max(unmasked_errors_deg) < 10.0
     assert max(coverage_errors_deg) < 4.0 and float(np.mean(coverage_errors_deg)) < 2.0
     assert max(pair_drop_errors_deg) < 4.0 and float(np.mean(pair_drop_errors_deg)) < 2.0
 
@@ -223,7 +226,7 @@ def _measure(windows, coverage, stats=None):
 
 def test_full_coverage_matches_the_pre_coverage_golden() -> None:
     """Gap-free windows through the production shortcut reproduce what the code
-    before per-pair coverage computed (recorded from 569a7527): pair TDOAs,
+    before per-pair coverage computed (recorded from 32a60562): pair TDOAs,
     weights and both production-localizer results."""
     masks = {sensor_id: np.ones(WINDOW_SAMPLES, dtype=np.bool_) for sensor_id in TETRA_POSITIONS}
     production_coverage = sensor_pair_coverage_for_solve(Settings(), masks, sorted(TETRA_POSITIONS), SAMPLE_RATE_HZ)
