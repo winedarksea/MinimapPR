@@ -126,9 +126,12 @@ async def _extract_from_capture_buffer(
     end_ns: int,
 ) -> tuple[NDArray[np.float32], int, dict]:
     if record.capture_audio_buffer is not None:
-        capture_buf = record.capture_audio_buffer
-        sensor_ids = record.channel_sensor_ids
-        return await asyncio.to_thread(capture_buf.extract_range, sensor_ids, start_ns, end_ns)
+        # Same coverage-aware read as the IAMF listener path: lost packets are faded at their
+        # edges instead of hard-cut, so the ambisonics bed does not click at gaps.
+        audio, _ = await load_session_listener_audio(
+            record, multi_sensor_buffer, start_ns, end_ns, scratch_dir=record.work_dir / RENDER_SCRATCH_DIRECTORY_NAME
+        )
+        return audio.samples, audio.sample_rate_hz, audio.diagnostics["capture_buffer"]
     if record.use_python_ingest and multi_sensor_buffer is not None:
         return await multi_sensor_buffer.extract_range(record.channel_sensor_ids, start_ns, end_ns)
     raise RuntimeError(
