@@ -98,6 +98,8 @@ const FIELD_RULES: &[(&str, FieldRule)] = &[
         "correlation_band_max_hz",
         above(FieldKind::OptionalFloat, 0.0),
     ),
+    // Rust-only phone-mesh switches; the server leaves them off.
+    ("envelope_correlation_on_all_cross_node_pairs", BOOL),
     // --- SRP grid ---
     ("srp_azimuth_step_deg", POSITIVE),
     ("srp_elevation_step_deg", POSITIVE),
@@ -111,6 +113,7 @@ const FIELD_RULES: &[(&str, FieldRule)] = &[
     ("srp_node_grid_max_range_m", POSITIVE),
     ("srp_node_grid_azimuth_step_deg", POSITIVE),
     ("srp_node_grid_elevation_step_deg", POSITIVE),
+    ("srp_pool_pair_curves_over_grid_cells", BOOL),
     // --- clustering ---
     ("cluster_radius_m", POSITIVE),
     ("cluster_range_fraction", NON_NEGATIVE),

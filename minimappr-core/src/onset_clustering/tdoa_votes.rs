@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use nalgebra::{DMatrix, DVector};
 
+use super::cell_pooling::{pair_lag_half_width_s, SeedCellGeometry};
 use super::srp_grid::{distance, Point3};
 use super::types::{OnsetCluster, OnsetFrame};
 use crate::tdoa_solver::measurement_types::PairTdoaMeasurement;
@@ -29,6 +30,9 @@ pub struct ClusterGeometry<'window> {
     /// array (bearing_only) vs network (bearing_projected) far-field fixes.
     pub sensor_node_ids: &'window BTreeMap<String, String>,
     pub sound_speed_mps: f64,
+    /// Set when frame SRP pooled over grid cells: a seed is then only
+    /// cell-accurate, so each pair's vote searches the seed cell's lag span.
+    pub pooled_seed_cell: Option<SeedCellGeometry>,
 }
 
 impl ClusterGeometry<'_> {
@@ -111,13 +115,34 @@ pub fn vote_pair_tdoas(
             spread_s = spread_s.max((at_peak - at_seed).abs());
         }
     }
-    let half_width_s = spread_s + MIN_LAG_SEARCH_HALF_WIDTH_SAMPLES / sample_rate_hz as f64;
+    let spread_half_width_s = spread_s + MIN_LAG_SEARCH_HALF_WIDTH_SAMPLES / sample_rate_hz as f64;
+    let seed_cell_half_steps = geometry.pooled_seed_cell.map(|cell| cell.half_steps_at(seed_m));
     // Insertion-ordered like the Python dict.
     let mut votes: Vec<((String, String), Vec<(f64, f64, f64)>)> = Vec::new();
     for peak in &cluster.peaks {
         for curve in &geometry.frames[&peak.frame_index].curves {
             let predicted = geometry.predicted_lag_s(seed_m, &curve.sensor_a, &curve.sensor_b);
-            let (lag, value) = curve.fine_peak_lag_near(predicted, half_width_s);
+            let (lag, value) = match &seed_cell_half_steps {
+                None => curve.fine_peak_lag_near(predicted, spread_half_width_s),
+                Some(half_steps) => {
+                    let half_width_s = spread_half_width_s.max(pair_lag_half_width_s(
+                        seed_m,
+                        half_steps,
+                        &geometry.sensor_positions[&curve.sensor_a],
+                        &geometry.sensor_positions[&curve.sensor_b],
+                        geometry.sound_speed_mps,
+                    ));
+                    // An envelope curve's fine window is capped at half a
+                    // carrier period, so first find the envelope peak in the
+                    // cell, then the fine peak on it.
+                    let anchor_lag_s = if curve.used_envelope {
+                        curve.peak_lag_near(predicted, half_width_s).0
+                    } else {
+                        predicted
+                    };
+                    curve.fine_peak_lag_near(anchor_lag_s, half_width_s)
+                }
+            };
             if value <= 0.0 {
                 continue;
             }

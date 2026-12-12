@@ -186,8 +186,8 @@ pub fn same_band_two_species(seed: u64) -> Result<ScenarioReport, String> {
     })())
 }
 
-/// A wren sings 5 times; 2 quiet bouts only its nearest phone hears (no fix).
-/// One entity: the quiet bouts update it, no unlocalized duplicate, one creation.
+/// A wren sings 5 times, 2 bouts quietly (heard well only by its nearest phone).
+/// One entity: the quiet bouts update it, no duplicate, one creation.
 pub fn omni_to_localized_dedup(seed: u64) -> Result<ScenarioReport, String> {
     const QUIET_LEVEL_DB: f64 = 55.0;
     let devices = vec![
@@ -211,8 +211,10 @@ pub fn omni_to_localized_dedup(seed: u64) -> Result<ScenarioReport, String> {
         let absorbed = calls.iter().filter(|call| call.action == EntityReportingAction::EnrichExisting).count();
         let unlocalized = outcome.call_records().iter().filter(|record| record.fix.is_none()).count();
         ensure(created == 1, || format!("{created} entity creations (one notification wanted): {}", metrics.summary()))?;
-        ensure(unlocalized >= 1 && absorbed + 1 >= unlocalized, || format!("{unlocalized} unlocalized bouts, {absorbed} absorbed"))?;
-        ensure(metrics.pinpointed_birds == 1, || metrics.summary())?;
+        // Faint bouts may localize (pooled seed scoring) or not; either way
+        // an unlocalized one must enrich the wren, never start a duplicate.
+        ensure(absorbed + 1 >= unlocalized, || format!("{unlocalized} unlocalized bouts, {absorbed} absorbed"))?;
+        ensure(metrics.pinpointed_birds == 1 && metrics.entities_by_bird[wren].len() == 1, || metrics.summary())?;
         Ok(format!("{}, {unlocalized} unlocalized bouts, {absorbed} absorbed", metrics.summary()))
     })())
 }
