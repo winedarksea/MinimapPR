@@ -325,10 +325,15 @@ def test_full_coverage_matches_the_pre_coverage_golden() -> None:
             assert pair[:2] == recorded_pair[:2]
             assert pair[2:] == pytest.approx(recorded_pair[2:], rel=1e-12, abs=1e-15)
         for key in ("localize", "localize_2d"):
-            # Fields added since the recording are the coverage counters, None here.
+            # Fields added since the recording are the coverage counters (None here)
+            # and the residual-gated cross-node pair counter (no gated nodes here).
             added = set(output[key]) - set(recorded[key])
-            assert added <= {"pairs_coverage_excluded", "pairs_coverage_downweighted"}
-            assert all(output[key][field] is None for field in added)
+            assert added <= {
+                "pairs_coverage_excluded",
+                "pairs_coverage_downweighted",
+                "cross_node_pairs_residual_gated_excluded",
+            }
+            assert all(output[key][field] in (None, 0) for field in added)
             for field, recorded_value in recorded[key].items():
                 assert output[key][field] == _rounding_equal(recorded_value), (key, field)
 
