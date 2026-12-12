@@ -387,6 +387,7 @@ pub(crate) fn localization_only_template(
     manifest.raw_payload = Some(Vec::new());
     let channel_count = payload.channel_states.len();
     ComputePayload {
+        persist_results_to_disk: payload.persist_results_to_disk,
         manifest,
         stream_key: payload.stream_key.clone(),
         channel_states: Vec::new(),

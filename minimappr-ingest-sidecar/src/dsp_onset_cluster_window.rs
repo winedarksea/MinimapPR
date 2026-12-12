@@ -262,6 +262,9 @@ impl DspWorker {
         span: &OnsetAnalysisSpan,
     ) -> ComputePayload {
         let mut manifest = owned.manifest.clone();
+        // Disk-backed ingest still persists the cluster manifests, even though
+        // the marker below makes the template memory-path.
+        let persist_results_to_disk = source_manifest_was_persisted(&manifest);
         // Memory path: the trigger frame's own payload stays the only one
         // that consumes a persisted source manifest.
         manifest.raw_payload = Some(Vec::new());
@@ -276,6 +279,7 @@ impl DspWorker {
             &self.config.localization_solve,
         );
         ComputePayload {
+            persist_results_to_disk,
             manifest,
             stream_key: owned.buffer_key.clone(),
             channel_states: Vec::new(),

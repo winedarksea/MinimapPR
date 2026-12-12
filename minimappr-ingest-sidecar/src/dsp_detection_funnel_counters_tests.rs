@@ -51,6 +51,10 @@ fn every_rust_reason_string_is_the_shared_vocabulary() {
         sorted(TRIGGER_OPENED_KINDS.map(trigger_opened_kind_str)),
         rust_strings_in("trigger_opened_kinds")
     );
+    assert_eq!(
+        sorted(ClassifierClipDropReason::ALL.map(ClassifierClipDropReason::as_str)),
+        rust_strings_in("sidecar_classifier_clip_drop_reasons")
+    );
 }
 
 #[test]
@@ -70,6 +74,9 @@ fn enum_discriminants_index_their_all_arrays() {
         assert_eq!(reason as usize, index);
     }
     for (index, reason) in ClassificationDropReason::ALL.into_iter().enumerate() {
+        assert_eq!(reason as usize, index);
+    }
+    for (index, reason) in ClassifierClipDropReason::ALL.into_iter().enumerate() {
         assert_eq!(reason as usize, index);
     }
 }

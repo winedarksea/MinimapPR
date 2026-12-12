@@ -14,6 +14,9 @@ pub struct DspWorkerConfig {
     pub default_audio_config: NodeAudioConfig,
     pub poll_interval_ms: u64,
     pub pending_manifest_batch_size: usize,
+    /// Compute payloads queued on the DSP pool before new ones are dropped
+    /// and counted (`dsp_compute_queue_bound.rs`).
+    pub max_queued_compute_payloads: usize,
     pub window_seconds: f64,
     pub classification_window_seconds: f64,
     pub classifier_render_min_interval_seconds: f64,
@@ -110,6 +113,8 @@ impl Default for DspWorkerConfig {
             default_audio_config: NodeAudioConfig::default(),
             poll_interval_ms: 20,
             pending_manifest_batch_size: 128,
+            max_queued_compute_payloads:
+                crate::dsp_compute_queue_bound::DEFAULT_MAX_QUEUED_COMPUTE_PAYLOADS,
             window_seconds: 512.0 / 16_000.0,
             classification_window_seconds: DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS,
             classifier_render_min_interval_seconds: DEFAULT_BIRDNET_CLASSIFICATION_WINDOW_SECONDS

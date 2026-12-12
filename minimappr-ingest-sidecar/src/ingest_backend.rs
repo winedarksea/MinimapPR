@@ -762,7 +762,6 @@ impl SegmentJournalBackend {
         endpoint: &'static str,
         admitted: AdmittedEnqueueRequest,
     ) -> BoxedResult<String> {
-        self.check_sequence_gap(&admitted.capture_envelope);
         let (journal_id, entry) = self
             .allocate_live_journal_entry(
                 endpoint,
@@ -778,6 +777,10 @@ impl SegmentJournalBackend {
             admitted.preflight_queue_permit,
         )
         .await?;
+        // Only an admitted payload advances the sequence high-water mark: one
+        // rejected with 503 (queue bytes / channel full) must surface as a
+        // gap at the next admitted payload, i.e. as packet loss.
+        self.check_sequence_gap(&admitted.capture_envelope);
         Ok(journal_id)
     }
 
@@ -2109,3 +2112,7 @@ mod tests {
         assert_eq!(consumed_files[1], "test-manifest-prune-4.json");
     }
 }
+
+#[cfg(test)]
+#[path = "ingest_backend_sequence_gap_tests.rs"]
+mod ingest_backend_sequence_gap_tests;

@@ -31,6 +31,7 @@ from minimappr.core.localization_band_policy import (
 )
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
 from minimappr.core.localization_overhaul_config import (
+    DEFAULT_MIN_LOCALIZATION_CONFIDENCE,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
     sidecar_environment_value,
     sidecar_environment_variable_name,
@@ -239,7 +240,7 @@ def build_ingest_sidecar_environment(
             getattr(settings, "classification_audio_source", "beamformed")
         ),
         "MINIMAPPR_MIN_LOCALIZATION_CONFIDENCE": str(
-            getattr(settings, "min_localization_confidence", 0.20)
+            getattr(settings, "min_localization_confidence", DEFAULT_MIN_LOCALIZATION_CONFIDENCE)
         ),
         "MINIMAPPR_LOCALIZATION_WINDOW_SECONDS": str(
             getattr(settings, "localization_window_seconds", 0.08)

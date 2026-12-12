@@ -4,7 +4,7 @@
 //! every reboot add entries; idle streams are swept on a fixed cadence from
 //! `record` (the ingest backend has no other periodic task).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -15,6 +15,10 @@ use serde::Serialize;
 const SEQUENCE_TRACKER_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 /// `/healthz` lists only this many worst nodes; the rest show in the counts.
 pub(crate) const SEQUENCE_GAP_HEALTH_WORST_NODE_LIMIT: usize = 8;
+/// Most recent gap ranges remembered per stream so a late arrival (a 503
+/// retried after the next payload got in) can be credited back. Older ranges
+/// are forgotten: their late arrivals stay counted as loss.
+const RECOVERABLE_GAP_RANGES_PER_STREAM: usize = 32;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct NodeSequenceGapCount {
@@ -27,6 +31,11 @@ pub struct NodeSequenceGapCount {
 pub struct SequenceTrackerSnapshot {
     /// Missing sequence numbers since start (never decreases on eviction).
     pub total_gap_count: u64,
+    /// Of those, sequence numbers that later arrived out of order (e.g. a
+    /// retried 503): `total_gap_count - sequence_gap_recovered_count` is the
+    /// loss. Only the newest `RECOVERABLE_GAP_RANGES_PER_STREAM` gaps per
+    /// stream can be recovered.
+    pub sequence_gap_recovered_count: u64,
     pub tracked_stream_count: usize,
     pub nodes_with_gaps: usize,
     /// Highest per-node gap counts (summed across boot sessions), descending.
@@ -37,6 +46,40 @@ pub struct SequenceTrackerSnapshot {
 struct StreamHighWater {
     last_sequence: u64,
     last_record_at: Instant,
+    /// Inclusive `(first, last)` missing sequence ranges, oldest first.
+    open_gap_ranges: VecDeque<(u64, u64)>,
+}
+
+impl StreamHighWater {
+    fn remember_gap(&mut self, first_missing: u64, last_missing: u64) {
+        self.open_gap_ranges.push_back((first_missing, last_missing));
+        while self.open_gap_ranges.len() > RECOVERABLE_GAP_RANGES_PER_STREAM {
+            self.open_gap_ranges.pop_front();
+        }
+    }
+
+    /// Removes the part of `[first, last]` still open and returns its size.
+    fn recover(&mut self, first_sequence: u64, last_sequence: u64) -> u64 {
+        let mut recovered = 0;
+        let mut remaining = VecDeque::with_capacity(self.open_gap_ranges.len());
+        for (gap_first, gap_last) in self.open_gap_ranges.drain(..) {
+            let overlap_first = gap_first.max(first_sequence);
+            let overlap_last = gap_last.min(last_sequence);
+            if overlap_first > overlap_last {
+                remaining.push_back((gap_first, gap_last));
+                continue;
+            }
+            recovered += overlap_last - overlap_first + 1;
+            if gap_first < overlap_first {
+                remaining.push_back((gap_first, overlap_first - 1));
+            }
+            if overlap_last < gap_last {
+                remaining.push_back((overlap_last + 1, gap_last));
+            }
+        }
+        self.open_gap_ranges = remaining;
+        recovered
+    }
 }
 
 #[derive(Debug)]
@@ -53,6 +96,7 @@ struct SequenceTrackerInner {
 pub(crate) struct SequenceTracker {
     inner: Mutex<SequenceTrackerInner>,
     total_gap_count: AtomicU64,
+    total_recovered_count: AtomicU64,
     idle_evict_after: Duration,
 }
 
@@ -65,6 +109,7 @@ impl SequenceTracker {
                 last_sweep_at: None,
             }),
             total_gap_count: AtomicU64::new(0),
+            total_recovered_count: AtomicU64::new(0),
             idle_evict_after,
         }
     }
@@ -96,9 +141,15 @@ impl SequenceTracker {
             }
             None => (0, true),
         };
+        let mut recovered = 0;
         match inner.last_seen.get_mut(&key) {
             Some(high_water) => {
                 high_water.last_record_at = now;
+                if gap > 0 {
+                    high_water.remember_gap(first_sequence - gap, first_sequence - 1);
+                } else {
+                    recovered = high_water.recover(first_sequence, last_sequence);
+                }
                 if advance_high_water {
                     high_water.last_sequence = last_sequence;
                 }
@@ -109,9 +160,14 @@ impl SequenceTracker {
                     StreamHighWater {
                         last_sequence,
                         last_record_at: now,
+                        open_gap_ranges: VecDeque::new(),
                     },
                 );
             }
+        }
+        if recovered > 0 {
+            self.total_recovered_count
+                .fetch_add(recovered, Ordering::Relaxed);
         }
         if gap > 0 {
             *inner
@@ -173,6 +229,7 @@ impl SequenceTracker {
             .collect();
         SequenceTrackerSnapshot {
             total_gap_count: self.total_gap_count.load(Ordering::Relaxed),
+            sequence_gap_recovered_count: self.total_recovered_count.load(Ordering::Relaxed),
             tracked_stream_count: inner.last_seen.len(),
             nodes_with_gaps: inner.per_node_gap_count.len(),
             worst_node_gap_counts: worst,

@@ -190,15 +190,29 @@ pub(super) fn field_rule_keys() -> impl Iterator<Item = &'static str> {
     FIELD_RULES.iter().map(|(name, _)| *name)
 }
 
+const ENABLED_KEY: &str = "enabled";
+
+/// Whether the raw object turns clustering on (absent = the default, off).
+pub(super) fn raw_clustering_enabled(raw: &Map<String, Value>) -> bool {
+    raw.get(ENABLED_KEY) == Some(&Value::Bool(true))
+}
+
 /// Field-level problems of the raw JSON object: unknown keys, wrong types,
-/// out-of-range values. Empty = valid.
+/// out-of-range values. Empty = valid. Unknown keys and the `enabled` flag
+/// are always checked; every other value only while clustering is enabled
+/// (Python: `onset_clustering_forwarded_config_errors`): off, the values are
+/// never used and some that `Settings` accepts must not fail launch.
 pub(super) fn raw_field_errors(raw: &Map<String, Value>) -> Vec<String> {
     let mut errors: Vec<String> = raw
         .keys()
         .filter(|key| !FIELD_RULES.iter().any(|(name, _)| name == key))
         .map(|key| format!("unknown onset clustering config key: {key}"))
         .collect();
+    let check_every_value = raw_clustering_enabled(raw);
     for (name, field_rule) in FIELD_RULES {
+        if !check_every_value && *name != ENABLED_KEY {
+            continue;
+        }
         if let Some(value) = raw.get(*name) {
             if let Some(error) = field_error(name, value, field_rule) {
                 errors.push(error);
