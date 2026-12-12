@@ -94,10 +94,15 @@ pub fn mic_only_round_robin(seed: u64) -> Result<ScenarioReport, String> {
         devices[device].can_classify = false;
     }
     devices[WARM_CLUMP_PHONE].thermal_ramp = Some(WARM_RAMP);
+    // The rota is dealt at ~15 s; for the configured transition overlap
+    // (5 s) after that the clump runs the union of no-rota and rota duty,
+    // so calls start once the overlap has passed, a third of the way into
+    // a 1.5 s slot (as the original 20 s start was), away from boundaries.
+    const FIRST_CALL_S: f64 = 24.5;
     let mut spec = ScenarioSpec::new("mic_only_round_robin", 80.0, devices);
     for index in 0..CALL_COUNT {
         let angle = index as f64 * 0.9;
-        spec = spec.call(20.0 + 6.0 * index as f64, [4.0 * angle.cos(), 4.0 * angle.sin(), 6.0]);
+        spec = spec.call(FIRST_CALL_S + 6.0 * index as f64, [4.0 * angle.cos(), 4.0 * angle.sin(), 6.0]);
     }
     report("mic_only_round_robin", seed, (|| {
         let outcome = run_checked(spec, seed)?;
