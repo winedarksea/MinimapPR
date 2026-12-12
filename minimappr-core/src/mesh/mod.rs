@@ -27,6 +27,7 @@ pub mod chirality_cue;
 pub mod chirp_scheduler;
 pub mod classification_rota;
 pub mod clip_budget;
+pub mod clip_readiness_measurement;
 pub mod clock_mapping;
 pub mod config;
 pub mod couple_bearing;

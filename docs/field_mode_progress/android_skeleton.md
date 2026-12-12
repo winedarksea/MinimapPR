@@ -89,7 +89,7 @@ Emulator: `sdkmanager` installed `emulator` 37.3.10 (1.3 GB) and `system-images;
 
 ## Open issues
 
-1. **Readiness answers are partly placeholders.** `speech_free` and `handling_noise_free` are reported `true`, and `in_band_level_over_floor_db` is `0.0`, because the shell has no VAD and no motion blanking yet. The host's clip selection will not down-weight this phone until those land.
+1. **Readiness has no voice detector.** In-band level over the window's floor and handling noise are measured from the buffered audio (`mesh/clip_readiness_measurement.rs`). Speech is answered `NotMeasured`, which keeps the clip: the host excludes only a verified `Detected`.
 2. **Overrun detection is coarse.** Only failed or zero reads flag a gap. Missing pieces:
    - comparing `AudioRecord.getTimestamp` frame positions against the sample count;
    - AAudio's `getXRunCount` (Phase 1 picks AudioRecord or AAudio).

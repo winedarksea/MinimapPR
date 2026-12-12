@@ -4,8 +4,10 @@
 //! and clip requests without the shell copying audio across the FFI.
 
 use minimappr_core::clip_codec::DecimationFilterId;
+use minimappr_core::mesh::clip_readiness_measurement::measure_readiness_window;
+use minimappr_core::mesh::config::{ClipReadinessMeasurementConfig, DEVICE_SAMPLE_RATE_HZ};
 use minimappr_core::mesh::node_state_machine::{EncodedLocalClip, LocalAudioReadiness, NodeAudioWindowSource};
-use minimappr_core::protocol::detection_messages::ClipOnset;
+use minimappr_core::protocol::detection_messages::{ClipOnset, WindowContaminationCheck};
 use minimappr_core::protocol::wire_codes::FrequencyBandHz;
 use minimappr_core::stage1::{NoteOnset, Stage1Configuration, Stage1DetectionMode, Stage1Detector, Stage1Event};
 
@@ -107,20 +109,32 @@ impl NodeRollingAudioBuffer {
 }
 
 impl NodeAudioWindowSource for NodeRollingAudioBuffer {
-    fn readiness(&self, centre_device_sample_index: u64, half_window_samples: u32, _band: FrequencyBandHz) -> LocalAudioReadiness {
+    fn readiness(
+        &self,
+        centre_device_sample_index: u64,
+        half_window_samples: u32,
+        band: FrequencyBandHz,
+        measurement: &ClipReadinessMeasurementConfig,
+    ) -> LocalAudioReadiness {
         // Indices can come from a remote host's request: overflow must read as
         // "not buffered", never panic (a panic would poison the node mutex).
         let window_first = centre_device_sample_index.saturating_sub(u64::from(half_window_samples));
-        let audio_still_buffered = centre_device_sample_index
+        let window_end_exclusive = centre_device_sample_index
             .checked_add(u64::from(half_window_samples))
-            .is_some_and(|window_end_exclusive| self.window_is_buffered(window_first, window_end_exclusive));
+            .filter(|&window_end_exclusive| self.window_is_buffered(window_first, window_end_exclusive));
+        let measured = window_end_exclusive.and_then(|window_end_exclusive| {
+            let start = (window_first - self.first_buffered_device_sample_index) as usize;
+            let end = (window_end_exclusive - self.first_buffered_device_sample_index) as usize;
+            measure_readiness_window(&self.samples[start..end], DEVICE_SAMPLE_RATE_HZ, band, measurement)
+        });
         LocalAudioReadiness {
-            audio_still_buffered,
-            // Skeleton: no on-device VAD or motion blanking in the shell yet
-            // (see docs/field_mode_progress/android_skeleton.md, open issues).
-            speech_free: true,
-            handling_noise_free: true,
-            in_band_level_over_floor_db: 0.0,
+            audio_still_buffered: window_end_exclusive.is_some(),
+            // No on-device voice detector yet: say so rather than claim clear.
+            speech: WindowContaminationCheck::NotMeasured,
+            handling_noise: measured
+                .as_ref()
+                .map_or(WindowContaminationCheck::NotMeasured, |measurement| measurement.handling_noise),
+            in_band_level_over_floor_db: measured.map(|measurement| measurement.in_band_level_over_floor_db),
         }
     }
 
@@ -187,17 +201,45 @@ mod tests {
         let after_gap = buffer.next_device_sample_index() + BLOCK_SAMPLES as u64;
         buffer.push_capture_block(after_gap, &[0; BLOCK_SAMPLES]);
         assert_eq!(buffer.capture_gap_count(), 1);
-        assert!(!buffer.readiness(BLOCK_SAMPLES as u64, 100, BIRD_BAND).audio_still_buffered);
-        assert!(buffer.readiness(after_gap + 480, 100, BIRD_BAND).audio_still_buffered);
+        assert!(!buffer.readiness(BLOCK_SAMPLES as u64, 100, BIRD_BAND, &ClipReadinessMeasurementConfig::default()).audio_still_buffered);
+        assert!(buffer.readiness(after_gap + 480, 100, BIRD_BAND, &ClipReadinessMeasurementConfig::default()).audio_still_buffered);
     }
 
     #[test]
     fn overflowing_remote_window_indices_are_not_buffered_and_do_not_panic() {
         let buffer = filled_buffer(10);
-        assert!(!buffer.readiness(u64::MAX, u32::MAX, BIRD_BAND).audio_still_buffered);
+        assert!(!buffer.readiness(u64::MAX, u32::MAX, BIRD_BAND, &ClipReadinessMeasurementConfig::default()).audio_still_buffered);
         let filter = DecimationFilterId::BirdBandWithRumbleCut.wire_byte();
         assert!(buffer.encode_clip(u64::MAX - 10, u32::MAX, filter).is_none());
         assert!(buffer.encode_clip(0, 0, filter).is_none());
+    }
+
+    #[test]
+    fn buffered_window_is_measured_and_unbuffered_is_not_measured() {
+        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, Stage1DetectionMode::Birds);
+        let tone_hz = 4_000.0;
+        for block_index in 0..40 {
+            let first = block_index * BLOCK_SAMPLES;
+            // A tone in the second half only, so the window has a floor.
+            let amplitude = if block_index >= 20 { 3_000.0 } else { 3.0 };
+            let block: Vec<i16> = (0..BLOCK_SAMPLES)
+                .map(|offset| {
+                    let time_s = (first + offset) as f64 / DEVICE_SAMPLE_RATE_HZ;
+                    (amplitude * (2.0 * std::f64::consts::PI * tone_hz * time_s).sin()) as i16
+                })
+                .collect();
+            buffer.push_capture_block(first as u64, &block);
+        }
+        let config = ClipReadinessMeasurementConfig::default();
+        let centre = (20 * BLOCK_SAMPLES) as u64;
+        let ready = buffer.readiness(centre, (15 * BLOCK_SAMPLES) as u32, BIRD_BAND, &config);
+        assert!(ready.audio_still_buffered);
+        assert_eq!(ready.speech, WindowContaminationCheck::NotMeasured);
+        assert_eq!(ready.handling_noise, WindowContaminationCheck::Clear);
+        assert!(ready.in_band_level_over_floor_db.expect("measured") > 40.0);
+        let gone = buffer.readiness(u64::MAX - 1, 100, BIRD_BAND, &config);
+        assert_eq!(gone.handling_noise, WindowContaminationCheck::NotMeasured);
+        assert_eq!(gone.in_band_level_over_floor_db, None);
     }
 
     #[test]
