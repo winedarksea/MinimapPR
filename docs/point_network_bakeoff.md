@@ -464,6 +464,54 @@ Reading it for the covariance calibration:
   collinear question needs a targeted scene set.
 - 3-node sites claim nothing on any axis (C2's gap).
 
+### Primary numbers after C1, and the covariance calibration (C5, 2026-12-12)
+
+**The primary numbers shifted with C1** (cross-node clock search margin on
+the pair search window). On main 2e2ce835 (C1, C3 with its flags off, C6),
+`current_production` is recall 0.494, 157 fixed, median / p90 1.0 / 67.0 m,
+coverage 0.777, attribution error 0.373 (recorded before: 0.491 / 63.1 m);
+`historical_pre_km_range` is 0.494, p90 57.7 m. These are the "before"
+figures below.
+
+C5 adds two covariance terms after the observability (so position, range
+mode, confidence and therefore recall are unchanged by construction), in the
+Python Cartesian re-solve and its Rust port alike (parity fixture
+`tests/fixtures/supplementary_covariance_parity_cases.json`):
+
+- **Shared-clock correlation** (`clock_correlation_covariance.py`,
+  `tdoa_clock_correlation_covariance.rs`). Inverse-variance pair weights
+  already hold each pair's clock variance, but as if independent per pair;
+  one node's offset moves all its pairs together, so with all pairs of N
+  equal clocks the clock information was counted N/2 times over. The term
+  adds `G K Gᵀ − G diag(k) Gᵀ` (the cross-pair part). The harness now passes
+  each node's declared clock std, as the server does from the solve
+  provenance.
+- **Plane mirror** (`plane_mirror_covariance.py`,
+  `tdoa_plane_mirror_covariance.rs`, also on the sidecar SRP covariance).
+  Most vertical misses were fixes on the reflection of the source through
+  the node plane, stated ~1 m wide. The term weighs the fix against its
+  mirror by their likelihood on the reference arrivals (with timing, clock
+  and node-position noise) and adds `w (m − p)(m − p)ᵀ`; a volumetric layout
+  rules the mirror out and adds nothing.
+
+Held-out, `production_gcc_phat_lsq`, before (main 2e2ce835) → after:
+
+| metric | before | after |
+|---|---|---|
+| recall / fixed / p90 (m) | 0.494 / 157 / 67.0 | 0.494 / 157 / 67.0 |
+| 95 % coverage (horizontal) | 0.777 | 0.822 |
+| coverage all GPS / all NTP / mixed | 0.897 / 0.651 / 0.806 | 0.914 / 0.730 / 0.833 |
+| per-axis radial / tangential / vertical | 0.796 / 0.841 / 0.682 | 0.834 / 0.854 / 0.955 |
+| height claims, overclaim rate | 90, 0.411 | 38, 0.026 |
+| bounded-range overclaim | 0.223 | 0.178 |
+
+`production_sidecar_srp` vertical coverage 0.831 → 0.974 (horizontal
+unchanged, 0.870). What is left of the horizontal shortfall: 9 of 157
+primary fixes are gross (> 10 σ; wrong cycle or wrong bird), which no
+covariance should absorb; without them radial / tangential coverage is
+0.885 / 0.905, and the remaining gap is radial on NTP sites (0.825), the
+linearised range at weak radial observability.
+
 ## Production findings (reported when found)
 
 The bake-off changed no production behaviour. These findings come from it:
