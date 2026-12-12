@@ -9,6 +9,7 @@ use crate::protocol::session_messages::{GnssFix, Heartbeat, NodeDescriptor};
 use crate::protocol::wire_codes::{MotionState, NodeKind};
 use crate::protocol::NodeId;
 
+use super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::MeshMilliseconds;
 
 #[derive(Debug, Clone)]
@@ -25,12 +26,38 @@ pub struct MemberRecord {
     pub listen_only: bool,
     /// Own chirp inaudible in its self-recording: excluded from ranging.
     pub muted: bool,
+    /// Cleared by `apply_heartbeat` once stale (see `expire_walked_off_gnss_fix`).
     pub latest_gnss_fix: Option<GnssFix>,
+    /// Device sample of the first walking heartbeat after `latest_gnss_fix`.
+    pub walking_since_gnss_fix_device_sample: Option<u64>,
+    /// The expired fix's sample: the node keeps re-sending it, and it must
+    /// not come back.
+    pub expired_gnss_fix_device_sample: Option<u64>,
     pub last_overrun_count: u32,
     /// Device sample of the latest reported capture gap.
     pub last_capture_gap_device_sample: Option<u64>,
     /// Minor 4: classifier models the member can run.
     pub available_classifier_model_ids: Vec<u16>,
+}
+
+impl MemberRecord {
+    /// A walking phone's fix goes stale as it moves; a still one's does not.
+    /// Once the member has walked `maximum_walking_age_s` of capture time
+    /// since its fix without a newer one, the fix no longer places it (it
+    /// lost GNSS) and must stop steering the map anchor.
+    fn expire_walked_off_gnss_fix(&mut self, device_sample_now: u64, maximum_walking_age_s: f64) {
+        let Some(fix_sample) = self.latest_gnss_fix.as_ref().map(|fix| fix.fix_device_sample_index) else { return };
+        if self.motion_state == MotionState::Walking && device_sample_now >= fix_sample {
+            self.walking_since_gnss_fix_device_sample.get_or_insert(device_sample_now);
+        }
+        let Some(walking_since) = self.walking_since_gnss_fix_device_sample else { return };
+        let walking_age_s = device_sample_now.saturating_sub(walking_since) as f64 / DEVICE_SAMPLE_RATE_HZ;
+        if walking_age_s > maximum_walking_age_s {
+            self.expired_gnss_fix_device_sample = Some(fix_sample);
+            self.latest_gnss_fix = None;
+            self.walking_since_gnss_fix_device_sample = None;
+        }
+    }
 }
 
 /// A PWA can never host (plan §Host handover).
@@ -92,6 +119,8 @@ impl SessionMembership {
             motion_state: MotionState::Unknown,
             muted: false,
             latest_gnss_fix: None,
+            walking_since_gnss_fix_device_sample: None,
+            expired_gnss_fix_device_sample: None,
             last_overrun_count: 0,
             last_capture_gap_device_sample: None,
             available_classifier_model_ids: record.available_classifier_model_ids.clone(),
@@ -104,7 +133,8 @@ impl SessionMembership {
         }
     }
 
-    pub fn apply_heartbeat(&mut self, heartbeat: &Heartbeat) -> HeartbeatChanges {
+    /// `gnss_fix_maximum_walking_age_s`: `IslandSyncConfig`'s expiry.
+    pub fn apply_heartbeat(&mut self, heartbeat: &Heartbeat, gnss_fix_maximum_walking_age_s: f64) -> HeartbeatChanges {
         let Some(member) = self.members.get_mut(&heartbeat.node_id) else {
             return HeartbeatChanges::default();
         };
@@ -115,9 +145,18 @@ impl SessionMembership {
         member.motion_state = heartbeat.motion_state;
         member.mic_only = heartbeat.mic_only_mode || !member.descriptor.can_classify;
         member.last_overrun_count = heartbeat.capture_overrun_count;
-        if heartbeat.gnss_fix.is_some() {
+        // The node re-sends its latest fix in every heartbeat; only a fix
+        // taken at a different sample is new.
+        let fix_sample = |fix: &Option<GnssFix>| fix.as_ref().map(|fix| fix.fix_device_sample_index);
+        let heartbeat_fix_sample = fix_sample(&heartbeat.gnss_fix);
+        let fix_is_new = heartbeat_fix_sample.is_some()
+            && heartbeat_fix_sample != fix_sample(&member.latest_gnss_fix)
+            && heartbeat_fix_sample != member.expired_gnss_fix_device_sample;
+        if fix_is_new {
             member.latest_gnss_fix = heartbeat.gnss_fix.clone();
+            member.walking_since_gnss_fix_device_sample = None;
         }
+        member.expire_walked_off_gnss_fix(heartbeat.device_sample_index_now, gnss_fix_maximum_walking_age_s);
         changes
     }
 
@@ -152,5 +191,90 @@ impl SessionMembership {
             .values()
             .map(|member| (member.node_id, member.self_path_length_m))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::wire_codes::PhonePlacement;
+
+    const MAXIMUM_WALKING_AGE_S: f64 = 60.0;
+    const SAMPLES_PER_SECOND: u64 = DEVICE_SAMPLE_RATE_HZ as u64;
+    const NODE: NodeId = NodeId(4);
+
+    fn membership() -> SessionMembership {
+        let descriptor = NodeDescriptor {
+            node_kind: NodeKind::Phone,
+            platform_name: "Pixel 7a".into(),
+            app_version: "test".into(),
+            capture_sample_rate_hz: 48_000,
+            microphone_count: 1,
+            microphone_positions_body_frame_m: Vec::new(),
+            can_classify: true,
+            can_host: true,
+            can_emit_chirps: true,
+            has_pps_clock: false,
+        };
+        let mut membership = SessionMembership::default();
+        membership.admit(NODE, descriptor, None, Vec::new(), 0.02);
+        membership
+    }
+
+    fn fix_at(seconds: u64) -> GnssFix {
+        GnssFix { latitude_deg: 45.0, longitude_deg: -93.0, altitude_m: 250.0, horizontal_accuracy_m: 5.0, fix_device_sample_index: seconds * SAMPLES_PER_SECOND }
+    }
+
+    /// The node re-sends its latest fix in every heartbeat, as the real one does.
+    fn heartbeat(at_s: u64, motion_state: MotionState, fix: Option<GnssFix>) -> Heartbeat {
+        Heartbeat {
+            node_id: NODE,
+            local_sequence: at_s,
+            device_sample_index_now: at_s * SAMPLES_PER_SECOND,
+            thermal_headroom_fraction: 1.0,
+            battery_fraction: 1.0,
+            placement: PhonePlacement::Handheld,
+            motion_state,
+            mic_only_mode: false,
+            capture_overrun_count: 0,
+            gnss_fix: fix,
+        }
+    }
+
+    fn fix_held(membership: &SessionMembership) -> bool {
+        membership.members[&NODE].latest_gnss_fix.is_some()
+    }
+
+    #[test]
+    fn a_still_phone_keeps_its_fix_however_old() {
+        let mut membership = membership();
+        for at_s in [10, 600, 3_600] {
+            membership.apply_heartbeat(&heartbeat(at_s, MotionState::Still, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        }
+        assert!(fix_held(&membership));
+    }
+
+    #[test]
+    fn a_walking_phone_without_a_newer_fix_loses_it_and_the_resent_fix_stays_out() {
+        let mut membership = membership();
+        membership.apply_heartbeat(&heartbeat(10, MotionState::Still, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        membership.apply_heartbeat(&heartbeat(1_000, MotionState::Walking, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        membership.apply_heartbeat(&heartbeat(1_050, MotionState::Walking, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        assert!(fix_held(&membership), "walking for 50 s: within the limit");
+        membership.apply_heartbeat(&heartbeat(1_061, MotionState::Walking, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        assert!(!fix_held(&membership), "walked 61 s on a fix from before the walk");
+        membership.apply_heartbeat(&heartbeat(1_070, MotionState::Still, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        assert!(!fix_held(&membership), "the re-sent expired fix does not return");
+        membership.apply_heartbeat(&heartbeat(1_080, MotionState::Still, Some(fix_at(1_075))), MAXIMUM_WALKING_AGE_S);
+        assert!(fix_held(&membership), "a newer fix is taken");
+    }
+
+    #[test]
+    fn a_fresh_fix_while_walking_restarts_the_clock() {
+        let mut membership = membership();
+        membership.apply_heartbeat(&heartbeat(10, MotionState::Walking, Some(fix_at(5))), MAXIMUM_WALKING_AGE_S);
+        membership.apply_heartbeat(&heartbeat(50, MotionState::Walking, Some(fix_at(45))), MAXIMUM_WALKING_AGE_S);
+        membership.apply_heartbeat(&heartbeat(100, MotionState::Walking, Some(fix_at(45))), MAXIMUM_WALKING_AGE_S);
+        assert!(fix_held(&membership), "50 s of walking since the 45 s fix");
     }
 }

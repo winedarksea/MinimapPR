@@ -96,6 +96,26 @@ pub fn published_covariance(
     }
 }
 
+/// 1σ semi-major axis of a covariance's horizontal block.
+pub fn horizontal_major_sigma_m(covariance_m2: &[[f64; 3]; 3]) -> f64 {
+    let [[a, b, _], [_, d, _], _] = *covariance_m2;
+    let spread = (0.25 * (a - d).powi(2) + b * b).sqrt();
+    (0.5 * (a + d) + spread).max(0.0).sqrt()
+}
+
+/// The published covariance's 1σ semi-major axis without the anchor term:
+/// how well the fix is placed relative to the phones, which no common
+/// GNSS translation or rotation changes (the Live position gate's input).
+pub fn relative_horizontal_sigma_m(
+    position_m: [f64; 3],
+    covariance_m2: &[[f64; 3]; 3],
+    context: Option<&RegionContext>,
+    calibration: &FixCovarianceCalibrationConfig,
+) -> f64 {
+    let relative_context = context.map(RegionContext::without_anchor);
+    horizontal_major_sigma_m(&published_covariance(position_m, covariance_m2, relative_context.as_ref(), calibration))
+}
+
 /// What the host publishes for a fix or an entity.
 pub fn published_contour(
     position_m: [f64; 3],
@@ -160,5 +180,29 @@ mod tests {
         let narrower = published_contour([30.0, 0.0, 5.0], &FIX, Some(&context.without_anchor()), &config, &calibration);
         let north_extent = |polygon: &[[f32; 2]]| polygon.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         assert!(north_extent(&wider) > 3.0 * north_extent(&narrower));
+    }
+
+    #[test]
+    fn a_common_gnss_translation_error_widens_the_contour_but_not_the_relative_sigma() {
+        let calibration = FixCovarianceCalibrationConfig { inside_layout_sigma_scale: 0.5, outside_layout_sigma_scale: 0.25 };
+        let config = EntityContourConfig::default();
+        let position = [3.0, 4.0, 2.0];
+        let anchored = |translation_sigma_m: f64| RegionContext {
+            layout_centre_m: [0.0, 0.0],
+            layout_radius_m: 10.0,
+            anchor: Some(AnchorUncertainty { translation_sigma_m, rotation_sigma_rad: 0.0, rotation_centre_m: [0.0, 0.0] }),
+        };
+        let (tight, loose) = (anchored(0.5), anchored(5.0));
+        let radius = |context: &RegionContext| {
+            published_contour(position, &FIX, Some(context), &config, &calibration)
+                .iter()
+                .map(|vertex| (f64::from(vertex[0]) - position[0]).hypot(f64::from(vertex[1]) - position[1]))
+                .fold(0.0, f64::max)
+        };
+        assert!(radius(&loose) > 5.0 * radius(&tight) / 2.0, "geographic radius must grow with the anchor error");
+        let relative = |context: &RegionContext| relative_horizontal_sigma_m(position, &FIX, Some(context), &calibration);
+        assert_eq!(relative(&tight), relative(&loose));
+        // Inside the layout: 1σ = the 1 m fix σ times the 0.5 inside scale.
+        assert!((relative(&tight) - 0.5).abs() < 1e-12);
     }
 }

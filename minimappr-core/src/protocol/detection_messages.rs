@@ -230,6 +230,21 @@ pub struct BirdEntityUpdate {
     /// "Just sang" pulse for the map.
     pub just_sang: bool,
     pub last_heard_reference_sample_index: u64,
+    /// 1σ semi-major axis (m) of the calibrated fix covariance in the
+    /// island's relative frame: the contour's covariance without the map
+    /// anchor term, so a common GNSS offset leaves it unchanged.
+    pub relative_horizontal_sigma_m: Option<f32>,
+    /// Call sources this update attributes to the entity (the call that
+    /// sang, plus calls re-pointed here after a perched-hop revert); a
+    /// later update naming the same source moves it.
+    pub attributed_call_sources: Vec<EntityCallSource>,
+}
+
+/// One localized source of a call: `cluster_index` 0 for an unlocalized call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EntityCallSource {
+    pub call_id: u64,
+    pub cluster_index: u16,
 }
 
 /// Host -> session (rides the event log): the preliminary bearing of a call

@@ -223,6 +223,9 @@ fn one_of_every_message() -> Vec<FieldMessage> {
                 east_north_up_m: [10.0, -4.0, 1.2],
                 position_standard_deviation_m: [0.3, 0.3, 0.8],
             }],
+            solved_session_ms: 61_000,
+            chirality_locked: false,
+            chirality_confidence: Some(0.97),
         }),
         FieldMessage::ClockModel(ClockModel {
             island_id: 1,
@@ -235,6 +238,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
                 rate_offset_ppm: 21.5,
                 offset_standard_deviation_samples: 0.4,
             }],
+            fitted_session_ms: 62_000,
         }),
         FieldMessage::BirdEntityUpdate(BirdEntityUpdate {
             bird_entity_id: 991,
@@ -247,6 +251,8 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             species_belief: species(),
             just_sang: true,
             last_heard_reference_sample_index: 2_000_100,
+            relative_horizontal_sigma_m: Some(0.8),
+            attributed_call_sources: vec![EntityCallSource { call_id: 77, cluster_index: 1 }],
         }),
         FieldMessage::QueuedDetectionUpload(QueuedDetectionUpload {
             node_id: NodeId(3),

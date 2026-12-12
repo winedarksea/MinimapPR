@@ -68,7 +68,12 @@ pub use error::FieldFfiError;
 ///    reports, tuning limits/validation, classifier chain functions, entity
 ///    position uncertainty (all additive within 6).
 /// 7: `report_gnss_fix`, `FieldSyncStatus.member_gnss_fixes`.
-pub const FIELD_FFI_SURFACE_VERSION: u32 = 7;
+/// 8: picture identity and contract: `bird_entity_id` on calls and
+///    detections (+ `FieldPictureCall.bird_entity_ids`), entity
+///    `relative_horizontal_sigma_m` (1σ, no anchor term), node clock
+///    health, `FieldSessionPicture.islands` (layout age, chirality, clock
+///    model age). Later additions of this review round stay within 8.
+pub const FIELD_FFI_SURFACE_VERSION: u32 = 8;
 
 /// Lets the shell verify the native library loaded and matches its bindings.
 #[uniffi::export]
