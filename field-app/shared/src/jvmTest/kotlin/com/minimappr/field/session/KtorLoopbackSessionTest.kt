@@ -89,7 +89,7 @@ class KtorLoopbackSessionTest {
         val joinerBridge = FieldSessionClassifierBridge(truthGradedFakeClassifier(robin), classifierConfiguration) { window, species ->
             joinerController.reportClassification(window, species)
         }
-        val server = KtorHostWebSocketServer(host.nodeId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
+        val server = KtorHostWebSocketServer(host.nodeId, host.sessionId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
         hostController = FieldSessionController(
             host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = true), tuning, configuration, server,
             world.playbackPort(0), { phones[0].localNs(trueNowNs()) }, classificationSink = hostBridge,
@@ -199,7 +199,7 @@ class KtorLoopbackSessionTest {
         val joinerMonotonicOffsetNs = 900 * secondNs
         val host = FieldSessionIdentity.newHost()
         val joiner = FieldSessionIdentity.newJoiner(expectedSessionId = null)
-        val server = KtorHostWebSocketServer(host.nodeId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
+        val server = KtorHostWebSocketServer(host.nodeId, host.sessionId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
         val hostController = FieldSessionController(
             host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = false), tuning, configuration, server,
             null, { trueNowNs() + hostMonotonicOffsetNs },

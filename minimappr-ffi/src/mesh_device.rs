@@ -107,8 +107,9 @@ pub(crate) struct DeviceState {
     pub next_probe_id: u32,
     pub last_probe_local_ns: Option<i64>,
     pub last_hello_local_ns: Option<i64>,
-    /// Joiner: a link came up and the host has not answered a Hello on it yet.
-    pub hello_unanswered_since_link_up: bool,
+    /// Joiner: Hellos sent since the last link-up that the host has not
+    /// answered yet; `None` once answered (`mesh_device_lan`).
+    pub unanswered_hellos_since_link_up: Option<u32>,
     pub next_emission_id: u64,
     pub absorbed_rounds_completed: u32,
     pub peer_board: PeerStatusBoard,
@@ -326,7 +327,7 @@ impl FieldMeshDevice {
             next_probe_id: 0,
             last_probe_local_ns: None,
             last_hello_local_ns: None,
-            hello_unanswered_since_link_up: false,
+            unanswered_hellos_since_link_up: None,
             next_emission_id: 0,
             absorbed_rounds_completed: 0,
             peer_board: PeerStatusBoard::default(),

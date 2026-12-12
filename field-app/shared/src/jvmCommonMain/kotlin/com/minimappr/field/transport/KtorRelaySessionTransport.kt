@@ -103,11 +103,11 @@ class KtorRelaySessionTransport(
         client = httpClient
         connectionJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
-                val refusedStatusCode = connectOnce(httpClient)
-                val closedEvents = if (refusedStatusCode == null) {
+                val refusal = connectOnce(httpClient)
+                val closedEvents = if (refusal == null) {
                     link.onSocketClosed(nowMilliseconds())
                 } else {
-                    link.onConnectRefused(refusedStatusCode.toUShort(), nowMilliseconds())
+                    link.onConnectRefused(refusal.httpStatusCode.toUShort(), refusal.responseBody, nowMilliseconds())
                 }
                 handleEvents(closedEvents)
                 while (isActive && !link.reconnectDue(nowMilliseconds())) {
@@ -197,8 +197,8 @@ class KtorRelaySessionTransport(
         client = null
     }
 
-    /** Returns the HTTP status of a refused upgrade, null for any other end of the socket. */
-    private suspend fun connectOnce(httpClient: HttpClient): Int? {
+    /** Returns the refusal of a refused upgrade, null for any other end of the socket. */
+    private suspend fun connectOnce(httpClient: HttpClient): RelayConnectRefusedException? {
         val url = baseUrl.webSocketUrl(relayConnectPathAndQuery(relaySessionName, roleToken, link.connectParameters()))
         try {
             httpClient.webSocket(urlString = url) {
@@ -220,12 +220,11 @@ class KtorRelaySessionTransport(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (refused: RelayConnectRefusedException) {
-            recordError("relay socket: ${refused.message}")
-            return refused.httpStatusCode
         } catch (failure: Exception) {
-            // DNS, reset, timeout: the link's backoff paces the retry.
             recordError("relay socket: ${failure.message ?: failure::class.simpleName}")
+            // A refused upgrade, possibly wrapped by the engine; anything else
+            // (DNS, reset, timeout) is paced by the link's backoff.
+            return relayConnectRefusalIn(failure)
         }
         return null
     }

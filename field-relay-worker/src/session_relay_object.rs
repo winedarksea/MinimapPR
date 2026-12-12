@@ -13,7 +13,7 @@ use minimappr_relay_wire::relay_http_api::{
     CONNECT_QUERY_PEER_ID, CONNECT_QUERY_RESUME_TOKEN, CONNECT_QUERY_ROLE_TOKEN,
 };
 use minimappr_relay_wire::{
-    decide_relay_delivery, ConnectionRefusalReason, FrameRejectionReason, RelayControlNotice, RelayDelivery,
+    decide_relay_delivery, ConnectionRefusalBody, ConnectionRefusalReason, CONNECTION_REFUSAL_HTTP_STATUS, FrameRejectionReason, RelayControlNotice, RelayDelivery,
     RelayFrameHeader, RelayRole, SessionUsageCounters, BROADCAST_PEER_ID,
 };
 use worker::*;
@@ -225,17 +225,11 @@ impl SessionRelayObject {
             .filter(|socket| !(rebinding && self.state.get_tags(socket).contains(&peer_tag)))
             .count();
         if live_socket_count as u32 >= config.limits.maximum_connections_per_session {
-            return Response::error("session connection cap reached", 429);
+            return refused_connect(ConnectionRefusalReason::SessionConnectionCapReached);
         }
         let mut usage = self.load_usage().await?;
-        match usage.try_admit_connection(!rebinding, &config.limits) {
-            Ok(()) => {}
-            Err(ConnectionRefusalReason::PeerBindingCapReached) => {
-                return Response::error("session peer binding cap reached", 429);
-            }
-            Err(ConnectionRefusalReason::SessionMessageCapReached) => {
-                return Response::error("session message cap reached", 429);
-            }
+        if let Err(reason) = usage.try_admit_connection(!rebinding, &config.limits) {
+            return refused_connect(reason);
         }
         *self.cached_usage.borrow_mut() = Some(usage);
         self.persist_usage().await?;
@@ -394,4 +388,11 @@ impl SessionRelayObject {
         }
         Ok(())
     }
+}
+
+/// A typed refusal (`ConnectionRefusalBody`): clients tell a lifetime cap
+/// from the live-socket cap by the reason, not by the status alone.
+fn refused_connect(reason: ConnectionRefusalReason) -> Result<Response> {
+    Ok(Response::from_json(&ConnectionRefusalBody::for_reason(reason))?
+        .with_status(CONNECTION_REFUSAL_HTTP_STATUS))
 }

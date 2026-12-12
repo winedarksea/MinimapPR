@@ -67,7 +67,7 @@ class FieldSessionTransportOpener(
     private fun openLanHost(): OpenedSessionTransport {
         onPreparationStep(SessionEntryPreparationStep.OPENING_LOCAL_SERVER, SessionTransportKind.LOCAL_WIFI)
         val identity = FieldSessionIdentity.newHost()
-        val server = KtorHostWebSocketServer(identity.nodeId, sessionConfiguration, diagnosticLog = diagnosticLog)
+        val server = KtorHostWebSocketServer(identity.nodeId, identity.sessionId, sessionConfiguration, diagnosticLog = diagnosticLog)
         return OpenedSessionTransport(identity, server, relayHost = null)
     }
 

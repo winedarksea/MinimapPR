@@ -167,6 +167,27 @@ class KtorRelaySessionTransportTest {
     }
 
     @Test
+    fun aBusyRelaysConnectRefusalIsAnOrdinaryReconnect() = runBlocking {
+        val host = harness.openHost()
+        relay.refuseConnectsAsBusy.set(true)
+        val reconnectsBefore = host.transport.state.value.reconnectAttempts
+        relay.dropPeerSocket(harness.hostIdentity.nodeId)
+        awaitCondition("the busy refusal is retried") { host.transport.state.value.reconnectAttempts > reconnectsBefore + 1 }
+        assertEquals(0, harness.hostListener.relaySessionCapReports.get(), "the live-socket cap frees up: never latched")
+        assertFalse(host.transport.state.value.relaySessionCapReached)
+        relay.refuseConnectsAsBusy.set(false)
+        awaitCondition("the host reconnects once the relay has room") { host.transport.state.value.socketWelcomed }
+    }
+
+    @Test
+    fun aRefusalWrappedByTheEngineIsStillFound() {
+        val refusal = RelayConnectRefusedException(429, "{}")
+        val wrapped = IllegalStateException("engine", java.io.IOException("okhttp", refusal))
+        assertEquals(refusal, relayConnectRefusalIn(wrapped))
+        assertEquals(null, relayConnectRefusalIn(IllegalStateException("no refusal")))
+    }
+
+    @Test
     fun healthCheckAnswersAgainstTheRelay() = runBlocking {
         val client = createJvmWebSocketHttpClient(com.minimappr.field.FieldSessionConfiguration())
         try {

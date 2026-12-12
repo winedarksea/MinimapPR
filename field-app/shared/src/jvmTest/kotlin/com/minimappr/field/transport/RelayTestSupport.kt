@@ -46,6 +46,23 @@ fun fieldFrameLanEnvelope(senderNodeId: UInt, recipientNodeId: UInt?, senderSequ
     return envelope
 }
 
+private const val LAN_KIND_HELLO: Byte = 2
+private const val SESSION_ID_BYTES = 16
+private const val HELLO_PROTOCOL_VERSION = 1L
+
+/** A LAN Hello as `lan_envelope.rs` encodes it (transport tests only read its routing). */
+fun helloLanEnvelope(senderNodeId: UInt, sessionId: ByteArray): ByteArray {
+    val envelope = ByteArray(LAN_ENVELOPE_HEADER_BYTES + SESSION_ID_BYTES + UInt.SIZE_BYTES + Short.SIZE_BYTES + 1)
+    envelope[0] = UNSEALED_LAN_ENVELOPE_VERSION
+    writeLittleEndian(envelope, 1, senderNodeId.toLong(), UInt.SIZE_BYTES)
+    writeLittleEndian(envelope, 5, BROADCAST_NODE_ID.toLong(), UInt.SIZE_BYTES)
+    envelope[LAN_ENVELOPE_HEADER_BYTES - 1] = LAN_KIND_HELLO
+    sessionId.copyInto(envelope, LAN_ENVELOPE_HEADER_BYTES)
+    writeLittleEndian(envelope, LAN_ENVELOPE_HEADER_BYTES + SESSION_ID_BYTES, senderNodeId.toLong(), UInt.SIZE_BYTES)
+    writeLittleEndian(envelope, LAN_ENVELOPE_HEADER_BYTES + SESSION_ID_BYTES + UInt.SIZE_BYTES, HELLO_PROTOCOL_VERSION, Short.SIZE_BYTES)
+    return envelope
+}
+
 fun lanEnvelopePayload(envelope: ByteArray): ByteArray = envelope.copyOfRange(LAN_ENVELOPE_HEADER_BYTES, envelope.size)
 
 private fun writeLittleEndian(target: ByteArray, offset: Int, value: Long, byteCount: Int) {

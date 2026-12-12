@@ -50,10 +50,6 @@ fn sends_hello(actions: &[FieldDeviceAction]) -> bool {
     sent_payloads(actions).iter().any(|(_, payload)| matches!(payload, LanPayload::Hello { .. }))
 }
 
-fn sends_clock_probe(actions: &[FieldDeviceAction]) -> bool {
-    sent_payloads(actions).iter().any(|(_, payload)| matches!(payload, LanPayload::ClockProbe { .. }))
-}
-
 /// A lossless star: every envelope either side sends reaches the other.
 fn deliver(to: &FieldMeshDevice, now_ns: i64, actions: Vec<FieldDeviceAction>) -> Vec<FieldDeviceAction> {
     let mut replies = Vec::new();
@@ -96,7 +92,6 @@ fn a_joiner_says_hello_again_after_its_link_drops_and_returns() {
     joiner.set_transport_link_up(now_ns, true);
     let first_tick_after_link_up = joiner.tick(now_ns);
     assert!(sends_hello(&first_tick_after_link_up), "a known host still gets a fresh Hello: {first_tick_after_link_up:?}");
-    assert!(!sends_clock_probe(&first_tick_after_link_up), "probes wait for the host to rebind the socket");
 
     // The host answers with a unicast Hello; the joiner then probes again.
     let host_answer = deliver(&host, now_ns, first_tick_after_link_up);
@@ -109,6 +104,60 @@ fn a_joiner_says_hello_again_after_its_link_drops_and_returns() {
     }
     assert!(!sends_hello(&joiner.tick(now_ns)), "Hello stops once answered");
     assert!(joiner.sync_status().clock_probe_exchanges_accepted > exchanges_before_rebind);
+}
+
+fn without_hellos(actions: Vec<FieldDeviceAction>) -> Vec<FieldDeviceAction> {
+    actions
+        .into_iter()
+        .filter(|action| match action {
+            FieldDeviceAction::SendEnvelope { envelope, .. } => !matches!(LanEnvelope::decode(envelope).expect("decodes").payload, LanPayload::Hello { .. }),
+            _ => true,
+        })
+        .collect()
+}
+
+#[test]
+fn an_unanswered_hello_backs_off_while_clock_probes_keep_flowing() {
+    let host = device(HOST_NODE_ID, FieldDeviceRole::Host, FieldSessionTransport::LocalNetwork);
+    let joiner = device(JOINER_NODE_ID, FieldDeviceRole::Joiner, FieldSessionTransport::LocalNetwork);
+    joiner.set_transport_link_up(0, true);
+    let mut now_ns = 0;
+    for _ in 0..STEPS_TO_ALIGN {
+        now_ns += STEP_NS;
+        step_pair(&host, &joiner, now_ns);
+    }
+    now_ns += STEP_NS;
+    joiner.set_transport_link_up(now_ns, false);
+    joiner.set_transport_link_up(now_ns, true);
+    let exchanges_before = joiner.sync_status().clock_probe_exchanges_accepted;
+
+    // A host that never answers this Hello (it restarted under another session).
+    const SIMULATED_SECONDS: i64 = 120;
+    let steps = SIMULATED_SECONDS * 1_000_000_000 / STEP_NS;
+    let mut hellos_sent = 0;
+    for _ in 0..steps {
+        now_ns += STEP_NS;
+        let joiner_out = joiner.tick(now_ns);
+        hellos_sent += sent_payloads(&joiner_out).iter().filter(|(_, payload)| matches!(payload, LanPayload::Hello { .. })).count();
+        let echoes = deliver(&host, now_ns, without_hellos(joiner_out));
+        deliver(&joiner, now_ns, echoes);
+        let _ = host.tick(now_ns);
+    }
+    // 5 at 1 s, then 2, 4, 8, 16, 32, 60 s...: about 10 in two minutes, not 120.
+    assert!(hellos_sent <= 12, "Hello backs off: {hellos_sent} in {SIMULATED_SECONDS} s");
+    assert!(hellos_sent >= 6, "Hello keeps retrying: {hellos_sent}");
+    assert!(joiner.sync_status().clock_probe_exchanges_accepted > exchanges_before, "probes keep the clock alive");
+}
+
+#[test]
+fn the_hello_retry_schedule_doubles_to_its_cap() {
+    let schedule = super::JoinerHelloRetrySchedule::DEFAULT;
+    let base = schedule.base_interval_ns;
+    assert_eq!(schedule.interval_after(0), base);
+    assert_eq!(schedule.interval_after(schedule.attempts_at_base_interval - 1), base);
+    assert_eq!(schedule.interval_after(schedule.attempts_at_base_interval), 2 * base);
+    assert_eq!(schedule.interval_after(schedule.attempts_at_base_interval + 1), 4 * base);
+    assert_eq!(schedule.interval_after(u32::MAX), schedule.maximum_interval_ns);
 }
 
 #[test]
