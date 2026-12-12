@@ -213,3 +213,69 @@ def test_dispatcher_localize_2d_forwards_node_position_std() -> None:
     assert np.trace(np.asarray(with_term.position_covariance_m2)) > np.trace(
         np.asarray(without_term.position_covariance_m2)
     ) + 1.0
+
+
+def _fake_run(*, success: bool, status: int, cost: float, x=(1.0, 2.0)):
+    from scipy.optimize import OptimizeResult
+
+    return OptimizeResult(success=success, status=status, cost=cost, x=np.asarray(x, dtype=np.float64))
+
+
+CONVERGED = {"success": True, "status": 1}
+OUT_OF_EVALUATIONS = {"success": False, "status": 0}
+FAILED = {"success": False, "status": -1}
+
+
+def _pick(centroid_run, other_runs, *, centroid_good_enough: bool):
+    from minimappr.core.planar_tdoa_initial_guesses import best_of_starts
+
+    runs = iter([centroid_run, *other_runs])
+    calls: list[np.ndarray] = []
+
+    def run_from(start):
+        calls.append(start)
+        return next(runs)
+
+    picked = best_of_starts(
+        run_from=run_from,
+        centroid_xy=np.zeros(2),
+        other_starts=[np.ones(2) * (index + 1) for index in range(len(other_runs))],
+        centroid_run_is_good_enough=lambda _result: centroid_good_enough,
+    )
+    return picked, len(calls)
+
+
+def test_out_of_evaluation_run_never_displaces_a_converged_centroid() -> None:
+    # Review defect: a lower-cost run that ran out of evaluations used to win,
+    # and the caller then raised "did not converge" on a reportable solve.
+    centroid = _fake_run(**CONVERGED, cost=1.0)
+    picked, _ = _pick(centroid, [_fake_run(**OUT_OF_EVALUATIONS, cost=0.5)], centroid_good_enough=False)
+    assert picked is centroid
+
+
+def test_converged_lower_cost_start_replaces_a_poor_centroid_fit() -> None:
+    better = _fake_run(**CONVERGED, cost=0.5)
+    picked, _ = _pick(_fake_run(**CONVERGED, cost=1.0), [better], centroid_good_enough=False)
+    assert picked is better
+
+
+def test_good_centroid_fit_skips_the_extra_starts() -> None:
+    centroid = _fake_run(**CONVERGED, cost=1.0)
+    picked, call_count = _pick(centroid, [_fake_run(**CONVERGED, cost=0.1)], centroid_good_enough=True)
+    assert picked is centroid and call_count == 1
+
+
+def test_centroid_out_of_evaluations_is_left_to_the_far_field_model() -> None:
+    centroid = _fake_run(**OUT_OF_EVALUATIONS, cost=1.0)
+    picked, call_count = _pick(centroid, [_fake_run(**CONVERGED, cost=0.1)], centroid_good_enough=False)
+    assert picked is centroid and call_count == 1
+
+
+def test_failed_centroid_takes_the_best_usable_start_converged_first() -> None:
+    converged = _fake_run(**CONVERGED, cost=2.0)
+    picked, _ = _pick(
+        _fake_run(**FAILED, cost=0.1),
+        [_fake_run(**OUT_OF_EVALUATIONS, cost=0.5), converged],
+        centroid_good_enough=False,
+    )
+    assert picked is converged

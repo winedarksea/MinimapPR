@@ -129,25 +129,54 @@ def run_is_usable(result) -> bool:
     )
 
 
+def _run_rank(result) -> tuple[int, float]:
+    """Converged runs outrank out-of-evaluation runs; then lower robust cost.
+
+    An out-of-evaluation run only stands when nothing converged, because the
+    caller raises on it unless the far-field model fits: letting it displace a
+    converged fix would turn a reportable solve into a dropped one.
+    """
+    if not run_is_usable(result):
+        return (2, float("inf"))
+    return (0 if result.success else 1, float(result.cost))
+
+
 def best_of_starts(
     *,
     run_from: Callable[[np.ndarray], object],
     centroid_xy: np.ndarray,
     other_starts: list[np.ndarray],
+    centroid_run_is_good_enough: Callable[[object], bool],
 ):
-    """Least-squares result with the lowest robust cost, centroid preferred on ties.
+    """Best least-squares run, the centroid's preferred unless clearly beaten.
 
-    ``run_from`` returns a scipy ``OptimizeResult``. Unusable runs from the
-    extra starts are skipped; when nothing is usable the centroid run is
-    returned so the caller's own failure checks apply.
+    The extra starts run only when the centroid run converged to a fit that
+    ``centroid_run_is_good_enough`` rejects (a local minimum), or failed
+    outright: they cost up to five more solves, which on every 2D-tier solve
+    made the planar solve ~8x slower (C6 timing).
+    ``run_from`` returns a scipy ``OptimizeResult``; when nothing is usable the
+    centroid run is returned so the caller's own failure checks apply.
     """
     centroid_result = run_from(centroid_xy)
-    centroid_cost = float(centroid_result.cost) if run_is_usable(centroid_result) else float("inf")
-    best_result, best_cost = centroid_result, centroid_cost
+    if run_is_usable(centroid_result) and (
+        not centroid_result.success or centroid_run_is_good_enough(centroid_result)
+    ):
+        # Out of evaluations means the cost still falls toward infinite range:
+        # every bearing start runs off the same way (measured), so only the
+        # caller's far-field model can settle it.
+        return centroid_result
+    centroid_rank = _run_rank(centroid_result)
+    best_result, best_rank = centroid_result, centroid_rank
     for start in other_starts:
         candidate = run_from(start)
-        if run_is_usable(candidate) and float(candidate.cost) < best_cost:
-            best_result, best_cost = candidate, float(candidate.cost)
-    if best_cost < centroid_cost * (1.0 - RELATIVE_COST_IMPROVEMENT_TO_REPLACE_CENTROID_START):
+        candidate_rank = _run_rank(candidate)
+        if candidate_rank < best_rank:
+            best_result, best_rank = candidate, candidate_rank
+    if best_result is centroid_result:
+        return centroid_result
+    if best_rank[0] < centroid_rank[0]:
+        return best_result
+    # Same class: replace only on a clear cost improvement.
+    if best_rank[1] < centroid_rank[1] * (1.0 - RELATIVE_COST_IMPROVEMENT_TO_REPLACE_CENTROID_START):
         return best_result
     return centroid_result

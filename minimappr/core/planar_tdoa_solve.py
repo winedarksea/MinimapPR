@@ -271,9 +271,19 @@ def solve_planar_tdoa(
             f_scale=sample_time_units_per_second,
         )
 
-    # The centroid alone stalls on mixed-clock solves (see planar_tdoa_initial_guesses).
+    timing_noise_std_s = curvature_evidence_timing_noise_std_seconds(
+        sample_time_std_s, model_selection.curvature_evidence_timing_floor_seconds
+    )
+
+    def fits_to_timing_noise(result) -> bool:
+        # The same noise level the far-field guard judges curvature against.
+        fitted_residual_s = weighted_residuals(at_fixed_height(result.x))
+        return float(np.sqrt(np.mean(np.square(fitted_residual_s)))) <= timing_noise_std_s
+
+    # Extra starts when the centroid run stalls or fits poorly (see planar_tdoa_initial_guesses).
     solved = best_of_starts(
         run_from=solve_from,
+        centroid_run_is_good_enough=fits_to_timing_noise,
         centroid_xy=centroid[:2],
         other_starts=planar_initial_guesses(
             centroid_xy=centroid[:2],
@@ -300,9 +310,6 @@ def solve_planar_tdoa(
     rmse_s = float(np.sqrt(np.mean(np.square(residual))))
     min_position_std_m = minimum_position_std_m(sound_speed_mps, sample_rate_hz, interpolation_factor)
 
-    timing_noise_std_s = curvature_evidence_timing_noise_std_seconds(
-        sample_time_std_s, model_selection.curvature_evidence_timing_floor_seconds
-    )
     far_field_alternative = far_field_alternative_if_curvature_unsupported(
         centroid_m=centroid_at_solve_height,
         near_field_position_m=position,
