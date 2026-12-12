@@ -258,10 +258,15 @@ pub fn localize_onset_clusters_traced(
         trace.clusters = clusters.iter().map(ClusterSummary::from_cluster).collect();
     }
     let frame_count = frames.len();
+    let sensor_node_ids: BTreeMap<String, String> = nodes
+        .iter()
+        .flat_map(|(node, members)| members.iter().map(move |sensor| (sensor.clone(), node.clone())))
+        .collect();
     let context = WindowContext {
         input,
         config,
         frames,
+        sensor_node_ids,
         nodes,
         node_centroids,
         histories,

@@ -197,7 +197,39 @@ async def test_single_array_asymptotic_cone_is_eligible_for_bearing_fusion(tmp_p
         )
     assert branch.localization_method == "multi_node_bearing_triangulation"
     assert float(np.linalg.norm(np.asarray(branch.localization_position_m) - source)) / 200.0 < 0.15
+    # Fusion cannot lift capped cones past what their agreement earns: noisy-OR of
+    # two 0.20 cones is 0.36 (reaching 0.95 would take ~14 agreeing arrays).
+    two_cone_ceiling = 1.0 - (1.0 - UNOBSERVABLE_CONFIDENCE_CAP) ** 2
+    assert UNOBSERVABLE_CONFIDENCE_CAP < branch.localization_confidence <= two_cone_ceiling + 1e-9
     await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_disagreeing_asymptotic_cones_fuse_below_agreeing_ones(tmp_path) -> None:
+    """Fused confidence of bearing-only cones tracks their geometric agreement."""
+    ca, cb = np.array([0.0, 0.0, 0.0]), np.array([30.0, 0.0, 0.0])
+    event_ns = 1_739_950_000_000_000_000
+    confidences = {}
+    for label, z_offset_m in (("agree", 0.0), ("skew", 8.0)):
+        settings = _fusion_settings(tmp_path / label)
+        storage = Storage(settings.db_path)
+        await storage.initialize()
+        fusion = _make_fusion_node(settings, storage)
+        branch = None
+        for node_id, centroid, target, offset_ns in (
+            ("node-a", ca, np.array([15.0, 200.0, 0.0]), 0),
+            ("node-b", cb, np.array([15.0, 200.0, z_offset_m]), 100_000_000),
+        ):
+            cone = _cone_branch(target, centroid, confidence=UNOBSERVABLE_CONFIDENCE_CAP)
+            cone.localization_range_projection_mode = RANGE_ASYMPTOTIC
+            branch = await fusion._maybe_fuse_multi_node_bearing(
+                cone, node_id=node_id, contributing_centroid_m=centroid,
+                event_time_ns=event_ns + offset_ns, sound_speed_mps=343.0,
+            )
+        await storage.close()
+        assert branch.localization_method == "multi_node_bearing_triangulation"
+        confidences[label] = branch.localization_confidence
+    assert confidences["skew"] < confidences["agree"]
 
 
 def _track(position, variance_m2: float) -> TrackState:
@@ -327,3 +359,77 @@ def test_sidecar_range_lower_bound_reaches_detection_features(wire_value, expect
     gating = SimpleNamespace(rejected_out_of_range=False, rejected_low_quality_reason=None)
     features = rust_render_features(request, gating, SimpleNamespace(rejected_reason=None))
     assert features.get(RANGE_LOWER_BOUND_FEATURE_KEY) == expected
+
+
+def test_render_resolve_from_rust_tdoas_keeps_network_membership():
+    """Default render re-solve (python_cartesian): two tetras 0.3 m apart, 400 m source.
+
+    With the provenance membership the far fix is the network's bearing_projected
+    point; without it the same solve reads as one array (bearing_only)."""
+    from minimappr.core.rust_tdoa_solve import solve_localization_from_rust_tdoas
+
+    positions = {**_tetra("a", (0.0, 0.0, 1.0)), **_tetra("b", (0.3, 0.0, 1.0))}
+    ordered = sorted(positions)
+    source = np.array([240.0, 320.0, 5.0])
+    pair_tdoas = [
+        {
+            "ch_a": index_a,
+            "ch_b": index_b,
+            "lag_seconds": float(
+                (np.linalg.norm(source - positions[ordered[index_b]]) - np.linalg.norm(source - positions[ordered[index_a]]))
+                / SOUND_SPEED_MPS
+            ),
+            "confidence": 0.9,
+        }
+        for index_a, index_b in itertools.combinations(range(len(ordered)), 2)
+    ]
+    common = dict(
+        sensor_positions=positions, ordered_sensor_ids=ordered, pair_tdoas=pair_tdoas, steering_direction=None,
+        sound_speed_mps=SOUND_SPEED_MPS, sample_rate_hz=SAMPLE_RATE_HZ, interpolation_factor=INTERPOLATION_FACTOR,
+        far_field_default_range_m=50.0,
+    )
+    network = solve_localization_from_rust_tdoas(
+        **common, sensor_node_ids={sensor_id: sensor_id.split(":")[0] for sensor_id in ordered}
+    )
+    lone = solve_localization_from_rust_tdoas(**common)
+    assert network is not None and lone is not None
+    assert lone.range_projection_mode == RANGE_ASYMPTOTIC
+    assert lone.confidence <= UNOBSERVABLE_CONFIDENCE_CAP
+    assert network.range_projection_mode == RANGE_BEARING_PROJECTED
+    assert network.confidence > UNOBSERVABLE_CONFIDENCE_CAP
+
+
+def test_snapshot_resolver_passes_provenance_membership(monkeypatch):
+    from minimappr.core import localized_handoff_solution
+    from tests.test_localized_handoff_geometry_and_solve import (
+        ARRIVAL_ORDERS,
+        SITE_FRAME_ID,
+        SOURCE_POSITION_M,
+        _request,
+        _resolve,
+        _solution_host,
+    )
+    from tests.localization_solve_manifest_fixtures import (
+        mixed_cluster_solve_localization_payload,
+        planar_node_payload,
+    )
+
+    reporter = planar_node_payload()
+    localization = mixed_cluster_solve_localization_payload(
+        arrival_order=ARRIVAL_ORDERS["planar_first"], source_position_m=SOURCE_POSITION_M, frame_id=SITE_FRAME_ID,
+        reporting_node_id=reporter["id"], sidecar_position_m=(0.0, 0.0, 0.0),
+    )
+    request = _request(localization, reporter_payload=reporter)
+    captured = {}
+
+    def _capture(host, payload, **kwargs):
+        captured.update(kwargs)
+        return None
+
+    monkeypatch.setattr(localized_handoff_solution, "python_cartesian_estimate_from_rust_tdoas", _capture)
+    localized_handoff_solution.SnapshotGeometrySolutionResolver(_solution_host("python_cartesian")).resolve_handoff_solution(
+        payload=request, geometry=_resolve(request), reporting_modality="localized"
+    )
+    expected = {sensor.sensor_id: sensor.node_id for sensor in request.localization_solve.provenance.sensors}
+    assert captured["sensor_node_ids"] == expected
+    assert len(set(expected.values())) == 2

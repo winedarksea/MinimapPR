@@ -52,6 +52,7 @@ class SnapshotGeometrySolutionResolver:
         steering_direction = payload.localization_steering_direction
         if steering_direction is not None and geometry.solve_frame_to_site is not None:
             steering_direction = geometry.solve_frame_to_site.direction(steering_direction)
+        sensor_node_ids = {sensor.sensor_id: sensor.node_id for sensor in solve.provenance.sensors}
         resolved = python_cartesian_estimate_from_rust_tdoas(
             self._host,
             payload,
@@ -69,9 +70,10 @@ class SnapshotGeometrySolutionResolver:
             ],
             steering_direction=steering_direction,
             node_position_uncertainty=NodePositionUncertainty.from_sensor_position_std(
-                sensor_node_ids={sensor.sensor_id: sensor.node_id for sensor in solve.provenance.sensors},
+                sensor_node_ids=sensor_node_ids,
                 sensor_position_std_m={sensor.sensor_id: sensor.position_std_m for sensor in solve.provenance.sensors},
             ),
+            sensor_node_ids=sensor_node_ids,
         )
         return sidecar_estimate if resolved is None else resolved
 

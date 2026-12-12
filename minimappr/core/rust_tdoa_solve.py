@@ -21,6 +21,8 @@ used to turn a mis-mapped cluster solve into a plausible wrong position.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 
 from minimappr.core.cartesian_tdoa import (
@@ -164,6 +166,7 @@ def solve_localization_from_rust_tdoas(
     node_position_uncertainty: NodePositionUncertainty | None = None,
     curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+    sensor_node_ids: Mapping[str, str] | None = None,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
 
@@ -176,6 +179,10 @@ def solve_localization_from_rust_tdoas(
 
     ``node_position_uncertainty`` (the solve's stated node position accuracies)
     widens the covariance the way the sidecar widens its SRP covariance.
+
+    ``sensor_node_ids`` (the solve's sensor -> node membership) decides whether an
+    unobservable-range far field is one array's bearing_only fix or a network's
+    bearing_projected one; ``None`` means one array.
     """
     sensor_count = len(ordered_sensor_ids)
     _require_complete_sensor_map(
@@ -229,6 +236,7 @@ def solve_localization_from_rust_tdoas(
             node_position_uncertainty=node_position_uncertainty,
             curvature_evidence_timing_floor_seconds=curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=minimum_near_field_range_apertures,
+            sensor_node_ids=sensor_node_ids,
             **(
                 {"bearing_observed_obs_floor": bearing_observed_obs_floor}
                 if bearing_observed_obs_floor is not None

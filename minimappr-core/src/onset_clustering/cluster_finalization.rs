@@ -27,6 +27,7 @@ pub(super) struct WindowContext<'window> {
     pub(super) config: &'window OnsetClusteringConfig,
     pub(super) frames: BTreeMap<usize, OnsetFrame>,
     pub(super) nodes: BTreeMap<String, Vec<String>>,
+    pub(super) sensor_node_ids: BTreeMap<String, String>,
     pub(super) node_centroids: BTreeMap<String, Point3>,
     pub(super) histories: BTreeMap<String, SubbandHistory>,
     pub(super) grid: CandidateGrid,
@@ -59,6 +60,7 @@ pub(super) fn finalize_cluster(
     let geometry = ClusterGeometry {
         frames: &context.frames,
         sensor_positions: &input.sensor_positions_m,
+        sensor_node_ids: &context.sensor_node_ids,
         sound_speed_mps: input.sound_speed_mps,
     };
     let minimum_std_m = input.sound_speed_mps
@@ -70,7 +72,6 @@ pub(super) fn finalize_cluster(
         &RefinementSettings {
             centroid_m: grid.centroid_m,
             seed_is_bearing_only: bearing_only,
-            seed_spans_single_array: context.node_centroids.len() <= 1,
             sample_rate_hz: input.sample_rate_hz,
             interpolation_factor: input.interpolation_factor,
             far_field_default_range_m: input.far_field_default_range_m,

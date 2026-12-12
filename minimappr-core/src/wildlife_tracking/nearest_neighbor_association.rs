@@ -34,7 +34,9 @@ pub struct NearestNeighborAssociationConfig {
     /// Server `association_gate_scales_with_covariance_enabled`: the physical
     /// radius may grow past `max_gate_m` to `sqrt(chi2_gate)` x the combined
     /// covariance's major-axis std, so a wide far fix is judged by the χ² test
-    /// rather than split off by the fixed cut. Default off.
+    /// rather than split off by the fixed cut. Default off. Set from Settings
+    /// by the wildlife pipeline oracle (parity); the field-mode mesh host has
+    /// no tracker Settings path yet, so it always runs with the default.
     pub gate_scales_with_covariance: bool,
 }
 

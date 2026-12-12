@@ -12,6 +12,7 @@ otherwise jump to a different basin than the one the cluster voted for.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -19,7 +20,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
-from minimappr.core.far_field_bearing_cone import far_field_bearing_mode
+from minimappr.core.far_field_bearing_cone import far_field_bearing_mode, solve_spans_single_array
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_uncertainty import (
     covariance_from_jacobian,
@@ -214,7 +215,7 @@ def refine_cluster_position(
     seed_position_m: np.ndarray,
     centroid_m: np.ndarray,
     seed_is_bearing_only: bool,
-    seed_spans_single_array: bool,
+    sensor_node_ids: Mapping[str, str],
     sound_speed_mps: float,
     sample_rate_hz: int,
     interpolation_factor: int,
@@ -233,7 +234,8 @@ def refine_cluster_position(
     )
     involved = sorted({m.sensor_a for m in measurements} | {m.sensor_b for m in measurements})
     seed_result = _seed_only_result(
-        seed_position_m, cluster, centroid_m, seed_is_bearing_only, seed_spans_single_array, reference_sensor,
+        seed_position_m, cluster, centroid_m, seed_is_bearing_only, solve_spans_single_array(sensor_node_ids, sensor_node_ids),
+        reference_sensor,
         minimum_position_std_m,
     )
     if len(measurements) < 3 or reference_sensor not in involved:
@@ -255,7 +257,7 @@ def refine_cluster_position(
             interpolation_factor=interpolation_factor,
             far_field_default_range_m=far_field_default_range_m,
             compact_array_guard=compact_array_guard,
-            spans_single_array=seed_spans_single_array,
+            sensor_node_ids={sensor_id: sensor_node_ids.get(sensor_id, sensor_id) for sensor_id in involved},
         )
     else:
         refined = _refine_position_from_seed(
@@ -293,11 +295,11 @@ def _refine_bearing_with_cartesian_solver(
     interpolation_factor,
     far_field_default_range_m,
     compact_array_guard: CompactArrayGuardSettings,
-    spans_single_array: bool,
+    sensor_node_ids: Mapping[str, str],
 ) -> RefinedClusterPosition | None:
     """Compact layout: the solver's bearing (range unobservable) at the far-field
-    default range. The solver only asks whether the sensors span one node, so
-    several co-located nodes are passed as one node per sensor."""
+    default range. Membership decides single array (bearing_only) vs network
+    (bearing_projected), as in ``far_field_bearing_mode``."""
     try:
         solve = solve_cartesian_tdoa(
             sensor_positions={sensor_id: sensor_positions[sensor_id] for sensor_id in involved},
@@ -310,7 +312,7 @@ def _refine_bearing_with_cartesian_solver(
             far_field_initial_range_m=far_field_default_range_m,
             curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
-            sensor_node_ids=None if spans_single_array else {sensor_id: sensor_id for sensor_id in involved},
+            sensor_node_ids=dict(sensor_node_ids),
         )
     except (ValueError, np.linalg.LinAlgError):
         return None

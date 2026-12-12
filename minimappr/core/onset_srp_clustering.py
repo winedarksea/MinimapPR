@@ -385,7 +385,7 @@ def _finalize_cluster(
         seed_position_m=seed,
         centroid_m=grid.centroid_m,
         seed_is_bearing_only=bearing_only,
-        seed_spans_single_array=len(nodes) <= 1,
+        sensor_node_ids={sensor_id: node for node, members in nodes.items() for sensor_id in members},
         sound_speed_mps=sound_speed_mps,
         sample_rate_hz=sample_rate_hz,
         interpolation_factor=interpolation_factor,

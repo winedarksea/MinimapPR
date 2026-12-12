@@ -11,6 +11,7 @@ code they replaced, including when tests monkeypatch those helpers.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -100,6 +101,8 @@ def resolve_default_handoff_estimate(
         sensor_positions=geometry.ordered_pair_sensor_positions(),
         pair_tdoas=payload.localization_pair_tdoas,
         steering_direction=payload.localization_steering_direction,
+        # Legacy (provenance-free) renders index the reporting node's registry
+        # sensors only, so the solve is one array: membership stays None.
     )
     return estimate if solved is None else solved
 
@@ -150,6 +153,7 @@ def python_cartesian_estimate_from_rust_tdoas(
     pair_tdoas: list[dict],
     steering_direction: tuple[float, float, float] | None,
     node_position_uncertainty: "NodePositionUncertainty | None" = None,
+    sensor_node_ids: Mapping[str, str] | None = None,
 ) -> HandoffLocalizationEstimate | None:
     """Python Cartesian solve of the sidecar's pair TDOAs; ``None`` when unsolvable.
 
@@ -190,6 +194,7 @@ def python_cartesian_estimate_from_rust_tdoas(
         node_position_uncertainty=node_position_uncertainty,
         curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
         minimum_near_field_range_apertures=cfg.localization_compact_array_minimum_near_field_range_apertures,
+        sensor_node_ids=sensor_node_ids,
     )
     if solved is None:
         host._metrics.localization_single_node_python_fallback_count += 1

@@ -69,6 +69,17 @@ pub struct RefinedClusterPosition {
     pub refined_by_least_squares: bool,
 }
 
+/// Python `solve_spans_single_array`: a sensor missing from the map is its own node.
+fn spans_single_array<'a>(
+    sensor_ids: impl Iterator<Item = &'a String>,
+    sensor_node_ids: &BTreeMap<String, String>,
+) -> bool {
+    let nodes: std::collections::BTreeSet<&String> = sensor_ids
+        .map(|id| sensor_node_ids.get(id).unwrap_or(id))
+        .collect();
+    nodes.len() <= 1
+}
+
 fn seed_only_result(
     seed_m: &Point3,
     cluster: &OnsetCluster,
@@ -134,8 +145,6 @@ fn seed_only_result(
 pub struct RefinementSettings {
     pub centroid_m: Point3,
     pub seed_is_bearing_only: bool,
-    /// Every sensor sits on one node (Python `seed_spans_single_array`).
-    pub seed_spans_single_array: bool,
     pub sample_rate_hz: u32,
     pub interpolation_factor: usize,
     pub far_field_default_range_m: f64,
@@ -190,7 +199,7 @@ pub fn refine_cluster_position(
         seed_m,
         cluster,
         settings.seed_is_bearing_only,
-        settings.seed_spans_single_array,
+        spans_single_array(geometry.sensor_node_ids.keys(), geometry.sensor_node_ids),
         &reference_sensor,
         settings.minimum_position_std_m,
     );
@@ -259,11 +268,16 @@ fn refine_bearing_with_cartesian_solver(
     );
     request.far_field_initial_range_m = settings.far_field_default_range_m;
     request.compact_array_guard = settings.compact_array_guard;
-    // The solver only asks whether the sensors span one node, so several
-    // co-located nodes are passed as one node per sensor.
-    if !settings.seed_spans_single_array {
-        request.sensor_node_ids = Some(involved.iter().map(|id| (id.clone(), id.clone())).collect());
-    }
+    // Membership decides single array (bearing_only) vs network (bearing_projected).
+    request.sensor_node_ids = Some(
+        involved
+            .iter()
+            .map(|id| {
+                let node = geometry.sensor_node_ids.get(id).cloned().unwrap_or_else(|| id.clone());
+                (id.clone(), node)
+            })
+            .collect(),
+    );
     let solve = solve_cartesian_tdoa(&request).ok()?;
     let centroid = Vector3::new(
         settings.centroid_m[0],

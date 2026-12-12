@@ -170,9 +170,12 @@ def _gap(base: str, detail: str) -> str:
 
 KNOWN_PIPELINE_GAPS: dict[str, str] = {
     # -- diagonal --
-    # "10m-four_node_spread-ntp_timed-gps" passes since C7 (2026-12-12): tetra-d
-    # stores a 3-D fix 0.5 m off; tetra-a's single-array fix is range_asymptotic
-    # and is scored as a bearing, not as a placed point.
+    # "10m-four_node_spread-ntp_timed-gps" passes on integ-wave3a (C1/C6), not
+    # because of C7's demotion: with the demotion undone it still passes 3/3.
+    # A nearer tetra (b or d) stores a range_refined 3-D fix ~0.5 m off. Observed
+    # 6/7 passes after the 2026-12-12 main merge; the one failure stored only
+    # tetra-a's far-field bearing as event-scoped (diagonal cells cannot be
+    # listed in KNOWN_FLAKY_CELLS, so it is not marked).
     "1000m-four_node_spread-gps_locked-gps": _gap(
         _SPREAD_FAR_FIELD,
         "bearing right (0.03 deg) but 458 m short; stated angular std 0.01 deg vs 0.77 deg elevation error "
