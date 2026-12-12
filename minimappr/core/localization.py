@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.core import gcc_phat_quality
+from minimappr.core.gcc_phat_upsampling import upsampled_circular_correlation
+from minimappr.core.pair_search_window import CrossNodeClockSearchMargin, pair_search_max_tau_seconds
 from minimappr.core.localization_band_policy import (
     LocalizationBandPolicy,
     normalize_band_hz,
@@ -192,7 +194,7 @@ def gcc_phat(
         # bin, so split it across its two mirror bins as Rust
         # ``zero_pad_hermitian_spectrum`` does (else it counts twice).
         whitened[-1] *= 0.5
-    circular_correlation = np.fft.irfft(whitened, n=interp * n)
+    circular_correlation = upsampled_circular_correlation(whitened, n, interp)
     circular_magnitudes = np.abs(circular_correlation)
     # On a narrowband pair the negative lobe half a period from the true lag is
     # as tall as the peak; for f > c / (4 d) it falls inside +/- d / c, so a
@@ -256,9 +258,10 @@ class LocalizationEngine:
     far_field_default_range_m: float = 50.0
     # Bounds the radial range search (radial_range_refinement.py); None = unbounded.
     far_field_max_range_m: float | None = None
-    # Phase 5: cross-node TDOA. When set, cross-node pairs correlate over the wider
-    # tau ceiling. None → tier-c disabled.
-    cross_node_max_tau_s: float | None = None
+    # Phase 5: cross-node TDOA. When set, cross-node pairs search their own
+    # baseline / c plus this clock margin, past the same-node max_tau_s.
+    # None → tier-c disabled (cross-node pairs held to max_tau_s).
+    cross_node_search: CrossNodeClockSearchMargin | None = None
     # obs_factor floor for bearing-observed solves (see cartesian_tdoa.py
     # BEARING_OBSERVED_OBS_FACTOR_FLOOR). 0.0 = legacy confidence crushing.
     bearing_observed_obs_floor: float = 1.0
@@ -342,7 +345,7 @@ class LocalizationEngine:
             sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
             gcc_phat_function=gcc_phat,
             sensor_node_ids=sensor_node_ids,
-            cross_node_max_tau_s=self.cross_node_max_tau_s,
+            cross_node_search=self.cross_node_search,
             stats=pair_stats,
             pair_front_ends=pair_front_ends,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
@@ -513,9 +516,10 @@ class LocalizationEngine:
             if sensor_pair_coverage is not None and not sensor_pair_coverage.admits_pair(sensor_id, reference_sensor):
                 pair_stats.pairs_coverage_excluded += 1
                 continue
-            # Phase 5 (mirrors measure_pair_tdoas): a pair spanning two nodes may
-            # correlate over the wider cross-node tau ceiling. Its clock
-            # uncertainty lowers its weight; clock class never drops it (P9).
+            # Phase 5 (mirrors measure_pair_tdoas): a pair spanning two nodes
+            # searches past max_tau_s to its baseline / c plus a clock margin.
+            # Its clock uncertainty also lowers its weight; clock class never
+            # drops it (P9).
             is_cross_node = sensors_spanning_two_nodes(sensor_id, reference_sensor, sensor_node_ids)
             timing_uncertainty_s = pair_timing_uncertainty_seconds(
                 sensor_id,
@@ -526,14 +530,23 @@ class LocalizationEngine:
             # Every pair searches no wider than its own baseline / c + 1 sample
             # (mirrors measure_pair_tdoas and Rust `pair_max_tau_s`). Without
             # this a 5 cm same-node pair searched the ±20 ms global ceiling and
-            # reported physically impossible 0.2–19 ms TDOAs live.
-            pair_physical_max_tau_s = float(
-                np.linalg.norm(np.asarray(sensor_positions[sensor_id], dtype=np.float64) - np.asarray(ref_pos, dtype=np.float64))
-            ) / speed_of_sound_mps(temperature_c, humidity_fraction) + 1.0 / sample_rate_hz
-            effective_max_tau_s = self.max_tau_s
-            if is_cross_node and self.cross_node_max_tau_s is not None:
-                effective_max_tau_s = max(self.max_tau_s, float(self.cross_node_max_tau_s), pair_physical_max_tau_s)
-            effective_max_tau_s = min(effective_max_tau_s, max(pair_physical_max_tau_s, 1.0 / sample_rate_hz))
+            # reported physically impossible 0.2–19 ms TDOAs live. A cross-node
+            # pair also searches its clocks' margin (core/pair_search_window.py).
+            pair_window_max_tau_s = pair_search_max_tau_seconds(
+                baseline_m=float(
+                    np.linalg.norm(
+                        np.asarray(sensor_positions[sensor_id], dtype=np.float64) - np.asarray(ref_pos, dtype=np.float64)
+                    )
+                ),
+                sound_speed_mps=speed_of_sound_mps(temperature_c, humidity_fraction),
+                sample_rate_hz=sample_rate_hz,
+                pair_clock_uncertainty_seconds=timing_uncertainty_s,
+                clock_margin=self.cross_node_search if is_cross_node else None,
+            )
+            if is_cross_node and self.cross_node_search is not None:
+                effective_max_tau_s = pair_window_max_tau_s
+            else:
+                effective_max_tau_s = min(self.max_tau_s, pair_window_max_tau_s)
             if pair_front_ends is not None and not pair_front_ends.pair_has_valid_band(sensor_id, reference_sensor):
                 continue
             front_end = pair_front_ends.pair_front_end(sensor_id, reference_sensor) if pair_front_ends else None

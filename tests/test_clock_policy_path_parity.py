@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.config import Settings
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.cluster_registry import ClusterRegistry
@@ -167,7 +168,7 @@ async def test_same_pair_set_gets_the_same_weights_on_both_paths(cluster_declare
         sensor_timing_uncertainty_seconds=await _registry_sensor_uncertainty(cluster_declared_sync_grade),
         gcc_phat_function=exact_gcc_phat,
         sensor_node_ids=node_ids,
-        cross_node_max_tau_s=0.35,
+        cross_node_search=CrossNodeClockSearchMargin(),
     )
     rust_handoff, _ = pair_measurements_from_rust_tdoas(
         ordered_sensor_ids=ordered_sensor_ids,

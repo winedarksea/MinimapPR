@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.config import Settings
 from minimappr.core import onset_srp_clustering as onset_module
 from minimappr.core.cross_node_timing_trust import (
@@ -200,7 +201,7 @@ def _measure(positions, windows, node_ids, untrusted):
         sensor_timing_uncertainty_seconds=None,
         gcc_phat_function=gcc_phat,
         sensor_node_ids=node_ids,
-        cross_node_max_tau_s=0.35,
+        cross_node_search=CrossNodeClockSearchMargin(),
         stats=stats,
         cross_node_untrusted_sensor_ids=untrusted,
     )
@@ -226,7 +227,7 @@ def test_measured_pairs_drop_the_untrusted_nodes_cross_pairs_and_keep_its_own() 
 def test_engine_3d_and_2d_solves_report_excluded_pairs() -> None:
     positions, windows, node_ids = _two_tetra_scene(29)
     untrusted = _node_b_sensors(node_ids)
-    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_max_tau_s=0.35)
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_search=CrossNodeClockSearchMargin())
 
     solved_3d = engine.localize(
         positions, windows, SAMPLE_RATE_HZ, 20.0, 0.5,
@@ -263,7 +264,7 @@ def test_2d_reference_comes_from_the_trusted_group_when_the_loudest_sensor_is_un
     windows = {
         sid: (window * loudest_node_gain if node_ids[sid] == "node-b" else window) for sid, window in windows.items()
     }
-    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_max_tau_s=0.35)
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_search=CrossNodeClockSearchMargin())
     healthy = engine.localize_2d(positions, windows, SAMPLE_RATE_HZ, 20.0, 0.5, sensor_node_ids=node_ids)
     gated = engine.localize_2d(
         positions, windows, SAMPLE_RATE_HZ, 20.0, 0.5,
