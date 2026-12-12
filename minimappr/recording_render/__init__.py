@@ -17,18 +17,16 @@ Split out of the former ``core/iamf_pipeline.py``. Module map:
 - ``object_recording_session_render`` — extraction -> exports -> manifest for one render
 - ``rendered_object_scene``    — bed + listener-timeline objects every export reads
 - ``object_recording_exports`` — isolated exports (stems, trajectories, ADM, AmbiX, IAMF, raw)
+- ``recording_visual_export``  — COP-style visual MP4 of the scene (the ``visual`` download)
 - ``adm_scene_export``         — ADM BWF of the scene (merged trajectory blocks)
 - ``third_order_scene_export`` — third-order AmbiX / IAMF / IAMF-in-MP4
 - ``session_manifest_builder`` — R12 manifest from one render
 - ``trajectory_geometry``      — waypoint interpolation, rate scaling, polar coords
-- ``sidecar_render_client``    — Rust sidecar HTTP render/encode endpoints
+- ``sidecar_render_client``    — Rust sidecar HTTP ambisonics render endpoint
 - ``ambisonic_bed``            — A-to-B bed encode (ambisonics-only render)
-- ``cluster_render``           — FOA-bed vs N-mono cluster render selection
 - ``sensor_identifiers``       — ``node:chN`` sensor id parsing
 - ``sample_conform``           — resampling, duration conform, encode headroom
-- ``video_duration_probe``     — ffprobe video duration -> target sample count
 - ``loudness``                 — BS.1770-4 loudness / true peak
-- ``ffmpeg_iamf``              — ffmpeg IAMF encode, stream-group probe, MP4 mux
 - ``ambix_review_mux``         — AmbiX -> AAC review MP4 mux
 - ``artifacts``                — move finals into the artifact dir + DB registration
 - ``wav_io``                   — PCM16 WAV read/write

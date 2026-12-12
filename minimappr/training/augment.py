@@ -59,8 +59,12 @@ def synthesize_ambient_windows(
     """Yield ``(variant_key, waveform)`` deterministic synthetic AMBIENT windows.
 
     Rotates over the four profiles (white/brown weighted twice per the reference
-    quota). ``variant_key`` is self-describing (``synth-{profile}-{index}``) so it
-    can seed a stable embedding cache key.
+    quota). ``variant_key`` is the embedding cache key of the window, so it names
+    everything the waveform depends on: one RNG stream (``seed``) is consumed
+    window after window, so window ``index`` depends on the seed, the window
+    length in samples, the sample rate (band-pass) and its index
+    (``synth-{profile}-s{seed}-n{samples}-r{rate}-{index}``).
+    A key without seed and length served a different run's cached embedding.
     """
     if count <= 0:
         return
@@ -76,7 +80,7 @@ def synthesize_ambient_windows(
     for index in range(count):
         profile, generator = generators[index % len(generators)]
         wave = _clip_float32(generator(rng, window_size, sample_rate))
-        yield f"synth-{profile}-{index}", wave
+        yield f"synth-{profile}-s{seed}-n{window_size}-r{sample_rate}-{index}", wave
 
 
 def _band_limited_white_brown_window(rng, window_size, sample_rate):

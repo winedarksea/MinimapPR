@@ -1368,6 +1368,23 @@ async def _shutdown_managed_ingest_sidecar(
     )
 
 
+# Bound on every lifespan stop step (sidecar drain, background tasks, storage).
+_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS = 15.0
+
+
+async def _stop_ingest_sidecar_after_failed_startup(
+    sidecar_state: _SidecarState,
+    sidecar_supervision_task: asyncio.Task | None,
+) -> None:
+    # Force-kill on timeout: a half-started process must not keep the sidecar port.
+    await _shutdown_managed_ingest_sidecar(
+        sidecar_state,
+        sidecar_supervision_task,
+        force_kill_on_timeout=True,
+        shutdown_timeout_seconds=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS,
+    )
+
+
 @asynccontextmanager
 async def _api_only_lifespan(app: FastAPI, settings: Settings):
     """Initialize the API/UI process without DSP, classifiers, or live ingest."""
@@ -1413,37 +1430,42 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
         settings,
         startup_failure_log_message="Ingest sidecar startup failed in API role",
     )
+    try:
+        registry = NodeRegistry(coordinate_frame=common_live_runtime_services.coordinate_frame)
+        await registry.load_overrides(await storage.list_node_overrides())
 
-    registry = NodeRegistry(coordinate_frame=common_live_runtime_services.coordinate_frame)
-    await registry.load_overrides(await storage.list_node_overrides())
-
-    _bind_runtime_state(
-        app.state,
-        resolved_site_origin=resolved_site_origin,
-        settings=settings,
-        storage=storage,
-        live_hub=common_live_runtime_services.live_hub,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        environment_provider=common_live_runtime_services.environment_provider,
-        federation=federation,
-        bit_evaluator=common_live_runtime_services.bit_evaluator,
-        cleanup_service=common_live_runtime_services.cleanup_service,
-        # API-only role still serves the cluster/node CRUD endpoints; without
-        # in-memory registries here those handlers raise AttributeError on
-        # app.state.  In split mode these are local to the API process and do
-        # not influence the ingest-process localizer (no cross-process sync yet).
-        registry=registry,
-        cluster_registry=ClusterRegistry(),
-        ble_observation_store=BleObservationStore(),
-        ble_tracker=BleTracker(settings.ble_tracking_config()),
-        sidecar_state=sidecar_state,
-        capture_manager=capture_manager,
-        ingest_concurrency=_IngestConcurrencyLimit(
-            settings.ingest_max_concurrent,
-            lease_timeout_seconds=settings.ingest_request_timeout_seconds,
-        ),
-        effector_manager=effector_manager,
-    )
+        _bind_runtime_state(
+            app.state,
+            resolved_site_origin=resolved_site_origin,
+            settings=settings,
+            storage=storage,
+            live_hub=common_live_runtime_services.live_hub,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            environment_provider=common_live_runtime_services.environment_provider,
+            federation=federation,
+            bit_evaluator=common_live_runtime_services.bit_evaluator,
+            cleanup_service=common_live_runtime_services.cleanup_service,
+            # API-only role still serves the cluster/node CRUD endpoints; without
+            # in-memory registries here those handlers raise AttributeError on
+            # app.state.  In split mode these are local to the API process and do
+            # not influence the ingest-process localizer (no cross-process sync yet).
+            registry=registry,
+            cluster_registry=ClusterRegistry(),
+            ble_observation_store=BleObservationStore(),
+            ble_tracker=BleTracker(settings.ble_tracking_config()),
+            sidecar_state=sidecar_state,
+            capture_manager=capture_manager,
+            ingest_concurrency=_IngestConcurrencyLimit(
+                settings.ingest_max_concurrent,
+                lease_timeout_seconds=settings.ingest_request_timeout_seconds,
+            ),
+            effector_manager=effector_manager,
+        )
+    except BaseException:
+        # The lifespan's try/finally is not armed yet: a failed or cancelled startup
+        # here would otherwise orphan the sidecar child (it runs in its own session).
+        await _stop_ingest_sidecar_after_failed_startup(sidecar_state, sidecar_supervision_task)
+        raise
 
     task_handles = _ApiOnlyRuntimeTaskHandles()
     live_event_relay_client = None
@@ -1466,7 +1488,7 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             await effector_manager.start()
         yield
     finally:
-        shutdown_timeout_s = 15.0
+        shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         await stop_transcript_live_relay(app)
         if live_event_relay_client is not None:
             await live_event_relay_client.stop()
@@ -1528,86 +1550,92 @@ async def lifespan(app: FastAPI):
         settings,
         startup_failure_log_message="Ingest sidecar startup failed; continuing with direct ingest fallback",
     )
-    _warn_when_direct_ingest_falls_back(settings, sidecar_state)
+    try:
+        _warn_when_direct_ingest_falls_back(settings, sidecar_state)
 
-    federation = _build_combined_runtime_federation(
-        settings,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        live_hub=common_live_runtime_services.live_hub,
-        tracker=combined_runtime_core_services.tracker,
-    )
-    effector_manager = _build_effector_manager(
-        settings,
-        storage=storage,
-        live_hub=common_live_runtime_services.live_hub,
-    )
-    _wire_effector_zone_interlocks(
-        effector_manager,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        zone_matcher=combined_runtime_core_services.zone_matcher,
-    )
-    if settings.effectors_enabled:
-        _wire_effector_rules_handler(combined_runtime_core_services.fusion_node, effector_manager)
+        federation = _build_combined_runtime_federation(
+            settings,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            live_hub=common_live_runtime_services.live_hub,
+            tracker=combined_runtime_core_services.tracker,
+        )
+        effector_manager = _build_effector_manager(
+            settings,
+            storage=storage,
+            live_hub=common_live_runtime_services.live_hub,
+        )
+        _wire_effector_zone_interlocks(
+            effector_manager,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            zone_matcher=combined_runtime_core_services.zone_matcher,
+        )
+        if settings.effectors_enabled:
+            _wire_effector_rules_handler(combined_runtime_core_services.fusion_node, effector_manager)
 
-    hass_bridge = _build_hass_bridge(settings, live_hub=common_live_runtime_services.live_hub)
-    unsubscribe_hass_tee = _wire_hass_live_event_tee(
-        common_live_runtime_services.live_hub, hass_bridge
-    )
-    if settings.hass_enabled:
-        _wire_hass_rules_handler(combined_runtime_core_services.fusion_node, hass_bridge)
+        hass_bridge = _build_hass_bridge(settings, live_hub=common_live_runtime_services.live_hub)
+        unsubscribe_hass_tee = _wire_hass_live_event_tee(
+            common_live_runtime_services.live_hub, hass_bridge
+        )
+        if settings.hass_enabled:
+            _wire_hass_rules_handler(combined_runtime_core_services.fusion_node, hass_bridge)
 
-    _python_ingest = settings.ingest_backend == "python"
-    capture_manager = _build_capture_manager(
-        settings,
-        live_hub=common_live_runtime_services.live_hub,
-        sidecar_url=None if _python_ingest else _ingest_runtime_base_url(settings),
-        storage=storage,
-        multi_sensor_buffer=combined_runtime_core_services.audio_buffer if _python_ingest else None,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        environment_provider=common_live_runtime_services.environment_provider,
-    )
+        _python_ingest = settings.ingest_backend == "python"
+        capture_manager = _build_capture_manager(
+            settings,
+            live_hub=common_live_runtime_services.live_hub,
+            sidecar_url=None if _python_ingest else _ingest_runtime_base_url(settings),
+            storage=storage,
+            multi_sensor_buffer=combined_runtime_core_services.audio_buffer if _python_ingest else None,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            environment_provider=common_live_runtime_services.environment_provider,
+        )
 
-    _bind_runtime_state(
-        app.state,
-        resolved_site_origin=resolved_site_origin,
-        settings=settings,
-        storage=storage,
-        registry=combined_runtime_core_services.registry,
-        cluster_registry=combined_runtime_core_services.cluster_registry,
-        ble_observation_store=BleObservationStore(),
-        ble_tracker=BleTracker(settings.ble_tracking_config()),
-        audio_buffer=combined_runtime_core_services.audio_buffer,
-        localizer=combined_runtime_core_services.localizer,
-        classifier=combined_runtime_core_services.classifier,
-        tracker=combined_runtime_core_services.tracker,
-        live_hub=common_live_runtime_services.live_hub,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        zone_matcher=combined_runtime_core_services.zone_matcher,
-        environment_provider=common_live_runtime_services.environment_provider,
-        fusion_node=combined_runtime_core_services.fusion_node,
-        ingest_transport=combined_runtime_core_services.ingest_transport,
-        federation=federation,
-        bit_evaluator=common_live_runtime_services.bit_evaluator,
-        diagnostics=combined_runtime_core_services.diagnostics,
-        cleanup_service=common_live_runtime_services.cleanup_service,
-        ingest_spool_consumer=combined_runtime_core_services.ingest_spool_consumer,
-        sidecar_state=sidecar_state,
-        capture_manager=capture_manager,
-        ingest_concurrency=_IngestConcurrencyLimit(
-            settings.ingest_max_concurrent,
-            lease_timeout_seconds=settings.ingest_request_timeout_seconds,
-        ),
-        effector_manager=effector_manager,
-        hass_bridge=hass_bridge,
-    )
-    # Late-bound, mirroring set_target_zone_resolver: the provider closes over
-    # runtime state (tracker, zone_matcher, storage) that only exists post-bind.
-    hass_bridge.set_state_snapshot_provider(_build_hass_state_snapshot_provider(app.state))
-    detach_live_event_relay_outbox = attach_ingest_side_live_event_relay(
-        app.state, settings, live_hub=common_live_runtime_services.live_hub
-    )
+        _bind_runtime_state(
+            app.state,
+            resolved_site_origin=resolved_site_origin,
+            settings=settings,
+            storage=storage,
+            registry=combined_runtime_core_services.registry,
+            cluster_registry=combined_runtime_core_services.cluster_registry,
+            ble_observation_store=BleObservationStore(),
+            ble_tracker=BleTracker(settings.ble_tracking_config()),
+            audio_buffer=combined_runtime_core_services.audio_buffer,
+            localizer=combined_runtime_core_services.localizer,
+            classifier=combined_runtime_core_services.classifier,
+            tracker=combined_runtime_core_services.tracker,
+            live_hub=common_live_runtime_services.live_hub,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            zone_matcher=combined_runtime_core_services.zone_matcher,
+            environment_provider=common_live_runtime_services.environment_provider,
+            fusion_node=combined_runtime_core_services.fusion_node,
+            ingest_transport=combined_runtime_core_services.ingest_transport,
+            federation=federation,
+            bit_evaluator=common_live_runtime_services.bit_evaluator,
+            diagnostics=combined_runtime_core_services.diagnostics,
+            cleanup_service=common_live_runtime_services.cleanup_service,
+            ingest_spool_consumer=combined_runtime_core_services.ingest_spool_consumer,
+            sidecar_state=sidecar_state,
+            capture_manager=capture_manager,
+            ingest_concurrency=_IngestConcurrencyLimit(
+                settings.ingest_max_concurrent,
+                lease_timeout_seconds=settings.ingest_request_timeout_seconds,
+            ),
+            effector_manager=effector_manager,
+            hass_bridge=hass_bridge,
+        )
+        # Late-bound, mirroring set_target_zone_resolver: the provider closes over
+        # runtime state (tracker, zone_matcher, storage) that only exists post-bind.
+        hass_bridge.set_state_snapshot_provider(_build_hass_state_snapshot_provider(app.state))
+        detach_live_event_relay_outbox = attach_ingest_side_live_event_relay(
+            app.state, settings, live_hub=common_live_runtime_services.live_hub
+        )
 
-    ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
+        ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
+    except BaseException:
+        # The lifespan's try/finally is not armed yet: a failed or cancelled startup
+        # here would otherwise orphan the sidecar child (it runs in its own session).
+        await _stop_ingest_sidecar_after_failed_startup(sidecar_state, sidecar_supervision_task)
+        raise
 
     task_handles = _CombinedRuntimeTaskHandles()
     try:
@@ -1636,7 +1664,7 @@ async def lifespan(app: FastAPI):
 
         yield
     finally:
-        shutdown_timeout_s = 15.0
+        shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         # The sidecar's Axum shutdown waits for open SSE requests.  Release our
         # stream before SIGTERM so the sidecar can drain normally instead of
         # requiring the 15-second SIGKILL fallback.

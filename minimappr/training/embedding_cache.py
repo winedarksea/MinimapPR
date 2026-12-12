@@ -15,14 +15,26 @@ preprocessing version or YAMNet profile fingerprint orphans every entry, so each
 generation lives in its own directory and superseded generations are pruned on
 open (a stale generation once grew to 10 GB / 500k files that could never hit).
 The two-char shard keeps directories small enough for fast listing.
+
+Two trainers can share one ``cache_dir`` with different generations (e.g. two
+audio-processing profiles), so a sibling generation is only pruned when it is
+provably idle: every open cache holds a shared ``flock`` on its generation's
+lock file (released by the OS when the process exits, so a crash never pins a
+generation), and the pruner must win an exclusive non-blocking lock first.
+A trainer running code that predates the lock takes no lock at all, so a
+generation is also left alone until nothing in it was modified for
+``stale_generation_min_idle_seconds`` (the lock alone would let it be deleted
+under that trainer).
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import logging
 import os
 import shutil
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -43,6 +55,9 @@ EMBEDDING_DIM = 1024
 # Chunk long waveforms so a single YAMNet forward never holds an unbounded
 # spectrogram in memory. ~60 s at 16 kHz.
 _CHUNK_SAMPLES = 60 * SAMPLE_RATE
+GENERATION_LOCK_FILE_NAME = ".generation.lock"
+# A trainer from before the lock writes entries continuously; one idle this long is finished.
+DEFAULT_STALE_GENERATION_MIN_IDLE_SECONDS = 6 * 3600.0
 
 
 class YamnetEmbedder:
@@ -91,35 +106,46 @@ class EmbeddingCache:
         prep_version: str = YAMNET_PREPROCESS_VERSION,
         *,
         prune_stale_generations: bool = True,
+        stale_generation_min_idle_seconds: float = DEFAULT_STALE_GENERATION_MIN_IDLE_SECONDS,
     ) -> None:
         self._cache_root = Path(cache_dir)
         self._prep_version = prep_version
         self._generation_dir = self._cache_root / prep_version
         self._generation_dir.mkdir(parents=True, exist_ok=True)
+        self._stale_generation_min_idle_seconds = stale_generation_min_idle_seconds
+        self._generation_lock_fd: int | None = _acquire_shared_generation_lock(self._generation_dir)
         self.hits = 0
         self.misses = 0
         if prune_stale_generations:
             self.prune_stale_generations()
 
-    def prune_stale_generations(self) -> int:
-        """Delete cache entries no current key can reach; return bytes freed.
+    def close(self) -> None:
+        """Release this cache's hold on its generation (also released at process exit)."""
+        if self._generation_lock_fd is not None:
+            os.close(self._generation_lock_fd)
+            self._generation_lock_fd = None
 
-        Removes sibling generation directories and legacy flat ``*.npy`` files
-        written before the per-generation layout existed. Only ``.npy`` files and
-        directories that contain them are touched, so a mistyped ``cache_dir``
-        pointing at unrelated data is left alone.
+    def prune_stale_generations(self) -> int:
+        """Delete cache entries no current key can reach and no other trainer uses; return bytes freed.
+
+        Removes idle sibling generation directories and idle legacy flat ``*.npy``
+        files written before the per-generation layout existed (see the module
+        docstring for "idle"). Only ``.npy`` files and directories that contain
+        them are touched, so a mistyped ``cache_dir`` pointing at unrelated data
+        is left alone.
         """
         freed_bytes = 0
+        idle_before = time.time() - self._stale_generation_min_idle_seconds
         for entry in self._cache_root.iterdir():
             if entry == self._generation_dir:
                 continue
             if entry.is_file() and entry.suffix in (".npy", ".tmp"):
-                freed_bytes += entry.stat().st_size
-                entry.unlink(missing_ok=True)
+                stat = entry.stat()
+                if stat.st_mtime < idle_before:
+                    freed_bytes += stat.st_size
+                    entry.unlink(missing_ok=True)
             elif entry.is_dir() and _looks_like_cache_generation(entry):
-                freed_bytes += sum(f.stat().st_size for f in entry.rglob("*") if f.is_file())
-                shutil.rmtree(entry, ignore_errors=True)
-                logger.info("Pruned stale embedding-cache generation %s", entry.name)
+                freed_bytes += _prune_generation_if_idle(entry, idle_before)
         if freed_bytes:
             logger.info("Embedding cache: pruned %.1f MB of stale entries", freed_bytes / 1e6)
         return freed_bytes
@@ -169,11 +195,56 @@ class EmbeddingCache:
 
 
 def _looks_like_cache_generation(directory: Path) -> bool:
-    """True if ``directory`` holds only cache shards / ``.npy`` entries."""
+    """True if ``directory`` holds only cache shards / ``.npy`` entries (and its lock file)."""
     return all(
-        (child.is_dir() and len(child.name) == 2) or child.suffix in (".npy", ".tmp")
+        (child.is_dir() and len(child.name) == 2)
+        or child.suffix in (".npy", ".tmp")
+        or child.name == GENERATION_LOCK_FILE_NAME
         for child in directory.iterdir()
     )
+
+
+def _acquire_shared_generation_lock(generation_dir: Path) -> int:
+    """Hold a shared lock on the generation's lock file; returns the fd keeping it.
+
+    A pruner may hold the exclusive lock while deleting this generation: after the
+    blocking wait, re-check that the path still names the locked inode and retry
+    on the recreated file otherwise, so the hold is never on an unlinked file.
+    """
+    lock_path = generation_dir / GENERATION_LOCK_FILE_NAME
+    while True:
+        generation_dir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        try:
+            if os.stat(lock_path).st_ino == os.fstat(fd).st_ino:
+                return fd
+        except FileNotFoundError:
+            pass
+        os.close(fd)
+
+
+def _prune_generation_if_idle(generation_dir: Path, idle_before: float) -> int:
+    # Created when absent (pre-lock generations) so a trainer opening this generation mid-prune
+    # blocks on it, then sees the inode replaced and re-creates its generation cleanly.
+    lock_fd = os.open(generation_dir / GENERATION_LOCK_FILE_NAME, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock_fd)
+        logger.info("Embedding-cache generation %s is open in another trainer; not pruned", generation_dir.name)
+        return 0
+    try:
+        entry_files = [f for f in generation_dir.rglob("*") if f.is_file() and f.name != GENERATION_LOCK_FILE_NAME]
+        if any(f.stat().st_mtime >= idle_before for f in entry_files):
+            logger.info("Embedding-cache generation %s was written recently; not pruned", generation_dir.name)
+            return 0
+        freed_bytes = sum(f.stat().st_size for f in entry_files)
+        shutil.rmtree(generation_dir, ignore_errors=True)
+        logger.info("Pruned stale embedding-cache generation %s", generation_dir.name)
+        return freed_bytes
+    finally:
+        os.close(lock_fd)
 
 
 __all__ = ["YamnetEmbedder", "EmbeddingCache", "file_content_hash", "EMBEDDING_DIM"]

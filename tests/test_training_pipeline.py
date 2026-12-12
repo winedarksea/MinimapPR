@@ -7,6 +7,8 @@ per-class group split / dataset discovery / augmentation are pure numpy.
 from __future__ import annotations
 
 import json
+import os
+import time
 import wave
 from pathlib import Path
 
@@ -201,11 +203,19 @@ def test_embedding_cache_atomic_no_tmp_left(tmp_path):
     assert (tmp_path / YAMNET_PREPROCESS_VERSION / "k" / "k.npy").exists()
 
 
+def _age_tree(root, seconds_ago=7 * 24 * 3600.0):
+    old = time.time() - seconds_ago
+    for path in [root, *root.rglob("*")] if root.is_dir() else [root]:
+        os.utime(path, (old, old))
+
+
 def test_embedding_cache_prunes_superseded_generations_only(tmp_path):
     stale_generation = tmp_path / "yamnet-prep-v1-oldfingerprint" / "ab"
     stale_generation.mkdir(parents=True)
     np.save(stale_generation / "abcd-yamnet-prep-v1-0-0-orig.npy", np.ones(4, np.float32))
     np.save(tmp_path / "legacy-flat-entry.npy", np.ones(4, np.float32))
+    _age_tree(tmp_path / "yamnet-prep-v1-oldfingerprint")
+    _age_tree(tmp_path / "legacy-flat-entry.npy")
     unrelated_directory = tmp_path / "notes"
     unrelated_directory.mkdir()
     (unrelated_directory / "readme.txt").write_text("keep me")
@@ -218,6 +228,38 @@ def test_embedding_cache_prunes_superseded_generations_only(tmp_path):
     assert not (tmp_path / "legacy-flat-entry.npy").exists()
     assert (unrelated_directory / "readme.txt").exists()
     assert (tmp_path / "v2" / "ab" / "abcd-v2.npy").exists()
+
+
+def test_embedding_cache_keeps_sibling_generation_open_in_another_trainer(tmp_path):
+    """Two trainers on one cache dir with different profiles must not delete each other's entries."""
+    other_trainer = EmbeddingCache(tmp_path, prep_version="profile-a")
+    other_trainer.get_or_compute("abcd-a", lambda: np.ones((1, 1024), np.float32))
+    _age_tree(tmp_path / "profile-a")  # idle by age: only the lock protects it
+
+    EmbeddingCache(tmp_path, prep_version="profile-b")
+    assert (tmp_path / "profile-a" / "ab" / "abcd-a.npy").exists()
+
+    other_trainer.close()
+    EmbeddingCache(tmp_path, prep_version="profile-b")
+    assert not (tmp_path / "profile-a").exists()
+
+
+def test_embedding_cache_keeps_recently_written_unlocked_generation(tmp_path):
+    """A trainer from before the lock holds none: a generation it is still writing is kept by age."""
+    pre_lock_generation = tmp_path / "pre-lock-profile" / "ab"
+    pre_lock_generation.mkdir(parents=True)
+    np.save(pre_lock_generation / "abcd.npy", np.ones(4, np.float32))
+
+    EmbeddingCache(tmp_path, prep_version="current")
+    assert (pre_lock_generation / "abcd.npy").exists()
+
+
+def test_synthetic_ambient_keys_name_seed_and_window_length():
+    """Different seeds or window lengths make different waveforms: they must not share cache keys."""
+    base = [key for key, _ in synthesize_ambient_windows(3, 4.0, seed=1)]
+    assert base != [key for key, _ in synthesize_ambient_windows(3, 4.0, seed=2)]
+    assert base != [key for key, _ in synthesize_ambient_windows(3, 2.0, seed=1)]
+    assert base == [key for key, _ in synthesize_ambient_windows(3, 4.0, seed=1)]
 
 
 # --------------------------------------------------------------------------- #

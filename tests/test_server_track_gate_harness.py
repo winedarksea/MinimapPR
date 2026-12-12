@@ -90,6 +90,15 @@ def test_all_on_gate_failures() -> None:
     assert any("position error worse" in f for f in failures)
 
 
+def test_all_on_gate_fails_scene_with_no_position_or_bearing() -> None:
+    baseline = [_row("a", 0.0, error=10.0)]
+    unlocalized = _row("a", 1.0, error=None)
+    failures = gate.all_on_gate_failures([unlocalized], baseline)
+    assert any("localization unscored" in f for f in failures)
+    bearing_only = {**unlocalized, "median_bearing_error_deg": 3.0}
+    assert gate.all_on_gate_failures([bearing_only], baseline) == []
+
+
 def _tone(frequency_hz: float, amplitude: float, sample_rate_hz: int = 24000) -> np.ndarray:
     t = np.arange(sample_rate_hz) / sample_rate_hz
     noise = np.random.default_rng(0).normal(0.0, 1e-3, t.size)

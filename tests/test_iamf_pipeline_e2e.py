@@ -15,12 +15,10 @@ from __future__ import annotations
 import math
 import json
 import shutil
-import subprocess
-import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
@@ -29,12 +27,6 @@ from minimappr.core.audio_buffer import MultiSensorBuffer
 from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
 from minimappr.core.capture_write_through import CaptureRenderAudioSource
 from minimappr.core.capture_session import CaptureSessionRecord, CaptureState
-from minimappr.recording_render.ffmpeg_iamf import (
-    _encode_iamf_ffmpeg,
-    _encode_iamf_ffmpeg_objects_v11,
-    _ffmpeg_mux,
-    _ffmpeg_supports_iamf_object_based,
-)
 from minimappr.recording_render.pipeline import IamfPipeline
 from minimappr.object_render.listener_frame_trajectories import NodePose
 from minimappr.recording_render.recording_trajectory_sources import RecordingTrajectorySourcePolicy
@@ -47,8 +39,6 @@ from minimappr.recording_render.trajectories import (
     TrajectoryRequest,
 )
 from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M
-from minimappr.recording_render.wav_io import _write_wav
-from minimappr.utils.audio import write_wav_mono
 
 SAMPLE_RATE = 16_000
 DURATION_S = 2.0
@@ -73,46 +63,6 @@ def _synthetic_4ch(duration_s: float = DURATION_S, sr: int = SAMPLE_RATE) -> np.
         phase = 2 * math.pi * 440.0 * (t - delay)
         channels[i] = (np.sin(phase) * 0.25).astype(np.float32)
     return channels
-
-
-def _assert_two_element_iamf_groups(groups: list[dict]) -> None:
-    """Assert ffprobe stream_groups describe the IAMF v1.0 2-element layout:
-    a 4-channel SCENE_BASED (ambisonic) bed, a 1-channel CHANNEL_BASED
-    (mono) object, and a Mix Presentation referencing both with loudness_info.
-    """
-    element_groups = [g for g in groups if g["type"] == "IAMF Audio Element"]
-    mix_groups = [g for g in groups if g["type"] == "IAMF Mix Presentation"]
-    assert len(element_groups) == 2, groups
-    assert len(mix_groups) == 1, groups
-
-    scene_groups = [
-        g for g in element_groups
-        if g["components"][0]["audio_element_type"] == 1
-    ]
-    object_groups = [
-        g for g in element_groups
-        if g["components"][0]["audio_element_type"] == 0
-    ]
-    assert len(scene_groups) == 1, element_groups
-    assert len(object_groups) == 1, element_groups
-    assert scene_groups[0]["nb_streams"] == 4, scene_groups[0]
-    assert object_groups[0]["nb_streams"] == 1, object_groups[0]
-    assert (
-        scene_groups[0]["components"][0]["subcomponents"][0]["channel_layout"]
-        == "ambisonic 1"
-    )
-    assert (
-        object_groups[0]["components"][0]["subcomponents"][0]["channel_layout"]
-        == "mono"
-    )
-
-    mix_group = mix_groups[0]
-    assert mix_group["nb_streams"] == 5, mix_group
-    submix = mix_group["components"][0]["subcomponents"][1]
-    assert submix["nb_elements"] == 2, submix
-    layout = submix["pieces"][-1]
-    assert "integrated_loudness" in layout, submix
-    assert "digital_peak" in layout, submix
 
 
 async def _populate_buffer(
@@ -411,172 +361,23 @@ class TestIamfPipelineE2E:
         assert result.track_sources["trk-review"]["activity"] == ACTIVITY_SOURCE_PADDED_SAMPLE_SPAN
 
     @pytest.mark.asyncio
-    async def test_ffmpeg_mux_raises_when_iamf_mux_fails(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ):
-        video_path = tmp_path / "video.mp4"
-        iamf_path = tmp_path / "audio.iamf"
-        ambix_path = tmp_path / "ambix.wav"
-        output_path = tmp_path / "youtube_export.mp4"
-
-        video_path.write_bytes(b"video")
-        iamf_path.write_bytes(b"iamf")
-        ambix_path.write_bytes(b"wav")
-
-        try_iamf_mock = AsyncMock(return_value=False)
-        monkeypatch.setattr("minimappr.recording_render.ffmpeg_iamf._try_iamf_mux", try_iamf_mock)
-
-        with pytest.raises(RuntimeError, match="IAMF-in-MP4 mux failed"):
-            await _ffmpeg_mux(
-                video_path,
-                iamf_path,
-                ambix_path,
-                output_path,
-                video_audio_offset_s=0.125,
-            )
-
-        try_iamf_mock.assert_awaited_once_with(video_path, iamf_path, output_path, 0.125)
-
-    @pytest.mark.asyncio
-    async def test_ffmpeg_iamf_encode_remuxes_into_youtube_mp4(self, tmp_path: Path):
-        if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
-            pytest.skip("ffmpeg/ffprobe not installed")
-
-        n_samples = OUTPUT_RATE_HZ
-        t = np.arange(n_samples, dtype=np.float32) / OUTPUT_RATE_HZ
-        bed = np.stack(
-            [
-                0.05 * np.sin(2 * math.pi * 440.0 * t),
-                0.02 * np.sin(2 * math.pi * 550.0 * t),
-                0.02 * np.sin(2 * math.pi * 660.0 * t),
-                0.02 * np.sin(2 * math.pi * 770.0 * t),
-            ]
-        ).astype(np.float32)
-        obj = (0.02 * np.sin(2 * math.pi * 880.0 * t)).astype(np.float32)
-        loudness = __import__(
-            "minimappr.recording_render.render_types",
-            fromlist=["LoudnessMeasurement"],
-        ).LoudnessMeasurement(integrated_lufs=-20.0, true_peak_dbfs=-3.0)
-
-        bed_path = tmp_path / "bed.wav"
-        object_path = tmp_path / "object.wav"
-        iamf_path = tmp_path / "audio.iamf"
-        video_path = tmp_path / "video.mp4"
-        output_path = tmp_path / "youtube_export.mp4"
-
-        _write_wav(bed_path, bed, OUTPUT_RATE_HZ)
-        write_wav_mono(object_path, obj, OUTPUT_RATE_HZ)
-        await _encode_iamf_ffmpeg(
-            bed_path,
-            object_path,
-            iamf_path,
-            loudness,
-            [loudness],
-        )
-
-        # The standalone .iamf must itself be a clean, decodable IAMF stream:
-        # 2 audio elements (4ch ambisonic scene + 1ch mono object) and 1 mix
-        # presentation referencing all 5 substreams with loudness_info filled in.
-        iamf_probe = subprocess.run(
-            [
-                "ffprobe",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-show_stream_groups",
-                "-of",
-                "json",
-                str(iamf_path),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert iamf_probe.returncode == 0, iamf_probe.stderr
-        assert iamf_probe.stderr == ""
-        iamf_groups = json.loads(iamf_probe.stdout)["stream_groups"]
-        _assert_two_element_iamf_groups(iamf_groups)
-
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=size=320x240:rate=30:duration=1",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                str(video_path),
-            ],
-            check=True,
-        )
-
-        await _ffmpeg_mux(
-            video_path,
-            iamf_path,
-            tmp_path / "ambix.wav",
-            output_path,
-            video_audio_offset_s=0.0,
-        )
-
-        probe = subprocess.run(
-            [
-                "ffprobe",
-                "-hide_banner",
-                "-v",
-                "error",
-                "-show_stream_groups",
-                "-of",
-                "json",
-                str(output_path),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        assert probe.returncode == 0, probe.stderr
-        assert probe.stderr == ""
-        assert "IAMF Mix Presentation" in probe.stdout
-        mp4_groups = json.loads(probe.stdout)["stream_groups"]
-        _assert_two_element_iamf_groups(mp4_groups)
-
-    @pytest.mark.asyncio
-    async def test_ffmpeg_object_based_iamf_not_yet_supported(self):
-        """OBJECT_BASED + SINGLE_POSITION are post-v1.1 draft IAMF extensions.
-
-        ffmpeg has no `-stream_group audio_element_type=object` support as
-        of 8.0.1, so the v1.1 groundwork stays a no-op. This test pins that
-        assumption: when ffmpeg adds support, the probe will start returning
-        True and this test will need updating alongside implementing
-        `_encode_iamf_ffmpeg_objects_v11`.
-        """
-        if shutil.which("ffmpeg") is None:
-            pytest.skip("ffmpeg not installed")
-
-        assert await _ffmpeg_supports_iamf_object_based() is False
-
-        with pytest.raises(NotImplementedError):
-            await _encode_iamf_ffmpeg_objects_v11(
-                Path("bed.wav"),
-                Path("object.wav"),
-                Path("positions.json"),
-                Path("out.iamf"),
-                __import__(
-                    "minimappr.recording_render.render_types",
-                    fromlist=["LoudnessMeasurement"],
-                ).LoudnessMeasurement(integrated_lufs=-20.0, true_peak_dbfs=-3.0),
-                [],
-            )
-
-    @pytest.mark.asyncio
-    async def test_full_pipeline_with_python_buffer(self, work_dir: Path, artifacts_dir: Path):
+    async def test_full_pipeline_with_python_buffer(self, work_dir: Path, artifacts_dir: Path, monkeypatch):
         """IamfPipeline.run() end to end from a MultiSensorBuffer: third-order exports + manifest."""
+        import minimappr.recording_render.artifacts as artifacts_module
+        import minimappr.recording_render.object_recording_session_render as session_render_module
+
+        # Hashing every export (GB-sized WAVs) and writing the summary must run off the event loop.
+        loop_thread_id = threading.get_ident()
+        io_thread_ids: list[int] = []
+
+        def recording(function):
+            def wrapper(*args, **kwargs):
+                io_thread_ids.append(threading.get_ident())
+                return function(*args, **kwargs)
+            return wrapper
+
+        monkeypatch.setattr(artifacts_module, "file_sha256", recording(artifacts_module.file_sha256))
+        monkeypatch.setattr(session_render_module, "_write_summary_json", recording(session_render_module._write_summary_json))
         sensor_ids = [f"test_node:ch{i}" for i in range(N_CHANNELS)]
         buffer = MultiSensorBuffer(max_duration_seconds=30.0)
         start_ns = time.time_ns()
@@ -600,6 +401,7 @@ class TestIamfPipelineE2E:
         assert "raw" not in record.render_status  # no raw store: that status belongs to the write-through
         with wave.open(str(record.ambix_path), "rb") as w:
             assert w.getnchannels() == 16
+        assert io_thread_ids and loop_thread_id not in io_thread_ids
         if shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None:
             assert record.render_status["iamf"] == "completed", record.render_errors
             assert record.iamf_path is not None and record.iamf_path.stat().st_size > 0
@@ -691,6 +493,8 @@ class TestIamfPipelineE2E:
         assert record.iamf_path.suffix == ".iamf" and record.youtube_path.suffix == ".mp4"
         for path in (record.iamf_path, record.youtube_path):
             assert ("ambisonic 3", 16) in await probe_iamf_audio_element_layouts(path), path
+        # The COP-style visual is part of the object render (the ``visual`` download).
+        assert record.visual_path is not None and record.visual_path.stat().st_size > 0
 
     @pytest.mark.asyncio
     async def test_ambisonics_only_pipeline(self, work_dir: Path, artifacts_dir: Path):

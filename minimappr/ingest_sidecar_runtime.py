@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import functools
 import json
+import logging
 import os
 import platform
 import signal
@@ -35,6 +36,9 @@ from minimappr.core.localization_overhaul_config import (
     sidecar_environment_value,
     sidecar_environment_variable_name,
 )
+
+
+_runtime_logger = logging.getLogger(__name__)
 
 
 class IngestSidecarRuntimeState:
@@ -638,6 +642,10 @@ def probe_ingest_sidecar_ready(port: int, timeout_seconds: float = 0.5) -> bool:
     return isinstance(payload, dict) and payload.get("status") == "ok"
 
 
+# How long an unready sidecar gets to exit after SIGTERM before its process tree is SIGKILLed.
+UNREADY_SIDECAR_TERMINATE_GRACE_SECONDS = 1.0
+
+
 async def wait_for_ingest_sidecar_ready(
     process: "asyncio.subprocess.Process",
     *,
@@ -646,31 +654,50 @@ async def wait_for_ingest_sidecar_ready(
     poll_interval_seconds: float = 0.1,
     probe_ready: Callable[[int], bool] | None = None,
 ) -> None:
+    """Return once the child answers its healthcheck; otherwise stop it and raise.
+
+    Every non-ready exit (timeout, early exit, probe error, or the lifespan being
+    cancelled mid-wait) stops the child before propagating: the caller has no
+    handle on it yet, so leaving it running would orphan a sidecar holding the port.
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_seconds
     if probe_ready is None:
         probe_ready = probe_ingest_sidecar_ready
-    while True:
-        if process.returncode is not None:
-            if await asyncio.to_thread(probe_ready, port):
+    try:
+        while True:
+            if process.returncode is not None:
+                if await asyncio.to_thread(probe_ready, port):
+                    raise RuntimeError(
+                        "Ingest sidecar child process exited, but readiness endpoint is already healthy on "
+                        f"port {port}. Another ingest worker is likely already running."
+                    )
                 raise RuntimeError(
-                    "Ingest sidecar child process exited, but readiness endpoint is already healthy on "
-                    f"port {port}. Another ingest worker is likely already running."
+                    f"Ingest sidecar exited before readiness check completed (code {process.returncode})"
                 )
-            raise RuntimeError(
-                f"Ingest sidecar exited before readiness check completed (code {process.returncode})"
-            )
-        if await asyncio.to_thread(probe_ready, port):
-            return
-        if loop.time() >= deadline:
-            with contextlib.suppress(ProcessLookupError):
-                process.terminate()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(process.wait(), timeout=1.0)
-            raise RuntimeError(
-                f"Ingest sidecar did not become ready on port {port} within {timeout_seconds:.1f}s"
-            )
-        await asyncio.sleep(poll_interval_seconds)
+            if await asyncio.to_thread(probe_ready, port):
+                return
+            if loop.time() >= deadline:
+                raise RuntimeError(
+                    f"Ingest sidecar did not become ready on port {port} within {timeout_seconds:.1f}s"
+                )
+            await asyncio.sleep(poll_interval_seconds)
+    except BaseException:
+        await _stop_unready_ingest_sidecar(process)
+        raise
+
+
+async def _stop_unready_ingest_sidecar(process: "asyncio.subprocess.Process") -> None:
+    if process.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), timeout=UNREADY_SIDECAR_TERMINATE_GRACE_SECONDS)
+    except asyncio.TimeoutError:
+        # Startup may already have spawned the classifier helper tree (own session): kill all of it.
+        _signal_ingest_sidecar_process_tree(process, signal.SIGKILL, logger=_runtime_logger)
+        await process.wait()
 
 
 async def start_ingest_sidecar(

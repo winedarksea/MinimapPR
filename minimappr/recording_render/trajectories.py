@@ -23,12 +23,14 @@ Site ENU positions become node-local through R5
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from minimappr.core.object_recording_config import ObjectRecordingConfig
+from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.core.source_trajectory import TrackActivityInterval
 from minimappr.core.source_trajectory_query import timed_site_position_from_trajectory_point
 from minimappr.object_render.listener_frame_trajectories import (
@@ -215,17 +217,27 @@ def _track_from_detections(detections: Sequence[dict[str, Any]]) -> _TrackPositi
             continue
         # z None = a 2-D solve (ground plane), the COP convention.
         position = (float(detection["x"]), float(detection["y"]), float(detection.get("z") or 0.0))
+        distance_observed = _detection_distance_observed(detection)
         window_start = _optional_int(detection.get("report_window_start_ns"))
         window_end = _optional_int(detection.get("report_window_end_ns"))
         if window_start is not None and window_end is not None and window_end > window_start:
             track.report_windows.append(ActivityInterval(window_start, window_end))
-            track.positions.append(TimedSitePosition(window_start, position, distance_observed=True))
-            track.positions.append(TimedSitePosition(window_end - 1, position, distance_observed=True))
+            track.positions.append(TimedSitePosition(window_start, position, distance_observed=distance_observed))
+            track.positions.append(TimedSitePosition(window_end - 1, position, distance_observed=distance_observed))
             continue
         arrival_ns = _optional_int(detection.get("toa_ns")) or _optional_int(detection.get("timestamp_ns"))
         if arrival_ns is not None:
-            track.positions.append(TimedSitePosition(arrival_ns, position, distance_observed=True))
+            track.positions.append(TimedSitePosition(arrival_ns, position, distance_observed=distance_observed))
     return track
+
+
+def _detection_distance_observed(detection: dict[str, Any]) -> bool:
+    """The solve's range projection mode (same rule as stored trajectory points): a
+    bearing-projected / asymptotic solve placed the position at a prior range."""
+    features = detection.get("feature_summary_json") or detection.get("feature_summary") or {}
+    if isinstance(features, str):
+        features = json.loads(features)
+    return not range_mode_is_unobservable(features.get("localization_range_projection_mode"))
 
 
 def _optional_int(value: Any) -> int | None:

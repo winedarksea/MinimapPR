@@ -30,7 +30,6 @@ from minimappr.recording_render.raw_store_audio_source import (
     read_node_audio_from_raw_store,
     resolve_raw_store_node_id,
 )
-from minimappr.recording_render.render_types import RecordingSource
 from minimappr.recording_render.sensor_identifiers import _node_id_from_sensor_id
 from minimappr.recording_store.gap_crossfade import apply_gap_crossfades
 from minimappr.recording_store.raw_store_config import GapCrossfadeConfig
@@ -137,26 +136,3 @@ async def _extract_from_capture_buffer(
     raise RuntimeError(
         "IAMF capture requires the dedicated recording buffer or a raw store; Rust raw journal extraction is disabled"
     )
-
-
-def _build_recording_source_inventory(
-    stream_key: str,
-    *,
-    channel_count: int,
-    sample_rate_hz: int,
-    n_samples: int,
-    start_ns: int,
-    end_ns: int,
-) -> list[RecordingSource]:
-    """Describe timestamped sources available to the offline render (primary stream)."""
-    requested_duration_s = max((end_ns - start_ns) / 1_000_000_000.0, 1e-9)
-    observed_duration_s = n_samples / max(sample_rate_hz, 1)
-    return [
-        RecordingSource(
-            stream_key=stream_key,
-            channel_count=channel_count,
-            sample_rate_hz=sample_rate_hz,
-            role="primary_scene_and_object_fallback",
-            coverage_ratio=float(np.clip(observed_duration_s / requested_duration_s, 0.0, 1.0)),
-        )
-    ]

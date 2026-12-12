@@ -263,6 +263,12 @@ def evaluate_bundle(
         report.p90_position_error_m = float(np.percentile(position_errors, 90))
     if bearing_errors:
         report.median_bearing_error_deg = float(statistics.median(bearing_errors))
+    if matched and not position_errors and not bearing_errors:
+        # Every position/bearing threshold below is skipped when there is nothing to
+        # measure, so a run whose detections were never localized would pass them all.
+        report.errors.append(
+            f"none of the {len(matched)} matched events has a detection with a position: localization unscored"
+        )
     report.errors.extend(
         _threshold_errors(report, classification_cfg, localization_cfg, errors_by_algorithm)
     )

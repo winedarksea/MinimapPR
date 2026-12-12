@@ -7,6 +7,7 @@ AbsoluteMove -> RelativeMove -> ContinuousMove fallback order.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -238,6 +239,38 @@ async def test_continuous_move_velocity_is_proportional_per_axis(tmp_path: Path)
     velocity = driver._ptz_service.ContinuousMove.await_args.args[0]["Velocity"]["PanTilt"]
     assert velocity["x"] > 0.0
     assert velocity["y"] == 0.0
+
+
+def _continuous_only_driver(tmp_path: Path) -> OnvifPtzDriver:
+    driver = _driver(tmp_path)
+    driver._capabilities = EffectorCapabilities(
+        movement_strategies=["ContinuousMove"], selected_movement_strategy="ContinuousMove"
+    )
+    driver._media_profile_token = "prof-1"
+    driver._ptz_service = AsyncMock()
+    return driver
+
+
+@pytest.mark.asyncio
+async def test_continuous_move_stops_camera_when_slew_is_cancelled(tmp_path: Path) -> None:
+    """A velocity move runs until Stop: cancelling the dwell must still stop the camera."""
+    driver = _continuous_only_driver(tmp_path)
+    slew = asyncio.create_task(driver._continuous_move_timed(90.0, 0.0))  # multi-second dwell
+    while not driver._ptz_service.ContinuousMove.await_count:
+        await asyncio.sleep(0)
+    slew.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await slew
+    driver._ptz_service.Stop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_continuous_move_stops_camera_when_move_call_fails(tmp_path: Path) -> None:
+    driver = _continuous_only_driver(tmp_path)
+    driver._ptz_service.ContinuousMove.side_effect = TimeoutError("camera did not answer")
+    with pytest.raises(TimeoutError):
+        await driver._continuous_move_timed(10.0, 0.0)
+    driver._ptz_service.Stop.assert_awaited_once()
 
 
 # ── go_home ─────────────────────────────────────────────────────────────────

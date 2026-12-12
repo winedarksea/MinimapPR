@@ -1,7 +1,7 @@
 """Every export of a rendered scene, each one isolated: one failing leaves the others.
 
 Order: stems (+ residual bed WAV), trajectories, ADM BWF, third-order AmbiX,
-IAMF (+ IAMF-in-MP4), raw-store reference. Each stage runs under its own
+IAMF (+ IAMF-in-MP4), raw-store reference, COP-style visual MP4. Each stage runs under its own
 try/except and becomes a ``RenderedArtifact`` (completed / failed with the error
 text / skipped when the format is not requested), which R12's manifest and the
 session row (``render_status_json`` / ``render_errors_json``) record per format.
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -31,11 +31,18 @@ from minimappr.core.object_recording_config import (
     EXPORT_FORMAT_TRAJECTORIES,
     ThirdOrderMixdownConfig,
 )
+from minimappr.core.source_trajectory import SourceTrajectoryPoint
 from minimappr.export.output_conditioning import ConditionedAmbixResult
 from minimappr.object_render.types import RenderedArtifact, RenderStatus
 from minimappr.recording_render.adm_scene_export import AdmSceneExportConfig, export_scene_to_adm_bwf
 from minimappr.recording_render.artifacts import write_object_stem_wav
 from minimappr.recording_render.object_trajectory_files import write_object_trajectory_file
+from minimappr.recording_render.recording_visual_export import (
+    RECORDING_VISUAL_EXTRA_KEY,
+    RECORDING_VISUAL_FILE_SUFFIX,
+    RecordingVisualExportConfig,
+    export_scene_recording_visual,
+)
 from minimappr.recording_render.rendered_object_scene import RenderedObjectScene
 from minimappr.recording_render.third_order_scene_export import (
     ThirdOrderSceneExportConfig,
@@ -58,6 +65,7 @@ class ObjectRecordingExportConfig:
     adm: AdmSceneExportConfig = field(default_factory=AdmSceneExportConfig)
     third_order: ThirdOrderSceneExportConfig = field(default_factory=ThirdOrderSceneExportConfig)
     iamf_mp4_enabled: bool = True
+    visual: RecordingVisualExportConfig = field(default_factory=RecordingVisualExportConfig)
 
 
 @dataclass(slots=True)
@@ -79,6 +87,7 @@ def export_file_paths(exports_dir: Path, session_id: str) -> dict[str, Path]:
         EXPORT_FORMAT_STEMS: exports_dir / f"{session_id}_stems",
         EXPORT_FORMAT_TRAJECTORIES: exports_dir / f"{session_id}_trajectories",
         IAMF_MP4_EXTRA_KEY: exports_dir / f"{session_id}_audio_iamf.mp4",
+        RECORDING_VISUAL_EXTRA_KEY: exports_dir / f"{session_id}{RECORDING_VISUAL_FILE_SUFFIX}",
     }
 
 
@@ -104,9 +113,12 @@ async def export_rendered_scene(
     raw_store_path: Path | None,
     config: ObjectRecordingExportConfig = ObjectRecordingExportConfig(),
     omit_unrequested: bool = False,
+    site_points_by_track_id: Mapping[str, Sequence[SourceTrajectoryPoint]] | None = None,
 ) -> SceneExportOutcome:
     """``omit_unrequested``: a partial re-render leaves formats it did not run out of the outcome
-    (their previous status and manifest entry are kept) instead of reporting them skipped."""
+    (their previous status and manifest entry are kept) instead of reporting them skipped.
+    ``site_points_by_track_id``: the stored site-ENU solves of each live track in the render
+    window; an object linked to a track gets them in its trajectory file."""
     exports_dir.mkdir(parents=True, exist_ok=True)
     paths = export_file_paths(exports_dir, scene.session_id)
     outcome = SceneExportOutcome()
@@ -125,8 +137,14 @@ async def export_rendered_scene(
 
     async def trajectories() -> Path:
         directory = paths[EXPORT_FORMAT_TRAJECTORIES]
+        site_points = site_points_by_track_id or {}
         outcome.trajectory_paths = {
-            obj.source_id: await asyncio.to_thread(write_object_trajectory_file, obj.trajectory, directory)
+            obj.source_id: await asyncio.to_thread(
+                write_object_trajectory_file,
+                obj.trajectory,
+                directory,
+                site_points.get(obj.trajectory.track_id, ()) if obj.trajectory.track_id else (),
+            )
             for obj in scene.objects
         }
         directory.mkdir(parents=True, exist_ok=True)
@@ -187,9 +205,27 @@ async def export_rendered_scene(
         outcome.notes.append("raw: no raw store for this session; its status is the write-through's")
     else:
         outcome.artifacts[EXPORT_FORMAT_RAW] = await run_export_stage(EXPORT_FORMAT_RAW, EXPORT_FORMAT_RAW in wanted, raw)
+    if config.visual.enabled:
+        await _export_visual(scene, paths[RECORDING_VISUAL_EXTRA_KEY], config.visual, outcome)
     if omit_unrequested:
         outcome.artifacts = {name: artifact for name, artifact in outcome.artifacts.items() if name in wanted}
     return outcome
+
+
+async def _export_visual(
+    scene: RenderedObjectScene, path: Path, config: RecordingVisualExportConfig, outcome: SceneExportOutcome
+) -> None:
+    """Like the IAMF MP4, an extra of the audio exports: its absence is a manifest note, never a failed render."""
+    try:
+        written = await export_scene_recording_visual(scene, path, config)
+    except Exception as exc:
+        logger.exception("recording visual failed")
+        outcome.notes.append(f"visual: failed ({type(exc).__name__}: {exc})")
+        return
+    if written is None:
+        outcome.notes.append("visual: not written (no objects to draw, or ffmpeg unavailable/failed; see the log)")
+        return
+    outcome.extra_paths[RECORDING_VISUAL_EXTRA_KEY] = written
 
 
 def _write_stems(scene: RenderedObjectScene, directory: Path) -> dict[str, Path]:
