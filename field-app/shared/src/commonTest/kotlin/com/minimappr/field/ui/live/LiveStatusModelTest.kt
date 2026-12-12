@@ -53,7 +53,7 @@ class LiveStatusModelTest {
         val healthy = statusPicture()
         assertEquals("3 phones placed — ready to locate sounds.", headline(healthy))
         val rows = details(healthy)
-        assertEquals(LiveStatusDetail(LiveStatusDetailKind.CLOCKS, "Clocks synced · worst ±20 µs", FieldStatusTone.OK), rows[LiveStatusDetailKind.CLOCKS])
+        assertEquals(LiveStatusDetail(LiveStatusDetailKind.CLOCKS, "Clocks synced · worst ±20 µs from the reference phone", FieldStatusTone.OK), rows[LiveStatusDetailKind.CLOCKS])
         assertEquals(LiveStatusDetail(LiveStatusDetailKind.GEOMETRY, "Layout ranged 5 s ago", FieldStatusTone.OK), rows[LiveStatusDetailKind.GEOMETRY])
         assertNull(rows[LiveStatusDetailKind.LAST_CALL], "no last-call row before any call")
     }
@@ -120,7 +120,7 @@ class LiveStatusModelTest {
 
         val looseNodes = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 10.0, 0.0, clockOffsetSigmaS = 2e-3), node(thirdId, false, 5.0, 8.0))
         val loose = details(statusPicture(nodes = looseNodes)).getValue(LiveStatusDetailKind.CLOCKS)
-        assertEquals(LiveStatusDetail(LiveStatusDetailKind.CLOCKS, "Clocks loosely synced · worst ±2.0 ms", FieldStatusTone.WARNING), loose)
+        assertEquals(LiveStatusDetail(LiveStatusDetailKind.CLOCKS, "Clocks loosely synced · worst ±2.0 ms from the reference phone", FieldStatusTone.WARNING), loose)
     }
 
     @Test
@@ -148,6 +148,42 @@ class LiveStatusModelTest {
             listOf(entity(5u, 3.0, 4.0)),
         )
         assertEquals("Last call 5 s ago: heard only", newestHeardOnly.text)
+    }
+
+    @Test
+    fun unplacedOrDepartedMembersDoNotHoldTheFix() {
+        // Members are never dropped from the picture: an unplaced joiner (or a phone that left) with no clock.
+        val withStragglers = statusPicture(nodes = wideTriangle + node(40u, false, null, clockSynced = false) + node(50u, false, null, clockSynced = false))
+        assertEquals("3 phones placed — ready to locate sounds.", headline(withStragglers))
+        assertEquals(FieldStatusTone.OK, details(withStragglers).getValue(LiveStatusDetailKind.CLOCKS).tone)
+    }
+
+    @Test
+    fun nonFiniteLayoutPositionIsNotPlaced() {
+        val withNaN = statusPicture(nodes = listOf(node(selfId, true, 0.0, 0.0), node(partnerId, false, 10.0, 0.0), node(thirdId, false, Double.NaN, 8.0)))
+        assertEquals("Layout ranged 5 s ago · 2 phones give directions; a third is needed for a fix", details(withNaN).getValue(LiveStatusDetailKind.GEOMETRY).text)
+        // Only the status rows: the scene builder (package 11) rejects a NaN position on its own.
+        assertFalse(withNaN.geometryState(LiveStatusConfiguration()) is LiveGeometryState.Usable)
+    }
+
+    @Test
+    fun thisPhoneNotPlacedWhileOthersAreSaysSo() {
+        val joinedLate = statusPicture(nodes = listOf(node(selfId, true, null), node(partnerId, false, 10.0, 0.0), node(thirdId, false, 5.0, 8.0)))
+        val geometry = details(joinedLate).getValue(LiveStatusDetailKind.GEOMETRY)
+        assertEquals(LiveStatusDetail(LiveStatusDetailKind.GEOMETRY, "This phone is not placed yet: waiting for a chirp round", FieldStatusTone.WARNING), geometry)
+        assertEquals("Clock not synced: this phone", details(joinedLate).getValue(LiveStatusDetailKind.CLOCKS).text)
+    }
+
+    @Test
+    fun lastCallIsTheLatestOnsetAndWeakCallsAreNotLocated() {
+        fun lastCallText(calls: List<FieldPictureCall>, entities: List<FieldPictureEntity> = emptyList()) =
+            details(statusPicture(calls = calls, entities = entities)).getValue(LiveStatusDetailKind.LAST_CALL).text
+        // First-heard order puts the later-onset call first (a slow phone's window arrived late).
+        val later = call(1u, 95 * SECOND_NS, 0.7f, listOf(selfId), bearingCallId = 1u)
+        val earlier = call(2u, 80 * SECOND_NS, 0.7f, listOf(selfId))
+        assertEquals("Last call 5 s ago: direction only", lastCallText(listOf(later, earlier)))
+        val weakReHear = call(3u, 90 * SECOND_NS, 0.3f, listOf(selfId), birdEntityIds = listOf(5u)).copy(localizable = false)
+        assertEquals("Last call 10 s ago: heard only (score too low to locate)", lastCallText(listOf(weakReHear), listOf(entity(5u, 3.0, 4.0))))
     }
 
     @Test

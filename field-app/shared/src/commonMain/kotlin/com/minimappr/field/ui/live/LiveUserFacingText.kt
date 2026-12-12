@@ -48,8 +48,8 @@ object LiveUserFacingText {
 
     // Status details: clocks, layout, last call (each from its own picture fields)
     const val CLOCKS_SYNCED = "Clocks synced"
-    fun clocksSyncedWorst(worstSigma: String) = "Clocks synced · worst ±$worstSigma"
-    fun clocksLoose(worstSigma: String) = "Clocks loosely synced · worst ±$worstSigma"
+    fun clocksSyncedWorst(worstSigma: String) = "Clocks synced · worst ±$worstSigma from the reference phone"
+    fun clocksLoose(worstSigma: String) = "Clocks loosely synced · worst ±$worstSigma from the reference phone"
     fun clocksNotSynced(phoneNames: List<String>) = "Clock not synced: ${phoneNames.joinToString(", ")}"
     fun clockSigma(sigmaSeconds: Double, microsecondDisplayBelowSeconds: Double): String =
         if (sigmaSeconds < microsecondDisplayBelowSeconds) {
@@ -58,6 +58,7 @@ object LiveUserFacingText {
             "${(sigmaSeconds * MILLISECONDS_PER_SECOND * ONE_DECIMAL).roundToLong() / ONE_DECIMAL} ms"
         }
     const val LAYOUT_NOT_RANGED = "Phone layout not ranged yet"
+    const val THIS_PHONE_NOT_PLACED = "This phone is not placed yet: waiting for a chirp round"
     fun layoutFresh(age: String) = "Layout ranged $age"
     fun layoutStale(age: String) = "Layout ranged $age: out of date, waiting for a new chirp round"
     fun layoutPairOnly(age: String) = "Layout ranged $age · 2 phones give directions; a third is needed for a fix"

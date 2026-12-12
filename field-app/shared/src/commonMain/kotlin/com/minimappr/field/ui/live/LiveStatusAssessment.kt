@@ -12,9 +12,11 @@ import kotlin.math.sin
 private const val NANOSECONDS_PER_SECOND = 1e9
 
 /**
- * Clock health of every member in the picture, read from the v8 node clock
- * fields. [worstOffsetSigmaSeconds] covers the synced non-reference members
- * (the reference has no offset of its own).
+ * Clock health of the phones a fix would use (see [clockHealth]), from the
+ * v8 node clock fields. [worstOffsetSigmaSeconds] is the largest offset σ
+ * from the island's reference phone among the synced others; the reference
+ * itself has no offset, and an error common to all clocks cancels in
+ * arrival-time differences.
  */
 data class LiveClockHealth(val unsyncedNodeIds: List<UInt>, val worstOffsetSigmaSeconds: Double?) {
     val allSynced: Boolean get() = unsyncedNodeIds.isEmpty()
@@ -24,6 +26,9 @@ data class LiveClockHealth(val unsyncedNodeIds: List<UInt>, val worstOffsetSigma
 sealed interface LiveGeometryState {
     /** No layout holds this phone yet (or its age is unknown before clock lock). */
     data object NotRanged : LiveGeometryState
+
+    /** Other phones are placed in a layout, this phone is not (it joined or moved island since). */
+    data object SelfNotPlaced : LiveGeometryState
 
     /** Ranged too long ago: phones may have moved since. */
     data class Stale(val layoutAgeSeconds: Double) : LiveGeometryState
@@ -42,16 +47,34 @@ enum class LiveLastCallResult { LOCATED, DIRECTION_ONLY, HEARD_ONLY }
 /** The newest call's own outcome; [ageSeconds] null before clock lock or for an anchorless call. */
 data class LiveLastCall(val result: LiveLastCallResult, val localizable: Boolean, val ageSeconds: Double?)
 
-internal fun FieldSessionPicture.clockHealth(): LiveClockHealth = LiveClockHealth(
-    unsyncedNodeIds = nodes.filter { !it.clockSynced }.map { it.nodeId },
-    worstOffsetSigmaSeconds = nodes.filter { it.clockSynced && !it.isClockReference }.mapNotNull { it.clockOffsetSigmaS }.maxOrNull(),
-)
+/**
+ * Only the phones a fix would use: those placed in this phone's island
+ * layout (this phone alone while it is unplaced). Members are never dropped
+ * from `picture.nodes`, so counting every member would let a departed phone
+ * or an unplaced newcomer hold "not synced" forever.
+ */
+internal fun FieldSessionPicture.clockHealth(): LiveClockHealth {
+    val ownNode = nodes.firstOrNull { it.nodeId == ownNodeId }
+    val relevant = ownNode?.islandId?.let { placedOnIsland(it) }?.takeIf { it.isNotEmpty() } ?: listOfNotNull(ownNode)
+    return LiveClockHealth(
+        unsyncedNodeIds = relevant.filter { !it.clockSynced }.map { it.nodeId },
+        worstOffsetSigmaSeconds = relevant.filter { it.clockSynced && !it.isClockReference }.mapNotNull { it.clockOffsetSigmaS }.maxOrNull(),
+    )
+}
+
+/** Nodes of [islandId] with a finite layout position (a NaN would make every line test false). */
+private fun FieldSessionPicture.placedOnIsland(islandId: UInt): List<FieldPictureNode> =
+    nodes.filter { it.islandId == islandId && it.eastM?.isFinite() == true && it.northM?.isFinite() == true }
 
 internal fun FieldSessionPicture.geometryState(configuration: LiveStatusConfiguration): LiveGeometryState {
-    val ownIslandId = nodes.firstOrNull { it.nodeId == ownNodeId }?.islandId ?: return LiveGeometryState.NotRanged
+    val ownIslandId = nodes.firstOrNull { it.nodeId == ownNodeId }?.islandId
+    if (ownIslandId == null) {
+        val othersPlaced = nodes.any { node -> node.nodeId != ownNodeId && node.islandId?.let { placedOnIsland(it).isNotEmpty() } == true }
+        return if (othersPlaced) LiveGeometryState.SelfNotPlaced else LiveGeometryState.NotRanged
+    }
     val layoutAgeSeconds = islands.firstOrNull { it.islandId == ownIslandId }?.layoutAgeS ?: return LiveGeometryState.NotRanged
     if (layoutAgeSeconds > configuration.layoutStaleAfterSeconds) return LiveGeometryState.Stale(layoutAgeSeconds)
-    val placed = nodes.filter { it.islandId == ownIslandId && it.eastM != null && it.northM != null }
+    val placed = placedOnIsland(ownIslandId)
     if (placed.size < 2) return LiveGeometryState.NotRanged
     if (placed.size == 2) return LiveGeometryState.PairOnly(layoutAgeSeconds)
     val line = bestFitLine(placed)
@@ -63,15 +86,20 @@ internal fun FieldSessionPicture.geometryState(configuration: LiveStatusConfigur
 }
 
 /**
- * The newest call's result from its own fields: located when an entity it
- * fed is pinpointed, a direction when it has a couple bearing or fed a
- * direction-known entity, otherwise heard only. The entity state is the
- * entity's current one (the picture has no per-call fix), so a call that
- * re-heard an already pinpointed bird reads as located.
+ * The newest call (latest onset; `calls` is in first-heard order, and only
+ * without any onset time does that order decide) and its result from its own
+ * fields: located when an entity it fed is pinpointed, a direction when it
+ * has a couple bearing or fed a direction-known entity, otherwise heard
+ * only. The entity state is the entity's current one (the picture has no
+ * per-call fix), so it counts only for a localizable call: a call too weak
+ * to localize that re-heard a pinpointed bird is heard only. A localizable
+ * call re-hearing a pinpointed bird still reads as located.
  */
 internal fun FieldSessionPicture.lastCall(): LiveLastCall? {
-    val call = calls.lastOrNull() ?: return null
-    val entityStates = call.entityIds().mapNotNull { id -> entities.firstOrNull { it.birdEntityId == id }?.state }
+    val call = calls.filter { it.onsetSessionTimeNs != null }.maxByOrNull { it.onsetSessionTimeNs ?: Long.MIN_VALUE }
+        ?: calls.lastOrNull()
+        ?: return null
+    val entityStates = if (call.localizable) call.entityIds().mapNotNull { id -> entities.firstOrNull { it.birdEntityId == id }?.state } else emptyList()
     val result = when {
         FieldEntityState.PINPOINTED in entityStates -> LiveLastCallResult.LOCATED
         call.coupleBearingCallId != null || FieldEntityState.DIRECTION_KNOWN in entityStates -> LiveLastCallResult.DIRECTION_ONLY

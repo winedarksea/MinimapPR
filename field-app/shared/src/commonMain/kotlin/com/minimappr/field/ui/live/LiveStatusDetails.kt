@@ -50,6 +50,8 @@ private fun FieldSessionPicture.geometryDetail(configuration: LiveStatusConfigur
     when (val state = geometryState(configuration)) {
         LiveGeometryState.NotRanged ->
             LiveStatusDetail(LiveStatusDetailKind.GEOMETRY, LiveUserFacingText.LAYOUT_NOT_RANGED, FieldStatusTone.WARNING)
+        LiveGeometryState.SelfNotPlaced ->
+            LiveStatusDetail(LiveStatusDetailKind.GEOMETRY, LiveUserFacingText.THIS_PHONE_NOT_PLACED, FieldStatusTone.WARNING)
         is LiveGeometryState.Stale ->
             LiveStatusDetail(LiveStatusDetailKind.GEOMETRY, LiveUserFacingText.layoutStale(LiveUserFacingText.age(state.layoutAgeSeconds)), FieldStatusTone.WARNING)
         is LiveGeometryState.PairOnly ->
