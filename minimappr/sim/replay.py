@@ -108,6 +108,7 @@ async def build_fusion_for_bundle(
         buffer=MultiSensorBuffer(
             max_duration_seconds=settings.max_sensor_buffer_seconds,
             timeline_discipline_policy=TimelineDisciplinePolicy.from_settings(settings),
+            late_frame_reanchor_stale_seconds=settings.localization_late_frame_reanchor_stale_seconds,
         ),
         localizer=build_localizer_from_settings(settings),
         classifier=classifier if classifier is not None else create_classifier(settings),

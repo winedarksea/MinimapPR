@@ -548,17 +548,20 @@ class IngestProcessor:
 
         # -- persist bounded metadata after reserving buffer insertion ---------
         observation_ids: list[str] = []
-        persist_node_registration = await self._live_ingest_state.should_persist_node_row(
-            normalized_node,
-            now_ns=server_received_ns,
-        )
-        persist_environment_sample = environment_sample is not None and await self._live_ingest_state.should_persist_environment_sample(
-            node_id=normalized_node.id,
-            timestamp_ns=int(environment_sample["timestamp_ns"]),
-        )
         sequence_gap_count = 0
 
+        # Every await after the reservation sits inside a release-on-any-exit
+        # block: a cancel (the route's timeout) or error left outside it would
+        # strand the reservation, and every retransmit would then 503 forever.
         try:
+            persist_node_registration = await self._live_ingest_state.should_persist_node_row(
+                normalized_node,
+                now_ns=server_received_ns,
+            )
+            persist_environment_sample = environment_sample is not None and await self._live_ingest_state.should_persist_environment_sample(
+                node_id=normalized_node.id,
+                timestamp_ns=int(environment_sample["timestamp_ns"]),
+            )
             async with storage_batch_ctx():
                 if persist_node_registration:
                     await self._storage.upsert_node(

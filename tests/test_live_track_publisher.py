@@ -253,6 +253,33 @@ async def test_failed_track_removed_broadcast_is_resent() -> None:
     harness.close()
 
 
+async def test_failed_removal_superseded_by_a_new_update_is_forgotten() -> None:
+    removals_fail = True
+    delivered: list[dict] = []
+
+    async def broadcast(payload: dict) -> None:
+        if payload["type"] == "track_removed" and removals_fail:
+            raise ConnectionError("hub fan-out failed")
+        delivered.append(payload)
+
+    harness = _Harness(provisional_visible=True, broadcast=broadcast, stale_after_seconds=5.0)
+    await harness.observe("evt-a", (10.0, 0.0, 2.0))
+    [update] = [event for event in delivered if event["type"] == "track_update"]
+    harness.clock.now_s += 6.0
+    harness.publisher.sweep_published_tracks()  # stale removal
+    await harness.publisher.flush()
+    assert harness.publisher.counters.broadcasts_failed == 1
+
+    # The track is touched again before the retry: the update replaces the removal.
+    harness.publisher.publish_track(update["track_id"])
+    removals_fail = False
+    await harness.publisher.flush()
+    assert [event["type"] for event in delivered] == ["track_update", "track_update"]
+    assert harness.publisher._pending_removals == {}
+    assert harness.publisher.counters.track_removals_retried == 0
+    harness.close()
+
+
 async def test_removal_is_not_lost_to_the_drop_oldest_update_buffer() -> None:
     harness = _Harness(provisional_visible=True, publish_queue_max_items=1)
     await harness.observe("evt-noise", (5.0, 5.0, 1.0))

@@ -1046,6 +1046,11 @@ class Settings:
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
     ingest_request_timeout_seconds: float = 5.0
+    # How long a retransmitted frame waits for its still-in-flight original
+    # before answering 503 (never acked until the original commits). Must be
+    # below ingest_request_timeout_seconds so this wait, not the route's
+    # wait_for, decides the outcome.
+    ingest_retransmit_in_flight_wait_seconds: float = 2.0
     # How often a split ``process_role=ingest`` process re-reads operator node
     # overrides (orientation, sensor offsets, position) from the shared DB, so a
     # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
@@ -1963,6 +1968,9 @@ class Settings:
     localization_timestamp_step_confirm_frames: int = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES
     )
+    localization_late_frame_reanchor_stale_seconds: float = (
+        overhaul_defaults.DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
+    )
     localization_timeline_drift_slew_fraction: float = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION
     )
@@ -2278,6 +2286,14 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
             raise ValueError("MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS must be > 0")
+        if not (
+            math.isfinite(self.ingest_retransmit_in_flight_wait_seconds)
+            and 0.0 < self.ingest_retransmit_in_flight_wait_seconds < self.ingest_request_timeout_seconds
+        ):
+            raise ValueError(
+                "MINIMAPPR_INGEST_RETRANSMIT_IN_FLIGHT_WAIT_SECONDS must be > 0 and below "
+                "MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS (the wait must end before the route times out)"
+            )
         if not math.isfinite(self.node_override_sync_interval_seconds) or self.node_override_sync_interval_seconds < 0.0:
             raise ValueError("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS must be a finite value >= 0")
         if not self.ingest_base_url:
@@ -3064,6 +3080,9 @@ class Settings:
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
             ingest_request_timeout_seconds=_env_float("MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS", 5.0),
+            ingest_retransmit_in_flight_wait_seconds=_env_float(
+                "MINIMAPPR_INGEST_RETRANSMIT_IN_FLIGHT_WAIT_SECONDS", 2.0
+            ),
             node_override_sync_interval_seconds=_env_float("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS", 2.0),
             ingest_base_url=_env_str("MINIMAPPR_INGEST_BASE_URL", ""),
             ingest_backend=ingest_backend,
@@ -3964,6 +3983,10 @@ class Settings:
             localization_timestamp_step_confirm_frames=_env_int(
                 "MINIMAPPR_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES,
+            ),
+            localization_late_frame_reanchor_stale_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS",
+                overhaul_defaults.DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS,
             ),
             localization_timeline_drift_slew_fraction=_env_float(
                 "MINIMAPPR_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION",

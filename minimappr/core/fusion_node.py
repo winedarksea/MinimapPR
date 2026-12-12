@@ -286,9 +286,9 @@ class FusionMetrics:
     # node because the solve confidence was below
     # omni_audio_bearing_min_localization_confidence; counted per render.
     omni_audio_render_bearing_below_confidence_floor_count: int = 0
-    # Continuous omni-scan results discarded before reporting: the node lost its
-    # position (e.g. GPS dropout) or has no registered sensors any more.
-    omni_scan_dropped_node_position_missing_count: int = 0
+    # Continuous omni-scan results discarded before reporting because the node
+    # has no registered sensors any more (unplaced nodes are counted by the
+    # scanner itself: omni_scanner.scans_skipped_node_position_missing).
     omni_scan_dropped_no_sensors_count: int = 0
     # 2D-tier solves whose falsely-tight vertical variance had to be widened.
     localization_vertical_variance_floored_count: int = 0
@@ -548,7 +548,9 @@ class FusionNode:
             "cop": WebsocketRuleActionHandler(live_callback),
             "log": LoggingRuleActionHandler(),
         }
-        self._live_ingest_state = LiveIngestState()
+        self._live_ingest_state = LiveIngestState(
+            retransmit_in_flight_wait_seconds=settings.ingest_retransmit_in_flight_wait_seconds,
+        )
         # Per-channel noise floor + clipping, fed at ingest, read by the solve's
         # participation gate. None (gate off): the array-wide bar only.
         sensor_participation_config = sensor_participation_config_from_settings(settings)
@@ -757,6 +759,7 @@ class FusionNode:
         # omni_continuous classifier (models) is only built when enabled.
         self._omni_scanner: Any = None
         self._omni_scanner_rebind_task: asyncio.Task | None = None
+        self._omni_scanner_wanted = False
         # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
         self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
@@ -808,6 +811,9 @@ class FusionNode:
     async def _start_omni_scanner(self) -> None:
         if not self.settings.omni_scan_enabled or self._omni_scanner is not None:
             return
+        # Wanted even if this attempt fails, so a later origin rebind retries.
+        self._omni_scanner_wanted = True
+        classifier = None
         try:
             from minimappr.core.omni_scan_classifier_binding import build_omni_scan_classifier
             from minimappr.core.omni_scanner import ContinuousOmniScanner
@@ -832,6 +838,12 @@ class FusionNode:
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup
             logger.exception("Failed to start continuous omni scanner; continuing without it.")
             self._omni_scanner = None
+            if classifier is not None:
+                # Only the members the scanner built itself; borrowed ones stay live.
+                try:
+                    classifier.close()
+                except Exception:  # noqa: BLE001
+                    logger.warning("Omni scanner classifier close failed after start failure", exc_info=True)
 
     @property
     def accepted_frame_count(self) -> int:
@@ -849,14 +861,19 @@ class FusionNode:
         self._ingest_processor.replace_coordinate_frame(coordinate_frame)
         self._classification_orchestrator.replace_classifier(classifier)
         self._detection_assembler.replace_coordinate_frame(coordinate_frame)
-        if self._omni_scanner is not None and not self._stopping:
+        if self._omni_scanner_wanted and not self._stopping:
             # The scanner's BirdNET geo filter and borrowed members follow the
             # new origin/classifier; restart it rather than leave both stale.
+            # Keyed on "wanted", not on a live instance, so a scanner whose last
+            # (re)start failed is retried here instead of staying off for good.
             self._omni_scanner_rebind_task = asyncio.create_task(
-                self._restart_omni_scanner(), name="omni-scanner-rebind"
+                self._restart_omni_scanner(self._omni_scanner_rebind_task), name="omni-scanner-rebind"
             )
 
-    async def _restart_omni_scanner(self) -> None:
+    async def _restart_omni_scanner(self, previous_rebind_task: asyncio.Task | None) -> None:
+        if previous_rebind_task is not None and not previous_rebind_task.done():
+            # Serialise rebinds: two overlapping restarts would start two scanners.
+            await asyncio.gather(previous_rebind_task, return_exceptions=True)
         scanner, self._omni_scanner = self._omni_scanner, None
         if scanner is not None:
             await scanner.stop()
@@ -1069,10 +1086,8 @@ class FusionNode:
         """
         if self._stopping:
             return
+        # The scanner only hands over placed nodes (it counts unplaced ones).
         node = scan.node
-        if node.position_m is None:
-            self._metrics.omni_scan_dropped_node_position_missing_count += 1
-            return
 
         sensor_descriptors = await self.registry.sensors_for_node(node.id)
         if not sensor_descriptors:

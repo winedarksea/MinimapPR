@@ -258,6 +258,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_timestamp_step_recovery_holdoff_seconds",
             "localization_timeline_step_reanchor_enabled",
             "localization_timestamp_step_confirm_frames",
+            "localization_late_frame_reanchor_stale_seconds",
             "localization_timeline_drift_slew_fraction",
             "localization_timeline_rate_fit_enabled",  # plan 4F
             "localization_clock_measured_residual_uncertainty_enabled",  # plan 4G

@@ -823,6 +823,7 @@ _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Step recovery holdoff", "localization_timestamp_step_recovery_holdoff_seconds", " s"),
     ("Step re-anchor", "localization_timeline_step_reanchor_enabled", ""),
     ("Step confirm frames", "localization_timestamp_step_confirm_frames", " frames"),
+    ("Late-frame re-anchor after stale", "localization_late_frame_reanchor_stale_seconds", " s"),
     ("Drift slew fraction of limit", "localization_timeline_drift_slew_fraction", ""),
     ("Sensor registry stale", "localization_sensor_registry_stale_seconds", " s"),
     ("Geometry push move threshold", "sidecar_geometry_push_estimate_move_threshold_m", " m"),

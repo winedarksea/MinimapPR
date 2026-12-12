@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import math
 
 import numpy as np
 import pytest
 
-from minimappr.core.audio_buffer import (
-    _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR,
-    AudioCoverageStats,
-    MultiSensorBuffer,
-    SensorStreamBuffer,
-)
+from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer, SensorStreamBuffer
+from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
+
+
+def _stale_frames_to_reanchor(frame_samples: int, sample_rate_hz: int) -> int:
+    """Frames of a backward clock step that reach the default stale duration."""
+    return math.ceil(DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS * sample_rate_hz / frame_samples)
 
 
 @pytest.mark.asyncio
@@ -348,7 +350,7 @@ def test_sensor_stream_buffer_resets_on_large_backward_jump() -> None:
     frame_ns = samples_per_chunk * 1_000_000_000 // sample_rate_hz
     new_audio = np.full(samples_per_chunk, 3.0, dtype=np.float32)
     last_frame_start_ns = t_before
-    for frame in range(_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR):
+    for frame in range(_stale_frames_to_reanchor(samples_per_chunk, sample_rate_hz)):
         last_frame_start_ns = t_before + frame * frame_ns
         buf.append(start_time_ns=last_frame_start_ns, samples=new_audio)
 
@@ -547,7 +549,7 @@ def test_sensor_stream_buffer_increments_reanchor_count_on_ntp_correction() -> N
     # A sustained jump backwards from the post-reset anchor (a backward clock
     # step: every frame stale) is a second reset; a lone straggler is not.
     frame_ns = samples_per_chunk * 1_000_000_000 // sample_rate_hz
-    for frame in range(_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR):
+    for frame in range(_stale_frames_to_reanchor(samples_per_chunk, sample_rate_hz)):
         buf.append(
             start_time_ns=t0 + frame * frame_ns,
             samples=np.full(samples_per_chunk, 3.0, dtype=np.float32),
@@ -576,23 +578,38 @@ def test_late_frame_older_than_buffer_is_dropped_not_reanchored() -> None:
     assert buf._state.samples.size == frame_samples
     assert float(buf._state.samples.max()) == 1.0
 
-    # Time-placed: stale frames short of the run length are dropped; the run's
-    # last frame is a clock step and re-anchors.
-    time_placed = SensorStreamBuffer(sample_rate_hz=sample_rate_hz, max_duration_seconds=1.0)
-    time_placed.append(start_time_ns=t0, samples=np.ones(frame_samples, dtype=np.float32))
+    # Time-placed: stale audio short of the configured duration is dropped; the
+    # frame that reaches it is a clock step and re-anchors. Same duration at two
+    # frame sizes -> different frame counts (parity with the Rust test).
+    for frame_samples_case, expected_frames_to_reanchor in ((1_024, 8), (320, 25)):
+        assert _stale_time_placed_frames_until_reanchor(sample_rate_hz, frame_samples_case, t0) == (
+            expected_frames_to_reanchor
+        )
+    short_threshold = SensorStreamBuffer(
+        sample_rate_hz=sample_rate_hz, max_duration_seconds=1.0, late_frame_reanchor_stale_seconds=0.1
+    )
+    short_threshold.append(start_time_ns=t0, samples=np.ones(1_024, dtype=np.float32))
     stepped_back_t0 = t0 - 3_600 * 1_000_000_000
-    for frame in range(_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR - 1):
-        time_placed.append(
+    short_threshold.append(start_time_ns=stepped_back_t0, samples=np.full(1_024, 2.0, dtype=np.float32))
+    short_threshold.append(start_time_ns=stepped_back_t0 + frame_ns, samples=np.full(1_024, 2.0, dtype=np.float32))
+    assert short_threshold.reanchor_count == 1
+
+
+def _stale_time_placed_frames_until_reanchor(sample_rate_hz: int, frame_samples: int, t0: int) -> int:
+    """Frames (1-based) of a backward-stepped time-placed run until the re-anchor."""
+    frame_ns = frame_samples * 1_000_000_000 // sample_rate_hz
+    buffer = SensorStreamBuffer(sample_rate_hz=sample_rate_hz, max_duration_seconds=1.0)
+    buffer.append(start_time_ns=t0, samples=np.ones(frame_samples, dtype=np.float32))
+    stepped_back_t0 = t0 - 3_600 * 1_000_000_000
+    for frame in range(1_000):
+        buffer.append(
             start_time_ns=stepped_back_t0 + frame * frame_ns,
             samples=np.full(frame_samples, 2.0, dtype=np.float32),
         )
-    assert time_placed.reanchor_count == 0
-    assert time_placed.late_frames_dropped_count == _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR - 1
-    time_placed.append(
-        start_time_ns=stepped_back_t0 + _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR * frame_ns,
-        samples=np.full(frame_samples, 3.0, dtype=np.float32),
-    )
-    assert time_placed.reanchor_count == 1
+        if buffer.reanchor_count == 1:
+            assert buffer.late_frames_dropped_count == frame
+            return frame + 1
+    raise AssertionError("never re-anchored")
 
 
 @pytest.mark.asyncio

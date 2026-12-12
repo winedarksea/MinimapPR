@@ -17,14 +17,10 @@ from minimappr.core.sample_timeline_mapping import (
     round_divide_half_away_from_zero,
 )
 from minimappr.core.synchronized_window_skips import SampleRateMismatch
+from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
 from minimappr.core.timeline_discipline import BufferTimelineDiscipline, TimelineDisciplinePolicy
 
 logger = logging.getLogger(__name__)
-
-# Time-placed frames (no sample indices) this many in a row older than the
-# whole buffer are a backward wall-clock step, not stragglers: re-anchor then.
-# One late straggler is dropped instead, keeping the buffered audio.
-_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,7 +165,8 @@ class SensorStreamBuffer:
         "max_samples",
         "reanchor_count",
         "late_frames_dropped_count",
-        "_consecutive_stale_time_placed_frames",
+        "late_frame_reanchor_stale_seconds",
+        "_consecutive_stale_time_placed_samples",
         "_timeline_discipline",
         "_state",
     )
@@ -179,6 +176,7 @@ class SensorStreamBuffer:
         sample_rate_hz: int,
         max_duration_seconds: float,
         timeline_discipline_policy: TimelineDisciplinePolicy | None = None,
+        late_frame_reanchor_stale_seconds: float = DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS,
     ) -> None:
         self.sample_rate_hz = sample_rate_hz
         self.max_duration_seconds = max_duration_seconds
@@ -192,7 +190,10 @@ class SensorStreamBuffer:
         self.reanchor_count = 0
         # Frames older than the whole buffer span, dropped instead of wiping it.
         self.late_frames_dropped_count = 0
-        self._consecutive_stale_time_placed_frames = 0
+        # Time-placed audio this long, consecutively older than the whole
+        # buffer, is a backward wall-clock step (re-anchor), not stragglers.
+        self.late_frame_reanchor_stale_seconds = late_frame_reanchor_stale_seconds
+        self._consecutive_stale_time_placed_samples = 0
         # Step re-anchor / drift slew (core/timeline_discipline.py): origin
         # shifts that keep every buffered sample, unlike ``reanchor_count``.
         # ``None`` policy = no discipline (timeline only moves on a full reset).
@@ -323,14 +324,12 @@ class SensorStreamBuffer:
             if explicit_sample_coverage:
                 self.late_frames_dropped_count += 1
                 return
-            self._consecutive_stale_time_placed_frames += 1
-            if (
-                self._consecutive_stale_time_placed_frames
-                < _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR
-            ):
+            self._consecutive_stale_time_placed_samples += samples.size
+            stale_seconds = self._consecutive_stale_time_placed_samples / self.sample_rate_hz
+            if stale_seconds < self.late_frame_reanchor_stale_seconds:
                 self.late_frames_dropped_count += 1
                 return
-        self._consecutive_stale_time_placed_frames = 0
+        self._consecutive_stale_time_placed_samples = 0
 
         # If the incoming frame is more than max_samples away from the current buffer
         # (far ahead, or a sustained backward clock step), reset the timeline rather
@@ -698,9 +697,11 @@ class MultiSensorBuffer:
         self,
         max_duration_seconds: float,
         timeline_discipline_policy: TimelineDisciplinePolicy | None = None,
+        late_frame_reanchor_stale_seconds: float = DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS,
     ) -> None:
         self.max_duration_seconds = max_duration_seconds
         self.timeline_discipline_policy = timeline_discipline_policy
+        self.late_frame_reanchor_stale_seconds = late_frame_reanchor_stale_seconds
         self._buffers: dict[str, SensorStreamBuffer] = {}
         self._lock = asyncio.Lock()
         self._pins: dict[str, int] = {}  # session_id → start_ns
@@ -1012,6 +1013,7 @@ class MultiSensorBuffer:
                         sample_rate_hz=sample_rate_hz,
                         max_duration_seconds=self.max_duration_seconds,
                         timeline_discipline_policy=self.timeline_discipline_policy,
+                        late_frame_reanchor_stale_seconds=self.late_frame_reanchor_stale_seconds,
                     )
                     self._buffers[sensor_id] = buffer
                 # Pin horizon is captured once. Any pin acquired *during* the

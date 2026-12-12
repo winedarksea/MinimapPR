@@ -90,8 +90,9 @@ class LiveIngestState:
         self._completed_frame_keys_by_node: dict[str, OrderedDict[FrameIdentity, int]] = {}
         # Identity -> event set when the in-flight original commits or releases.
         self._reserved_frame_keys_by_node: dict[str, dict[FrameIdentity, asyncio.Event]] = {}
-        # Bounded wait for an in-flight original; the ingest request timeout
-        # (seconds) must stay above it so the wait, not the route, decides.
+        # Bounded wait for an in-flight original (Settings
+        # ingest_retransmit_in_flight_wait_seconds, validated below the ingest
+        # route timeout so the wait, not the route's wait_for, decides).
         self._retransmit_in_flight_wait_seconds = retransmit_in_flight_wait_seconds
         self.retransmits_waited_on_in_flight_original = 0
         self.retransmits_rejected_original_still_in_flight = 0
@@ -156,9 +157,14 @@ class LiveIngestState:
             self._settle_reservation_locked(identity)
 
     async def release_reserved_frame(self, identity: FrameIdentity) -> None:
-        """Allow a retransmit after processing failed before buffer insertion."""
-        async with self._lock:
-            self._settle_reservation_locked(identity)
+        """Allow a retransmit after processing failed before buffer insertion.
+
+        Settles without awaiting the lock: this runs in exception handlers,
+        often for a cancelled request, and a second cancel while waiting on the
+        lock would strand the reservation. Safe because no lock holder awaits
+        while it touches the reservation map (single event-loop thread).
+        """
+        self._settle_reservation_locked(identity)
 
     def _settle_reservation_locked(self, identity: FrameIdentity) -> None:
         reservations = self._reserved_frame_keys_by_node.get(identity.node_id)

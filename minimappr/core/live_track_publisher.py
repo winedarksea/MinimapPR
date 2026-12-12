@@ -32,7 +32,10 @@ Removals are kept apart from that buffer, one per track id, until a broadcast
 of them succeeds: the publisher forgets a track when it removes it, so a
 removal lost to the drop-oldest buffer or a failed broadcast would otherwise
 leave a ghost on every map. Updates flush before removals, so a removal never
-overtakes the track's own last update.
+overtakes the track's own last update. Pending removals are bounded by
+``publish_queue_max_items``: past it the oldest pending removal is dropped and
+counted (``track_removals_dropped_queue_full``), so a ghost is still possible
+under a sustained broadcast outage, but never silent.
 """
 
 from __future__ import annotations
@@ -107,6 +110,13 @@ class _PublishedTrackRecord:
 
 
 @dataclass(slots=True)
+class _PendingRemoval:
+    payload: dict[str, Any]
+    # A broadcast of this removal already failed once: the next attempt is a retry.
+    failed_before: bool = False
+
+
+@dataclass(slots=True)
 class LiveTrackPublisherCounters:
     track_updates_published: int = 0
     track_updates_rate_limited: int = 0
@@ -143,8 +153,7 @@ class LiveTrackPublisher:
         self._published_tracks: dict[str, _PublishedTrackRecord] = {}
         self._pending_broadcasts: deque[dict[str, Any]] = deque()
         # track id -> its track_removed payload, until a broadcast of it succeeds.
-        self._pending_removals: dict[str, dict[str, Any]] = {}
-        self._failed_removal_track_ids: set[str] = set()
+        self._pending_removals: dict[str, _PendingRemoval] = {}
         self._pending_broadcast_signal: asyncio.Event | None = None
         self._sender_task: asyncio.Task | None = None
         self.counters = LiveTrackPublisherCounters()
@@ -216,12 +225,10 @@ class LiveTrackPublisher:
             return
         self._pending_removals.pop(track_id, None)
         if len(self._pending_removals) >= self._config.publish_queue_max_items:
-            oldest_track_id = next(iter(self._pending_removals))
-            del self._pending_removals[oldest_track_id]
-            self._failed_removal_track_ids.discard(oldest_track_id)
+            del self._pending_removals[next(iter(self._pending_removals))]
             self.counters.track_removals_dropped_queue_full += 1
-        self._pending_removals[track_id] = build_track_removed_event(
-            track_id, reason=reason, last_update_ns=record.last_update_ns
+        self._pending_removals[track_id] = _PendingRemoval(
+            build_track_removed_event(track_id, reason=reason, last_update_ns=record.last_update_ns)
         )
         self.counters.track_removals_published += 1
         self._signal_sender()
@@ -301,19 +308,18 @@ class LiveTrackPublisher:
 
     async def _flush_pending_removals(self) -> None:
         """One attempt per pending removal; a failed one stays for the next flush."""
-        for track_id, payload in list(self._pending_removals.items()):
-            if track_id in self._failed_removal_track_ids:
+        for track_id, pending in list(self._pending_removals.items()):
+            if pending.failed_before:
                 self.counters.track_removals_retried += 1
             try:
-                await self._broadcast(payload)
+                await self._broadcast(pending.payload)
             except Exception:  # noqa: BLE001 - retried on the next flush or sweep
                 self.counters.broadcasts_failed += 1
-                self._failed_removal_track_ids.add(track_id)
+                pending.failed_before = True
                 logger.warning("live track removal broadcast failed; will retry", exc_info=True)
                 continue
-            self._failed_removal_track_ids.discard(track_id)
             # Identity check: a newer removal of this id queued during the await stays.
-            if self._pending_removals.get(track_id) is payload:
+            if self._pending_removals.get(track_id) is pending:
                 del self._pending_removals[track_id]
 
     async def flush(self) -> None:
@@ -325,4 +331,3 @@ class LiveTrackPublisher:
             self._sender_task.cancel()
         self._pending_broadcasts.clear()
         self._pending_removals.clear()
-        self._failed_removal_track_ids.clear()

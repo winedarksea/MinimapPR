@@ -96,12 +96,19 @@ def build_omni_scan_classifier(
     classifier_settings = settings_for_site_origin(settings, site_origin)
     borrowed_members = runtime_members_by_id(runtime_classifier)
     built_members_by_id: dict[str, AudioClassifier | None] = dict(borrowed_members)
-    context_classifier = create_context_classifier(
-        classifier_settings,
-        CONTEXT_OMNI_CONTINUOUS,
-        load_routing(classifier_settings),
-        built_members_by_id=built_members_by_id,
-    )
+    try:
+        context_classifier = create_context_classifier(
+            classifier_settings,
+            CONTEXT_OMNI_CONTINUOUS,
+            load_routing(classifier_settings),
+            built_members_by_id=built_members_by_id,
+        )
+    except BaseException:
+        # A later member failed to build: release the ones already built here.
+        for member_id, member in built_members_by_id.items():
+            if member is not None and member_id not in borrowed_members:
+                member.close()
+        raise
     owned_members = [
         member
         for member_id, member in built_members_by_id.items()

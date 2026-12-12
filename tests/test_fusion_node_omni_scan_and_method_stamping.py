@@ -71,20 +71,16 @@ def _scan(node: NodeSpec) -> OmniScanResult:
     )
 
 
-async def test_omni_scan_results_dropped_before_reporting_are_counted(tmp_path: Path) -> None:
+async def test_omni_scan_result_for_a_node_without_sensors_is_counted(tmp_path: Path) -> None:
+    # Unplaced nodes never reach this sink: the scanner counts them
+    # (test_omni_scanner.test_unplaced_node_is_counted_not_silently_skipped).
     fusion, storage, _registry = await _fusion(tmp_path)
-    unplaced = NodeSpec(
-        id="unplaced", node_type=NodeType.POINT, position_geo=SITE_ORIGIN, sensor_offsets_m=[(0.0, 0.0, 0.0)]
-    )
-    unplaced = unplaced.model_copy(update={"position_m": None})
     unregistered = NodeSpec(
         id="unregistered", node_type=NodeType.POINT, position_m=(1.0, 0.0, 0.0), sensor_offsets_m=[(0.0, 0.0, 0.0)]
     )
 
-    await fusion.ingest_continuous_scan_result(_scan(unplaced))
     await fusion.ingest_continuous_scan_result(_scan(unregistered))
 
-    assert fusion._metrics.omni_scan_dropped_node_position_missing_count == 1
     assert fusion._metrics.omni_scan_dropped_no_sensors_count == 1
     await storage.close()
 
@@ -199,3 +195,56 @@ async def test_site_origin_rebind_restarts_the_omni_scanner_with_the_new_origin(
     assert builds[-1] == (new_runtime_classifier, MOVED_SITE_ORIGIN)
     await fusion._omni_scanner.stop()
     await storage.close()
+
+
+async def test_failed_omni_scanner_start_is_retried_on_the_next_rebind(tmp_path: Path, monkeypatch) -> None:
+    fusion, storage, _registry = await _fusion(tmp_path, omni_scan_enabled=True)
+    built: list[_RecordingClassifier] = []
+    fail_next_start = True
+
+    def fake_build(settings, *, runtime_classifier, site_origin):
+        classifier = _RecordingClassifier("omni")
+        built.append(classifier)
+        return classifier
+
+    async def flaky_start(scanner_self) -> None:
+        nonlocal fail_next_start
+        if fail_next_start:
+            fail_next_start = False
+            raise RuntimeError("scanner start failed")
+
+    monkeypatch.setattr(omni_scan_classifier_binding, "build_omni_scan_classifier", fake_build)
+    monkeypatch.setattr("minimappr.core.omni_scanner.ContinuousOmniScanner.start", flaky_start)
+
+    await fusion._start_omni_scanner()
+    assert fusion._omni_scanner is None
+    assert built[0].closed  # the failed attempt released what it built
+
+    fusion.rebind_runtime_dependencies(
+        classifier=HeuristicClassifier(),
+        coordinate_frame=LocalCoordinateFrame(origin=MOVED_SITE_ORIGIN, mode="flat"),
+    )
+    await fusion._omni_scanner_rebind_task
+
+    assert fusion._omni_scanner is not None
+    assert len(built) == 2 and not built[1].closed
+    await storage.close()
+
+
+def test_partially_built_omni_classifier_releases_its_own_members(monkeypatch) -> None:
+    built_members: list[_RecordingClassifier] = []
+
+    def build_member(spec, settings, chains, routing):
+        if spec.member_id == "t3t4_alarm":
+            raise RuntimeError("model file missing")
+        member = _RecordingClassifier(spec.member_id)
+        built_members.append(member)
+        return member
+
+    monkeypatch.setattr("minimappr.classifiers.factory._build_member", build_member)
+    with pytest.raises(RuntimeError):
+        omni_scan_classifier_binding.build_omni_scan_classifier(
+            Settings(), runtime_classifier=HeuristicClassifier(), site_origin=SITE_ORIGIN
+        )
+    assert [member.name for member in built_members] == ["birdnet"]
+    assert built_members[0].closed

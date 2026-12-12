@@ -129,3 +129,41 @@ async def test_reconfiguration_persists_immediately_and_restarts_the_interval() 
     assert await state.should_persist_node_row(node, now_ns=1_000_000_000)
     assert await state.should_persist_node_row(reconfigured, now_ns=1_100_000_000)
     assert not await state.should_persist_node_row(reconfigured, now_ns=2_000_000_000)
+
+
+def test_retransmit_wait_must_end_before_the_ingest_route_times_out() -> None:
+    from minimappr.config import Settings
+
+    with pytest.raises(ValueError, match="RETRANSMIT_IN_FLIGHT_WAIT"):
+        Settings(ingest_request_timeout_seconds=2.0, ingest_retransmit_in_flight_wait_seconds=2.0)
+    with pytest.raises(ValueError, match="RETRANSMIT_IN_FLIGHT_WAIT"):
+        Settings(ingest_retransmit_in_flight_wait_seconds=0.0)
+    settings = Settings(ingest_request_timeout_seconds=3.0, ingest_retransmit_in_flight_wait_seconds=1.5)
+    assert settings.ingest_retransmit_in_flight_wait_seconds == 1.5
+
+
+def test_fusion_node_plumbs_the_retransmit_wait_from_settings(tmp_path) -> None:
+    from minimappr.classifiers.heuristic import HeuristicClassifier
+    from minimappr.config import Settings
+    from minimappr.core.audio_buffer import MultiSensorBuffer
+    from minimappr.core.fusion_node import FusionNode
+    from minimappr.core.geo import LocalCoordinateFrame
+    from minimappr.core.localization import LocalizationEngine
+    from minimappr.core.node_registry import NodeRegistry
+    from minimappr.core.tracking import TrackManager
+    from minimappr.models import GeoPoint
+
+    settings = Settings(db_path=tmp_path / "unused.db", ingest_retransmit_in_flight_wait_seconds=0.75)
+    fusion = FusionNode(
+        settings=settings,
+        registry=NodeRegistry(),
+        buffer=MultiSensorBuffer(max_duration_seconds=settings.max_sensor_buffer_seconds),
+        localizer=LocalizationEngine(max_tau_s=0.03),
+        classifier=HeuristicClassifier(),
+        tracker=TrackManager(settings),
+        storage=None,
+        live_callback=lambda payload: asyncio.sleep(0),
+        coordinate_frame=LocalCoordinateFrame(origin=GeoPoint(lat=37.0, lon=-122.0, alt_m=0.0), mode="flat"),
+        zone_matcher=None,
+    )
+    assert fusion._live_ingest_state._retransmit_in_flight_wait_seconds == 0.75
