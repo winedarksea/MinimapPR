@@ -221,6 +221,10 @@ pub struct Heartbeat {
     pub mic_only_mode: bool,
     pub capture_overrun_count: u32,
     pub gnss_fix: Option<GnssFix>,
+    /// Minor 4: classifier models the phone can run now (the join-time list
+    /// minus any that failed to load), so the host stops dealing it duty
+    /// for a model it cannot run.
+    pub available_classifier_model_ids: Vec<u16>,
 }
 
 /// Anonymous Bluetooth summary (option, off by default). Never addresses.

@@ -150,6 +150,8 @@ impl SessionMembership {
         member.motion_state = heartbeat.motion_state;
         member.mic_only = heartbeat.mic_only_mode || !member.descriptor.can_classify;
         member.last_overrun_count = heartbeat.capture_overrun_count;
+        // The join-time list minus models that failed to load since.
+        member.available_classifier_model_ids = heartbeat.available_classifier_model_ids.clone();
         // The node re-sends its latest fix in every heartbeat; only a fix
         // taken at a different sample is new.
         let fix_sample = |fix: &Option<GnssFix>| fix.as_ref().map(|fix| fix.fix_device_sample_index);
@@ -248,6 +250,7 @@ pub(crate) mod tests {
             mic_only_mode: false,
             capture_overrun_count: 0,
             gnss_fix: fix,
+            available_classifier_model_ids: vec![3],
         }
     }
 
