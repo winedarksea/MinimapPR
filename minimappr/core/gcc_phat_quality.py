@@ -85,14 +85,22 @@ def peak_to_sidelobe_quality(
         search_lag_count + main_lobe_half_width_lags + GCC_PHAT_SIDELOBE_COUNT,
         (length - 1) // 2,
     )
-    ring_lags = np.arange(-ring_half_width, ring_half_width + 1)
-    forward_distance = np.abs(ring_lags - peak_lag) % length
-    circular_distance = np.minimum(forward_distance, length - forward_distance)
-    candidates = magnitudes[ring_lags[circular_distance > main_lobe_half_width_lags] % length]
-    if candidates.size == 0:
+    # The ring is one contiguous circular run of lags (it never wraps onto
+    # itself), so copy it with two slices and blank the main lobe in place:
+    # a kilometre pair's ring holds ~1M lags, where index arithmetic and a
+    # full sort dominated the whole correlation.
+    ring_values = np.concatenate((magnitudes[length - ring_half_width :], magnitudes[: ring_half_width + 1]))
+    main_lobe_offsets = np.arange(-main_lobe_half_width_lags, main_lobe_half_width_lags + 1)
+    # Ring lag congruent to each main-lobe lag (at most one: ring width <= length).
+    main_lobe_ring_lags = (peak_lag + main_lobe_offsets + ring_half_width) % length - ring_half_width
+    main_lobe_ring_lags = np.unique(main_lobe_ring_lags[main_lobe_ring_lags <= ring_half_width])
+    ring_values[main_lobe_ring_lags + ring_half_width] = -np.inf
+    candidate_count = ring_values.size - main_lobe_ring_lags.size
+    if candidate_count <= 0:
         return 0.0
-    sidelobe_count = min(candidates.size, GCC_PHAT_SIDELOBE_COUNT)
-    sidelobe_mean = float(np.mean(np.sort(candidates)[::-1][:sidelobe_count]))
+    sidelobe_count = min(candidate_count, GCC_PHAT_SIDELOBE_COUNT)
+    largest = np.partition(ring_values, ring_values.size - sidelobe_count)[ring_values.size - sidelobe_count :]
+    sidelobe_mean = float(np.mean(np.sort(largest)[::-1]))
     if sidelobe_mean <= 0.0:
         return 1.0
     return float(np.clip(peak_value / (peak_value + sidelobe_mean), 0.0, 1.0))

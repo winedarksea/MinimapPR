@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.core import gcc_phat_quality
+from minimappr.core.gcc_phat_upsampling import upsampled_circular_correlation
 from minimappr.core.localization_band_policy import (
     LocalizationBandPolicy,
     normalize_band_hz,
@@ -192,7 +193,7 @@ def gcc_phat(
         # bin, so split it across its two mirror bins as Rust
         # ``zero_pad_hermitian_spectrum`` does (else it counts twice).
         whitened[-1] *= 0.5
-    circular_correlation = np.fft.irfft(whitened, n=interp * n)
+    circular_correlation = upsampled_circular_correlation(whitened, n, interp)
     circular_magnitudes = np.abs(circular_correlation)
     # On a narrowband pair the negative lobe half a period from the true lag is
     # as tall as the peak; for f > c / (4 d) it falls inside +/- d / c, so a
