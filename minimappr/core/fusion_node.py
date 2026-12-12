@@ -2102,6 +2102,8 @@ class FusionNode:
                 localization_2d_kwargs["sensor_node_ids"] = selected_sensor_node_ids
             if selected_cross_node_untrusted_sensor_ids and "cross_node_untrusted_sensor_ids" in localize_2d_parameters:
                 localization_2d_kwargs["cross_node_untrusted_sensor_ids"] = selected_cross_node_untrusted_sensor_ids
+            if "node_position_std_m" in localization_kwargs and "node_position_std_m" in localize_2d_parameters:
+                localization_2d_kwargs["node_position_std_m"] = localization_kwargs["node_position_std_m"]
         sensor_pair_coverage = sensor_pair_coverage_for_solve(
             self.localization_config, window_coverage_masks, localization_solve_ids, candidate.sample_rate_hz
         )

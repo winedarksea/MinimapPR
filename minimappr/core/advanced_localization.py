@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
 
 from minimappr.core.cartesian_tdoa import (
+    BEARING_OBSERVED_OBS_FACTOR_FLOOR,
     localization_result_from_cartesian_solve,
     solve_cartesian_tdoa,
 )
@@ -20,6 +21,7 @@ from minimappr.core.localization_pair_coverage import (
     coverage_removed_every_pair,
     pair_coverage_result_update,
 )
+from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.core.spatial_constraints import build_node_spatial_constraints
 from minimappr.core.subspace_bearing import (
     BearingPrior,
@@ -93,6 +95,9 @@ def _localize_cartesian(
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
     sensor_pair_coverage: SensorPairCoverage | None = None,
+    bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR,
+    cross_node_tdoa_enabled: bool = False,
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = CrossNodeClockSearchMargin(),
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -144,6 +149,8 @@ def _localize_cartesian(
         sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
         gcc_phat_function=gcc_phat,
         sensor_node_ids=sensor_node_ids,
+        cross_node_tdoa_enabled=cross_node_tdoa_enabled,
+        cross_node_clock_search_margin=cross_node_clock_search_margin,
         pair_front_ends=pair_front_ends,
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         stats=pair_stats,
@@ -197,6 +204,7 @@ def _localize_cartesian(
             curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
             far_field_max_range_m=far_field_max_range_m,
+            bearing_observed_obs_floor=bearing_observed_obs_floor,
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc
@@ -239,6 +247,15 @@ class SRPPhatLocalizer:
     band_policy: LocalizationBandPolicy | None = None
     # Settings' compact-array collapse guard (far_field_model_selection.py).
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
+    # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
+    bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
+    # Cross-node pairs search to baseline / c plus the clock margin
+    # (core/pair_search_window.py), as the GCC engine and the sidecar do.
+    # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
+    # every pair of an 80 m triangle onto a wrong lag: ladder howls solved
+    # 18-171 deg off.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
 
     def localize(
         self,
@@ -271,6 +288,9 @@ class SRPPhatLocalizer:
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
+            bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
         )
 
@@ -292,6 +312,15 @@ class MusicLocalizer:
     band_policy: LocalizationBandPolicy | None = None
     # Settings' compact-array collapse guard (far_field_model_selection.py).
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
+    # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
+    bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
+    # Cross-node pairs search to baseline / c plus the clock margin
+    # (core/pair_search_window.py), as the GCC engine and the sidecar do.
+    # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
+    # every pair of an 80 m triangle onto a wrong lag: ladder howls solved
+    # 18-171 deg off.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
 
     def localize(
         self,
@@ -345,6 +374,9 @@ class MusicLocalizer:
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
+            bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
         )
 
@@ -363,6 +395,15 @@ class EspritLocalizer:
     band_policy: LocalizationBandPolicy | None = None
     # Settings' compact-array collapse guard (far_field_model_selection.py).
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
+    # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
+    bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
+    # Cross-node pairs search to baseline / c plus the clock margin
+    # (core/pair_search_window.py), as the GCC engine and the sidecar do.
+    # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
+    # every pair of an 80 m triangle onto a wrong lag: ladder howls solved
+    # 18-171 deg off.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
 
     def localize(
         self,
@@ -413,5 +454,8 @@ class EspritLocalizer:
             band_policy=self.band_policy,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
+            bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
         )

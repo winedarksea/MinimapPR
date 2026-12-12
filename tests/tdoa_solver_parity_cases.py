@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
+from minimappr.core.cartesian_tdoa import BEARING_OBSERVED_OBS_FACTOR_FLOOR, solve_cartesian_tdoa
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
@@ -327,6 +327,7 @@ def run_python_case(case: dict) -> dict:
         minimum_near_field_range_apertures=case.get(
             "minimum_near_field_range_apertures", DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
         ),
+        bearing_observed_obs_floor=case.get("bearing_observed_obs_floor", BEARING_OBSERVED_OBS_FACTOR_FLOOR),
     )
     return {
         "position_m": np.asarray(solve.position_m).tolist(),

@@ -769,6 +769,8 @@ must equal the Python `Settings` defaults.
 | `MINIMAPPR_LOCALIZATION_EVENT_SPAN_CLOCK_MARGIN_SIGMA` | float | `3.0` |
 | `MINIMAPPR_LOCALIZATION_EVENT_SPAN_MAX_CROSS_NODE_LAG_SECONDS` | float | `10.0` |
 | `MINIMAPPR_LOCALIZATION_COVERAGE_MAX_PENDING_PER_BUFFER` | integer | `8` |
+| `MINIMAPPR_LOCALIZATION_CROSS_NODE_CLOCK_MARGIN_SIGMA` | float | `3.0` |
+| `MINIMAPPR_LOCALIZATION_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS` | float | `0.1` |
 | `MINIMAPPR_SITE_GEOMETRY_JSON` | JSON (section 10) | unset |
 
 The clock-class map **replaces** the default map (no merge); a class missing
@@ -882,7 +884,7 @@ Every limit a far source (for example a gunshot 2 km from a single tetra or a ~1
 | `fusion_node.py` | hard-coded 5 km distance from origin | Removed; the array-centroid check remains |
 | `radial_range_refinement.py` (+ Rust oracle) | radius doubled with no ceiling (10⁸–10⁹ m) | Yes: stops at the far-field envelope, `range_asymptotic`, radial σ ≥ radius |
 | `fusion_node.py` covariance clamp | σ ≤ max(r, 30 m) around the 50 m placeholder; 1000 m ceiling | Yes: envelope for unobservable-range modes; 5000 m ceiling |
-| `tdoa_measurements.py`, `localization.py` | Python cross-node search capped at 0.35 s | Yes: the pair's baseline / c |
+| `tdoa_measurements.py`, `localization.py` | Python cross-node search capped at 0.35 s | Yes: the pair's baseline / c + 1 sample + min(sigma x combined clock 1-sigma, cap) (`pair_search_window.py`/`.rs`, both languages; sigma 0 disables the margin, `localization_cross_node_tdoa_enabled` off holds Python cross-node pairs to `max_tau_s`) |
 | `srp_phat.rs` `select_candidate` | 20 m / 100 m candidate tests from the site origin | Yes: from the array centroid |
 | `srp_phat.rs` `grid_from_bounds` | walked every grid point (~10⁸ for a km cluster) | Yes: visits only kept points (same output) |
 | `dsp_preprocess.rs` | fixed 343.2 m/s without temperature (Python 344.04) | Tried and reverted (flips E4 mixed-rate planar). Since plan 4J one model, `331.3 + 0.606 T + 0.0124 RH` (`minimappr-core/src/sound_speed.rs`, `core/sound_speed.py`, `tests/fixtures/sound_speed_cases.json`); `shared_sound_speed_enabled` (default off) makes the sidecar's no-environment speed 344.04. Still off: E4 `each_localize_alone` merges the planar into the tetra fix (TODO) |

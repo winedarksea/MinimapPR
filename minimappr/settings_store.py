@@ -383,6 +383,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "trigger_noise_floor_warmup_seconds": float,
     "trigger_noise_floor_minimum_rms": float,
     "trigger_noise_floor_fluctuation_multiplier": float,
+    "trigger_noise_floor_median_channel_level_enabled": bool,
     # --- end Field Mode W3-attribution ---
     # Classification-lane backpressure knobs (see core/fusion_node.py). All
     # restart-required — the queues and the FusionConfig snapshot are built at
@@ -431,6 +432,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_event_span_clock_margin_sigma": float,
     "localization_event_span_max_cross_node_lag_seconds": float,
     "localization_coverage_max_pending_per_buffer": int,
+    "localization_cross_node_clock_margin_sigma": float,
+    "localization_cross_node_clock_margin_max_seconds": float,
     # --- end localization overhaul ---
     # --- use-case plan 0A (core/detector_family_settings.py) ---
     "localization_detector_family_policies": dict,

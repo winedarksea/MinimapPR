@@ -14,6 +14,7 @@ pub mod clock_pair_weight;
 pub mod dsp_math;
 pub mod gcc_phat;
 mod gcc_phat_quality;
+pub mod pair_search_window;
 // Localization overhaul R0: Rust <-> Python solve-provenance + geometry-push wire types.
 pub mod localization_band_policy;
 pub mod localization_pair_coverage;

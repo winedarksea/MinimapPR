@@ -90,6 +90,11 @@ pub struct LocalizationSolveConfig {
     /// Event solves parked at once per cluster buffer; the oldest is
     /// dispatched (superseded) when one more arrives.
     pub localization_coverage_max_pending_per_buffer: usize,
+    /// Cross-clock pairs search `baseline / c` plus this many sigma of the
+    /// pair's combined clock uncertainty (`minimappr_core::pair_search_window`).
+    pub localization_cross_node_clock_margin_sigma: f32,
+    /// Cap on that margin.
+    pub localization_cross_node_clock_margin_max_seconds: f32,
     /// Place nodes from the firmware's `0x0080 position_fix` section (plan 4I,
     /// `crate::dsp_geometry_config::reported_position_fix`); off = legacy header.
     pub reported_position_fix_enabled: bool,
@@ -138,6 +143,10 @@ impl Default for LocalizationSolveConfig {
             localization_event_span_clock_margin_sigma: 3.0,
             localization_event_span_max_cross_node_lag_seconds: 10.0,
             localization_coverage_max_pending_per_buffer: 8,
+            localization_cross_node_clock_margin_sigma:
+                minimappr_core::pair_search_window::DEFAULT_CROSS_NODE_CLOCK_MARGIN_SIGMA,
+            localization_cross_node_clock_margin_max_seconds:
+                minimappr_core::pair_search_window::DEFAULT_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS,
             reported_position_fix_enabled: false,
             position_fix_gps_uere_m: 5.0,
             position_fix_stationary_std_floor_m: 0.5,
@@ -353,6 +362,20 @@ pub struct LocalizationSolveArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_LOCALIZATION_CROSS_NODE_CLOCK_MARGIN_SIGMA",
+        default_value_t = 3.0
+    )]
+    localization_cross_node_clock_margin_sigma: f32,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS",
+        default_value_t = 0.1
+    )]
+    localization_cross_node_clock_margin_max_seconds: f32,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_REPORTED_POSITION_FIX_ENABLED",
         default_value_t = false,
         action = clap::ArgAction::Set
@@ -427,6 +450,10 @@ impl LocalizationSolveArgs {
             localization_coverage_max_pending_per_buffer: self
                 .localization_coverage_max_pending_per_buffer
                 .max(1),
+            localization_cross_node_clock_margin_sigma: self
+                .localization_cross_node_clock_margin_sigma,
+            localization_cross_node_clock_margin_max_seconds: self
+                .localization_cross_node_clock_margin_max_seconds,
             reported_position_fix_enabled: self.reported_position_fix_enabled,
             position_fix_gps_uere_m: self.position_fix_gps_uere_m,
             position_fix_stationary_std_floor_m: self.position_fix_stationary_std_floor_m,

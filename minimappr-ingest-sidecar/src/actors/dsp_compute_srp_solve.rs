@@ -1,6 +1,8 @@
 //! The SRP-PHAT half of `run_math`: one payload's solve over its admitted
 //! pairs, configured from the worker config and the payload's snapshots.
 
+use minimappr_core::pair_search_window::CrossNodeClockSearchMargin;
+
 use crate::{
     dsp_worker::{
         solver_floor_relative_db, solver_reference_channel_floor,
@@ -72,6 +74,13 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
         range_prior_std_m,
         half_space: payload.sensor_layout.solve_half_space(solve_channels),
         reference_channel_floor: solve_reference_channel_floor(payload, solve_channels),
+        cross_node_clock_search_margin: CrossNodeClockSearchMargin {
+            clock_margin_sigma: payload.config.localization_solve.localization_cross_node_clock_margin_sigma,
+            clock_margin_max_seconds: payload
+                .config
+                .localization_solve
+                .localization_cross_node_clock_margin_max_seconds,
+        },
         ..SrpPhatConfig::default()
     };
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);

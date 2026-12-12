@@ -21,6 +21,7 @@ mod srp_phat_pair_spectra;
 mod srp_phat_pair_weights;
 pub use crate::tdoa_node_position_covariance::SensorNodePositionStd;
 use crate::tdoa_node_position_covariance::{node_position_error_covariance_m2, WeightedTdoaRow};
+use crate::pair_search_window::{ChannelPairClockMargins, CrossNodeClockSearchMargin};
 use srp_phat_clock_covariance::clock_offset_position_covariance_m2;
 pub use srp_phat_clock_covariance::ChannelClockOffsets;
 use srp_phat_pair_spectra::{pair_phat_correlation, FullWindowSpectra};
@@ -157,6 +158,9 @@ pub struct SrpPhatConfig {
     /// Coplanar array up/down constraint (D7); `HalfSpace::None` (default)
     /// reproduces unconstrained tetra behaviour exactly.
     pub half_space: HalfSpace,
+    /// Cross-clock pairs search this far past `baseline / c`
+    /// (`pair_search_window`); applied only with `channel_clock_offsets`.
+    pub cross_node_clock_search_margin: CrossNodeClockSearchMargin,
 }
 
 impl Default for SrpPhatConfig {
@@ -173,6 +177,7 @@ impl Default for SrpPhatConfig {
             range_prior_m: None,
             range_prior_std_m: None,
             half_space: HalfSpace::None,
+            cross_node_clock_search_margin: CrossNodeClockSearchMargin::default(),
         }
     }
 }
@@ -344,6 +349,10 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
         config.interp_factor,
         admitted_pair_filter,
         constraints.pair_weight,
+        ChannelPairClockMargins {
+            clocks: constraints.channel_clock_offsets,
+            margin: config.cross_node_clock_search_margin,
+        },
     );
     let pair_tdoas = pair_observations
         .iter()
@@ -662,6 +671,10 @@ fn build_pair_observations(
         interp_factor,
         None,
         None,
+        ChannelPairClockMargins {
+            clocks: None,
+            margin: CrossNodeClockSearchMargin::default(),
+        },
     )
 }
 
@@ -675,6 +688,7 @@ fn build_admitted_pair_observations(
     interp_factor: usize,
     admitted_pair_filter: Option<AdmittedChannelPairFilter<'_>>,
     pair_weight: Option<ChannelPairWeight<'_>>,
+    pair_clock_margins: ChannelPairClockMargins<'_>,
 ) -> Vec<PairObservation> {
     let mut pairs = Vec::new();
     let mut full_window_spectra = FullWindowSpectra::new(windows.len());
@@ -691,6 +705,7 @@ fn build_admitted_pair_observations(
                 mic_positions_m[ch_b],
                 sample_rate_hz,
                 sound_speed_mps,
+                pair_clock_margins.seconds(ch_a, ch_b),
             );
             let front_end = pair_front_ends.pair_front_end(ch_a, ch_b);
             let correlation = pair_phat_correlation(

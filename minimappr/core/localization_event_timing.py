@@ -113,8 +113,9 @@ def derive_event_timing(
     window_seconds = config.node_local_window_seconds
     if geometry is None:
         return DerivedEventTiming(0.0, window_seconds, config.coverage_cap_for_lag(0.0), False)
-    # No clock margin on the span: GCC-PHAT searches a pair only to baseline / c,
-    # so audio past that lag cannot move a peak (see the Rust module docs).
+    # No clock margin on the span: the half node-local window it keeps past
+    # the lag holds NTP-class clock offsets, which the pair search margin
+    # (pair_search_window.py) then finds (see the Rust module docs).
     geometric_lag_seconds = pair_arrival_lag_seconds(geometry.max_cross_node_distance_m, 0.0, sound_speed_mps, 0.0)
     lag_bound_seconds = config.lag_bound_seconds()
     lag_seconds = min(geometric_lag_seconds, lag_bound_seconds)
