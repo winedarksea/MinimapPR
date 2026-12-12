@@ -8,6 +8,7 @@ Discovers available video capture devices for the recording UI dropdown:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import platform
 import re
@@ -115,7 +116,9 @@ async def _v4l2_device_label(dev_path: str) -> str | None:
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=V4L2_LABEL_QUERY_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        proc.kill()
+        # The process can exit between the timeout firing and the kill.
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
         await proc.wait()
         return None
     for line in stdout.decode("utf-8", errors="replace").splitlines():

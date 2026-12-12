@@ -23,6 +23,7 @@ from minimappr.config import Settings
 from minimappr.core.audio_buffer import MultiSensorBuffer, _bucketed_rms_history
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.localization_window_highpass_skip import (
+    IngestChainEpochs,
     chain_highpass_floor_hz,
     ingest_highpassed_node_ids,
     node_id_from_sensor_id,
@@ -103,17 +104,68 @@ def _factory_with_live_chains(*, override_node_highpass_hz: float) -> NodePrepro
     return factory
 
 
+NODE_IDS = ("default-node", "override-node", "rust-ingested-node")
+SECOND_NS = 1_000_000_000
+
+
+async def _buffer_with_one_second_per_node(start_ns: int) -> MultiSensorBuffer:
+    buffer = MultiSensorBuffer(max_duration_seconds=30.0)
+    for index, node_id in enumerate(NODE_IDS):
+        await buffer.append(f"{node_id}:ch0", SAMPLE_RATE_HZ, start_ns, _noise(10 + index, size=SAMPLE_RATE_HZ))
+    return buffer
+
+
+def _covered(factory, epochs, buffer, window_start_ns: int) -> set[str]:
+    return asyncio.run(
+        ingest_highpassed_node_ids(
+            factory,
+            epochs,
+            buffer,
+            {node_id: [f"{node_id}:ch0"] for node_id in NODE_IDS},
+            window_start_ns=window_start_ns,
+            band_min_hz=50.0,
+            window_highpass_order=4,
+        )
+    )
+
+
 def test_only_nodes_whose_live_ingest_chain_covers_the_floor_are_skipped() -> None:
     factory = _factory_with_live_chains(override_node_highpass_hz=20.0)
-    covered = ingest_highpassed_node_ids(
-        factory, {"default-node", "override-node", "rust-ingested-node"}, band_min_hz=50.0, window_highpass_order=4
-    )
+    buffer = asyncio.run(_buffer_with_one_second_per_node(10 * SECOND_NS))
+    epochs = IngestChainEpochs()
     # The override lowers its ingest corner below the floor; the Rust-ingested
     # node has no Python chain at all. Both keep the window pass.
-    assert covered == {"default-node"}
+    assert _covered(factory, epochs, buffer, window_start_ns=20 * SECOND_NS) == {"default-node"}
 
 
-def _conditioning_stub(*, skip_enabled: bool, factory: NodePreprocessorFactory):
+def test_a_window_holding_audio_from_before_the_chain_was_seen_keeps_the_highpass() -> None:
+    factory = _factory_with_live_chains(override_node_highpass_hz=20.0)
+    buffer = asyncio.run(_buffer_with_one_second_per_node(10 * SECOND_NS))
+    epochs = IngestChainEpochs()
+    # Buffered audio ends at 11 s, so the chain's horizon is 11 s.
+    assert _covered(factory, epochs, buffer, window_start_ns=10 * SECOND_NS + SECOND_NS // 2) == set()
+    assert _covered(factory, epochs, buffer, window_start_ns=11 * SECOND_NS + 1) == {"default-node"}
+
+
+def test_an_override_that_turns_ingest_highpass_on_does_not_cover_older_audio() -> None:
+    factory = _factory_with_live_chains(override_node_highpass_hz=20.0)
+    buffer = asyncio.run(_buffer_with_one_second_per_node(10 * SECOND_NS))
+    epochs = IngestChainEpochs()
+    assert _covered(factory, epochs, buffer, window_start_ns=20 * SECOND_NS) == {"default-node"}
+
+    async def append_later_audio() -> None:
+        for node_id in NODE_IDS:
+            await buffer.append(f"{node_id}:ch0", SAMPLE_RATE_HZ, 11 * SECOND_NS, _noise(30, size=SAMPLE_RATE_HZ))
+
+    asyncio.run(append_later_audio())  # buffered through 12 s under the 20 Hz chain
+    factory.set_node_override("override-node", {"hp_hz": 80.0})
+    factory.for_node(NodeSpec(id="override-node", node_type=NodeType.SIRITH_TETRA, position_m=(0.0, 0.0, 0.0)))
+    # The rebuilt chain's horizon is 12 s: a window from 11.5 s still holds 20 Hz audio.
+    assert _covered(factory, epochs, buffer, window_start_ns=11 * SECOND_NS + SECOND_NS // 2) == {"default-node"}
+    assert _covered(factory, epochs, buffer, window_start_ns=12 * SECOND_NS + 1) == {"default-node", "override-node"}
+
+
+def _conditioning_stub(*, skip_enabled: bool, factory: NodePreprocessorFactory, buffer: MultiSensorBuffer):
     config = replace(
         Settings().localization_config(),
         localization_band_min_hz=50.0,
@@ -123,6 +175,8 @@ def _conditioning_stub(*, skip_enabled: bool, factory: NodePreprocessorFactory):
         localization_config=config,
         localization_preprocessor=create_localization_preprocessor(config),
         preprocessor_factory=factory,
+        buffer=buffer,
+        _ingest_chain_epochs=IngestChainEpochs(),
     )
     stub._ingest_highpassed_localization_node_ids = types.MethodType(
         FusionNode._ingest_highpassed_localization_node_ids, stub
@@ -133,9 +187,13 @@ def _conditioning_stub(*, skip_enabled: bool, factory: NodePreprocessorFactory):
 @pytest.mark.parametrize("skip_enabled", [False, True])
 def test_condition_localization_windows_skips_only_when_flagged_and_covered(skip_enabled: bool) -> None:
     factory = _factory_with_live_chains(override_node_highpass_hz=20.0)
-    stub = _conditioning_stub(skip_enabled=skip_enabled, factory=factory)
+    buffer = asyncio.run(_buffer_with_one_second_per_node(10 * SECOND_NS))
+    stub = _conditioning_stub(skip_enabled=skip_enabled, factory=factory, buffer=buffer)
     windows = {"default-node:ch0": _noise(3), "override-node:ch0": _noise(4)}
-    conditioned = FusionNode._condition_localization_windows(stub, windows, SAMPLE_RATE_HZ)
+    covered = asyncio.run(stub._ingest_highpassed_localization_node_ids(sorted(windows), 20 * SECOND_NS))
+    conditioned = FusionNode._condition_localization_windows(
+        stub, windows, SAMPLE_RATE_HZ, ingest_highpassed_node_ids=covered
+    )
     window_highpass = HighpassFilterStage(cutoff_hz=50.0)
     np.testing.assert_array_equal(
         conditioned["override-node:ch0"], window_highpass.process_window(windows["override-node:ch0"], SAMPLE_RATE_HZ)
@@ -217,3 +275,27 @@ def test_spool_payload_is_read_and_decoded_in_a_worker_thread(monkeypatch) -> No
     assert delivered == [{"raw": b"abc"}]
     assert item.read_thread is not loop_thread
     assert decoded_in == [item.read_thread]
+
+
+# --- camera discovery ---------------------------------------------------------
+
+
+def test_v4l2_label_timeout_tolerates_a_process_that_already_exited(monkeypatch) -> None:
+    from minimappr.core import camera_discovery
+
+    class _ExitedProcess:
+        async def communicate(self):
+            await asyncio.sleep(10)
+
+        def kill(self) -> None:
+            raise ProcessLookupError
+
+        async def wait(self) -> int:
+            return 0
+
+    async def fake_exec(*args, **kwargs):
+        return _ExitedProcess()
+
+    monkeypatch.setattr(camera_discovery.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(camera_discovery, "V4L2_LABEL_QUERY_TIMEOUT_SECONDS", 0.01)
+    assert asyncio.run(camera_discovery._v4l2_device_label("/dev/video0")) is None

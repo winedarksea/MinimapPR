@@ -122,6 +122,7 @@ from minimappr.core.speech_pipeline_factory import build_speech_pipeline  # spee
 from minimappr.core.localization import LocalizationError
 from minimappr.core.localization_pair_coverage import coverage_admitted_sensor_ids, sensor_pair_coverage_for_solve
 from minimappr.core.localization_window_highpass_skip import (
+    IngestChainEpochs,
     ingest_highpassed_node_ids,
     node_id_from_sensor_id,
     sole_window_highpass_order,
@@ -501,6 +502,7 @@ class FusionNode:
         self.beamformer = beamformer or self._create_beamformer()
         self.classification_preprocessor = create_classification_preprocessor(self.localization_config)
         self.localization_preprocessor = create_localization_preprocessor(self.localization_config)
+        self._ingest_chain_epochs = IngestChainEpochs()
         # Plan 3E: rate-limited continuous-source clips on cadence solves (off by default).
         self._continuous_classifier_clips = PythonIngestContinuousClassifierClips.from_settings(settings)
         # --- coverage race fix --- remembers per-sensor buffer progress across coverage waits.
@@ -1654,30 +1656,42 @@ class FusionNode:
         self,
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
+        *,
+        ingest_highpassed_node_ids: frozenset[str] | set[str] = frozenset(),
     ) -> dict[str, np.ndarray]:
         if self.localization_preprocessor is None:
             return sensor_windows
-        already_highpassed_node_ids = self._ingest_highpassed_localization_node_ids(sensor_windows)
         # Each sensor window is isolated audio: the stateless path keeps any
         # sensor from inheriting another's (or an older window's) filter memory.
         return {
             sensor_id: (
                 window
-                if node_id_from_sensor_id(sensor_id) in already_highpassed_node_ids
+                if node_id_from_sensor_id(sensor_id) in ingest_highpassed_node_ids
                 else self.localization_preprocessor.process_window(window, sample_rate_hz)
             )
             for sensor_id, window in sensor_windows.items()
         }
 
-    def _ingest_highpassed_localization_node_ids(self, sensor_windows: dict[str, np.ndarray]) -> set[str]:
-        if not self.localization_config.localization_skip_window_highpass_when_ingest_highpassed:
+    async def _ingest_highpassed_localization_node_ids(
+        self, sensor_ids: list[str], window_start_ns: int
+    ) -> set[str]:
+        if (
+            self.localization_preprocessor is None
+            or not self.localization_config.localization_skip_window_highpass_when_ingest_highpassed
+        ):
             return set()
         window_highpass_order = sole_window_highpass_order(self.localization_preprocessor)
         if window_highpass_order is None:
             return set()
-        return ingest_highpassed_node_ids(
+        sensor_ids_by_node: dict[str, list[str]] = {}
+        for sensor_id in sensor_ids:
+            sensor_ids_by_node.setdefault(node_id_from_sensor_id(sensor_id), []).append(sensor_id)
+        return await ingest_highpassed_node_ids(
             self.preprocessor_factory,
-            {node_id_from_sensor_id(sensor_id) for sensor_id in sensor_windows},
+            self._ingest_chain_epochs,
+            self.buffer,
+            sensor_ids_by_node,
+            window_start_ns=window_start_ns,
             band_min_hz=self.localization_config.localization_band_min_hz,
             window_highpass_order=window_highpass_order,
         )
@@ -1968,7 +1982,11 @@ class FusionNode:
             return fallback_candidate
 
         localization_windows = self._condition_localization_windows(
-            {sensor_id: selected_windows[sensor_id] for sensor_id in localization_solve_ids}, candidate.sample_rate_hz
+            {sensor_id: selected_windows[sensor_id] for sensor_id in localization_solve_ids},
+            candidate.sample_rate_hz,
+            ingest_highpassed_node_ids=await self._ingest_highpassed_localization_node_ids(
+                localization_solve_ids, candidate.event_time_ns - half_window_ns
+            ),
         )
         localization_positions = {sensor_id: selected_positions[sensor_id] for sensor_id in localization_solve_ids}
 
