@@ -27,7 +27,7 @@ private class JoinerConnection(val connectionId: Long, val outbound: Channel<Byt
 
 /**
  * Host side of the star: a Ktor CIO WebSocket server. Each joiner
- * connection is named by the sender of its first Hello. Inbound envelopes
+ * connection is named by the sender of its latest Hello. Inbound envelopes
  * addressed to the host (or broadcast) go to the host's device; unicast to
  * another joiner is relayed. Joiner broadcasts are NOT relayed to other
  * joiners: a joiner's Hello is a broadcast, and a second joiner that has
@@ -105,7 +105,7 @@ class KtorHostWebSocketServer(
     private fun routeInbound(connection: JoinerConnection, envelope: ByteArray) {
         val routing = runCatching { readLanEnvelopeRouting(envelope) }.getOrNull() ?: return
         envelopesReceived.incrementAndGet()
-        if (routing.isHello) connection.nodeId = routing.senderNodeId
+        if (routing.isHello) bindNode(connection, routing.senderNodeId)
         val recipient = routing.recipientNodeId
         if (recipient == null || recipient == ownNodeId) {
             deliverToOwnDevice(envelope)
@@ -113,6 +113,21 @@ class KtorHostWebSocketServer(
         }
         val target = connections.values.firstOrNull { it.nodeId == recipient }
         if (target == null) droppedUnknownRecipient.incrementAndGet() else enqueue(target, envelope)
+    }
+
+    /**
+     * The newest Hello owns a node id. A joiner that reconnects (it says
+     * Hello again after every link-up) is often back before its old socket
+     * times out here, and unicasts must not go into the dead one.
+     */
+    private fun bindNode(connection: JoinerConnection, nodeId: UInt) {
+        for (stale in connections.values) {
+            if (stale === connection || stale.nodeId != nodeId) continue
+            stale.nodeId = null
+            stale.outbound.close()
+            diagnosticLog("node $nodeId moved from connection ${stale.connectionId} to ${connection.connectionId}")
+        }
+        connection.nodeId = nodeId
     }
 
     private fun deliverToOwnDevice(envelope: ByteArray) {

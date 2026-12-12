@@ -6,6 +6,14 @@ interface FieldSessionTransportListener {
 
     /** Joiner: the link to the host came up or went down. Hosts never call it. */
     fun onLinkStateChanged(linkUp: Boolean)
+
+    /**
+     * The cloud relay refuses this session for a usage cap (typed: HTTP 429
+     * on connect or a session-cap frame rejection), at most once per
+     * transport. Feed to `FieldMeshDevice.reportRelaySessionCapReached`.
+     * LAN transports never call it.
+     */
+    fun onRelaySessionCapReached() {}
 }
 
 /**

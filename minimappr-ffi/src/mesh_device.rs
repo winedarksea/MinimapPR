@@ -107,6 +107,8 @@ pub(crate) struct DeviceState {
     pub next_probe_id: u32,
     pub last_probe_local_ns: Option<i64>,
     pub last_hello_local_ns: Option<i64>,
+    /// Joiner: a link came up and the host has not answered a Hello on it yet.
+    pub hello_unanswered_since_link_up: bool,
     pub next_emission_id: u64,
     pub absorbed_rounds_completed: u32,
     pub peer_board: PeerStatusBoard,
@@ -324,6 +326,7 @@ impl FieldMeshDevice {
             next_probe_id: 0,
             last_probe_local_ns: None,
             last_hello_local_ns: None,
+            hello_unanswered_since_link_up: false,
             next_emission_id: 0,
             absorbed_rounds_completed: 0,
             peer_board: PeerStatusBoard::default(),
@@ -363,10 +366,7 @@ impl FieldMeshDevice {
 
     pub fn set_transport_link_up(&self, local_now_ns: i64, link_up: bool) -> Vec<FieldDeviceAction> {
         let mut state = self.lock();
-        state.link_up = link_up;
-        if !link_up {
-            state.last_hello_local_ns = None;
-        }
+        state.note_transport_link(link_up);
         let Some(session_ms) = state.session_ms(local_now_ns) else { return Vec::new() };
         if state.role == FieldDeviceRole::Joiner {
             let node_actions = state.step_node(session_ms, NodeInput::TransportLinkChanged { link_up });

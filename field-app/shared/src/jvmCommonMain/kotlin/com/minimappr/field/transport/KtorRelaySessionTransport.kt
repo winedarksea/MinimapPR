@@ -99,12 +99,17 @@ class KtorRelaySessionTransport(
     fun connect() {
         check(!closed) { "relay transport is closed" }
         if (connectionJob != null) return
-        val httpClient = httpClientFactory()
+        val httpClient = httpClientFactory().also { it.throwTypedRelayConnectRefusals() }
         client = httpClient
         connectionJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
-                connectOnce(httpClient)
-                handleEvents(link.onSocketClosed(nowMilliseconds()))
+                val refusedStatusCode = connectOnce(httpClient)
+                val closedEvents = if (refusedStatusCode == null) {
+                    link.onSocketClosed(nowMilliseconds())
+                } else {
+                    link.onConnectRefused(refusedStatusCode.toUShort(), nowMilliseconds())
+                }
+                handleEvents(closedEvents)
                 while (isActive && !link.reconnectDue(nowMilliseconds())) {
                     delay(configuration.reconnectDuePollIntervalMilliseconds)
                 }
@@ -117,6 +122,7 @@ class KtorRelaySessionTransport(
     override fun start(listener: FieldSessionTransportListener) {
         this.listener = listener
         if (mutableState.value.linkReady) notifyLinkState(listener, true)
+        if (mutableState.value.relaySessionCapReached) notifyRelaySessionCap(listener)
         connect()
     }
 
@@ -191,7 +197,8 @@ class KtorRelaySessionTransport(
         client = null
     }
 
-    private suspend fun connectOnce(httpClient: HttpClient) {
+    /** Returns the HTTP status of a refused upgrade, null for any other end of the socket. */
+    private suspend fun connectOnce(httpClient: HttpClient): Int? {
         val url = baseUrl.webSocketUrl(relayConnectPathAndQuery(relaySessionName, roleToken, link.connectParameters()))
         try {
             httpClient.webSocket(urlString = url) {
@@ -213,10 +220,14 @@ class KtorRelaySessionTransport(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (refused: RelayConnectRefusedException) {
+            recordError("relay socket: ${refused.message}")
+            return refused.httpStatusCode
         } catch (failure: Exception) {
-            // Refused upgrade (403/409), DNS, reset: the link's backoff paces the retry.
+            // DNS, reset, timeout: the link's backoff paces the retry.
             recordError("relay socket: ${failure.message ?: failure::class.simpleName}")
         }
+        return null
     }
 
     /** One frame in flight at a time, so a control frame queued now overtakes the next chunk. */
@@ -242,8 +253,11 @@ class KtorRelaySessionTransport(
                 deliverEnvelope(event.envelope)
                 continue
             }
+            val capAlreadyReported = mutableState.value.relaySessionCapReached
             mutableState.update { applyEvent(it, event) }
             if (event is FieldRelayLinkEvent.LinkReadyChanged) listener?.let { notifyLinkState(it, event.ready) }
+            // The cap never resets within a session: report the first refusal only.
+            if (event is FieldRelayLinkEvent.RelaySessionCapReached && !capAlreadyReported) listener?.let { notifyRelaySessionCap(it) }
             mutableLinkEvents.tryEmit(event)
         }
         val hostPresent = link.status().hostPresent
@@ -263,6 +277,7 @@ class KtorRelaySessionTransport(
         FieldRelayLinkEvent.JoinCodeAccepted -> current.copy(joinerAdmission = RelayJoinerAdmission.ACCEPTED)
         is FieldRelayLinkEvent.JoinCodeRejected -> current.copy(joinerAdmission = RelayJoinerAdmission.REJECTED)
         is FieldRelayLinkEvent.FrameRejectedByRelay -> current.copy(lastError = "relay rejected frame: ${event.reason}")
+        FieldRelayLinkEvent.RelaySessionCapReached -> current.copy(relaySessionCapReached = true)
         is FieldRelayLinkEvent.HostAdmittedJoinerByCode,
         is FieldRelayLinkEvent.HostJoinAttemptFailed,
         FieldRelayLinkEvent.HostJoinCodeExhausted,
@@ -288,6 +303,14 @@ class KtorRelaySessionTransport(
             target.onLinkStateChanged(linkUp)
         } catch (failure: RuntimeException) {
             recordError("device rejected link change: ${failure.message}")
+        }
+    }
+
+    private fun notifyRelaySessionCap(target: FieldSessionTransportListener) {
+        try {
+            target.onRelaySessionCapReached()
+        } catch (failure: RuntimeException) {
+            recordError("device rejected relay cap: ${failure.message}")
         }
     }
 

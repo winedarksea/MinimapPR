@@ -128,6 +128,11 @@ class FieldSessionController(
             if (closed.value) return
             dispatch(device.setTransportLinkUp(monotonicNanoTime(), linkUp))
         }
+
+        override fun onRelaySessionCapReached() {
+            if (closed.value) return
+            dispatch(device.reportRelaySessionCapReached(monotonicNanoTime()))
+        }
     }
 
     fun start(scope: CoroutineScope) {

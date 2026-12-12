@@ -128,6 +128,11 @@ pub enum FieldRelayLinkEvent {
     HostAdmittedJoinerByCode { peer_id: u32 },
     /// The relay dropped one of our frames (snake_case reason, for logs).
     FrameRejectedByRelay { reason: String },
+    /// The relay refuses this session for a usage cap: a 429 connect
+    /// refusal (`on_connect_refused`) or a session message/byte cap frame
+    /// rejection. Neither cap resets within a session, so the relay is done
+    /// for it. Map to `FieldMeshDevice::report_relay_session_cap_reached`.
+    RelaySessionCapReached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

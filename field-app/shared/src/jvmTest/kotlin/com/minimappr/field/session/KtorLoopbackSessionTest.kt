@@ -60,6 +60,9 @@ class KtorLoopbackSessionTest {
      * is a little coarser than there; at 3 m that is still well under 1°.
      */
     private val coneToleranceFloorRad = 0.05
+    private val reconnectTimeoutMilliseconds = 20_000L
+    /** Echoes after the reconnect; at the slow probe cadence (2 s) a few seconds' worth. */
+    private val unicastsRequiredAfterReconnect = 2uL
     private val robin = ScoredSpecies(labelId = 11_173, commonName = "American Robin", scientificName = "Turdus migratorius", score = 0.82f)
 
     @Test
@@ -177,6 +180,68 @@ class KtorLoopbackSessionTest {
             hostController.close()
             scope.cancel()
         }
+    }
+
+    /**
+     * Finding: a reconnected joiner never said Hello again, so the host's
+     * server never rebound its new socket and dropped every unicast to it.
+     * Clock echoes are unicasts: they must keep arriving after a reconnect.
+     */
+    @Test
+    fun aJoinerThatReconnectsIsReboundAndKeepsReceivingUnicasts() = runBlocking {
+        val configuration = FieldSessionConfiguration(hostListenPort = 0)
+        val tuning = defaultFieldMeshTuning()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val testStartNs = System.nanoTime()
+        val trueNowNs = { System.nanoTime() - testStartNs }
+        // No audio: Hello, clock probes and echoes need none.
+        val hostMonotonicOffsetNs = 5_000 * secondNs
+        val joinerMonotonicOffsetNs = 900 * secondNs
+        val host = FieldSessionIdentity.newHost()
+        val joiner = FieldSessionIdentity.newJoiner(expectedSessionId = null)
+        val server = KtorHostWebSocketServer(host.nodeId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
+        val hostController = FieldSessionController(
+            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = false), tuning, configuration, server,
+            null, { trueNowNs() + hostMonotonicOffsetNs },
+        )
+        hostController.start(scope)
+        val client = KtorJoinerWebSocketClient(loopbackAddress, server.boundPort, configuration, { createJvmWebSocketHttpClient(configuration) }, scope)
+        val joinerController = FieldSessionController(
+            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = false), tuning, configuration, client,
+            null, { trueNowNs() + joinerMonotonicOffsetNs },
+        )
+        joinerController.start(scope)
+        try {
+            val exchangesBeforeDrop = awaitExchangesAbove(joinerController, 0u)
+            val reconnectsBefore = client.counters().reconnectAttempts
+            client.dropConnection()
+            awaitTrue("joiner reconnects") { client.counters().reconnectAttempts > reconnectsBefore && client.counters().connectedPeerCount == 1 }
+            val exchangesAfterReconnect = awaitExchangesAbove(joinerController, exchangesBeforeDrop + unicastsRequiredAfterReconnect)
+            assertTrue(exchangesAfterReconnect > exchangesBeforeDrop, "clock echoes reach the reconnected joiner")
+            assertEquals(1, server.counters().connectedPeerCount, "the new socket is bound to the joiner")
+        } finally {
+            joinerController.close()
+            hostController.close()
+            scope.cancel()
+        }
+    }
+
+    private suspend fun awaitExchangesAbove(controller: FieldSessionController, floor: ULong): ULong {
+        var accepted = controller.device.syncStatus().clockProbeExchangesAccepted
+        awaitTrue("more than $floor clock exchanges (now $accepted)") {
+            accepted = controller.device.syncStatus().clockProbeExchangesAccepted
+            accepted > floor
+        }
+        return accepted
+    }
+
+    private suspend fun awaitTrue(description: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + reconnectTimeoutMilliseconds
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            delay(captureStepMilliseconds * 10)
+        }
+        throw AssertionError("timed out waiting for: $description")
     }
 
     /**

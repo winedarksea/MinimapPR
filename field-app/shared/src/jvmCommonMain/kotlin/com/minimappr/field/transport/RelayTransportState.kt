@@ -21,6 +21,8 @@ data class RelayTransportState(
     val joinerAdmission: RelayJoinerAdmission =
         if (isHost) RelayJoinerAdmission.NOT_APPLICABLE else RelayJoinerAdmission.AWAITING_HOST,
     val reconnectAttempts: Long = 0,
+    /** The relay refused the session for a usage cap; it stays refused for the session. */
+    val relaySessionCapReached: Boolean = false,
     /** Last socket/upgrade error or relay frame rejection, for diagnostics. */
     val lastError: String? = null,
 )

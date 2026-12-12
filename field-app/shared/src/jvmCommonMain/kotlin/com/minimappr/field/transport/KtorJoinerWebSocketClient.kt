@@ -2,7 +2,10 @@ package com.minimappr.field.transport
 
 import com.minimappr.field.FieldSessionConfiguration
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.close
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readBytes
 import kotlinx.atomicfu.atomic
@@ -45,6 +48,7 @@ class KtorJoinerWebSocketClient(
     private val diagnosticLog: (String) -> Unit = {},
 ) : FieldSessionTransport {
     @Volatile private var outbound: Channel<ByteArray>? = null
+    @Volatile private var currentSession: DefaultClientWebSocketSession? = null
     private var connectionJob: Job? = null
     private var client: HttpClient? = null
     private val envelopesSent = atomic(0L)
@@ -68,6 +72,7 @@ class KtorJoinerWebSocketClient(
                     httpClient.webSocket(host = hostName, port = hostPort, path = configuration.webSocketPath) {
                         val queue = Channel<ByteArray>(configuration.outboundQueueCapacityEnvelopes)
                         outbound = queue
+                        currentSession = this
                         val writer = launch {
                             for (envelope in queue) {
                                 send(Frame.Binary(true, envelope))
@@ -84,6 +89,7 @@ class KtorJoinerWebSocketClient(
                                 deliver(listener, frame.readBytes())
                             }
                         } finally {
+                            currentSession = null
                             outbound = null
                             queue.close()
                             writer.cancel()
@@ -100,6 +106,16 @@ class KtorJoinerWebSocketClient(
                 delay(configuration.joinerReconnectDelayMilliseconds)
             }
         }
+    }
+
+    /**
+     * Closes the current socket; the loop reconnects after the usual delay
+     * and the device says Hello again. For a network change (the old route
+     * may be dead without a close) and for tests.
+     */
+    fun dropConnection() {
+        val session = currentSession ?: return
+        scope.launch { session.close(CloseReason(CloseReason.Codes.GOING_AWAY, DROP_CONNECTION_REASON)) }
     }
 
     private fun notifyLink(listener: FieldSessionTransportListener, linkUp: Boolean) {
@@ -143,5 +159,9 @@ class KtorJoinerWebSocketClient(
         connectionJob = null
         client?.close()
         client = null
+    }
+
+    private companion object {
+        const val DROP_CONNECTION_REASON = "joiner dropped the connection"
     }
 }

@@ -1,0 +1,75 @@
+//! The relay's session message cap reaches the host's transport policy:
+//! a capped frame (and a 429 connect refusal) becomes the typed
+//! `RelaySessionCapReached` link event, and the host device switches.
+
+mod relay_link_support;
+
+use minimappr_ffi::lan_envelope::{LanEnvelope, LanPayload};
+use minimappr_ffi::mesh_device::{FieldDeviceAction, FieldDeviceNotice, FieldDeviceSetup, FieldMeshDevice, FieldSessionTransport};
+use minimappr_ffi::mesh_tuning::default_field_mesh_tuning;
+use minimappr_ffi::relay_link::FieldRelayLink;
+use minimappr_ffi::relay_link_types::{default_field_relay_link_tuning, FieldRelayLinkEvent};
+use minimappr_ffi::stage1_detector::FieldStage1Mode;
+use minimappr_ffi::sync_status::FieldDeviceRole;
+use minimappr_relay_wire::RelayRole;
+use relay_link_support::{InMemoryRelay, BENCH_RELAY_LIMITS};
+
+const SESSION_ID: [u8; 16] = [0x6B; 16];
+const HOST_NODE_ID: u32 = 0x4444_0004;
+const HTTP_STATUS_TOO_MANY_REQUESTS: u16 = 429;
+const HTTP_STATUS_FORBIDDEN: u16 = 403;
+const NOW_MS: u64 = 1_000;
+
+fn host_device() -> FieldMeshDevice {
+    let setup = FieldDeviceSetup {
+        node_id: HOST_NODE_ID,
+        session_id: SESSION_ID.to_vec(),
+        role: FieldDeviceRole::Host,
+        platform_name: "synthetic".into(),
+        app_version: "test".into(),
+        can_classify: false,
+        can_emit_chirps: false,
+        stage1_mode: FieldStage1Mode::Birds,
+        rolling_buffer_seconds: 20,
+        display_name: None,
+        transport: Some(FieldSessionTransport::CloudRelay),
+        available_classifier_model_ids: Vec::new(),
+    };
+    FieldMeshDevice::new(setup, default_field_mesh_tuning(), 0, None).expect("device")
+}
+
+fn host_link() -> FieldRelayLink {
+    FieldRelayLink::new_host(HOST_NODE_ID, SESSION_ID.to_vec(), default_field_relay_link_tuning(), 1).expect("host link")
+}
+
+fn switched_transport(actions: &[FieldDeviceAction]) -> bool {
+    actions.iter().any(|action| matches!(action, FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionTransportSwitched }))
+}
+
+#[test]
+fn a_capped_frame_switches_the_host_off_the_relay() {
+    let mut relay = InMemoryRelay::new(BENCH_RELAY_LIMITS);
+    relay.attach(RelayRole::Host, host_link());
+    relay.pump(NOW_MS);
+    relay.take_events(HOST_NODE_ID);
+    relay.set_maximum_inbound_messages_per_session(0);
+
+    let envelope = LanEnvelope { sender_node_id: HOST_NODE_ID, recipient_node_id: u32::MAX, sender_sequence: 1, payload: LanPayload::FieldFrame(vec![1]) };
+    relay.link(HOST_NODE_ID).queue_envelope(None, envelope.encode(), false, NOW_MS).expect("queue");
+    relay.pump(NOW_MS);
+    let events = relay.take_events(HOST_NODE_ID);
+    assert!(events.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{events:?}");
+
+    let device = host_device();
+    let actions = device.report_relay_session_cap_reached(NOW_MS as i64 * 1_000_000);
+    assert!(switched_transport(&actions), "{actions:?}");
+}
+
+#[test]
+fn only_a_429_connect_refusal_reports_the_session_cap() {
+    let link = host_link();
+    let refused = link.on_connect_refused(HTTP_STATUS_TOO_MANY_REQUESTS, NOW_MS);
+    assert!(refused.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{refused:?}");
+    let forbidden = link.on_connect_refused(HTTP_STATUS_FORBIDDEN, NOW_MS);
+    assert!(!forbidden.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{forbidden:?}");
+}
