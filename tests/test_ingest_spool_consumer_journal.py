@@ -13,9 +13,8 @@ from fastapi.testclient import TestClient
 
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
-from minimappr.api.spool_consumer import (
-    IngestSpoolConfig,
-    IngestSpoolConsumer,
+from minimappr.api.spool_consumer import IngestSpoolConfig, IngestSpoolConsumer
+from minimappr.api.spool_consumer_claims import (
     _claim_rust_dsp_manifests_oldest_first,
     _load_claimed_rust_dsp_item,
 )

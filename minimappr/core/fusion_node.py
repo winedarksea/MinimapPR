@@ -121,6 +121,11 @@ from minimappr.core.position_observation_pipeline import classified_solve_resolv
 from minimappr.core.speech_pipeline_factory import build_speech_pipeline  # speech contract (C3)
 from minimappr.core.localization import LocalizationError
 from minimappr.core.localization_pair_coverage import coverage_admitted_sensor_ids, sensor_pair_coverage_for_solve
+from minimappr.core.localization_window_highpass_skip import (
+    ingest_highpassed_node_ids,
+    node_id_from_sensor_id,
+    sole_window_highpass_order,
+)
 from minimappr.core.localization_uncertainty import (
     clamp_covariance_eigenvalues_range_proportional,
     range_observability_from_covariance,
@@ -1652,12 +1657,30 @@ class FusionNode:
     ) -> dict[str, np.ndarray]:
         if self.localization_preprocessor is None:
             return sensor_windows
+        already_highpassed_node_ids = self._ingest_highpassed_localization_node_ids(sensor_windows)
         # Each sensor window is isolated audio: the stateless path keeps any
         # sensor from inheriting another's (or an older window's) filter memory.
         return {
-            sensor_id: self.localization_preprocessor.process_window(window, sample_rate_hz)
+            sensor_id: (
+                window
+                if node_id_from_sensor_id(sensor_id) in already_highpassed_node_ids
+                else self.localization_preprocessor.process_window(window, sample_rate_hz)
+            )
             for sensor_id, window in sensor_windows.items()
         }
+
+    def _ingest_highpassed_localization_node_ids(self, sensor_windows: dict[str, np.ndarray]) -> set[str]:
+        if not self.localization_config.localization_skip_window_highpass_when_ingest_highpassed:
+            return set()
+        window_highpass_order = sole_window_highpass_order(self.localization_preprocessor)
+        if window_highpass_order is None:
+            return set()
+        return ingest_highpassed_node_ids(
+            self.preprocessor_factory,
+            {node_id_from_sensor_id(sensor_id) for sensor_id in sensor_windows},
+            band_min_hz=self.localization_config.localization_band_min_hz,
+            window_highpass_order=window_highpass_order,
+        )
 
     async def _localize_candidate(
         self, candidate: EventCandidate

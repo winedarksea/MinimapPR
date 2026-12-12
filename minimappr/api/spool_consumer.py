@@ -20,9 +20,7 @@ from pydantic import ValidationError
 
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.spool_consumer_claims import (
-    _claim_rust_dsp_manifests_oldest_first,
     _complete_claimed_item,
-    _load_claimed_rust_dsp_item,
     _localized_manifest_item_is_cursor_covered,
     _move_claimed_item_to_failed,
 )
@@ -52,10 +50,7 @@ class IngestSpoolConsumer:
     def __init__(self, *, config: IngestSpoolConfig, ingest_transport: IngestTransport) -> None:
         self._config = config
         self._ingest_transport = ingest_transport
-        self._storage_strategy = IngestStorageStrategy(
-            config=config,
-            consume_rust_dsp_manifests=self._should_consume_rust_dsp_manifests(),
-        )
+        self._storage_strategy = IngestStorageStrategy(config=config)
         # Shared by every spool worker task using this consumer instance.
         self._last_cleanup_policy_ns: int | None = None
 
@@ -201,25 +196,24 @@ class IngestSpoolConsumer:
         if isinstance(item, ClaimedLocalizedNodeHeartbeatItem):
             await self._ingest_transport.deliver_node_heartbeat(item.node)
             return
-        raw_payload = await asyncio.to_thread(item.read_payload_bytes)
-        if item.endpoint == "/api/v1/ingest/binary":
-            payload = parse_binary_ingest_payload(raw_payload)
-            await self._ingest_transport.deliver_binary(payload)
-            return
-        if item.endpoint == "/api/v1/ingest/store-forward":
-            try:
-                decoded: Any = json.loads(raw_payload.decode("utf-8"))
-                payload = StoreForwardIngestRequest.model_validate(decoded)
-            except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
-                raise ValueError(f"Invalid store-forward spool payload: {exc}") from exc
+        # Read + decode + validate together in a worker thread: a multi-MB JSON
+        # store-forward body parsed on the loop stalled every other coroutine.
+        payload = await asyncio.to_thread(_read_and_decode_ingest_payload, item)
+        if isinstance(payload, StoreForwardIngestRequest):
             await self._ingest_transport.deliver_store_forward(payload)
             return
-        raise ValueError(f"Unsupported ingest spool endpoint {item.endpoint!r}")
+        await self._ingest_transport.deliver_binary(payload)
 
-    def _should_consume_rust_dsp_manifests(self) -> bool:
-        # In birdnet_hybrid_production mode, Rust DSP results used to be consumed via
-        # disk manifests. With the SSE-based stream_consumer delivering results inline
-        # (including BirdNET labels via ClassificationWorker -> dsp_result_tx), the disk
-        # manifest path is no longer needed and would cause double-delivery to the fusion
-        # node. Always return False so only the stream_consumer handles delivery.
-        return False
+
+def _read_and_decode_ingest_payload(item: ClaimedIngestItem) -> Any:
+    """Decoded spool body: the binary ingest payload or a ``StoreForwardIngestRequest``."""
+    if item.endpoint not in ("/api/v1/ingest/binary", "/api/v1/ingest/store-forward"):
+        raise ValueError(f"Unsupported ingest spool endpoint {item.endpoint!r}")
+    raw_payload = item.read_payload_bytes()
+    if item.endpoint == "/api/v1/ingest/binary":
+        return parse_binary_ingest_payload(raw_payload)
+    try:
+        decoded: Any = json.loads(raw_payload.decode("utf-8"))
+        return StoreForwardIngestRequest.model_validate(decoded)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
+        raise ValueError(f"Invalid store-forward spool payload: {exc}") from exc

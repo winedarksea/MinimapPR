@@ -384,6 +384,7 @@ class LocalizationConfig:
     localization_max_reportable_gdop: float = 0.0
     classification_window_seconds: float = 30.0
     localization_band_min_hz: float = 0.0
+    localization_skip_window_highpass_when_ingest_highpassed: bool = False
     localization_band_max_hz: float = 0.0
     localization_cross_node_band_max_hz: float = 11_000.0
     localization_cross_node_window_taper_fraction: float = 0.2
@@ -1136,6 +1137,11 @@ class Settings:
     # PHAT-beta (a tone's few bins outweigh the band's noise-only bins); see
     # core/localization_band_policy.py for the evidence.
     localization_band_min_hz: float = 50.0
+    # Skip the per-window band-floor high-pass for a node whose ingest chain
+    # already high-passes at or above it (saves a filter pass per window).
+    # Off by default: the second pass sharpens the roll-off, so skipping it
+    # moves solves slightly (golden tetra scenes: <=0.006 us TDOA, <=3 mm).
+    localization_skip_window_highpass_when_ingest_highpassed: bool = False
     localization_band_max_hz: float = 0.0
     localization_cross_node_band_max_hz: float = 11_000.0
     localization_cross_node_window_taper_fraction: float = 0.2
@@ -3159,6 +3165,9 @@ class Settings:
             localization_algorithm=_env_str("MINIMAPPR_LOCALIZATION_ALGORITHM", "gcc_phat"),
             localization_strategy=_env_str("MINIMAPPR_LOCALIZATION_STRATEGY", "geometry_aware"),
             localization_band_min_hz=_env_float("MINIMAPPR_LOCALIZATION_BAND_MIN_HZ", 50.0),
+            localization_skip_window_highpass_when_ingest_highpassed=_env_bool(
+                "MINIMAPPR_LOCALIZATION_SKIP_WINDOW_HIGHPASS_WHEN_INGEST_HIGHPASSED", False
+            ),
             localization_band_max_hz=_env_float("MINIMAPPR_LOCALIZATION_BAND_MAX_HZ", 0.0),
             localization_cross_node_band_max_hz=_env_float("MINIMAPPR_LOCALIZATION_CROSS_NODE_BAND_MAX_HZ", 11_000.0),
             localization_cross_node_window_taper_fraction=_env_float(
@@ -4274,6 +4283,7 @@ class Settings:
             localization_algorithm=self.localization_algorithm,
             localization_strategy=self.localization_strategy,
             localization_band_min_hz=self.localization_band_min_hz,
+            localization_skip_window_highpass_when_ingest_highpassed=self.localization_skip_window_highpass_when_ingest_highpassed,
             localization_band_max_hz=self.localization_band_max_hz,
             localization_cross_node_band_max_hz=self.localization_cross_node_band_max_hz,
             localization_cross_node_window_taper_fraction=self.localization_cross_node_window_taper_fraction,
