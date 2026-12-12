@@ -4,6 +4,7 @@ const ROBIN: u32 = 1;
 const WREN: u32 = 2;
 const NODE_A: NodeId = NodeId(10);
 const NODE_B: NodeId = NodeId(20);
+const NODE_C: NodeId = NodeId(30);
 /// 0.75 s clip half-span + 0.1 s margin + a 0.6 m couple's delay.
 const HALF_WINDOW_S: f64 = 0.852;
 /// A 0.6 m couple: aperture / c.
@@ -160,4 +161,70 @@ fn without_an_anchor_the_shared_window_rule_applies() {
     new_call(Detection::anchorless(NODE_B, 13.0, &robin).decide(&mut matcher));
     let anchored_call = new_call(Detection::anchored(NODE_A, 50.0, &robin).decide(&mut matcher));
     assert_eq!(Detection::anchorless(NODE_B, 50.9, &robin).decide(&mut matcher), MatchDecision::MergedInto { call_id: anchored_call });
+}
+
+/// Review finding 4: 0.40 / 0.41 / 0.45 from three phones on one onset.
+/// The third makes the call localizable; the scores stay as reported.
+#[test]
+fn three_faint_phones_agreeing_on_one_onset_make_the_call_localizable() {
+    let mut matcher = EventMatcher::default();
+    let (robin_a, robin_b, robin_c) = (scores(ROBIN, 0.40), scores(ROBIN, 0.41), scores(ROBIN, 0.45));
+    let MatchDecision::NewUnlocalizableCall { call_id } = Detection::anchored(NODE_A, 30.0, &robin_a).decide(&mut matcher) else {
+        panic!("a faint report alone is listed only")
+    };
+    assert_eq!(Detection::anchored(NODE_B, 30.001, &robin_b).decide(&mut matcher), MatchDecision::MergedInto { call_id }, "two phones are not enough");
+    assert_eq!(Detection::anchored(NODE_C, 30.0015, &robin_c).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
+    let call = matcher.call(call_id).expect("remembered");
+    assert!(call.localizable && call.localizable_by_agreement);
+    let member_scores: Vec<f32> = call.members.iter().map(|member| member.top_score).collect();
+    assert_eq!(member_scores, vec![0.40, 0.41, 0.45], "agreement leaves every reported score as it was");
+}
+
+/// One phone's overlapping windows on one call count as one phone.
+#[test]
+fn three_faint_reports_from_one_phone_do_not_agree() {
+    let mut matcher = EventMatcher::default();
+    let robin = scores(ROBIN, 0.45);
+    let MatchDecision::NewUnlocalizableCall { call_id } = Detection::anchored(NODE_A, 30.0, &robin).decide(&mut matcher) else { panic!("listed only") };
+    for centre_s in [30.5, 31.5] {
+        let decision = Detection { centre_s, ..Detection::anchored(NODE_A, 30.0, &robin) }.decide(&mut matcher);
+        assert_eq!(decision, MatchDecision::SameNodeDuplicateOf { call_id });
+    }
+    assert!(!matcher.call(call_id).expect("remembered").localizable);
+}
+
+#[test]
+fn faint_agreement_needs_the_floor_one_label_and_compatible_onsets() {
+    let config = MatcherConfig::default();
+    let floor = config.faint_call_agreement.faint_report_floor_score;
+    let (robin, robin_below_floor, wren) = (scores(ROBIN, 0.45), scores(ROBIN, floor - 0.05), scores(WREN, 0.45));
+    let mut matcher = EventMatcher::default();
+    let call_id = Detection::anchored(NODE_A, 30.0, &robin).decide(&mut matcher).call_id();
+    Detection::anchored(NODE_B, 30.001, &robin).decide(&mut matcher);
+    assert_eq!(Detection::anchored(NODE_C, 30.001, &robin_below_floor).decide(&mut matcher), MatchDecision::MergedInto { call_id }, "below the floor");
+
+    let mut matcher = EventMatcher::default();
+    let call_id = Detection::anchored(NODE_A, 40.0, &robin).decide(&mut matcher).call_id();
+    Detection::anchored(NODE_B, 40.001, &robin).decide(&mut matcher);
+    assert_eq!(Detection::anchored(NODE_C, 40.001, &wren).decide(&mut matcher), MatchDecision::MergedInto { call_id }, "a different label");
+
+    // Each anchor is within the matching tolerance of the last, so all three
+    // join one call, but together they span far more than the island delay.
+    let mut matcher = EventMatcher::default();
+    let call_id = Detection::anchored(NODE_A, 50.0, &robin).decide(&mut matcher).call_id();
+    assert_eq!(Detection::anchored(NODE_B, 50.12, &robin).decide(&mut matcher), MatchDecision::MergedInto { call_id });
+    assert_eq!(Detection::anchored(NODE_C, 50.24, &robin).decide(&mut matcher), MatchDecision::MergedInto { call_id }, "onsets spread too far to agree");
+}
+
+#[test]
+fn a_withdrawn_agreement_leaves_the_call_listed_and_a_later_member_can_promote_it() {
+    let mut matcher = EventMatcher::default();
+    let robin = scores(ROBIN, 0.45);
+    let call_id = Detection::anchored(NODE_A, 30.0, &robin).decide(&mut matcher).call_id();
+    Detection::anchored(NODE_B, 30.001, &robin).decide(&mut matcher);
+    assert_eq!(Detection::anchored(NODE_C, 30.001, &robin).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
+    matcher.withdraw_agreement(call_id);
+    assert!(!matcher.call(call_id).expect("remembered").localizable);
+    let node_d = NodeId(40);
+    assert_eq!(Detection::anchored(node_d, 30.001, &robin).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
 }

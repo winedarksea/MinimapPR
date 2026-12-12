@@ -28,7 +28,7 @@ fn node(id: u32) -> NodeId {
 }
 
 /// Island {0, 1, 2}, reference 0, nodes 1 and 2 seen in one round only.
-fn engine_after_one_round(config: &MeshConfig) -> IslandSyncEngine {
+pub(super) fn engine_after_one_round(config: &MeshConfig) -> IslandSyncEngine {
     let members: BTreeSet<NodeId> = (0..3).map(node).collect();
     let mut filters = BTreeMap::new();
     for id in 1..3 {
@@ -119,7 +119,7 @@ fn pipeline_with_clips_in() -> CallPipeline {
     pipeline
 }
 
-fn context<'host>(engine: &'host IslandSyncEngine, membership: &'host SessionMembership, config: &'host MeshConfig) -> CallContext<'host> {
+pub(super) fn context<'host>(engine: &'host IslandSyncEngine, membership: &'host SessionMembership, config: &'host MeshConfig) -> CallContext<'host> {
     CallContext { engine, membership, present: &[], config, clip_fetch_enabled: true }
 }
 

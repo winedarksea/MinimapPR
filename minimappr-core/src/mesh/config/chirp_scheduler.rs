@@ -18,6 +18,13 @@ pub struct ChirpSchedulerConfig {
     /// Periodic baseline (plan: 5–30 s).
     pub periodic_round_interval_ms: MeshMilliseconds,
     pub post_detection_round_delay_ms: MeshMilliseconds,
+    /// Post-detection rounds start at least this far apart; detections in
+    /// between wait for the gap. Without it a steady chorus chirps again
+    /// 0.5 s after every round. Matches the stillness/invalid-clock gap: a
+    /// steady clock model stays under the clip clock-hold σ for a full 90 s
+    /// heartbeat, so spacing rounds 8 s never holds a call, and a fresh
+    /// clock domain (after a merge) gets its own round regardless.
+    pub post_detection_round_minimum_gap_ms: MeshMilliseconds,
     /// Rounds triggered by stillness or invalid clocks are spaced at least this.
     pub triggered_round_minimum_gap_ms: MeshMilliseconds,
     /// Joiners arriving together share one survey round.
@@ -47,6 +54,7 @@ impl Default for ChirpSchedulerConfig {
             heartbeat_round_interval_ms: 90_000,
             periodic_round_interval_ms: 15_000,
             post_detection_round_delay_ms: 500,
+            post_detection_round_minimum_gap_ms: 8_000,
             triggered_round_minimum_gap_ms: 8_000,
             new_member_round_minimum_gap_ms: 1_500,
             // Phase 1 prestudy: 250 ms fits a 50 ms chirp, ~35 m of flight and
