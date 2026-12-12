@@ -193,6 +193,7 @@ pub(super) fn frame_peaks(
                 value: grid_peak.value,
                 weight: frame.weight * grid_peak.value * grid_peak.contrast,
                 is_frame_primary: rank == 0,
+                grid_point_index: grid_peak.point_index,
             });
         }
     }

@@ -85,6 +85,25 @@ impl PairCorrelationCurve {
         self.peak_near(&self.fine_values, lag_s, half_width_s)
     }
 
+    /// Fine peak of a vote whose seed is only cell-accurate (pooled SRP):
+    /// searched within the cell's lag span `+-cell_half_width_s` of
+    /// `predicted_lag_s`. An envelope curve first takes its envelope peak in
+    /// the cell, then the fine peak within half a carrier period of it,
+    /// still inside the cell.
+    pub fn fine_peak_lag_in_cell(&self, predicted_lag_s: f64, cell_half_width_s: f64) -> (f64, f64) {
+        if !self.used_envelope {
+            return self.peak_lag_near(predicted_lag_s, cell_half_width_s);
+        }
+        let (envelope_lag_s, _) = self.peak_lag_near(predicted_lag_s, cell_half_width_s);
+        let mut carrier_half_width_s = cell_half_width_s;
+        if self.centre_frequency_hz > 0.0 {
+            carrier_half_width_s = carrier_half_width_s.min(0.5 / self.centre_frequency_hz);
+        }
+        let low_s = (envelope_lag_s - carrier_half_width_s).max(predicted_lag_s - cell_half_width_s);
+        let high_s = (envelope_lag_s + carrier_half_width_s).min(predicted_lag_s + cell_half_width_s);
+        self.peak_between(&self.fine_values, low_s, high_s)
+    }
+
     fn peak_near(&self, curve: &[f64], lag_s: f64, half_width_s: f64) -> (f64, f64) {
         let mut best: Option<usize> = None;
         for (index, lag) in self.lags_s.iter().enumerate() {
@@ -97,6 +116,20 @@ impl PairCorrelationCurve {
         match best {
             Some(index) => (self.lags_s[index], curve[index]),
             None => (lag_s, 0.0),
+        }
+    }
+
+    /// Strongest sample with lag in [low, high]; (midpoint, 0) when none.
+    fn peak_between(&self, curve: &[f64], low_lag_s: f64, high_lag_s: f64) -> (f64, f64) {
+        let mut best: Option<usize> = None;
+        for (index, lag) in self.lags_s.iter().enumerate() {
+            if *lag >= low_lag_s && *lag <= high_lag_s && best.is_none_or(|current| curve[index] > curve[current]) {
+                best = Some(index);
+            }
+        }
+        match best {
+            Some(index) => (self.lags_s[index], curve[index]),
+            None => (0.5 * (low_lag_s + high_lag_s), 0.0),
         }
     }
 }

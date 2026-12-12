@@ -29,8 +29,11 @@ pub fn polar_cell_half_steps(
     elevation_step_deg: f64,
 ) -> CellHalfSteps {
     let horizontal = (direction[0] * direction[0] + direction[1] * direction[1]).sqrt();
-    // At the poles azimuth is degenerate: any horizontal pair of tangents spans the cell.
-    let (azimuth_tangent, elevation_tangent) = if horizontal > EPSILON {
+    let is_pole = horizontal <= EPSILON;
+    // A pole point's cell is a cap: a disk of radius half an elevation step
+    // in every horizontal direction. Two orthogonal horizontal axes of that
+    // length bound it (their box contains the disk).
+    let (azimuth_tangent, elevation_tangent) = if !is_pole {
         (
             [-direction[1] / horizontal, direction[0] / horizontal, 0.0],
             [
@@ -42,8 +45,12 @@ pub fn polar_cell_half_steps(
     } else {
         ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
     };
-    let azimuth_half_m = range_m * horizontal * (0.5 * azimuth_step_deg).to_radians();
     let elevation_half_m = range_m * (0.5 * elevation_step_deg).to_radians();
+    let azimuth_half_m = if is_pole {
+        elevation_half_m
+    } else {
+        range_m * horizontal * (0.5 * azimuth_step_deg).to_radians()
+    };
     let scaled = |vector: &Point3, length: f64| [vector[0] * length, vector[1] * length, vector[2] * length];
     [
         scaled(direction, radial_half_step_m),
@@ -116,31 +123,6 @@ pub fn node_shell_cell_half_steps(
             )
         })
         .collect()
-}
-
-/// The layout-centred grid's cell shape, to size a seed's vote window.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SeedCellGeometry {
-    pub centroid_m: Point3,
-    pub ring_ratio: f64,
-    pub azimuth_step_deg: f64,
-    pub elevation_step_deg: f64,
-}
-
-impl SeedCellGeometry {
-    /// Half-steps of the grid cell a seed at `seed_m` would sit in.
-    pub fn half_steps_at(&self, seed_m: &Point3) -> CellHalfSteps {
-        let offset = subtract(seed_m, &self.centroid_m);
-        let range_m = norm(&offset).max(EPSILON);
-        let direction = [offset[0] / range_m, offset[1] / range_m, offset[2] / range_m];
-        polar_cell_half_steps(
-            &direction,
-            range_m,
-            geometric_radial_half_step_m(range_m, self.ring_ratio),
-            self.azimuth_step_deg,
-            self.elevation_step_deg,
-        )
-    }
 }
 
 /// Sparse table: O(1) maximum over any run of a uniformly sampled curve.
@@ -224,6 +206,40 @@ mod tests {
             }
         }
         assert_eq!(table.maximum_between(lags[3] + 0.005, lags[3] + 0.01), None);
+    }
+
+    #[test]
+    fn pooled_fine_vote_stays_inside_the_cell() {
+        // Envelope peak at the cell's upper edge (+1.0 ms); the strongest fine
+        // sample lies just past it (+1.2 ms), within half a carrier period.
+        let lags_s: Vec<f64> = (0..41).map(|index| (index as f64 - 20.0) * 1e-4).collect();
+        let mut values = vec![0.1; 41];
+        values[30] = 1.0;
+        let mut fine_values = vec![0.0; 41];
+        fine_values[32] = 0.9;
+        fine_values[29] = 0.5;
+        let curve = PairCorrelationCurve {
+            sensor_a: "a".into(),
+            sensor_b: "b".into(),
+            lags_s,
+            values,
+            effective_bandwidth_hz: 100.0,
+            used_envelope: true,
+            weight_sum: 1.0,
+            fine_values,
+            centre_frequency_hz: 1_000.0,
+        };
+        let (lag_s, value) = curve.fine_peak_lag_in_cell(0.0, 1.0e-3 + 1e-9);
+        assert!((lag_s - 0.9e-3).abs() < 1e-9 && value == 0.5, "{lag_s} {value}");
+    }
+
+    #[test]
+    fn pole_cell_spans_both_horizontal_axes() {
+        let half_steps = polar_cell_half_steps(&[0.0, 0.0, 1.0], 4.0, 0.5, 5.0, 10.0);
+        let cap_radius_m = 4.0 * 5.0_f64.to_radians();
+        assert!((norm(&half_steps[1]) - cap_radius_m).abs() < 1e-12);
+        assert!((norm(&half_steps[2]) - cap_radius_m).abs() < 1e-12);
+        assert!(dot(&half_steps[1], &half_steps[2]).abs() < 1e-12);
     }
 
     #[test]
