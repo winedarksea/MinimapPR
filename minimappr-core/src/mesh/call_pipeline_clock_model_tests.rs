@@ -54,6 +54,7 @@ pub(super) fn engine_after_one_round(config: &MeshConfig) -> IslandSyncEngine {
         layout: Some(layout),
         previous_layout: None,
         layout_epoch: 1,
+        anchor_generation: 0,
         chirality_cue: ChiralityCue::Unknown,
         anchor: None,
         anchor_tracker: FilteredMapAnchor::new(config.island_sync.anchor_tracking.clone()),

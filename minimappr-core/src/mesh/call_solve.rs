@@ -6,10 +6,11 @@
 //! (`call_pipeline_solve`).
 
 use crate::onset_clustering::attribution_cascade::LocoRerunBudget;
+use crate::protocol::detection_messages::ClipPayload;
 use crate::protocol::wire_codes::FrequencyBandHz;
 
 use super::call_attribution::attribute_window_clusters;
-use super::call_pipeline_types::{CallLocalizationRequest, ClipSetLocalizer, LocalizedCluster};
+use super::call_pipeline_types::{CallLocalizationRequest, ClipLocalizationInput, ClipSetLocalizer, LocalizedCluster};
 use super::config::MeshAttributionConfig;
 use super::couple_bearing::{CoupleBearingConfig, PairTdoaMeasurement};
 
@@ -30,6 +31,46 @@ pub struct CallSolveJob {
 impl CallSolveJob {
     pub fn call_id(&self) -> u64 {
         self.request.call_id
+    }
+
+    /// The job without clip audio, onsets or sensor frames: enough to fail
+    /// the call later (`CallSolveOutcome::failed`; the host's staleness
+    /// check reads only clip node ids and clock epochs) without holding a
+    /// second copy of the audio while the solve runs.
+    pub fn receipt(&self) -> Self {
+        let request = &self.request;
+        let clips = request
+            .clips
+            .iter()
+            .map(|clip| ClipLocalizationInput {
+                node_id: clip.node_id,
+                payload: ClipPayload {
+                    request_id: clip.payload.request_id,
+                    node_id: clip.payload.node_id,
+                    clip_container: Vec::new(),
+                    onsets: Vec::new(),
+                    sensor_frames: Vec::new(),
+                },
+                clock: clip.clock.clone(),
+                position: clip.position,
+                walked_at_call: clip.walked_at_call,
+                island_id: clip.island_id,
+                island_epoch: clip.island_epoch,
+                clock_epoch_at_request: clip.clock_epoch_at_request,
+            })
+            .collect();
+        let request = CallLocalizationRequest {
+            call_id: request.call_id,
+            island_id: request.island_id,
+            classifying_node: request.classifying_node,
+            centre_reference_s: request.centre_reference_s,
+            half_window_s: request.half_window_s,
+            clips,
+            chirality_confidence: request.chirality_confidence,
+            chirality_locked: request.chirality_locked,
+            region_context: request.region_context.clone(),
+        };
+        Self { request, kind: self.kind.clone() }
     }
 }
 

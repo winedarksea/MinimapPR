@@ -115,7 +115,7 @@ fn a_second_layout_change_discards_the_re_planned_solve() {
 
     let record = &pipeline.completed[0];
     assert!(record.fix.is_none(), "{record:?}");
-    assert_eq!(record.failure.as_deref(), Some("the island layout changed during the solve and again during its re-plan"));
+    assert_eq!(record.failure.as_deref(), Some("the island layout or map anchor changed during the solve and again during its re-plan"));
     assert_eq!(pipeline.counters.solves_replanned_for_changed_layout, 1);
     assert_eq!(pipeline.counters.solves_discarded_for_changed_layout, 1);
     assert_eq!(pipeline.counters.calls_localized, 0);
@@ -134,4 +134,45 @@ fn an_outcome_for_no_solving_call_is_counted_and_dropped() {
     apply(&mut pipeline, duplicate, &engine, &config);
     assert_eq!(pipeline.completed.len(), 1);
     assert_eq!(pipeline.counters.solve_outcomes_without_call, 1);
+}
+
+/// An anchor refit (here, one with no fixes: the filter coasts) moves
+/// anchored positions without a new layout; the solve is re-planned.
+#[test]
+fn an_anchor_refit_mid_solve_re_plans_the_call() {
+    let config = MeshConfig::default();
+    let mut engine = engine_after_one_round(&config);
+    let mut pipeline = pipeline_with_clips_in();
+    let job = planned_job(&mut pipeline, &engine, &config);
+
+    engine.refresh_anchor(ISLAND_ID, &std::collections::BTreeMap::new(), settled_ms(&config), true, &config.island_sync);
+    apply(&mut pipeline, job, &engine, &config);
+    assert_eq!(pipeline.counters.solves_replanned_for_changed_layout, 1);
+    let replanned = replanned_job(&mut pipeline);
+    apply(&mut pipeline, replanned, &engine, &config);
+    assert!(pipeline.completed[0].fix.is_some(), "{:?}", pipeline.completed[0]);
+    assert_eq!(pipeline.counters.calls_localized, 1);
+}
+
+#[test]
+fn a_re_plan_counts_a_stale_clip_once_and_leaves_it_out() {
+    const STALE_NODE: u32 = 2;
+    let mut config = MeshConfig::default();
+    // Two good clips are enough for a fix here, so the call solves without its stale one.
+    config.clip_fetch.minimum_clips_for_fix = 2;
+    let mut engine = engine_after_one_round(&config);
+    let mut pipeline = pipeline_with_clips_in();
+    if let PendingStage::FetchingClips { requests, .. } = &mut pipeline.pending[0].stage {
+        requests.get_mut(&node(STALE_NODE)).expect("requested").clock_epoch_at_request += 1;
+    }
+    let job = planned_job(&mut pipeline, &engine, &config);
+    assert_eq!(pipeline.counters.stale_clips_discarded, 1);
+
+    change_layout(&mut engine);
+    apply(&mut pipeline, job, &engine, &config);
+    let replanned = replanned_job(&mut pipeline);
+    assert!(replanned.request.clips.iter().all(|clip| clip.node_id != node(STALE_NODE)));
+    assert_eq!(pipeline.counters.stale_clips_discarded, 1, "the re-plan counted the stale clip again");
+    apply(&mut pipeline, replanned, &engine, &config);
+    assert_eq!(pipeline.counters.calls_localized, 1);
 }

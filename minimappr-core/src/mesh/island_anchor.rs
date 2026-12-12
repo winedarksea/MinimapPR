@@ -58,6 +58,7 @@ impl IslandSyncEngine {
         // A failed fit (too few fixes) leaves the filtered anchor coasting.
         let _ = island.anchor_tracker.update(&round, &config.anchor_fit);
         island.anchor = island.anchor_tracker.filtered_fit();
+        island.anchor_generation = island.anchor_generation.wrapping_add(1);
         if let Some(layout) = island.layout.as_mut() {
             layout.anchor = island.anchor.clone();
         }
@@ -92,6 +93,7 @@ impl IslandSyncEngine {
         let Some(cue) = cue else { return false };
         let Some(island) = self.islands.get_mut(&island_id) else { return false };
         island.chirality_cue = cue;
+        island.anchor_generation = island.anchor_generation.wrapping_add(1);
         let ChiralityCue::Locked { mirrored } = cue else { return true };
         let agrees = island.anchor_tracker.estimate().is_some_and(|estimate| estimate.transform.mirrored == mirrored);
         if agrees {
@@ -177,6 +179,7 @@ mod tests {
             layout: Some(layout),
             previous_layout: None,
             layout_epoch: 1,
+            anchor_generation: 0,
             chirality_cue: ChiralityCue::Locked { mirrored: false },
             anchor: None,
             anchor_tracker: FilteredMapAnchor::new(config.anchor_tracking.clone()),

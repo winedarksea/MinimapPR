@@ -1,11 +1,12 @@
 //! The pipeline's side of a call solve: plan a job from a call's settled
 //! clips (with host state at hand), and apply its outcome only if every
-//! clip's clock epoch and the island layout still match what the job was
-//! planned against. A changed clock re-maps the clips: the result is
-//! discarded and counted. A changed layout only moves the frame the
-//! positions were given in, and a chirp round triggered by the same
-//! detection often lands mid-solve, so the call is re-planned against the
-//! current layout and solved once more; a second change discards it.
+//! clip's clock epoch, the island layout and its map anchor still match
+//! what the job was planned against. A changed clock re-maps the clips: the
+//! result is discarded and counted. A new layout, anchor refit or chirality
+//! cue only moves the frame positions were given in, and a chirp round
+//! triggered by the same detection often lands mid-solve, so the call is
+//! re-planned against the current frame and solved once more; a second
+//! change discards it.
 
 use crate::protocol::NodeId;
 
@@ -14,8 +15,9 @@ use super::super::call_solve::{run_call_solve, CallSolveExecution, CallSolveJob,
 use super::super::MeshMilliseconds;
 use super::{walked_at_call, CallContext, CallLocalizationRequest, CallPipeline, ClipLocalizationInput, LocalizedCallRecord, PendingCall, PendingStage};
 
-/// (island id, tracker epoch, layout epoch) of the classifying node's island.
-type SolveFrame = (u32, u64, u32);
+/// (island id, tracker epoch, layout epoch, anchor generation) of the
+/// classifying node's island: what positions, region and chirality rest on.
+type SolveFrame = (u32, u64, u32, u32);
 
 /// A call whose solve is out with a solver.
 #[derive(Debug, Clone)]
@@ -35,7 +37,7 @@ enum SolveStaleness {
 }
 
 fn solve_frame(ctx: &CallContext<'_>, classifying_node: NodeId) -> Option<SolveFrame> {
-    ctx.engine.island_of(classifying_node).map(|island| (island.island_id, island.tracker_epoch, island.layout_epoch))
+    ctx.engine.island_of(classifying_node).map(|island| (island.island_id, island.tracker_epoch, island.layout_epoch, island.anchor_generation))
 }
 
 impl CallPipeline {
@@ -78,18 +80,19 @@ impl CallPipeline {
         self.plan_call_solve(call, ctx, now_ms)
     }
 
-    fn plan_call_solve(&mut self, call: PendingCall, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> Option<(SolvingCall, CallSolveJob)> {
+    fn plan_call_solve(&mut self, mut call: PendingCall, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> Option<(SolvingCall, CallSolveJob)> {
         let PendingStage::FetchingClips { requests, received, readiness_excluded_by_cap, .. } = &call.stage else { return None };
         let mut clips = Vec::new();
+        let mut stale_nodes = Vec::new();
         for (node, payload) in received {
-            let Some(mapping) = ctx.engine.clock_mapping_at(*node, call.centre_reference_s) else {
+            let clock_still_valid = ctx.engine.clock_mapping_at(*node, call.centre_reference_s).filter(|mapping| {
+                mapping.clock_epoch == requests[node].clock_epoch_at_request && ctx.engine.share_clock_domain(*node, call.classifying_node)
+            });
+            let Some(mapping) = clock_still_valid else {
                 self.counters.stale_clips_discarded += 1;
+                stale_nodes.push(*node);
                 continue;
             };
-            if mapping.clock_epoch != requests[node].clock_epoch_at_request || !ctx.engine.share_clock_domain(*node, call.classifying_node) {
-                self.counters.stale_clips_discarded += 1;
-                continue;
-            }
             let walked = walked_at_call(payload, ctx.config.clip_fetch.walking_linear_acceleration_threshold_m_per_s2);
             let Some(position) = ctx.engine.node_position_for_solve(*node, call.received_ms, walked, &ctx.config.island_sync) else { continue };
             clips.push(ClipLocalizationInput {
@@ -139,6 +142,12 @@ impl CallPipeline {
         } else {
             CallSolveKind::SourceClusters { attribution: ctx.config.attribution }
         };
+        // A re-plan must neither use nor count a stale clip again.
+        if let PendingStage::FetchingClips { received, .. } = &mut call.stage {
+            for node in stale_nodes {
+                received.remove(&node);
+            }
+        }
         let solve_frame = solve_frame(ctx, call.classifying_node);
         let solving = SolvingCall { call, record, solve_frame, replanned_for_layout: false };
         Some((solving, CallSolveJob { request, kind }))
@@ -164,7 +173,8 @@ impl CallPipeline {
         self.completed.push(record);
     }
 
-    /// Plan the call again against the current layout and hand the job out.
+    /// Plan the call again against the current layout and anchor and hand
+    /// the job out.
     fn replan_for_layout(&mut self, solving: SolvingCall, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) {
         self.counters.solves_replanned_for_changed_layout += 1;
         let Some((mut replanned, job)) = self.plan_call_solve(solving.call, ctx, now_ms) else { return };
@@ -185,7 +195,7 @@ impl CallPipeline {
                 self.counters.solves_discarded_for_changed_layout += 1;
                 return self.discard_solve(
                     LocalizedCallRecord { completed_ms: now_ms, ..solving.record },
-                    "the island layout changed during the solve and again during its re-plan",
+                    "the island layout or map anchor changed during the solve and again during its re-plan",
                 );
             }
         }
