@@ -52,6 +52,9 @@ pub struct FramePeak {
     pub value: f64,
     pub weight: f64,
     pub is_frame_primary: bool,
+    /// Grid candidate the peak was picked at (before any above-plane fold):
+    /// a pooled vote searches the lag span of this candidate's own cell.
+    pub grid_point_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
