@@ -125,6 +125,12 @@ class EmbeddingCache:
             os.close(self._generation_lock_fd)
             self._generation_lock_fd = None
 
+    def __enter__(self) -> "EmbeddingCache":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
     def prune_stale_generations(self) -> int:
         """Delete cache entries no current key can reach and no other trainer uses; return bytes freed.
 
@@ -139,13 +145,17 @@ class EmbeddingCache:
         for entry in self._cache_root.iterdir():
             if entry == self._generation_dir:
                 continue
-            if entry.is_file() and entry.suffix in (".npy", ".tmp"):
-                stat = entry.stat()
-                if stat.st_mtime < idle_before:
-                    freed_bytes += stat.st_size
-                    entry.unlink(missing_ok=True)
-            elif entry.is_dir() and _looks_like_cache_generation(entry):
-                freed_bytes += _prune_generation_if_idle(entry, idle_before)
+            try:
+                if entry.is_file() and entry.suffix in (".npy", ".tmp"):
+                    stat = entry.stat()
+                    if stat.st_mtime < idle_before:
+                        freed_bytes += stat.st_size
+                        entry.unlink(missing_ok=True)
+                elif entry.is_dir() and _looks_like_cache_generation(entry):
+                    freed_bytes += _prune_generation_if_idle(entry, idle_before)
+            except FileNotFoundError:
+                # Another trainer's pruner removed it first: nothing left to prune.
+                continue
         if freed_bytes:
             logger.info("Embedding cache: pruned %.1f MB of stale entries", freed_bytes / 1e6)
         return freed_bytes
@@ -214,7 +224,10 @@ def _acquire_shared_generation_lock(generation_dir: Path) -> int:
     lock_path = generation_dir / GENERATION_LOCK_FILE_NAME
     while True:
         generation_dir.mkdir(parents=True, exist_ok=True)
-        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+        except FileNotFoundError:
+            continue  # a pruner removed the directory after our mkdir: recreate it
         fcntl.flock(fd, fcntl.LOCK_SH)
         try:
             if os.stat(lock_path).st_ino == os.fstat(fd).st_ino:

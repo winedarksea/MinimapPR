@@ -493,8 +493,8 @@ class TestIamfPipelineE2E:
         assert record.iamf_path.suffix == ".iamf" and record.youtube_path.suffix == ".mp4"
         for path in (record.iamf_path, record.youtube_path):
             assert ("ambisonic 3", 16) in await probe_iamf_audio_element_layouts(path), path
-        # The COP-style visual is part of the object render (the ``visual`` download).
-        assert record.visual_path is not None and record.visual_path.stat().st_size > 0
+        # The visual MP4 is rendered lazily on the first ``visual`` download, never at stop.
+        assert record.visual_path is None
 
     @pytest.mark.asyncio
     async def test_ambisonics_only_pipeline(self, work_dir: Path, artifacts_dir: Path):

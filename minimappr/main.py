@@ -1372,17 +1372,26 @@ async def _shutdown_managed_ingest_sidecar(
 _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS = 15.0
 
 
-async def _stop_ingest_sidecar_after_failed_startup(
-    sidecar_state: _SidecarState,
+async def _abort_lifespan_startup(
+    storage: Storage,
+    sidecar_state: _SidecarState | None,
     sidecar_supervision_task: asyncio.Task | None,
 ) -> None:
-    # Force-kill on timeout: a half-started process must not keep the sidecar port.
-    await _shutdown_managed_ingest_sidecar(
-        sidecar_state,
-        sidecar_supervision_task,
-        force_kill_on_timeout=True,
-        shutdown_timeout_seconds=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS,
-    )
+    """Undo a startup that failed before the lifespan's try/finally took over."""
+    try:
+        if sidecar_state is not None:
+            # Force-kill on timeout: a half-started process must not keep the sidecar port.
+            await _shutdown_managed_ingest_sidecar(
+                sidecar_state,
+                sidecar_supervision_task,
+                force_kill_on_timeout=True,
+                shutdown_timeout_seconds=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS,
+            )
+    finally:
+        try:
+            await storage.close()
+        except Exception:  # the startup error being re-raised is the one to report
+            logger.exception("Closing storage after a failed startup also failed")
 
 
 @asynccontextmanager
@@ -1394,43 +1403,44 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
         settings,
         log_resolution=False,
     )
-
-    common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
-    federation = _build_api_only_runtime_federation(
-        settings,
-        live_hub=common_live_runtime_services.live_hub,
-    )
-    effector_manager = _build_effector_manager(
-        settings,
-        storage=storage,
-        live_hub=common_live_runtime_services.live_hub,
-    )
-    _wire_effector_zone_interlocks(
-        effector_manager,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        zone_matcher=ZoneMatcher(storage=storage),
-    )
-
-    capture_manager = _build_capture_manager(
-        settings,
-        live_hub=common_live_runtime_services.live_hub,
-        sidecar_url=_ingest_runtime_base_url(settings),
-        storage=storage,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        environment_provider=common_live_runtime_services.environment_provider,
-    )
-
-    app.state.site_geometry_publisher = _build_site_geometry_publisher(
-        app,
-        settings,
-        storage=storage,
-        initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
-    )
-    sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
-        settings,
-        startup_failure_log_message="Ingest sidecar startup failed in API role",
-    )
+    sidecar_state: _SidecarState | None = None
+    sidecar_supervision_task: asyncio.Task | None = None
     try:
+        common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
+        federation = _build_api_only_runtime_federation(
+            settings,
+            live_hub=common_live_runtime_services.live_hub,
+        )
+        effector_manager = _build_effector_manager(
+            settings,
+            storage=storage,
+            live_hub=common_live_runtime_services.live_hub,
+        )
+        _wire_effector_zone_interlocks(
+            effector_manager,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            zone_matcher=ZoneMatcher(storage=storage),
+        )
+
+        capture_manager = _build_capture_manager(
+            settings,
+            live_hub=common_live_runtime_services.live_hub,
+            sidecar_url=_ingest_runtime_base_url(settings),
+            storage=storage,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            environment_provider=common_live_runtime_services.environment_provider,
+        )
+
+        app.state.site_geometry_publisher = _build_site_geometry_publisher(
+            app,
+            settings,
+            storage=storage,
+            initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
+        )
+        sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
+            settings,
+            startup_failure_log_message="Ingest sidecar startup failed in API role",
+        )
         registry = NodeRegistry(coordinate_frame=common_live_runtime_services.coordinate_frame)
         await registry.load_overrides(await storage.list_node_overrides())
 
@@ -1462,9 +1472,9 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             effector_manager=effector_manager,
         )
     except BaseException:
-        # The lifespan's try/finally is not armed yet: a failed or cancelled startup
-        # here would otherwise orphan the sidecar child (it runs in its own session).
-        await _stop_ingest_sidecar_after_failed_startup(sidecar_state, sidecar_supervision_task)
+        # The lifespan's try/finally is not armed yet: a failed or cancelled startup here
+        # would otherwise orphan the sidecar child (own session) and leave storage open.
+        await _abort_lifespan_startup(storage, sidecar_state, sidecar_supervision_task)
         raise
 
     task_handles = _ApiOnlyRuntimeTaskHandles()
@@ -1527,30 +1537,31 @@ async def lifespan(app: FastAPI):
         settings,
         log_resolution=True,
     )
-
-    common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
-    combined_runtime_core_services = _build_combined_runtime_core_services(
-        settings,
-        classifier_factory=_build_runtime_classifier,
-        common_live_runtime_services=common_live_runtime_services,
-        localization_cfg=localization_cfg,
-        storage=storage,
-        tracking_cfg=tracking_cfg,
-    )
-    combined_runtime_core_services.registry.set_coordinate_frame(common_live_runtime_services.coordinate_frame)
-    await combined_runtime_core_services.registry.load_overrides(await storage.list_node_overrides())
-
-    app.state.site_geometry_publisher = _build_site_geometry_publisher(
-        app,
-        settings,
-        storage=storage,
-        initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
-    )
-    sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
-        settings,
-        startup_failure_log_message="Ingest sidecar startup failed; continuing with direct ingest fallback",
-    )
+    sidecar_state: _SidecarState | None = None
+    sidecar_supervision_task: asyncio.Task | None = None
     try:
+        common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
+        combined_runtime_core_services = _build_combined_runtime_core_services(
+            settings,
+            classifier_factory=_build_runtime_classifier,
+            common_live_runtime_services=common_live_runtime_services,
+            localization_cfg=localization_cfg,
+            storage=storage,
+            tracking_cfg=tracking_cfg,
+        )
+        combined_runtime_core_services.registry.set_coordinate_frame(common_live_runtime_services.coordinate_frame)
+        await combined_runtime_core_services.registry.load_overrides(await storage.list_node_overrides())
+
+        app.state.site_geometry_publisher = _build_site_geometry_publisher(
+            app,
+            settings,
+            storage=storage,
+            initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
+        )
+        sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
+            settings,
+            startup_failure_log_message="Ingest sidecar startup failed; continuing with direct ingest fallback",
+        )
         _warn_when_direct_ingest_falls_back(settings, sidecar_state)
 
         federation = _build_combined_runtime_federation(
@@ -1632,9 +1643,9 @@ async def lifespan(app: FastAPI):
 
         ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
     except BaseException:
-        # The lifespan's try/finally is not armed yet: a failed or cancelled startup
-        # here would otherwise orphan the sidecar child (it runs in its own session).
-        await _stop_ingest_sidecar_after_failed_startup(sidecar_state, sidecar_supervision_task)
+        # The lifespan's try/finally is not armed yet: a failed or cancelled startup here
+        # would otherwise orphan the sidecar child (own session) and leave storage open.
+        await _abort_lifespan_startup(storage, sidecar_state, sidecar_supervision_task)
         raise
 
     task_handles = _CombinedRuntimeTaskHandles()

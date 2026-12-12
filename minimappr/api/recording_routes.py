@@ -28,6 +28,7 @@ from minimappr.api.capture_route_support import (
     capture_pipeline_unavailable_reason,
 )
 from minimappr.api.capture_work_dir import DEFAULT_CAPTURE_WORK_DIR, resolve_contained_capture_work_dir
+from minimappr.api.recording_visual_download import ensure_session_visual, session_visual_available
 from minimappr.api.recording_export_routes import APP_STATE_RERENDER_JOBS_ATTRIBUTE, recording_export_router
 from minimappr.api.recording_session_views import (
     broadcast_recording_status,
@@ -369,7 +370,6 @@ async def recordings_list(request: Request):
         iamf_path = Path(row["iamf_path"]) if row.get("iamf_path") else None
         ambix_path = Path(row["ambix_path"]) if row.get("ambix_path") else None
         object_path = Path(row["object_path"]) if row.get("object_path") else None
-        visual_path = Path(row["visual_path"]) if row.get("visual_path") else None
         youtube_path = Path(row["youtube_path"]) if row.get("youtube_path") else None
 
         results.append({
@@ -382,7 +382,7 @@ async def recordings_list(request: Request):
             "ambisonics_available": ambix_path is not None and ambix_path.exists() if ambix_path else False,
             "iamf_available": iamf_path is not None and iamf_path.exists() if iamf_path else False,
             "object_available": object_path is not None and object_path.exists() if object_path else False,
-            "visual_available": visual_path is not None and visual_path.exists() if visual_path else False,
+            "visual_available": session_visual_available(row),
             "video_available": youtube_path is not None and youtube_path.exists() if youtube_path else False,
             "size_bytes": None,
             "status": capture_state_to_recording_status(CaptureState(row["state"])),
@@ -485,14 +485,9 @@ async def recordings_download(session_id: str, format: str = Query(...), request
             )
         raise HTTPException(status_code=404, detail="Selected object file not available")
     elif format in ("visual", "recording-visual"):
-        path = row.get("visual_path")
-        if path and Path(path).exists():
-            return FileResponse(
-                path,
-                media_type="video/mp4",
-                filename=f"{session_id}_visual.mp4",
-            )
-        raise HTTPException(status_code=404, detail="Recording visual not available")
+        # Rendered on the first request (blocking, off the loop), cached after.
+        path = await ensure_session_visual(state, session_id)
+        return FileResponse(path, media_type="video/mp4", filename=f"{session_id}_visual.mp4")
     else:
         raise HTTPException(status_code=400, detail=f"Unknown format: {format}. Use ambisonics, object, iamf, visual, or video.")
 

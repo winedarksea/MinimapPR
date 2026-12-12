@@ -344,6 +344,9 @@ def _rerender_jobs(state) -> dict:
 async def _run_rerender_job(state, record: CaptureSessionRecord, render_request: RecordingRenderRequest, handler) -> None:
     try:
         result = await handler(render_request)
+        # The visual is drawn from the trajectory files the re-render just replaced: drop the cached
+        # one so the next ``visual`` download renders it again from the new manifest.
+        record.visual_path = None
         await persist_render_result(state.storage, record, result)
     except Exception as exc:  # the job must always leave a terminal status behind
         logger.exception("re-render of %s failed", render_request.session_id)

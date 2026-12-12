@@ -23,17 +23,20 @@ def resolve_contained_capture_work_dir(
 ) -> Path:
     """Return the resolved work dir for a capture, or raise HTTP 400.
 
-    A relative ``requested_work_dir`` is taken relative to ``capture_root_dir``;
-    an absolute one must already lie under it. ``Path.resolve`` follows any
-    existing symlink, so a link inside the root that points outside is
-    rejected too.
+    A relative ``requested_work_dir`` keeps its historical meaning: relative to
+    the server's working directory, like ``capture_root_dir`` itself (so
+    ``data/captures/x`` names ``<root>/x``). Absolute or relative, it must
+    resolve to the root or below it. ``Path.resolve`` follows existing symlinks,
+    so a link inside the root that points outside is rejected; a symlink loop
+    (RuntimeError/OSError from ``resolve``) is a bad request too, not a 500.
     """
-    resolved_capture_root = capture_root_dir.resolve()
-    if not requested_work_dir:
-        return resolved_capture_root
-    requested_path = Path(requested_work_dir)
-    candidate_path = requested_path if requested_path.is_absolute() else resolved_capture_root / requested_path
-    resolved_candidate = candidate_path.resolve()
+    try:
+        resolved_capture_root = capture_root_dir.resolve()
+        if not requested_work_dir:
+            return resolved_capture_root
+        resolved_candidate = Path(requested_work_dir).resolve()
+    except (RuntimeError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=f"work_dir cannot be resolved: {exc}") from exc
     if not resolved_candidate.is_relative_to(resolved_capture_root):
         raise HTTPException(
             status_code=400,

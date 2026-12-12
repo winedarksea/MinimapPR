@@ -220,9 +220,9 @@ def test_embedding_cache_prunes_superseded_generations_only(tmp_path):
     unrelated_directory.mkdir()
     (unrelated_directory / "readme.txt").write_text("keep me")
 
-    current = EmbeddingCache(tmp_path, prep_version="v2")
-    current.get_or_compute("abcd-v2", lambda: np.ones((1, 1024), np.float32))
-    EmbeddingCache(tmp_path, prep_version="v2")  # reopening must not prune its own generation
+    with EmbeddingCache(tmp_path, prep_version="v2") as current:
+        current.get_or_compute("abcd-v2", lambda: np.ones((1, 1024), np.float32))
+    EmbeddingCache(tmp_path, prep_version="v2").close()  # reopening must not prune its own generation
 
     assert not (tmp_path / "yamnet-prep-v1-oldfingerprint").exists()
     assert not (tmp_path / "legacy-flat-entry.npy").exists()
@@ -236,11 +236,11 @@ def test_embedding_cache_keeps_sibling_generation_open_in_another_trainer(tmp_pa
     other_trainer.get_or_compute("abcd-a", lambda: np.ones((1, 1024), np.float32))
     _age_tree(tmp_path / "profile-a")  # idle by age: only the lock protects it
 
-    EmbeddingCache(tmp_path, prep_version="profile-b")
+    EmbeddingCache(tmp_path, prep_version="profile-b").close()
     assert (tmp_path / "profile-a" / "ab" / "abcd-a.npy").exists()
 
     other_trainer.close()
-    EmbeddingCache(tmp_path, prep_version="profile-b")
+    EmbeddingCache(tmp_path, prep_version="profile-b").close()
     assert not (tmp_path / "profile-a").exists()
 
 
@@ -250,8 +250,40 @@ def test_embedding_cache_keeps_recently_written_unlocked_generation(tmp_path):
     pre_lock_generation.mkdir(parents=True)
     np.save(pre_lock_generation / "abcd.npy", np.ones(4, np.float32))
 
-    EmbeddingCache(tmp_path, prep_version="current")
+    EmbeddingCache(tmp_path, prep_version="current").close()
     assert (pre_lock_generation / "abcd.npy").exists()
+
+
+def test_embedding_cache_reopens_a_generation_a_pruner_removed(tmp_path, monkeypatch):
+    """A pruner can delete the directory between our mkdir and opening the lock file: recreate, don't crash."""
+    from minimappr.training import embedding_cache as cache_module
+
+    real_open = os.open
+    removed: list[str] = []
+
+    def open_after_concurrent_prune(path, flags, mode=0o777):
+        if str(path).endswith(cache_module.GENERATION_LOCK_FILE_NAME) and not removed:
+            removed.append(str(path))
+            os.rmdir(os.path.dirname(path))
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(cache_module.os, "open", open_after_concurrent_prune)
+    with EmbeddingCache(tmp_path, prep_version="v3") as cache:
+        cache.get_or_compute("k3", lambda: np.ones((1, 1024), np.float32))
+    assert removed and (tmp_path / "v3" / cache_module.GENERATION_LOCK_FILE_NAME).exists()
+
+
+def test_embedding_cache_prune_skips_a_generation_removed_concurrently(tmp_path, monkeypatch):
+    from minimappr.training import embedding_cache as cache_module
+
+    (tmp_path / "other-profile" / "ab").mkdir(parents=True)
+
+    def already_pruned(generation_dir, idle_before):
+        raise FileNotFoundError(generation_dir)
+
+    monkeypatch.setattr(cache_module, "_prune_generation_if_idle", already_pruned)
+    with EmbeddingCache(tmp_path, prep_version="v4") as cache:
+        assert cache.prune_stale_generations() == 0
 
 
 def test_synthetic_ambient_keys_name_seed_and_window_length():

@@ -60,7 +60,6 @@ from minimappr.recording_render.audio_extraction import (
 )
 from minimappr.recording_render.multi_node_object_render import RenderNodeInputs
 from minimappr.recording_render.object_recording_exports import IAMF_MP4_EXTRA_KEY
-from minimappr.recording_render.recording_visual_export import RECORDING_VISUAL_EXTRA_KEY
 from minimappr.recording_render.object_recording_session_render import (
     DEFAULT_OBJECT_RECORDING_RENDER_SETTINGS,
     ObjectRecordingRenderOutcome,
@@ -311,7 +310,6 @@ def _apply_legacy_artifact_paths(record: CaptureSessionRecord, outcome: ObjectRe
     record.iamf_path = completed.get("iamf")
     record.ambix_path = completed.get("ambix")
     record.youtube_path = outcome.exports.extra_paths.get(IAMF_MP4_EXTRA_KEY)
-    record.visual_path = outcome.exports.extra_paths.get(RECORDING_VISUAL_EXTRA_KEY)
     record.object_path = None
     record.positions_path = None
 

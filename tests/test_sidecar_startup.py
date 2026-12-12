@@ -538,6 +538,15 @@ def test_api_lifespan_stops_launched_sidecar_when_later_startup_fails(
         def __init__(self, *args, **kwargs) -> None:
             raise RuntimeError("registry construction failed")
 
+    opened_storages: list = []
+    original_initialize = main._initialize_storage_and_resolve_site_origin
+
+    async def recording_initialize(*args, **kwargs):
+        storage, origin = await original_initialize(*args, **kwargs)
+        opened_storages.append(storage)
+        return storage, origin
+
+    monkeypatch.setattr(main, "_initialize_storage_and_resolve_site_origin", recording_initialize)
     monkeypatch.setattr(main, "_launch_managed_ingest_sidecar", fake_launch)
     monkeypatch.setattr(main, "NodeRegistry", _FailingNodeRegistry)
 
@@ -547,3 +556,43 @@ def test_api_lifespan_stops_launched_sidecar_when_later_startup_fails(
 
     assert process.terminate_calls == 1
     assert process.returncode is not None
+    (storage,) = opened_storages
+    assert storage._db is None  # closed, not left for its worker thread to hit a dead loop
+
+
+def test_api_lifespan_closes_storage_when_startup_fails_before_sidecar_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", "api")
+    monkeypatch.setenv("MINIMAPPR_INGEST_BACKEND", "python")
+    monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "api.db"))
+    monkeypatch.setenv("MINIMAPPR_FEDERATION_ENABLED", "false")
+    opened_storages: list = []
+    original_initialize = main._initialize_storage_and_resolve_site_origin
+    launches: list = []
+
+    async def recording_initialize(*args, **kwargs):
+        storage, origin = await original_initialize(*args, **kwargs)
+        opened_storages.append(storage)
+        return storage, origin
+
+    def failing_effector_manager(*args, **kwargs):
+        raise RuntimeError("effector manager construction failed")
+
+    async def fake_launch(settings, *, startup_failure_log_message: str):
+        launches.append(settings)
+        return IngestSidecarRuntimeState(), None
+
+    monkeypatch.setattr(main, "_initialize_storage_and_resolve_site_origin", recording_initialize)
+    monkeypatch.setattr(main, "_build_effector_manager", failing_effector_manager)
+    monkeypatch.setattr(main, "_launch_managed_ingest_sidecar", fake_launch)
+
+    with pytest.raises(RuntimeError, match="effector manager construction failed"):
+        with TestClient(main.app):
+            pass
+
+    assert launches == []
+    (storage,) = opened_storages
+    assert storage._db is None

@@ -17,7 +17,7 @@ Split out of the former ``core/iamf_pipeline.py``. Module map:
 - ``object_recording_session_render`` — extraction -> exports -> manifest for one render
 - ``rendered_object_scene``    — bed + listener-timeline objects every export reads
 - ``object_recording_exports`` — isolated exports (stems, trajectories, ADM, AmbiX, IAMF, raw)
-- ``recording_visual_export``  — COP-style visual MP4 of the scene (the ``visual`` download)
+- ``recording_visual_export``  — COP-style visual MP4, rendered on the first ``visual`` download
 - ``adm_scene_export``         — ADM BWF of the scene (merged trajectory blocks)
 - ``third_order_scene_export`` — third-order AmbiX / IAMF / IAMF-in-MP4
 - ``session_manifest_builder`` — R12 manifest from one render

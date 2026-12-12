@@ -13,13 +13,12 @@ from minimappr.config import Settings
 from minimappr.core.object_recording_config import EXPORT_FORMAT_TRAJECTORIES
 from minimappr.core.range_projection import RANGE_BEARING_PROJECTED, RANGE_REFINED
 from minimappr.core.source_trajectory import SourceTrajectoryPoint
-from minimappr.recording_render.object_recording_exports import ObjectRecordingExportConfig, export_rendered_scene
+from minimappr.recording_render.object_recording_exports import export_rendered_scene
 from minimappr.recording_render.object_trajectory_files import (
     load_object_trajectory_document,
     object_trajectory_document,
     trajectory_csv_text,
 )
-from minimappr.recording_render.recording_visual_export import RecordingVisualExportConfig
 from minimappr.recording_render.session_render_inputs import site_points_for_tracks
 from minimappr.recording_render.trajectories import _track_from_detections
 from tests.recording_export_test_support import (
@@ -105,7 +104,6 @@ def test_trajectory_export_writes_the_linked_tracks_site_points(tmp_path: Path) 
             export_formats=(EXPORT_FORMAT_TRAJECTORIES,),
             mixdown_config=Settings().object_recording_config().mixdown,
             raw_store_path=None,
-            config=ObjectRecordingExportConfig(visual=RecordingVisualExportConfig(enabled=False)),
             site_points_by_track_id={scene_object.trajectory.track_id: points},
         )
     )
