@@ -1206,8 +1206,9 @@ def test_birdnet_hybrid_production_rust_sidecar_uses_reported_environment(
         # resolution (TIGHT_BEARING_MAX_ERROR_DEG), so the sidecar reports the
         # bearing with range declared unobservable, as the Python solver does
         # on this fixture (it was range_refined before the intra-array taper).
+        # One array: range_asymptotic (bearing_only), not bearing_projected.
         assert _bearing_error_deg(localization["position_m"]) < TIGHT_BEARING_MAX_ERROR_DEG
-        assert localization["range_projection_mode"] == "range_bearing_projected"
+        assert localization["range_projection_mode"] == "range_asymptotic"
         assert localization_manifest["classifier_render"] is not None
         assert localization_manifest["classifier_render"]["sample_count"] > 0
 

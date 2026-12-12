@@ -260,7 +260,7 @@ def test_onset_single_array_path_leaves_the_twin_to_height_resolution(monkeypatc
         measurements=[], involved=["a"], sensor_positions={"a": np.zeros(3)}, centroid_m=np.zeros(3),
         reference_sensor="a", reference_tdoa_s={}, sound_speed_mps=SOUND_SPEED_MPS, sample_rate_hz=SAMPLE_RATE_HZ,
         interpolation_factor=INTERPOLATION_FACTOR, far_field_default_range_m=50.0,
-        compact_array_guard=CompactArrayGuardSettings(),
+        compact_array_guard=CompactArrayGuardSettings(), sensor_node_ids={"a": "node"},
     )
     assert result is None
     assert seen["plane_mirror_covariance_enabled"] is False

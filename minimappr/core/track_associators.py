@@ -37,6 +37,7 @@ class NearestNeighborAssociator:
         category_gate_enabled: bool = True,
         fingerprint_weight: float = 3.0,
         category_gate_floor: CategoryAssociationGateFloorConfig | None = None,
+        gate_scales_with_covariance: bool = False,
     ) -> None:
         if association_distance_m <= 0.0:
             raise ValueError("association_distance_m must be > 0")
@@ -52,6 +53,13 @@ class NearestNeighborAssociator:
         # Never let the configured max fall below the Euclidean shortcut radius.
         self._max_gate_m = max(self._max_gate_m, association_distance_m)
         self._chi2_gate = float(chi2_gate) if chi2_gate > 0.0 else 9.0
+        # ``association_gate_scales_with_covariance_enabled``: a far fix's
+        # covariance can be hundreds of metres along its ray, and the fixed
+        # max_gate_m cut split one distant source into a new track per fix.
+        # With it on, the physical radius may grow to the χ² boundary along the
+        # combined covariance's major axis; the Mahalanobis test still rejects
+        # a miss across the narrow axes.
+        self._gate_scales_with_covariance = bool(gate_scales_with_covariance)
         # Class-aware association (Phase 2). The category gate is a hard reject
         # applied before any distance math; the fingerprint term only re-ranks
         # candidates that already passed the positional gate, so it can never
@@ -225,11 +233,14 @@ class NearestNeighborAssociator:
         if not np.isfinite(largest_variance) or largest_variance <= 0.0:
             return None
         sigma = float(np.sqrt(largest_variance))
+        max_gate_m = self._max_gate_m
+        if self._gate_scales_with_covariance:
+            max_gate_m = max(max_gate_m, float(np.sqrt(self._chi2_gate)) * sigma)
         physical_gate_radius_m = float(
             np.clip(
                 3.0 * sigma + gate_widening_m,
                 self._association_distance_m + gate_widening_m,
-                self._max_gate_m + gate_widening_m,
+                max_gate_m + gate_widening_m,
             )
         )
         return covariance, physical_gate_radius_m

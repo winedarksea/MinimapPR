@@ -442,6 +442,11 @@ class LocalizationConfig:
     # std_range_factor <= 0 disables the range term (legacy fixed clamp at ceiling).
     localization_std_range_factor: float = 1.0
     localization_position_std_floor_m: float = 30.0
+    # Widen an unobservable-range fix's radial std to the far-field envelope
+    # (localization_far_field_max_range_m), so its ellipse reaches a source
+    # out to that range; the solver cone stops at max(4 r, prior, 200 m).
+    # Default off: it moves tracker gating (core/bearing_cone_radial_envelope.py).
+    localization_bearing_cone_far_field_envelope_enabled: bool = False
     # Amplitude/SNR-informed range prior (Phase 1c). Substitutes the projection
     # distance for unobservable-range modes only (never overrides range_refined).
     # Ships disabled; enable after a per-node gain_offset_db field check.
@@ -488,6 +493,11 @@ class TrackingConfig:
     association_max_gate_m: float = 32.0
     # Chi-squared gate on the Mahalanobis association score (3 DoF; 9.0 ≈ ~97%).
     association_chi2_gate: float = 9.0
+    # Let the physical gate radius grow past association_max_gate_m to
+    # sqrt(chi2_gate) x the combined covariance's major-axis std, so a wide far
+    # fix is judged by the Mahalanobis test instead of a fixed 32 m cut that
+    # fragments it into new tracks. Default off (core/track_associators.py).
+    association_gate_scales_with_covariance_enabled: bool = False
     # --- Per-category lifecycle (track continuity overhaul, Phase 1) ---
     # Stale window (seconds) before a track of a given label category starts
     # COASTING. ``0.0`` means "inherit ``track_stale_seconds``". Drop and reap
@@ -1178,6 +1188,7 @@ class Settings:
     localization_max_position_std_m: float = overhaul_defaults.DEFAULT_LOCALIZATION_MAX_POSITION_STD_M
     localization_std_range_factor: float = 1.0
     localization_position_std_floor_m: float = 30.0
+    localization_bearing_cone_far_field_envelope_enabled: bool = False
     # Localization quality gate; see LocalizationConfig for the rationale behind
     # these defaults.
     localization_min_reportable_confidence: float = 0.0
@@ -1649,6 +1660,7 @@ class Settings:
     association_distance_m: float = 8.0
     association_max_gate_m: float = 32.0
     association_chi2_gate: float = 9.0
+    association_gate_scales_with_covariance_enabled: bool = False
     track_stale_seconds: float = 20.0
     tracking_filter: str = "kalman"
     kalman_process_noise: float = 2.0
@@ -3243,6 +3255,10 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_STD_RANGE_FACTOR",
                 1.0,
             ),
+            localization_bearing_cone_far_field_envelope_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_BEARING_CONE_FAR_FIELD_ENVELOPE_ENABLED",
+                False,
+            ),
             localization_position_std_floor_m=_env_float(
                 "MINIMAPPR_LOCALIZATION_POSITION_STD_FLOOR_M",
                 30.0,
@@ -3712,6 +3728,9 @@ class Settings:
             association_distance_m=_env_float("MINIMAPPR_ASSOCIATION_DISTANCE_M", 8.0),
             association_max_gate_m=_env_float("MINIMAPPR_ASSOCIATION_MAX_GATE_M", 32.0),
             association_chi2_gate=_env_float("MINIMAPPR_ASSOCIATION_CHI2_GATE", 9.0),
+            association_gate_scales_with_covariance_enabled=_env_bool(
+                "MINIMAPPR_ASSOCIATION_GATE_SCALES_WITH_COVARIANCE_ENABLED", False
+            ),
             track_stale_seconds=_env_float("MINIMAPPR_TRACK_STALE_SECONDS", 20.0),
             tracking_filter=_env_str("MINIMAPPR_TRACKING_FILTER", "kalman"),
             kalman_process_noise=_env_float("MINIMAPPR_KALMAN_PROCESS_NOISE", 2.0),
@@ -4347,6 +4366,9 @@ class Settings:
             localization_max_position_std_m=self.localization_max_position_std_m,
             localization_std_range_factor=self.localization_std_range_factor,
             localization_position_std_floor_m=self.localization_position_std_floor_m,
+            localization_bearing_cone_far_field_envelope_enabled=(
+                self.localization_bearing_cone_far_field_envelope_enabled
+            ),
             localization_min_reportable_confidence=self.localization_min_reportable_confidence,
             localization_max_reportable_gdop=self.localization_max_reportable_gdop,
             localization_amplitude_range_prior_enabled=self.localization_amplitude_range_prior_enabled,
@@ -4404,6 +4426,7 @@ class Settings:
             association_distance_m=self.association_distance_m,
             association_max_gate_m=self.association_max_gate_m,
             association_chi2_gate=self.association_chi2_gate,
+            association_gate_scales_with_covariance_enabled=self.association_gate_scales_with_covariance_enabled,
             track_stale_seconds=self.track_stale_seconds,
             tracking_filter=self.tracking_filter,
             kalman_process_noise=self.kalman_process_noise,

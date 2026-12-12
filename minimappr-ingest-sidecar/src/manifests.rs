@@ -81,6 +81,10 @@ pub struct LocalizationManifestPayload {
     pub pairs_coverage_excluded: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairs_coverage_downweighted: Option<u32>,
+    /// Onset-cluster range interval's measured near edge (m) when the far edge
+    /// is open (Python `LocalizedOnsetCluster.range_lower_bound_m`); omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range_lower_bound_m: Option<f32>,
     /// Three-point-node outcome (height band assumption, horizontal outcome,
     /// alternatives); omitted for every other solve.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -102,7 +102,8 @@ fn entity_summary(entity: &BirdEntityRecord) -> Value {
 
 /// The tracker config for a case's optional per-category Settings overrides
 /// (`tracking_mode_by_category`, `association_fix_pair_gate_enabled`,
-/// `association_fix_pair_gate_by_category`), resolved for wildlife.
+/// `association_fix_pair_gate_by_category`,
+/// `association_gate_scales_with_covariance_enabled`), resolved for wildlife.
 fn tracker_config_for(
     settings: &Value,
 ) -> Result<PerchedTrackerConfig, Box<dyn std::error::Error + Send + Sync>> {
@@ -134,8 +135,11 @@ fn tracker_config_for(
         }
     }
     let gate_enabled = settings["association_fix_pair_gate_enabled"].as_bool().unwrap_or(true);
-    Ok(PerchedTrackerConfig::default()
-        .with_wildlife_category_settings(&modes, gate_enabled.then_some(&gates)))
+    let mut config = PerchedTrackerConfig::default()
+        .with_wildlife_category_settings(&modes, gate_enabled.then_some(&gates));
+    config.association.gate_scales_with_covariance =
+        settings["association_gate_scales_with_covariance_enabled"].as_bool().unwrap_or(false);
+    Ok(config)
 }
 
 pub fn run_pipeline_case(case: &Value) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {

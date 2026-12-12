@@ -206,4 +206,9 @@ PIPELINE_SETTING_VARIANTS: tuple[tuple[str, dict], ...] = (
     ("countersinging_pair", {"tracking_mode_by_category": {"wildlife": "none", "default": "continuous_motion"}}),
     ("neighbours_four_metres", {"association_fix_pair_gate_enabled": False}),
     ("neighbours_four_metres", {"association_fix_pair_gate_by_category": {}}),
+    # Only continuous-motion tracks run the covariance-scaled gate to a visible difference.
+    ("hop_then_ghost_revert", {"tracking_mode_by_category": {"wildlife": "continuous_motion", "default": "continuous_motion"},
+                               "association_gate_scales_with_covariance_enabled": True}),
+    ("random_mix", {"tracking_mode_by_category": {"wildlife": "continuous_motion", "default": "continuous_motion"},
+                    "association_gate_scales_with_covariance_enabled": True}),
 )

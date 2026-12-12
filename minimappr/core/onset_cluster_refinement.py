@@ -12,6 +12,7 @@ otherwise jump to a different basin than the one the cluster voted for.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -19,6 +20,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
+from minimappr.core.far_field_bearing_cone import far_field_bearing_mode, solve_spans_single_array
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_uncertainty import (
     covariance_from_jacobian,
@@ -28,8 +30,10 @@ from minimappr.core.localization_uncertainty import (
 from minimappr.core.onset_srp_types import OnsetCluster, OnsetFrame
 from minimappr.core.range_projection import (
     BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP,
-    RANGE_BEARING_PROJECTED,
+    RANGE_ASYMPTOTIC,
     RANGE_REFINED,
+    UNOBSERVABLE_CONFIDENCE_CAP,
+    UNOBSERVABLE_RANGE_OBSERVABILITY_CAP,
     range_mode_is_unobservable,
 )
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, solve_reference_tdoas
@@ -173,20 +177,29 @@ def _seed_only_result(
     cluster: OnsetCluster,
     centroid_m: np.ndarray,
     is_bearing_only: bool,
+    spans_single_array: bool,
     reference_sensor: str,
     minimum_std_m: float,
 ) -> RefinedClusterPosition:
     positions = np.vstack([peak.position_m for peak in cluster.peaks])
     spread = np.cov(positions.T) if positions.shape[0] > 1 else np.zeros((3, 3))
     covariance = spread + np.eye(3) * minimum_std_m**2
-    mean_value = float(np.mean([peak.value for peak in cluster.peaks]))
+    confidence = float(np.clip(np.mean([peak.value for peak in cluster.peaks]), 0.0, 1.0))
+    mode = far_field_bearing_mode(single_array=spans_single_array) if is_bearing_only else RANGE_REFINED
+    observability = None
+    if mode == RANGE_ASYMPTOTIC:
+        # Same bearing-only contract as the Cartesian solve's single-array tier.
+        confidence = min(confidence, UNOBSERVABLE_CONFIDENCE_CAP)
+        observability = UNOBSERVABLE_RANGE_OBSERVABILITY_CAP
+    elif is_bearing_only:
+        observability = BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP
     return RefinedClusterPosition(
         position_m=seed_position_m,
         covariance_m2=covariance_to_nested_list(covariance),
-        confidence=float(np.clip(mean_value, 0.0, 1.0)),
+        confidence=confidence,
         gdop=float("nan"),
-        range_projection_mode=RANGE_BEARING_PROJECTED if is_bearing_only else RANGE_REFINED,
-        range_observability=BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP if is_bearing_only else None,
+        range_projection_mode=mode,
+        range_observability=observability,
         residual_rms_seconds=None,
         reference_sensor=reference_sensor,
         tdoa_s={},
@@ -202,6 +215,7 @@ def refine_cluster_position(
     seed_position_m: np.ndarray,
     centroid_m: np.ndarray,
     seed_is_bearing_only: bool,
+    sensor_node_ids: Mapping[str, str],
     sound_speed_mps: float,
     sample_rate_hz: int,
     interpolation_factor: int,
@@ -220,7 +234,9 @@ def refine_cluster_position(
     )
     involved = sorted({m.sensor_a for m in measurements} | {m.sensor_b for m in measurements})
     seed_result = _seed_only_result(
-        seed_position_m, cluster, centroid_m, seed_is_bearing_only, reference_sensor, minimum_position_std_m
+        seed_position_m, cluster, centroid_m, seed_is_bearing_only, solve_spans_single_array(sensor_node_ids, sensor_node_ids),
+        reference_sensor,
+        minimum_position_std_m,
     )
     if len(measurements) < 3 or reference_sensor not in involved:
         return seed_result
@@ -241,6 +257,7 @@ def refine_cluster_position(
             interpolation_factor=interpolation_factor,
             far_field_default_range_m=far_field_default_range_m,
             compact_array_guard=compact_array_guard,
+            sensor_node_ids={sensor_id: sensor_node_ids.get(sensor_id, sensor_id) for sensor_id in involved},
         )
     else:
         refined = _refine_position_from_seed(
@@ -278,9 +295,11 @@ def _refine_bearing_with_cartesian_solver(
     interpolation_factor,
     far_field_default_range_m,
     compact_array_guard: CompactArrayGuardSettings,
+    sensor_node_ids: Mapping[str, str],
 ) -> RefinedClusterPosition | None:
-    """Single compact array: the solver's bearing (range unobservable) at the
-    far-field default range, the range convention of RANGE_BEARING_PROJECTED."""
+    """Compact layout: the solver's bearing (range unobservable) at the far-field
+    default range. Membership decides single array (bearing_only) vs network
+    (bearing_projected), as in ``far_field_bearing_mode``."""
     try:
         solve = solve_cartesian_tdoa(
             sensor_positions={sensor_id: sensor_positions[sensor_id] for sensor_id in involved},
@@ -296,6 +315,7 @@ def _refine_bearing_with_cartesian_solver(
             # The node-plane twin is owned by onset_height_resolution (SRP-scored,
             # prior-gated, (sep/2)^2 when ambiguous); adding it here too would count it twice.
             plane_mirror_covariance_enabled=False,
+            sensor_node_ids=dict(sensor_node_ids),
         )
     except (ValueError, np.linalg.LinAlgError):
         return None

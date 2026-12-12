@@ -16,6 +16,20 @@ SpatialDisplayMode: TypeAlias = Literal["node_only", "bearing_only", "localized"
 
 WEAK_RANGE_OBSERVABILITY_THRESHOLD = 0.10
 UNOBSERVABLE_RANGE_DISPLAY_MODES = {"range_asymptotic", "range_boundary"}
+# feature_summary key of an onset-cluster solve's measured near range edge.
+RANGE_LOWER_BOUND_FEATURE_KEY = "localization_range_lower_bound_m"
+
+
+def range_lower_bound_m_from_features(feature_summary: dict[str, Any] | None) -> float | None:
+    """The source is at least this far (m) along the bearing; None when unbounded or absent.
+
+    Only an onset-cluster solve whose range profile is open on the far side
+    measures it (``onset_range_observability.RangeSupport``).
+    """
+    value = (feature_summary or {}).get(RANGE_LOWER_BOUND_FEATURE_KEY)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if isfinite(value) and value >= 0.0 else None
 
 
 def spatial_display_mode_for_detection(
@@ -676,6 +690,9 @@ class DetectionEvent(BaseModel):
     position_m: Vec3
     position_geo: GeoPoint | None = None
     position_covariance_m2: list[list[float]] | None = None
+    # Measured near edge of a far-open range interval: the source is at least
+    # this far along the bearing. Derived from feature_summary (stored there).
+    range_lower_bound_m: float | None = None
     confidence: float
     gdop: float
     label_id: LabelId | None = None
@@ -757,6 +774,8 @@ class DetectionEvent(BaseModel):
                 reporting_modality=self.reporting_modality,
                 feature_summary=self.feature_summary,
             )
+        if self.range_lower_bound_m is None:
+            self.range_lower_bound_m = range_lower_bound_m_from_features(self.feature_summary)
         return self
 
 

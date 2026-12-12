@@ -19,7 +19,7 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.localization_dispatch import LocalizationDispatcher, build_localizer_from_settings
 from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_FAR_FIELD_MAX_RANGE_M
 from minimappr.core.node_registry import NodeRegistry
-from minimappr.core.range_projection import range_mode_is_unobservable
+from minimappr.core.range_projection import UNOBSERVABLE_CONFIDENCE_CAP, range_mode_is_unobservable
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
 from minimappr.models import ClassificationResult, GeoPoint, IngestFrameRequest, LocalizationResult, NodeSpec, NodeType
@@ -146,10 +146,10 @@ def test_tight_array_srp_far_field_is_not_replaced_with_near_array_position() ->
     assert result.range_observability is not None
     assert result.range_observability < 0.10
     assert result.residual_rms_seconds is not None
-    # Bearing is well-determined on a tight array → bearing_projected, not plain asymptotic
-    assert result.range_projection_mode == "range_bearing_projected"
-    # Confidence must exceed old UNOBSERVABLE_CONFIDENCE_CAP (0.20) since bearing is good
-    assert result.confidence > 0.20
+    # One tight array: bearing_only (range_asymptotic), never bearing_projected.
+    assert result.range_projection_mode == "range_asymptotic"
+    # The cone keeps a well-observed bearing at the 2D tier's cap.
+    assert 0.0 < result.confidence <= UNOBSERVABLE_CONFIDENCE_CAP
     np.testing.assert_allclose(
         result.position_m,
         result_with_different_legacy_ranges.position_m,
@@ -217,12 +217,11 @@ def test_tight_array_srp_far_field_reports_bearing_with_honest_range_uncertainty
 
     assert float(np.dot(estimated_direction, expected_direction)) > 0.99
     assert estimated_offset.dot(estimated_offset) > 250.0**2
-    # Bearing well-determined → bearing_projected (bearing observed, range uncertain)
-    assert result.range_projection_mode == "range_bearing_projected"
+    # One array's far-field bearing stays range_asymptotic (bearing_only).
+    assert result.range_projection_mode == "range_asymptotic"
     assert result.range_observability is not None
     assert result.range_observability < 0.10
-    # Confidence must exceed old UNOBSERVABLE_CONFIDENCE_CAP (0.20); bearing is valid
-    assert result.confidence > 0.20
+    assert 0.0 < result.confidence <= UNOBSERVABLE_CONFIDENCE_CAP
     # Covariance is explicitly elongated: radial uncertainty >> lateral uncertainty
     assert radial_variance_m2 > lateral_variance_m2 * 100.0
 
@@ -393,8 +392,8 @@ def test_birdnet_hybrid_profile_uses_fixed_srp_for_tight_array_far_field() -> No
     assert float(np.dot(estimated_direction, expected_direction)) > 0.97
     assert result.attempted_algorithm == "srp_phat"
     assert result.resolved_algorithm == "srp_phat"
-    # Bearing well-determined → bearing_projected (bearing observed, range uncertain)
-    assert result.range_projection_mode == "range_bearing_projected"
+    # One array's far-field bearing stays range_asymptotic (bearing_only).
+    assert result.range_projection_mode == "range_asymptotic"
     assert result.range_observability is not None
     assert result.range_observability < 0.10
     # Confidence is bounded by wavelength_factor (signal is aliased for a 5cm array),

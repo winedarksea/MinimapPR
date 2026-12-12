@@ -12,7 +12,7 @@ use super::robust_linear_algebra::{
 use super::spatial_constraint_terms::EPSILON;
 use super::TdoaSolverError;
 use crate::range_projection::{
-    BEARING_PROJECTED_CONFIDENCE_CAP, BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP, RANGE_ASYMPTOTIC,
+    bearing_cone_radial_std_m, far_field_bearing_mode, BEARING_PROJECTED_CONFIDENCE_CAP, BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP, RANGE_ASYMPTOTIC,
     RANGE_BEARING_PROJECTED, RANGE_BOUNDARY, RANGE_REFINED, UNOBSERVABLE_CONFIDENCE_CAP,
     UNOBSERVABLE_RANGE_OBSERVABILITY_CAP,
 };
@@ -24,10 +24,7 @@ use crate::tdoa_node_position_covariance::{
 pub const RANGE_PROJECTION_CONDITION_THRESHOLD: f64 = 1.0e6;
 /// Bearing (preliminary Jacobian) condition below which the bearing counts as observed.
 pub const BEARING_OBSERVED_CONDITION_THRESHOLD: f64 = 1.0e8;
-/// Cone covariance: radial std is at least this multiple of the solved range…
-pub const CONE_RADIAL_STD_RANGE_MULTIPLIER: f64 = 4.0;
-/// …and at least this many metres (mirrors `srp_phat.rs`).
-pub const CONE_RADIAL_STD_FLOOR_M: f64 = 200.0;
+pub use crate::range_projection::{CONE_RADIAL_STD_FLOOR_M, CONE_RADIAL_STD_RANGE_MULTIPLIER};
 /// Peak quality when neither TDOA pairs nor bearing constraints exist (an
 /// amplitude-only solve): no correlation evidence, so none. Mirrors Python.
 pub const NO_CORRELATION_EVIDENCE_PEAK_QUALITY: f64 = 0.0;
@@ -234,17 +231,19 @@ pub fn finalize_cartesian_solution(
         .max(inputs.minimum_position_std_m.powi(2));
 
     let bearing_condition_number = two_norm_condition_number(&inputs.preliminary_jacobian);
+    let mut bearing_cone_applied = false;
     if range_projection_mode == RANGE_ASYMPTOTIC
         && has_tdoa_measurements
         && bearing_condition_number < BEARING_OBSERVED_CONDITION_THRESHOLD
     {
-        range_projection_mode = RANGE_BEARING_PROJECTED;
+        // One array's far-field bearing stays asymptotic (bearing_only); both
+        // keep the cone covariance.
+        bearing_cone_applied = true;
+        range_projection_mode = far_field_bearing_mode(request.spans_single_array());
         let prior_radial_std_m = request
             .far_field_prior_radial_std_m
             .unwrap_or(request.far_field_initial_range_m);
-        let cone_radial_std_m = (solved_range_m * CONE_RADIAL_STD_RANGE_MULTIPLIER)
-            .max(prior_radial_std_m)
-            .max(CONE_RADIAL_STD_FLOOR_M);
+        let cone_radial_std_m = bearing_cone_radial_std_m(solved_range_m, prior_radial_std_m);
         let cone_lateral_std_m = lateral_variance_m2.sqrt();
         covariance_m2 = (Matrix3::identity() - radial_outer) * cone_lateral_std_m.powi(2)
             + radial_outer * cone_radial_std_m.powi(2);
@@ -290,7 +289,7 @@ pub fn finalize_cartesian_solution(
     };
     let fit_scale_s = (inputs.sample_time_std_s * FIT_QUALITY_SAMPLE_PERIODS).max(EPSILON);
     let fit_quality = (-inputs.residual_rms_s / fit_scale_s).exp();
-    let observability_factor = if bearing_projected_mode {
+    let observability_factor = if bearing_cone_applied {
         // The cone covariance's huge radial eigenvalue would crush a valid bearing.
         1.0
     } else {

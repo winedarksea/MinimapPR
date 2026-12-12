@@ -1,0 +1,101 @@
+# C7: cold-start and two-nearby-call scene (tests/test_cold_start_two_nearby_calls.py).
+# A call starts 0.15 s into the stream (cold start: the event span reaches back
+# before the first buffered sample); two sources on opposite sides of tetra-a
+# call 0.3 s apart (inside the trigger cooldown / same-event window); the same
+# two sources call again 1.5 s apart as the control pair.
+# The *_single_tetra variant is this scene without tetra-b.
+name = "cold_start_two_nearby_calls_two_tetra"
+seed = 20261212
+duration_s = 7.0
+sample_rate_hz = 48000
+
+[site]
+origin_lat = 45.0
+origin_lon = -93.0
+origin_alt_m = 250.0
+start_time_ns = 1763700000000000000
+
+[environment]
+temperature_c = 18.0
+humidity_fraction = 0.6
+
+[ground]
+enabled = true
+reflection_coefficient = 0.5
+
+[ambient_noise]
+level_db_spl = 30.0
+
+[[devices]]
+device_id = "tetra-a"
+kind = "sirith_tetra"
+position_m = [0.0, 0.0, 1.5]
+
+[[devices]]
+device_id = "tetra-b"
+kind = "sirith_tetra"
+position_m = [20.0, 6.0, 1.5]
+
+# Cold-start caller, north-east of tetra-a.
+[[sources]]
+individual_id = "cold-1"
+species = "American Robin"
+position_m = [8.0, 12.0, 3.0]
+
+[[sources.calls]]
+start_s = 0.15
+level_db_spl_at_1m = 92.0
+generator = { kind = "fm_sweep", start_frequency_hz = 2000.0, end_frequency_hz = 2600.0, duration_s = 0.4 }
+
+# East of tetra-a.
+[[sources]]
+individual_id = "east-1"
+species = "Scarlet Tanager"
+position_m = [12.0, -2.0, 3.0]
+
+[[sources.calls]]
+start_s = 2.5
+level_db_spl_at_1m = 92.0
+generator = { kind = "trill", carrier_frequency_hz = 4200.0, element_sweep_hz = 600.0, element_rate_hz = 14.0, duration_s = 0.25 }
+
+[[sources.calls]]
+start_s = 4.5
+level_db_spl_at_1m = 92.0
+generator = { kind = "trill", carrier_frequency_hz = 4200.0, element_sweep_hz = 600.0, element_rate_hz = 14.0, duration_s = 0.25 }
+
+# West of tetra-a (about 170 deg from east-1 as tetra-a hears them).
+[[sources]]
+individual_id = "west-1"
+species = "White-throated Sparrow"
+position_m = [-12.0, 0.0, 3.0]
+
+[[sources.calls]]
+start_s = 2.8
+level_db_spl_at_1m = 92.0
+generator = { kind = "tonal_whistle", note_count = 1, note_duration_s = 0.25 }
+
+[[sources.calls]]
+start_s = 6.0
+level_db_spl_at_1m = 92.0
+generator = { kind = "tonal_whistle", note_count = 1, note_duration_s = 0.25 }
+
+[expectations]
+schema_version = 2
+
+[expectations.runtime]
+classifier_backend = "stub"
+replay_reference_nodes = false
+
+[expectations.runtime.settings_overrides]
+trigger_rms = 0.003
+classification_window_seconds = 1.0
+
+[expectations.classification]
+min_label_accuracy = 0.0
+match = "exact"
+
+[expectations.localization]
+min_event_recall = 0.0
+max_median_position_error_m = 1000.0
+max_p90_position_error_m = 1000.0
+far_field_distance_m = 5.0

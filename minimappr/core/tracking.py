@@ -159,6 +159,7 @@ class TrackManager(
                 ),
                 fingerprint_weight=getattr(cfg, "association_fingerprint_weight", 3.0),
                 category_gate_floor=category_gate_floor_config_from_settings(cfg),
+                gate_scales_with_covariance=getattr(cfg, "association_gate_scales_with_covariance_enabled", False),
             )
 
         # Build default filter if not injected.

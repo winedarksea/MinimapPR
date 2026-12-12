@@ -189,6 +189,7 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
     request.bearing_observed_obs_floor = config.bearing_observed_obs_floor;
     request.compact_array_guard = config.compact_array_guard;
     // One sensor per node: the sensor id doubles as the node id.
+    request.sensor_node_ids = Some(sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect());
     request.node_position_uncertainty = Some(NodePositionUncertainty {
         sensor_node_ids: sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect(),
         node_position_std_m: sensor_ids.iter().cloned().zip(scene.nodes.iter().map(|node| node.stated_position_std_m)).collect(),
