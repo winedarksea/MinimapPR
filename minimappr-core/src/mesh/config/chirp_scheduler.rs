@@ -20,10 +20,12 @@ pub struct ChirpSchedulerConfig {
     pub post_detection_round_delay_ms: MeshMilliseconds,
     /// Post-detection rounds start at least this far apart; detections in
     /// between wait for the gap. Without it a steady chorus chirps again
-    /// 0.5 s after every round. Matches the stillness/invalid-clock gap: a
+    /// 0.5 s after every round. 5 s is about two 6-phone rounds (lead + six
+    /// 250 ms slots + tail ≈ 2.2 s), halving chirp airtime in a chorus. 8 s
+    /// (the stillness gap) surfaced echoes as entities on 2 of 6 fresh
+    /// rendered-audio flock_echo seeds; 5 s left that scene unchanged. A
     /// steady clock model stays under the clip clock-hold σ for a full 90 s
-    /// heartbeat, so spacing rounds 8 s never holds a call, and a fresh
-    /// clock domain (after a merge) gets its own round regardless.
+    /// heartbeat, so the gap never holds a call.
     pub post_detection_round_minimum_gap_ms: MeshMilliseconds,
     /// Rounds triggered by stillness or invalid clocks are spaced at least this.
     pub triggered_round_minimum_gap_ms: MeshMilliseconds,
@@ -54,7 +56,7 @@ impl Default for ChirpSchedulerConfig {
             heartbeat_round_interval_ms: 90_000,
             periodic_round_interval_ms: 15_000,
             post_detection_round_delay_ms: 500,
-            post_detection_round_minimum_gap_ms: 8_000,
+            post_detection_round_minimum_gap_ms: 5_000,
             triggered_round_minimum_gap_ms: 8_000,
             new_member_round_minimum_gap_ms: 1_500,
             // Phase 1 prestudy: 250 ms fits a 50 ms chirp, ~35 m of flight and
