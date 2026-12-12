@@ -147,14 +147,18 @@ impl CallPipeline {
                     MatchDecision::PromotedByAgreement { .. } => self.counters.weak_calls_promoted_by_agreement += 1,
                     _ => {}
                 }
-                self.open_localizable_call(call_id, island_id, island.tracker_epoch, span, wait_ms, detection, ctx, now_ms)
+                // An agreed call starts from its agreeing members' merged
+                // scores; any other from the opening detection's.
+                let initial_belief = if matches!(decision, MatchDecision::PromotedByAgreement { .. }) { call.agreed_species_belief.clone() } else { detection.species_scores.clone() };
+                self.open_localizable_call(call_id, island_id, island.tracker_epoch, span, wait_ms, initial_belief, detection, ctx, now_ms)
             }
         };
         DetectionIntake { messages, membership: membership(call_id, Some(island_id), Some(&call)) }
     }
 
-    /// Charge an agreed call's clips (at most the readiness cap, at most
-    /// every present phone in the detecting phone's clock domain) to the
+    /// Charge an agreed call's clips (at most the readiness cap, the
+    /// route's burst, and every present phone in the detecting phone's clock
+    /// domain) to the
     /// agreement route's budget. False when the budget is short.
     fn take_agreement_clip_budget(&mut self, island_id: u32, detecting_node: crate::protocol::NodeId, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> bool {
         if !ctx.clip_fetch_enabled {
@@ -162,12 +166,15 @@ impl CallPipeline {
         }
         let route = &ctx.config.matcher.faint_call_agreement;
         let peers_in_domain = ctx.present.iter().filter(|node| **node != detecting_node && ctx.engine.share_clock_domain(**node, detecting_node)).count();
-        let expected_clips = (peers_in_domain + 1).min(ctx.config.clip_fetch.readiness_clip_cap);
+        // Capped at the burst too, so a readiness cap above the burst
+        // cannot leave the route refusing every call forever.
+        let expected_clips = (peers_in_domain + 1).min(ctx.config.clip_fetch.readiness_clip_cap).min(route.clip_budget_burst.floor() as usize);
         let budget = self
             .agreement_budgets
             .entry(island_id)
             .or_insert_with(|| IslandClipBudget::new(route.clip_budget_burst, route.clip_budget_refill_per_s, now_ms));
-        if budget.available(now_ms) < expected_clips {
+        // A burst under one clip leaves the route nothing to spend.
+        if expected_clips == 0 || budget.available(now_ms) < expected_clips {
             return false;
         }
         budget.take(expected_clips, now_ms);
@@ -182,13 +189,13 @@ impl CallPipeline {
         island_epoch: u64,
         span: CallClipSpan,
         capture_wait_ms: MeshMilliseconds,
+        initial_species_belief: Vec<SpeciesScore>,
         detection: &DetectionEvent,
         ctx: &CallContext<'_>,
         now_ms: MeshMilliseconds,
     ) -> Vec<OutboundMessage> {
         let config = &ctx.config.clip_fetch;
-        let mut species_belief: Vec<SpeciesScore> = Vec::new();
-        merge_species(&mut species_belief, &detection.species_scores);
+        let species_belief = initial_species_belief;
         if !ctx.clip_fetch_enabled {
             self.counters.calls_without_clip_fetch += 1;
             self.completed.push(LocalizedCallRecord {

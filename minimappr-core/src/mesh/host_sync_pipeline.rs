@@ -151,7 +151,7 @@ impl HostSyncPipeline {
             self.surveyed_provisional_nodes.insert(*node);
         }
         if emitters.len() < MINIMUM_ROUND_EMITTERS {
-            self.schedulers.entry(key).or_default().mark_round_started(now_ms, trigger);
+            self.schedulers.entry(key).or_default().mark_round_not_emitted(now_ms, trigger);
             return None;
         }
         let scheduler = &config.scheduler;

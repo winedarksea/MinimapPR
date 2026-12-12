@@ -87,6 +87,9 @@ pub struct MatchedDetection {
     pub centre_reference_s: f64,
     pub top_label_id: Option<u32>,
     pub top_score: f32,
+    /// The detection's own scores, so an agreed call's belief is the
+    /// max-merge over its agreeing members.
+    pub species_scores: Vec<SpeciesScore>,
     pub anchor_reference_s: Option<f64>,
     pub onset_reference_s: Vec<f64>,
 }
@@ -105,6 +108,9 @@ pub struct CallWindow {
     /// Localizable only through faint-call agreement (no strong member when
     /// it was promoted): the host fetches its clips from the route's budget.
     pub localizable_by_agreement: bool,
+    /// Max-merge of the agreeing members' scores at promotion (empty
+    /// unless `localizable_by_agreement`): never above their own max.
+    pub agreed_species_belief: Vec<SpeciesScore>,
 }
 
 impl CallWindow {
@@ -253,31 +259,36 @@ fn rule_distance(window: &CallWindow, detection: &DetectionToMatch<'_>, rule: Ma
     }
 }
 
-/// Faint-call agreement: some top label is reported at or above the floor
-/// by enough distinct phones whose anchors fit in one span of the island
-/// delay plus the margin. Anchorless members never count: without an onset
-/// there is nothing to agree on. A phone's overlapping windows count once.
-fn faint_members_agree(window: &CallWindow, island_delay_s: f64, config: &FaintCallAgreementConfig) -> bool {
+/// Faint-call agreement, decided by the member that just joined (the last
+/// one): it must itself report at or above the floor with an anchor, and,
+/// with the other members of its top label at or above the floor, make up
+/// enough distinct phones whose anchors fit in one span of the island delay
+/// plus the margin and include its own. Anchorless members never count:
+/// without an onset there is nothing to agree on. A phone's overlapping
+/// windows count once. Returns the agreeing members' indices.
+fn faint_agreement_with_joiner(window: &CallWindow, island_delay_s: f64, config: &FaintCallAgreementConfig) -> Option<Vec<usize>> {
     if !config.enabled || config.minimum_distinct_reporting_nodes == 0 {
-        return false;
+        return None;
     }
+    let qualifies = |member: &MatchedDetection| member.top_score >= config.faint_report_floor_score && member.anchor_reference_s.is_some();
+    let joiner = window.members.last().filter(|joiner| qualifies(joiner))?;
+    let (joiner_label, joiner_anchor_s) = (joiner.top_label_id?, joiner.anchor_reference_s?);
     let anchor_span_s = island_delay_s + config.onset_compatibility_margin_s;
-    let mut qualifying: Vec<(u32, f64, NodeId)> = window
+    let mut same_label: Vec<(usize, f64, NodeId)> = window
         .members
         .iter()
-        .filter(|member| member.top_score >= config.faint_report_floor_score)
-        .filter_map(|member| Some((member.top_label_id?, member.anchor_reference_s?, member.node_id)))
+        .enumerate()
+        .filter(|(_, member)| qualifies(member) && member.top_label_id == Some(joiner_label))
+        .filter_map(|(index, member)| Some((index, member.anchor_reference_s?, member.node_id)))
         .collect();
-    qualifying.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    qualifying.iter().enumerate().any(|(start, (label, first_anchor_s, _))| {
-        let mut nodes: Vec<NodeId> = qualifying[start..]
-            .iter()
-            .take_while(|(other_label, anchor_s, _)| other_label == label && anchor_s - first_anchor_s <= anchor_span_s)
-            .map(|(_, _, node)| *node)
-            .collect();
+    same_label.sort_by(|a, b| a.1.total_cmp(&b.1));
+    // Every span [start, start + span] that holds the joiner's anchor.
+    same_label.iter().filter(|(_, start_s, _)| *start_s <= joiner_anchor_s && joiner_anchor_s - start_s <= anchor_span_s).find_map(|(_, start_s, _)| {
+        let in_span: Vec<&(usize, f64, NodeId)> = same_label.iter().filter(|(_, anchor_s, _)| anchor_s >= start_s && anchor_s - start_s <= anchor_span_s).collect();
+        let mut nodes: Vec<NodeId> = in_span.iter().map(|(_, _, node)| *node).collect();
         nodes.sort();
         nodes.dedup();
-        nodes.len() >= config.minimum_distinct_reporting_nodes
+        (nodes.len() >= config.minimum_distinct_reporting_nodes).then(|| in_span.iter().map(|(index, _, _)| *index).collect())
     })
 }
 
@@ -302,6 +313,7 @@ impl EventMatcher {
             centre_reference_s: detection.centre_reference_s,
             top_label_id: top_label_id(detection.species_scores),
             top_score: top_score(detection.species_scores),
+            species_scores: detection.species_scores.to_vec(),
             anchor_reference_s: detection.anchor_reference_s,
             onset_reference_s: detection.onset_reference_s.to_vec(),
         };
@@ -319,11 +331,17 @@ impl EventMatcher {
                 window.half_window_s = detection.half_window_s;
                 return MatchDecision::PromotedToLocalizable { call_id };
             }
-            if !window.localizable && faint_members_agree(window, detection.island_delay_s, &config.faint_call_agreement) {
+            let agreeing = if window.localizable { None } else { faint_agreement_with_joiner(window, detection.island_delay_s, &config.faint_call_agreement) };
+            if let Some(agreeing_member_indices) = agreeing {
                 // The call's shared window stays where it opened: an agreed
                 // call has anchors, so its clip is onset-centred anyway.
+                let mut belief = Vec::new();
+                for member_index in agreeing_member_indices {
+                    merge_species(&mut belief, &window.members[member_index].species_scores);
+                }
                 window.localizable = true;
                 window.localizable_by_agreement = true;
+                window.agreed_species_belief = belief;
                 return MatchDecision::PromotedByAgreement { call_id };
             }
             return match rule {
@@ -340,6 +358,7 @@ impl EventMatcher {
             members: vec![matched],
             localizable: strong,
             localizable_by_agreement: false,
+            agreed_species_belief: Vec::new(),
         });
         // At least the call just opened stays remembered: callers read it back.
         while self.remembered.len() > config.remembered_window_count.max(1) {
@@ -365,6 +384,7 @@ impl EventMatcher {
         if let Some(window) = self.remembered.iter_mut().find(|window| window.call_id == call_id && window.localizable_by_agreement) {
             window.localizable = false;
             window.localizable_by_agreement = false;
+            window.agreed_species_belief.clear();
         }
     }
 
