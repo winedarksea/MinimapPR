@@ -1,5 +1,11 @@
-//! LAN control on a device: Hello admission, session-clock probes and
-//! echoes, inbound field frames, and the status snapshot.
+//! Session-transport control on a device: Hello admission, link changes,
+//! session-clock probes and echoes, inbound field frames, the relay's
+//! session cap, and the status snapshot.
+//!
+//! Reconnect: the host's LAN server binds a socket to a node only when a
+//! Hello arrives on it, and drops unicasts to an unbound node. So a joiner
+//! says Hello again after every link-up, until its host answers, even
+//! though it already knows the host.
 //!
 //! Admission (unsealed dev transport): the host answers every Hello with its
 //! own, so a discovering joiner (zero session id) can adopt it, but accepts
@@ -28,7 +34,7 @@ use minimappr_core::protocol::{
 use crate::chirp_round_listener::{PlannedRound, SlotSearchResult};
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{LanEnvelope, LanPayload, LAN_PROTOCOL_VERSION, SESSION_ID_LENGTH_BYTES};
-use crate::mesh_device::{DeviceState, FieldDeviceAction, FieldDeviceNotice};
+use crate::mesh_device::{DeviceState, FieldDeviceAction, FieldDeviceNotice, FieldMeshDevice};
 use crate::sync_status::{FieldDeviceRole, FieldLocalRoundStatus, FieldMemberGnssFixStatus, FieldSlotArrivalStatus, FieldSyncStatus};
 
 const NANOSECONDS_PER_MILLISECOND: i64 = 1_000_000;
@@ -70,13 +76,21 @@ impl DeviceState {
         }
     }
 
-    /// Joiner: Hello until answered, then clock probes to the host.
+    /// Re-arms the joiner's Hello on every link-up (module notes).
+    pub(crate) fn note_transport_link(&mut self, link_up: bool) {
+        self.link_up = link_up;
+        self.last_hello_local_ns = None;
+        self.hello_unanswered_since_link_up = link_up && self.role == FieldDeviceRole::Joiner;
+    }
+
+    /// Joiner: Hello until answered on this link, then clock probes to the host.
     pub(crate) fn lan_control_tick(&mut self, local_ns: i64) -> Vec<FieldDeviceAction> {
         let mut actions = Vec::new();
         if self.role != FieldDeviceRole::Joiner || !self.link_up {
             return actions;
         }
-        let Some(host) = self.host_node_id else {
+        let host = self.host_node_id.filter(|_| !self.hello_unanswered_since_link_up);
+        let Some(host) = host else {
             if self.last_hello_local_ns.is_none_or(|last| local_ns - last >= HELLO_RETRY_INTERVAL_NS) {
                 self.last_hello_local_ns = Some(local_ns);
                 let envelope = self.envelope(None, self.hello_payload());
@@ -128,6 +142,9 @@ impl DeviceState {
                     if self.host_node_id.is_none() {
                         self.host_node_id = Some(NodeId(sender));
                     }
+                    if self.host_node_id == Some(NodeId(sender)) {
+                        self.hello_unanswered_since_link_up = false;
+                    }
                     if first_answer {
                         // Re-introduce with the adopted id so the host admits us.
                         let envelope = self.envelope(Some(sender), self.hello_payload());
@@ -168,6 +185,12 @@ impl DeviceState {
             }
         }
         Ok(actions)
+    }
+
+    fn relay_session_cap_reached(&mut self, local_ns: i64) -> Vec<FieldDeviceAction> {
+        let Some(session_ms) = self.session_ms(local_ns) else { return Vec::new() };
+        let host_actions = self.step_host(session_ms, HostInput::RelayRefusedSessionCap);
+        self.apply_actions(session_ms, Vec::new(), host_actions)
     }
 
     /// The protocol minor gate (module notes).
@@ -262,3 +285,17 @@ impl DeviceState {
         }
     }
 }
+
+#[uniffi::export]
+impl FieldMeshDevice {
+    /// `FieldRelayLinkEvent::RelaySessionCapReached`. Host: the transport
+    /// policy leaves the relay (`host_transport_policy::on_relay_cap_reached`)
+    /// and announces it. A joiner has no policy: no actions.
+    pub fn report_relay_session_cap_reached(&self, local_now_ns: i64) -> Vec<FieldDeviceAction> {
+        self.lock().relay_session_cap_reached(local_now_ns)
+    }
+}
+
+#[cfg(test)]
+#[path = "mesh_device_lan_tests.rs"]
+mod tests;

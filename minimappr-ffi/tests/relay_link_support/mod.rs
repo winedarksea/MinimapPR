@@ -73,6 +73,11 @@ impl InMemoryRelay {
         peer_id
     }
 
+    /// Lowers (or raises) the session message cap mid-test.
+    pub fn set_maximum_inbound_messages_per_session(&mut self, maximum: u64) {
+        self.limits.maximum_inbound_messages_per_session = maximum;
+    }
+
     pub fn link(&self, peer_id: u32) -> &FieldRelayLink {
         &self.peers[&peer_id].link
     }

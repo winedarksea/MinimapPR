@@ -143,6 +143,30 @@ class KtorRelaySessionTransportTest {
     }
 
     @Test
+    fun sessionMessageCapFrameRejectionReachesTheHostListenerOnce() = runBlocking {
+        val host = harness.openHost()
+        harness.joinWithCode(harness.currentJoinCode())
+        relay.maximumInboundMessagesPerSession.set(0)
+        repeat(CAPPED_SENDS) { sequence ->
+            host.transport.send(null, fieldFrameLanEnvelope(harness.hostIdentity.nodeId, null, sequence + 1L, byteArrayOf(1)), isBulkTraffic = false)
+        }
+        awaitCondition("the relay rejects frames over the cap") { relay.framesRejected.get() >= CAPPED_SENDS }
+        awaitCondition("the host hears the typed cap") { harness.hostListener.relaySessionCapReports.get() == 1 }
+        assertTrue(host.transport.state.value.relaySessionCapReached)
+        assertEquals(1, harness.hostListener.relaySessionCapReports.get(), "reported once, not once per rejected frame")
+    }
+
+    @Test
+    fun aConnectRefusedWith429ReachesTheHostListener() = runBlocking {
+        val host = harness.openHost()
+        relay.maximumInboundMessagesPerSession.set(0)
+        relay.dropPeerSocket(harness.hostIdentity.nodeId)
+        awaitCondition("the reconnect is refused with 429 and reported") { harness.hostListener.relaySessionCapReports.get() == 1 }
+        assertTrue(host.transport.state.value.relaySessionCapReached)
+        assertFalse(host.transport.state.value.socketWelcomed)
+    }
+
+    @Test
     fun healthCheckAnswersAgainstTheRelay() = runBlocking {
         val client = createJvmWebSocketHttpClient(com.minimappr.field.FieldSessionConfiguration())
         try {
@@ -157,5 +181,6 @@ class KtorRelaySessionTransportTest {
     private companion object {
         /** Past the relay's 64 KiB frame cap, so it can only arrive chunked. */
         const val BULK_ENVELOPE_PAYLOAD_BYTES = 100_000
+        const val CAPPED_SENDS = 3
     }
 }

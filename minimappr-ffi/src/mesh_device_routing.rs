@@ -194,8 +194,9 @@ impl DeviceState {
         for action in host_actions {
             match action {
                 HostAction::Send(outbound) => self.route_from_host(outbound, queue, actions),
-                // LAN pass: the WebSocket link is the only transport.
-                HostAction::SwitchTransport(_) => {}
+                // The shell keeps its socket; the policy already gates clip
+                // fetches. The notice makes the switch visible on the host.
+                HostAction::SwitchTransport(_) => actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionTransportSwitched }),
                 HostAction::ShedLocalClassification => {
                     let produced = self.step_node(session_ms, NodeInput::DeviceStatus(DeviceStatusChange::ShedClassification));
                     self.apply_node_actions(produced, queue, actions);

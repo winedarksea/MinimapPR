@@ -94,6 +94,9 @@ pub enum FieldDeviceNotice {
     /// classifying with the models it has
     /// (`FieldSessionSettings.locally_missing_classifier_model_ids`).
     SessionModelMissing,
+    /// Host: the transport policy switched (e.g. the relay's session cap);
+    /// the event log carries the new transport and reason.
+    SessionTransportSwitched,
 }
 
 impl From<NodeUserNotice> for FieldDeviceNotice {

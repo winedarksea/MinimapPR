@@ -14,7 +14,9 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
@@ -35,8 +37,10 @@ import java.util.concurrent.atomic.AtomicLong
  * sockets, mirroring the Rust model in
  * `minimappr-ffi/tests/relay_link_support/mod.rs`: welcome / peer notices
  * as JSON text, binary frames routed by `decide_relay_delivery`'s rules,
- * resume tokens required to rebind a peer id. No usage caps, no expiry
- * enforcement beyond the join-code TTL, no D1: tests only.
+ * resume tokens required to rebind a peer id. Of the usage caps only the
+ * inbound message cap (sealed frames only): over it, frames are rejected
+ * `session_message_cap_reached` and connects get HTTP 429, as the Worker
+ * does. No expiry enforcement beyond the join-code TTL, no D1: tests only.
  *
  * Refused connects are accepted then closed (the real Worker refuses the
  * upgrade); the link sees open-then-close either way and backs off.
@@ -45,6 +49,8 @@ class InProcessFakeRelayWorker(
     private val joinCodeTimeToLiveMilliseconds: Long = 900_000,
     private val sessionTimeToLiveMilliseconds: Long = 86_400_000,
 ) : AutoCloseable {
+    /** Per-session inbound sealed frames admitted before the cap refuses more; settable mid-test. */
+    val maximumInboundMessagesPerSession = AtomicLong(Long.MAX_VALUE)
     private class PeerSocket(val role: String, val session: DefaultWebSocketServerSession)
     private class PeerBinding(val role: String, val resumeToken: String)
     private class JoinCode(val relaySessionName: String, val expiresAtUnixMilliseconds: Long)
@@ -54,6 +60,7 @@ class InProcessFakeRelayWorker(
         val bindings = HashMap<UInt, PeerBinding>()
         val sockets = HashMap<UInt, PeerSocket>()
         val lock = Mutex()
+        val inboundMessages = AtomicLong()
         fun hostPeerId(): UInt? = sockets.entries.firstOrNull { it.value.role == ROLE_HOST }?.key
     }
 
@@ -84,13 +91,25 @@ class InProcessFakeRelayWorker(
                 post("/v1/sessions/{name}/join-codes") { issueJoinCode(call) }
                 delete("/v1/join-codes/{lookup}") { revokeJoinCode(call) }
                 post("/v1/join") { resolveJoinCode(call) }
-                webSocket("/v1/relay/{name}/connect") { serveConnection(this) }
+                route("/v1/relay/{name}/connect") {
+                    install(refuseConnectsOverMessageCap)
+                    webSocket { serveConnection(this) }
+                }
             }
         }
         embedded.start(wait = false)
         server = embedded
         port = runBlocking { embedded.engine.resolvedConnectors().first().port }
         return this
+    }
+
+    private val refuseConnectsOverMessageCap = createRouteScopedPlugin("RefuseConnectsOverMessageCap") {
+        onCall { call ->
+            val session = sessions[call.parameters["name"]] ?: return@onCall
+            if (session.inboundMessages.get() >= maximumInboundMessagesPerSession.get()) {
+                call.respondText("session message cap reached", status = HttpStatusCode.TooManyRequests)
+            }
+        }
     }
 
     /** Server-side socket drop (no notice to the peer first), as a network blip. */
@@ -212,6 +231,10 @@ class InProcessFakeRelayWorker(
         if (headerSender != senderPeerId) return reject(sender.session, "sender_peer_id_mismatch", recipient)
         val recipients: List<UInt> = when (kind) {
             FRAME_KIND_SEALED_ENVELOPE -> {
+                if (session.inboundMessages.get() >= maximumInboundMessagesPerSession.get()) {
+                    return reject(sender.session, "session_message_cap_reached", null)
+                }
+                session.inboundMessages.incrementAndGet()
                 if (senderRole == ROLE_VIEWER) return reject(sender.session, "role_may_not_send_sealed_frames", recipient)
                 sealedFramesRelayed.incrementAndGet()
                 if (frame.size > RELAY_FRAME_HEADER_BYTES && frame[RELAY_FRAME_HEADER_BYTES] == UNSEALED_LAN_ENVELOPE_VERSION) sealedBodiesLookingUnsealed.incrementAndGet()
