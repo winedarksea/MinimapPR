@@ -8,6 +8,8 @@ import com.minimappr.field.node.FieldServiceStatus
 data class LiveScreenModel(
     val header: LiveHeaderModel,
     val statusLine: String,
+    /** Clock health, layout freshness and the last call's result, as separate rows under [statusLine]. */
+    val statusDetails: List<LiveStatusDetail>,
     val problemChips: List<LiveProblemChip>,
     val scene: LiveSceneModel,
     /** Plain-words notes under the scene about what its frame can and cannot say. */
@@ -25,6 +27,7 @@ fun liveScreenModel(
     liveViewConfiguration: FieldLiveViewConfiguration,
     screenConfiguration: LiveScreenConfiguration,
     entityPositionUncertainty: LiveEntityPositionUncertaintyReader,
+    statusConfiguration: LiveStatusConfiguration = LiveStatusConfiguration(),
 ): LiveScreenModel {
     val session = serviceStatus.session
     val solo = serviceStatus.mode == FieldServiceMode.CAPTURE
@@ -41,7 +44,8 @@ fun liveScreenModel(
     val birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN }
     return LiveScreenModel(
         header = LiveHeaderModel(liveHeaderTitle(session, solo), liveHeaderPhones(picture, scene, solo)),
-        statusLine = liveStatusLine(session, scene, solo),
+        statusLine = liveStatusLine(session, scene, solo, statusConfiguration),
+        statusDetails = liveStatusDetails(session, solo, statusConfiguration),
         problemChips = liveProblemChips(session, serviceStatus.classifier, solo),
         scene = scene,
         sceneHints = liveSceneHints(scene),

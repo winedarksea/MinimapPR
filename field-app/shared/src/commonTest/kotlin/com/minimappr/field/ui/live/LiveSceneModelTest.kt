@@ -105,7 +105,7 @@ class LiveSceneModelTest {
         assertPoint(LiveScenePoint(2.0, 0.0), scene.phones.single { it.nodeId == partnerId }.position)
         assertPoint(LiveScenePoint(1.0, -1.0), scene.phones.single { it.nodeId == thirdId }.position)
         val session = FieldSessionStatus(isHost = true, picture = triangle(emptyList()))
-        assertEquals("3 phones synced — pinpointing.", liveStatusLine(session, scene, solo = false))
+        assertEquals("3 phones placed — not ready to locate sounds.", liveStatusLine(session, scene, solo = false), "the fourth member's clock is not synced")
         val header = liveHeaderPhones(triangle(emptyList()), scene, solo = false)
         assertEquals(listOf(selfId, partnerId, thirdId, fourthId), header.map { it.nodeId })
         assertEquals(listOf(true, true, true, false), header.map { it.isSynced })

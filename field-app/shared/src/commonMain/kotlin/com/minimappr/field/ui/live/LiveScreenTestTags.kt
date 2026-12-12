@@ -29,6 +29,10 @@ object LiveScreenTestTags {
     fun problemChip(kind: LiveProblemKind, chainMemberId: String? = null): String =
         "field-live-problem-${kind.name.lowercase()}" + (chainMemberId?.let { "-$it" } ?: "")
 
+    /** One status detail row and its tone dot ("field-live-status-clocks", "field-live-status-clocks-dot"). */
+    fun statusDetail(kind: LiveStatusDetailKind): String = "field-live-status-${kind.name.lowercase()}"
+    fun statusDetailDot(kind: LiveStatusDetailKind): String = statusDetail(kind) + "-dot"
+
     const val SETTINGS = "field-live-settings"
     const val DRONE_LIST = "field-live-drones"
     const val INVITE_WIFI_ADDRESSES = "field-live-invite-wifi-addresses"

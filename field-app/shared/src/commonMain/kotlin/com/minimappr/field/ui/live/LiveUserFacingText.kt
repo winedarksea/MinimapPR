@@ -1,5 +1,13 @@
 package com.minimappr.field.ui.live
 
+import kotlin.math.roundToLong
+
+private const val SECONDS_PER_MINUTE = 60.0
+private const val SECONDS_PER_HOUR = 3_600.0
+private const val MICROSECONDS_PER_SECOND = 1e6
+private const val MILLISECONDS_PER_SECOND = 1e3
+private const val ONE_DECIMAL = 10.0
+
 /**
  * Every fixed piece of Live-screen copy in one place (the project has no
  * Compose resources dependency, so this stands in for string resources).
@@ -30,12 +38,43 @@ object LiveUserFacingText {
     // Status line
     const val LISTENING = "Listening"
     const val STARTING_SESSION = "Starting session…"
-    const val TWO_PHONES_SYNCED = "2 phones synced — showing directions. Add a third to pinpoint."
+    const val TWO_PHONES_PLACED = "2 phones placed — showing directions. Add a third to locate sounds."
     const val WAITING_FOR_PHONES = "Listening. Waiting for phones to join."
     const val CONNECTING_TO_HOST = "Listening. Connecting to the host…"
-    fun phonesSyncedPinpointing(syncedPhoneCount: Int) = "$syncedPhoneCount phones synced — pinpointing."
+    fun phonesReadyToLocate(placedPhoneCount: Int) = "$placedPhoneCount phones placed — ready to locate sounds."
+    fun phonesPlacedNotReadyToLocate(placedPhoneCount: Int) = "$placedPhoneCount phones placed — not ready to locate sounds."
     fun syncingWithOtherPhones(otherPhoneCount: Int) =
         "Listening. Syncing with $otherPhoneCount other ${if (otherPhoneCount == 1) "phone" else "phones"}…"
+
+    // Status details: clocks, layout, last call (each from its own picture fields)
+    const val CLOCKS_SYNCED = "Clocks synced"
+    fun clocksSyncedWorst(worstSigma: String) = "Clocks synced · worst ±$worstSigma"
+    fun clocksLoose(worstSigma: String) = "Clocks loosely synced · worst ±$worstSigma"
+    fun clocksNotSynced(phoneNames: List<String>) = "Clock not synced: ${phoneNames.joinToString(", ")}"
+    fun clockSigma(sigmaSeconds: Double, microsecondDisplayBelowSeconds: Double): String =
+        if (sigmaSeconds < microsecondDisplayBelowSeconds) {
+            "${(sigmaSeconds * MICROSECONDS_PER_SECOND).roundToLong()} µs"
+        } else {
+            "${(sigmaSeconds * MILLISECONDS_PER_SECOND * ONE_DECIMAL).roundToLong() / ONE_DECIMAL} ms"
+        }
+    const val LAYOUT_NOT_RANGED = "Phone layout not ranged yet"
+    fun layoutFresh(age: String) = "Layout ranged $age"
+    fun layoutStale(age: String) = "Layout ranged $age: out of date, waiting for a new chirp round"
+    fun layoutPairOnly(age: String) = "Layout ranged $age · 2 phones give directions; a third is needed for a fix"
+    fun phonesInALine(phoneToMove: String) = "Phones nearly in a line: move $phoneToMove a few steps sideways, off the line"
+    const val LAST_CALL_LOCATED = "located"
+    const val LAST_CALL_DIRECTION_ONLY = "direction only"
+    const val LAST_CALL_HEARD_ONLY = "heard only"
+    const val LAST_CALL_HEARD_ONLY_SCORE_TOO_LOW = "heard only (score too low to locate)"
+    fun lastCall(age: String?, result: String) = if (age == null) "Last call: $result" else "Last call $age: $result"
+
+    /** "just now", "12 s ago", "3 min ago", "2 h ago"; a negative age (clock just behind) reads "just now". */
+    fun age(ageSeconds: Double): String = when {
+        ageSeconds < 1.0 -> "just now"
+        ageSeconds < SECONDS_PER_MINUTE -> "${ageSeconds.toInt()} s ago"
+        ageSeconds < SECONDS_PER_HOUR -> "${(ageSeconds / SECONDS_PER_MINUTE).toInt()} min ago"
+        else -> "${(ageSeconds / SECONDS_PER_HOUR).toInt()} h ago"
+    }
 
     // Problem chips
     const val PHONE_WARM = "Phone warm: not naming sounds"
