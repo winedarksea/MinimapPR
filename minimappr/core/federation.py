@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import math
 import time
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from minimappr.config import FederationConfig, FederationPeerConfig, Settings
 from minimappr.core.auth import extract_federation_token, verify_constant_time
 from minimappr.models import FederationHeartbeat, FederationTrackSnapshot, TrackState
 
+
+logger = logging.getLogger(__name__)
 
 ACTIVE_TRACK_STATUSES = {"tentative", "confirmed", "coasting"}
 
@@ -64,6 +67,9 @@ class FederationMetrics:
     deconflict_pairs_evaluated: int = 0
     deconflict_standby_local: int = 0
     deconflict_standby_peer: int = 0
+    # Background-loop iterations that raised; the loop logs and continues so
+    # one bad peer payload or supplier error cannot end federation for good.
+    loop_iteration_failures: int = 0
     # Timestamp (time.time_ns()) when metrics were last reset.
     last_reset_ns: int = field(default_factory=time.time_ns)
 
@@ -80,6 +86,7 @@ class FederationMetrics:
         self.deconflict_pairs_evaluated = 0
         self.deconflict_standby_local = 0
         self.deconflict_standby_peer = 0
+        self.loop_iteration_failures = 0
         self.last_reset_ns = time.time_ns()
 
     def rates(self, *, now_ns: int | None = None) -> dict[str, float]:
@@ -194,6 +201,7 @@ class FederationCoordinator:
                 "deconflict_pairs_evaluated": self._metrics.deconflict_pairs_evaluated,
                 "deconflict_standby_local": self._metrics.deconflict_standby_local,
                 "deconflict_standby_peer": self._metrics.deconflict_standby_peer,
+                "loop_iteration_failures": self._metrics.loop_iteration_failures,
                 "last_reset_ns": self._metrics.last_reset_ns,
                 "rates": self._metrics.rates(now_ns=now_for_rates),
             }
@@ -330,16 +338,21 @@ class FederationCoordinator:
 
         while True:
             now_ns = time.time_ns()
-            if now_ns >= next_heartbeat_ns:
-                await self._send_heartbeats(now_ns=now_ns)
-                next_heartbeat_ns = now_ns + heartbeat_ns
-            if now_ns >= next_publish_ns:
-                await self._send_snapshots(now_ns=now_ns)
-                next_publish_ns = now_ns + publish_ns
-            async with self._lock:
-                for runtime in self._links.values():
-                    runtime.link_state = self._compute_link_state(runtime, now_ns=now_ns)
-                self._drop_stale_peer_tracks(now_ns=now_ns)
+            try:
+                if now_ns >= next_heartbeat_ns:
+                    next_heartbeat_ns = now_ns + heartbeat_ns
+                    await self._send_heartbeats(now_ns=now_ns)
+                if now_ns >= next_publish_ns:
+                    next_publish_ns = now_ns + publish_ns
+                    await self._send_snapshots(now_ns=now_ns)
+                async with self._lock:
+                    for runtime in self._links.values():
+                        runtime.link_state = self._compute_link_state(runtime, now_ns=now_ns)
+                    self._drop_stale_peer_tracks(now_ns=now_ns)
+            except Exception:
+                # CancelledError is a BaseException, so stop() still ends the loop.
+                self._metrics.loop_iteration_failures += 1
+                logger.exception("federation loop iteration failed; continuing")
             await asyncio.sleep(cadence_ns / 1_000_000_000.0)
 
     async def _send_heartbeats(self, *, now_ns: int) -> None:

@@ -121,6 +121,12 @@ from minimappr.core.position_observation_pipeline import classified_solve_resolv
 from minimappr.core.speech_pipeline_factory import build_speech_pipeline  # speech contract (C3)
 from minimappr.core.localization import LocalizationError
 from minimappr.core.localization_pair_coverage import coverage_admitted_sensor_ids, sensor_pair_coverage_for_solve
+from minimappr.core.localization_window_highpass_skip import (
+    IngestChainEpochs,
+    ingest_highpassed_node_ids,
+    node_id_from_sensor_id,
+    sole_window_highpass_order,
+)
 from minimappr.core.localization_uncertainty import (
     clamp_covariance_eigenvalues_range_proportional,
     range_observability_from_covariance,
@@ -286,6 +292,10 @@ class FusionMetrics:
     # node because the solve confidence was below
     # omni_audio_bearing_min_localization_confidence; counted per render.
     omni_audio_render_bearing_below_confidence_floor_count: int = 0
+    # Continuous omni-scan results discarded before reporting because the node
+    # has no registered sensors any more (unplaced nodes are counted by the
+    # scanner itself: omni_scanner.scans_skipped_node_position_missing).
+    omni_scan_dropped_no_sensors_count: int = 0
     # 2D-tier solves whose falsely-tight vertical variance had to be widened.
     localization_vertical_variance_floored_count: int = 0
     localization_stage_total_time_ms: float = 0.0
@@ -496,6 +506,7 @@ class FusionNode:
         self.beamformer = beamformer or self._create_beamformer()
         self.classification_preprocessor = create_classification_preprocessor(self.localization_config)
         self.localization_preprocessor = create_localization_preprocessor(self.localization_config)
+        self._ingest_chain_epochs = IngestChainEpochs()
         # Plan 3E: rate-limited continuous-source clips on cadence solves (off by default).
         self._continuous_classifier_clips = PythonIngestContinuousClassifierClips.from_settings(settings)
         # --- coverage race fix --- remembers per-sensor buffer progress across coverage waits.
@@ -544,7 +555,9 @@ class FusionNode:
             "cop": WebsocketRuleActionHandler(live_callback),
             "log": LoggingRuleActionHandler(),
         }
-        self._live_ingest_state = LiveIngestState()
+        self._live_ingest_state = LiveIngestState(
+            retransmit_in_flight_wait_seconds=settings.ingest_retransmit_in_flight_wait_seconds,
+        )
         # Per-channel noise floor + clipping, fed at ingest, read by the solve's
         # participation gate. None (gate off): the array-wide bar only.
         sensor_participation_config = sensor_participation_config_from_settings(settings)
@@ -752,6 +765,8 @@ class FusionNode:
         # Continuous omni scanner (Phase 4) — constructed lazily in start() so the
         # omni_continuous classifier (models) is only built when enabled.
         self._omni_scanner: Any = None
+        self._omni_scanner_rebind_task: asyncio.Task | None = None
+        self._omni_scanner_wanted = False
         # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
         self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
@@ -803,12 +818,20 @@ class FusionNode:
     async def _start_omni_scanner(self) -> None:
         if not self.settings.omni_scan_enabled or self._omni_scanner is not None:
             return
+        # Wanted even if this attempt fails, so a later origin rebind retries.
+        self._omni_scanner_wanted = True
+        classifier = None
         try:
-            from minimappr.classifiers.factory import create_context_classifier
-            from minimappr.classifiers.routing import CONTEXT_OMNI_CONTINUOUS
+            from minimappr.core.omni_scan_classifier_binding import build_omni_scan_classifier
             from minimappr.core.omni_scanner import ContinuousOmniScanner
 
-            classifier = create_context_classifier(self.settings, CONTEXT_OMNI_CONTINUOUS)
+            # Shares members with the runtime classifier and reads the site
+            # origin from the live frame, so a re-anchor rebuild is current.
+            classifier = build_omni_scan_classifier(
+                self.settings,
+                runtime_classifier=self.classifier,
+                site_origin=getattr(self.coordinate_frame, "origin", None),
+            )
             self._omni_scanner = ContinuousOmniScanner(
                 settings=self.settings,
                 classifier=classifier,
@@ -822,6 +845,12 @@ class FusionNode:
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup
             logger.exception("Failed to start continuous omni scanner; continuing without it.")
             self._omni_scanner = None
+            if classifier is not None:
+                # Only the members the scanner built itself; borrowed ones stay live.
+                try:
+                    classifier.close()
+                except Exception:  # noqa: BLE001
+                    logger.warning("Omni scanner classifier close failed after start failure", exc_info=True)
 
     @property
     def accepted_frame_count(self) -> int:
@@ -839,6 +868,24 @@ class FusionNode:
         self._ingest_processor.replace_coordinate_frame(coordinate_frame)
         self._classification_orchestrator.replace_classifier(classifier)
         self._detection_assembler.replace_coordinate_frame(coordinate_frame)
+        if self._omni_scanner_wanted and not self._stopping:
+            # The scanner's BirdNET geo filter and borrowed members follow the
+            # new origin/classifier; restart it rather than leave both stale.
+            # Keyed on "wanted", not on a live instance, so a scanner whose last
+            # (re)start failed is retried here instead of staying off for good.
+            self._omni_scanner_rebind_task = asyncio.create_task(
+                self._restart_omni_scanner(self._omni_scanner_rebind_task), name="omni-scanner-rebind"
+            )
+
+    async def _restart_omni_scanner(self, previous_rebind_task: asyncio.Task | None) -> None:
+        if previous_rebind_task is not None and not previous_rebind_task.done():
+            # Serialise rebinds: two overlapping restarts would start two scanners.
+            await asyncio.gather(previous_rebind_task, return_exceptions=True)
+        scanner, self._omni_scanner = self._omni_scanner, None
+        if scanner is not None:
+            await scanner.stop()
+        if not self._stopping:
+            await self._start_omni_scanner()
 
     def set_site_origin_anchor(self, anchor) -> None:
         """Arm/disarm GPS-based site-origin anchoring on the ingest path."""
@@ -1046,12 +1093,12 @@ class FusionNode:
         """
         if self._stopping:
             return
+        # The scanner only hands over placed nodes (it counts unplaced ones).
         node = scan.node
-        if node.position_m is None:
-            return
 
         sensor_descriptors = await self.registry.sensors_for_node(node.id)
         if not sensor_descriptors:
+            self._metrics.omni_scan_dropped_no_sensors_count += 1
             return
         selected_positions = {
             descriptor.sensor_id: descriptor.position_m for descriptor in sensor_descriptors
@@ -1649,15 +1696,45 @@ class FusionNode:
         self,
         sensor_windows: dict[str, np.ndarray],
         sample_rate_hz: int,
+        *,
+        ingest_highpassed_node_ids: frozenset[str] | set[str] = frozenset(),
     ) -> dict[str, np.ndarray]:
         if self.localization_preprocessor is None:
             return sensor_windows
         # Each sensor window is isolated audio: the stateless path keeps any
         # sensor from inheriting another's (or an older window's) filter memory.
         return {
-            sensor_id: self.localization_preprocessor.process_window(window, sample_rate_hz)
+            sensor_id: (
+                window
+                if node_id_from_sensor_id(sensor_id) in ingest_highpassed_node_ids
+                else self.localization_preprocessor.process_window(window, sample_rate_hz)
+            )
             for sensor_id, window in sensor_windows.items()
         }
+
+    async def _ingest_highpassed_localization_node_ids(
+        self, sensor_ids: list[str], window_start_ns: int
+    ) -> set[str]:
+        if (
+            self.localization_preprocessor is None
+            or not self.localization_config.localization_skip_window_highpass_when_ingest_highpassed
+        ):
+            return set()
+        window_highpass_order = sole_window_highpass_order(self.localization_preprocessor)
+        if window_highpass_order is None:
+            return set()
+        sensor_ids_by_node: dict[str, list[str]] = {}
+        for sensor_id in sensor_ids:
+            sensor_ids_by_node.setdefault(node_id_from_sensor_id(sensor_id), []).append(sensor_id)
+        return await ingest_highpassed_node_ids(
+            self.preprocessor_factory,
+            self._ingest_chain_epochs,
+            self.buffer,
+            sensor_ids_by_node,
+            window_start_ns=window_start_ns,
+            band_min_hz=self.localization_config.localization_band_min_hz,
+            window_highpass_order=window_highpass_order,
+        )
 
     async def _localize_candidate(
         self, candidate: EventCandidate
@@ -1945,7 +2022,11 @@ class FusionNode:
             return fallback_candidate
 
         localization_windows = self._condition_localization_windows(
-            {sensor_id: selected_windows[sensor_id] for sensor_id in localization_solve_ids}, candidate.sample_rate_hz
+            {sensor_id: selected_windows[sensor_id] for sensor_id in localization_solve_ids},
+            candidate.sample_rate_hz,
+            ingest_highpassed_node_ids=await self._ingest_highpassed_localization_node_ids(
+                localization_solve_ids, candidate.event_time_ns - half_window_ns
+            ),
         )
         localization_positions = {sensor_id: selected_positions[sensor_id] for sensor_id in localization_solve_ids}
 
@@ -2761,8 +2842,12 @@ class FusionNode:
             return None
 
         reference_signal = selected_windows[localization.reference_sensor]
-        localization_method = self._current_localizer_name()
-        self._metrics.last_localization_algorithm = localization.resolved_algorithm or localization_method
+        # Stamp from this result, never the dispatcher's shared last-algorithm:
+        # concurrent solves would otherwise label each other's detections.
+        # Only non-dispatching localizers leave resolved_algorithm unset, and for
+        # those the class name is the algorithm that actually ran.
+        localization_method = localization.resolved_algorithm or type(self.localizer).__name__
+        self._metrics.last_localization_algorithm = localization_method
         self._metrics.last_attempted_algorithm = localization.attempted_algorithm or localization_method
         if localization.position_covariance_m2 is None:
             self._metrics.localization_covariance_missing_count += 1

@@ -1,13 +1,16 @@
 """Deterministic COP-like recording visual renderer.
 
 The live COP uses Leaflet in the browser. Recording exports need repeatable
-post-processing, so this module renders directly from finalized IAMF object
-slot metadata and writes raw RGB frames to ffmpeg.
+post-processing, so this module renders from a per-block object "slot" (which
+object is shown when) plus listener-frame waypoints and writes raw RGB frames
+to ffmpeg. ``recording_render.recording_visual_export`` builds those inputs from
+the rendered object scene.
 """
 
 from __future__ import annotations
 
 import asyncio
+import bisect
 import logging
 import math
 import shutil
@@ -167,14 +170,15 @@ async def render_recording_visual_mp4(
     )
     assert proc.stdin is not None
     bounds = _compute_bounds(trajectories)
-    base_image = _render_base(bounds, width, height)
+    renderer = _IncrementalFrameRenderer(trajectories, bounds, _render_base(bounds, width, height))
     try:
         for frame in frames:
-            image = _render_frame(frame, trajectories, bounds, base_image)
+            # Frame drawing is CPU work over a 1080p buffer: keep it off the event loop.
+            image = await asyncio.to_thread(renderer.render, frame)
             proc.stdin.write(image.tobytes())
             await proc.stdin.drain()
     except (BrokenPipeError, ConnectionResetError):
-        pass
+        pass  # ffmpeg exited early; its return code and stderr are reported below
     finally:
         proc.stdin.close()
 
@@ -191,35 +195,53 @@ async def render_recording_visual_mp4(
     return output_path.exists() and output_path.stat().st_size > 0
 
 
-def _render_frame(
-    frame: RecordingVisualFrame,
-    trajectories: list[VisualTrajectory],
-    bounds: tuple[float, float, float, float],
-    base_image: NDArray[np.uint8],
-) -> NDArray[np.uint8]:
-    spec = COP_VISUAL_SPEC
-    image = base_image.copy()
-    height, width, _ = image.shape
+class _IncrementalFrameRenderer:
+    """Draws trails onto a persistent canvas as waypoints become visible.
 
-    for trajectory in trajectories:
-        points = [
-            _project_xy(pos[1], bounds, width, height)
-            for pos in trajectory.waypoints
-            if pos[0] <= frame.sample_offset
-        ]
-        _draw_polyline(image, points, spec.track_trail)
+    Frames advance monotonically, so each trail segment is drawn once instead
+    of re-drawing every past segment per frame (quadratic over long sessions).
+    """
 
-    if frame.position_m is not None:
-        x, y = _project_xy(frame.position_m, bounds, width, height)
-        _draw_circle(image, x, y, 34, spec.track_highlight, fill=False, thickness=3)
-        _draw_diamond(image, x, y, 24, spec.track, spec.surface)
-        title = frame.label or frame.track_id or "TRACK"
-        _draw_label_panel(image, 48, 42, title.upper()[:28], spec)
+    def __init__(
+        self,
+        trajectories: list[VisualTrajectory],
+        bounds: tuple[float, float, float, float],
+        base_image: NDArray[np.uint8],
+    ) -> None:
+        self._trajectories = trajectories
+        self._bounds = bounds
+        self._trail_canvas = base_image.copy()
+        self._visible_waypoint_counts = [0] * len(trajectories)
+
+    def render(self, frame: RecordingVisualFrame) -> NDArray[np.uint8]:
+        spec = COP_VISUAL_SPEC
+        height, width, _ = self._trail_canvas.shape
+        for index, trajectory in enumerate(self._trajectories):
+            drawn = self._visible_waypoint_counts[index]
+            visible = drawn
+            while visible < len(trajectory.waypoints) and trajectory.waypoints[visible][0] <= frame.sample_offset:
+                visible += 1
+            if visible > drawn:
+                # Re-include the last drawn point so the new segment joins the old trail.
+                first = max(0, drawn - 1)
+                points = [
+                    _project_xy(position, self._bounds, width, height)
+                    for _, position in trajectory.waypoints[first:visible]
+                ]
+                _draw_polyline(self._trail_canvas, points, spec.track_trail)
+                self._visible_waypoint_counts[index] = visible
+
+        image = self._trail_canvas.copy()
+        if frame.position_m is not None:
+            x, y = _project_xy(frame.position_m, self._bounds, width, height)
+            _draw_circle(image, x, y, 34, spec.track_highlight, fill=False, thickness=3)
+            _draw_diamond(image, x, y, 24, spec.track, spec.surface)
+            title = frame.label or frame.track_id or "TRACK"
+            _draw_label_panel(image, 48, 42, title.upper()[:28], spec)
+        else:
+            _draw_label_panel(image, 48, 42, "NO ACTIVE OBJECT", spec)
         _draw_text(image, 50, 110, f"T+{frame.time_seconds:05.1f}S", spec.text_dim, scale=3)
-    else:
-        _draw_label_panel(image, 48, 42, "NO ACTIVE OBJECT", spec)
-        _draw_text(image, 50, 110, f"T+{frame.time_seconds:05.1f}S", spec.text_dim, scale=3)
-    return image
+        return image
 
 
 def _render_base(
@@ -355,14 +377,17 @@ def _draw_circle(
     thickness: int = 1,
 ) -> None:
     h, w, _ = image.shape
-    r2 = radius * radius
+    y0, y1 = max(0, cy - radius), min(h, cy + radius + 1)
+    x0, x1 = max(0, cx - radius), min(w, cx + radius + 1)
+    if y0 >= y1 or x0 >= x1:
+        return
+    ys, xs = np.ogrid[y0:y1, x0:x1]
+    d2 = (xs - cx) ** 2 + (ys - cy) ** 2
     inner = max(0, radius - thickness)
-    inner2 = inner * inner
-    for y in range(max(0, cy - radius), min(h, cy + radius + 1)):
-        for x in range(max(0, cx - radius), min(w, cx + radius + 1)):
-            d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy)
-            if d2 <= r2 and (fill or d2 >= inner2):
-                image[y, x] = color
+    mask = d2 <= radius * radius
+    if not fill:
+        mask &= d2 >= inner * inner
+    image[y0:y1, x0:x1][mask] = color
 
 
 def _draw_line(
@@ -401,9 +426,7 @@ def _plot_thick(
 ) -> None:
     radius = max(0, thickness // 2)
     h, w, _ = image.shape
-    for py in range(max(0, y - radius), min(h, y + radius + 1)):
-        for px in range(max(0, x - radius), min(w, x + radius + 1)):
-            image[py, px] = color
+    image[max(0, y - radius) : min(h, y + radius + 1), max(0, x - radius) : min(w, x + radius + 1)] = color
 
 
 def _draw_rect_outline(
@@ -452,15 +475,14 @@ def _interpolate_waypoints(
         return waypoints[0][1]
     if sample >= waypoints[-1][0]:
         return waypoints[-1][1]
-    for (s0, p0), (s1, p1) in zip(waypoints, waypoints[1:]):
-        if s0 <= sample <= s1:
-            alpha = (sample - s0) / max(1, s1 - s0)
-            return (
-                p0[0] + (p1[0] - p0[0]) * alpha,
-                p0[1] + (p1[1] - p0[1]) * alpha,
-                p0[2] + (p1[2] - p0[2]) * alpha,
-            )
-    return waypoints[-1][1]
+    right = bisect.bisect_left(waypoints, sample, key=lambda waypoint: waypoint[0])
+    (s0, p0), (s1, p1) = waypoints[right - 1], waypoints[right]
+    alpha = (sample - s0) / max(1, s1 - s0)
+    return (
+        p0[0] + (p1[0] - p0[0]) * alpha,
+        p0[1] + (p1[1] - p0[1]) * alpha,
+        p0[2] + (p1[2] - p0[2]) * alpha,
+    )
 
 
 def _visual_label_for_track(trajectory: VisualTrajectory | None) -> str:

@@ -2,7 +2,7 @@
 
 Every classification-bound audio render steered toward a localized source follows
 this contract, in both the Rust ingest sidecar (live per-node render) and the
-Python fusion node (classification orchestrator, cross-node beams, IAMF objects).
+Python fusion node (classification orchestrator, IAMF objects).
 The goal is recall-biased: the classifier must receive the *complete sound
 profile* of the source — beamformed where the array physics permit, omni
 everywhere else. "A bit too much audio" always beats "too little".
@@ -167,18 +167,22 @@ Renders under this contract emit:
 
 ## 7. Degradation ladder
 
-For classification of a localized event (documented here; implemented in the
-Python fusion node):
+For classification of a localized event (implemented in the Python fusion
+node), the live ladder is:
 
-1. Multi-node late fusion — per-node band-split beams classified independently,
-   label confidences fused by max-with-evidence. No cross-node audio mixing:
-   coherent summation is rejected on physics (meter baselines → coherent gain
-   only below ~tens of Hz, destroyed by ±1-sample sync error), incoherent
-   summation is rejected because it blends noise floors and reverberation.
-2. Single-node band-split beam (this contract).
-3. Omni reference channel — always computed, always the selection floor: the
+1. Single-node band-split beam (this contract).
+2. Omni reference channel — always computed, always the selection floor: the
    beamformed candidate wins only when its classifier confidence exceeds
    omni's by the configured margin.
+
+Not live: multi-node late fusion (per-node band-split beams classified
+independently, label confidences fused by max-with-evidence). Its building
+blocks remain in `core/cross_node_beamform.py`, but no production path calls
+them; the orchestrator and its `cross_node_beam_*` settings were removed
+because nothing used them. Design notes for whoever wires it: no cross-node
+audio mixing — coherent summation is rejected on physics (meter baselines →
+coherent gain only below ~tens of Hz, destroyed by ±1-sample sync error),
+incoherent summation because it blends noise floors and reverberation.
 
 ## 8. Trajectory rendering headroom (design note)
 

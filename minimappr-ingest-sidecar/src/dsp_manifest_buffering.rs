@@ -288,6 +288,10 @@ impl DspWorker {
     ) -> Option<BufferedManifestAudio> {
         self.reconcile_buffer_channels(owned);
         let max_buffer_seconds = self.config.max_buffer_seconds;
+        let late_frame_reanchor_stale_seconds = self
+            .config
+            .localization_solve
+            .localization_late_frame_reanchor_stale_seconds;
         let buffers = self
             .buffers
             .get_mut(&owned.buffer_key)
@@ -298,7 +302,8 @@ impl DspWorker {
             // written at the wrong rate.
             if let Some(buffer) = buffers.get_mut(buffer_channel_index) {
                 if buffer.sample_rate_hz_value() != owned.sr {
-                    *buffer = SensorStreamBuffer::new(owned.sr, max_buffer_seconds);
+                    *buffer = SensorStreamBuffer::new(owned.sr, max_buffer_seconds)
+                        .with_late_frame_reanchor_stale_seconds(late_frame_reanchor_stale_seconds);
                 }
             }
         }
@@ -451,7 +456,14 @@ impl DspWorker {
             .cloned()
             .unwrap_or_default();
         let max_buffer_seconds = self.config.max_buffer_seconds;
-        let new_buffer = || SensorStreamBuffer::new(owned.sr, max_buffer_seconds);
+        let late_frame_reanchor_stale_seconds = self
+            .config
+            .localization_solve
+            .localization_late_frame_reanchor_stale_seconds;
+        let new_buffer = || {
+            SensorStreamBuffer::new(owned.sr, max_buffer_seconds)
+                .with_late_frame_reanchor_stale_seconds(late_frame_reanchor_stale_seconds)
+        };
         match plan_buffer_channel_reconcile(&current_sensor_ids, &owned.buffer_sensor_ids) {
             BufferChannelReconcile::Unchanged => {}
             BufferChannelReconcile::AppendChannels => {

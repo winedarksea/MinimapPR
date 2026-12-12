@@ -95,8 +95,9 @@ def test_retention_is_not_starved_by_rows_it_never_touches(tmp_path) -> None:
     """A full page of old rows retention skips (raw store already gone, calibration)
     used to fill the query LIMIT and block every newer candidate forever."""
     from minimappr.recording_objects_retention import (
+        RECORDING_CAPTURE_KIND,
+        _expire_capture_sessions,
         _expire_raw_recording_stores,
-        _expire_rendered_recording_sessions,
     )
 
     page_size = 3
@@ -120,11 +121,11 @@ def test_retention_is_not_starved_by_rows_it_never_touches(tmp_path) -> None:
         try:
             for record in (*already_expired, *calibrations, raw_candidate, rendered_candidate):
                 await storage.upsert_capture_session(record)
-            raw_deleted = await _expire_raw_recording_stores(storage, NOW_NS - 14 * NANOSECONDS_PER_DAY, dry_run=False)
-            rendered_deleted = await _expire_rendered_recording_sessions(
-                storage, NOW_NS - 90 * NANOSECONDS_PER_DAY, dry_run=False
+            raw = await _expire_raw_recording_stores(storage, NOW_NS - 14 * NANOSECONDS_PER_DAY, dry_run=False)
+            rendered = await _expire_capture_sessions(
+                storage, NOW_NS - 90 * NANOSECONDS_PER_DAY, capture_kind=RECORDING_CAPTURE_KIND, dry_run=False
             )
-            return raw_deleted, rendered_deleted
+            return raw.expired, rendered.expired
         finally:
             await storage.close()
 
@@ -133,3 +134,113 @@ def test_retention_is_not_starved_by_rows_it_never_touches(tmp_path) -> None:
     assert not rendered_candidate.work_dir.exists()
     assert rendered_deleted == 1 and raw_deleted >= 1
     assert all(record.raw_store_path.exists() for record in calibrations)
+
+
+def _run_retention(tmp_path, settings, records, *, storage_class=Storage) -> tuple[dict, dict]:
+    async def _run() -> tuple[dict, dict]:
+        storage = storage_class(tmp_path / "db.sqlite")
+        await storage.initialize()
+        try:
+            for record in records:
+                await storage.upsert_capture_session(record)
+            summary = await run_recording_objects_retention(
+                settings=settings, storage=storage, now_ns=NOW_NS, dry_run=False
+            )
+            rows = {row["session_id"]: row for row in await storage.list_capture_sessions(limit=50)}
+            return summary, rows
+        finally:
+            await storage.close()
+
+    return asyncio.run(_run())
+
+
+def test_one_failing_session_does_not_stall_the_rest(tmp_path) -> None:
+    settings = Settings(object_recording_raw_root_dir=tmp_path / "raw")
+    stuck = _record(tmp_path, "stuck", ended_days_ago=300)
+    expirable = _record(tmp_path, "expirable", ended_days_ago=200)
+
+    class _StuckSessionStorage(Storage):
+        async def delete_large_artifacts_for_session(self, session_id: str) -> None:
+            if session_id == "stuck":
+                raise OSError("permission denied")
+            await super().delete_large_artifacts_for_session(session_id)
+
+    summary, rows = _run_retention(tmp_path, settings, (stuck, expirable), storage_class=_StuckSessionStorage)
+    assert summary["recording_sessions_deleted"] == 1
+    assert summary["recording_session_delete_errors"] == 1
+    assert set(rows) == {"stuck"}
+    assert not expirable.work_dir.exists()
+
+
+def test_calibration_bundles_are_kept_by_default_and_expire_when_configured(tmp_path) -> None:
+    old_calibration = _record(tmp_path, "cal-old", ended_days_ago=120, capture_kind="calibration")
+    young_calibration = _record(tmp_path, "cal-young", ended_days_ago=5, capture_kind="calibration")
+
+    kept_summary, kept_rows = _run_retention(
+        tmp_path, Settings(object_recording_raw_root_dir=tmp_path / "raw"), (old_calibration, young_calibration)
+    )
+    assert kept_summary["calibration_bundles_deleted"] == 0
+    assert {"cal-old", "cal-young"} <= set(kept_rows)
+
+    expiring = Settings(object_recording_raw_root_dir=tmp_path / "raw", calibration_bundle_retention_days=30.0)
+    summary, rows = _run_retention(tmp_path, expiring, ())
+    assert summary["calibration_bundles_deleted"] == 1
+    assert summary["calibration_bundle_delete_errors"] == 0
+    assert "cal-old" not in rows and "cal-young" in rows
+    assert not old_calibration.work_dir.exists() and not old_calibration.raw_store_path.exists()
+    assert young_calibration.work_dir.exists()
+
+
+def test_negative_calibration_bundle_retention_is_rejected() -> None:
+    with pytest.raises(ValueError, match="calibration_bundle_retention_days"):
+        Settings(calibration_bundle_retention_days=-1.0)
+
+
+def test_full_cleanup_removes_calibration_bundles(tmp_path, monkeypatch) -> None:
+    from minimappr.cleanup_service import CleanupService
+
+    # Full cleanup also removes cwd-relative runtime caches; keep it inside tmp.
+    monkeypatch.chdir(tmp_path)
+    artifact_dir = tmp_path / "artifacts"
+    bundle_dir = artifact_dir / "cal-1_calibration"
+    bundle_dir.mkdir(parents=True)
+    (bundle_dir / "manifest.json").write_text("{}")
+    settings = Settings(
+        db_path=tmp_path / "full.db",
+        snippet_dir=tmp_path / "snippets",
+        large_artifact_dir=artifact_dir,
+        training_dataset_dir=tmp_path / "training",
+        ingest_spool_dir=tmp_path / "spool",
+        object_recording_raw_root_dir=tmp_path / "raw",
+        effector_snapshot_dir=tmp_path / "effector",
+        speech_audio_dir=tmp_path / "speech",
+        retention_policy_path=tmp_path / "missing-policy.json",
+    )
+    summary = asyncio.run(CleanupService(settings=settings).run_full_cleanup())
+    assert summary["artifact_dir"]["removed"] is True
+    assert not bundle_dir.exists()
+
+
+def test_unremovable_session_files_are_counted_and_the_row_kept(tmp_path, monkeypatch) -> None:
+    from minimappr.core import capture_session_rows
+
+    settings = Settings(object_recording_raw_root_dir=tmp_path / "raw", calibration_bundle_retention_days=30.0)
+    rendered_stuck = _record(tmp_path, "rendered-stuck", ended_days_ago=200)
+    raw_stuck = _record(tmp_path, "raw-stuck", ended_days_ago=30)
+    calibration_stuck = _record(tmp_path, "cal-stuck", ended_days_ago=200, capture_kind="calibration")
+    stuck_paths = {rendered_stuck.work_dir, raw_stuck.raw_store_path, calibration_stuck.raw_store_path}
+    real_remove_tree = capture_session_rows._remove_tree
+
+    def remove_tree_failing_on_stuck(path):
+        if path in stuck_paths:
+            raise PermissionError(f"cannot remove {path}")
+        real_remove_tree(path)
+
+    monkeypatch.setattr(capture_session_rows, "_remove_tree", remove_tree_failing_on_stuck)
+    summary, rows = _run_retention(tmp_path, settings, (rendered_stuck, raw_stuck, calibration_stuck))
+    assert summary["recording_session_delete_errors"] == 1
+    assert summary["recording_raw_store_delete_errors"] == 1
+    assert summary["calibration_bundle_delete_errors"] == 1
+    # Rows (and raw-store paths) survive so a later pass can retry.
+    assert {"rendered-stuck", "raw-stuck", "cal-stuck"} <= set(rows)
+    assert rows["raw-stuck"]["raw_store_path"] is not None

@@ -17,6 +17,7 @@ from minimappr.core.sample_timeline_mapping import (
     round_divide_half_away_from_zero,
 )
 from minimappr.core.synchronized_window_skips import SampleRateMismatch
+from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
 from minimappr.core.timeline_discipline import BufferTimelineDiscipline, TimelineDisciplinePolicy
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,9 @@ class SensorStreamBuffer:
         "max_duration_seconds",
         "max_samples",
         "reanchor_count",
+        "late_frames_dropped_count",
+        "late_frame_reanchor_stale_seconds",
+        "_consecutive_stale_time_placed_samples",
         "_timeline_discipline",
         "_state",
     )
@@ -172,6 +176,7 @@ class SensorStreamBuffer:
         sample_rate_hz: int,
         max_duration_seconds: float,
         timeline_discipline_policy: TimelineDisciplinePolicy | None = None,
+        late_frame_reanchor_stale_seconds: float = DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS,
     ) -> None:
         self.sample_rate_hz = sample_rate_hz
         self.max_duration_seconds = max_duration_seconds
@@ -183,6 +188,12 @@ class SensorStreamBuffer:
         # 2026-05 silent-window-drop incident — see the corresponding counter on
         # MultiSensorBuffer for wipes, which survive buffer replacement.
         self.reanchor_count = 0
+        # Frames older than the whole buffer span, dropped instead of wiping it.
+        self.late_frames_dropped_count = 0
+        # Time-placed audio this long, consecutively older than the whole
+        # buffer, is a backward wall-clock step (re-anchor), not stragglers.
+        self.late_frame_reanchor_stale_seconds = late_frame_reanchor_stale_seconds
+        self._consecutive_stale_time_placed_samples = 0
         # Step re-anchor / drift slew (core/timeline_discipline.py): origin
         # shifts that keep every buffered sample, unlike ``reanchor_count``.
         # ``None`` policy = no discipline (timeline only moves on a full reset).
@@ -300,13 +311,34 @@ class SensorStreamBuffer:
                 )
                 return
 
+        # A frame older than the whole buffer span is a late straggler (e.g. a
+        # store-forward replay): drop it, never the live audio. Index-placed
+        # frames reach here only with a timestamp that agrees with their index
+        # (a clock correction re-anchored above), so they are always late.
+        # Time-placed ones may instead be a backward wall-clock step, which
+        # shows as every following frame being stale: re-anchor after a run.
+        frame_is_older_than_buffer = (
+            incoming_start_sample_index < current_start_sample_index - self.max_samples
+        )
+        if frame_is_older_than_buffer:
+            if explicit_sample_coverage:
+                self.late_frames_dropped_count += 1
+                return
+            self._consecutive_stale_time_placed_samples += samples.size
+            stale_seconds = self._consecutive_stale_time_placed_samples / self.sample_rate_hz
+            if stale_seconds < self.late_frame_reanchor_stale_seconds:
+                self.late_frames_dropped_count += 1
+                return
+        self._consecutive_stale_time_placed_samples = 0
+
         # If the incoming frame is more than max_samples away from the current buffer
-        # (either far ahead or far behind), reset the timeline rather than allocating
-        # a huge zeros array. The common cause is an NTP sync that corrects a stale
-        # build-timestamp epoch by hours, which would otherwise produce a multi-minute
-        # silence gap and a potentially enormous intermediate allocation.
+        # (far ahead, or a sustained backward clock step), reset the timeline rather
+        # than allocating a huge zeros array. The common cause is an NTP sync that
+        # corrects a stale build-timestamp epoch by hours, which would otherwise
+        # produce a multi-minute silence gap and a potentially enormous intermediate
+        # allocation.
         if (incoming_start_sample_index > current_end_sample_index + self.max_samples
-                or incoming_start_sample_index < current_start_sample_index - self.max_samples):
+                or frame_is_older_than_buffer):
             self.reanchor_count += 1
             logger.warning(
                 "SensorStreamBuffer re-anchor (out-of-bounds frame)",
@@ -657,6 +689,22 @@ class SensorStreamBuffer:
     _round_divide = staticmethod(round_divide_half_away_from_zero)
 
 
+def _bucketed_rms_history(samples: np.ndarray, n_buckets: int) -> list[float]:
+    """RMS of ``n_buckets`` equal chunks of ``samples`` (the last takes the remainder)."""
+    n = samples.size
+    chunk_size = max(1, n // n_buckets)
+    result: list[float] = []
+    for i in range(n_buckets):
+        start = i * chunk_size
+        end = start + chunk_size if i < n_buckets - 1 else n
+        chunk = samples[start:end]
+        if chunk.size > 0:
+            result.append(float(np.sqrt(np.mean(np.square(chunk)) + 1e-12)))
+        else:
+            result.append(0.0)
+    return result
+
+
 class MultiSensorBuffer:
     # Maximum duration a pin can protect (mirrors Rust sidecar's hard cap).
     _PIN_MAX_DURATION_NS: int = 300_000_000_000  # 5 minutes
@@ -665,9 +713,11 @@ class MultiSensorBuffer:
         self,
         max_duration_seconds: float,
         timeline_discipline_policy: TimelineDisciplinePolicy | None = None,
+        late_frame_reanchor_stale_seconds: float = DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS,
     ) -> None:
         self.max_duration_seconds = max_duration_seconds
         self.timeline_discipline_policy = timeline_discipline_policy
+        self.late_frame_reanchor_stale_seconds = late_frame_reanchor_stale_seconds
         self._buffers: dict[str, SensorStreamBuffer] = {}
         self._lock = asyncio.Lock()
         self._pins: dict[str, int] = {}  # session_id → start_ns
@@ -979,6 +1029,7 @@ class MultiSensorBuffer:
                         sample_rate_hz=sample_rate_hz,
                         max_duration_seconds=self.max_duration_seconds,
                         timeline_discipline_policy=self.timeline_discipline_policy,
+                        late_frame_reanchor_stale_seconds=self.late_frame_reanchor_stale_seconds,
                     )
                     self._buffers[sensor_id] = buffer
                 # Pin horizon is captured once. Any pin acquired *during* the
@@ -1095,6 +1146,7 @@ class MultiSensorBuffer:
                         "start_time_ns": buffer_state.start_time_ns,
                         "end_time_ns": end_time_ns,
                         "reanchor_count": int(buffer.reanchor_count),
+                        "late_frames_dropped_count": int(buffer.late_frames_dropped_count),
                         "timeline_step_reanchor_count": int(buffer.timeline_step_reanchor_count),
                         "timeline_drift_slew_count": int(buffer.timeline_drift_slew_count),
                         "rate_mismatch_wipes": int(self._rate_mismatch_wipes.get(sensor_id, 0)),
@@ -1267,21 +1319,13 @@ class MultiSensorBuffer:
             buffer = self._buffers.get(sensor_id)
             if buffer is None:
                 return []
+            # _BufferState is published by whole-object replacement and its
+            # samples are never written in place, so this reference is a stable
+            # snapshot: the reduction can run outside the lock and off the loop.
             samples = buffer._state.samples
-            if samples.size < n_buckets:
-                return []
-            n = samples.size
-            chunk_size = max(1, n // n_buckets)
-            result: list[float] = []
-            for i in range(n_buckets):
-                start = i * chunk_size
-                end = start + chunk_size if i < n_buckets - 1 else n
-                chunk = samples[start:end]
-                if chunk.size > 0:
-                    result.append(float(np.sqrt(np.mean(np.square(chunk)) + 1e-12)))
-                else:
-                    result.append(0.0)
-            return result
+        if samples.size < n_buckets:
+            return []
+        return await asyncio.to_thread(_bucketed_rms_history, samples, n_buckets)
 
     async def summarize_sensors(self, sensor_ids: list[str], now_ns: int) -> dict[str, float | int | None]:
         async with self._lock:

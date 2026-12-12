@@ -21,6 +21,7 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
     migrate_retention_rules_for_birdnet_v3,
 )
 # --- end Field Mode W3-birdnet-cutover ---
+from minimappr.core.snippet_orphan_sweep import run_snippet_orphan_sweep
 from minimappr.effector_snapshot_retention import run_effector_snapshot_retention
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
@@ -117,6 +118,21 @@ def builtin_retention_rules(settings: Settings) -> list[RetentionRule]:
             ),
         ),
     ]
+
+
+def retention_tier_row_ttls_seconds(settings: Settings) -> dict[str, int]:
+    """Row age limit per retention tier (detections, observations, pings, artifacts).
+
+    Short is the default tier: its rows are lightweight metadata kept for
+    ``retention_detection_metadata_seconds`` while audio is pruned by the policy
+    pass. ``retention_short_seconds`` is that audio bucket, not a row TTL.
+    """
+    return {
+        "ephemeral": settings.retention_ephemeral_seconds,
+        "short": settings.retention_detection_metadata_seconds,
+        "long": settings.retention_long_seconds,
+        "experiment": settings.retention_experiment_seconds,
+    }
 
 
 def load_cleanup_policy(settings: Settings, policy_path: Path | None = None) -> CleanupPolicy:
@@ -234,14 +250,8 @@ class CleanupService:
         )
         retention_summary = await self._storage.cleanup_retention(
             now_ns=effective_now_ns,
-            tier_ttls_seconds={
-                # Detection rows are intentionally lightweight evidence.  Audio
-                # is pruned by the policy pass above; retain the metadata here.
-                "ephemeral": self._settings.retention_detection_metadata_seconds,
-                "short": self._settings.retention_detection_metadata_seconds,
-                "long": self._settings.retention_detection_metadata_seconds,
-                "experiment": self._settings.retention_detection_metadata_seconds,
-            },
+            dry_run=dry_run,
+            tier_ttls_seconds=retention_tier_row_ttls_seconds(self._settings),
             operational_ttls_seconds={
                 "bit_reports": self._settings.retention_bit_reports_seconds,
                 "pings": self._settings.retention_pings_seconds,
@@ -261,6 +271,15 @@ class CleanupService:
             for audio_path in audio_paths:
                 with contextlib.suppress(OSError):
                     Path(audio_path).unlink(missing_ok=True)
+        try:
+            snippet_orphan_summary = (
+                await run_snippet_orphan_sweep(
+                    settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
+                )
+            ).as_summary()
+        except Exception as exc:  # noqa: BLE001 - must not skip SQLite maintenance
+            logger.exception("snippet orphan sweep failed")
+            snippet_orphan_summary = {"error": f"{type(exc).__name__}: {exc}"}
         try:
             recording_objects_summary = await run_recording_objects_retention(
                 settings=self._settings, storage=self._storage, now_ns=effective_now_ns, dry_run=dry_run
@@ -290,6 +309,7 @@ class CleanupService:
             "partial_cleanup": partial_summary["summary"],
             "retention_cleanup": retention_summary,
             "transcripts_deleted": transcripts_deleted,
+            "snippet_orphan_sweep": snippet_orphan_summary,
             "recording_objects": recording_objects_summary,
             "effector_snapshots": effector_snapshot_summary,
             "sqlite_maintenance": maintenance_summary,
@@ -327,6 +347,8 @@ class CleanupService:
         ) = await asyncio.gather(
             _remove_tree_async(self._settings.snippet_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.speech_audio_dir, dry_run=dry_run),
+            # Also every calibration bundle: CalibrationPipeline promotes each
+            # into ``<large_artifact_dir>/<session_id>_calibration``.
             _remove_tree_async(self._settings.large_artifact_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.training_dataset_dir, dry_run=dry_run),
             _remove_tree_async(self._settings.ingest_spool_dir, dry_run=dry_run),

@@ -15,6 +15,7 @@ import contextlib
 from http import HTTPStatus
 import json
 import logging
+import time
 import urllib.parse
 from typing import Any, Awaitable, Callable
 
@@ -61,6 +62,11 @@ class LiveEventRelayClient:
         self.last_error: str | None = None
         # One warning per streak of 404s, re-armed by a successful handshake.
         self._warned_relay_not_served = False
+        # Per attempt, kept on the instance because ``_connect_and_consume``'s
+        # return value is lost when the stream raises after the handshake.
+        self._handshake_completed_this_attempt = False
+        self._handshake_monotonic_s: float | None = None
+        self._frame_received_after_handshake = False
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -87,9 +93,11 @@ class LiveEventRelayClient:
     async def _run_forever(self) -> None:
         reconnect_backoff_seconds = self._config.client_initial_reconnect_backoff_seconds
         while True:
-            hello_received = False
+            self._handshake_completed_this_attempt = False
+            self._handshake_monotonic_s = None
+            self._frame_received_after_handshake = False
             try:
-                hello_received = await self._connect_and_consume()
+                await self._connect_and_consume()
                 self.last_error = "ingest closed the live event stream"
             except asyncio.CancelledError:
                 raise
@@ -111,21 +119,32 @@ class LiveEventRelayClient:
                 self.last_error = f"{type(exc).__name__}: {exc}"
             finally:
                 self.connected = False
+            hello_received = self._handshake_completed_this_attempt
             if hello_received:
                 self._warned_relay_not_served = False
-                reconnect_backoff_seconds = self._config.client_initial_reconnect_backoff_seconds
             else:
                 self.failed_connection_attempt_count += 1
+            session_was_stable = hello_received and self._session_proved_stable()
+            if session_was_stable:
+                reconnect_backoff_seconds = self._config.client_initial_reconnect_backoff_seconds
             logger.debug(
                 "live event relay disconnected (%s); reconnecting in %.2fs",
                 self.last_error,
                 reconnect_backoff_seconds,
             )
             await asyncio.sleep(reconnect_backoff_seconds)
-            if not hello_received:
+            if not session_was_stable:
                 reconnect_backoff_seconds = min(
                     reconnect_backoff_seconds * 2, self._config.client_max_reconnect_backoff_seconds
                 )
+
+    def _session_proved_stable(self) -> bool:
+        if self._frame_received_after_handshake:
+            return True
+        if self._handshake_monotonic_s is None:
+            return False
+        session_seconds = time.monotonic() - self._handshake_monotonic_s
+        return session_seconds >= self._config.client_stable_session_min_seconds
 
     async def _connect_and_consume(self) -> bool:
         """Consume one connection; returns whether the stream handshake completed."""
@@ -163,8 +182,11 @@ class LiveEventRelayClient:
         self._cursor_sequence = int(hello["cursor_sequence"])
         self.connected = True
         self.successful_connection_count += 1
+        self._handshake_completed_this_attempt = True
+        self._handshake_monotonic_s = time.monotonic()
 
     async def _handle_frame(self, server_sent_event: ServerSentEvent) -> None:
+        self._frame_received_after_handshake = True
         if server_sent_event.event_name == RELAY_GAP_SSE_EVENT:
             missed = int(json.loads(server_sent_event.data).get("missed_event_count") or 0)
             self.missed_event_count += missed

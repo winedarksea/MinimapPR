@@ -32,6 +32,11 @@ pub struct ClassificationRequest {
 /// All owned data needed to run the compute phase (SRP-PHAT + render + publish)
 /// for a single manifest after the ingest (buffer-append) phase completes.
 pub(crate) struct ComputePayload {
+    /// The source manifest came from disk (disk-backed ingest), so result
+    /// manifests are persisted too. Kept apart from `manifest.raw_payload`,
+    /// which templates (deferred localizations, onset windows, clips) set to
+    /// the memory-path marker so only the original payload consumes the source.
+    pub(crate) persist_results_to_disk: bool,
     pub(crate) manifest: DspManifest,
     pub(crate) stream_key: String,
     pub(crate) channel_states: Vec<LocalizationChannelState>,

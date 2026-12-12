@@ -26,14 +26,16 @@ pub(super) fn resolve_buffer_start_time_ns(
     sample_rate_hz: u32,
     now_ns: u128,
 ) -> i128 {
+    // A zero packet time is an unset clock field, not the epoch (Python:
+    // `frame.toa_ns or frame.start_time_ns`), so it counts as missing.
+    let toa_ns = first_handle.toa_ns.filter(|toa_ns| *toa_ns > 0);
+    let tor_ns = first_handle.tor_ns.filter(|tor_ns| *tor_ns > 0);
+    let anchor_ns = toa_ns.unwrap_or_else(|| tor_ns.unwrap_or(now_ns as u64));
     decoded
         .start_time_ns
         .filter(|start_time_ns| *start_time_ns > 0)
-        .or_else(|| first_handle.toa_ns.map(i128::from))
+        .or_else(|| toa_ns.map(i128::from))
         .or_else(|| {
-            let anchor_ns = first_handle
-                .toa_ns
-                .unwrap_or_else(|| first_handle.tor_ns.unwrap_or(now_ns as u64));
             decoded.start_sample_index.map(|sample_index| {
                 sample_index_to_absolute_time_from_now_ns(
                     sample_index,
@@ -43,9 +45,6 @@ pub(super) fn resolve_buffer_start_time_ns(
             })
         })
         .or_else(|| {
-            let anchor_ns = first_handle
-                .toa_ns
-                .unwrap_or_else(|| first_handle.tor_ns.unwrap_or(now_ns as u64));
             first_handle.sample_index_start.map(|sample_index| {
                 sample_index_to_absolute_time_from_now_ns(
                     sample_index as i64,
@@ -54,7 +53,7 @@ pub(super) fn resolve_buffer_start_time_ns(
                 )
             })
         })
-        .or_else(|| first_handle.tor_ns.map(i128::from))
+        .or_else(|| tor_ns.map(i128::from))
         .unwrap_or(now_ns as i128)
 }
 

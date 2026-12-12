@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 #[path = "onset_clustering_launch_config_validation.rs"]
 mod onset_clustering_launch_config_validation;
-use onset_clustering_launch_config_validation::{ordering_errors, raw_field_errors};
+use onset_clustering_launch_config_validation::{
+    ordering_errors, raw_clustering_enabled, raw_field_errors,
+};
 
 /// Defaults equal the Python `Settings` `onset_*` defaults (config.py).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,14 +82,15 @@ impl OnsetClusteringLaunchArgs {
     }
 }
 
-/// A malformed or out-of-range value fails startup rather than silently
-/// running defaults or a policy nobody configured.
+/// A malformed or (with clustering enabled) out-of-range value fails startup
+/// rather than silently running defaults or a policy nobody configured.
 pub(crate) fn parse_onset_clustering_launch_config_json(
     raw: &str,
 ) -> Result<OnsetClusteringLaunchConfig, String> {
     let invalid = |detail: String| format!("invalid onset clustering config: {detail}");
     let raw_object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(raw).map_err(|error| invalid(error.to_string()))?;
+    let clustering_enabled = raw_clustering_enabled(&raw_object);
     let field_errors = raw_field_errors(&raw_object);
     if !field_errors.is_empty() {
         return Err(invalid(field_errors.join("; ")));
@@ -100,7 +103,12 @@ pub(crate) fn parse_onset_clustering_launch_config_json(
     else {
         return Err(invalid("config did not serialize to an object".to_string()));
     };
-    let ordering = ordering_errors(&complete);
+    // Like the field values, ordering only matters while clustering is on.
+    let ordering = if clustering_enabled {
+        ordering_errors(&complete)
+    } else {
+        Vec::new()
+    };
     if !ordering.is_empty() {
         return Err(invalid(ordering.join("; ")));
     }

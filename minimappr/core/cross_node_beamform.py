@@ -1,23 +1,22 @@
-"""Cross-node audio for classification (BEAMFORMED_RENDER_CONTRACT.md Phase 6).
+"""Cross-node audio geometry and late-fusion building blocks.
 
-Runs in the Python fusion node — the only place with node registry
-positions/orientations, sync grades, and the cross-node window machinery.
-For a localized event, eligible nodes each render a band-split DAS beam
-toward the source in their own local frame (with their own alias cutoff),
-each beam is classified independently, and per-label confidences are fused
-with **max + contributing-node evidence**. Noisy-OR fusion was rejected: it
-inflates correlated observations of the same source. Incoherent audio
-summation was rejected (blends noise floors/reverb) and coherent summation
-is rejected on physics (inter-node phase is not usable at these baselines).
+``world_to_node_local`` is live: object rendering and listener-frame
+trajectories use it to put a site-frame source into a node's mic frame.
 
-Degradation ladder: multi-node late fusion → single-node band-split beam →
-omni.
+The rest (node selection, per-node band-split beams, max-with-evidence label
+fusion) is the BEAMFORMED_RENDER_CONTRACT Phase 6 design for classifying one
+event on several nodes. It is NOT wired into the fusion pipeline: no
+production path classifies across nodes, so the live degradation ladder is
+single-node band-split beam -> omni. The orchestrator and its
+``cross_node_beam_*`` settings were removed because nothing called them.
+Design notes kept for whoever wires it: noisy-OR fusion inflates correlated
+observations of one source; incoherent summation blends noise floors and
+reverb; coherent summation fails on physics at these baselines.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable
 
 import numpy as np
 
@@ -47,16 +46,12 @@ def position_source_trusted(position_source: str | None) -> bool:
 
 @dataclass(slots=True)
 class CrossNodeBeamConfig:
-    enabled: bool = False
     # Generous: 1/r² ranking keeps far nodes from winning anyway.
     max_range_m: float = 75.0
     # Caps classifier-subprocess cost per event.
     max_nodes: int = 3
     sound_speed_mps: float = LEGACY_FIXED_SOUND_SPEED_MPS
     render_config: BandSplitRenderConfig = field(default_factory=BandSplitRenderConfig)
-    # "beamformed" (default) runs multi-node band-split late fusion; "nearest_node_omni"
-    # classifies only the nearest node's raw omni mix (no beam, no late fusion).
-    classification_audio_source: str = "beamformed"
 
 
 @dataclass(slots=True)
@@ -217,74 +212,6 @@ def fuse_label_scores(
     )
 
 
-class CrossNodeBeamformer:
-    """Select nodes, render per-node beams, classify each, and fuse labels."""
-
-    def __init__(self, config: CrossNodeBeamConfig | None = None) -> None:
-        self.config = config or CrossNodeBeamConfig()
-
-    async def classify_across_nodes(
-        self,
-        *,
-        candidates: list[NodeAudioCandidate],
-        source_position_m: tuple[float, float, float],
-        classify_fn: Callable[[np.ndarray, int], Awaitable[dict[str, float]]],
-    ) -> dict[str, Any] | None:
-        """Full pipeline; returns None when no node is eligible (caller falls
-        back to the single-node beam / omni rungs of the degradation ladder)."""
-        if not self.config.enabled:
-            return None
-        selected = select_nodes(candidates, source_position_m, self.config)
-        if not selected:
-            return None
-        if self.config.classification_audio_source == "nearest_node_omni":
-            # Distance ranking already applied by select_nodes; take the nearest.
-            nearest_candidate = selected[0][0]
-            mix = omni_mix(nearest_candidate)
-            if mix.size == 0:
-                return None
-            scores = await classify_fn(mix, nearest_candidate.sample_rate_hz)
-            fused = fuse_label_scores({nearest_candidate.node_id: scores})
-            if fused is None:
-                return None
-            return {
-                "label": fused.label,
-                "confidence": fused.confidence,
-                "fusion_method": "nearest_node_omni",
-                "best_node_id": nearest_candidate.node_id,
-                "contributing_node_ids": [nearest_candidate.node_id],
-                "per_node_confidence": fused.per_node_confidence,
-                "canonical_beam": mix,
-                "canonical_alias_cutoff_hz": None,
-                "node_count": 1,
-            }
-        renders: dict[str, NodeBeamRender] = {}
-        per_node_scores: dict[str, dict[str, float]] = {}
-        for candidate, _distance in selected:
-            render = render_node_beam(candidate, source_position_m, self.config)
-            if render.samples.size == 0:
-                continue
-            renders[candidate.node_id] = render
-            per_node_scores[candidate.node_id] = await classify_fn(
-                render.samples, candidate.sample_rate_hz
-            )
-        fused = fuse_label_scores(per_node_scores)
-        if fused is None:
-            return None
-        best_render = renders[fused.best_node_id]
-        return {
-            "label": fused.label,
-            "confidence": fused.confidence,
-            "fusion_method": "max_late_fusion",
-            "best_node_id": fused.best_node_id,
-            "contributing_node_ids": fused.contributing_node_ids,
-            "per_node_confidence": fused.per_node_confidence,
-            "canonical_beam": best_render.samples,
-            "canonical_alias_cutoff_hz": best_render.alias_cutoff_hz,
-            "node_count": len(per_node_scores),
-        }
-
-
 def eligible_distance_rank_weight(distance_m: float) -> float:
     """1/r² SNR proxy used for ranking (reuses the amplitude-range model)."""
     return 1.0 / max(distance_m, 1.0) ** 2
@@ -292,7 +219,6 @@ def eligible_distance_rank_weight(distance_m: float) -> float:
 
 __all__ = [
     "CrossNodeBeamConfig",
-    "CrossNodeBeamformer",
     "FusedLabelResult",
     "NodeAudioCandidate",
     "NodeBeamRender",

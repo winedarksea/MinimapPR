@@ -46,6 +46,7 @@ from minimappr.recording_render.object_trajectory_files import (
     load_object_trajectory_document,
     trajectory_csv_text,
 )
+from minimappr.recording_render.raw_store_audio_source import resolve_raw_store_node_id
 from minimappr.recording_render.rerender_seam import resolve_recording_rerender_handler
 from minimappr.recording_render.session_manifest import (
     SessionManifest,
@@ -268,6 +269,10 @@ async def recordings_rerender(session_id: str, request: Request, body: _Rerender
         raise HTTPException(status_code=409, detail=f"raw store unreadable: {exc}") from exc
     if not node_ids:
         raise HTTPException(status_code=409, detail="raw store holds no node audio")
+    try:
+        resolve_raw_store_node_id(record.raw_store_path, record.stream_key)
+    except RawStoreReadError as exc:
+        raise HTTPException(status_code=409, detail=f"raw store has no listener audio: {exc}") from exc
 
     config = state.settings.object_recording_config()
     export_formats = _requested_rerender_formats(body.formats, config.export_formats)
@@ -344,6 +349,9 @@ def _rerender_jobs(state) -> dict:
 async def _run_rerender_job(state, record: CaptureSessionRecord, render_request: RecordingRenderRequest, handler) -> None:
     try:
         result = await handler(render_request)
+        # The visual is drawn from the trajectory files the re-render just replaced: drop the cached
+        # one so the next ``visual`` download renders it again from the new manifest.
+        record.visual_path = None
         await persist_render_result(state.storage, record, result)
     except Exception as exc:  # the job must always leave a terminal status behind
         logger.exception("re-render of %s failed", render_request.session_id)

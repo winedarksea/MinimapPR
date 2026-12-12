@@ -81,6 +81,7 @@ from minimappr.recording_render.session_render_inputs import (
     listener_trajectories,
     load_other_raw_store_nodes,
     render_node_inputs,
+    site_points_for_tracks,
 )
 from minimappr.recording_render.sidecar_render_client import SidecarRenderClientMixin
 from minimappr.recording_render.trajectories import SourceTrajectoryProvider
@@ -236,10 +237,15 @@ class IamfPipeline(SidecarRenderClientMixin):
         )
         for note in trajectory_result.notes:
             logger.info("[%s] trajectories: %s", request.session_id[:8], note)
+        site_points_by_track_id = await site_points_for_tracks(
+            self._db, trajectory_result.trajectories,
+            start_time_ns=request.start_time_ns, end_time_ns=request.end_time_ns,
+        )
         return await render_object_recording(
             request, listener=listener, other_nodes=other_nodes, trajectory_result=trajectory_result,
             exports_dir=exports_dir, scratch_dir=request.work_dir / RENDER_SCRATCH_DIRECTORY_NAME,
-            settings=self._render_settings, sidecar_url=self._sidecar_url, **previous,
+            settings=self._render_settings, sidecar_url=self._sidecar_url,
+            site_points_by_track_id=site_points_by_track_id, **previous,
         )
 
     async def _previous_manifest(self, session_id: str) -> tuple[SessionManifest | None, Path | None]:
@@ -264,7 +270,7 @@ class IamfPipeline(SidecarRenderClientMixin):
             bed_full = await loop.run_in_executor(None, _resample, bed_full, capture_rate_hz, OUTPUT_RATE_HZ)
         bed_full = _normalize_channels_for_encode(bed_full)
         ambix_path = work_dir / "ambix.wav"
-        _write_wav(ambix_path, bed_full, OUTPUT_RATE_HZ)
+        await asyncio.to_thread(_write_wav, ambix_path, bed_full, OUTPUT_RATE_HZ)
         if record.video_path and record.video_path.exists():
             youtube_path = work_dir / "youtube_export.mp4"
             await _ambix_aac_mux(record.video_path, ambix_path, youtube_path, offset_s=0.0)

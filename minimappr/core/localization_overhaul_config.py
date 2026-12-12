@@ -50,6 +50,12 @@ DEFAULT_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS = 30.0
 # frame back on the old timeline is jitter and cancels it.
 DEFAULT_LOCALIZATION_TIMELINE_STEP_REANCHOR_ENABLED = True
 DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES = 3
+# Seconds of consecutive time-placed audio older than a whole sensor buffer
+# before it is treated as a backward wall-clock step (buffer re-anchored)
+# rather than late stragglers (dropped, buffer kept). A duration, not a frame
+# count, so it means the same at every frame size. Mirrored in
+# minimappr-core `DEFAULT_LATE_FRAME_REANCHOR_STALE_SECONDS`.
+DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS = 0.5
 DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION = 0.5
 # Plan 4F: time each node's buffer on its fitted packet-clock rate (the slew
 # stays as the safety net). On since the 4K drift gate: 20 ppm cross-node lag
@@ -146,6 +152,7 @@ RUST_FORWARDED_LOCALIZATION_SETTING_KEYS: tuple[str, ...] = (
     "localization_timestamp_step_recovery_holdoff_seconds",
     "localization_timeline_step_reanchor_enabled",
     "localization_timestamp_step_confirm_frames",
+    "localization_late_frame_reanchor_stale_seconds",
     "localization_timeline_drift_slew_fraction",
     "localization_timeline_rate_fit_enabled",
     "localization_trigger_noise_floor_relative_enabled",
@@ -210,6 +217,7 @@ def localization_overhaul_setting_errors(settings) -> list[str]:
         "localization_cross_node_max_timeline_residual_seconds",
         "localization_clock_unknown_uncertainty_seconds",
         "localization_timestamp_step_threshold_seconds",
+        "localization_late_frame_reanchor_stale_seconds",
         "localization_sensor_registry_stale_seconds",
         "sidecar_geometry_push_estimate_move_threshold_m",
         "sidecar_geometry_reconcile_interval_seconds",

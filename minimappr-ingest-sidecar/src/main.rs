@@ -7,6 +7,7 @@ use minimappr_core::{
 mod attribution_oracle;
 mod capture_route_guard;
 mod birdnet_render;
+mod blocking_endpoint;
 mod classifier_helper;
 // Use-case plan 0A: classifier helper protocol v2 wire shape.
 mod classifier_helper_protocol;
@@ -17,6 +18,7 @@ mod detector_family_config;
 // Use-case plan 0A (2B extends): `detector-family-oracle` subcommand.
 mod detector_family_oracle;
 mod diagnostics;
+mod dsp_compute_queue_bound;
 mod dsp_detection_funnel_counters;
 mod dsp_events;
 mod dsp_geometry_config;
@@ -197,6 +199,15 @@ struct Args {
     )]
     max_dsp_sse_clients: usize,
 
+    /// Byte bound of the DSP SSE replay ring (also bounded to
+    /// `DSP_EVENT_REPLAY_CAPACITY` events); oldest events are evicted first.
+    #[arg(
+        long,
+        env = "MINIMAPPR_SIDECAR_DSP_EVENT_REPLAY_MAX_BYTES",
+        default_value_t = dsp_events::DEFAULT_DSP_EVENT_REPLAY_MAX_BYTES
+    )]
+    dsp_event_replay_max_bytes: usize,
+
     #[arg(
         long,
         env = "MINIMAPPR_SIDECAR_DERIVED_CACHE_BUDGET_BYTES",
@@ -265,6 +276,15 @@ struct Args {
 
     #[arg(long, env = "MINIMAPPR_DSP_PENDING_BATCH_SIZE", default_value_t = 128)]
     dsp_pending_batch_size: usize,
+
+    /// Compute payloads queued on the DSP pool before new ones are dropped
+    /// (counted as `compute_queue_full_drops` in diagnostics).
+    #[arg(
+        long,
+        env = "MINIMAPPR_DSP_MAX_QUEUED_COMPUTE_PAYLOADS",
+        default_value_t = dsp_compute_queue_bound::DEFAULT_MAX_QUEUED_COMPUTE_PAYLOADS
+    )]
+    dsp_max_queued_compute_payloads: usize,
 
     #[arg(
         long,
@@ -1029,7 +1049,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         DSP_EVENT_CHANNEL_CAPACITY,
         DSP_EVENT_REPLAY_CAPACITY,
         DSP_RESULTS_RECENT_CAPACITY,
-    );
+    )
+    .with_replay_max_bytes(args.dsp_event_replay_max_bytes);
     let mut dsp_worker_handle = None;
     let mut classification_worker_handle = None;
 
@@ -1105,6 +1126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 classifier_render_min_interval_seconds,
                 max_buffer_seconds: max_sensor_buffer_seconds,
                 pending_manifest_batch_size: args.dsp_pending_batch_size,
+                max_queued_compute_payloads: args.dsp_max_queued_compute_payloads,
                 skip_stale_manifests_for_live_buffer: args.dsp_skip_stale_manifests,
                 consumed_manifest_retention_max_files: args
                     .dsp_consumed_manifest_retention_max_files,
@@ -2067,6 +2089,11 @@ struct AmbisonicsRenderPathResponse {
 }
 
 async fn render_mvdr_endpoint(Json(request): Json<MvdrRequest>) -> Response {
+    blocking_endpoint::respond_from_blocking("MVDR render", move || render_mvdr_blocking(request))
+        .await
+}
+
+fn render_mvdr_blocking(request: MvdrRequest) -> Response {
     let waypoints = request
         .trajectory
         .into_iter()
@@ -2100,6 +2127,13 @@ async fn render_mvdr_endpoint(Json(request): Json<MvdrRequest>) -> Response {
 }
 
 async fn render_mvdr_file_endpoint(Json(request): Json<MvdrFileRequest>) -> Response {
+    blocking_endpoint::respond_from_blocking("MVDR file render", move || {
+        render_mvdr_file_blocking(request)
+    })
+    .await
+}
+
+fn render_mvdr_file_blocking(request: MvdrFileRequest) -> Response {
     let (channels, sample_rate_hz) = match read_wav_any_channels_f32(&request.input_wav_path) {
         Ok(value) => value,
         Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
@@ -2148,6 +2182,13 @@ async fn render_mvdr_file_endpoint(Json(request): Json<MvdrFileRequest>) -> Resp
 }
 
 async fn render_ambisonics_endpoint(Json(request): Json<AmbisonicsRenderPathRequest>) -> Response {
+    blocking_endpoint::respond_from_blocking("ambisonics render", move || {
+        render_ambisonics_blocking(request)
+    })
+    .await
+}
+
+fn render_ambisonics_blocking(request: AmbisonicsRenderPathRequest) -> Response {
     let profile = request.profile.unwrap_or_else(|| "linear_v1".to_string());
     let profile_config = match AmbisonicsProfile::from_name(&profile) {
         Ok(profile_config) => profile_config,
@@ -2236,18 +2277,23 @@ async fn encode_iamf(Json(request): Json<IamfEncodeRequest>) -> Response {
     if let Err(error) = validate_iamf_encode_request(&request).await {
         return (StatusCode::BAD_REQUEST, error).into_response();
     }
-    match encode_iamf_with_rust_writer(&request).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
-            bytes,
-        )
-            .into_response(),
-        Err(error) => (StatusCode::BAD_GATEWAY, error).into_response(),
-    }
+    blocking_endpoint::respond_from_blocking("IAMF encode", move || {
+        match encode_iamf_with_rust_writer(&request) {
+            Ok(bytes) => (
+                StatusCode::OK,
+                [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+                bytes,
+            )
+                .into_response(),
+            Err(error) => (StatusCode::BAD_GATEWAY, error).into_response(),
+        }
+    })
+    .await
 }
 
-async fn encode_iamf_with_rust_writer(request: &IamfEncodeRequest) -> Result<Vec<u8>, String> {
+/// Synchronous (WAV reads, frame split, OBU writes, file I/O): run it on
+/// the blocking pool.
+fn encode_iamf_with_rust_writer(request: &IamfEncodeRequest) -> Result<Vec<u8>, String> {
     let _bitrate_per_channel_bps = request.bitrate_per_channel_bps.unwrap_or(128_000);
     let bed = read_wav_channels_f32(&request.bed_wav_path, 4)?;
     let object_track = match &request.object_wav_path {
@@ -2255,8 +2301,7 @@ async fn encode_iamf_with_rust_writer(request: &IamfEncodeRequest) -> Result<Vec
         None => None,
     };
 
-    let positions_payload = tokio::fs::read_to_string(&request.positions_json_path)
-        .await
+    let positions_payload = std::fs::read_to_string(&request.positions_json_path)
         .map_err(|error| {
             format!(
                 "failed to read positions_json_path {}: {error}",
@@ -2324,8 +2369,7 @@ async fn encode_iamf_with_rust_writer(request: &IamfEncodeRequest) -> Result<Vec
         bitstream.extend(writer.write_temporal_unit(&bed_unit, &object_unit, &positions));
     }
 
-    tokio::fs::write(&request.output_iamf_path, &bitstream)
-        .await
+    std::fs::write(&request.output_iamf_path, &bitstream)
         .map_err(|error| {
             format!(
                 "failed to write IAMF output {}: {error}",
@@ -2681,7 +2725,7 @@ mod tests {
             bitrate_per_channel_bps: Some(128_000),
         };
 
-        let bytes = encode_iamf_with_rust_writer(&request).await.unwrap();
+        let bytes = encode_iamf_with_rust_writer(&request).unwrap();
 
         assert!(!bytes.is_empty());
         assert_eq!(bytes, std::fs::read(output).unwrap());

@@ -61,48 +61,6 @@ def promote_ambisonics_only_artifacts(
         record.youtube_path = final_mp4
 
 
-def promote_full_render_artifacts(
-    record: CaptureSessionRecord,
-    artifacts_dir: Path,
-    *,
-    iamf_path: Path,
-    ambix_path: Path,
-    object_path: Path | None,
-    positions_path: Path,
-) -> None:
-    """Move IAMF, AmbiX, object slot, visual, positions and MP4 outputs."""
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
-
-    final_iamf = artifacts_dir / f"{record.session_id}_audio.iamf"
-    iamf_path.replace(final_iamf)
-    record.iamf_path = final_iamf
-
-    final_ambix = artifacts_dir / f"{record.session_id}_ambix.wav"
-    if ambix_path.exists():
-        ambix_path.replace(final_ambix)
-        record.ambix_path = final_ambix
-
-    if object_path is not None and object_path.exists():
-        final_object = artifacts_dir / f"{record.session_id}_object.wav"
-        object_path.replace(final_object)
-        record.object_path = final_object
-
-    if record.visual_path and record.visual_path.exists():
-        final_visual = artifacts_dir / f"{record.session_id}_visual.mp4"
-        record.visual_path.replace(final_visual)
-        record.visual_path = final_visual
-
-    if positions_path.exists():
-        final_positions = artifacts_dir / f"{record.session_id}_object_positions.json"
-        positions_path.replace(final_positions)
-        record.positions_path = final_positions
-
-    if record.youtube_path and record.youtube_path.exists():
-        final_mp4 = artifacts_dir / f"{record.session_id}_youtube.mp4"
-        record.youtube_path.replace(final_mp4)
-        record.youtube_path = final_mp4
-
-
 async def register_session_artifact(
     db_storage: Any,  # minimappr.storage.db.Storage
     record: CaptureSessionRecord,

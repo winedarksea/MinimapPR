@@ -21,6 +21,8 @@ use crate::dsp_sensor_polarity_monitor::{SensorPolarityCheckConfig, SharedSensor
 #[derive(Debug, Default)]
 pub struct IngestDiagnostics {
     overload_rejections: AtomicU64,
+    /// Payloads refused by `ComputeQueueBound` (DSP pool queue full).
+    compute_queue_full_drops: AtomicU64,
     queue_wait_sum_ms: AtomicU64,
     queue_wait_count: AtomicU64,
     queue_wait_max_ms: AtomicU64,
@@ -39,6 +41,9 @@ pub struct IngestDiagnostics {
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct IngestDiagnosticsSnapshot {
     pub overload_rejections: u64,
+    /// Compute payloads dropped because the DSP pool queue was full
+    /// (`--dsp-max-queued-compute-payloads`): lost solves/renders.
+    pub compute_queue_full_drops: u64,
     /// Frames the DSP worker dequeued for processing — the Rust analog of
     /// Python's `FusionMetrics.frames_accepted`.
     pub frames_received: u64,
@@ -89,6 +94,11 @@ impl IngestDiagnostics {
         self.overload_rejections.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Returns the running total so the caller can rate-limit its warning.
+    pub fn record_compute_queue_full_drop(&self) -> u64 {
+        self.compute_queue_full_drops.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     /// Time from HTTP arrival (`received_ns` on the journal handle) to the DSP
     /// worker dequeuing the manifest for processing.
     pub fn record_queue_wait_ms(&self, wait_ms: u64) {
@@ -117,6 +127,7 @@ impl IngestDiagnostics {
         let processing_count = self.processing_count.load(Ordering::Relaxed);
         IngestDiagnosticsSnapshot {
             overload_rejections: self.overload_rejections.load(Ordering::Relaxed),
+            compute_queue_full_drops: self.compute_queue_full_drops.load(Ordering::Relaxed),
             frames_received: queue_wait_count,
             frames_processed: processing_count,
             queue_wait_avg_ms: avg_ms(queue_wait_sum, queue_wait_count),

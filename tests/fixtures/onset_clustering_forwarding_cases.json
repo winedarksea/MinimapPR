@@ -1,5 +1,5 @@
 {
- "description": "Onset clustering Settings -> sidecar forwarding parity (plan 1C). 'cases': Settings overrides and the exact dict Python forwards in MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON; the sidecar must parse it and serialize back the same values. 'invalid_cases' / 'valid_boundary_cases': one field of the default forwarded dict replaced; both languages must reject / accept.",
+ "description": "Onset clustering Settings -> sidecar forwarding parity (plan 1C). 'cases': Settings overrides and the exact dict Python forwards in MINIMAPPR_ONSET_CLUSTERING_CONFIG_JSON; the sidecar must parse it and serialize back the same values. 'invalid_cases' / 'valid_boundary_cases': one field of the default forwarded dict replaced; both languages must reject / accept. 'invalid_cases' apply with enabled=true. 'disabled_accepted_cases': out-of-range values (one field of the default dict, enabled=false) both languages must accept, because values are only validated while clustering is enabled (Settings leaves some of them unchecked, e.g. a negative level_consistency_margin_db).",
  "rust_only_keys": [
   "correlation_band_max_hz"
  ],
@@ -495,6 +495,32 @@
   {
    "field": "hop_seconds",
    "value": 1
+  }
+ ],
+ "disabled_accepted_cases": [
+  {
+   "field": "frame_max_intra_node_weight_share",
+   "value": 0.0
+  },
+  {
+   "field": "analysis_post_trigger_seconds",
+   "value": 0.0
+  },
+  {
+   "field": "cluster_min_weight_fraction",
+   "value": 1.5
+  },
+  {
+   "field": "srp_peak_min_relative_height",
+   "value": 2.0
+  },
+  {
+   "field": "band_min_hz",
+   "value": 20000.0
+  },
+  {
+   "field": "level_consistency_margin_db",
+   "value": -1.0
   }
  ]
 }

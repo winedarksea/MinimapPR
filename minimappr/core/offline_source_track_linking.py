@@ -262,7 +262,10 @@ def _finalise_track(state: _TrackState, node_id: str, timeline: BandSnrTimeline,
     detections = state.detections
     onset_times = sorted({time_ns for detection in detections for time_ns in detection.onset_times_ns})
     reasons = []
-    if len(detections) < config.min_detection_count and len(onset_times) < config.single_span_min_onset_count:
+    # Persistence is across spans: an absorbed duplicate-lobe cluster adds a
+    # detection in the same span, so counting detections would confirm one span.
+    span_count = len({detection.span_index for detection in detections})
+    if span_count < config.min_detection_count and len(onset_times) < config.single_span_min_onset_count:
         reasons.append(REJECTION_INSUFFICIENT_DETECTIONS)
     if len(onset_times) < config.min_onset_count:
         reasons.append(REJECTION_INSUFFICIENT_ONSETS)

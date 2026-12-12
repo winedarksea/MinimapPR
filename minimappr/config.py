@@ -65,11 +65,6 @@ _config_logger = logging.getLogger(__name__)
 DEFAULT_RULES_CONFIG_PATH = Path("data/rules.json")
 DEFAULT_BIRDNET_HYBRID_RULES_CONFIG_PATH = Path("data/rules_birdnet_hybrid_production.json")
 
-# Shared by the dataclass default and the from_env() fallback: those two had
-# drifted, and from_env() always wins in a real deployment.
-DEFAULT_STT_MAX_UTTERANCE_SECONDS = 27.0
-
-
 def _env_bool(key: str, default: bool) -> bool:
     raw = os.getenv(key)
     if raw is None:
@@ -384,6 +379,7 @@ class LocalizationConfig:
     localization_max_reportable_gdop: float = 0.0
     classification_window_seconds: float = 30.0
     localization_band_min_hz: float = 0.0
+    localization_skip_window_highpass_when_ingest_highpassed: bool = False
     localization_band_max_hz: float = 0.0
     localization_cross_node_band_max_hz: float = 11_000.0
     localization_cross_node_window_taper_fraction: float = 0.2
@@ -1046,6 +1042,11 @@ class Settings:
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
     ingest_request_timeout_seconds: float = 5.0
+    # How long a retransmitted frame waits for its still-in-flight original
+    # before answering 503 (never acked until the original commits). Must be
+    # below ingest_request_timeout_seconds so this wait, not the route's
+    # wait_for, decides the outcome.
+    ingest_retransmit_in_flight_wait_seconds: float = 2.0
     # How often a split ``process_role=ingest`` process re-reads operator node
     # overrides (orientation, sensor offsets, position) from the shared DB, so a
     # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
@@ -1136,6 +1137,11 @@ class Settings:
     # PHAT-beta (a tone's few bins outweigh the band's noise-only bins); see
     # core/localization_band_policy.py for the evidence.
     localization_band_min_hz: float = 50.0
+    # Skip the per-window band-floor high-pass for a node whose ingest chain
+    # already high-passes at or above it (saves a filter pass per window).
+    # Off by default: the second pass sharpens the roll-off, so skipping it
+    # moves solves slightly (golden tetra scenes: <=0.006 us TDOA, <=3 mm).
+    localization_skip_window_highpass_when_ingest_highpassed: bool = False
     localization_band_max_hz: float = 0.0
     localization_cross_node_band_max_hz: float = 11_000.0
     localization_cross_node_window_taper_fraction: float = 0.2
@@ -1179,7 +1185,6 @@ class Settings:
     # cross-node pairs, so it retains the normal per-node behavior.
     localization_cross_node_tdoa_enabled: bool = True
     localization_cross_node_max_tau_seconds: float = 0.35
-    localization_cross_node_max_baseline_m: float = 150.0
     localization_cross_node_admission_enabled: bool = False
     localization_cross_node_relative_energy_floor: float = 0.25
     localization_cross_node_max_extra_sensors: int = 4
@@ -1231,8 +1236,7 @@ class Settings:
     #   "omni"              — raw loudest-mic / reporting-node omni window
     #   "nearest_node_omni" — raw omni of the sensor/node nearest the localized
     #                         source (falls back to loudest-mic omni when
-    #                         localization confidence is below the threshold);
-    #                         disables cross-node beamformed late fusion.
+    #                         localization confidence is below the threshold).
     classification_audio_source: str = "beamformed"
     # Minimum localization confidence for nearest_node_omni sensor selection.
     # Previously hardcoded 0.20 in the Rust dsp_worker; now configurable both sides.
@@ -1297,14 +1301,6 @@ class Settings:
     stt_model_id: str = "onnx-community/moonshine-base-ONNX"
     stt_model_cache_dir: Path = Path("data/models/huggingface")
     stt_trigger_min_confidence: float = 0.5
-    stt_pre_roll_seconds: float = 3.0
-    stt_hangover_seconds: float = 2.0
-    # 3s pre-roll + 27s utterance + 2s hangover == the 32s sensor ring buffer.
-    # The clamp below still guards operator overrides, but shipping 30.0 here
-    # meant every boot logged a WARNING and silently clamped to this value.
-    # Settings is slots=True, so from_env() cannot read this default off the
-    # class — both spellings must reference the shared constant.
-    stt_max_utterance_seconds: float = DEFAULT_STT_MAX_UTTERANCE_SECONDS
     speech_audio_dir: Path = Path("data/speech")
     transcript_retention_seconds: float = 604_800.0
     omni_scan_enabled: bool = True
@@ -1781,11 +1777,6 @@ class Settings:
     fusion_offline_replay_mode: bool = False
     sensor_energy_threshold_multiplier: float = 0.45
     fallback_localization_confidence: float = 0.25
-    # Cross-node audio for classification (BEAMFORMED_RENDER_CONTRACT Phase 6).
-    # Off by default: each event's extra classifier invocations cost real CPU.
-    cross_node_beam_enabled: bool = False
-    cross_node_beam_max_range_m: float = 75.0
-    cross_node_beam_max_nodes: int = 3
     reporting_window_seconds: float = 30.0
     # Scope of the omni→localized suppression check: "site" consults detections
     # from every node in the reporting window; "node" keeps the legacy per-node
@@ -1847,7 +1838,12 @@ class Settings:
     event_stale_seconds: float = 30.0
     retention_ephemeral_seconds: int = 900
     retention_short_seconds: int = 86_400
-    retention_long_seconds: int = 2_592_000
+    # Housekeeping drops detection/observation/ping/artifact rows of each tier at
+    # its key's age (cleanup_service): ephemeral (zone-suppressed) and experiment
+    # rows early, short rows at retention_detection_metadata_seconds. The long
+    # tier (high-confidence security) must outlive short rows, so its default
+    # equals the metadata age and validation rejects a shorter one.
+    retention_long_seconds: int = 63_072_000
     retention_experiment_seconds: int = 21_600
     retention_bit_reports_seconds: int = 604_800
     retention_pings_seconds: int = 86_400
@@ -1962,6 +1958,9 @@ class Settings:
     )
     localization_timestamp_step_confirm_frames: int = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES
+    )
+    localization_late_frame_reanchor_stale_seconds: float = (
+        overhaul_defaults.DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
     )
     localization_timeline_drift_slew_fraction: float = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION
@@ -2169,6 +2168,7 @@ class Settings:
     object_recording_rendered_retention_days: float = (
         object_recording_defaults.DEFAULT_OBJECT_RECORDING_RENDERED_RETENTION_DAYS
     )
+    calibration_bundle_retention_days: float = object_recording_defaults.DEFAULT_CALIBRATION_BUNDLE_RETENTION_DAYS
     object_extraction_stft_size: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_STFT_SIZE
     object_extraction_stft_hop: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_STFT_HOP
     object_extraction_diagonal_loading: float = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_DIAGONAL_LOADING
@@ -2278,6 +2278,14 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
             raise ValueError("MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS must be > 0")
+        if not (
+            math.isfinite(self.ingest_retransmit_in_flight_wait_seconds)
+            and 0.0 < self.ingest_retransmit_in_flight_wait_seconds < self.ingest_request_timeout_seconds
+        ):
+            raise ValueError(
+                "MINIMAPPR_INGEST_RETRANSMIT_IN_FLIGHT_WAIT_SECONDS must be > 0 and below "
+                "MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS (the wait must end before the route times out)"
+            )
         if not math.isfinite(self.node_override_sync_interval_seconds) or self.node_override_sync_interval_seconds < 0.0:
             raise ValueError("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS must be a finite value >= 0")
         if not self.ingest_base_url:
@@ -2536,12 +2544,6 @@ class Settings:
             raise ValueError("MINIMAPPR_STT_TRIGGER_MIN_CONFIDENCE must be in [0, 1]")
         if not self.stt_model_id.strip():
             raise ValueError("MINIMAPPR_STT_MODEL_ID must not be empty")
-        if self.stt_pre_roll_seconds < 0.0:
-            raise ValueError("MINIMAPPR_STT_PRE_ROLL_SECONDS must be >= 0")
-        if self.stt_hangover_seconds < 0.0:
-            raise ValueError("MINIMAPPR_STT_HANGOVER_SECONDS must be >= 0")
-        if self.stt_max_utterance_seconds <= 0.0:
-            raise ValueError("MINIMAPPR_STT_MAX_UTTERANCE_SECONDS must be > 0")
         if self.transcript_retention_seconds <= 0.0:
             raise ValueError("MINIMAPPR_TRANSCRIPT_RETENTION_SECONDS must be > 0")
         for field_name in (
@@ -2577,29 +2579,6 @@ class Settings:
             raise ValueError(
                 "MINIMAPPR_T3T4_HYSTERESIS_LO_RATIO must be in [1, MINIMAPPR_T3T4_HYSTERESIS_HI_RATIO]"
             )
-        # An utterance capture needs pre-roll + utterance + hangover of audio to
-        # still be resident in the ring buffers when it closes. Clamp rather
-        # than raise, so an operator who widens one of these gets a working
-        # capture and a warning instead of a refused start. The shipped
-        # defaults sum to exactly max_sensor_buffer_seconds, so this never
-        # fires unless something was overridden.
-        stt_span = self.stt_pre_roll_seconds + self.stt_max_utterance_seconds + self.stt_hangover_seconds
-        if self.stt_enabled and stt_span > self.max_sensor_buffer_seconds:
-            clamped = max(
-                1.0,
-                self.max_sensor_buffer_seconds
-                - self.stt_pre_roll_seconds
-                - self.stt_hangover_seconds,
-            )
-            logging.getLogger(__name__).warning(
-                "STT pre_roll+max_utterance+hangover (%.1fs) exceeds max_sensor_buffer_seconds "
-                "(%.1fs); clamping stt_max_utterance_seconds %.1f -> %.1f",
-                stt_span,
-                self.max_sensor_buffer_seconds,
-                self.stt_max_utterance_seconds,
-                clamped,
-            )
-            self.stt_max_utterance_seconds = clamped
         for field_name in (
             "fusion_event_queue_size",
             "fusion_localization_queue_size",
@@ -2638,10 +2617,6 @@ class Settings:
             raise ValueError("MINIMAPPR_FALLBACK_LOCALIZATION_CONFIDENCE must be in [0,1]")
         if self.reporting_window_seconds <= 0.0:
             raise ValueError("MINIMAPPR_REPORTING_WINDOW_SECONDS must be > 0")
-        if self.cross_node_beam_max_range_m <= 0.0:
-            raise ValueError("MINIMAPPR_CROSS_NODE_BEAM_MAX_RANGE_M must be > 0")
-        if self.cross_node_beam_max_nodes < 1:
-            raise ValueError("MINIMAPPR_CROSS_NODE_BEAM_MAX_NODES must be >= 1")
         self.omni_suppression_scope = self.omni_suppression_scope.strip().lower()
         if self.omni_suppression_scope not in {"site", "node"}:
             raise ValueError("MINIMAPPR_OMNI_SUPPRESSION_SCOPE must be 'site' or 'node'")
@@ -2905,6 +2880,11 @@ class Settings:
             value = getattr(self, field_name)
             if value < -1:
                 raise ValueError(f"{field_name} must be >= -1")
+        if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
+            raise ValueError(
+                "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
+                "long-tier detections would otherwise expire before ordinary short-tier ones"
+            )
 
         if self.kalman_process_noise < 0.0:
             raise ValueError("kalman_process_noise must be >= 0 (MINIMAPPR_KALMAN_PROCESS_NOISE)")
@@ -3064,6 +3044,9 @@ class Settings:
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
             ingest_request_timeout_seconds=_env_float("MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS", 5.0),
+            ingest_retransmit_in_flight_wait_seconds=_env_float(
+                "MINIMAPPR_INGEST_RETRANSMIT_IN_FLIGHT_WAIT_SECONDS", 2.0
+            ),
             node_override_sync_interval_seconds=_env_float("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS", 2.0),
             ingest_base_url=_env_str("MINIMAPPR_INGEST_BASE_URL", ""),
             ingest_backend=ingest_backend,
@@ -3159,6 +3142,9 @@ class Settings:
             localization_algorithm=_env_str("MINIMAPPR_LOCALIZATION_ALGORITHM", "gcc_phat"),
             localization_strategy=_env_str("MINIMAPPR_LOCALIZATION_STRATEGY", "geometry_aware"),
             localization_band_min_hz=_env_float("MINIMAPPR_LOCALIZATION_BAND_MIN_HZ", 50.0),
+            localization_skip_window_highpass_when_ingest_highpassed=_env_bool(
+                "MINIMAPPR_LOCALIZATION_SKIP_WINDOW_HIGHPASS_WHEN_INGEST_HIGHPASSED", False
+            ),
             localization_band_max_hz=_env_float("MINIMAPPR_LOCALIZATION_BAND_MAX_HZ", 0.0),
             localization_cross_node_band_max_hz=_env_float("MINIMAPPR_LOCALIZATION_CROSS_NODE_BAND_MAX_HZ", 11_000.0),
             localization_cross_node_window_taper_fraction=_env_float(
@@ -3268,10 +3254,6 @@ class Settings:
             localization_cross_node_max_tau_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_CROSS_NODE_MAX_TAU_SECONDS",
                 0.35,
-            ),
-            localization_cross_node_max_baseline_m=_env_float(
-                "MINIMAPPR_LOCALIZATION_CROSS_NODE_MAX_BASELINE_M",
-                150.0,
             ),
             localization_cross_node_admission_enabled=_env_bool(
                 "MINIMAPPR_LOCALIZATION_CROSS_NODE_ADMISSION_ENABLED",
@@ -3412,11 +3394,6 @@ class Settings:
                 _env_str("MINIMAPPR_STT_MODEL_CACHE_DIR", "data/models/huggingface")
             ),
             stt_trigger_min_confidence=_env_float("MINIMAPPR_STT_TRIGGER_MIN_CONFIDENCE", 0.5),
-            stt_pre_roll_seconds=_env_float("MINIMAPPR_STT_PRE_ROLL_SECONDS", 3.0),
-            stt_hangover_seconds=_env_float("MINIMAPPR_STT_HANGOVER_SECONDS", 2.0),
-            stt_max_utterance_seconds=_env_float(
-                "MINIMAPPR_STT_MAX_UTTERANCE_SECONDS", DEFAULT_STT_MAX_UTTERANCE_SECONDS
-            ),
             speech_audio_dir=Path(_env_str("MINIMAPPR_SPEECH_AUDIO_DIR", "data/speech")),
             transcript_retention_seconds=_env_float(
                 "MINIMAPPR_TRANSCRIPT_RETENTION_SECONDS", 604_800.0
@@ -3805,9 +3782,6 @@ class Settings:
             fusion_offline_replay_mode=_env_bool("MINIMAPPR_FUSION_OFFLINE_REPLAY_MODE", False),
             sensor_energy_threshold_multiplier=_env_float("MINIMAPPR_SENSOR_ENERGY_THRESHOLD_MULTIPLIER", 0.45),
             fallback_localization_confidence=_env_float("MINIMAPPR_FALLBACK_LOCALIZATION_CONFIDENCE", 0.25),
-            cross_node_beam_enabled=_env_bool("MINIMAPPR_CROSS_NODE_BEAM_ENABLED", False),
-            cross_node_beam_max_range_m=_env_float("MINIMAPPR_CROSS_NODE_BEAM_MAX_RANGE_M", 75.0),
-            cross_node_beam_max_nodes=_env_int("MINIMAPPR_CROSS_NODE_BEAM_MAX_NODES", 3),
             reporting_window_seconds=_env_float("MINIMAPPR_REPORTING_WINDOW_SECONDS", 30.0),
             omni_suppression_scope=_env_str("MINIMAPPR_OMNI_SUPPRESSION_SCOPE", "site"),
             omni_suppression_max_distance_m=_env_float("MINIMAPPR_OMNI_SUPPRESSION_MAX_DISTANCE_M", 0.0),
@@ -3829,7 +3803,7 @@ class Settings:
             event_stale_seconds=_env_float("MINIMAPPR_EVENT_STALE_SECONDS", 30.0),
             retention_ephemeral_seconds=_env_int("MINIMAPPR_RETENTION_EPHEMERAL_SECONDS", 900),
             retention_short_seconds=_env_int("MINIMAPPR_RETENTION_SHORT_SECONDS", 86_400),
-            retention_long_seconds=_env_int("MINIMAPPR_RETENTION_LONG_SECONDS", 2_592_000),
+            retention_long_seconds=_env_int("MINIMAPPR_RETENTION_LONG_SECONDS", 63_072_000),
             retention_experiment_seconds=_env_int("MINIMAPPR_RETENTION_EXPERIMENT_SECONDS", 21_600),
             retention_bit_reports_seconds=_env_int("MINIMAPPR_RETENTION_BIT_REPORTS_SECONDS", 604_800),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
@@ -3964,6 +3938,10 @@ class Settings:
             localization_timestamp_step_confirm_frames=_env_int(
                 "MINIMAPPR_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TIMESTAMP_STEP_CONFIRM_FRAMES,
+            ),
+            localization_late_frame_reanchor_stale_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS",
+                overhaul_defaults.DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS,
             ),
             localization_timeline_drift_slew_fraction=_env_float(
                 "MINIMAPPR_LOCALIZATION_TIMELINE_DRIFT_SLEW_FRACTION",
@@ -4274,6 +4252,7 @@ class Settings:
             localization_algorithm=self.localization_algorithm,
             localization_strategy=self.localization_strategy,
             localization_band_min_hz=self.localization_band_min_hz,
+            localization_skip_window_highpass_when_ingest_highpassed=self.localization_skip_window_highpass_when_ingest_highpassed,
             localization_band_max_hz=self.localization_band_max_hz,
             localization_cross_node_band_max_hz=self.localization_cross_node_band_max_hz,
             localization_cross_node_window_taper_fraction=self.localization_cross_node_window_taper_fraction,

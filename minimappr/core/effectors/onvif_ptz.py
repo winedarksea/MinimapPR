@@ -331,14 +331,18 @@ class OnvifPtzDriver:
         pan_velocity = self._continuous_move_speed * (pan_delta / dominant_delta)
         tilt_velocity = self._continuous_move_speed * (tilt_delta / dominant_delta)
 
-        await self._ptz_service.ContinuousMove(
-            {
-                "ProfileToken": self._media_profile_token,
-                "Velocity": {"PanTilt": {"x": pan_velocity, "y": tilt_velocity}},
-            }
-        )
-        await asyncio.sleep(duration_s)
-        await self._ptz_service.Stop({"ProfileToken": self._media_profile_token, "PanTilt": True})
+        try:
+            await self._ptz_service.ContinuousMove(
+                {
+                    "ProfileToken": self._media_profile_token,
+                    "Velocity": {"PanTilt": {"x": pan_velocity, "y": tilt_velocity}},
+                }
+            )
+            await asyncio.sleep(duration_s)
+        finally:
+            # A velocity move runs until Stop: a cancelled slew (superseded or shut down) or a
+            # ContinuousMove that errored after the camera started moving must still stop it.
+            await self._ptz_service.Stop({"ProfileToken": self._media_profile_token, "PanTilt": True})
 
     async def get_status(self) -> dict[str, Any]:
         state = self._state

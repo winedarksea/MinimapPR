@@ -421,6 +421,7 @@ class StorageBackend(Protocol):
         now_ns: int,
         tier_ttls_seconds: dict[str, int],
         operational_ttls_seconds: dict[str, int] | None = None,
+        dry_run: bool = False,
     ) -> dict[str, int]:
         ...
 

@@ -506,7 +506,8 @@ def test_patch_classification_backpressure_keys_validation(monkeypatch, tmp_path
 
 
 def test_patch_texture_gate_keys(monkeypatch, tmp_path: Path) -> None:
-    """The annotate-only → demote flip is a live PATCH, not a redeploy."""
+    """The annotate-only -> demote flip is a PATCH, not a redeploy. The gate is
+    built in FusionNode.__init__, so the response must say a restart applies it."""
     _configure_env(monkeypatch, tmp_path)
     with TestClient(app) as client:
         resp = client.patch(
@@ -524,6 +525,12 @@ def test_patch_texture_gate_keys(monkeypatch, tmp_path: Path) -> None:
         assert body["classification_texture_gate_contrast_db"] == pytest.approx(6.5)
         assert body["classification_texture_gate_flatness_min"] == pytest.approx(0.3)
         assert body["classification_texture_gate_confidence_factor"] == pytest.approx(0.25)
+        assert body["restart_required"] == [
+            "classification_texture_gate_confidence_factor",
+            "classification_texture_gate_contrast_db",
+            "classification_texture_gate_enabled",
+            "classification_texture_gate_flatness_min",
+        ]
 
         get_body = client.get("/api/v1/config").json()
         assert get_body["classification_texture_gate_confidence_factor"] == pytest.approx(0.25)
@@ -598,3 +605,172 @@ def test_dict_valued_localization_keys_are_not_patchable(monkeypatch, tmp_path: 
             "/api/v1/config", json={"localization_clock_class_uncertainty_seconds": {"gps_locked": 1e-6}}
         )
         assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Non-finite numbers (json.loads accepts NaN/Infinity literals)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw_body",
+    [
+        # One-sided checks (``value <= 0``) let these straight through before.
+        '{"trigger_rms": NaN}',
+        '{"trigger_rms": Infinity}',
+        '{"trigger_cooldown_seconds": Infinity}',
+        '{"association_distance_m": NaN}',
+        '{"hass_publish_interval_seconds": Infinity}',
+        '{"localization_band_min_hz": -Infinity}',
+        # Float keys without any range rule.
+        '{"omni_scan_min_rms": NaN}',
+        # Int keys: int(NaN) / int(inf) must still be a 422, not a 500.
+        '{"fusion_worker_count": NaN}',
+        '{"hass_mqtt_port": Infinity}',
+    ],
+)
+def test_patch_rejects_non_finite_numbers(monkeypatch, tmp_path: Path, raw_body: str) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    key = json.loads(raw_body).popitem()[0]
+    with TestClient(app) as client:
+        before = getattr(app.state.settings, key)
+        resp = client.patch(
+            "/api/v1/config", content=raw_body.encode(), headers={"content-type": "application/json"}
+        )
+        assert resp.status_code == 422, resp.text
+        assert key in json.dumps(resp.json())
+        assert getattr(app.state.settings, key) == before
+
+
+def test_config_patch_validation_rejects_non_finite_inside_dict_values() -> None:
+    from minimappr.api.config_patch_validation import validate_config_patch
+    from minimappr.config import Settings
+    from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
+
+    dict_key = next(key for key, kind in CONFIG_PATCH_ALLOWLIST.items() if kind is dict and key != "node_audio_overrides")
+    coerced, errors = validate_config_patch({dict_key: {"a": float("nan")}}, Settings())
+    assert dict_key not in coerced
+    assert errors and f"{dict_key}.a" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# Honest restart_required: derived from the startup-built component configs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "patch_body",
+    [
+        # HassBridgeConfig is built once in the lifespan.
+        {"hass_publish_interval_seconds": 30.0},
+        {"hass_base_topic": "site_b"},
+        # TrackingConfig fields: TrackManager copies them at construction.
+        {"track_stale_seconds": 12.0},
+        {"kalman_process_noise": 0.5},
+        {"association_distance_m": 9.0},
+        # Drone-head rule is resolved into the classifier at build time.
+        {"drone_head_min_confidence": 0.6},
+        # Captured in FusionNode.__init__.
+        {"classification_texture_gate_enabled": True},
+        {"multi_node_bearing_ttl_seconds": 30.0},
+    ],
+)
+def test_patch_reports_restart_for_component_construction_keys(
+    monkeypatch, tmp_path: Path, patch_body: dict
+) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/config", json=patch_body)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["restart_required"] == sorted(patch_body)
+
+
+def test_rust_backend_reports_restart_for_python_side_components(monkeypatch, tmp_path: Path) -> None:
+    """TrackManager and the HASS bridge are Python components in both backends."""
+    _configure_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MINIMAPPR_INGEST_BACKEND", "rust")
+    with TestClient(app) as client:
+        resp = client.patch(
+            "/api/v1/config", json={"track_stale_seconds": 12.0, "hass_publish_interval_seconds": 30.0}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["restart_required"] == ["hass_publish_interval_seconds", "track_stale_seconds"]
+
+
+def test_restart_key_derivation_keeps_live_reread_keys_hot() -> None:
+    from minimappr.api import config_patch_restart_keys as restart_keys
+
+    # The cleanup pass re-reads retention knobs every run; the sidecar geometry
+    # pushers re-read theirs. Neither may be reported as restart-required.
+    for key in (
+        "retention_yamnet_audio_seconds",
+        "retention_birdnet_audio_seconds",
+        "sidecar_geometry_reconcile_interval_seconds",
+    ):
+        assert key not in restart_keys.python_ingest_restart_required_keys(), key
+        assert key not in restart_keys.rust_ingest_restart_required_keys(), key
+
+
+def test_restart_key_derivation_follows_builder_reads() -> None:
+    """Every field a startup-built TrackingConfig/HassBridgeConfig reads is covered."""
+    from minimappr.api import config_patch_restart_keys as restart_keys
+    from minimappr.config import Settings
+    from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
+
+    for builder in ("tracking_config", "hass_config"):
+        read_keys = restart_keys.settings_fields_read_by(getattr(Settings, builder)) & set(CONFIG_PATCH_ALLOWLIST)
+        assert read_keys, builder
+        assert read_keys <= restart_keys.python_ingest_restart_required_keys(), builder
+        assert read_keys <= restart_keys.rust_ingest_restart_required_keys(), builder
+
+
+# ---------------------------------------------------------------------------
+# Strict JSON-type coercion
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "patch_body",
+    [
+        # str(None) used to store the literal string "None".
+        {"hass_mqtt_host": None},
+        {"hass_mqtt_password": None},
+        # bool is an int subclass: true became 1 / 1.0.
+        {"birdnet_pool_size": True},
+        {"audio_highpass_hz": True},
+        # int() truncated 2.7 to 2.
+        {"birdnet_pool_size": 2.7},
+        {"fusion_worker_count": 1.5},
+        # Numeric strings are not numbers.
+        {"trigger_rms": "0.05"},
+    ],
+)
+def test_patch_rejects_wrongly_typed_values(monkeypatch, tmp_path: Path, patch_body: dict) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    key = next(iter(patch_body))
+    with TestClient(app) as client:
+        before = getattr(app.state.settings, key)
+        resp = client.patch("/api/v1/config", json=patch_body)
+        assert resp.status_code == 422, resp.text
+        assert key in json.dumps(resp.json())
+        assert getattr(app.state.settings, key) == before
+
+
+def test_patch_accepts_integral_float_for_int_key(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/config", json={"birdnet_pool_size": 3.0})
+        assert resp.status_code == 200, resp.text
+        assert app.state.settings.birdnet_pool_size == 3
+        assert isinstance(app.state.settings.birdnet_pool_size, int)
+
+
+def test_null_is_stored_as_none_only_for_nullable_keys(monkeypatch) -> None:
+    from minimappr.api import config_patch_validation
+    from minimappr.config import Settings
+
+    assert "hass_mqtt_host" not in config_patch_validation.nullable_config_patch_keys()
+    monkeypatch.setattr(config_patch_validation, "nullable_config_patch_keys", lambda: frozenset({"hass_base_topic"}))
+    coerced, errors = config_patch_validation.validate_config_patch({"hass_base_topic": None}, Settings())
+    assert errors == []
+    assert coerced == {"hass_base_topic": None}

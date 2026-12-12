@@ -17,10 +17,12 @@ from typing import Any
 import aiosqlite
 from pydantic import ValidationError
 
-from minimappr.classifiers.birdnet_threshold_set import birdnet_model_version_for_classification_features
-from minimappr.cleanup_policy import CleanupPolicy
 from minimappr.storage import node_artifact_queries
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
+from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
+from minimappr.storage.detection_owned_files import unlink_file_paths
+from minimappr.storage.like_pattern import json_string_member_like_patterns
+from minimappr.storage.retention_cleanup_store import RetentionCleanupStoreMixin
 from minimappr.storage.source_trajectory_store import SourceTrajectoryStoreMixin
 from minimappr.storage.transcript_store import TRANSCRIPT_ATTRIBUTION_COLUMNS, TranscriptStoreMixin
 from minimappr.storage.recording_session_store import (
@@ -116,6 +118,7 @@ def _contributor_role_priority(roles: list[str]) -> int:
 
 
 class Storage(
+    RetentionCleanupStoreMixin,
     RecordingSessionStoreMixin,
     SourceTrajectoryStoreMixin,
     TranscriptStoreMixin,
@@ -128,6 +131,8 @@ class Storage(
         self._write_owner: asyncio.Task[Any] | None = None
         self._batch_depth = 0
         self.stale_recoveries_count = 0
+        # Files owned by rows a startup migration deleted; unlinked after commit.
+        self._startup_orphaned_file_paths: list[str] = []
 
     async def initialize(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -152,6 +157,9 @@ class Storage(
             await self._initialize_schema_and_migrations()
 
         await self._ensure_incremental_auto_vacuum()
+        if self._startup_orphaned_file_paths:
+            await asyncio.to_thread(unlink_file_paths, self._startup_orphaned_file_paths)
+            self._startup_orphaned_file_paths = []
 
     async def _initialize_schema_and_migrations(self) -> None:
         db = self._require_db()
@@ -662,6 +670,7 @@ class Storage(
         await self._ensure_detection_embeddings_table()  # find-similar retrieval
         await self._ensure_columns("transcripts", TRANSCRIPT_ATTRIBUTION_COLUMNS)  # speech contract (C3)
         await self._ensure_transcript_query_indexes()  # speech contract (C3)
+        await ensure_detection_foreign_key_indexes(db)
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
         await self._migrate_effectors_into_nodes()
@@ -881,8 +890,14 @@ class Storage(
                 pass
 
     async def _deduplicate_reporting_window_canonicals(self) -> None:
-        """Keep one canonical row per reporting key before enforcing uniqueness."""
-        await deduplicate_reporting_window_canonicals(self._require_db())
+        """Keep one canonical row per reporting key before enforcing uniqueness.
+
+        The removed rows' files are unlinked by ``initialize`` once the schema
+        transaction has committed.
+        """
+        self._startup_orphaned_file_paths.extend(
+            await deduplicate_reporting_window_canonicals(self._require_db())
+        )
 
     async def _ensure_reporting_window_uniqueness_index(self) -> None:
         """Enforce one canonical detection per node/label/reporting window (+ discriminator)."""
@@ -1042,7 +1057,22 @@ class Storage(
 
     async def _commit_if_needed(self, db: aiosqlite.Connection) -> None:
         if self._batch_depth == 0:
+            await self._commit_or_rollback(db)
+
+    async def _commit_or_rollback(self, db: aiosqlite.Connection) -> None:
+        """Commit; on failure roll back before re-raising.
+
+        sqlite3 keeps the transaction open when COMMIT raises, so the next
+        ``BEGIN`` would fail with "cannot start a transaction within a
+        transaction". The pending writes are lost either way; rolling back here
+        keeps the connection usable for the next writer instead of leaving the
+        cleanup to whichever batch happens to come next.
+        """
+        try:
             await db.commit()
+        except BaseException:
+            await self._rollback_quietly(db)
+            raise
 
     @staticmethod
     def _in_transaction(db: aiosqlite.Connection) -> bool:
@@ -1108,7 +1138,7 @@ class Storage(
             else:
                 self._batch_depth = max(0, self._batch_depth - 1)
                 if owns_transaction:
-                    await db.commit()
+                    await self._commit_or_rollback(db)
 
     async def close(self) -> None:
         if self._db is not None:
@@ -3267,14 +3297,12 @@ class Storage(
 
     async def delete_large_artifacts_for_session(self, session_id: str) -> None:
         db = self._require_db()
+        compact_pattern, spaced_pattern = json_string_member_like_patterns("session_id", session_id)
         async with self._write_guard():
             await db.execute(
-                "DELETE FROM large_artifacts WHERE metadata_json LIKE ?",
-                (f'%"session_id":"{session_id}"%',),
-            )
-            await db.execute(
-                "DELETE FROM large_artifacts WHERE metadata_json LIKE ?",
-                (f'%"session_id": "{session_id}"%',),
+                "DELETE FROM large_artifacts WHERE metadata_json LIKE ? ESCAPE '\\' "
+                "OR metadata_json LIKE ? ESCAPE '\\'",
+                (compact_pattern, spaced_pattern),
             )
             await self._commit_if_needed(db)
 
@@ -3416,7 +3444,7 @@ class Storage(
     ) -> dict | None:
         allowed = {
             "label", "label_category", "lat", "lon", "alt_m",
-            "start_ns", "end_ns", "notes",
+            "source_node_id", "start_ns", "end_ns", "notes",
         }
         fields = {k: v for k, v in updates.items() if k in allowed}
         if not fields:
@@ -3851,329 +3879,6 @@ class Storage(
         if row is None:
             return None
         return row["snippet_path"]
-
-    async def cleanup_expired_snippets(self, now_ns: int) -> int:
-        db = self._require_db()
-        async with self._write_guard():
-            rows = await (
-                await db.execute(
-                    """
-                    SELECT id, snippet_path
-                    FROM detections
-                    WHERE snippet_path IS NOT NULL
-                    AND snippet_expires_ns IS NOT NULL
-                    AND snippet_expires_ns <= ?
-                    """,
-                    (now_ns,),
-                )
-            ).fetchall()
-
-            for row in rows:
-                snippet_path = row["snippet_path"]
-                if snippet_path:
-                    path = Path(snippet_path)
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                await db.execute(
-                    "UPDATE detections SET snippet_path = NULL, snippet_expires_ns = NULL WHERE id = ?",
-                    (row["id"],),
-                )
-            # Embeddings expire with the audio they describe.
-            await self._delete_detection_embeddings_in_transaction(str(row["id"]) for row in rows)
-
-            await self._commit_if_needed(db)
-        return len(rows)
-
-    async def cleanup_policy_managed_files(
-        self,
-        *,
-        now_ns: int,
-        policy: CleanupPolicy,
-        dry_run: bool = False,
-    ) -> dict[str, int]:
-        db = self._require_db()
-        summary = {
-            "snippet_files_deleted": 0,
-            "snippet_records_cleared": 0,
-            "artifact_files_deleted": 0,
-            "artifact_rows_deleted": 0,
-        }
-        protected_tiers = {"config", "permanent"}
-
-        async with self._write_guard():
-            snippet_rows = await (
-                await db.execute(
-                    """
-                    SELECT d.id, d.snippet_path, d.timestamp_ns, d.label, d.retention_tier,
-                           d.feature_summary_json, d.label_confidence, d.review_state,
-                           EXISTS(SELECT 1 FROM alerts a WHERE a.detection_id = d.id) AS has_alert
-                    FROM detections d
-                    WHERE d.snippet_path IS NOT NULL
-                    """
-                )
-            ).fetchall()
-            snippet_ids_to_clear: list[str] = []
-            for row in snippet_rows:
-                if row["retention_tier"] in protected_tiers:
-                    continue
-                features = _json_loads(row["feature_summary_json"], {})
-                max_age_seconds = policy.resolve_for_context({
-                    "label": row["label"],
-                    "classifier": features.get("winner_member"),
-                    "retention_tier": row["retention_tier"],
-                    "trigger_source": "alert" if row["has_alert"] else None,
-                    # Without these, any rule carrying a confidence/label_source/
-                    # review_state criterion can never match (see
-                    # RetentionMatchCriteria.matches).
-                    "confidence": row["label_confidence"],
-                    "label_source": features.get("label_source"),
-                    "review_state": row["review_state"],
-                    # W3-birdnet-cutover: judge BirdNET confidence on the
-                    # scale of the model that scored this row.
-                    "birdnet_model_version": birdnet_model_version_for_classification_features(features),
-                }).snippet_max_age_seconds
-                if max_age_seconds is None:
-                    continue
-                threshold_ns = now_ns - int(max_age_seconds * 1_000_000_000)
-                if int(row["timestamp_ns"]) > threshold_ns:
-                    continue
-                snippet_ids_to_clear.append(str(row["id"]))
-                snippet_path = row["snippet_path"]
-                if snippet_path and Path(snippet_path).exists():
-                    summary["snippet_files_deleted"] += 1
-                    if not dry_run:
-                        try:
-                            Path(snippet_path).unlink(missing_ok=True)
-                        except OSError:
-                            pass
-            summary["snippet_records_cleared"] = len(snippet_ids_to_clear)
-            if snippet_ids_to_clear and not dry_run:
-                await db.executemany(
-                    "UPDATE detections SET snippet_path = NULL, snippet_expires_ns = NULL WHERE id = ?",
-                    ((detection_id,) for detection_id in snippet_ids_to_clear),
-                )
-                await self._delete_detection_embeddings_in_transaction(snippet_ids_to_clear)
-
-            artifact_rows = await (
-                await db.execute(
-                    """
-                    SELECT la.id, la.path, la.created_ns, la.retention_tier,
-                           COALESCE(d.label, t.label) AS label,
-                           d.feature_summary_json, d.label_confidence, d.review_state,
-                           EXISTS(SELECT 1 FROM alerts a WHERE a.detection_id = d.id) AS has_alert
-                    FROM large_artifacts la
-                    LEFT JOIN detections d ON d.id = la.source_detection_id
-                    LEFT JOIN tracks t ON t.id = la.source_track_id
-                    """
-                )
-            ).fetchall()
-            artifact_ids_to_delete: list[str] = []
-            for row in artifact_rows:
-                if row["retention_tier"] in protected_tiers:
-                    continue
-                features = _json_loads(row["feature_summary_json"], {})
-                max_age_seconds = policy.resolve_for_context({
-                    "label": row["label"],
-                    "classifier": features.get("winner_member"),
-                    "retention_tier": row["retention_tier"],
-                    "trigger_source": "alert" if row["has_alert"] else None,
-                    # Without these, any rule carrying a confidence/label_source/
-                    # review_state criterion can never match (see
-                    # RetentionMatchCriteria.matches).
-                    "confidence": row["label_confidence"],
-                    "label_source": features.get("label_source"),
-                    "review_state": row["review_state"],
-                    # W3-birdnet-cutover: judge BirdNET confidence on the
-                    # scale of the model that scored this row.
-                    "birdnet_model_version": birdnet_model_version_for_classification_features(features),
-                }).artifact_max_age_seconds
-                if max_age_seconds is None:
-                    continue
-                threshold_ns = now_ns - int(max_age_seconds * 1_000_000_000)
-                if int(row["created_ns"]) > threshold_ns:
-                    continue
-                artifact_ids_to_delete.append(str(row["id"]))
-                artifact_path = row["path"]
-                if artifact_path and Path(artifact_path).exists():
-                    summary["artifact_files_deleted"] += 1
-                    if not dry_run:
-                        try:
-                            Path(artifact_path).unlink(missing_ok=True)
-                        except OSError:
-                            pass
-            summary["artifact_rows_deleted"] = len(artifact_ids_to_delete)
-            if artifact_ids_to_delete and not dry_run:
-                await db.executemany(
-                    "DELETE FROM large_artifacts WHERE id = ?",
-                    ((artifact_id,) for artifact_id in artifact_ids_to_delete),
-                )
-
-            if not dry_run:
-                await self._commit_if_needed(db)
-        return summary
-
-    async def cleanup_retention(
-        self,
-        *,
-        now_ns: int,
-        tier_ttls_seconds: dict[str, int],
-        operational_ttls_seconds: dict[str, int] | None = None,
-    ) -> dict[str, int]:
-        db = self._require_db()
-        summary = {
-            "observations": 0,
-            "detections": 0,
-            "pings": 0,
-            "large_artifacts": 0,
-            "bit_reports": 0,
-            "track_updates": 0,
-            "alerts": 0,
-            "environment": 0,
-            "dropped_tracks": 0,
-        }
-        protected_tiers = {"config", "permanent"}
-        operational_ttls = operational_ttls_seconds or {}
-        prune_pings_by_operational_ttl = "pings" in operational_ttls
-
-        async with self._write_guard():
-            for tier, ttl_s in tier_ttls_seconds.items():
-                if tier in protected_tiers or ttl_s < 0:
-                    continue
-                threshold_ns = now_ns - int(ttl_s * 1_000_000_000)
-
-                obs_cursor = await db.execute(
-                    """
-                    DELETE FROM observations
-                    WHERE retention_tier = ?
-                    AND created_ns <= ?
-                    """,
-                    (tier, threshold_ns),
-                )
-                summary["observations"] += max(0, obs_cursor.rowcount)
-
-                det_rows = await (
-                    await db.execute(
-                        """
-                        SELECT id, snippet_path
-                        FROM detections
-                        WHERE retention_tier = ?
-                        AND timestamp_ns <= ?
-                        """,
-                        (tier, threshold_ns),
-                    )
-                ).fetchall()
-                for row in det_rows:
-                    snippet_path = row["snippet_path"]
-                    if snippet_path:
-                        try:
-                            Path(snippet_path).unlink(missing_ok=True)
-                        except OSError:
-                            pass
-                det_cursor = await db.execute(
-                    """
-                    DELETE FROM detections
-                    WHERE retention_tier = ?
-                    AND timestamp_ns <= ?
-                    """,
-                    (tier, threshold_ns),
-                )
-                summary["detections"] += max(0, det_cursor.rowcount)
-
-                if not prune_pings_by_operational_ttl:
-                    ping_cursor = await db.execute(
-                        """
-                        DELETE FROM pings
-                        WHERE retention_tier = ?
-                        AND timestamp_ns <= ?
-                        """,
-                        (tier, threshold_ns),
-                    )
-                    summary["pings"] += max(0, ping_cursor.rowcount)
-
-                artifact_rows = await (
-                    await db.execute(
-                        """
-                        SELECT id, path
-                        FROM large_artifacts
-                        WHERE retention_tier = ?
-                        AND ((expires_ns IS NOT NULL AND expires_ns <= ?) OR created_ns <= ?)
-                        """,
-                        (tier, now_ns, threshold_ns),
-                    )
-                ).fetchall()
-                for row in artifact_rows:
-                    try:
-                        Path(row["path"]).unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                artifact_cursor = await db.execute(
-                    """
-                    DELETE FROM large_artifacts
-                    WHERE retention_tier = ?
-                    AND ((expires_ns IS NOT NULL AND expires_ns <= ?) OR created_ns <= ?)
-                    """,
-                    (tier, now_ns, threshold_ns),
-                )
-                summary["large_artifacts"] += max(0, artifact_cursor.rowcount)
-
-            for key, sql in (
-                (
-                    "pings",
-                    """
-                    DELETE FROM pings
-                    WHERE retention_tier NOT IN ('config', 'permanent')
-                    AND timestamp_ns <= ?
-                    """,
-                ),
-                (
-                    "bit_reports",
-                    """
-                    DELETE FROM bit_reports
-                    WHERE timestamp_ns <= ?
-                    """,
-                ),
-                (
-                    "track_updates",
-                    """
-                    DELETE FROM track_updates
-                    WHERE timestamp_ns <= ?
-                    """,
-                ),
-                (
-                    "alerts",
-                    """
-                    DELETE FROM alerts
-                    WHERE timestamp_ns <= ?
-                    """,
-                ),
-                (
-                    "environment",
-                    """
-                    DELETE FROM environment
-                    WHERE timestamp_ns <= ?
-                    """,
-                ),
-                (
-                    "dropped_tracks",
-                    """
-                    DELETE FROM tracks
-                    WHERE status = 'dropped'
-                    AND last_seen_ns <= ?
-                    """,
-                ),
-            ):
-                ttl_s = operational_ttls.get(key)
-                if ttl_s is None or ttl_s < 0:
-                    continue
-                threshold_ns = now_ns - int(ttl_s * 1_000_000_000)
-                cursor = await db.execute(sql, (threshold_ns,))
-                summary[key] += max(0, cursor.rowcount)
-
-            await self._commit_if_needed(db)
-
-        return summary
 
     @staticmethod
     def _row_to_geo(row: aiosqlite.Row) -> GeoPoint | None:

@@ -23,7 +23,7 @@ import asyncio
 import json
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -34,6 +34,7 @@ from minimappr.core.object_recording_config import (
     EXPORT_FORMAT_STEMS,
     EXPORT_FORMAT_TRAJECTORIES,
 )
+from minimappr.core.source_trajectory import SourceTrajectoryPoint
 from minimappr.object_render.extractor_tuning import LcmvExtractorTuning
 from minimappr.object_render.rust_sidecar_extractor_client import multi_source_extractor_for_backend
 from minimappr.object_render.types import RecordingRenderRequest, RecordingRenderResult
@@ -111,6 +112,7 @@ async def render_object_recording(
     previous_manifest: SessionManifest | None = None,
     previous_manifest_dir: Path | None = None,
     sidecar_url: str | None = None,
+    site_points_by_track_id: Mapping[str, Sequence[SourceTrajectoryPoint]] | None = None,
 ) -> ObjectRecordingRenderOutcome:
     if request.render_backend != request.config.render_backend:
         raise ValueError(
@@ -200,6 +202,7 @@ async def render_object_recording(
         raw_store_path=request.raw_store_path,
         config=settings.exports,
         omit_unrequested=request.is_rerender,
+        site_points_by_track_id=site_points_by_track_id,
     )
     notes = [*trajectory_result.notes, *multi.notes, *exports.notes]
     render_context = {
@@ -222,11 +225,13 @@ async def render_object_recording(
         "export_details": exports.details,
     }
     summary_path = exports_dir / f"{request.session_id}{OBJECT_RENDER_SUMMARY_FILE_SUFFIX}"
-    summary_path.write_text(json.dumps(_json_safe(summary), indent=1, default=str), encoding="utf-8")
+    await asyncio.to_thread(_write_summary_json, summary_path, summary)
     errors: dict[str, str] = {}
     manifest_path: Path | None = None
     try:
-        manifest = build_render_session_manifest(
+        # The manifest streams a sha256 over every export (GB-sized WAVs): build and write it off the loop.
+        manifest_path = await asyncio.to_thread(
+            _build_and_write_manifest,
             request=request,
             scene=scene,
             listener_node_pose=listener.geometry.node_pose,
@@ -240,7 +245,6 @@ async def render_object_recording(
             previous_manifest=previous_manifest,
             previous_manifest_dir=previous_manifest_dir,
         )
-        manifest_path = write_session_manifest(manifest, session_manifest_path(exports_dir, request.session_id))
     except Exception as exc:  # the exports exist; the session row must say the manifest did not
         logger.exception("[%s] session manifest failed", tag)
         errors[PIPELINE_RENDER_ERROR_KEY] = f"session manifest failed: {type(exc).__name__}: {exc}"
@@ -255,6 +259,15 @@ async def render_object_recording(
         errors=errors,
     )
     return ObjectRecordingRenderOutcome(result=result, exports=exports, summary_path=summary_path, summary=summary)
+
+
+def _write_summary_json(summary_path: Path, summary: dict[str, Any]) -> None:
+    summary_path.write_text(json.dumps(_json_safe(summary), indent=1, default=str), encoding="utf-8")
+
+
+def _build_and_write_manifest(**manifest_inputs: Any) -> Path:
+    manifest = build_render_session_manifest(**manifest_inputs)
+    return write_session_manifest(manifest, session_manifest_path(manifest_inputs["manifest_dir"], manifest.session_id))
 
 
 def _chunked_bed_encoder(residual, sample_rate_hz, positions, *, output_path: Path, config: ChunkedFirstOrderBedConfig):

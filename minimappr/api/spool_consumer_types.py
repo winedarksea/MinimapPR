@@ -7,8 +7,6 @@ from pathlib import Path
 from typing import Literal
 
 from minimappr.api.journal_reader import JournalPayloadHandle
-from minimappr.api.rust_dsp_manifests import JournalCursorUpdate, LocalizedClassifierRenderRequest
-from minimappr.models import NodeSpec
 
 IngestStorageMode = Literal["spool", "journal"]
 SpoolEndpoint = Literal["/api/v1/ingest/binary", "/api/v1/ingest/store-forward"]
@@ -24,7 +22,6 @@ class IngestSpoolConfig:
     worker_count: int
     storage_mode: IngestStorageMode = "spool"
     consumer_name: str = "python-ingest"
-    rust_dsp_claim_batch_size: int = 2
     # 0 runs the TTL cleanup sweeps on every poll tick.
     cleanup_interval_seconds: float = 5.0
 
@@ -112,24 +109,4 @@ class ClaimedIngestItem:
         ).read_bytes()
 
 
-@dataclass(frozen=True, slots=True)
-class ClaimedLocalizedRenderItem:
-    ingest_id: str
-    source_kind: Literal["journal_localized_render_manifest"]
-    received_ns: int
-    cleanup_paths: tuple[Path, ...]
-    cursor_updates: tuple[JournalCursorUpdate, ...]
-    localized_render_request: LocalizedClassifierRenderRequest
-
-
-@dataclass(frozen=True, slots=True)
-class ClaimedLocalizedNodeHeartbeatItem:
-    ingest_id: str
-    source_kind: Literal["journal_localized_render_manifest"]
-    received_ns: int
-    cleanup_paths: tuple[Path, ...]
-    cursor_updates: tuple[JournalCursorUpdate, ...]
-    node: NodeSpec
-
-
-ClaimedItem = ClaimedIngestItem | ClaimedLocalizedRenderItem | ClaimedLocalizedNodeHeartbeatItem
+ClaimedItem = ClaimedIngestItem

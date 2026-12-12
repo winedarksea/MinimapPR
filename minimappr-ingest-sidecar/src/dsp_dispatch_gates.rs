@@ -61,6 +61,7 @@ impl DspWorker {
             &self.config.localization_solve,
         );
         Some(ComputePayload {
+            persist_results_to_disk: source_manifest_was_persisted(&owned.manifest),
             manifest: owned.manifest,
             stream_key: owned.buffer_key,
             channel_states: (0..owned.buffer_channel_count)
@@ -310,6 +311,7 @@ impl DspWorker {
                     &self.config.localization_solve,
                 );
                 return Some(ComputePayload {
+                    persist_results_to_disk: source_manifest_was_persisted(&owned.manifest),
                     manifest: owned.manifest,
                     stream_key: owned.buffer_key,
                     channel_states: buffered.channel_states,
@@ -580,6 +582,7 @@ impl DspWorker {
             &self.config.localization_solve,
         );
         let payload = ComputePayload {
+            persist_results_to_disk: source_manifest_was_persisted(&owned.manifest),
             manifest: owned.manifest,
             stream_key: owned.buffer_key,
             channel_states: buffered.channel_states,

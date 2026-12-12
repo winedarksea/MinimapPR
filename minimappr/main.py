@@ -14,8 +14,7 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import fields as dataclass_fields, replace
-from types import SimpleNamespace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal
 import urllib.error
@@ -43,11 +42,7 @@ from minimappr.api.live_event_relay_wiring import (
     attach_ingest_side_live_event_relay,
     start_api_side_live_event_relay,
 )
-from minimappr.api.entity_routes import (  # Field Mode W3-entity
-    entity_reporting_patch_errors,
-    entity_router,
-    is_entity_reporting_setting_key,
-)
+from minimappr.api.entity_routes import entity_router  # Field Mode W3-entity
 from minimappr.api.capture_route_support import (  # recording objects contract (C1)
     capture_pipeline_status as _capture_pipeline_status,
     sensor_ids_from_node_row as _sensor_ids_from_node_row,
@@ -56,6 +51,18 @@ from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C
     ingest_runtime_base_url as _ingest_runtime_base_url,
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
     should_proxy_ingest_to_python_worker as _should_proxy_ingest_to_python_worker,
+)
+from minimappr.api.config_patch_restart_keys import restart_required_patched_keys
+from minimappr.api.config_patch_validation import (
+    REDACTED_SECRET_PLACEHOLDER,
+    unknown_config_patch_keys,
+    validate_config_patch,
+)
+from minimappr.api.node_audio_override import (
+    NODE_AUDIO_OVERRIDE_LOCKS,
+    merge_node_audio_override,
+    node_audio_override_request_body,
+    persist_node_audio_overrides,
 )
 from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
@@ -70,65 +77,26 @@ from minimappr.classifiers.routing import (
     parse_routing_document,
     routing_to_dict,
 )
-from minimappr.classifiers.birdnet_v3_patch_validation import birdnet_v3_patch_errors
 # --- Field Mode W3-birdnet-cutover ---
-from minimappr.classifiers.birdnet_threshold_set import birdnet_cutover_setting_errors
 from minimappr.classifiers.birdnet_v3_label_migration import birdnet_v3_rule_transform
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.config_groups import group_flat_config
 from minimappr.core.detection_funnel_view import build_detection_funnel_view
-from minimappr.core.continuous_classifier_clip_settings import (
-    CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS,
-    continuous_classifier_clip_flat_config_entries,
-    continuous_classifier_clip_patch_errors,
-)
-from minimappr.core.detector_family_settings import (
-    DETECTOR_FAMILY_SETTING_KEYS,
-    detector_family_flat_config_entries,
-    detector_family_patch_errors,
-)
-from minimappr.core.faint_continuous_detection_settings import (
-    FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
-    SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
-    faint_continuous_detection_flat_config_entries,
-    faint_continuous_detection_patch_errors,
-)
-from minimappr.core.fast_target_tracking_settings import (
-    FAST_TARGET_TRACKING_SETTING_KEYS,
-    fast_target_tracking_flat_config_entries,
-    fast_target_tracking_patch_errors,
-)
-from minimappr.core.front_end_fidelity_settings import (
-    FRONT_END_FIDELITY_SETTING_KEYS,
-    FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS,
-    front_end_fidelity_flat_config_entries,
-    front_end_fidelity_patch_errors,
-)
-from minimappr.core.sensor_participation_settings import (
-    SENSOR_PARTICIPATION_SETTING_KEYS,
-    sensor_participation_flat_config_entries,
-    sensor_participation_patch_errors,
-)
-from minimappr.core.localization_overhaul_config import (
-    LOCALIZATION_OVERHAUL_SETTING_KEYS,
-    RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
-    localization_overhaul_flat_config_entries,
-    localization_overhaul_setting_errors,
-)
+from minimappr.core.continuous_classifier_clip_settings import continuous_classifier_clip_flat_config_entries
+from minimappr.core.detector_family_settings import detector_family_flat_config_entries
+from minimappr.core.faint_continuous_detection_settings import faint_continuous_detection_flat_config_entries
+from minimappr.core.fast_target_tracking_settings import fast_target_tracking_flat_config_entries
+from minimappr.core.front_end_fidelity_settings import front_end_fidelity_flat_config_entries
+from minimappr.core.sensor_participation_settings import sensor_participation_flat_config_entries
+from minimappr.core.localization_overhaul_config import localization_overhaul_flat_config_entries
 from minimappr.core.pipeline_graph import build_pipeline_graph
-from minimappr.core.recording_objects_settings_registry import (
-    recording_objects_flat_config_entries,
-    recording_objects_patch_errors,
-)
+from minimappr.core.recording_objects_settings_registry import recording_objects_flat_config_entries
 from minimappr.config import (
-    FusionConfig,
     IngestSidecarProcessConfig,
     IngestSidecarStartupConfig,
-    LocalizationConfig,
     Settings,
-    field_mode_tracker_setting_errors,
 )
-from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST, load_overrides, save_overrides
+from minimappr.settings_store import load_overrides, save_overrides
 from minimappr.ingest_sidecar_runtime import (
     IngestSidecarRuntimeState as _RuntimeSidecarState,
     build_ingest_stream_consumer as _runtime_build_ingest_stream_consumer,
@@ -215,7 +183,6 @@ from minimappr.core.hass.state_mapper import (
     SystemStateInput,
     ZoneStateInput,
 )
-from minimappr.core.hass.topics import is_valid_topic_level
 from minimappr.core.hass.track_slots import TrackSlotCandidate
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo_restriction import excludes_audio_ingest
@@ -1368,6 +1335,32 @@ async def _shutdown_managed_ingest_sidecar(
     )
 
 
+# Bound on every lifespan stop step (sidecar drain, background tasks, storage).
+_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS = 15.0
+
+
+async def _abort_lifespan_startup(
+    storage: Storage,
+    sidecar_state: _SidecarState | None,
+    sidecar_supervision_task: asyncio.Task | None,
+) -> None:
+    """Undo a startup that failed before the lifespan's try/finally took over."""
+    try:
+        if sidecar_state is not None:
+            # Force-kill on timeout: a half-started process must not keep the sidecar port.
+            await _shutdown_managed_ingest_sidecar(
+                sidecar_state,
+                sidecar_supervision_task,
+                force_kill_on_timeout=True,
+                shutdown_timeout_seconds=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS,
+            )
+    finally:
+        try:
+            await storage.close()
+        except Exception:  # the startup error being re-raised is the one to report
+            logger.exception("Closing storage after a failed startup also failed")
+
+
 @asynccontextmanager
 async def _api_only_lifespan(app: FastAPI, settings: Settings):
     """Initialize the API/UI process without DSP, classifiers, or live ingest."""
@@ -1377,73 +1370,79 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
         settings,
         log_resolution=False,
     )
+    sidecar_state: _SidecarState | None = None
+    sidecar_supervision_task: asyncio.Task | None = None
+    try:
+        common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
+        federation = _build_api_only_runtime_federation(
+            settings,
+            live_hub=common_live_runtime_services.live_hub,
+        )
+        effector_manager = _build_effector_manager(
+            settings,
+            storage=storage,
+            live_hub=common_live_runtime_services.live_hub,
+        )
+        _wire_effector_zone_interlocks(
+            effector_manager,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            zone_matcher=ZoneMatcher(storage=storage),
+        )
 
-    common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
-    federation = _build_api_only_runtime_federation(
-        settings,
-        live_hub=common_live_runtime_services.live_hub,
-    )
-    effector_manager = _build_effector_manager(
-        settings,
-        storage=storage,
-        live_hub=common_live_runtime_services.live_hub,
-    )
-    _wire_effector_zone_interlocks(
-        effector_manager,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        zone_matcher=ZoneMatcher(storage=storage),
-    )
+        capture_manager = _build_capture_manager(
+            settings,
+            live_hub=common_live_runtime_services.live_hub,
+            sidecar_url=_ingest_runtime_base_url(settings),
+            storage=storage,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            environment_provider=common_live_runtime_services.environment_provider,
+        )
 
-    capture_manager = _build_capture_manager(
-        settings,
-        live_hub=common_live_runtime_services.live_hub,
-        sidecar_url=_ingest_runtime_base_url(settings),
-        storage=storage,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        environment_provider=common_live_runtime_services.environment_provider,
-    )
+        app.state.site_geometry_publisher = _build_site_geometry_publisher(
+            app,
+            settings,
+            storage=storage,
+            initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
+        )
+        sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
+            settings,
+            startup_failure_log_message="Ingest sidecar startup failed in API role",
+        )
+        registry = NodeRegistry(coordinate_frame=common_live_runtime_services.coordinate_frame)
+        await registry.load_overrides(await storage.list_node_overrides())
 
-    app.state.site_geometry_publisher = _build_site_geometry_publisher(
-        app,
-        settings,
-        storage=storage,
-        initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
-    )
-    sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
-        settings,
-        startup_failure_log_message="Ingest sidecar startup failed in API role",
-    )
-
-    registry = NodeRegistry(coordinate_frame=common_live_runtime_services.coordinate_frame)
-    await registry.load_overrides(await storage.list_node_overrides())
-
-    _bind_runtime_state(
-        app.state,
-        resolved_site_origin=resolved_site_origin,
-        settings=settings,
-        storage=storage,
-        live_hub=common_live_runtime_services.live_hub,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        environment_provider=common_live_runtime_services.environment_provider,
-        federation=federation,
-        bit_evaluator=common_live_runtime_services.bit_evaluator,
-        cleanup_service=common_live_runtime_services.cleanup_service,
-        # API-only role still serves the cluster/node CRUD endpoints; without
-        # in-memory registries here those handlers raise AttributeError on
-        # app.state.  In split mode these are local to the API process and do
-        # not influence the ingest-process localizer (no cross-process sync yet).
-        registry=registry,
-        cluster_registry=ClusterRegistry(),
-        ble_observation_store=BleObservationStore(),
-        ble_tracker=BleTracker(settings.ble_tracking_config()),
-        sidecar_state=sidecar_state,
-        capture_manager=capture_manager,
-        ingest_concurrency=_IngestConcurrencyLimit(
-            settings.ingest_max_concurrent,
-            lease_timeout_seconds=settings.ingest_request_timeout_seconds,
-        ),
-        effector_manager=effector_manager,
-    )
+        _bind_runtime_state(
+            app.state,
+            resolved_site_origin=resolved_site_origin,
+            settings=settings,
+            storage=storage,
+            live_hub=common_live_runtime_services.live_hub,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            environment_provider=common_live_runtime_services.environment_provider,
+            federation=federation,
+            bit_evaluator=common_live_runtime_services.bit_evaluator,
+            cleanup_service=common_live_runtime_services.cleanup_service,
+            # API-only role still serves the cluster/node CRUD endpoints; without
+            # in-memory registries here those handlers raise AttributeError on
+            # app.state.  In split mode these are local to the API process and do
+            # not influence the ingest-process localizer (no cross-process sync yet).
+            registry=registry,
+            cluster_registry=ClusterRegistry(),
+            ble_observation_store=BleObservationStore(),
+            ble_tracker=BleTracker(settings.ble_tracking_config()),
+            sidecar_state=sidecar_state,
+            capture_manager=capture_manager,
+            ingest_concurrency=_IngestConcurrencyLimit(
+                settings.ingest_max_concurrent,
+                lease_timeout_seconds=settings.ingest_request_timeout_seconds,
+            ),
+            effector_manager=effector_manager,
+        )
+    except BaseException:
+        # The lifespan's try/finally is not armed yet: a failed or cancelled startup here
+        # would otherwise orphan the sidecar child (own session) and leave storage open.
+        await _abort_lifespan_startup(storage, sidecar_state, sidecar_supervision_task)
+        raise
 
     task_handles = _ApiOnlyRuntimeTaskHandles()
     live_event_relay_client = None
@@ -1466,7 +1465,7 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
             await effector_manager.start()
         yield
     finally:
-        shutdown_timeout_s = 15.0
+        shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         await stop_transcript_live_relay(app)
         if live_event_relay_client is not None:
             await live_event_relay_client.stop()
@@ -1505,109 +1504,116 @@ async def lifespan(app: FastAPI):
         settings,
         log_resolution=True,
     )
+    sidecar_state: _SidecarState | None = None
+    sidecar_supervision_task: asyncio.Task | None = None
+    try:
+        common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
+        combined_runtime_core_services = _build_combined_runtime_core_services(
+            settings,
+            classifier_factory=_build_runtime_classifier,
+            common_live_runtime_services=common_live_runtime_services,
+            localization_cfg=localization_cfg,
+            storage=storage,
+            tracking_cfg=tracking_cfg,
+        )
+        combined_runtime_core_services.registry.set_coordinate_frame(common_live_runtime_services.coordinate_frame)
+        await combined_runtime_core_services.registry.load_overrides(await storage.list_node_overrides())
 
-    common_live_runtime_services = _build_common_live_runtime_services(settings, storage=storage)
-    combined_runtime_core_services = _build_combined_runtime_core_services(
-        settings,
-        classifier_factory=_build_runtime_classifier,
-        common_live_runtime_services=common_live_runtime_services,
-        localization_cfg=localization_cfg,
-        storage=storage,
-        tracking_cfg=tracking_cfg,
-    )
-    combined_runtime_core_services.registry.set_coordinate_frame(common_live_runtime_services.coordinate_frame)
-    await combined_runtime_core_services.registry.load_overrides(await storage.list_node_overrides())
+        app.state.site_geometry_publisher = _build_site_geometry_publisher(
+            app,
+            settings,
+            storage=storage,
+            initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
+        )
+        sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
+            settings,
+            startup_failure_log_message="Ingest sidecar startup failed; continuing with direct ingest fallback",
+        )
+        _warn_when_direct_ingest_falls_back(settings, sidecar_state)
 
-    app.state.site_geometry_publisher = _build_site_geometry_publisher(
-        app,
-        settings,
-        storage=storage,
-        initial_coordinate_frame=common_live_runtime_services.coordinate_frame,
-    )
-    sidecar_state, sidecar_supervision_task = await _launch_managed_ingest_sidecar(
-        settings,
-        startup_failure_log_message="Ingest sidecar startup failed; continuing with direct ingest fallback",
-    )
-    _warn_when_direct_ingest_falls_back(settings, sidecar_state)
+        federation = _build_combined_runtime_federation(
+            settings,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            live_hub=common_live_runtime_services.live_hub,
+            tracker=combined_runtime_core_services.tracker,
+        )
+        effector_manager = _build_effector_manager(
+            settings,
+            storage=storage,
+            live_hub=common_live_runtime_services.live_hub,
+        )
+        _wire_effector_zone_interlocks(
+            effector_manager,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            zone_matcher=combined_runtime_core_services.zone_matcher,
+        )
+        if settings.effectors_enabled:
+            _wire_effector_rules_handler(combined_runtime_core_services.fusion_node, effector_manager)
 
-    federation = _build_combined_runtime_federation(
-        settings,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        live_hub=common_live_runtime_services.live_hub,
-        tracker=combined_runtime_core_services.tracker,
-    )
-    effector_manager = _build_effector_manager(
-        settings,
-        storage=storage,
-        live_hub=common_live_runtime_services.live_hub,
-    )
-    _wire_effector_zone_interlocks(
-        effector_manager,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        zone_matcher=combined_runtime_core_services.zone_matcher,
-    )
-    if settings.effectors_enabled:
-        _wire_effector_rules_handler(combined_runtime_core_services.fusion_node, effector_manager)
+        hass_bridge = _build_hass_bridge(settings, live_hub=common_live_runtime_services.live_hub)
+        unsubscribe_hass_tee = _wire_hass_live_event_tee(
+            common_live_runtime_services.live_hub, hass_bridge
+        )
+        if settings.hass_enabled:
+            _wire_hass_rules_handler(combined_runtime_core_services.fusion_node, hass_bridge)
 
-    hass_bridge = _build_hass_bridge(settings, live_hub=common_live_runtime_services.live_hub)
-    unsubscribe_hass_tee = _wire_hass_live_event_tee(
-        common_live_runtime_services.live_hub, hass_bridge
-    )
-    if settings.hass_enabled:
-        _wire_hass_rules_handler(combined_runtime_core_services.fusion_node, hass_bridge)
+        _python_ingest = settings.ingest_backend == "python"
+        capture_manager = _build_capture_manager(
+            settings,
+            live_hub=common_live_runtime_services.live_hub,
+            sidecar_url=None if _python_ingest else _ingest_runtime_base_url(settings),
+            storage=storage,
+            multi_sensor_buffer=combined_runtime_core_services.audio_buffer if _python_ingest else None,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            environment_provider=common_live_runtime_services.environment_provider,
+        )
 
-    _python_ingest = settings.ingest_backend == "python"
-    capture_manager = _build_capture_manager(
-        settings,
-        live_hub=common_live_runtime_services.live_hub,
-        sidecar_url=None if _python_ingest else _ingest_runtime_base_url(settings),
-        storage=storage,
-        multi_sensor_buffer=combined_runtime_core_services.audio_buffer if _python_ingest else None,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        environment_provider=common_live_runtime_services.environment_provider,
-    )
+        _bind_runtime_state(
+            app.state,
+            resolved_site_origin=resolved_site_origin,
+            settings=settings,
+            storage=storage,
+            registry=combined_runtime_core_services.registry,
+            cluster_registry=combined_runtime_core_services.cluster_registry,
+            ble_observation_store=BleObservationStore(),
+            ble_tracker=BleTracker(settings.ble_tracking_config()),
+            audio_buffer=combined_runtime_core_services.audio_buffer,
+            localizer=combined_runtime_core_services.localizer,
+            classifier=combined_runtime_core_services.classifier,
+            tracker=combined_runtime_core_services.tracker,
+            live_hub=common_live_runtime_services.live_hub,
+            coordinate_frame=common_live_runtime_services.coordinate_frame,
+            zone_matcher=combined_runtime_core_services.zone_matcher,
+            environment_provider=common_live_runtime_services.environment_provider,
+            fusion_node=combined_runtime_core_services.fusion_node,
+            ingest_transport=combined_runtime_core_services.ingest_transport,
+            federation=federation,
+            bit_evaluator=common_live_runtime_services.bit_evaluator,
+            diagnostics=combined_runtime_core_services.diagnostics,
+            cleanup_service=common_live_runtime_services.cleanup_service,
+            ingest_spool_consumer=combined_runtime_core_services.ingest_spool_consumer,
+            sidecar_state=sidecar_state,
+            capture_manager=capture_manager,
+            ingest_concurrency=_IngestConcurrencyLimit(
+                settings.ingest_max_concurrent,
+                lease_timeout_seconds=settings.ingest_request_timeout_seconds,
+            ),
+            effector_manager=effector_manager,
+            hass_bridge=hass_bridge,
+        )
+        # Late-bound, mirroring set_target_zone_resolver: the provider closes over
+        # runtime state (tracker, zone_matcher, storage) that only exists post-bind.
+        hass_bridge.set_state_snapshot_provider(_build_hass_state_snapshot_provider(app.state))
+        detach_live_event_relay_outbox = attach_ingest_side_live_event_relay(
+            app.state, settings, live_hub=common_live_runtime_services.live_hub
+        )
 
-    _bind_runtime_state(
-        app.state,
-        resolved_site_origin=resolved_site_origin,
-        settings=settings,
-        storage=storage,
-        registry=combined_runtime_core_services.registry,
-        cluster_registry=combined_runtime_core_services.cluster_registry,
-        ble_observation_store=BleObservationStore(),
-        ble_tracker=BleTracker(settings.ble_tracking_config()),
-        audio_buffer=combined_runtime_core_services.audio_buffer,
-        localizer=combined_runtime_core_services.localizer,
-        classifier=combined_runtime_core_services.classifier,
-        tracker=combined_runtime_core_services.tracker,
-        live_hub=common_live_runtime_services.live_hub,
-        coordinate_frame=common_live_runtime_services.coordinate_frame,
-        zone_matcher=combined_runtime_core_services.zone_matcher,
-        environment_provider=common_live_runtime_services.environment_provider,
-        fusion_node=combined_runtime_core_services.fusion_node,
-        ingest_transport=combined_runtime_core_services.ingest_transport,
-        federation=federation,
-        bit_evaluator=common_live_runtime_services.bit_evaluator,
-        diagnostics=combined_runtime_core_services.diagnostics,
-        cleanup_service=common_live_runtime_services.cleanup_service,
-        ingest_spool_consumer=combined_runtime_core_services.ingest_spool_consumer,
-        sidecar_state=sidecar_state,
-        capture_manager=capture_manager,
-        ingest_concurrency=_IngestConcurrencyLimit(
-            settings.ingest_max_concurrent,
-            lease_timeout_seconds=settings.ingest_request_timeout_seconds,
-        ),
-        effector_manager=effector_manager,
-        hass_bridge=hass_bridge,
-    )
-    # Late-bound, mirroring set_target_zone_resolver: the provider closes over
-    # runtime state (tracker, zone_matcher, storage) that only exists post-bind.
-    hass_bridge.set_state_snapshot_provider(_build_hass_state_snapshot_provider(app.state))
-    detach_live_event_relay_outbox = attach_ingest_side_live_event_relay(
-        app.state, settings, live_hub=common_live_runtime_services.live_hub
-    )
-
-    ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
+        ingest_stream_consumer_enabled = await _ensure_ingest_stream_consumer_running(app.state)
+    except BaseException:
+        # The lifespan's try/finally is not armed yet: a failed or cancelled startup here
+        # would otherwise orphan the sidecar child (own session) and leave storage open.
+        await _abort_lifespan_startup(storage, sidecar_state, sidecar_supervision_task)
+        raise
 
     task_handles = _CombinedRuntimeTaskHandles()
     try:
@@ -1636,7 +1642,7 @@ async def lifespan(app: FastAPI):
 
         yield
     finally:
-        shutdown_timeout_s = 15.0
+        shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         # The sidecar's Axum shutdown waits for open SSE requests.  Release our
         # stream before SIGTERM so the sidecar can drain normally instead of
         # requiring the 15-second SIGKILL fallback.
@@ -1876,6 +1882,11 @@ async def _ingest_frame_impl(state, payload: IngestFrameRequest) -> IngestFrameR
             content_type="application/json",
         )
         return IngestFrameResponse(**forwarded)
+    if _should_block_direct_ingest(state):
+        raise HTTPException(
+            status_code=410,
+            detail="Direct ingest is disabled; send firmware ingest to the Rust sidecar",
+        )
     try:
         return await state.fusion_node.ingest(payload)
     except ValueError as exc:
@@ -3428,11 +3439,11 @@ async def get_config(request: Request) -> dict:
         "hass": {
             "enabled": settings.hass_enabled,
             "base_url": settings.hass_base_url,
-            "token": _REDACTED_SECRET_PLACEHOLDER if settings.hass_token else "",
+            "token": REDACTED_SECRET_PLACEHOLDER if settings.hass_token else "",
             "mqtt_host": settings.hass_mqtt_host,
             "mqtt_port": settings.hass_mqtt_port,
             "mqtt_username": settings.hass_mqtt_username,
-            "mqtt_password": _REDACTED_SECRET_PLACEHOLDER if settings.hass_mqtt_password else "",
+            "mqtt_password": REDACTED_SECRET_PLACEHOLDER if settings.hass_mqtt_password else "",
             "mqtt_client_id": settings.hass_mqtt_client_id,
             "mqtt_keepalive_seconds": settings.hass_mqtt_keepalive_seconds,
             "mqtt_tls_enabled": settings.hass_mqtt_tls_enabled,
@@ -3475,183 +3486,6 @@ async def get_config_structured(request: Request) -> dict:
     flat = await get_config(request)
     return group_flat_config(flat)
 
-
-# Single source of truth lives in settings_store so the persisted-overrides file
-# and this HTTP allowlist can never drift apart.
-_CONFIG_PATCH_ALLOWLIST = CONFIG_PATCH_ALLOWLIST
-
-# --- Field Mode W2-tracker ---
-_FIELD_MODE_TRACKER_KEY_PREFIXES = (
-    "tracking_mode_",
-    "tracking_perched_",
-    "tracking_species_",
-    "tracking_partial_",
-    "birdnet_two_threshold_",
-    "birdnet_localize_to_track_",
-)
-
-
-def _is_field_mode_tracker_key(key: str) -> bool:
-    return key.startswith(_FIELD_MODE_TRACKER_KEY_PREFIXES)
-# --- end Field Mode W2-tracker ---
-
-
-# Python components built once at startup whatever the ingest backend: the speech
-# pipeline (FusionNode.__init__), the recording trajectory provider and the track
-# trajectory recorder. Turning ``stt_enabled`` off is also enforced live per
-# utterance (privacy); turning it on needs the restart.
-_PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS = frozenset(
-    {
-        "stt_enabled",
-        "speech_vad_scanner_enabled",
-        "object_recording_trajectory_source",
-        "track_activity_merge_gap_seconds",
-    }
-)
-
-
-# Patched keys that only reach the Rust sidecar via spawn env — a running sidecar
-# must be restarted to pick them up (surfaced as ``restart_required`` in PATCH).
-_SIDECAR_RESTART_REQUIRED_KEYS = {
-    "classification_audio_source",
-    # Plan 1H: the sidecar's render reads it at spawn.
-    "classifier_render_high_band_reference_mic_enabled",
-    "birdnet_enabled",
-    "min_localization_confidence",
-    "localization_band_min_hz",
-    "localization_band_max_hz",
-    "localization_cross_node_band_max_hz",
-    "localization_cross_node_window_taper_fraction",
-    "localization_intra_array_window_taper_fraction",
-    "localization_intra_array_phat_beta",
-    "localization_cross_node_phat_beta",
-    "localization_window_seconds",
-    "birdnet_trigger_min_confidence",
-    "birdnet_geo_min_confidence",
-    "trigger_rms",
-    "trigger_cooldown_seconds",
-    # Coverage race fix: also read by the sidecar's DSP worker at spawn.
-    "localization_coverage_wait_all_streaming_nodes_enabled",
-    "localization_coverage_stall_budget_seconds",
-    "localization_coverage_total_cap_seconds",
-    # ── BirdNET+ V3.0 (Field Mode W1-birdnet-v3) ── the sidecar's Python
-    # classifier subprocess reads these once at spawn.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key == "birdnet_model_version" or key.startswith("birdnet_v3_")),
-    # ── end BirdNET+ V3.0 ──
-    # --- Field Mode W2-tracker --- Python TrackManager is built once even in rust mode.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if _is_field_mode_tracker_key(key)),
-    # --- end Field Mode W2-tracker ---
-    # Field Mode W3-entity: the entity coordinator is built with FusionNode.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key)),
-    # Localization overhaul: forwarded to the sidecar as MINIMAPPR_<KEY> at spawn.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS),
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key in _PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS),
-    # Use-case plan 0A: detector-family keys and the onset_* JSON env, read at spawn.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key in DETECTOR_FAMILY_SETTING_KEYS),
-    # Wave 2: the stale-stream purge window.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key in SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS),
-    # Plan 3E: clip enable/interval forwarded at spawn; the drone-head rule is
-    # read by the classifier helper the sidecar spawns.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS),
-    # Use-case Wave 4: render/raw-frame encodings, shared sound speed, reported position fix.
-    *(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS),
-    *(
-        key
-        for key in CONFIG_PATCH_ALLOWLIST
-        if key.startswith("onset_") or key == "localization_onset_clustering_enabled"
-    ),
-}
-
-
-def _startup_snapshot_restart_required_keys() -> frozenset[str]:
-    """Allowlisted keys the *python* pipeline cannot pick up without a restart.
-
-    ``LocalizationConfig`` and ``FusionConfig`` are built once from ``Settings``
-    during startup (see the single ``settings.localization_config()`` call in
-    ``create_app``) and handed to the ingest/fusion components. Patching the
-    underlying ``Settings`` attribute afterwards changes nothing in the running
-    pipeline, so a PATCH that reports success is actively misleading. Derived by
-    intersection rather than hand-listed so new snapshot fields cannot silently
-    drift out of this set.
-    """
-    snapshot_fields = {field.name for field in dataclass_fields(LocalizationConfig)}
-    snapshot_fields |= {field.name for field in dataclass_fields(FusionConfig)}
-    keys = set(CONFIG_PATCH_ALLOWLIST) & snapshot_fields
-    keys.update(set(CONFIG_PATCH_ALLOWLIST) & _PYTHON_STARTUP_BUILT_RESTART_REQUIRED_KEYS)
-    # Not a FusionConfig field name (it maps to ``worker_count``), and the worker
-    # tasks are created in FusionNode.start().
-    keys.add("fusion_worker_count")
-    # Same renamed-field situation: these map to ``classification_queue_size``,
-    # ``backpressure_drop_policy``, and ``report_window_localized_emission_cap``
-    # on FusionConfig, and the queues are created in FusionNode.__init__.
-    keys.add("fusion_classification_queue_size")
-    keys.add("fusion_backpressure_drop_policy")
-    keys.add("fusion_report_window_localized_emission_cap")
-    # The classifier (and its BirdNET session pool) is built once at startup.
-    keys.add("birdnet_pool_size")
-    keys.add("birdnet_session_overlap_seconds")
-    keys.add("birdnet_batch_max_wait_seconds")
-    keys.add("birdnet_batch_max_size")
-    keys.add("yamnet_max_input_gain")
-    # ── BirdNET+ V3.0 (Field Mode W1-birdnet-v3) ── classifier built at startup.
-    keys.update(
-        key for key in CONFIG_PATCH_ALLOWLIST if key == "birdnet_model_version" or key.startswith("birdnet_v3_")
-    )
-    # ── end BirdNET+ V3.0 ──
-    # --- Field Mode W2-tracker --- TrackManager / classifier built at startup.
-    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if _is_field_mode_tracker_key(key))
-    # --- end Field Mode W2-tracker ---
-    # Field Mode W3-entity: entity coordinator built at startup.
-    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if is_entity_reporting_setting_key(key))
-    # Use-case plan 0B: TrackManager config and the live track publisher are built at startup.
-    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FAST_TARGET_TRACKING_SETTING_KEYS)
-    # Plan 3E: the clip gate is built in FusionNode.__init__, the drone-head rule with the classifier.
-    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
-    # Use-case Wave 4: read when ingest buffers / localization are built.
-    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in FRONT_END_FIDELITY_SETTING_KEYS)
-    keys.add("localization_timeline_rate_fit_enabled")
-    # The per-sensor level tracker and its config are built in FusionNode.__init__.
-    keys.update(key for key in CONFIG_PATCH_ALLOWLIST if key in SENSOR_PARTICIPATION_SETTING_KEYS)
-    # Use-case Wave 2: the ingest relative trigger, family dispatcher, omni scanner
-    # and bearing-fusion store are built once in FusionNode.__init__ / start().
-    keys.update(
-        key
-        for key in CONFIG_PATCH_ALLOWLIST
-        if key.startswith(("trigger_noise_floor_", "trigger_short_block_", "omni_scan_"))
-        or key in DETECTOR_FAMILY_SETTING_KEYS
-        or key in FAINT_CONTINUOUS_DETECTION_SETTING_KEYS
-    )
-    # Classification-priority knobs are read into FusionNode.__init__ (the queue
-    # type itself is chosen there), so a live PATCH cannot reorder a queue that
-    # already exists.
-    keys.update(
-        key for key in CONFIG_PATCH_ALLOWLIST if key.startswith("classification_priority_")
-    )
-    return frozenset(keys)
-
-
-_STARTUP_SNAPSHOT_RESTART_REQUIRED_KEYS = _startup_snapshot_restart_required_keys()
-
-_LOCALIZATION_ALGORITHMS = {"gcc_phat", "srp_phat", "music", "esprit"}
-_LOCALIZATION_STRATEGIES = {"fixed", "geometry_aware", "cascade"}
-_BEAMFORMER_TYPES = {
-    "delay_and_sum",
-    "das",
-    "freq_domain_das",
-    "band_split_das",
-    "band_split",
-    "superdirective",
-    "gevd",
-}
-_CLASSIFICATION_AUDIO_SOURCES = {"beamformed", "omni", "nearest_node_omni"}
-_TRACKING_FILTERS = {"linear", "kalman"}
-_COORDINATE_MODES = {"flat", "geodetic"}
-
-# Secrets are redacted to this placeholder in GET /api/v1/config. A PATCH
-# carrying it back means "unchanged", never "set the secret to '***'".
-_REDACTED_SECRET_PLACEHOLDER = "***"
-_SECRET_CONFIG_KEYS = {"hass_token", "hass_mqtt_password"}
-_HASS_TOPIC_LEVEL_KEYS = {"hass_discovery_prefix", "hass_base_topic", "hass_device_id"}
 
 
 def _rules_config_payload_from_file(config_path: Path) -> tuple[list[dict[str, Any]], str]:
@@ -3781,384 +3615,19 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
     return _rules_response(settings)
 
 
-# --- Field Mode W2-tracker ---
-def _field_mode_tracker_patch_errors(coerced: dict[str, object], settings: Settings) -> list[str]:
-    if not any(_is_field_mode_tracker_key(key) for key in coerced):
-        return []
-
-    class _MergedView:
-        def __getattr__(self, key: str) -> Any:
-            return coerced.get(key, getattr(settings, key))
-
-    try:
-        return field_mode_tracker_setting_errors(_MergedView())
-    except (TypeError, ValueError) as exc:
-        return [f"field mode tracker settings: {exc}"]
-# --- end Field Mode W2-tracker ---
-
-
-# --- Field Mode W3-birdnet-cutover ---
-_BIRDNET_CUTOVER_KEYS = frozenset(
-    {
-        "birdnet_v3_trigger_min_confidence",
-        "birdnet_v3_localize_to_track_min_confidence",
-        "birdnet_v3_species_display_min_belief",
-        "birdnet_v3_label_migration_enabled",
-        "birdnet_two_threshold_require_tracker_companions",
-        "birdnet_two_threshold_enabled",
-        "tracking_mode_by_category",
-        "tracking_species_log_odds_enabled",
-    }
-)
-
-
-def _birdnet_cutover_patch_errors(coerced: dict[str, object], settings: Settings) -> list[str]:
-    if not _BIRDNET_CUTOVER_KEYS.intersection(coerced):
-        return []
-
-    class _MergedView:
-        def __getattr__(self, key: str) -> Any:
-            return coerced.get(key, getattr(settings, key))
-
-    try:
-        return birdnet_cutover_setting_errors(_MergedView())
-    except (TypeError, ValueError) as exc:
-        return [f"birdnet cutover settings: {exc}"]
-# --- end Field Mode W3-birdnet-cutover ---
-
-
-def _localization_overhaul_patch_errors(coerced: dict[str, object], settings: Settings) -> list[str]:
-    """Same validation Settings applies at startup, on the merged view, so a
-    persisted override can never fail the next startup."""
-    if not any(key in coerced for key in LOCALIZATION_OVERHAUL_SETTING_KEYS):
-        return []
-    merged_view = SimpleNamespace(
-        **{key: coerced.get(key, getattr(settings, key)) for key in LOCALIZATION_OVERHAUL_SETTING_KEYS}
-    )
-    return localization_overhaul_setting_errors(merged_view)
-
-
 @app.patch("/api/v1/config")
 async def patch_config(request: Request) -> dict:
     state = _require_state(request)
     body: dict = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="PATCH body must be a JSON object")
 
-    unknown = set(body) - set(_CONFIG_PATCH_ALLOWLIST)
+    unknown = unknown_config_patch_keys(body)
     if unknown:
-        raise HTTPException(status_code=422, detail=f"Unknown or read-only fields: {sorted(unknown)}")
-
-    errors: list[str] = []
-    coerced: dict[str, object] = {}
-
-    for key, raw in body.items():
-        target_type = _CONFIG_PATCH_ALLOWLIST[key]
-        if key in _SECRET_CONFIG_KEYS and str(raw) == _REDACTED_SECRET_PLACEHOLDER:
-            # GET redacts secrets to "***"; a UI that round-trips the whole block
-            # would otherwise overwrite the real secret with the redaction.
-            # Treat the placeholder as "unchanged" rather than as a new value.
-            continue
-        try:
-            if target_type is bool:
-                if not isinstance(raw, bool):
-                    raise ValueError("must be a boolean")
-                value: object = raw
-            elif target_type is float:
-                value = float(raw)
-            elif target_type is int:
-                value = int(raw)
-            elif target_type is dict:
-                # Mapping-valued keys are validated whole by their own module.
-                if not isinstance(raw, dict):
-                    raise ValueError("must be an object")
-                value = dict(raw)
-            else:
-                value = str(raw)
-        # OverflowError: JSON ``Infinity`` for an int key (int(inf)).
-        except (TypeError, ValueError, OverflowError) as exc:
-            errors.append(f"{key}: {exc}")
-            continue
-
-        if key == "trigger_rms" and value <= 0.0:  # type: ignore[operator]
-            errors.append("trigger_rms: must be > 0")
-        elif key == "trigger_cooldown_seconds" and value < 0.0:  # type: ignore[operator]
-            errors.append("trigger_cooldown_seconds: must be >= 0")
-        elif key == "localization_window_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("localization_window_seconds: must be > 0")
-        elif key == "audio_highpass_hz" and value < 0.0:  # type: ignore[operator]
-            errors.append("audio_highpass_hz: must be >= 0")
-        elif key == "audio_lowpass_hz" and value < 0.0:  # type: ignore[operator]
-            errors.append("audio_lowpass_hz: must be >= 0")
-        elif key == "yamnet_min_confidence" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("yamnet_min_confidence: must be in [0, 1]")
-        elif key == "detection_min_confidence" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("detection_min_confidence: must be in [0, 1]")
-        elif key == "yamnet_max_input_gain" and not (
-            math.isfinite(value) and value > 0.0  # type: ignore[arg-type,operator]
-        ):
-            errors.append("yamnet_max_input_gain: must be finite and > 0")
-        elif key == "classification_texture_gate_contrast_db" and not (
-            math.isfinite(value) and value >= 0.0  # type: ignore[arg-type,operator]
-        ):
-            errors.append("classification_texture_gate_contrast_db: must be finite and >= 0")
-        elif key == "classification_texture_gate_flatness_min" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("classification_texture_gate_flatness_min: must be in [0, 1]")
-        elif key == "classification_texture_gate_confidence_factor" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("classification_texture_gate_confidence_factor: must be in [0, 1]")
-        elif key == "classification_priority_track_radius_m" and value <= 0.0:  # type: ignore[operator]
-            errors.append("classification_priority_track_radius_m: must be > 0")
-        elif key == "classification_priority_track_cache_seconds" and value < 0.0:  # type: ignore[operator]
-            errors.append("classification_priority_track_cache_seconds: must be >= 0")
-        elif key == "classification_priority_buckets" and value < 1:  # type: ignore[operator]
-            errors.append("classification_priority_buckets: must be >= 1")
-        elif key.startswith("classification_priority_") and key.endswith("_weight") and not (
-            math.isfinite(value) and value >= 0.0  # type: ignore[arg-type,operator]
-        ):
-            errors.append(f"{key}: must be finite and >= 0")
-        elif key in {"cop_detections_max_items", "cop_tracks_max_items"} and value < 1:  # type: ignore[operator]
-            errors.append(f"{key}: must be >= 1")
-        elif key in {"cop_detections_max_age_seconds", "cop_tracks_max_age_seconds"} and value <= 0.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be > 0")
-        elif key == "fusion_worker_count" and value < 1:  # type: ignore[operator]
-            errors.append("fusion_worker_count: must be >= 1")
-        elif key == "fusion_classification_queue_size" and value < 1:  # type: ignore[operator]
-            errors.append("fusion_classification_queue_size: must be >= 1")
-        elif key == "fusion_report_window_localized_emission_cap" and value < 0:  # type: ignore[operator]
-            errors.append("fusion_report_window_localized_emission_cap: must be >= 0 (0 disables)")
-        elif key == "birdnet_pool_size" and value < 1:  # type: ignore[operator]
-            errors.append("birdnet_pool_size: must be >= 1")
-        elif key == "birdnet_batch_max_size" and value < 1:  # type: ignore[operator]
-            errors.append("birdnet_batch_max_size: must be >= 1")
-        elif key == "birdnet_batch_max_wait_seconds" and not (
-            math.isfinite(value) and value >= 0.0  # type: ignore[arg-type,operator]
-        ):
-            errors.append("birdnet_batch_max_wait_seconds: must be finite and >= 0")
-        elif key == "localization_cross_node_relative_energy_floor" and not (
-            0.0 <= value <= 1.0  # type: ignore[operator]
-        ):
-            errors.append("localization_cross_node_relative_energy_floor: must be in [0, 1]")
-        elif key == "classification_window_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("classification_window_seconds: must be > 0")
-        elif key == "fusion_backpressure_drop_policy":
-            v = str(value).strip().lower()
-            if v not in {"oldest", "newest"}:
-                errors.append("fusion_backpressure_drop_policy: must be one of ['newest', 'oldest']")
-            else:
-                value = v
-        elif key == "localization_algorithm" and value not in _LOCALIZATION_ALGORITHMS:
-            errors.append(f"localization_algorithm: must be one of {sorted(_LOCALIZATION_ALGORITHMS)}")
-        elif key == "localization_strategy" and value not in _LOCALIZATION_STRATEGIES:
-            errors.append(f"localization_strategy: must be one of {sorted(_LOCALIZATION_STRATEGIES)}")
-        elif key == "beamformer_type":
-            v = str(value).strip().lower()
-            if v == "das":
-                v = "delay_and_sum"
-            if v not in _BEAMFORMER_TYPES:
-                errors.append(f"beamformer_type: must be one of {sorted(_BEAMFORMER_TYPES)}")
-            else:
-                value = v
-        elif key == "classification_audio_source":
-            v = str(value).strip().lower()
-            if v not in _CLASSIFICATION_AUDIO_SOURCES:
-                errors.append(
-                    f"classification_audio_source: must be one of {sorted(_CLASSIFICATION_AUDIO_SOURCES)}"
-                )
-            else:
-                value = v
-        elif key == "min_localization_confidence" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("min_localization_confidence: must be in [0, 1]")
-        elif key == "localization_min_reportable_confidence" and not (
-            0.0 <= value <= 1.0  # type: ignore[operator]
-        ):
-            errors.append("localization_min_reportable_confidence: must be in [0, 1]")
-        elif key == "localization_max_reportable_gdop" and value < 0.0:  # type: ignore[operator]
-            errors.append("localization_max_reportable_gdop: must be >= 0 (0 disables the gate)")
-        elif key in {"birdnet_trigger_min_confidence", "birdnet_geo_min_confidence"} and not (
-            0.0 <= value <= 1.0  # type: ignore[operator]
-        ):
-            errors.append(f"{key}: must be in [0, 1]")
-        elif key in {
-            "drone_head_min_confidence",
-            "drone_head_min_frame_fraction",
-            "drone_head_ambient_margin",
-            "drone_head_min_mean_confidence",
-            "stt_trigger_min_confidence",
-        } and not (
-            0.0 <= value <= 1.0  # type: ignore[operator]
-        ):
-            errors.append(f"{key}: must be in [0, 1]")
-        elif key in {
-            "transcript_retention_seconds",
-            "omni_scan_interval_seconds",
-            "omni_scan_window_seconds",
-        } and value <= 0.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be > 0")
-        elif key in {
-            "retention_yamnet_audio_seconds",
-            "retention_birdnet_audio_seconds",
-            "retention_drone_audio_seconds",
-            "retention_alert_audio_seconds",
-            "retention_detection_metadata_seconds",
-            "retention_effector_snapshot_seconds",
-        } and value <= 0:
-            errors.append(f"{key}: must be > 0")
-        elif key in {
-            "localization_band_min_hz",
-            "localization_band_max_hz",
-            "localization_cross_node_band_max_hz",
-        } and value < 0.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be >= 0")
-        elif key in {
-            "localization_cross_node_phat_beta",
-            "localization_intra_array_phat_beta",
-        } and not 0.0 < value <= 1.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be in (0, 1]")
-        elif key in {
-            "localization_cross_node_window_taper_fraction",
-            "localization_intra_array_window_taper_fraction",
-        } and not 0.0 <= value <= 1.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be in [0, 1]")
-        elif key == "localization_pair_min_covered_fraction" and not 0.0 <= value <= 1.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be in [0, 1]")
-        elif key == "localization_pair_coverage_gap_dilation_seconds" and value < 0.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be >= 0")
-        elif key == "tracking_filter" and value not in _TRACKING_FILTERS:
-            errors.append(f"tracking_filter: must be one of {sorted(_TRACKING_FILTERS)}")
-        elif key == "association_distance_m" and value <= 0.0:  # type: ignore[operator]
-            errors.append("association_distance_m: must be > 0")
-        elif key == "association_max_gate_m" and value <= 0.0:  # type: ignore[operator]
-            errors.append("association_max_gate_m: must be > 0")
-        elif key == "association_chi2_gate" and value <= 0.0:  # type: ignore[operator]
-            errors.append("association_chi2_gate: must be > 0")
-        elif key == "kalman_process_noise" and value < 0.0:  # type: ignore[operator]
-            errors.append("kalman_process_noise: must be >= 0")
-        elif key == "kalman_measurement_noise" and value <= 0.0:  # type: ignore[operator]
-            errors.append("kalman_measurement_noise: must be > 0")
-        elif key == "track_stale_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("track_stale_seconds: must be > 0")
-        # Per-category lifecycle / process noise: 0.0 is meaningful (inherit the
-        # base value), so these are >= 0 rather than > 0.
-        elif key in {
-            "track_stale_seconds_wildlife",
-            "track_stale_seconds_vehicle",
-            "track_stale_seconds_human",
-            "track_stale_seconds_security",
-            "kalman_process_noise_wildlife",
-            "kalman_process_noise_vehicle",
-            "kalman_process_noise_human",
-            "kalman_process_noise_security",
-            "kalman_max_coast_process_seconds",
-            "kalman_coast_velocity_half_life_seconds",
-            "association_fingerprint_weight",
-            "dormant_reacquire_radius_m",
-            "dormant_confidence_half_life_seconds",
-        } and value < 0.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be >= 0")
-        elif key == "track_fingerprint_alpha" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("track_fingerprint_alpha: must be in [0, 1]")
-        elif key == "dormant_fingerprint_min_similarity" and not (0.0 <= value <= 1.0):  # type: ignore[operator]
-            errors.append("dormant_fingerprint_min_similarity: must be in [0, 1]")
-        elif key in {"track_fingerprint_top_k", "dormant_max_records"} and value < 1:  # type: ignore[operator]
-            errors.append(f"{key}: must be >= 1")
-        elif key == "dormant_ttl_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("dormant_ttl_seconds: must be > 0")
-        elif key == "localization_node_bearing_strength" and value < 0.0:  # type: ignore[operator]
-            errors.append("localization_node_bearing_strength: must be >= 0")
-        elif key == "multi_node_bearing_window_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("multi_node_bearing_window_seconds: must be > 0")
-        elif key == "multi_node_bearing_min_separation_deg" and not (0.0 <= value <= 90.0):  # type: ignore[operator]
-            errors.append("multi_node_bearing_min_separation_deg: must be in [0, 90]")
-        elif key == "multi_node_bearing_ttl_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("multi_node_bearing_ttl_seconds: must be > 0")
-        elif key == "multi_node_bearing_max_condition" and value <= 0.0:  # type: ignore[operator]
-            errors.append("multi_node_bearing_max_condition: must be > 0")
-        elif key in {"multi_node_bearing_max_miss_sigma", "multi_node_bearing_min_lateral_std_m"} and value <= 0.0:  # type: ignore[operator]
-            errors.append(f"{key}: must be > 0")
-        elif key == "coordinate_mode":
-            v = str(value).strip().lower()
-            if v not in _COORDINATE_MODES:
-                errors.append(f"coordinate_mode: must be one of {sorted(_COORDINATE_MODES)}")
-            else:
-                value = v
-        elif key == "hass_mqtt_port" and (value < 1 or value > 65535):  # type: ignore[operator]
-            errors.append("hass_mqtt_port: must be in [1, 65535]")
-        elif key == "hass_mqtt_keepalive_seconds" and value < 1:  # type: ignore[operator]
-            errors.append("hass_mqtt_keepalive_seconds: must be >= 1")
-        elif key == "hass_publish_interval_seconds" and value < 1.0:  # type: ignore[operator]
-            # Each cycle recomputes zone occupancy (O(zones x tracks) point-in-polygon).
-            errors.append("hass_publish_interval_seconds: must be >= 1.0")
-        elif key == "hass_publish_min_interval_seconds" and value < 0.0:  # type: ignore[operator]
-            errors.append("hass_publish_min_interval_seconds: must be >= 0")
-        elif key == "hass_reconcile_interval_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("hass_reconcile_interval_seconds: must be > 0")
-        elif key == "hass_queue_size" and value < 1:  # type: ignore[operator]
-            errors.append("hass_queue_size: must be >= 1")
-        elif key == "hass_reconnect_backoff_initial_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("hass_reconnect_backoff_initial_seconds: must be > 0")
-        elif key == "hass_reconnect_backoff_max_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("hass_reconnect_backoff_max_seconds: must be > 0")
-        elif key == "hass_detection_off_delay_seconds" and value < 1:  # type: ignore[operator]
-            errors.append("hass_detection_off_delay_seconds: must be >= 1")
-        elif key == "hass_track_slot_count" and (value < 0 or value > 64):  # type: ignore[operator]
-            errors.append("hass_track_slot_count: must be in [0, 64]")
-        elif key == "hass_zone_spl_window_seconds" and value <= 0.0:  # type: ignore[operator]
-            errors.append("hass_zone_spl_window_seconds: must be > 0")
-        elif key in _HASS_TOPIC_LEVEL_KEYS and not is_valid_topic_level(str(value)):
-            errors.append(f"{key}: must be a single non-empty topic level (no +, #, or /)")
-
-        if not errors or key not in {e.split(":")[0] for e in errors}:
-            coerced[key] = value
+        raise HTTPException(status_code=422, detail=f"Unknown or read-only fields: {unknown}")
 
     settings: Settings = state.settings
-    # Cross-field: localization band max must exceed min when the band is enabled.
-    band_min = coerced.get("localization_band_min_hz", settings.localization_band_min_hz)
-    band_max = coerced.get("localization_band_max_hz", settings.localization_band_max_hz)
-    if float(band_max) > 0.0 and float(band_max) <= float(band_min):
-        errors.append("localization_band_max_hz: must be > localization_band_min_hz when enabled")
-    cross_node_band_max = coerced.get(
-        "localization_cross_node_band_max_hz", settings.localization_cross_node_band_max_hz
-    )
-    if 0.0 < float(cross_node_band_max) <= float(band_min):
-        errors.append("localization_cross_node_band_max_hz: must be > localization_band_min_hz when set")
-
-    backoff_initial = float(
-        coerced.get(
-            "hass_reconnect_backoff_initial_seconds",
-            settings.hass_reconnect_backoff_initial_seconds,
-        )
-    )
-    backoff_max = float(
-        coerced.get("hass_reconnect_backoff_max_seconds", settings.hass_reconnect_backoff_max_seconds)
-    )
-    if backoff_max < backoff_initial:
-        errors.append(
-            "hass_reconnect_backoff_max_seconds: must be >= hass_reconnect_backoff_initial_seconds"
-        )
-    # ── BirdNET+ V3.0 (Field Mode W1-birdnet-v3) ── checked on the merged
-    # values so a persisted override can never fail Settings validation at the
-    # next startup.
-    errors.extend(birdnet_v3_patch_errors(coerced, settings))
-    # ── end BirdNET+ V3.0 ──
-    # --- Field Mode W2-tracker --- validated on the merged view.
-    errors.extend(_field_mode_tracker_patch_errors(coerced, settings))
-    # --- end Field Mode W2-tracker ---
-    # --- Field Mode W3-birdnet-cutover --- per-version thresholds + the
-    # two-threshold companion constraint, on the merged view.
-    errors.extend(_birdnet_cutover_patch_errors(coerced, settings))
-    # --- end Field Mode W3-birdnet-cutover ---
-    errors.extend(entity_reporting_patch_errors(coerced, settings))  # Field Mode W3-entity
-    errors.extend(_localization_overhaul_patch_errors(coerced, settings))
-    errors.extend(recording_objects_patch_errors(coerced, settings))  # recording objects + speech contracts
-    errors.extend(detector_family_patch_errors(coerced, settings))
-    errors.extend(faint_continuous_detection_patch_errors(coerced, settings))
-    errors.extend(fast_target_tracking_patch_errors(coerced, settings))
-    errors.extend(continuous_classifier_clip_patch_errors(coerced, settings))
-    errors.extend(front_end_fidelity_patch_errors(coerced, settings))
-    errors.extend(sensor_participation_patch_errors(coerced, settings))
-    hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
-    hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
-    if hass_enabled and not hass_host:
-        errors.append("hass_enabled: requires a non-empty hass_mqtt_host")
-
+    coerced, errors = validate_config_patch(body, settings)
     if errors:
         raise HTTPException(status_code=422, detail=errors)
 
@@ -4174,10 +3643,7 @@ async def patch_config(request: Request) -> dict:
     # Settings on the hot path. Keys baked into a startup snapshot do not, and
     # reporting success for those is how a config change appears to "do nothing"
     # and then land all at once on the next restart.
-    if settings.ingest_backend == "rust":
-        needs_restart = {key for key in coerced if key in _SIDECAR_RESTART_REQUIRED_KEYS}
-    else:
-        needs_restart = {key for key in coerced if key in _STARTUP_SNAPSHOT_RESTART_REQUIRED_KEYS}
+    needs_restart = restart_required_patched_keys(coerced, ingest_backend=settings.ingest_backend)
 
     # Split-process deployment: this handler mutates *this* process's Settings,
     # but the pipeline lives in a separate ingest worker that never sees it. The
@@ -4189,7 +3655,7 @@ async def patch_config(request: Request) -> dict:
     await state.live_hub.broadcast({"type": "config_updated", "config": snapshot})
     return {
         **snapshot,
-        "restart_required": sorted(needs_restart),
+        "restart_required": needs_restart,
         "pipeline_in_separate_process": pipeline_in_other_process,
     }
 
@@ -4590,244 +4056,75 @@ async def get_pipeline_graph(request: Request) -> PipelineGraph:
     )
 
 
-def _validate_stage_float(raw_value: object, *, stage_index: int, field_name: str) -> float:
-    if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
-        raise HTTPException(
-            status_code=422,
-            detail=f"stages[{stage_index}].{field_name} must be a number",
-        )
-    value = float(raw_value)
-    if not np.isfinite(value):
-        raise HTTPException(
-            status_code=422,
-            detail=f"stages[{stage_index}].{field_name} must be finite",
-        )
-    return value
-
-
-def _validate_stage_order(raw_value: object | None, *, stage_index: int) -> int:
-    if raw_value is None:
-        return 4
-    if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
-        raise HTTPException(
-            status_code=422,
-            detail=f"stages[{stage_index}].order must be an integer in [2, 8]",
-        )
-    order = float(raw_value)
-    if not np.isfinite(order) or not order.is_integer():
-        raise HTTPException(
-            status_code=422,
-            detail=f"stages[{stage_index}].order must be an integer in [2, 8]",
-        )
-    order_int = int(order)
-    if order_int < 2 or order_int > 8:
-        raise HTTPException(
-            status_code=422,
-            detail=f"stages[{stage_index}].order must be in [2, 8]",
-        )
-    return order_int
-
-
-def _canonicalize_preprocess_stages(raw_stages: list[dict[str, Any]]) -> list[dict[str, object]]:
-    canonical_stages: list[dict[str, object]] = []
-    for stage_index, raw_stage in enumerate(raw_stages):
-        if not isinstance(raw_stage, dict):
-            raise HTTPException(
-                status_code=422,
-                detail=f"stages[{stage_index}] must be an object",
-            )
-        stage_type_raw = raw_stage.get("type")
-        if not isinstance(stage_type_raw, str) or not stage_type_raw.strip():
-            raise HTTPException(
-                status_code=422,
-                detail=f"stages[{stage_index}].type must be a non-empty string",
-            )
-        stage_type = stage_type_raw.strip().lower()
-        if stage_type == "gain":
-            db = _validate_stage_float(raw_stage.get("db"), stage_index=stage_index, field_name="db")
-            if db < -60.0 or db > 60.0:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"stages[{stage_index}].db must be in [-60, 60]",
-                )
-            canonical_stages.append({"type": "gain", "db": db})
-            continue
-        if stage_type == "channel_gain":
-            raw_gains = raw_stage.get("db_by_channel")
-            if not isinstance(raw_gains, list) or not raw_gains:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"stages[{stage_index}].db_by_channel must be a non-empty list",
-                )
-            gains = [
-                _validate_stage_float(value, stage_index=stage_index, field_name="db_by_channel")
-                for value in raw_gains
-            ]
-            if any(value < -60.0 or value > 60.0 for value in gains):
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"stages[{stage_index}].db_by_channel values must be in [-60, 60]",
-                )
-            canonical_stages.append({"type": "channel_gain", "db_by_channel": gains})
-            continue
-        if stage_type in {"highpass", "lowpass"}:
-            cutoff_hz = _validate_stage_float(
-                raw_stage.get("cutoff_hz"),
-                stage_index=stage_index,
-                field_name="cutoff_hz",
-            )
-            if cutoff_hz <= 0.0:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"stages[{stage_index}].cutoff_hz must be > 0",
-                )
-            canonical_stages.append(
-                {
-                    "type": stage_type,
-                    "cutoff_hz": cutoff_hz,
-                    "order": _validate_stage_order(raw_stage.get("order"), stage_index=stage_index),
-                }
-            )
-            continue
-        if stage_type == "bandpass":
-            low_hz = _validate_stage_float(raw_stage.get("low_hz"), stage_index=stage_index, field_name="low_hz")
-            high_hz = _validate_stage_float(raw_stage.get("high_hz"), stage_index=stage_index, field_name="high_hz")
-            if low_hz <= 0.0:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"stages[{stage_index}].low_hz must be > 0",
-                )
-            if high_hz <= low_hz:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"stages[{stage_index}].high_hz must be > low_hz",
-                )
-            canonical_stages.append(
-                {
-                    "type": "bandpass",
-                    "low_hz": low_hz,
-                    "high_hz": high_hz,
-                    "order": _validate_stage_order(raw_stage.get("order"), stage_index=stage_index),
-                }
-            )
-            continue
-        if stage_type in {"dc_block", "passthrough"}:
-            canonical_stages.append({"type": stage_type})
-            continue
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"stages[{stage_index}].type must be one of: gain, channel_gain, highpass, lowpass, "
-                "bandpass, dc_block, passthrough"
-            ),
-        )
-    return canonical_stages
-
-
-def _build_legacy_node_audio_override(body: NodeAudioOverride) -> dict[str, object]:
-    override_dict: dict[str, object] = {}
-    channel_gains_db = body.channel_gains_db if body.channel_gains_db is not None else body.mic_gains_db
-    if channel_gains_db is not None:
-        for db in channel_gains_db:
-            if db < -60.0 or db > 60.0:
-                raise HTTPException(status_code=422, detail="channel gain values must be in [-60, 60] dB")
-        override_dict["mic_gains_db"] = channel_gains_db
-        override_dict["channel_gains_db"] = channel_gains_db
-        override_dict["stages"] = [{"type": "channel_gain", "db_by_channel": channel_gains_db}]
-    if body.hp_hz is not None:
-        if body.hp_hz < 0.0:
-            raise HTTPException(status_code=422, detail="hp_hz must be >= 0")
-        override_dict["hp_hz"] = body.hp_hz
-        if "stages" in override_dict and body.hp_hz > 0.0:
-            override_dict["stages"].append(
-                {"type": "highpass", "cutoff_hz": body.hp_hz, "order": 4}
-            )
-    if body.lp_hz is not None:
-        if body.lp_hz < 0.0:
-            raise HTTPException(status_code=422, detail="lp_hz must be >= 0")
-        override_dict["lp_hz"] = body.lp_hz
-        if "stages" in override_dict and body.lp_hz > 0.0:
-            override_dict["stages"].append(
-                {"type": "lowpass", "cutoff_hz": body.lp_hz, "order": 4}
-            )
-    if body.smoothing is not None:
-        override_dict["smoothing"] = body.smoothing
-    return override_dict
-
-
-def _canonicalize_node_audio_override(
-    body: NodeAudioOverride,
-    existing_override: dict[str, object] | None,
-) -> dict[str, object]:
-    legacy_override = _build_legacy_node_audio_override(body)
-    if body.stages is not None:
-        canonical_stages = _canonicalize_preprocess_stages(body.stages)
-        if canonical_stages:
-            return {"stages": canonical_stages}
-        return legacy_override
-    if "stages" in legacy_override:
-        return legacy_override
-    existing_stages = existing_override.get("stages") if isinstance(existing_override, dict) else None
-    if isinstance(existing_stages, list) and existing_stages:
-        return dict(existing_override)
-    return legacy_override
-
-
 @app.patch("/api/v1/pipeline/nodes/{node_id}/audio")
 async def patch_node_audio(node_id: str, body: NodeAudioOverride, request: Request) -> dict:
     state = _require_state(request)
     settings: Settings = state.settings
 
-    existing_override = settings.node_audio_overrides.get(node_id)
-    override_dict = _canonicalize_node_audio_override(body, existing_override)
-
-    if override_dict:
-        settings.node_audio_overrides[node_id] = override_dict
-    else:
-        settings.node_audio_overrides.pop(node_id, None)
-
-    # Apply immediately to the Python ingest preprocessor if running.
-    fusion_node: FusionNode | None = getattr(state, "fusion_node", None)
-    rust_active = _ingest_sidecar_is_running(state) and settings.ingest_backend == "rust"
-    sidecar_forward_ok = False
-    sidecar_forward_error: str | None = None
-
-    if fusion_node is not None:
-        # The Python-side factory remains the source of diagnostics and digital-trim
-        # compensation even when Rust owns the actual ingest processing.
-        fusion_node.apply_node_audio_override(node_id, override_dict if override_dict else None)
-    if rust_active:
-        # Forward to the Rust sidecar so it takes effect in the live DSP path.
-        sidecar_payload = {"node_id": node_id, **override_dict}
-        # Remove None values — sidecar treats missing keys as "unchanged".
-        sidecar_payload = {k: v for k, v in sidecar_payload.items() if v is not None}
-        try:
-            sidecar_reply = await asyncio.to_thread(
-                _post_json_to_sidecar,
-                _ingest_runtime_base_url(settings),
-                "/api/v1/dsp/config",
-                sidecar_payload,
+    async with NODE_AUDIO_OVERRIDE_LOCKS.for_node(node_id):
+        override_dict = merge_node_audio_override(body, settings.node_audio_overrides.get(node_id))
+        # Split API role: the pipeline runs in the ingest worker, which applies the
+        # same merge to its own (identically loaded) state. Proxy first so a failed
+        # forward leaves this process unchanged too.
+        worker_reply = None
+        if _should_proxy_ingest_to_python_worker(state):
+            worker_reply = await _proxy_json_to_python_worker(
+                state,
+                method="PATCH",
+                endpoint_path=f"/api/v1/pipeline/nodes/{urllib.parse.quote(node_id, safe='')}/audio",
+                json_body=node_audio_override_request_body(body),
             )
-        except SidecarRequestError as exc:
-            sidecar_forward_error = str(exc)
-        else:
-            # The sidecar answers {"applied": true} once the override is stored.
-            sidecar_forward_ok = sidecar_reply.get("applied") is True
-            if not sidecar_forward_ok:
-                sidecar_forward_error = f"sidecar did not confirm the override: {sidecar_reply}"
-        if sidecar_forward_error is not None:
-            logger.warning("Node %s audio override was not applied by the Rust sidecar: %s", node_id, sidecar_forward_error)
 
-    return {
-        "node_id": node_id,
-        "override": override_dict,
-        # With Rust ingest the live DSP path is the sidecar's; the Python-side
-        # copy alone does not change what the pipeline hears.
-        "applied_to_pipeline": sidecar_forward_ok if rust_active else fusion_node is not None,
-        "rust_sidecar_active": rust_active,
-        "rust_sidecar_forwarded": sidecar_forward_ok,
-        "rust_sidecar_forward_error": sidecar_forward_error,
-    }
+        if override_dict:
+            settings.node_audio_overrides[node_id] = override_dict
+        else:
+            settings.node_audio_overrides.pop(node_id, None)
+        persist_node_audio_overrides(settings)
+        if isinstance(worker_reply, dict):
+            return {**worker_reply, "proxied_to_ingest_worker": True}
+
+        # Apply immediately to the Python ingest preprocessor if running.
+        fusion_node: FusionNode | None = getattr(state, "fusion_node", None)
+        rust_active = _ingest_sidecar_is_running(state) and settings.ingest_backend == "rust"
+        sidecar_forward_ok = False
+        sidecar_forward_error: str | None = None
+
+        if fusion_node is not None:
+            # The Python-side factory remains the source of diagnostics and digital-trim
+            # compensation even when Rust owns the actual ingest processing.
+            fusion_node.apply_node_audio_override(node_id, override_dict if override_dict else None)
+        if rust_active:
+            # Forward to the Rust sidecar so it takes effect in the live DSP path.
+            sidecar_payload = {"node_id": node_id, **override_dict}
+            # Remove None values — sidecar treats missing keys as "unchanged".
+            sidecar_payload = {k: v for k, v in sidecar_payload.items() if v is not None}
+            try:
+                sidecar_reply = await asyncio.to_thread(
+                    _post_json_to_sidecar,
+                    _ingest_runtime_base_url(settings),
+                    "/api/v1/dsp/config",
+                    sidecar_payload,
+                )
+            except SidecarRequestError as exc:
+                sidecar_forward_error = str(exc)
+            else:
+                # The sidecar answers {"applied": true} once the override is stored.
+                sidecar_forward_ok = sidecar_reply.get("applied") is True
+                if not sidecar_forward_ok:
+                    sidecar_forward_error = f"sidecar did not confirm the override: {sidecar_reply}"
+            if sidecar_forward_error is not None:
+                logger.warning("Node %s audio override was not applied by the Rust sidecar: %s", node_id, sidecar_forward_error)
+
+        return {
+            "node_id": node_id,
+            "override": override_dict,
+            # With Rust ingest the live DSP path is the sidecar's; the Python-side
+            # copy alone does not change what the pipeline hears.
+            "applied_to_pipeline": sidecar_forward_ok if rust_active else fusion_node is not None,
+            "rust_sidecar_active": rust_active,
+            "rust_sidecar_forwarded": sidecar_forward_ok,
+            "rust_sidecar_forward_error": sidecar_forward_error,
+        }
 
 
 @app.get("/api/v1/debug/config")

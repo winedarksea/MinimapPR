@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -416,6 +417,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_timestamp_step_recovery_holdoff_seconds": float,
     "localization_timeline_step_reanchor_enabled": bool,
     "localization_timestamp_step_confirm_frames": int,
+    "localization_late_frame_reanchor_stale_seconds": float,
     "localization_timeline_drift_slew_fraction": float,
     "localization_timeline_rate_fit_enabled": bool,  # plan 4F
     "localization_trigger_noise_floor_relative_enabled": bool,
@@ -486,6 +488,10 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)
 # Per-channel solve participation gate (core/sensor_participation_settings.py).
 CONFIG_PATCH_ALLOWLIST.update(SENSOR_PARTICIPATION_PATCH_ALLOWLIST)
+# Per-node audio chains ride the same persisted file, but only
+# PATCH /api/v1/pipeline/nodes/{id}/audio writes them (it validates each chain);
+# PATCH /api/v1/config rejects the key (api/config_patch_validation.py).
+CONFIG_PATCH_ALLOWLIST["node_audio_overrides"] = dict
 
 
 def config_overrides_path(configured: str | os.PathLike[str] | None = None) -> Path:
@@ -552,12 +558,29 @@ def save_overrides(path: str | os.PathLike[str], overrides: dict[str, Any]) -> N
     file_path = Path(path)
     file_path.parent.mkdir(parents=True, exist_ok=True)
     payload = allowlisted_overrides(overrides)
-    tmp_path = file_path.with_name(f".{file_path.name}.tmp")
-    tmp_path.write_text(
-        yaml.safe_dump(payload, default_flow_style=False, sort_keys=True),
+    # Unique temp name in the same directory: the API and ingest processes can
+    # both write this file, and a shared fixed name lets one writer rename the
+    # other's half-written temp into place.
+    with tempfile.NamedTemporaryFile(
+        "w",
         encoding="utf-8",
-    )
-    os.replace(tmp_path, file_path)
+        dir=file_path.parent,
+        prefix=f".{file_path.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as tmp_file:
+        tmp_path = Path(tmp_file.name)
+        try:
+            yaml.safe_dump(payload, tmp_file, default_flow_style=False, sort_keys=True)
+        except BaseException:
+            tmp_file.close()
+            tmp_path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp_path, file_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 __all__ = [

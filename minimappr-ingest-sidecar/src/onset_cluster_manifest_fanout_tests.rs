@@ -237,6 +237,23 @@ fn source_manifest() -> DspManifest {
 }
 
 #[test]
+fn onset_centred_window_stays_inside_the_span() {
+    let span = OnsetClusterAnalysisSpan {
+        analysis_window_id: "onset-window-test".to_string(),
+        start_ns: 1_000_000_000,
+        end_ns: 2_500_000_000,
+        sample_rate_hz: 48_000,
+    };
+    // 0.3 s after the start: limited by the start edge.
+    assert!((span.onset_centred_window_seconds(1_300_000_000) - 0.6).abs() < 1e-12);
+    // 0.2 s before the end: limited by the end edge.
+    assert!((span.onset_centred_window_seconds(2_300_000_000) - 0.4).abs() < 1e-12);
+    // An onset on (or outside) an edge has no centred window inside the span.
+    assert_eq!(span.onset_centred_window_seconds(1_000_000_000), 0.0);
+    assert_eq!(span.onset_centred_window_seconds(900_000_000), 0.0);
+}
+
+#[test]
 fn every_reported_cluster_gets_its_own_solve_and_onset_provenance() {
     let fixture = load_fixture();
     let case = fixture
@@ -286,7 +303,16 @@ fn every_reported_cluster_gets_its_own_solve_and_onset_provenance() {
         assert!(solve_ids.insert(provenance.solve_id.clone()), "distinct solve ids");
         assert_eq!(provenance.attempt_kind, SolveAttemptKind::OnsetCluster);
         assert_eq!(provenance.detector_family, DetectorFamily::Impulse);
-        assert_eq!(provenance.window_seconds, 3.0);
+        // Centre ± seconds/2 is the widest onset-centred window inside the span.
+        let onset_ns = i128::from(provenance.window_center_time_ns);
+        let half_window_ns = (provenance.window_seconds * 1.0e9 / 2.0).round() as i128;
+        assert!(provenance.window_seconds > 0.0 && provenance.window_seconds < 3.0);
+        assert!(onset_ns - half_window_ns >= span.start_ns);
+        assert!(onset_ns + half_window_ns <= span.end_ns);
+        assert!(
+            onset_ns - half_window_ns == span.start_ns || onset_ns + half_window_ns == span.end_ns,
+            "touches the nearer span edge"
+        );
         let onset_cluster = provenance.onset_cluster.as_ref().unwrap();
         assert_eq!(onset_cluster.cluster_index, index);
         assert_eq!(onset_cluster.sibling_cluster_count, 3);

@@ -269,6 +269,7 @@ def _build_combined_runtime_core_services(
     audio_buffer = MultiSensorBuffer(
         max_duration_seconds=event_span_sensor_buffer_seconds(settings),
         timeline_discipline_policy=TimelineDisciplinePolicy.from_settings(settings),
+        late_frame_reanchor_stale_seconds=settings.localization_late_frame_reanchor_stale_seconds,
     )
     localizer = build_localizer_from_settings(localization_cfg)
     classifier = classifier_factory(settings)

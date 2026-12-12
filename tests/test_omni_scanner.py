@@ -287,3 +287,21 @@ async def test_missing_geometry_keeps_channel_mean_and_counts_it():
 
 async def _noop():
     return None
+
+
+@pytest.mark.asyncio
+async def test_unplaced_node_is_counted_not_silently_skipped():
+    unplaced = _node().model_copy(update={"position_m": None})
+    classifier = _StubClassifier()
+    results: list[OmniScanResult] = []
+    scanner = ContinuousOmniScanner(
+        settings=_Settings(),
+        classifier=classifier,
+        registry=_StubRegistry([_Runtime(unplaced, ["node-a:ch0"])]),
+        buffer=_StubBuffer({"node-a:ch0": np.full(16000, 0.2, dtype=np.float32)}),
+        sink=lambda r: results.append(r) or _noop(),
+    )
+    await scanner.scan_once()
+
+    assert results == [] and classifier.calls == 0
+    assert scanner.stats()["scans_skipped_node_position_missing"] == 1

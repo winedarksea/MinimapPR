@@ -10,7 +10,7 @@ use crate::{
     },
     dsp_worker::{
         consume_manifest_standalone, dispatch_classification_result_standalone,
-        render_coverage_json, source_manifest_was_persisted, ComputePayload, DspWorkerState,
+        render_coverage_json, ComputePayload, DspWorkerState,
         PairTdoa,
     },
     localization_solve_provenance::{localization_manifest_payload, localization_result_manifest},
@@ -339,7 +339,9 @@ async fn run_srp_io(result: SrpComputeMathResult) {
 
     // Memory-path manifests (seg-mem-*) are delivered exclusively via SSE.
     // Only persist to disk for disk-backed ingest paths.
-    let arrived_via_channel = !source_manifest_was_persisted(&payload.manifest);
+    // The payload's own flag, not the manifest marker: templates (deferred
+    // solves, clips) carry the memory-path marker whatever the ingest path.
+    let arrived_via_channel = !payload.persist_results_to_disk;
 
     let published = if !payload.skip_localization_result {
         let m = localization_result_manifest(

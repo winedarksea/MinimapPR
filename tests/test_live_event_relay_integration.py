@@ -205,3 +205,65 @@ async def test_client_warns_once_when_ingest_does_not_serve_the_relay(caplog) ->
             await client.stop()
     warnings = [record for record in caplog.records if "not served by ingest" in record.getMessage()]
     assert len(warnings) == 1
+
+
+@pytest.mark.parametrize(
+    ("session_shape", "expect_reset"),
+    [("frame_after_hello", True), ("stayed_up", True), ("died_right_after_hello", False)],
+)
+async def test_backoff_resets_only_after_a_stable_session(monkeypatch, session_shape: str, expect_reset: bool) -> None:
+    # A session resets the backoff only once it proved stable (a frame after the
+    # hello, or up for client_stable_session_min_seconds); one that dies right
+    # after its hello (crash-looping ingest) keeps doubling.
+    import json
+    import types
+
+    from minimappr.api import live_event_relay_client as relay_client_module
+    from minimappr.api.live_event_relay_stream import RELAY_GAP_SSE_EVENT, RELAY_HELLO_SSE_EVENT, ServerSentEvent
+
+    client = LiveEventRelayClient(
+        ingest_base_url="http://127.0.0.1:9", republish=LiveEventHub().broadcast, config=FAST_RELAY_CONFIG
+    )
+    hello_event = ServerSentEvent(
+        event_name=RELAY_HELLO_SSE_EVENT,
+        data=json.dumps({"instance_id": "ingest-a", "cursor_sequence": 0}),
+        event_id=None,
+    )
+    fake_now_s = 1_000.0
+
+    async def session_then_drop() -> bool:
+        nonlocal fake_now_s
+        client._handle_hello(hello_event)
+        if session_shape == "frame_after_hello":
+            await client._handle_frame(
+                ServerSentEvent(event_name=RELAY_GAP_SSE_EVENT, data=json.dumps({"missed_event_count": 0}))
+            )
+        elif session_shape == "stayed_up":
+            fake_now_s += FAST_RELAY_CONFIG.client_stable_session_min_seconds
+        raise ConnectionResetError("stream dropped after hello")
+
+    recorded_sleeps: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        recorded_sleeps.append(seconds)
+        if len(recorded_sleeps) >= 4:
+            raise asyncio.CancelledError
+
+    client._connect_and_consume = session_then_drop  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        relay_client_module,
+        "asyncio",
+        types.SimpleNamespace(sleep=record_sleep, CancelledError=asyncio.CancelledError),
+    )
+    monkeypatch.setattr(relay_client_module, "time", types.SimpleNamespace(monotonic=lambda: fake_now_s))
+    with pytest.raises(asyncio.CancelledError):
+        await client._run_forever()
+    initial = FAST_RELAY_CONFIG.client_initial_reconnect_backoff_seconds
+    maximum = FAST_RELAY_CONFIG.client_max_reconnect_backoff_seconds
+    if expect_reset:
+        assert recorded_sleeps == [initial] * 4
+    else:
+        assert recorded_sleeps == [min(initial * 2**attempt, maximum) for attempt in range(4)]
+    # Handshakes are still successful connections either way.
+    assert client.failed_connection_attempt_count == 0
+    assert client.successful_connection_count == 4
