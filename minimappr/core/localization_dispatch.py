@@ -167,6 +167,7 @@ class LocalizationDispatcher:
         sensor_node_ids: dict[str, str] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        node_position_std_m: dict[str, float] | None = None,
     ) -> LocalizationResult:
         fallback = self._fallback
         if not hasattr(fallback, "localize_2d"):
@@ -180,6 +181,7 @@ class LocalizationDispatcher:
                 sensor_node_ids=sensor_node_ids,
                 cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
                 sensor_pair_coverage=sensor_pair_coverage,
+                node_position_std_m=node_position_std_m,
             )
         self._last_attempted = "gcc_phat"
         if self.default_algorithm != "gcc_phat":
@@ -217,6 +219,11 @@ class LocalizationDispatcher:
             fallback, parameter_name="sensor_pair_coverage", method_name="localize_2d"
         ):
             optional_kwargs["sensor_pair_coverage"] = sensor_pair_coverage
+        # Stated node position accuracy widens the 2D covariance, as on the 3D path.
+        if node_position_std_m and self._localizer_supports_parameter(
+            fallback, parameter_name="node_position_std_m", method_name="localize_2d"
+        ):
+            optional_kwargs["node_position_std_m"] = node_position_std_m
         result = fallback.localize_2d(
             sensor_positions=sensor_positions,
             sensor_windows=sensor_windows,
@@ -734,6 +741,12 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
     cross_node_enabled = bool(getattr(settings, "localization_cross_node_tdoa_enabled", True))
     band_policy = band_policy_from_config(cfg)
     compact_array_guard = CompactArrayGuardSettings.from_config(cfg)
+    bearing_observed_obs_floor = float(cfg.localization_obs_factor_bearing_floor)
+    # One cross-node lag policy for every algorithm (core/pair_search_window.py).
+    cross_node_search_kwargs = {
+        "cross_node_tdoa_enabled": cross_node_enabled,
+        "cross_node_clock_search_margin": CrossNodeClockSearchMargin.from_settings(cfg),
+    }
     gcc = LocalizationEngine(
         max_tau_s=cfg.localization_max_tau_seconds,
         interp_factor=cfg.gcc_phat_interp_factor,
@@ -741,11 +754,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
         amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
         far_field_default_range_m=cfg.localization_far_field_default_range_m,
         far_field_max_range_m=cfg.localization_far_field_max_range_m,
-        cross_node_tdoa_enabled=cross_node_enabled,
-        cross_node_clock_search_margin=CrossNodeClockSearchMargin.from_settings(cfg),
-        bearing_observed_obs_floor=getattr(
-            cfg, "localization_obs_factor_bearing_floor", 1.0
-        ),
+        **cross_node_search_kwargs,
+        bearing_observed_obs_floor=bearing_observed_obs_floor,
         band_policy=band_policy,
         curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
         compact_array_minimum_near_field_range_apertures=(
@@ -767,6 +777,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
+            bearing_observed_obs_floor=bearing_observed_obs_floor,
+            **cross_node_search_kwargs,
         ),
         "music": MusicLocalizer(
             max_tau_s=cfg.localization_max_tau_seconds,
@@ -781,6 +793,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
+            bearing_observed_obs_floor=bearing_observed_obs_floor,
+            **cross_node_search_kwargs,
         ),
         "esprit": EspritLocalizer(
             max_tau_s=cfg.localization_max_tau_seconds,
@@ -793,6 +807,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
+            bearing_observed_obs_floor=bearing_observed_obs_floor,
+            **cross_node_search_kwargs,
         ),
     }
     return LocalizationDispatcher(
