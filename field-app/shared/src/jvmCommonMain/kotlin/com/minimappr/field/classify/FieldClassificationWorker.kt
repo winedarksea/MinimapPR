@@ -5,8 +5,12 @@ import com.minimappr.field.capture.DropWhileBusyBackpressureGate
 import com.minimappr.field.recording.DiscardingFieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventLog
 import com.minimappr.field.recording.FieldRunEventTypes
+import com.minimappr.field.ffi.FieldRescoreFailure
+import com.minimappr.field.session.FieldSourceRescoreRequest
+import com.minimappr.field.session.FieldSourceRescoreResult
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val WORKER_THREAD_NAME = "field-classifier"
 
@@ -27,6 +31,9 @@ private const val WORKER_THREAD_NAME = "field-classifier"
  * on exit (also when the loop dies), so stop never frees a model under a
  * running inference. A throw from a PCM fetch, a model or [onWindowClassified]
  * is counted and logged; it never ends the thread or leaves the gate held.
+ *
+ * Host rescore requests ([offerRescore]) run on the same thread (it owns
+ * the models) from their own bounded slots, never dropped behind a window.
  *
  * One worker per run: [start] once, [stop] once.
  */
@@ -65,17 +72,23 @@ class FieldClassificationWorker(
         monotonicNanoTime,
     )
 
+    private sealed interface WorkItem
+
     private class PendingWindow(
         val windowKey: FieldClassificationWindowKey,
         val offDutyClassifierModelIds: Set<UShort>,
         val pcmProvider: FieldClassificationWindowPcmProvider,
         val offeredAtNanoTime: Long,
-    )
+    ) : WorkItem
+
+    private class PendingRescore(val request: FieldSourceRescoreRequest, val onResult: (FieldSourceRescoreResult) -> Unit) : WorkItem
 
     private val backpressureGate = DropWhileBusyBackpressureGate()
-    // Unbounded only in type: the gate admits one window at a time; the
-    // extra slot is the stop sentinel.
-    private val handoffQueue = LinkedBlockingQueue<PendingWindow>()
+    // Unbounded only in type: the gate admits one window at a time,
+    // [pendingRescoreCount] bounds rescores; the extra slot is the stop sentinel.
+    private val handoffQueue = LinkedBlockingQueue<WorkItem>()
+    private val pendingRescoreCount = AtomicInteger(0)
+    private val rescoreRunner = FieldClassifierRescoreRunner(configuration, birdnetRowAdmission)
     private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), emptySet(), { FloatArray(0) }, 0)
     private val recorder = FieldClassifierChainStatusRecorder(eventLog) { backpressureGate.droppedWindowCount }
     private val memberRunner = FieldClassifierChainMemberRunner(configuration, chainConfiguration, monotonicNanoTime, birdnetRowAdmission)
@@ -142,6 +155,20 @@ class FieldClassificationWorker(
         return true
     }
 
+    /**
+     * Queues a host rescore unless [FieldClassifierConfiguration.rescoreQueueCapacity]
+     * are already waiting (then [onResult] gets Busy at once). Never blocks;
+     * a window in flight does not refuse it. [onResult] runs once.
+     */
+    fun offerRescore(request: FieldSourceRescoreRequest, onResult: (FieldSourceRescoreResult) -> Unit) {
+        if (!acceptingWindows) return onResult(FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
+        if (pendingRescoreCount.incrementAndGet() > configuration.rescoreQueueCapacity) {
+            pendingRescoreCount.decrementAndGet()
+            return onResult(FieldSourceRescoreResult.Failed(FieldRescoreFailure.BUSY))
+        }
+        handoffQueue.put(PendingRescore(request, onResult))
+    }
+
     /** Stops accepting windows, waits (bounded) for the in-flight one; models are released by the worker thread. */
     fun stop() {
         val thread = workerThread ?: return
@@ -153,8 +180,13 @@ class FieldClassificationWorker(
     private fun runWorkerLoop() {
         try {
             while (true) {
-                val pending = handoffQueue.take()
-                if (pending === stopSentinel) break
+                val item = handoffQueue.take()
+                if (item === stopSentinel) break
+                if (item is PendingRescore) {
+                    processRescore(item)
+                    continue
+                }
+                val pending = item as PendingWindow
                 try {
                     processWindow(pending)
                 } catch (unexpected: Exception) {
@@ -168,6 +200,28 @@ class FieldClassificationWorker(
         } finally {
             acceptingWindows = false
             releaseAllStages()
+        }
+    }
+
+    private fun processRescore(pending: PendingRescore) {
+        val result = try {
+            val plan = planSource.currentPlan()
+            synchronizeStages(plan)
+            recorder.applyPlan(plan)
+            val member = plan.members.firstOrNull { it.classifierModelId == pending.request.classifierModelId }
+            val stage = member?.let { stagesByMemberId[it.memberId] } as? FieldClassifierChainStage.Species
+            val ready = stage?.takeIf { it.model.ensureLoaded() is FieldClassifierAvailability.Ready }
+            rescoreRunner.run(pending.request, ready)
+        } catch (unexpected: Exception) {
+            FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE)
+        } finally {
+            pendingRescoreCount.decrementAndGet()
+        }
+        try {
+            pending.onResult(result)
+        } catch (callbackFailure: Exception) {
+            // e.g. report_window_rescore refusing after the session closed.
+            eventLog.append(FieldRunEventTypes.CLASSIFIER_STATE) { put("rescore_report_failed", callbackFailure.toString()) }
         }
     }
 

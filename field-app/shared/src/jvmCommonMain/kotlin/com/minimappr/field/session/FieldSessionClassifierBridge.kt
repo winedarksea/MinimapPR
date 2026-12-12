@@ -90,6 +90,10 @@ class FieldSessionClassifierBridge(
         }
     }
 
+    /** Per-source rescore for the host (package 10): the worker's own slots, same thread as the chain. */
+    override fun offerRescore(request: FieldSourceRescoreRequest, onResult: (FieldSourceRescoreResult) -> Unit) =
+        worker.offerRescore(request, onResult)
+
     private fun onWindowClassified(report: FieldWindowClassificationReport) {
         val window = windowInFlight?.takeIf { it.firstDeviceSampleIndex.toLong() == report.windowKey.firstDeviceSampleIndex } ?: return
         if (report.reportedSpecies.isNotEmpty()) reportDetections(window, report.reportedSpecies)

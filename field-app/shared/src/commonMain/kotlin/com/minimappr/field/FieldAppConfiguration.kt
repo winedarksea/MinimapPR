@@ -159,6 +159,13 @@ data class FieldClassifierConfiguration(
      * never has its session freed under a running inference.
      */
     val workerStopJoinTimeoutMilliseconds: Long = 3_000,
+    /**
+     * Host rescore requests (per-source species) waiting for the classifier
+     * thread. They bypass the one-window gate (a source's answer must not be
+     * dropped behind a window); past this the phone answers Busy and the
+     * host leaves that source unnamed.
+     */
+    val rescoreQueueCapacity: Int = 2,
 )
 
 /**

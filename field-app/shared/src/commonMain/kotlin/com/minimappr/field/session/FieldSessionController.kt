@@ -13,6 +13,7 @@ import com.minimappr.field.ffi.FieldDeviceSetup
 import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldMeshDevice
 import com.minimappr.field.ffi.FieldMeshTuning
+import com.minimappr.field.ffi.FieldRescoreFailure
 import com.minimappr.field.ffi.FieldSessionClassifierMember
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSessionSettings
@@ -291,8 +292,46 @@ class FieldSessionController(
                 is FieldDeviceAction.EmitChirp -> emitChirp(action)
                 is FieldDeviceAction.UserNotice -> recordDeviceNotice(action.notice)
                 is FieldDeviceAction.HostRoleChanged -> mutableStatus.update { it.copy(isHost = action.isHost) }
+                is FieldDeviceAction.RescoreSourceWindow -> offerRescore(action)
             }
         }
+    }
+
+    /**
+     * The host asks this phone to score one source's window (package 10).
+     * Exactly one answer per request: from the classifier thread, or now
+     * when there is no classifier or its rescore queue is full.
+     */
+    private fun offerRescore(action: FieldDeviceAction.RescoreSourceWindow) {
+        val answer = { result: FieldSourceRescoreResult -> reportRescore(action.requestId, action.classifierModelId, result) }
+        val sink = classificationSink ?: return answer(FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
+        val request = FieldSourceRescoreRequest(action.requestId, action.classifierModelId) {
+            check(!closed.value) { "session closed before the rescore ran" }
+            val pcm = device.rescoreWindowPcmLeF32ForModel(
+                action.requestId, action.firstDeviceSampleIndex, action.sampleCount, action.classifierModelId, action.maskedSpans,
+            )
+            val masked = pcm.maskedPcmLeF32.takeIf { it.isNotEmpty() }?.float32LittleEndianToFloatArray()
+            FieldRescorePcm(pcm.unmaskedPcmLeF32.float32LittleEndianToFloatArray(), masked, pcm.maskedFraction)
+        }
+        sink.offerRescore(request, answer)
+    }
+
+    private fun reportRescore(requestId: UInt, classifierModelId: UShort, result: FieldSourceRescoreResult) {
+        if (closed.value) return
+        val now = monotonicNanoTime()
+        val actions = try {
+            when (result) {
+                is FieldSourceRescoreResult.Scored -> device.reportWindowRescore(
+                    now, requestId, result.unmasked.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) },
+                    result.masked.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) }, result.maskedFraction, classifierModelId,
+                )
+                is FieldSourceRescoreResult.Failed -> device.reportWindowRescoreFailed(now, requestId, result.failure)
+            }
+        } catch (refused: FieldFfiException) {
+            recordNotice("rescore $requestId not reported: $refused")
+            return
+        }
+        dispatch(actions)
     }
 
     /** Exactly one outcome per EmitChirp, also without a speaker. */

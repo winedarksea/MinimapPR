@@ -2,6 +2,7 @@ package com.minimappr.field.session
 
 import com.minimappr.field.classify.FieldClassificationWindowPcmProvider
 import com.minimappr.field.ffi.FieldClassificationWindow
+import com.minimappr.field.ffi.FieldRescoreFailure
 
 /**
  * Where [FieldSessionController] sends on-duty classification windows. The
@@ -24,4 +25,14 @@ interface FieldClassificationWindowSink {
         offDutyClassifierModelIds: Set<UShort> = emptySet(),
         pcmProvider: FieldClassificationWindowPcmProvider,
     )
+
+    /**
+     * Called on the capture or tick thread. Must not block: answer [onResult]
+     * with `Busy` when the rescore queue is full. [onResult] runs once, on
+     * the classifier thread (or here for an immediate refusal). A sink
+     * without a classifier cannot score: it says so.
+     */
+    fun offerRescore(request: FieldSourceRescoreRequest, onResult: (FieldSourceRescoreResult) -> Unit) {
+        onResult(FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
+    }
 }
