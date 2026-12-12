@@ -106,6 +106,18 @@ impl Default for OnsetClipLocalizerConfig {
 }
 
 impl OnsetClipLocalizerConfig {
+    /// The phone-mesh localizer: server defaults plus cell-pooled seed scoring
+    /// and envelope correlation on every cross-phone pair (the server keeps
+    /// both off for Python parity), correlating below the ranging chirps.
+    /// Measured on the rendered-audio scenes (24 fresh seeds): two-bird
+    /// windows went from 3-6 to 22-23 passes.
+    pub fn for_phone_mesh(sound_speed_mps: f64, chirp_band_hz: [f32; 2]) -> Self {
+        let mut config = Self { sound_speed_mps, ..Self::default() };
+        config.onset.srp_pool_pair_curves_over_grid_cells = true;
+        config.onset.envelope_correlation_on_all_cross_node_pairs = true;
+        config.below_chirp_band(chirp_band_hz)
+    }
+
     /// This config for a session whose ranging chirps sweep `chirp_band_hz`:
     /// every frame correlates only below `chirp_band_guard_hz` under the chirp
     /// band, so a leaked sweep frame has no band left and drops out.

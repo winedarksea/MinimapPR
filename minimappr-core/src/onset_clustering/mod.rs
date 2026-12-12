@@ -18,6 +18,7 @@ pub mod attribution_decision;
 pub mod attribution_evidence;
 pub mod bounded_trf;
 mod bounded_trf_step;
+pub mod cell_pooling;
 mod cluster_finalization;
 pub mod config;
 // Use-case plan 1A (pre-declared by 0A): per-buffer consumed-onset memory.

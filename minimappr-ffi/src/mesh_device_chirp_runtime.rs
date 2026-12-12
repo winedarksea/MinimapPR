@@ -50,10 +50,8 @@ impl ChirpRuntime {
             self_path_length_m,
             abandon_after_listen_ms: ROUND_ABANDON_AFTER_LISTEN_MS,
         };
-        let localizer = OnsetClipSetLocalizer::new(
-            OnsetClipLocalizerConfig { sound_speed_mps: sync.sound_speed_mps, ..OnsetClipLocalizerConfig::default() }
-                .below_chirp_band(config.scheduler.chirp_band_hz),
-        );
+        let localizer =
+            OnsetClipSetLocalizer::new(OnsetClipLocalizerConfig::for_phone_mesh(sync.sound_speed_mps, config.scheduler.chirp_band_hz));
         Ok(Self { config, chirp_playback_pcm, detector, geometry, localizer })
     }
 }

@@ -115,6 +115,7 @@ pub(super) fn build_frame(
             interpolation_factor: input.interpolation_factor,
             narrowband_bandwidth_hz: config.narrowband_bandwidth_hz,
             allow_envelope: baseline_m > COMPACT_ARRAY_MAX_APERTURE_M,
+            envelope_regardless_of_bandwidth: config.envelope_correlation_on_all_cross_node_pairs,
         };
         if let Some(curve) = correlate_template_against_search(&pair, &settings, transforms) {
             curves.push(curve);
@@ -165,7 +166,11 @@ pub(super) fn frame_peaks(
     let mut peaks = Vec::new();
     for frame in frames.values_mut() {
         frame.weight = frame.strength / max_strength;
-        let power = steered_response_power(&frame.curves, &mut lag_cache);
+        let power = steered_response_power(
+            &frame.curves,
+            &mut lag_cache,
+            config.srp_pool_pair_curves_over_grid_cells,
+        );
         for (rank, grid_peak) in pick_frame_peaks(&power, grid, &picking)
             .into_iter()
             .enumerate()

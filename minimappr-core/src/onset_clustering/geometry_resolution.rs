@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::cell_pooling::node_shell_cell_half_steps;
 use super::config::OnsetClusteringConfig;
 use super::frame_correlation::PairCorrelationCurve;
 use super::geometry_prior::{
@@ -80,19 +81,21 @@ pub fn build_window_spatial_grid(
             min_range_m: config.srp_grid_min_range_m,
             max_range_m: config.srp_grid_max_range_m,
             ring_count: config.srp_grid_ring_count,
+            record_cell_half_steps: config.srp_pool_pair_curves_over_grid_cells,
         },
     );
-    let shells = node_near_field_points(
-        node_centroids,
-        &NodeShellSettings {
-            min_range_m: config.srp_node_grid_min_range_m,
-            max_range_m: config.srp_node_grid_max_range_m,
-            ring_count: config.srp_node_grid_ring_count,
-            azimuth_step_deg: config.srp_node_grid_azimuth_step_deg,
-            elevation_step_deg: config.srp_node_grid_elevation_step_deg,
-        },
-    );
-    augment_spatial_grid(grid, &shells)
+    let shell_settings = NodeShellSettings {
+        min_range_m: config.srp_node_grid_min_range_m,
+        max_range_m: config.srp_node_grid_max_range_m,
+        ring_count: config.srp_node_grid_ring_count,
+        azimuth_step_deg: config.srp_node_grid_azimuth_step_deg,
+        elevation_step_deg: config.srp_node_grid_elevation_step_deg,
+    };
+    let shells = node_near_field_points(node_centroids, &shell_settings);
+    let shell_half_steps = config
+        .srp_pool_pair_curves_over_grid_cells
+        .then(|| node_shell_cell_half_steps(node_centroids, &shells, &shell_settings));
+    augment_spatial_grid(grid, &shells, shell_half_steps)
 }
 
 #[derive(Debug, Clone, PartialEq)]

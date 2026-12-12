@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use super::attribution_evidence::{build_cluster_attribution_evidence, AttributionEvidenceContext};
+use super::cell_pooling::{geometric_ring_ratio, SeedCellGeometry};
 use super::config::OnsetClusteringConfig;
 use super::echo_checks::{
     level_consistency_holds, near_node_fix_led_only_by_that_node, near_node_level_gradient_holds,
@@ -62,6 +63,18 @@ pub(super) fn finalize_cluster(
         sensor_positions: &input.sensor_positions_m,
         sensor_node_ids: &context.sensor_node_ids,
         sound_speed_mps: input.sound_speed_mps,
+        pooled_seed_cell: (config.srp_pool_pair_curves_over_grid_cells && !grid.is_direction_grid).then(|| {
+            SeedCellGeometry {
+                centroid_m: grid.centroid_m,
+                ring_ratio: geometric_ring_ratio(
+                    config.srp_grid_min_range_m,
+                    config.srp_grid_max_range_m,
+                    config.srp_grid_ring_count.max(2),
+                ),
+                azimuth_step_deg: config.srp_azimuth_step_deg,
+                elevation_step_deg: config.srp_elevation_step_deg,
+            }
+        }),
     };
     let minimum_std_m = input.sound_speed_mps
         / (input.sample_rate_hz as f64 * input.interpolation_factor.max(1) as f64);

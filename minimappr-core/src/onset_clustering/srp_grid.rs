@@ -14,6 +14,10 @@
 
 use std::collections::BTreeMap;
 
+use super::cell_pooling::{
+    add_pooled_pair_curve, centre_cell_half_steps, pair_lag_half_width_s, polar_cell_half_steps,
+    CellHalfSteps,
+};
 use super::frame_correlation::PairCorrelationCurve;
 use super::numeric::{arange, geomspace, median};
 
@@ -63,6 +67,8 @@ pub struct CandidateGrid {
     pub is_direction_grid: bool,
     /// `max(ranges_m)`, cached (the far-field ring test).
     pub max_range_m: f64,
+    /// Per point, its cell's half-steps; Some only when SRP pools over cells.
+    pub cell_half_steps_m: Option<Vec<CellHalfSteps>>,
 }
 
 impl CandidateGrid {
@@ -81,6 +87,7 @@ impl CandidateGrid {
             centroid_m,
             is_direction_grid,
             max_range_m,
+            cell_half_steps_m: None,
         }
     }
 }
@@ -134,6 +141,8 @@ pub struct SpatialGridSettings {
     pub min_range_m: f64,
     pub max_range_m: f64,
     pub ring_count: usize,
+    /// Record each point's cell half-steps (cell-pooled SRP).
+    pub record_cell_half_steps: bool,
 }
 
 pub fn build_spatial_grid(centroid_m: Point3, settings: &SpatialGridSettings) -> CandidateGrid {
@@ -160,19 +169,64 @@ pub fn build_spatial_grid(centroid_m: Point3, settings: &SpatialGridSettings) ->
             ranges.push(*ring);
         }
     }
-    CandidateGrid::new(points, grid_directions, ranges, centroid_m, false)
+    let mut grid = CandidateGrid::new(points, grid_directions, ranges, centroid_m, false);
+    if settings.record_cell_half_steps {
+        grid.cell_half_steps_m = Some(spatial_grid_cell_half_steps(&rings, &directions, settings));
+    }
+    grid
+}
+
+/// Half-steps in `build_spatial_grid` point order. A ring cell reaches half
+/// way to the farther of its finite neighbours; the far-field ring has no
+/// finite outer neighbour and its inner gap is huge, so it gets no radial extent.
+fn spatial_grid_cell_half_steps(
+    rings: &[f64],
+    directions: &[Point3],
+    settings: &SpatialGridSettings,
+) -> Vec<CellHalfSteps> {
+    let mut half_steps = vec![centre_cell_half_steps(0.5 * settings.min_range_m)];
+    for (ring_index, ring) in rings.iter().enumerate() {
+        let is_far_field_ring = ring_index + 1 == rings.len();
+        let inner_gap = if ring_index > 0 { ring - rings[ring_index - 1] } else { 0.0 };
+        let outer_gap = if ring_index + 2 < rings.len() { rings[ring_index + 1] - ring } else { 0.0 };
+        let radial_half_step = if is_far_field_ring { 0.0 } else { 0.5 * inner_gap.max(outer_gap) };
+        for direction in directions {
+            half_steps.push(polar_cell_half_steps(
+                direction,
+                *ring,
+                radial_half_step,
+                settings.azimuth_step_deg,
+                settings.elevation_step_deg,
+            ));
+        }
+    }
+    half_steps
 }
 
 /// Add node near-field shells to a spatial grid (S-fixes). The ground prior
 /// deliberately does not trim the grid: twins are folded after LM instead.
-pub fn augment_spatial_grid(grid: CandidateGrid, extra_points_m: &[Point3]) -> CandidateGrid {
+/// `extra_half_steps_m` is required exactly when the grid records cell half-steps.
+pub fn augment_spatial_grid(
+    grid: CandidateGrid,
+    extra_points_m: &[Point3],
+    extra_half_steps_m: Option<Vec<CellHalfSteps>>,
+) -> CandidateGrid {
     let centroid = grid.centroid_m;
     let CandidateGrid {
         mut points_m,
         mut directions,
         mut ranges_m,
+        mut cell_half_steps_m,
         ..
     } = grid;
+    match (cell_half_steps_m.as_mut(), extra_half_steps_m) {
+        (Some(steps), Some(extra)) => {
+            assert_eq!(extra.len(), extra_points_m.len(), "one half-step triple per extra point");
+            steps.extend(extra);
+        }
+        (None, None) => {}
+        _ => panic!("cell half-steps must be given for both the grid and its extra points, or neither"),
+    }
     for point in extra_points_m {
         let offset = subtract(point, &centroid);
         let range = norm(&offset);
@@ -181,7 +235,9 @@ pub fn augment_spatial_grid(grid: CandidateGrid, extra_points_m: &[Point3]) -> C
         directions.push([offset[0] / scale, offset[1] / scale, offset[2] / scale]);
         ranges_m.push(range);
     }
-    CandidateGrid::new(points_m, directions, ranges_m, centroid, false)
+    let mut augmented = CandidateGrid::new(points_m, directions, ranges_m, centroid, false);
+    augmented.cell_half_steps_m = cell_half_steps_m;
+    augmented
 }
 
 /// Predicted lags per sensor pair, shared by every frame of a window.
@@ -190,6 +246,7 @@ pub struct LagCache<'grid> {
     positions: &'grid BTreeMap<String, Point3>,
     sound_speed_mps: f64,
     lags: BTreeMap<(String, String), Vec<f64>>,
+    lag_half_widths: BTreeMap<(String, String), Vec<f64>>,
 }
 
 impl<'grid> LagCache<'grid> {
@@ -203,6 +260,7 @@ impl<'grid> LagCache<'grid> {
             positions,
             sound_speed_mps,
             lags: BTreeMap::new(),
+            lag_half_widths: BTreeMap::new(),
         }
     }
 
@@ -233,16 +291,54 @@ impl<'grid> LagCache<'grid> {
         }
         &self.lags[&key]
     }
+
+    /// Predicted lags plus the lag half-width each candidate's cell spans,
+    /// for a grid that records cell half-steps.
+    pub fn lags_and_cell_half_widths(&mut self, sensor_a: &str, sensor_b: &str) -> (&[f64], &[f64]) {
+        let key = (sensor_a.to_string(), sensor_b.to_string());
+        self.lags(sensor_a, sensor_b);
+        if !self.lag_half_widths.contains_key(&key) {
+            let half_steps = self
+                .grid
+                .cell_half_steps_m
+                .as_ref()
+                .expect("cell-pooled SRP needs a grid built with record_cell_half_steps");
+            let position_a = self.positions[sensor_a];
+            let position_b = self.positions[sensor_b];
+            let values = self
+                .grid
+                .points_m
+                .iter()
+                .zip(half_steps)
+                .map(|(point, steps)| {
+                    pair_lag_half_width_s(point, steps, &position_a, &position_b, self.sound_speed_mps)
+                })
+                .collect();
+            self.lag_half_widths.insert(key.clone(), values);
+        }
+        (&self.lags[&key], &self.lag_half_widths[&key])
+    }
 }
 
-/// Sum of pair curves (each weighted by its soft-SNR weight share) at every candidate.
+/// Sum of pair curves (each weighted by its soft-SNR weight share) at every
+/// candidate. `pool_over_cells` reads each curve's maximum over the lag
+/// interval of the candidate's cell (spatial grids only; see `cell_pooling`).
 pub fn steered_response_power(
     curves: &[PairCorrelationCurve],
     lag_cache: &mut LagCache<'_>,
+    pool_over_cells: bool,
 ) -> Vec<f64> {
     let total_weight: f64 = curves.iter().map(|curve| curve.weight_sum).sum();
     if curves.is_empty() || total_weight <= 0.0 {
         return Vec::new();
+    }
+    if pool_over_cells && !lag_cache.grid.is_direction_grid {
+        let mut power = vec![0.0; lag_cache.grid.points_m.len()];
+        for curve in curves {
+            let (lags, half_widths) = lag_cache.lags_and_cell_half_widths(&curve.sensor_a, &curve.sensor_b);
+            add_pooled_pair_curve(&mut power, curve, curve.weight_sum / total_weight, lags, half_widths);
+        }
+        return power;
     }
     let mut power: Option<Vec<f64>> = None;
     for curve in curves {

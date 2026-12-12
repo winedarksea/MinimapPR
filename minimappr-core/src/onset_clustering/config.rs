@@ -27,6 +27,11 @@ pub struct OnsetClusteringConfig {
     /// correlates each onset's own band. Phone meshes set it under their
     /// ranging-chirp band (`OnsetClipLocalizerConfig::below_chirp_band`).
     pub correlation_band_max_hz: Option<f64>,
+    /// Use the correlation envelope for every cross-node pair, not only
+    /// narrowband ones: a broad, smooth peak SRP can find at grid spacing,
+    /// whose fine peak the TDOA vote then picks. Off on the server (Python
+    /// parity); phone meshes turn it on.
+    pub envelope_correlation_on_all_cross_node_pairs: bool,
     // --- SRP grid ---
     pub srp_azimuth_step_deg: f64,
     pub srp_elevation_step_deg: f64,
@@ -40,6 +45,14 @@ pub struct OnsetClusteringConfig {
     pub srp_node_grid_max_range_m: f64,
     pub srp_node_grid_azimuth_step_deg: f64,
     pub srp_node_grid_elevation_step_deg: f64,
+    /// Score each grid point with every pair curve's maximum over the lag
+    /// interval its cell spans, not the curve at the point's own lag, and
+    /// widen the seed's TDOA vote window to that cell. Why: on a phone
+    /// layout adjacent points differ by ~0.8-1.9 ms of pair lag against a
+    /// 0.1-0.3 ms correlation peak, so point sampling misses true sources
+    /// between points. Off on the server (Python parity); phone meshes turn
+    /// it on (`OnsetClipLocalizerConfig::for_phone_mesh`).
+    pub srp_pool_pair_curves_over_grid_cells: bool,
     // --- clustering ---
     pub cluster_radius_m: f64,
     pub cluster_range_fraction: f64,
@@ -88,6 +101,7 @@ impl Default for OnsetClusteringConfig {
             narrowband_bandwidth_hz: 300.0,
             frame_max_intra_node_weight_share: 0.35,
             correlation_band_max_hz: None,
+            envelope_correlation_on_all_cross_node_pairs: false,
             srp_azimuth_step_deg: 2.0,
             srp_elevation_step_deg: 10.0,
             srp_grid_min_range_m: 1.0,
@@ -100,6 +114,7 @@ impl Default for OnsetClusteringConfig {
             srp_node_grid_max_range_m: 8.0,
             srp_node_grid_azimuth_step_deg: 5.0,
             srp_node_grid_elevation_step_deg: 10.0,
+            srp_pool_pair_curves_over_grid_cells: false,
             cluster_radius_m: 3.0,
             cluster_range_fraction: 0.2,
             cluster_angle_deg: 10.0,

@@ -225,6 +225,8 @@ pub struct CorrelationSettings {
     pub narrowband_bandwidth_hz: f64,
     /// False keeps fine structure (compact pairs: lag span under a carrier period).
     pub allow_envelope: bool,
+    /// With `allow_envelope`, use the envelope whatever the bandwidth.
+    pub envelope_regardless_of_bandwidth: bool,
 }
 
 pub fn correlate_template_against_search(
@@ -284,8 +286,9 @@ pub fn correlate_template_against_search(
         .collect();
     let presence: Vec<f64> = joint_snr.iter().map(|q| presence_weight(*q)).collect();
     let effective_bandwidth_hz = rms_bandwidth_hz(&frequencies, &presence);
-    let use_envelope =
-        settings.allow_envelope && effective_bandwidth_hz < settings.narrowband_bandwidth_hz;
+    let use_envelope = settings.allow_envelope
+        && (settings.envelope_regardless_of_bandwidth
+            || effective_bandwidth_hz < settings.narrowband_bandwidth_hz);
     let interpolation = settings.interpolation_factor.max(1);
     let interpolated_length = fft_length * interpolation;
     // irfft normalisation: a perfectly coherent frame peaks at sum(weights) * 2 / n_fft.
