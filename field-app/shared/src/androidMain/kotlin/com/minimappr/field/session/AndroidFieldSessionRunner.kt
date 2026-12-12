@@ -37,11 +37,16 @@ import com.minimappr.field.transport.createAndroidWebSocketHttpClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -201,6 +206,7 @@ class AndroidFieldSessionRunner(
                 stageFactory = AndroidFieldClassifierChainStageFactory(modelStore, configuration.classifier),
                 configuration = configuration.classifier,
                 eventLog = eventLog,
+                birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission(configuration.regional.unusualSpeciesReportScore) },
             ) { window, species -> sessionController.reportClassification(window, species) }
         } else {
             fixedModelMissingClassifierStatus = MutableStateFlow(modelMissingClassifierStatus(parameters.role, chainJson, modelStore.members.value)).asStateFlow()
@@ -217,7 +223,7 @@ class AndroidFieldSessionRunner(
             // Parsed once: names and the regional check share the 8 MB CSV.
             val birdnetLabels = loadBirdnetLabelTable(modelStore)
             mutableSpeciesNames.value = loadFieldSessionLabelNameLookup(modelStore, birdnetLabels)
-            runLocationAndRegion.startRegional(scope, modelStore, birdnetLabels)
+            runLocationAndRegion.startRegional(scope, modelStore, birdnetLabels, sessionRegionLink())
         }
         val setup = identity.deviceSetup(
             fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
@@ -253,6 +259,17 @@ class AndroidFieldSessionRunner(
     }
 
     /** Launch extra / UI name; a scripted run without one keeps the legacy saved name, as before settings. */
+    /** Hosts (and solo) share their fix as the session region; every phone reads it back from the settings it runs. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun sessionRegionLink(): FieldSessionRegionLink {
+        val controllers = mutableController.filterNotNull()
+        return FieldSessionRegionLink(
+            publishesRegion = parameters.role != SessionLaunchRole.JOIN,
+            publishSessionRegion = { hostFix -> controllers.first().device.publishSessionRegion(hostFix) },
+            sessionRegions = controllers.flatMapLatest { controller -> controller.status.map { it.sessionSettings?.sessionRegion } },
+        )
+    }
+
     private fun effectiveDisplayName(): String =
         parameters.displayName ?: AndroidPhoneNamePreferences(context, configuration.identity).load()
 

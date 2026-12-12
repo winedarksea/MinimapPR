@@ -32,7 +32,10 @@ internal class FieldChainWindowContext(
 
 /**
  * Runs one ready member on one window: fetches the PCM its model takes,
- * runs inference and applies the member's gate. Session label ids come from
+ * runs inference and applies the member's gate. A BirdNET member first
+ * applies the session's regional list ([birdnetRowAdmission], read per
+ * window), so an unlikely species never takes a ranked place or reaches
+ * the gate unless it scores as unusual-but-sure. Session label ids come from
  * Rust (`session_label_id`) and the drone head's clip decision from Rust
  * (`embedding_head_clip_decision`), so phone and server share one rule.
  */
@@ -40,11 +43,13 @@ internal class FieldClassifierChainMemberRunner(
     private val configuration: FieldClassifierConfiguration,
     private val chainConfiguration: FieldClassifierChainConfiguration,
     private val monotonicNanoTime: () -> Long,
+    private val birdnetRowAdmission: () -> FieldSpeciesRowAdmission,
 ) {
     fun run(member: FieldClassifierChainMemberPlan, stage: FieldClassifierChainStage, window: FieldChainWindowContext): FieldChainMemberWindowOutcome =
         when (stage) {
-            is FieldClassifierChainStage.Species -> runAudioMember(member, window) { samples ->
-                stage.classifier.classifyWindow(samples, configuration.rankedSpeciesCount)
+            is FieldClassifierChainStage.Species -> {
+                val admission = if (member.classifierModelId == FieldClassifierModelIds.BIRDNET) birdnetRowAdmission() else FieldSpeciesRowAdmission.ALL
+                runAudioMember(member, window) { samples -> stage.classifier.classifyWindow(samples, configuration.rankedSpeciesCount, admission) }
             }
             is FieldClassifierChainStage.SoundEvents -> runAudioMember(member, window) { samples ->
                 val output = stage.classifier.classifyWindow(samples)

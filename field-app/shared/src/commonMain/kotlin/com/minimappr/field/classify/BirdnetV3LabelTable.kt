@@ -87,12 +87,13 @@ class BirdnetV3LabelTable private constructor(private val labels: List<BirdnetV3
 }
 
 /** Indices of the [count] largest scores, best first. O(n * count): count is single digits. */
-fun rankHighestScores(scores: FloatArray, count: Int): List<Int> {
+fun rankHighestScores(scores: FloatArray, count: Int, admission: FieldSpeciesRowAdmission = FieldSpeciesRowAdmission.ALL): List<Int> {
     require(count > 0) { "count must be positive" }
     val ranked = ArrayList<Int>(count + 1)
     for (index in scores.indices) {
         val score = scores[index]
         if (ranked.size == count && score <= scores[ranked.last()]) continue
+        if (!admission.admits(index, score)) continue
         var insertAt = ranked.size
         while (insertAt > 0 && scores[ranked[insertAt - 1]] < score) insertAt -= 1
         ranked.add(insertAt, index)
@@ -101,9 +102,13 @@ fun rankHighestScores(scores: FloatArray, count: Int): List<Int> {
     return ranked
 }
 
-fun BirdnetV3LabelTable.scoredSpecies(scores: FloatArray, count: Int): List<ScoredSpecies> {
+fun BirdnetV3LabelTable.scoredSpecies(
+    scores: FloatArray,
+    count: Int,
+    admission: FieldSpeciesRowAdmission = FieldSpeciesRowAdmission.ALL,
+): List<ScoredSpecies> {
     require(scores.size == size) { "model returned ${scores.size} scores for $size labels" }
-    return rankHighestScores(scores, count).map { labelId ->
+    return rankHighestScores(scores, count, admission).map { labelId ->
         val label = this[labelId]
         ScoredSpecies(labelId, label.commonName, label.scientificName, scores[labelId])
     }

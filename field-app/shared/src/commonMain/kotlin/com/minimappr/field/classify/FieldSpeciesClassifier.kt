@@ -71,9 +71,23 @@ interface FieldSpeciesClassifier : FieldClassifierModelLifecycle {
     val windowSampleCount: Int
 
     /**
-     * Highest-scoring [rankedSpeciesCount] classes, best first. Scores are
-     * the model's probabilities (BirdNET V3 applies the sigmoid in-graph).
+     * Highest-scoring [rankedSpeciesCount] classes that [rowAdmission]
+     * admits, best first. Scores are the model's probabilities (BirdNET V3
+     * applies the sigmoid in-graph). Admission is decided before ranking, so
+     * a refused class never takes one of the ranked places.
      * Throws [IllegalStateException] unless [ensureLoaded] returned Ready.
      */
-    fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int): List<ScoredSpecies>
+    fun classifyWindow(samples: FloatArray, rankedSpeciesCount: Int, rowAdmission: FieldSpeciesRowAdmission): List<ScoredSpecies>
+}
+
+/**
+ * Which model output rows may be reported for one window (the session's
+ * regional species list, [FieldRegionalPicture.birdnetRowAdmission]).
+ */
+fun interface FieldSpeciesRowAdmission {
+    fun admits(row: Int, score: Float): Boolean
+
+    companion object {
+        val ALL = FieldSpeciesRowAdmission { _, _ -> true }
+    }
 }

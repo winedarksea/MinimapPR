@@ -37,6 +37,17 @@ pub struct SessionClassifierMember {
     pub min_mean_confidence: Option<f32>,
 }
 
+/// The host's place and BirdNET week, snapped to a coarse grid
+/// (`field_classification::session_region`). Every phone evaluates the
+/// geomodel here, so all phones share one "unusual here" species list.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SessionRegion {
+    pub latitude_degrees: f32,
+    pub longitude_degrees: f32,
+    /// 1..=48: four weeks a month (BirdNET geomodel convention).
+    pub birdnet_week: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSettings {
     /// 1 at session start; each later change by the host is one higher.
@@ -45,4 +56,6 @@ pub struct SessionSettings {
     pub stage1_mode: Stage1ModeCode,
     /// Enabled members in chain order.
     pub classifier_members: Vec<SessionClassifierMember>,
+    /// None: the host has no fix yet or does not flag unusual species.
+    pub region: Option<SessionRegion>,
 }

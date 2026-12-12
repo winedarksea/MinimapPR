@@ -15,6 +15,8 @@ pub struct ClassificationWindowConfig {
     /// window-dilution table: 0.92 at 3 s vs 0.83 at 6 s).
     pub window_seconds: f64,
     /// While a trigger stays open, a new window starts this long after the last.
+    /// Half the window: continuous song is scored twice per note, so a call
+    /// cut by one window's edge sits whole inside the next.
     pub hop_seconds: f64,
     /// A trigger counts as covered by a window when at least this much audio
     /// follows it inside the window; otherwise it queues its own window.
@@ -36,7 +38,7 @@ impl Default for ClassificationWindowConfig {
         Self {
             pre_roll_seconds: 0.5,
             window_seconds: 3.0,
-            hop_seconds: 3.0,
+            hop_seconds: 1.5,
             minimum_post_trigger_coverage_seconds: 1.0,
             maximum_pending_window_starts: 4,
             maximum_reported_onsets_per_window: 8,
@@ -75,5 +77,25 @@ pub struct ClassificationReportConfig {
 impl Default for ClassificationReportConfig {
     fn default() -> Self {
         Self { reported_species_count: 5, classifier_model_id: BIRDNET_V3_CLASSIFIER_MODEL_ID }
+    }
+}
+
+/// The coarse region a host shares so every phone evaluates the BirdNET
+/// geomodel for one place and week (one "unusual here" list per session).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRegionConfig {
+    /// Grid the shared latitude and longitude snap to. Half a step (<= 5.6 km)
+    /// matches the 5 km recompute gate the per-phone check used: the geomodel
+    /// varies over tens of km, and a birder's exact spot is not shared.
+    pub rounding_degrees: f64,
+    /// A fix must leave its cell by this much before the region moves: an
+    /// approximate fix wanders ~2 km and would otherwise republish the
+    /// session settings every time it crosses a cell edge.
+    pub change_hysteresis_degrees: f64,
+}
+
+impl Default for SessionRegionConfig {
+    fn default() -> Self {
+        Self { rounding_degrees: 0.1, change_hysteresis_degrees: 0.02 }
     }
 }

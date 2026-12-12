@@ -4,7 +4,7 @@ import com.minimappr.field.classify.FieldRegionalCheckState
 import com.minimappr.field.classify.FieldRegionalLikelihood
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.birdnetRowOfSessionLabelId
-import com.minimappr.field.location.FieldStoredLocationFix
+import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldSessionStatus
@@ -35,7 +35,7 @@ class LiveRegionalAndScoreTest {
 
     /** Robin likely, wren unlikely (BirdNET label space: session id == row). */
     private val regional = FieldRegionalPicture(
-        FieldRegionalCheckState.ACTIVE, 48, 0.03f, FieldStoredLocationFix(44.987, -93.258, 1_500f, 0L, true),
+        FieldRegionalCheckState.ACTIVE, 48, 0.03f, FieldSessionRegion(45.0, -93.3, 48u),
         FloatArray(wrenId.toInt() + 1) { Float.NaN }.also {
             it[robinId.toInt()] = 0.99f
             it[wrenId.toInt()] = 0.001f

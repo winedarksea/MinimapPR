@@ -14,7 +14,7 @@ data class FieldLocationConfiguration(
     val meshGnssMaximumHorizontalAccuracyMeters: Float = 30f,
 )
 
-/** Flagging (never hiding) species the BirdNET+ geomodel says are unlikely here and now. */
+/** Flagging species the BirdNET+ geomodel says are unlikely in the session region, and holding back weak reports of them. */
 data class FieldRegionalLikelihoodConfiguration(
     /**
      * Occurrence below this is UNLIKELY. BirdNET's own location-filter
@@ -23,8 +23,12 @@ data class FieldRegionalLikelihoodConfiguration(
      * (docs/field_mode_progress/birdnet_v3.md "Geomodel V3.0.5").
      */
     val unlikelyOccurrenceThreshold: Float = 0.03f,
-    /** The geomodel varies over tens of km; recompute only when the fix moves farther than this (or the week changes). */
-    val recomputeDistanceMeters: Double = 5_000.0,
+    /**
+     * A BirdNET label below [unlikelyOccurrenceThreshold] still reports at
+     * this score or above (shown as unusual): vagrants happen, but an
+     * out-of-range label must clear far more than the 0.25 report floor.
+     */
+    val unusualSpeciesReportScore: Float = 0.7f,
     /** How often a run re-reads the date for a BirdNET week rollover (weeks change at most daily). */
     val weekRecheckIntervalMilliseconds: Long = 3_600_000,
     /** Never flagged: non-animal classes (the geomodel has no entry; listed so intent is explicit). */

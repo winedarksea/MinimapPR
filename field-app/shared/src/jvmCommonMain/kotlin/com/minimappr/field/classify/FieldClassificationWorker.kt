@@ -39,6 +39,8 @@ class FieldClassificationWorker(
     /** Called on the worker thread once per classified member per window (also with no reported species). Throws are counted, not fatal. */
     private val onWindowClassified: (FieldWindowClassificationReport) -> Unit = {},
     private val monotonicNanoTime: () -> Long = System::nanoTime,
+    /** The session's regional list for BirdNET members, read once per window. */
+    birdnetRowAdmission: () -> FieldSpeciesRowAdmission = { FieldSpeciesRowAdmission.ALL },
 ) {
     /** BirdNET alone, gated at [FieldClassifierConfiguration.reportScoreThreshold]: the pre-chain worker. */
     constructor(
@@ -65,7 +67,7 @@ class FieldClassificationWorker(
     private val handoffQueue = LinkedBlockingQueue<PendingWindow>()
     private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), { FloatArray(0) }, 0)
     private val recorder = FieldClassifierChainStatusRecorder(eventLog) { backpressureGate.droppedWindowCount }
-    private val memberRunner = FieldClassifierChainMemberRunner(configuration, chainConfiguration, monotonicNanoTime)
+    private val memberRunner = FieldClassifierChainMemberRunner(configuration, chainConfiguration, monotonicNanoTime, birdnetRowAdmission)
     private val eventLog = eventLog
 
     // Touched by start() before the thread exists, then only by the worker thread.

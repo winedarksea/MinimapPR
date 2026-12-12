@@ -14,7 +14,7 @@ import com.minimappr.field.classify.FieldRegionalLikelihoodEstimator
 import com.minimappr.field.classify.birdnetRowOfSessionLabelId
 import com.minimappr.field.classify.loadBirdnetLabelTable
 import com.minimappr.field.ffi.sessionLabelId
-import com.minimappr.field.location.FieldStoredLocationFix
+import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.models.AndroidFieldModelStoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +66,7 @@ class BirdnetGeomodelOnDeviceTest {
         for (week in REFERENCE_WEEKS) {
             // A new estimator per week would also work; a week change must recompute on its own.
             val evaluateStartMs = SystemClock.elapsedRealtime()
-            val picture = estimator.update(REFERENCE_SITE, week, enabled = true)
+            val picture = estimator.update(REFERENCE_SITE.copy(birdnetWeek = week.toUByte()), enabled = true)
             Log.i(LOG_TAG, "week $week evaluated in ${SystemClock.elapsedRealtime() - evaluateStartMs} ms")
             assertEquals(FieldRegionalCheckState.ACTIVE, picture.state)
             for (name in EXPECTED_LIKELY) assertEquals("$name week $week", FieldRegionalLikelihood.LIKELY, picture.likelihoodFor(sessionIdOf(name)))
@@ -77,7 +77,8 @@ class BirdnetGeomodelOnDeviceTest {
 
     private companion object {
         const val LOG_TAG = "GeomodelOnDevice"
-        val REFERENCE_SITE = FieldStoredLocationFix(44.987, -93.258, 1_500f, 0L, isApproximate = true)
+        /** Phase-zero site; the week is set per case. */
+        val REFERENCE_SITE = FieldSessionRegion(44.987, -93.258, 1u)
         val REFERENCE_WEEKS = listOf(45, 48)
         val EXPECTED_LIKELY = listOf(
             "Turdus migratorius", "Haemorhous mexicanus", "Cardinalis cardinalis", "Passer domesticus", "Thryothorus ludovicianus", "Bubo virginianus",

@@ -34,6 +34,7 @@ pub mod mesh_device;
 pub mod classifier_chain_ffi;
 pub mod mesh_device_classification;
 mod mesh_device_chirp_runtime;
+pub mod mesh_device_session_region;
 pub mod mesh_device_session_settings;
 pub mod mesh_device_setup;
 mod mesh_device_lan;
