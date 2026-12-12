@@ -18,7 +18,7 @@ Each unit's details are in `TODO.md`, with commit SHAs. Numbers are in `docs/poi
   - New `calibration_bundle_retention_days` defaults to 0, which means keep. `cleanup full` now covers calibration bundles.
 - [ ] **Routing json.** A `data/classifier_routing.json` whose run list ends up empty now fails boot. An omni entry with an empty run disables the omni scanner. Check the box's routing file. The local gitignored copy is also why `test_default_routing_matches_shipped_json` / `test_the_runtime_classifier_routes_by_clip_kind` fail here.
 - [ ] **DB migration.** New column `nodes.position_estimator_reset_epoch` is added automatically at startup. Back up the DB first.
-- [ ] **Sidecar rebuild.** Rebuild `minimappr-ingest-sidecar` in release.
+- [ ] **Sidecar rebuild.** Rebuild `minimappr-ingest-sidecar` in release. Note: `dist/minimappr-ingest-sidecar` is stale (Aug 2) — point `MINIMAPPR_INGEST_SIDECAR_BINARY_PATH` at the fresh `target/release` build or refresh `dist/`.
   - Many new keys are forwarded through the spawn env and are restart-required: pair coverage, clock margin, clock pair weighting, polarity, offsets, temperature, height-constrained.
   - The node push now carries `sensor_polarity`, `sensor_offsets_m` and `temperature_c`.
 
@@ -68,3 +68,16 @@ See TODO.md. Highlights:
 - E8 radial/tangential shortfall on NTP sites.
 - Drone flybys still make no track. C8 Doppler research says the cause is ambient capture plus the track-start rule.
 - The range-matrix cell `10m-four_node_spread-ntp_timed-gps` is ~1-in-7 flaky (non-strict xfail).
+
+## End-of-round verification (local main, 2026-12-12)
+
+- Full pytest: 5267 passed. The only 2 failures are the known local `data/classifier_routing.json` ones. Cargo workspace is green.
+- Range matrix: 11 strict pipeline gaps resolved (3 of 3 runs) and removed from `KNOWN_PIPELINE_GAPS`.
+- Use-case gates (both backends): bird_chorus, drone_flyby and the long-range ladder all pass. E8 settings parity OK. Hot-path release gate: 20 passed.
+- `python -m minimappr serve` smoke on both backends:
+  - Health OK.
+  - Removed keys are absent from config and `/settings/pipeline`; new keys are present.
+  - NaN, `"nan"` and -1 PATCHes are rejected with 422.
+  - Pipeline graph and recordings list return 200.
+  - Rust sidecar reached ready.
+  - No log errors.
