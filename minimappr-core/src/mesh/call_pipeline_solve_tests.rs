@@ -1,6 +1,6 @@
 //! A deferred call solve (the phone's worker) applies only against the
-//! clocks and layout it was planned with, and otherwise matches the inline
-//! solve the simulator runs.
+//! clocks it was planned with, is re-planned once for a layout change, and
+//! otherwise matches the inline solve the simulator runs.
 
 use super::clock_model_tests::{context, engine_after_one_round, node, pipeline_with_clips_in, RecordingLocalizer, ISLAND_ID, RECEIVED_MS};
 use super::*;
@@ -67,21 +67,60 @@ fn a_result_whose_clip_clock_epoch_changed_is_discarded() {
     assert_eq!(pipeline.counters.calls_abandoned, 1);
 }
 
+fn change_layout(engine: &mut IslandSyncEngine) {
+    engine.islands.get_mut(&ISLAND_ID).expect("island").layout_epoch += 1;
+}
+
+/// The re-planned job, handed out by the outcome of the first.
+fn replanned_job(pipeline: &mut CallPipeline) -> CallSolveJob {
+    let mut jobs = pipeline.take_planned_solves();
+    assert_eq!(jobs.len(), 1, "one re-planned solve");
+    assert!(pipeline.completed.is_empty(), "a layout change alone completes nothing");
+    assert_eq!(pipeline.pending_call_count(), 1);
+    jobs.remove(0)
+}
+
 #[test]
-fn a_result_whose_island_layout_changed_is_discarded() {
+fn a_layout_change_mid_solve_re_plans_the_call_once_and_applies_it() {
     let config = MeshConfig::default();
     let mut engine = engine_after_one_round(&config);
     let mut pipeline = pipeline_with_clips_in();
     let job = planned_job(&mut pipeline, &engine, &config);
 
-    engine.islands.get_mut(&ISLAND_ID).expect("island").layout_epoch += 1;
+    change_layout(&mut engine);
     apply(&mut pipeline, job, &engine, &config);
+    assert_eq!(pipeline.counters.solves_replanned_for_changed_layout, 1);
+    let replanned = replanned_job(&mut pipeline);
+    apply(&mut pipeline, replanned, &engine, &config);
+
+    let record = &pipeline.completed[0];
+    assert!(record.fix.is_some() && record.failure.is_none(), "{record:?}");
+    assert_eq!(pipeline.counters.calls_localized, 1);
+    assert_eq!(pipeline.counters.solves_discarded_for_changed_layout, 0);
+    assert_eq!(pipeline.pending_call_count(), 0);
+}
+
+#[test]
+fn a_second_layout_change_discards_the_re_planned_solve() {
+    let config = MeshConfig::default();
+    let mut engine = engine_after_one_round(&config);
+    let mut pipeline = pipeline_with_clips_in();
+    let job = planned_job(&mut pipeline, &engine, &config);
+
+    change_layout(&mut engine);
+    apply(&mut pipeline, job, &engine, &config);
+    let replanned = replanned_job(&mut pipeline);
+    change_layout(&mut engine);
+    apply(&mut pipeline, replanned, &engine, &config);
 
     let record = &pipeline.completed[0];
     assert!(record.fix.is_none(), "{record:?}");
-    assert_eq!(record.failure.as_deref(), Some("the island layout changed during the solve"));
+    assert_eq!(record.failure.as_deref(), Some("the island layout changed during the solve and again during its re-plan"));
+    assert_eq!(pipeline.counters.solves_replanned_for_changed_layout, 1);
     assert_eq!(pipeline.counters.solves_discarded_for_changed_layout, 1);
     assert_eq!(pipeline.counters.calls_localized, 0);
+    assert!(pipeline.take_planned_solves().is_empty(), "no third solve");
+    assert_eq!(pipeline.pending_call_count(), 0);
 }
 
 #[test]

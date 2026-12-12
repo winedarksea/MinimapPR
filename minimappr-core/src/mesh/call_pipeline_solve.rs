@@ -1,16 +1,18 @@
 //! The pipeline's side of a call solve: plan a job from a call's settled
 //! clips (with host state at hand), and apply its outcome only if every
 //! clip's clock epoch and the island layout still match what the job was
-//! planned against. A changed clock re-maps the clips; a changed layout
-//! moves the frame the positions were given in. Either way the result is
-//! discarded and counted, never applied.
+//! planned against. A changed clock re-maps the clips: the result is
+//! discarded and counted. A changed layout only moves the frame the
+//! positions were given in, and a chirp round triggered by the same
+//! detection often lands mid-solve, so the call is re-planned against the
+//! current layout and solved once more; a second change discards it.
 
 use crate::protocol::NodeId;
 
 use super::super::couple_bearing::{couple_bearing_from_measurement, COUPLE_NODE_COUNT};
 use super::super::call_solve::{run_call_solve, CallSolveExecution, CallSolveJob, CallSolveKind, CallSolveOutcome, CallSolveResult};
 use super::super::MeshMilliseconds;
-use super::{walked_at_call, CallContext, CallLocalizationRequest, CallPipeline, ClipLocalizationInput, LocalizedCallRecord, PendingStage};
+use super::{walked_at_call, CallContext, CallLocalizationRequest, CallPipeline, ClipLocalizationInput, LocalizedCallRecord, PendingCall, PendingStage};
 
 /// (island id, tracker epoch, layout epoch) of the classifying node's island.
 type SolveFrame = (u32, u64, u32);
@@ -18,8 +20,18 @@ type SolveFrame = (u32, u64, u32);
 /// A call whose solve is out with a solver.
 #[derive(Debug, Clone)]
 pub(super) struct SolvingCall {
+    /// Kept (clips included) so a layout change can re-plan it.
+    call: PendingCall,
     record: LocalizedCallRecord,
     solve_frame: Option<SolveFrame>,
+    replanned_for_layout: bool,
+}
+
+/// What an outcome's host state check found.
+enum SolveStaleness {
+    Current,
+    ClockChanged,
+    LayoutChanged,
 }
 
 fn solve_frame(ctx: &CallContext<'_>, classifying_node: NodeId) -> Option<SolveFrame> {
@@ -63,6 +75,10 @@ impl CallPipeline {
 
     fn plan_solve(&mut self, index: usize, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> Option<(SolvingCall, CallSolveJob)> {
         let call = self.pending.remove(index).expect("index valid");
+        self.plan_call_solve(call, ctx, now_ms)
+    }
+
+    fn plan_call_solve(&mut self, call: PendingCall, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> Option<(SolvingCall, CallSolveJob)> {
         let PendingStage::FetchingClips { requests, received, readiness_excluded_by_cap, .. } = &call.stage else { return None };
         let mut clips = Vec::new();
         for (node, payload) in received {
@@ -123,37 +139,58 @@ impl CallPipeline {
         } else {
             CallSolveKind::SourceClusters { attribution: ctx.config.attribution }
         };
-        let solving = SolvingCall { record, solve_frame: solve_frame(ctx, call.classifying_node) };
+        let solve_frame = solve_frame(ctx, call.classifying_node);
+        let solving = SolvingCall { call, record, solve_frame, replanned_for_layout: false };
         Some((solving, CallSolveJob { request, kind }))
     }
 
-    /// Why the outcome no longer fits the host's clocks or layout, if so.
-    fn stale_solve_reason(&mut self, solving: &SolvingCall, request: &CallLocalizationRequest, ctx: &CallContext<'_>) -> Option<&'static str> {
+    fn solve_staleness(&self, solving: &SolvingCall, request: &CallLocalizationRequest, ctx: &CallContext<'_>) -> SolveStaleness {
         let classifying_node = solving.record.classifying_node;
         let clock_changed = request.clips.iter().any(|clip| {
             ctx.engine.node_clock_epoch(clip.node_id) != clip.clock_epoch_at_request || !ctx.engine.share_clock_domain(clip.node_id, classifying_node)
         });
         if clock_changed {
-            self.counters.solves_discarded_for_changed_clock += 1;
-            return Some("a clip's clock epoch changed during the solve");
+            SolveStaleness::ClockChanged
+        } else if solve_frame(ctx, classifying_node) != solving.solve_frame {
+            SolveStaleness::LayoutChanged
+        } else {
+            SolveStaleness::Current
         }
-        if solve_frame(ctx, classifying_node) != solving.solve_frame {
-            self.counters.solves_discarded_for_changed_layout += 1;
-            return Some("the island layout changed during the solve");
-        }
-        None
+    }
+
+    fn discard_solve(&mut self, mut record: LocalizedCallRecord, reason: &str) {
+        self.counters.calls_abandoned += 1;
+        record.failure = Some(reason.to_string());
+        self.completed.push(record);
+    }
+
+    /// Plan the call again against the current layout and hand the job out.
+    fn replan_for_layout(&mut self, solving: SolvingCall, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) {
+        self.counters.solves_replanned_for_changed_layout += 1;
+        let Some((mut replanned, job)) = self.plan_call_solve(solving.call, ctx, now_ms) else { return };
+        replanned.replanned_for_layout = true;
+        self.solving.insert(job.call_id(), replanned);
+        self.planned_solves.push(job);
     }
 
     fn apply_solve(&mut self, solving: SolvingCall, outcome: CallSolveOutcome, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) {
-        let stale_reason = self.stale_solve_reason(&solving, &outcome.job.request, ctx);
+        match self.solve_staleness(&solving, &outcome.job.request, ctx) {
+            SolveStaleness::Current => {}
+            SolveStaleness::ClockChanged => {
+                self.counters.solves_discarded_for_changed_clock += 1;
+                return self.discard_solve(LocalizedCallRecord { completed_ms: now_ms, ..solving.record }, "a clip's clock epoch changed during the solve");
+            }
+            SolveStaleness::LayoutChanged if !solving.replanned_for_layout => return self.replan_for_layout(solving, ctx, now_ms),
+            SolveStaleness::LayoutChanged => {
+                self.counters.solves_discarded_for_changed_layout += 1;
+                return self.discard_solve(
+                    LocalizedCallRecord { completed_ms: now_ms, ..solving.record },
+                    "the island layout changed during the solve and again during its re-plan",
+                );
+            }
+        }
         let mut record = solving.record;
         record.completed_ms = now_ms;
-        if let Some(reason) = stale_reason {
-            self.counters.calls_abandoned += 1;
-            record.failure = Some(reason.to_string());
-            self.completed.push(record);
-            return;
-        }
         match outcome.result {
             CallSolveResult::CoupleTdoa(measurement) => {
                 match measurement.and_then(|measurement| couple_bearing_from_measurement(&outcome.job.request, measurement, ctx)) {

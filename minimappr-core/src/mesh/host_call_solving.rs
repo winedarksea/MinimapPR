@@ -25,14 +25,15 @@ impl FieldHostStateMachine {
         }
     }
 
-    /// Apply a deferred solve against the host's current clocks and layout;
-    /// the log entries it adds go out with the next tick's broadcast.
+    /// Apply a deferred solve against the host's current clocks and layout
+    /// (or re-plan it); log entries go out with the next tick's broadcast.
     pub(super) fn on_call_solved(&mut self, outcome: CallSolveOutcome, now_ms: MeshMilliseconds) -> Vec<HostAction> {
         let present = self.present_nodes(now_ms);
         let mut calls = std::mem::take(&mut self.calls);
         calls.on_call_solved(outcome, &self.call_context(&present), now_ms);
         self.calls = calls;
         self.publish_completed_calls(now_ms);
-        Vec::new()
+        // A layout change mid-solve re-plans the call: its new job goes out.
+        self.calls.take_planned_solves().into_iter().map(HostAction::SolveCall).collect()
     }
 }
