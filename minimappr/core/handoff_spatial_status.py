@@ -31,6 +31,7 @@ import numpy as np
 
 from minimappr.api.rust_solve_contract_degradation import SOLVE_CONTRACT_VIOLATION_FALLBACK_REASON
 from minimappr.core.bird_entity_model import bearing_estimate_toward
+from minimappr.core.height_constrained_localization import HEIGHT_CONSTRAINED_ALGORITHM
 from minimappr.models import UNOBSERVABLE_RANGE_DISPLAY_MODES, DetectionSolveBearing
 
 if TYPE_CHECKING:
@@ -42,6 +43,10 @@ ReportingModality = Literal["localized", "omni"]
 BIRDNET_OMNI_FALLBACK_RENDER_KIND = "birdnet_omni_fallback"
 # The only sidecar solver whose result carries a steering direction.
 QUALIFIED_BEARING_LOCALIZATION_METHOD = "srp_phat"
+# Three point nodes always render omni (nodes far apart are no beamforming
+# array); their height-constrained fix or bearing is the solve that may
+# promote the clip. Emitted only with localization_height_constrained_enabled.
+QUALIFIED_BEARING_LOCALIZATION_METHODS = frozenset({QUALIFIED_BEARING_LOCALIZATION_METHOD, HEIGHT_CONSTRAINED_ALGORITHM})
 LOCALIZATION_SOLVE_BEARING_FEATURE_KEY = "localization_solve_bearing"
 CLASSIFICATION_AUDIO_MODALITY_FEATURE_KEY = "classification_audio_modality"
 # A bearing-projected range is a placeholder distance along a supported ray.
@@ -58,7 +63,8 @@ def render_audio_modality(payload: "LocalizedClassifierRenderRequest") -> Report
 
 
 def solve_carries_qualified_bearing(payload: "LocalizedClassifierRenderRequest") -> bool:
-    """A positioned srp_phat solve with a steering direction and provenance.
+    """A positioned srp_phat (or height-constrained) solve with a steering
+    direction and provenance.
 
     Provenance is required so the render joins its event-only solve by
     ``solve_id`` and the solve contributes tracker evidence once.
@@ -66,7 +72,7 @@ def solve_carries_qualified_bearing(payload: "LocalizedClassifierRenderRequest")
     return (
         payload.localization_solve is not None
         and payload.fallback_reason != SOLVE_CONTRACT_VIOLATION_FALLBACK_REASON
-        and payload.localization_method == QUALIFIED_BEARING_LOCALIZATION_METHOD
+        and payload.localization_method in QUALIFIED_BEARING_LOCALIZATION_METHODS
         and payload.localization_steering_direction is not None
     )
 

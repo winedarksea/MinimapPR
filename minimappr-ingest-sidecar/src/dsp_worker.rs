@@ -831,6 +831,9 @@ mod dsp_worker_solve_manifest_inspection;
 #[cfg(test)]
 #[path = "dsp_worker_mixed_cluster_solve_tests.rs"]
 mod dsp_worker_mixed_cluster_solve_tests;
+#[cfg(test)]
+#[path = "dsp_worker_three_point_node_tests.rs"]
+mod dsp_worker_three_point_node_tests;
 
 #[cfg(test)]
 #[path = "dsp_worker_covered_render_solve_tests.rs"]

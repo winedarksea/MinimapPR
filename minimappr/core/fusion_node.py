@@ -64,6 +64,7 @@ from minimappr.core.degradation import CapabilityDegradationModel
 from minimappr.core.environment import StaticEnvironmentProvider
 from minimappr.core.geo import LocalCoordinateFrame
 # Stage carriers are re-exported: callers and tests import them from this module.
+from minimappr.core.height_constrained_ingest import height_constrained_ingest_applies, solve_three_point_nodes_ingest
 from minimappr.core.fusion_stage_carriers import (  # noqa: F401
     DetectionProduct,
     EventCandidate,
@@ -252,6 +253,12 @@ class FusionMetrics:
     localization_range_boundary_count: int = 0
     localization_single_node_python_solved_count: int = 0
     localization_single_node_python_fallback_count: int = 0
+    # Three point nodes (height-constrained solve): a placed fix or bearing,
+    # a heard outcome (stays at its node), and input refused for a missing or
+    # inconsistent error statement. Both ingest paths count here.
+    localization_height_constrained_solved_count: int = 0
+    localization_height_constrained_heard_count: int = 0
+    localization_height_constrained_input_rejected_count: int = 0
     localization_solver_unconverged_count: int = 0
     localization_covariance_missing_count: int = 0
     localization_range_observability_low_count: int = 0
@@ -2118,6 +2125,8 @@ class FusionNode:
             if localize_2d_parameters is not None and "sensor_pair_coverage" in localize_2d_parameters:
                 localization_2d_kwargs["sensor_pair_coverage"] = sensor_pair_coverage
         localization_branch: LocalizationBranch | None = None
+        # Three point nodes' outcome record (a heard outcome too, with no branch).
+        height_constraint_features: dict[str, object] = {}
         # The solve's own sensors: a coverage-excluded sensor contributed nothing.
         contributing_centroid_m = (
             np.mean(
@@ -2153,6 +2162,35 @@ class FusionNode:
                 self._metrics.localization_failures += 1
                 if "did not converge" in str(exc):
                     self._metrics.localization_solver_unconverged_count += 1
+        elif tier == "2d" and height_constrained_ingest_applies(
+            self.settings, list(localization_positions), selected_sensor_node_ids
+        ):
+            self._metrics.localization_tier_2d_count += 1
+            three_point_node_solve = await asyncio.to_thread(
+                solve_three_point_nodes_ingest,
+                localizer=self.localizer,
+                settings=self.settings,
+                metrics=self._metrics,
+                sensor_positions=localization_positions,
+                sensor_windows=localization_windows,
+                sample_rate_hz=candidate.sample_rate_hz,
+                temperature_c=conditions.temperature_c,
+                humidity_fraction=conditions.humidity_fraction,
+                sensor_node_ids=selected_sensor_node_ids,
+                sensor_timing_uncertainty_seconds=selected_timing_uncertainty_seconds,
+                sensor_position_std_m=solve_geometry.sensor_position_std_m,
+                cross_node_untrusted_sensor_ids=selected_cross_node_untrusted_sensor_ids or None,
+                sensor_pair_coverage=sensor_pair_coverage,
+            )
+            height_constraint_features = three_point_node_solve.stored_features
+            if three_point_node_solve.localization is not None:
+                localization_branch = self._build_localization_branch(
+                    localization=three_point_node_solve.localization,
+                    selected_windows=selected_windows,
+                    classification_windows=classification_windows,
+                    capability_tier=tier,
+                    contributing_centroid_m=contributing_centroid_m,
+                )
         elif tier == "2d" and hasattr(self.localizer, "localize_2d"):
             self._metrics.localization_tier_2d_count += 1
             if getattr(self.localizer, "default_algorithm", "gcc_phat") != "gcc_phat":
@@ -2205,7 +2243,11 @@ class FusionNode:
             classification_audio_quality=classification_audio_quality,
             classification_audio_quality_source=classification_audio_quality_source,
             environment=environment_summary,
-            extra_classification_features={**excluded_sensor_features, **family_classification_features(candidate)},
+            extra_classification_features={
+                **excluded_sensor_features,
+                **family_classification_features(candidate),
+                **height_constraint_features,
+            },
             classification_score_pooling_request=family_classification_score_pooling_request(candidate),
         )
 

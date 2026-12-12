@@ -31,6 +31,7 @@ from minimappr.core import fast_target_tracking_settings as fast_target_tracking
 from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
 from minimappr.core import pair_search_window as pair_search_window_defaults
 from minimappr.core import sensor_participation_settings as sensor_participation_defaults
+from minimappr.core import height_constrained_localization_settings as height_constrained_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_band_policy import (
@@ -2203,6 +2204,20 @@ class Settings:
         sensor_participation_defaults.DEFAULT_LOCALIZATION_SENSOR_CLIPPING_SAMPLE_FRACTION
     )
     # --- end per-channel solve participation ---
+    # --- three-point-node height-constrained solve --- meanings: core/height_constrained_localization_settings.py.
+    localization_height_constrained_enabled: bool = height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_ENABLED
+    localization_height_constrained_source_z_min_m: float = (
+        height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_SOURCE_Z_MIN_M
+    )
+    localization_height_constrained_source_z_max_m: float = (
+        height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_SOURCE_Z_MAX_M
+    )
+    localization_height_constrained_max_radial_std_fraction: float = (
+        height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_MAX_RADIAL_STD_FRACTION
+    )
+    localization_height_constrained_max_bearing_std_deg: float = (
+        height_constrained_defaults.DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_MAX_BEARING_STD_DEG
+    )
 
     # --- recording objects contract (C1) --- meanings: core/object_recording_config.py.
     # Env/PATCH/flat-config wiring is generated from the specs there
@@ -2856,6 +2871,9 @@ class Settings:
         sensor_participation_errors = sensor_participation_defaults.sensor_participation_setting_errors(self)
         if sensor_participation_errors:
             raise ValueError("; ".join(sensor_participation_errors))
+        height_constrained_errors = height_constrained_defaults.height_constrained_setting_errors(self)
+        if height_constrained_errors:
+            raise ValueError("; ".join(height_constrained_errors))
         # --- Field Mode W3-attribution ---
         if self.onset_attribution_loco_max_reruns_per_window < 0:
             raise ValueError("onset_attribution_loco_max_reruns_per_window must be >= 0")
@@ -4298,6 +4316,7 @@ class Settings:
         )
         kwargs.update(recording_objects_settings_from_env())  # recording objects + speech contracts
         kwargs.update(sensor_participation_defaults.sensor_participation_settings_from_env())
+        kwargs.update(height_constrained_defaults.height_constrained_settings_from_env())
 
         overrides_path = config_overrides_path(os.getenv("MINIMAPPR_CONFIG_PATH"))
         kwargs["config_overrides_path"] = overrides_path

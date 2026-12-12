@@ -2,6 +2,8 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::{Map, Value};
 use tracing::warn;
 
+use minimappr_core::height_constrained::localization::HEIGHT_CONSTRAINED_ALGORITHM;
+
 use crate::{
     dsp_detection_funnel_counters::record_detection_funnel,
     dsp_sensor_polarity_monitor::pair_polarity_checks,
@@ -30,6 +32,9 @@ mod dsp_compute_srp_solve;
 #[cfg(test)]
 pub(crate) use dsp_compute_srp_solve::COMPUTED_SRP_SOLVE_IDS;
 use dsp_compute_srp_solve::{max_window_rms, solve_srp_phat};
+#[path = "dsp_compute_height_constrained.rs"]
+mod dsp_compute_height_constrained;
+use dsp_compute_height_constrained::{payload_admits_three_point_nodes, resolve_three_point_node_solve};
 
 /// Intermediate result passed from the sync CPU math phase to the async I/O phase.
 pub(crate) enum ComputeMathResult {
@@ -55,6 +60,8 @@ pub(crate) struct SrpComputeMathResult {
     pub(crate) render_coverage_json: Option<serde_json::Value>,
     /// Coverage JSON for the localization_result manifest.
     pub(crate) localization_coverage_json: Option<serde_json::Value>,
+    /// The three-point-node outcome record (`dsp_compute_height_constrained`).
+    pub(crate) height_constraint: Option<serde_json::Value>,
 }
 
 /// CPU-only math phase. Runs on a Rayon thread — no I/O, no .await.
@@ -69,7 +76,9 @@ pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
 }
 
 fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
-    let localization_evaluation = if payload.run_srp && payload.channel_states.len() >= 4 {
+    let solves = payload.run_srp
+        && (payload.channel_states.len() >= 4 || payload_admits_three_point_nodes(&payload));
+    let localization_evaluation = if solves {
         // A covering render repeats its event's solve on the same inputs, so
         // the evaluation is computed once per solve (`dsp_covered_event_solve`).
         match payload.shared_event_solve.as_deref() {
@@ -104,6 +113,8 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
         }
     };
 
+    let (localization_evaluation, height_constraint) =
+        resolve_three_point_node_solve(&payload, localization_evaluation);
     let pair_tdoas = localization_evaluation.pair_tdoas;
     let localization = localization_evaluation.localization;
     // Same attempt definition as `total_localization_attempts`: a repeated
@@ -209,6 +220,7 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
         render_meta,
         render_coverage_json: render_cov,
         localization_coverage_json,
+        height_constraint,
     }
 }
 
@@ -250,6 +262,7 @@ async fn run_srp_io(result: SrpComputeMathResult) {
         render_meta,
         render_coverage_json,
         localization_coverage_json,
+        height_constraint,
     } = result;
 
     // INVARIANT: runtime telemetry must be enriched onto node_context BEFORE
@@ -292,8 +305,9 @@ async fn run_srp_io(result: SrpComputeMathResult) {
     let received_level_dbfs = max_window_rms(&payload.channel_states)
         .map(|rms| 20.0 * (rms.max(1.0e-9)).log10())
         .map(|db| db as f32);
-    let localization_payload =
+    let mut localization_payload =
         localization_manifest_payload(&payload, &localization, &pair_tdoas, received_level_dbfs);
+    localization_payload.height_constraint = height_constraint;
 
     let has_classifier_render = render_result
         .as_ref()
@@ -384,7 +398,8 @@ async fn run_srp_io(result: SrpComputeMathResult) {
         let real_localization = localization.resolved_algorithm == "srp_phat"
             || localization
                 .resolved_algorithm
-                .starts_with("srp_phat_degraded");
+                .starts_with("srp_phat_degraded")
+            || localization.attempted_algorithm == HEIGHT_CONSTRAINED_ALGORITHM;
         if real_localization && !payload.repeats_published_event_solve() {
             st.total_tdoa_results += 1;
         }

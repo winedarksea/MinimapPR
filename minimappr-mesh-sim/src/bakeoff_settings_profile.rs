@@ -123,6 +123,18 @@ pub fn effective_settings_markdown(config: &PointBakeoffConfig) -> String {
         ),
         ("solver floor relative (dB)", format!("{}", production.solver_floor_relative_db)),
         ("re-solve minimum sensors / pairs", format!("{} / {}", production.resolve_minimum_sensor_count, production.resolve_minimum_pair_count)),
+        (
+            "height-constrained 3-point-node solve: band (m) / radial frac / bearing (deg)",
+            if production.height_constrained.enabled {
+                let settings = &production.height_constrained;
+                format!(
+                    "on: {}–{} / {} / {}",
+                    settings.source_z_band_m[0], settings.source_z_band_m[1], settings.max_radial_std_fraction, settings.max_bearing_std_deg
+                )
+            } else {
+                "off (app default)".to_string()
+            },
+        ),
         ("trigger relative dB / cooldown (s)", format!("{} / {}", config.trigger.relative_db, config.trigger.cooldown_seconds)),
         ("gate: max range from centroid (m)", format!("{}", gate.max_range_from_centroid_m)),
         ("gate: origin backstop", gate.origin_backstop_m.map_or_else(|| "none".to_string(), |metres| format!("{metres} m"))),
@@ -163,6 +175,15 @@ mod tests {
             assert_eq!(BakeoffSettingsProfile::from_label(profile.label()), Some(profile));
             let block = effective_settings_markdown(&PointBakeoffConfig::for_settings_profile(profile));
             assert!(block.contains(profile.label()));
+        }
+    }
+
+    #[test]
+    fn height_constrained_fallback_is_off_in_every_profile() {
+        for profile in BakeoffSettingsProfile::ALL {
+            let config = PointBakeoffConfig::for_settings_profile(profile);
+            assert!(!config.production.height_constrained.enabled);
+            assert!(effective_settings_markdown(&config).contains("off (app default)"));
         }
     }
 }

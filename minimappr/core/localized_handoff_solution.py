@@ -74,6 +74,8 @@ class SnapshotGeometrySolutionResolver:
                 sensor_position_std_m={sensor.sensor_id: sensor.position_std_m for sensor in solve.provenance.sensors},
             ),
             sensor_node_ids=sensor_node_ids,
+            sensor_position_std_m={sensor.sensor_id: sensor.position_std_m for sensor in solve.provenance.sensors},
+            sensor_clock_offset_std_s={sensor.sensor_id: sensor.clock_offset_std_s for sensor in solve.provenance.sensors},
         )
         return sidecar_estimate if resolved is None else resolved
 

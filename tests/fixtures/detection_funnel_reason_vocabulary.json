@@ -24,7 +24,8 @@
     "srp_phat_degraded_empty_grid": ["rust"],
     "srp_phat_degraded_no_srp_peak": ["rust"],
     "unmapped_solve_outcome": ["rust"],
-    "low_localization_confidence": ["rust"]
+    "low_localization_confidence": ["rust"],
+    "height_constrained_tdoa_heard": ["rust"]
   },
   "sidecar_classification_drop_reasons": {
     "queue_full": ["rust"],

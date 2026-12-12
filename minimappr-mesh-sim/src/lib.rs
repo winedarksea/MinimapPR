@@ -20,6 +20,7 @@ pub mod bakeoff_claim_summary;
 pub mod bakeoff_config;
 pub mod bakeoff_covariance_propagation;
 pub mod bakeoff_decision;
+pub mod bakeoff_height_constrained;
 pub mod bakeoff_localizers;
 pub mod bakeoff_onset_candidate;
 pub mod bakeoff_production_candidate;

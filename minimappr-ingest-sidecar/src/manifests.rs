@@ -85,6 +85,10 @@ pub struct LocalizationManifestPayload {
     /// is open (Python `LocalizedOnsetCluster.range_lower_bound_m`); omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range_lower_bound_m: Option<f32>,
+    /// Three-point-node outcome (height band assumption, horizontal outcome,
+    /// alternatives); omitted for every other solve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_constraint: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
