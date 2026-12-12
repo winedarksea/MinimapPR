@@ -62,16 +62,16 @@ def test_wave4_keys_default_off_unless_gated_on() -> None:
 
 
 def test_wave4_keys_are_patchable_grouped_and_restart_listed() -> None:
-    from minimappr import main
+    from minimappr.api import config_patch_restart_keys as restart_keys
 
     for key in WAVE4_KEYS:
         assert key in CONFIG_PATCH_ALLOWLIST, key
         assert key in GROUPED_CONFIG_KEYS, key
-        assert key in main._STARTUP_SNAPSHOT_RESTART_REQUIRED_KEYS, key
+        assert key in restart_keys.python_ingest_restart_required_keys(), key
     for key in (*FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS, RATE_FIT_KEY):
-        assert key in main._SIDECAR_RESTART_REQUIRED_KEYS, key
+        assert key in restart_keys.rust_ingest_restart_required_keys(), key
     assert RATE_FIT_KEY in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS
-    assert "localization_clock_measured_residual_uncertainty_enabled" not in main._SIDECAR_RESTART_REQUIRED_KEYS
+    assert "localization_clock_measured_residual_uncertainty_enabled" not in restart_keys.rust_ingest_restart_required_keys()
 
 
 def test_wave4_keys_appear_as_pipeline_dag_params() -> None:

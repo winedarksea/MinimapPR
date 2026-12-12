@@ -146,7 +146,7 @@ def test_v3_threshold_range_validated():
 
 
 def test_patch_merged_view_reports_constraint():
-    from minimappr.main import _birdnet_cutover_patch_errors
+    from minimappr.api.config_patch_validation import birdnet_cutover_patch_errors as _birdnet_cutover_patch_errors
 
     settings = Settings(birdnet_two_threshold_require_tracker_companions=True)
     errors = _birdnet_cutover_patch_errors({"birdnet_two_threshold_enabled": True}, settings)

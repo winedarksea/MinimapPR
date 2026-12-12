@@ -64,7 +64,7 @@ class TestPatchNodeAudio:
                 "mic_gains_db": [3.0, 3.0, 3.0, 3.0],
                 "hp_hz": 80.0,
                 "lp_hz": 8000.0,
-                "smoothing": "ema_50ms",
+                "smoothing": "off",
             }
             resp = client.patch("/api/v1/pipeline/nodes/test-node-1/audio", json=payload)
             assert resp.status_code == 200
@@ -73,7 +73,8 @@ class TestPatchNodeAudio:
             assert body["override"]["mic_gains_db"] == [3.0, 3.0, 3.0, 3.0]
             assert body["override"]["hp_hz"] == 80.0
             assert body["override"]["lp_hz"] == 8000.0
-            assert body["override"]["smoothing"] == "ema_50ms"
+            # "off" is the only implemented smoothing, so nothing is stored for it.
+            assert "smoothing" not in body["override"]
 
     def test_stored_override_visible_in_get(self, monkeypatch, tmp_path):
         _configure_env(monkeypatch, tmp_path)
@@ -137,21 +138,66 @@ class TestPatchNodeAudio:
         assert resp.status_code == 422
         assert "high_hz" in resp.json()["detail"]
 
-    def test_legacy_patch_does_not_replace_existing_stages(self, monkeypatch, tmp_path):
+    def test_legacy_hp_patch_edits_existing_stage_chain(self, monkeypatch, tmp_path):
+        """A new hp_hz used to be dropped silently once a stage chain existed."""
         _configure_env(monkeypatch, tmp_path)
         with TestClient(app) as client:
             first = client.patch(
                 "/api/v1/pipeline/nodes/stage-authoritative/audio",
-                json={"stages": [{"type": "gain", "db": 6.0}]},
+                json={"stages": [{"type": "gain", "db": 6.0}, {"type": "dc_block"}]},
             )
             second = client.patch(
                 "/api/v1/pipeline/nodes/stage-authoritative/audio",
                 json={"hp_hz": 200.0},
             )
+            third = client.patch(
+                "/api/v1/pipeline/nodes/stage-authoritative/audio",
+                json={"hp_hz": 300.0, "lp_hz": 6000.0},
+            )
+            fourth = client.patch(
+                "/api/v1/pipeline/nodes/stage-authoritative/audio",
+                json={"hp_hz": 0.0},
+            )
 
         assert first.status_code == 200
         assert second.status_code == 200
-        assert second.json()["override"] == first.json()["override"]
+        assert second.json()["override"]["stages"] == [
+            {"type": "gain", "db": 6.0},
+            {"type": "dc_block"},
+            {"type": "highpass", "cutoff_hz": 200.0, "order": 4},
+        ]
+        assert third.json()["override"]["stages"] == [
+            {"type": "gain", "db": 6.0},
+            {"type": "dc_block"},
+            {"type": "highpass", "cutoff_hz": 300.0, "order": 4},
+            {"type": "lowpass", "cutoff_hz": 6000.0, "order": 4},
+        ]
+        # hp_hz 0 removes the highpass stage but keeps the rest of the chain.
+        assert fourth.json()["override"]["stages"] == [
+            {"type": "gain", "db": 6.0},
+            {"type": "dc_block"},
+            {"type": "lowpass", "cutoff_hz": 6000.0, "order": 4},
+        ]
+        assert fourth.json()["override"]["hp_hz"] == 0.0
+
+    def test_legacy_patch_is_partial_and_keeps_unpatched_fields(self, monkeypatch, tmp_path):
+        _configure_env(monkeypatch, tmp_path)
+        with TestClient(app) as client:
+            client.patch(
+                "/api/v1/pipeline/nodes/partial-merge/audio",
+                json={"mic_gains_db": [3.0, 3.0], "lp_hz": 5000.0},
+            )
+            resp = client.patch("/api/v1/pipeline/nodes/partial-merge/audio", json={"hp_hz": 150.0})
+
+        override = resp.json()["override"]
+        assert override["mic_gains_db"] == [3.0, 3.0]
+        assert override["lp_hz"] == 5000.0
+        assert override["hp_hz"] == 150.0
+        assert override["stages"] == [
+            {"type": "channel_gain", "db_by_channel": [3.0, 3.0]},
+            {"type": "highpass", "cutoff_hz": 150.0, "order": 4},
+            {"type": "lowpass", "cutoff_hz": 5000.0, "order": 4},
+        ]
 
     def test_invalid_gain_db_rejected(self, monkeypatch, tmp_path):
         _configure_env(monkeypatch, tmp_path)
@@ -171,15 +217,29 @@ class TestPatchNodeAudio:
             )
             assert resp.status_code == 422
 
-    def test_smoothing_stored(self, monkeypatch, tmp_path):
+    @pytest.mark.parametrize("smoothing", ["ema_50ms", "ema_200ms"])
+    def test_unimplemented_smoothing_is_rejected(self, monkeypatch, tmp_path, smoothing):
+        """No DSP chain implements smoothing; storing it claimed an effect that never happened."""
         _configure_env(monkeypatch, tmp_path)
         with TestClient(app) as client:
             resp = client.patch(
                 "/api/v1/pipeline/nodes/sm-node/audio",
-                json={"smoothing": "ema_200ms"},
+                json={"smoothing": smoothing},
             )
-            assert resp.status_code == 200
-            assert resp.json()["override"]["smoothing"] == "ema_200ms"
+            assert resp.status_code == 422
+            assert "smoothing" in resp.json()["detail"]
+            nodes = client.get("/api/v1/pipeline/nodes").json()["nodes"]
+        assert all(node["node_id"] != "sm-node" for node in nodes)
+
+    def test_non_finite_hp_rejected(self, monkeypatch, tmp_path):
+        _configure_env(monkeypatch, tmp_path)
+        with TestClient(app) as client:
+            resp = client.patch(
+                "/api/v1/pipeline/nodes/bad-node/audio",
+                content=b'{"hp_hz": Infinity}',
+                headers={"content-type": "application/json"},
+            )
+            assert resp.status_code == 422
 
     def test_python_pipeline_flagged_in_response(self, monkeypatch, tmp_path):
         _configure_env(monkeypatch, tmp_path)
@@ -273,3 +333,78 @@ def test_post_json_to_sidecar_raises_when_the_sidecar_is_down() -> None:
 
     with pytest.raises(SidecarRequestError):
         _post_json_to_sidecar(f"http://127.0.0.1:{pick_free_tcp_port()}", "/api/v1/dsp/config", {"node_id": "n"})
+
+
+def test_node_audio_override_is_persisted_and_reloaded(monkeypatch, tmp_path: Path) -> None:
+    """Overrides lived only in memory and vanished on restart."""
+    from minimappr.config import Settings
+
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/pipeline/nodes/persist-node/audio", json={"hp_hz": 175.0})
+        assert resp.status_code == 200
+
+    reloaded = Settings.from_env()
+    assert reloaded.node_audio_overrides["persist-node"]["hp_hz"] == 175.0
+
+    with TestClient(app) as client:
+        nodes = client.get("/api/v1/pipeline/nodes").json()["nodes"]
+        clear = client.patch("/api/v1/pipeline/nodes/persist-node/audio", json={"stages": []})
+        assert clear.status_code == 200
+    persist_node = next(node for node in nodes if node["node_id"] == "persist-node")
+    assert abs(persist_node["mics"][0]["hp_hz"] - 175.0) < 1e-6
+    assert "persist-node" not in Settings.from_env().node_audio_overrides
+
+
+def test_node_audio_override_cannot_be_written_through_config_patch(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/config", json={"node_audio_overrides": {"n": {"hp_hz": "bogus"}}})
+    assert resp.status_code == 422
+
+
+def test_node_audio_override_is_proxied_to_the_ingest_worker_in_api_role(monkeypatch, tmp_path: Path) -> None:
+    """In split mode the pipeline lives in the ingest worker; a local-only update never reached it."""
+    _configure_env(monkeypatch, tmp_path)
+    proxied: dict[str, object] = {}
+
+    async def fake_proxy(state, *, method, endpoint_path, json_body=None):
+        proxied.update(method=method, endpoint_path=endpoint_path, json_body=json_body)
+        return {"node_id": "split-node", "override": {"hp_hz": 90.0}, "applied_to_pipeline": True}
+
+    monkeypatch.setattr("minimappr.main._should_proxy_ingest_to_python_worker", lambda state: True)
+    monkeypatch.setattr("minimappr.main._proxy_json_to_python_worker", fake_proxy)
+
+    with TestClient(app) as client:
+        resp = client.patch(
+            "/api/v1/pipeline/nodes/split-node/audio", json={"hp_hz": 90.0, "channel_gains_db": [1.0]}
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["proxied_to_ingest_worker"] is True
+    assert body["applied_to_pipeline"] is True
+    assert proxied == {
+        "method": "PATCH",
+        "endpoint_path": "/api/v1/pipeline/nodes/split-node/audio",
+        "json_body": {"hp_hz": 90.0, "channel_gains_db": [1.0]},
+    }
+    # The API process keeps its own copy for the pipeline view.
+    assert app.state.settings.node_audio_overrides["split-node"]["hp_hz"] == 90.0
+
+
+def test_node_audio_override_proxy_failure_changes_nothing_locally(monkeypatch, tmp_path: Path) -> None:
+    from fastapi import HTTPException
+
+    _configure_env(monkeypatch, tmp_path)
+
+    async def unreachable_proxy(state, *, method, endpoint_path, json_body=None):
+        raise HTTPException(status_code=503, detail="Ingest worker unreachable")
+
+    monkeypatch.setattr("minimappr.main._should_proxy_ingest_to_python_worker", lambda state: True)
+    monkeypatch.setattr("minimappr.main._proxy_json_to_python_worker", unreachable_proxy)
+
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/pipeline/nodes/unreached-node/audio", json={"hp_hz": 90.0})
+        assert resp.status_code == 503
+        assert "unreached-node" not in app.state.settings.node_audio_overrides

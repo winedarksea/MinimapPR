@@ -486,6 +486,10 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)
 # Per-channel solve participation gate (core/sensor_participation_settings.py).
 CONFIG_PATCH_ALLOWLIST.update(SENSOR_PARTICIPATION_PATCH_ALLOWLIST)
+# Per-node audio chains ride the same persisted file, but only
+# PATCH /api/v1/pipeline/nodes/{id}/audio writes them (it validates each chain);
+# PATCH /api/v1/config rejects the key (api/config_patch_validation.py).
+CONFIG_PATCH_ALLOWLIST["node_audio_overrides"] = dict
 
 
 def config_overrides_path(configured: str | os.PathLike[str] | None = None) -> Path:

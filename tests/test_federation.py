@@ -380,3 +380,26 @@ async def test_deconflict_metrics_increment() -> None:
         or status["metrics"]["deconflict_standby_peer"] >= 1
     )
     await coordinator.stop()
+
+
+def test_verify_constant_time_rejects_non_ascii_token_instead_of_raising() -> None:
+    """``compare_digest`` raises TypeError on non-ASCII str; that surfaced as a 500."""
+    from minimappr.core.auth import verify_constant_time
+
+    assert verify_constant_time("peer-tökén", "peer-token") is False
+    assert verify_constant_time("peer-token", "peer-tökén") is False
+    assert verify_constant_time("peer-tökén", "peer-tökén") is True
+
+
+@pytest.mark.asyncio
+async def test_inbound_auth_with_non_ascii_bearer_is_rejected_not_raised() -> None:
+    async def _supplier(_: int) -> list[TrackState]:
+        return []
+
+    coordinator = FederationCoordinator(settings=_settings(), track_supplier=_supplier)
+    assert not await coordinator.validate_inbound_auth(
+        peer_id="srv-b",
+        authorization_header="Bearer péer-token",
+        token_header=None,
+    )
+    await coordinator.stop()
