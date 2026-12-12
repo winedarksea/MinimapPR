@@ -83,12 +83,13 @@ impl DspWorker {
             &mut state.site_geometry,
         );
         // Read under the same lock as routing, so the flip and the geometry
-        // come from one push.
-        let polarity_signs = state
+        // come from one push (a Copy mask: nothing allocated under the lock).
+        let node_id = stream_key_node_id(&stream_key);
+        let flipped_channel_mask = state
             .site_geometry
-            .sensor_polarity_signs(stream_key_node_id(&stream_key), channel_count)
-            .map(<[i8]>::to_vec);
+            .operator_flipped_channel_mask(node_id, channel_count);
         drop(state);
+        self.follow_operator_polarity(node_id, channel_count, flipped_channel_mask);
         let route = routing.route;
         if route.layout.buffer_scope != SolveBufferScope::NodeLocal {
             // Published results carry the buffer-ordered list, so a legacy
@@ -114,8 +115,8 @@ impl DspWorker {
             // Operator polarity override, before preprocessing, buffers and the
             // raw_audio_frame Python receives (Python ingest flips at the same
             // point: core/ingest.py).
-            if let Some(signs) = &polarity_signs {
-                apply_sensor_polarity(&mut decoded.channels, signs);
+            if flipped_channel_mask != 0 {
+                apply_sensor_polarity(&mut decoded.channels, flipped_channel_mask);
             }
             {
                 let node_id_key = stream_key.split("__").next().unwrap_or(&stream_key);
@@ -448,6 +449,24 @@ impl DspWorker {
     /// Brings `buffers[owned.buffer_key]` to the registry's sensor order. A
     /// reorder first releases any parked solve against the old order, since
     /// its layout snapshot indexes the channels as they were.
+    /// Restarts the polarity check's counts for channels whose operator flip
+    /// changed. Cached per node, so the shared monitor is touched only on a
+    /// change (or a node's first frame), not per frame.
+    fn follow_operator_polarity(&mut self, node_id: &str, channel_count: usize, flipped_channel_mask: u64) {
+        let applied = (channel_count, flipped_channel_mask);
+        if self.operator_flip_by_node.get(node_id) == Some(&applied) {
+            return;
+        }
+        self.operator_flip_by_node.insert(node_id.to_string(), applied);
+        if let Some(diagnostics) = &self.diagnostics {
+            diagnostics.sensor_polarity().follow_operator_flips(
+                node_id,
+                channel_count,
+                flipped_channel_mask,
+            );
+        }
+    }
+
     fn reconcile_buffer_channels(&mut self, owned: &OwnedManifestAudio) {
         let current_sensor_ids = self
             .buffer_channel_sensor_ids

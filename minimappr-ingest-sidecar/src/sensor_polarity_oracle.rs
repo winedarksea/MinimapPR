@@ -9,7 +9,8 @@
 //! sample_rate_hz, sound_speed_mps, interp_factor?, band_policy?: {...},
 //! sensor_ids, mic_positions_m, solves: [[[samples per channel]]]}`.
 //! Output: `{pair_checks: [[{sensor_a, sensor_b, negative_to_positive_peak_ratio}]],
-//! snapshot}`; a non-finite ratio (nothing positive) prints as `null`.
+//! snapshot}`; a non-finite ratio prints as the string `"inf"` (nothing
+//! positive) or `"nan"` (an all-zero window), which Python `float()` reads.
 
 use std::io::Read;
 
@@ -118,7 +119,11 @@ pub(crate) fn run_sensor_polarity_oracle() -> OracleResult<()> {
                 json!({
                     "sensor_a": check.sensor_a,
                     "sensor_b": check.sensor_b,
-                    "negative_to_positive_peak_ratio": ratio.is_finite().then_some(ratio),
+                    "negative_to_positive_peak_ratio": if ratio.is_finite() {
+                        json!(ratio)
+                    } else {
+                        json!(ratio.to_string().to_lowercase())
+                    },
                 })
             })
             .collect();

@@ -227,20 +227,39 @@ impl SiteGeometryState {
         }
     }
 
-    /// `&mut` because automatic mode adopts the first trusted GPS fix as origin.
+    /// [`Self::resolve_node_placement_for_channels`] for a node whose
+    /// channel count is unknown: no operator offsets apply to it.
+    #[cfg(test)]
     pub fn resolve_node_placement(
         &mut self,
         node_id: &str,
         reported_fix: Option<&ReportedNodeFix>,
     ) -> NodePlacementResolution {
+        self.resolve_node_placement_for_channels(node_id, reported_fix, None)
+    }
+
+    /// `&mut` because automatic mode adopts the first trusted GPS fix as origin.
+    /// `channel_count` (the packet's) decides, per solve, whether pushed
+    /// operator offsets apply, and so whether a baked heading is undone.
+    pub fn resolve_node_placement_for_channels(
+        &mut self,
+        node_id: &str,
+        reported_fix: Option<&ReportedNodeFix>,
+        channel_count: Option<usize>,
+    ) -> NodePlacementResolution {
         let policy = self.reported_position_fix_policy;
+        // Same count rule as the offsets themselves: offsets that do not
+        // apply leave the firmware's baked ones, which must be derotated.
+        let operator_offsets_apply = channel_count.is_some_and(|channel_count| {
+            self.operator_sensor_offsets_m(node_id, channel_count).is_some()
+        });
         let mut pushed_orientation_only = None;
         if let SiteGeometryFrame::Pushed { push, .. } = &self.frame {
             if let Some(placement) = push.node_placements.get(node_id) {
                 let orientation = pushed_orientation_without_baked_heading(
                     placement.body_to_world_quaternion_wxyz,
                     placement.operator_orientation_override,
-                    placement.sensor_offsets_m.is_some(),
+                    operator_offsets_apply,
                     reported_fix,
                     &policy,
                 );

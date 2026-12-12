@@ -477,8 +477,18 @@ fn operator_offsets_are_not_derotated_by_the_baked_heading() {
             ..ReportedPositionFixPolicy::default()
         },
     );
-    let orientation = placed_orientation(
-        state.resolve_node_placement(NODE_ID, Some(&fix_with_baked_heading(120.5))),
-    );
+    let fix = fix_with_baked_heading(120.5);
+    let orientation =
+        placed_orientation(state.resolve_node_placement_for_channels(NODE_ID, Some(&fix), Some(1)));
     assert_eq!(orientation, Some(override_orientation));
+    // Decided per solve: a packet whose channel count no longer matches the
+    // pushed offsets keeps its baked offsets, so the heading is undone again.
+    for channel_count in [Some(2), None] {
+        let orientation = placed_orientation(state.resolve_node_placement_for_channels(
+            NODE_ID,
+            Some(&fix),
+            channel_count,
+        ));
+        assert_ne!(orientation, Some(override_orientation), "{channel_count:?}");
+    }
 }

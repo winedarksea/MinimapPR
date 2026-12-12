@@ -3552,7 +3552,11 @@ class FusionNode:
         polarity_checks = getattr(localization, "intra_array_polarity_checks", None)
         if polarity_checks:
             monitor = self._sensor_polarity_monitor
-            monitor.record(polarity_checks)
+            registry = getattr(self, "registry", None)
+            monitor.record(
+                polarity_checks,
+                operator_flipped=registry.sensor_flipped_by_operator if registry is not None else None,
+            )
             self._metrics.localization_polarity_decisive_pair_count = monitor.decisive_pair_count
             self._metrics.localization_polarity_inverted_pair_count = monitor.inverted_pair_count
             self._metrics.sensors_suspected_inverted_polarity = monitor.suspected_inverted_sensors()

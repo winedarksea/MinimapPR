@@ -156,3 +156,45 @@ fn launch_config_bounds_match_python_settings() {
         assert!(invalid.validated().is_err(), "{invalid:?}");
     }
 }
+
+#[test]
+fn a_dead_channel_gives_no_decisive_pairs() {
+    let mut windows = broadband_windows(2, &[]);
+    windows[3].iter_mut().for_each(|sample| *sample = 0.0);
+    let checks = solve_checks(&windows);
+    for check in &checks {
+        let joins_dead = check.sensor_a == "tetra:ch3" || check.sensor_b == "tetra:ch3";
+        assert_eq!(check.negative_to_positive_peak_ratio.is_nan(), joins_dead, "{check:?}");
+    }
+    let mut monitor = SensorPolarityMonitor::new(SensorPolarityCheckConfig {
+        min_decisive_pairs: 1,
+        ..SensorPolarityCheckConfig::default()
+    });
+    monitor.record(&checks);
+    assert!(monitor.suspected_inverted_sensors().is_empty());
+    assert_eq!(monitor.snapshot().localization_polarity_decisive_pair_count, 3);
+}
+
+#[test]
+fn an_operator_flip_change_restarts_that_sensors_counts_and_clears_its_flag() {
+    let mut monitor = SensorPolarityMonitor::new(SensorPolarityCheckConfig {
+        min_decisive_pairs: 12,
+        ..SensorPolarityCheckConfig::default()
+    });
+    monitor.follow_operator_flips("tetra", 4, 0);
+    for seed in 0..8 {
+        monitor.record(&solve_checks(&broadband_windows(seed, &[2])));
+    }
+    assert_eq!(monitor.suspected_inverted_sensors(), vec!["tetra:ch2"]);
+    // Re-following the same flips changes nothing.
+    monitor.follow_operator_flips("tetra", 4, 0);
+    assert_eq!(monitor.suspected_inverted_sensors(), vec!["tetra:ch2"]);
+    // Operator flips ch2: its flag clears at once and its counts restart.
+    monitor.follow_operator_flips("tetra", 4, 0b0100);
+    assert!(monitor.suspected_inverted_sensors().is_empty());
+    for seed in 0..8 {
+        // Ingest now negates ch2, so the solver sees a correctly wired array.
+        monitor.record(&solve_checks(&broadband_windows(seed, &[])));
+    }
+    assert!(monitor.suspected_inverted_sensors().is_empty());
+}

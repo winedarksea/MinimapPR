@@ -69,17 +69,24 @@ fn operator_offsets_are_looked_up_by_channel_count() {
     let state = pushed(NodePlacement { sensor_offsets_m: Some(offsets.clone()), ..placement() }).unwrap();
     assert_eq!(state.operator_sensor_offsets_m("n", 2), Some(offsets.as_slice()));
     assert_eq!(state.operator_sensor_offsets_m("n", 4), None);
-    let patched = node_with_operator_sensor_offsets(
-        Some(&serde_json::json!({"sensor_offsets_m": [[9.0, 9.0, 9.0]], "position_geo": {"lat": 1.0}})),
-        &offsets,
-    );
-    assert_eq!(patched["sensor_offsets_m"], serde_json::json!(offsets));
-    assert_eq!(patched["position_geo"]["lat"], 1.0);
 }
 
 #[test]
 fn polarity_negates_only_inverted_channels() {
     let mut channels = vec![vec![0.5_f32, -0.25], vec![0.5, -0.25], vec![0.125, 0.0]];
-    apply_sensor_polarity(&mut channels, &[1, -1, 1]);
+    apply_sensor_polarity(&mut channels, flipped_channel_mask(&[1, -1, 1]));
     assert_eq!(channels, vec![vec![0.5, -0.25], vec![-0.5, 0.25], vec![0.125, 0.0]]);
+}
+
+#[test]
+fn flipped_channel_mask_follows_the_count_rule_and_caps_at_64_channels() {
+    let state = pushed(NodePlacement { sensor_polarity: Some(vec![-1, 1, -1]), ..placement() }).unwrap();
+    assert_eq!(state.operator_flipped_channel_mask("n", 3), 0b101);
+    assert_eq!(state.operator_flipped_channel_mask("n", 4), 0);
+    assert_eq!(state.operator_flipped_channel_mask("other", 3), 0);
+    assert!(pushed(NodePlacement {
+        sensor_polarity: Some(vec![1; MAX_POLARITY_OVERRIDE_CHANNELS + 1]),
+        ..placement()
+    })
+    .is_err());
 }

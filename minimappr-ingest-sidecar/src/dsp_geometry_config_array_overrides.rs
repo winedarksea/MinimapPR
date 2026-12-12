@@ -10,6 +10,10 @@
 
 use minimappr_core::localization_sensor_entry::NodePlacement;
 
+/// Channels a polarity override can address: the flip travels as a `u64`
+/// bit mask, so ingest copies 8 bytes out of the geometry lock, not a Vec.
+pub const MAX_POLARITY_OVERRIDE_CHANNELS: usize = u64::BITS as usize;
+
 use super::{SiteGeometryFrame, SiteGeometryState};
 
 impl SiteGeometryState {
@@ -39,26 +43,28 @@ impl SiteGeometryState {
             .as_deref()
             .filter(|signs| signs.len() == channel_count)
     }
+
+    /// Bit `c` set = ingest negates channel `c` of `node_id`; `0` when no
+    /// override covers `channel_count` (validation caps it at 64 channels).
+    pub fn operator_flipped_channel_mask(&self, node_id: &str, channel_count: usize) -> u64 {
+        self.sensor_polarity_signs(node_id, channel_count)
+            .map_or(0, flipped_channel_mask)
+    }
 }
 
-/// `node` (the packet's `node_context.node`) with its `sensor_offsets_m`
-/// replaced, so the array gate, routing and placement all see one geometry.
-pub(crate) fn node_with_operator_sensor_offsets(
-    node: Option<&serde_json::Value>,
-    offsets_m: &[[f64; 3]],
-) -> serde_json::Value {
-    let mut patched = node
-        .filter(|node| node.is_object())
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
-    patched["sensor_offsets_m"] = serde_json::json!(offsets_m);
-    patched
+pub fn flipped_channel_mask(signs: &[i8]) -> u64 {
+    signs
+        .iter()
+        .enumerate()
+        .filter(|(_, sign)| **sign < 0)
+        .fold(0, |mask, (channel, _)| mask | (1u64 << channel))
 }
 
-/// Negates every channel whose sign is -1 (bit-exact for +1 channels).
-pub fn apply_sensor_polarity(channels: &mut [Vec<f32>], signs: &[i8]) {
-    for (channel, &sign) in channels.iter_mut().zip(signs) {
-        if sign < 0 {
+/// Negates every channel whose bit is set in `flipped_channel_mask`
+/// (bit-exact for the others).
+pub fn apply_sensor_polarity(channels: &mut [Vec<f32>], flipped_channel_mask: u64) {
+    for (channel_index, channel) in channels.iter_mut().enumerate().take(MAX_POLARITY_OVERRIDE_CHANNELS) {
+        if flipped_channel_mask & (1u64 << channel_index) != 0 {
             for sample in channel.iter_mut() {
                 *sample = -*sample;
             }
@@ -82,8 +88,11 @@ pub(super) fn validate_array_overrides(placement: &NodePlacement) -> Result<(), 
         }
     }
     if let Some(signs) = &placement.sensor_polarity {
-        if signs.is_empty() {
-            return Err("sensor_polarity must not be empty".to_string());
+        if signs.is_empty() || signs.len() > MAX_POLARITY_OVERRIDE_CHANNELS {
+            return Err(format!(
+                "sensor_polarity must have 1..={MAX_POLARITY_OVERRIDE_CHANNELS} entries (got {})",
+                signs.len()
+            ));
         }
         if signs.iter().any(|sign| *sign != 1 && *sign != -1) {
             return Err(format!("sensor_polarity entries must be 1 or -1 (got {signs:?})"));

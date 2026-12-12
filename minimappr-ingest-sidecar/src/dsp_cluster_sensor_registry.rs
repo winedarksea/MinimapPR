@@ -16,7 +16,6 @@
 //! buffer sets are dropped.
 
 use super::*;
-use crate::dsp_geometry_config::array_overrides::node_with_operator_sensor_offsets;
 use crate::dsp_geometry_config::{reported_node_fix_from_node_context, SiteGeometryState};
 use crate::srp_phat::HalfSpace;
 use minimappr_core::localization_sensor_entry::{
@@ -85,18 +84,19 @@ impl ClusterSensorRegistry {
         site_geometry: &mut SiteGeometryState,
     ) -> NodeRoutingOutcome {
         let node_id = stream_key_node_id(request.stream_key);
-        let reported_node = request
+        let node = request
             .manifest
             .node_context
             .as_ref()
             .and_then(|context| context.get("node"));
         // Operator offsets (pushed `sensor_offsets_m`) stand in for the packet's
-        // before the array gate, so gate, routing and placement see one array.
-        let operator_offsets_node = site_geometry
-            .operator_sensor_offsets_m(node_id, request.channel_count)
-            .map(|offsets_m| node_with_operator_sensor_offsets(reported_node, offsets_m));
-        let node = operator_offsets_node.as_ref().or(reported_node);
-        let array = match validate_node_array_geometry(node, request.channel_count) {
+        // at the array gate, so gate, routing and placement see one array.
+        let operator_offsets_m = site_geometry.operator_sensor_offsets_m(node_id, request.channel_count);
+        let array = match validate_node_array_geometry_with_offsets(
+            node,
+            request.channel_count,
+            operator_offsets_m,
+        ) {
             NodeArrayGeometryVerdict::LargeArrayOmniFallback { reason } => {
                 self.leave_automatic_cluster(request.stream_key, node_id);
                 return NodeRoutingOutcome {

@@ -12,16 +12,24 @@
 //! mostly inverted over enough pairs is flagged: every pair it joins inverts,
 //! while its array-mates invert only in the pairs they share with it.
 //!
+//! A sensor's counts restart when the operator's `sensor_polarity` flip of it
+//! changes (`follow_operator_flips`), so a fixed mic clears on its next solves
+//! instead of waiting to be outvoted. An all-zero lag window (a dead channel)
+//! reports `NaN` and counts for nothing.
+//!
 //! Recording takes a short mutex once per published solve (never per sample);
 //! the flagged set is surfaced on `/api/v1/dsp/status` `sensor_polarity`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use serde::Serialize;
 use tracing::warn;
 
 use minimappr_core::gcc_phat::PairTdoa;
+
+use crate::dsp_geometry_config::array_overrides::MAX_POLARITY_OVERRIDE_CHANNELS;
+use crate::dsp_worker::sensor_id_for_node_channel;
 
 /// Python `SensorPolarityCheckConfig`; defaults are the Settings defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,6 +111,8 @@ pub struct SensorPolarityMonitor {
     config: SensorPolarityCheckConfig,
     counts: HashMap<String, SensorCounts>,
     suspected: BTreeSet<String>,
+    /// Sensors ingest currently negates (operator `sensor_polarity`).
+    operator_flipped: HashSet<String>,
     decisive_pair_count: u64,
     inverted_pair_count: u64,
 }
@@ -142,7 +152,10 @@ impl SensorPolarityMonitor {
             self.decisive_pair_count += 1;
             self.inverted_pair_count += u64::from(inverted);
             for sensor_id in [&check.sensor_a, &check.sensor_b] {
-                let counts = self.counts.entry(sensor_id.clone()).or_default();
+                let counts = match self.counts.get_mut(sensor_id.as_str()) {
+                    Some(counts) => counts,
+                    None => self.counts.entry(sensor_id.clone()).or_default(),
+                };
                 counts.decisive_pairs += 1;
                 counts.inverted_pairs += u64::from(inverted);
                 touched.insert(sensor_id);
@@ -150,6 +163,26 @@ impl SensorPolarityMonitor {
         }
         for sensor_id in touched {
             self.update_suspicion(sensor_id);
+        }
+    }
+
+    /// `flipped_channel_mask` bit `c`: ingest now negates `node_id` channel
+    /// `c`. Pairs counted under another flip describe other audio, so those
+    /// sensors start over (and lose any flag).
+    pub fn follow_operator_flips(&mut self, node_id: &str, channel_count: usize, flipped_channel_mask: u64) {
+        for channel in 0..channel_count.min(MAX_POLARITY_OVERRIDE_CHANNELS) {
+            let flipped = flipped_channel_mask & (1u64 << channel) != 0;
+            let sensor_id = sensor_id_for_node_channel(node_id, channel);
+            if self.operator_flipped.contains(&sensor_id) == flipped {
+                continue;
+            }
+            self.counts.remove(&sensor_id);
+            self.suspected.remove(&sensor_id);
+            if flipped {
+                self.operator_flipped.insert(sensor_id);
+            } else {
+                self.operator_flipped.remove(&sensor_id);
+            }
         }
     }
 
@@ -205,6 +238,13 @@ impl SharedSensorPolarityMonitor {
         // the counts stay usable.
         let mut monitor = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         monitor.record(checks);
+    }
+
+    pub fn follow_operator_flips(&self, node_id: &str, channel_count: usize, flipped_channel_mask: u64) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .follow_operator_flips(node_id, channel_count, flipped_channel_mask);
     }
 
     pub fn snapshot(&self) -> SensorPolaritySnapshot {

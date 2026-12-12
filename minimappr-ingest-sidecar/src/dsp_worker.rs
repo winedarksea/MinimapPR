@@ -221,6 +221,9 @@ pub struct DspWorker {
     /// is keyed in [`DspWorkerState`]. Lives outside the shared RwLock so frame
     /// preprocessing only contends on the single owning worker's `&mut self`.
     node_audio_state: HashMap<String, NodeAudioState>,
+    /// Per node: (channel count, operator-flipped channel mask) last handed
+    /// to the polarity monitor (`follow_operator_polarity`).
+    operator_flip_by_node: HashMap<String, (usize, u64)>,
     last_classifier_render_ns_by_stream: HashMap<String, u128>,
     last_localization_ns_by_stream: HashMap<String, u128>,
     /// Absolute-RMS OR noise-floor-relative trigger, node floors and the
@@ -311,6 +314,7 @@ impl DspWorker {
             sensor_registry,
             node_clock_quality,
             node_audio_state: HashMap::new(),
+            operator_flip_by_node: HashMap::new(),
             last_classifier_render_ns_by_stream: HashMap::new(),
             last_localization_ns_by_stream: HashMap::new(),
             localization_trigger,
@@ -723,6 +727,7 @@ impl DspWorker {
                 .any(|k| k.starts_with(node_id));
             if !node_still_active {
                 self.node_audio_state.remove(node_id);
+                self.operator_flip_by_node.remove(node_id);
             }
         }
         let evicted = stale.len() as u64;

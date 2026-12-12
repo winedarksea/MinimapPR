@@ -23,6 +23,7 @@ WINDOW_SAMPLES = 1_024
 SOURCE_BAND_HZ = (150.0, 3_200.0)
 SOUND_SPEED_MPS = 343.2
 INVERTED_SENSOR = "tetra:ch2"
+DEAD_SENSOR = "tetra:ch3"
 SENSOR_POSITIONS = {
     f"tetra:ch{index}": np.asarray(offset_m, dtype=np.float64)
     for index, offset_m in enumerate(SIRITH_TETRA_SENSOR_OFFSETS_M)
@@ -149,6 +150,10 @@ def test_sidecar_flags_the_same_inverted_sensor_as_python() -> None:
     config = dataclasses.replace(polarity_check_config_from_settings(settings), min_decisive_pairs=12)
     sensor_ids = sorted(SENSOR_POSITIONS)
     solves = [_plane_wave_windows(seed, frozenset({INVERTED_SENSOR})) for seed in range(8)]
+    # A dead mic: its pairs have an all-zero lag window, decisive on neither side.
+    dead_mic_solve = _plane_wave_windows(11, frozenset({INVERTED_SENSOR}))
+    dead_mic_solve[DEAD_SENSOR] = np.zeros_like(dead_mic_solve[DEAD_SENSOR])
+    solves.append(dead_mic_solve)
 
     python_monitor = SensorPolarityMonitor(config)
     python_ratios: list[dict[frozenset[str], float]] = []
@@ -183,9 +188,7 @@ def test_sidecar_flags_the_same_inverted_sensor_as_python() -> None:
 
     for python_solve, rust_solve in zip(python_ratios, rust["pair_checks"]):
         rust_solve_ratios = {
-            frozenset((check["sensor_a"], check["sensor_b"])): (
-                float("inf") if check["negative_to_positive_peak_ratio"] is None else check["negative_to_positive_peak_ratio"]
-            )
+            frozenset((check["sensor_a"], check["sensor_b"])): float(check["negative_to_positive_peak_ratio"])
             for check in rust_solve
         }
         assert set(rust_solve_ratios) == set(python_solve)
@@ -197,6 +200,9 @@ def test_sidecar_flags_the_same_inverted_sensor_as_python() -> None:
         "localization_polarity_inverted_pair_count": python_monitor.inverted_pair_count,
     }
     assert python_monitor.suspected_inverted_sensors() == [INVERTED_SENSOR]
+    dead_pairs = [pair for pair in python_ratios[-1] if DEAD_SENSOR in pair]
+    assert len(dead_pairs) == 3
+    assert all(np.isnan(python_ratios[-1][pair]) for pair in dead_pairs)
 
 
 # --- Operator polarity override ----------------------------------------------
@@ -238,3 +244,42 @@ def test_polarity_override_clears_the_python_flag() -> None:
         monitor.record(_solve_checks(dict(zip(sensor_ids, frame))))
     assert monitor.suspected_inverted_sensors() == []
     assert monitor.inverted_pair_count == 0
+
+
+def test_an_operator_flip_change_restarts_the_sensor_and_clears_its_flag() -> None:
+    monitor = SensorPolarityMonitor(SensorPolarityCheckConfig(min_decisive_pairs=12))
+    for seed in range(8):
+        monitor.record(_solve_checks(_plane_wave_windows(seed, frozenset({INVERTED_SENSOR}))), operator_flipped=lambda _: False)
+    assert monitor.suspected_inverted_sensors() == [INVERTED_SENSOR]
+    flipped = lambda sensor_id: sensor_id == INVERTED_SENSOR  # noqa: E731
+    # The first solve after the operator's flip clears the flag; old counts are gone.
+    monitor.record(_solve_checks(_plane_wave_windows(20)), operator_flipped=flipped)
+    assert monitor.suspected_inverted_sensors() == []
+    for seed in range(8):
+        monitor.record(_solve_checks(_plane_wave_windows(seed)), operator_flipped=flipped)
+    assert monitor.suspected_inverted_sensors() == []
+
+
+async def test_registry_reports_the_applied_operator_flip() -> None:
+    from minimappr.core.node_registry import NodeRegistry
+    from minimappr.models import NodeSpec, NodeType
+
+    registry = NodeRegistry()
+    await registry.upsert(
+        NodeSpec(
+            id="tetra",
+            node_type=NodeType.SIRITH_TETRA,
+            position_m=(0.0, 0.0, 0.0),
+            sensor_offsets_m=[tuple(offset) for offset in SENSOR_POSITIONS.values()],
+            capabilities=["audio"],
+        ),
+        1,
+    )
+    assert not registry.sensor_flipped_by_operator(INVERTED_SENSOR)
+    await registry.set_overrides("tetra", {"sensor_polarity": [1, 1, -1, 1]})
+    assert registry.sensor_flipped_by_operator(INVERTED_SENSOR)
+    assert not registry.sensor_flipped_by_operator("tetra:ch0")
+    # A count that does not match the reported channels is not applied by ingest.
+    await registry.set_overrides("tetra", {"sensor_polarity": [1, -1]})
+    assert not registry.sensor_flipped_by_operator("tetra:ch1")
+    assert not registry.sensor_flipped_by_operator("missing:ch0")

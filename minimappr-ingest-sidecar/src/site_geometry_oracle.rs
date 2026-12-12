@@ -154,7 +154,11 @@ fn run_resolve_placements_case(case: ResolvePlacementsCase) -> OracleResult<Valu
                     "sensor_polarity": state.sensor_polarity_signs(&node.node_id, channel_count),
                 })
             });
-            let mut resolution = match state.resolve_node_placement(&node.node_id, fix.as_ref()) {
+            let mut resolution = match state.resolve_node_placement_for_channels(
+                &node.node_id,
+                fix.as_ref(),
+                node.channel_count,
+            ) {
                 NodePlacementResolution::Placed {
                     position_m,
                     position_source,

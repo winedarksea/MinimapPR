@@ -33,7 +33,11 @@ pub(crate) fn place_automatic_cluster_member(
     node_id: &str,
     member: &AutomaticClusterMember,
 ) -> Result<PlacedNodeSensors, SolveExclusionReason> {
-    match site_geometry.resolve_node_placement(node_id, member.reported_fix.as_ref()) {
+    match site_geometry.resolve_node_placement_for_channels(
+        node_id,
+        member.reported_fix.as_ref(),
+        Some(member.body_offsets_m.len()),
+    ) {
         NodePlacementResolution::Untrusted { reason } => Err(reason),
         NodePlacementResolution::Placed {
             position_m,
