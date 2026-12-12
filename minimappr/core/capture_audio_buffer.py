@@ -37,15 +37,19 @@ class InMemoryCaptureCompleteness:
     bound_seconds: float
     samples_beyond_bound: int
     timeline_resets: int
+    # Samples of frames that arrived placed before the buffer's first sample
+    # (a late/reordered first frame); the mirror cannot grow backwards.
+    samples_before_start: int = 0
 
     @property
     def complete(self) -> bool:
-        return self.samples_beyond_bound == 0 and self.timeline_resets == 0
+        return self.samples_beyond_bound == 0 and self.timeline_resets == 0 and self.samples_before_start == 0
 
     def describe(self) -> str:
         return (
             f"in-memory capture (bound {self.bound_seconds:.1f} s) is incomplete: "
-            f"{self.samples_beyond_bound} samples past the bound, {self.timeline_resets} timeline resets"
+            f"{self.samples_beyond_bound} samples past the bound, {self.samples_before_start} samples "
+            f"before its start, {self.timeline_resets} timeline resets"
         )
 
 
@@ -85,6 +89,8 @@ class _CapturedSensorStream:
     _frame_timings: list[tuple[int, int, int, str | None, int | None]] = field(init=False, default_factory=list)
     # Samples that landed past the pre-allocated end (session longer than the bound).
     samples_beyond_bound: int = field(init=False, default=0)
+    # Samples placed before the buffer start (dropped: the buffer cannot grow backwards).
+    samples_before_start: int = field(init=False, default=0)
     # Timestamp jumps larger than the bound wipe the buffer; each one loses audio.
     timeline_resets: int = field(init=False, default=0)
 
@@ -152,6 +158,7 @@ class _CapturedSensorStream:
         write_start = max(0, buf_offset)
         write_end = min(self._max_samples, buf_offset + samples.size)
         self.samples_beyond_bound += max(0, buf_offset + samples.size - max(self._max_samples, buf_offset))
+        self.samples_before_start += min(samples.size, max(0, -buf_offset))
         if write_start < write_end:
             src_start = write_start - buf_offset
             src_end = write_end - buf_offset
@@ -328,6 +335,7 @@ class ChunkedCaptureSessionBuffer:
             bound_seconds=self._max_duration_seconds,
             samples_beyond_bound=sum(stream.samples_beyond_bound for stream in self._streams.values()),
             timeline_resets=sum(stream.timeline_resets for stream in self._streams.values()),
+            samples_before_start=sum(stream.samples_before_start for stream in self._streams.values()),
         )
 
     def append(

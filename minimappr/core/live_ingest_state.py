@@ -57,6 +57,14 @@ class FrameIdentity:
         )
 
 
+class FrameRetransmitInFlightError(TimeoutError):
+    """A retransmit's original is still being ingested past the wait budget.
+
+    A ``TimeoutError`` so the ingest routes answer 503 + Retry-After: the
+    sender must not get an ack for audio whose insertion may still fail.
+    """
+
+
 class LiveIngestState:
     """Owns non-durable replay, node, and environment persistence decisions."""
 
@@ -67,6 +75,7 @@ class LiveIngestState:
         frame_dedup_max_entries_per_node: int = 4_096,
         environment_persistence_interval_seconds: float = 60.0,
         node_liveness_persistence_interval_seconds: float = 5.0,
+        retransmit_in_flight_wait_seconds: float = 2.0,
     ) -> None:
         self._frame_dedup_window_ns = int(frame_dedup_window_seconds * 1_000_000_000)
         self._frame_dedup_max_entries_per_node = frame_dedup_max_entries_per_node
@@ -79,7 +88,14 @@ class LiveIngestState:
             node_liveness_persistence_interval_seconds * 1_000_000_000
         )
         self._completed_frame_keys_by_node: dict[str, OrderedDict[FrameIdentity, int]] = {}
-        self._reserved_frame_keys_by_node: dict[str, set[FrameIdentity]] = {}
+        # Identity -> event set when the in-flight original commits or releases.
+        self._reserved_frame_keys_by_node: dict[str, dict[FrameIdentity, asyncio.Event]] = {}
+        # Bounded wait for an in-flight original (Settings
+        # ingest_retransmit_in_flight_wait_seconds, validated below the ingest
+        # route timeout so the wait, not the route's wait_for, decides).
+        self._retransmit_in_flight_wait_seconds = retransmit_in_flight_wait_seconds
+        self.retransmits_waited_on_in_flight_original = 0
+        self.retransmits_rejected_original_still_in_flight = 0
         self._node_fingerprints: dict[str, str] = {}
         self._last_node_liveness_persist_ns: dict[str, int] = {}
         self._last_environment_bucket_by_node: dict[str, int] = {}
@@ -92,39 +108,69 @@ class LiveIngestState:
         A reservation prevents concurrent retransmits from being processed
         twice, but deliberately does not turn an exception into permanent data
         loss. Callers must commit after buffer insertion or release on failure.
+
+        Returns False (a duplicate, safe to ack) only once the original has
+        committed. A retransmit racing an in-flight original waits for it: if
+        the original then fails, the retransmit takes the reservation instead
+        of having been acked for audio that never landed. Raises
+        ``FrameRetransmitInFlightError`` when the original outlasts the wait.
         """
-        now_ns = time.monotonic_ns()
-        async with self._lock:
-            entries = self._completed_frame_keys_by_node.setdefault(identity.node_id, OrderedDict())
-            reservations = self._reserved_frame_keys_by_node.setdefault(identity.node_id, set())
-            expires_before_ns = now_ns - self._frame_dedup_window_ns
-            while entries:
-                _, inserted_ns = next(iter(entries.items()))
-                if inserted_ns > expires_before_ns:
-                    break
-                entries.popitem(last=False)
-            if identity in entries or identity in reservations:
-                return False
-            reservations.add(identity)
-            return True
+        loop = asyncio.get_running_loop()
+        deadline_s = loop.time() + self._retransmit_in_flight_wait_seconds
+        while True:
+            now_ns = time.monotonic_ns()
+            async with self._lock:
+                entries = self._completed_frame_keys_by_node.setdefault(identity.node_id, OrderedDict())
+                reservations = self._reserved_frame_keys_by_node.setdefault(identity.node_id, {})
+                expires_before_ns = now_ns - self._frame_dedup_window_ns
+                while entries:
+                    _, inserted_ns = next(iter(entries.items()))
+                    if inserted_ns > expires_before_ns:
+                        break
+                    entries.popitem(last=False)
+                if identity in entries:
+                    return False
+                original_settled = reservations.get(identity)
+                if original_settled is None:
+                    reservations[identity] = asyncio.Event()
+                    return True
+                self.retransmits_waited_on_in_flight_original += 1
+            remaining_s = deadline_s - loop.time()
+            try:
+                if remaining_s <= 0.0:
+                    raise asyncio.TimeoutError
+                await asyncio.wait_for(original_settled.wait(), timeout=remaining_s)
+            except asyncio.TimeoutError:
+                self.retransmits_rejected_original_still_in_flight += 1
+                raise FrameRetransmitInFlightError(
+                    f"original of retransmitted frame from node {identity.node_id} is still being ingested"
+                ) from None
 
     async def commit_reserved_frame(self, identity: FrameIdentity) -> None:
         """Mark a successfully buffered frame as a completed live ingest."""
         now_ns = time.monotonic_ns()
         async with self._lock:
-            reservations = self._reserved_frame_keys_by_node.setdefault(identity.node_id, set())
-            reservations.discard(identity)
             entries = self._completed_frame_keys_by_node.setdefault(identity.node_id, OrderedDict())
             entries[identity] = now_ns
             while len(entries) > self._frame_dedup_max_entries_per_node:
                 entries.popitem(last=False)
+            self._settle_reservation_locked(identity)
 
     async def release_reserved_frame(self, identity: FrameIdentity) -> None:
-        """Allow a retransmit after processing failed before buffer insertion."""
-        async with self._lock:
-            reservations = self._reserved_frame_keys_by_node.get(identity.node_id)
-            if reservations is not None:
-                reservations.discard(identity)
+        """Allow a retransmit after processing failed before buffer insertion.
+
+        Settles without awaiting the lock: this runs in exception handlers,
+        often for a cancelled request, and a second cancel while waiting on the
+        lock would strand the reservation. Safe because no lock holder awaits
+        while it touches the reservation map (single event-loop thread).
+        """
+        self._settle_reservation_locked(identity)
+
+    def _settle_reservation_locked(self, identity: FrameIdentity) -> None:
+        reservations = self._reserved_frame_keys_by_node.get(identity.node_id)
+        original_settled = reservations.pop(identity, None) if reservations is not None else None
+        if original_settled is not None:
+            original_settled.set()
 
     async def claim_processed_frame(self, identity: FrameIdentity) -> bool:
         """Compatibility helper for callers that have already completed work."""

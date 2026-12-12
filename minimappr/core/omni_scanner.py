@@ -128,6 +128,7 @@ class ContinuousOmniScanner:
         self._scans_completed = 0
         self._scans_skipped_rms = 0
         self._scans_skipped_no_audio = 0
+        self._scans_skipped_node_position_missing = 0
         self._overruns = 0
         self._last_scan_monotonic: float | None = None
         self._errors = 0
@@ -214,7 +215,11 @@ class ContinuousOmniScanner:
             await self._scan_node(runtime.spec, runtime.sensor_ids)
 
     async def _scan_node(self, node: NodeSpec, sensor_ids: list[str]) -> None:
-        if not sensor_ids or node.position_m is None:
+        if not sensor_ids:
+            return
+        if node.position_m is None:
+            # Counted: an unplaced node (e.g. GPS dropout) is otherwise invisible here.
+            self._scans_skipped_node_position_missing += 1
             return
         window = await self._buffer.get_recent_window_for_sensors(
             sensor_ids, self._window_seconds
@@ -327,6 +332,7 @@ class ContinuousOmniScanner:
             "scans_completed": self._scans_completed,
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
+            "scans_skipped_node_position_missing": self._scans_skipped_node_position_missing,
             "overruns": self._overruns,
             "errors": self._errors,
             "high_band_reference_mic_enabled": self._high_band_reference_mic_enabled,

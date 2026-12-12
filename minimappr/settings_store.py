@@ -417,6 +417,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_timestamp_step_recovery_holdoff_seconds": float,
     "localization_timeline_step_reanchor_enabled": bool,
     "localization_timestamp_step_confirm_frames": int,
+    "localization_late_frame_reanchor_stale_seconds": float,
     "localization_timeline_drift_slew_fraction": float,
     "localization_timeline_rate_fit_enabled": bool,  # plan 4F
     "localization_trigger_noise_floor_relative_enabled": bool,

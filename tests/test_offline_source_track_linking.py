@@ -133,6 +133,15 @@ def test_one_cluster_with_several_onsets_still_needs_a_second_detection():
     assert rejected.status_reasons == (REJECTION_INSUFFICIENT_DETECTIONS,)
 
 
+def test_duplicate_lobe_pair_in_one_span_is_not_cross_span_persistence():
+    """Two clusters of one span (main lobe + absorbed duplicate) are still one span of support."""
+    detections = [_detection(0, 0.5, 40.0), _detection(0, 0.7, 43.0, weight=0.3, ordinal=1)]
+    linked = link_offline_source_tracks(_result(detections))
+    assert not linked.confirmed_tracks
+    (rejected,) = linked.rejected_tracks
+    assert REJECTION_INSUFFICIENT_DETECTIONS in rejected.status_reasons
+
+
 def test_one_cluster_with_a_multi_note_song_confirms_on_its_own():
     """A whole song inside one span (sep_three_birds' robin): its onsets are its persistence."""
     onsets = (0.5, 0.7, 0.9, 1.1)

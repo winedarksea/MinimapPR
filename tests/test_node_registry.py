@@ -119,3 +119,27 @@ async def test_sensor_offset_override_reorders_channels_and_ignores_count_mismat
     assert positions["tetra:ch0"].tolist() == [0.0, 1.0, 0.0]
     assert positions["tetra:ch2"].tolist() == [0.0, 0.0, 1.0]
     assert positions["tetra-wrong-count:ch0"].tolist() == [1.0, 0.0, 0.0]
+
+
+@pytest.mark.asyncio
+async def test_node_registry_prunes_channels_dropped_on_reregistration() -> None:
+    registry = NodeRegistry()
+    four_channel = NodeSpec(
+        id="node-shrinks",
+        node_type=NodeType.POINT,
+        position_m=(0.0, 0.0, 0.0),
+        sensor_offsets_m=[(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.1, 0.0), (0.0, 0.0, 0.1)],
+        capabilities=["audio"],
+    )
+    two_channel = four_channel.model_copy(update={"sensor_offsets_m": [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0)]})
+
+    await registry.upsert(four_channel, last_seen_ns=1)
+    await registry.upsert(two_channel, last_seen_ns=2)
+
+    positions = await registry.sensor_positions()
+    assert sorted(sensor_id for sensor_id in positions if sensor_id.startswith("node-shrinks:")) == [
+        "node-shrinks:ch0",
+        "node-shrinks:ch1",
+    ]
+    descriptors = await registry.sensors_for_node("node-shrinks")
+    assert len(descriptors) == 2
