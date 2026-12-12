@@ -34,7 +34,15 @@ from minimappr.core.localization_uncertainty import (
     covariance_to_nested_list,
     embed_planar_covariance_m2,
 )
+from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.pair_timing_uncertainty import optimizer_residual_scale
+from minimappr.core.planar_node_position_covariance import planar_node_position_covariance_m2
+from minimappr.core.planar_tdoa_initial_guesses import (
+    best_of_starts,
+    linearised_planar_initial_guess,
+    planar_initial_guesses,
+    run_is_usable,
+)
 from minimappr.core.range_projection import (
     RANGE_ASYMPTOTIC,
     RANGE_REFINED,
@@ -199,11 +207,15 @@ def solve_planar_tdoa(
     interpolation_factor: int,
     fixed_z_m: float | None = None,
     model_selection: CompactArrayModelSelection | None = None,
+    node_position_uncertainty: NodePositionUncertainty | None = None,
 ) -> LocalizationResult:
     """Least-squares fix at a fixed height from reference-relative TDOAs.
 
     ``sensor_ids`` are every sensor in the window (centroid and aperture);
     ``measurements`` the pairs that were actually measured.
+    ``node_position_uncertainty`` widens a near-field fix's covariance by the
+    nodes' stated position accuracy (``core/planar_node_position_covariance.py``);
+    a bearing placeholder's cone already spans its unobserved range.
     """
     model_selection = model_selection or CompactArrayModelSelection()
     meas_ids = measurements.measured_sensor_ids
@@ -236,17 +248,51 @@ def solve_planar_tdoa(
     def at_fixed_height(xy: np.ndarray) -> np.ndarray:
         return np.asarray([xy[0], xy[1], z_m], dtype=np.float64)
 
-    residual_scale = optimizer_residual_scale(multiplier**2 for multiplier in measurements.pair_weights.values())
-    solved = least_squares(
-        lambda xy: weighted_residuals(at_fixed_height(xy)) * residual_scale,
-        x0=centroid[:2],
-        method="trf",
-        loss="soft_l1",
+    # Residuals are optimised in units of the sample-time std: in seconds the
+    # gradient (~1e-8) already met scipy's absolute gtol at the start point, so
+    # the solve returned its x0 unmoved (nfev 1) from any start. f_scale moves
+    # with the residuals, so the soft_l1 shape and the minimiser are unchanged.
+    sample_time_units_per_second = 1.0 / sample_time_std_s
+    residual_scale = (
+        optimizer_residual_scale(multiplier**2 for multiplier in measurements.pair_weights.values())
+        * sample_time_units_per_second
     )
-    if not solved.success:
-        raise PlanarTdoaSolveError("2D TDOA least-squares solve failed")
+    aperture_m = sensor_array_aperture_m(sensor_positions, sensor_ids)
+    plane_wave_direction = plane_wave_direction_from_reference_tdoas(
+        sensor_positions=sensor_positions, measurements=measurements, sound_speed_mps=sound_speed_mps
+    )
+
+    def solve_from(start_xy: np.ndarray):
+        return least_squares(
+            lambda xy: weighted_residuals(at_fixed_height(xy)) * residual_scale,
+            x0=start_xy,
+            method="trf",
+            loss="soft_l1",
+            f_scale=sample_time_units_per_second,
+        )
+
+    # The centroid alone stalls on mixed-clock solves (see planar_tdoa_initial_guesses).
+    solved = best_of_starts(
+        run_from=solve_from,
+        centroid_xy=centroid[:2],
+        other_starts=planar_initial_guesses(
+            centroid_xy=centroid[:2],
+            network_aperture_m=aperture_m,
+            plane_wave_direction=plane_wave_direction,
+            linearised_guess_xy=linearised_planar_initial_guess(
+                sensor_positions=sensor_positions,
+                reference_sensor=reference_sensor,
+                tdoa_seconds=tdoa_s,
+                pair_weights=measurements.pair_weights,
+                sound_speed_mps=sound_speed_mps,
+                fixed_z_m=z_m,
+            ),
+        ),
+    )
     if not np.all(np.isfinite(solved.x)):
         raise PlanarTdoaSolveError("2D localization solver returned non-finite position")
+    if not run_is_usable(solved):
+        raise PlanarTdoaSolveError("2D TDOA least-squares solve failed")
     position = at_fixed_height(solved.x)
     residual = weighted_residuals(position)
     if not np.all(np.isfinite(residual)):
@@ -254,16 +300,13 @@ def solve_planar_tdoa(
     rmse_s = float(np.sqrt(np.mean(np.square(residual))))
     min_position_std_m = minimum_position_std_m(sound_speed_mps, sample_rate_hz, interpolation_factor)
 
-    aperture_m = sensor_array_aperture_m(sensor_positions, sensor_ids)
     timing_noise_std_s = curvature_evidence_timing_noise_std_seconds(
         sample_time_std_s, model_selection.curvature_evidence_timing_floor_seconds
     )
     far_field_alternative = far_field_alternative_if_curvature_unsupported(
         centroid_m=centroid_at_solve_height,
         near_field_position_m=position,
-        plane_wave_direction=plane_wave_direction_from_reference_tdoas(
-            sensor_positions=sensor_positions, measurements=measurements, sound_speed_mps=sound_speed_mps
-        ),
+        plane_wave_direction=plane_wave_direction,
         residual_function=weighted_residuals,
         near_field_residual_rms_seconds=rmse_s,
         timing_noise_std_seconds=timing_noise_std_s,
@@ -271,6 +314,9 @@ def solve_planar_tdoa(
         array_aperture_m=aperture_m,
         minimum_near_field_range_apertures=model_selection.minimum_near_field_range_apertures,
     )
+    if far_field_alternative is None and not solved.success:
+        # Out of evaluations with no far-field fit either: no fix to report.
+        raise PlanarTdoaSolveError("2D TDOA least-squares solve did not converge")
     if far_field_alternative is not None:
         position = far_field_alternative.position_m
         rmse_s = float(np.sqrt(np.mean(np.square(weighted_residuals(position)))))
@@ -296,6 +342,18 @@ def solve_planar_tdoa(
             vertical_std_m=min_position_std_m,
             minimum_std_m=min_position_std_m,
         )
+        if node_position_uncertainty is not None and position_covariance_m2 is not None:
+            node_position_term_m2 = planar_node_position_covariance_m2(
+                position_m=position,
+                sensor_positions=sensor_positions,
+                reference_sensor=reference_sensor,
+                measured_sensor_ids=meas_ids,
+                pair_sqrt_weights=measurements.pair_weights,
+                sound_speed_mps=sound_speed_mps,
+                uncertainty=node_position_uncertainty,
+            )
+            if node_position_term_m2 is not None:
+                position_covariance_m2 = position_covariance_m2 + node_position_term_m2
         # RANGE_REFINED (not None) lets 2D solves join multi-node bearing
         # fusion (gate G3 rejects mode=None); it renders exactly like None did.
         range_projection_mode = RANGE_REFINED

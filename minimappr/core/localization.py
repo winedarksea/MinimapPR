@@ -466,6 +466,7 @@ class LocalizationEngine:
         sensor_node_ids: dict[str, str] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        node_position_std_m: dict[str, float] | None = None,
     ) -> LocalizationResult:
         if len(sensor_windows) < 3:
             raise LocalizationError("Need at least 3 active sensors for 2D TDOA localization")
@@ -589,6 +590,7 @@ class LocalizationEngine:
                 interpolation_factor=self.interp_factor,
                 fixed_z_m=fixed_z_m,
                 model_selection=self._compact_array_model_selection(),
+                node_position_uncertainty=_node_position_uncertainty(sensor_ids, sensor_node_ids, node_position_std_m),
             )
         except PlanarTdoaSolveError as exc:
             raise LocalizationError(str(exc)) from exc
