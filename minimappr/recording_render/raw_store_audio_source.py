@@ -47,15 +47,18 @@ DEFAULT_RAW_STORE_AUDIO_READ_CONFIG = RawStoreAudioReadConfig()
 
 
 def resolve_raw_store_node_id(raw_store_path: Path, requested_node_id: str) -> str:
-    """The raw-store node matching a session stream key / listener id (exact, then node part, then sole node)."""
+    """The raw-store node matching a session stream key / listener id (exact, then node part).
+
+    An id matching neither raises, even when the store holds one node: that
+    node is not the requested listener, and rendering it would mislabel whose
+    audio the session holds.
+    """
     node_ids = RawRecordingStoreReader(Path(raw_store_path)).node_ids()
     if requested_node_id in node_ids:
         return requested_node_id
     node_part = _node_id_from_sensor_id(requested_node_id)
     if node_part in node_ids:
         return node_part
-    if len(node_ids) == 1:
-        return node_ids[0]
     raise RawStoreReadError(f"raw store {raw_store_path} has no node {requested_node_id!r} (nodes: {node_ids})")
 
 

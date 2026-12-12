@@ -1,4 +1,4 @@
-"""Cross-node beamform + late fusion (BEAMFORMED_RENDER_CONTRACT Phase 6)."""
+"""Cross-node beamform building blocks (BEAMFORMED_RENDER_CONTRACT Phase 6; not wired live)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ import pytest
 from minimappr.core.ambi_atob import SIRITH_MIC_POSITIONS_M
 from minimappr.core.cross_node_beamform import (
     CrossNodeBeamConfig,
-    CrossNodeBeamformer,
     NodeAudioCandidate,
     fuse_label_scores,
     position_source_trusted,
+    render_node_beam,
     select_nodes,
     world_to_node_local,
 )
@@ -85,7 +85,7 @@ def _tone_ratio_classifier() -> "callable":
 
 
 def test_select_nodes_filters_and_ranks() -> None:
-    config = CrossNodeBeamConfig(enabled=True, max_range_m=75.0, max_nodes=2)
+    config = CrossNodeBeamConfig(max_range_m=75.0, max_nodes=2)
     near = _node_candidate("near", (2.0, 0.0, 0.0))
     mid = _node_candidate("mid", (20.0, 0.0, 0.0))
     far = _node_candidate("far", (200.0, 0.0, 0.0))
@@ -115,48 +115,37 @@ def test_world_to_node_local_applies_yaw() -> None:
 
 
 async def test_two_node_scene_fuses_to_target_label() -> None:
-    beamformer = CrossNodeBeamformer(
-        CrossNodeBeamConfig(enabled=True, max_range_m=75.0, max_nodes=3)
-    )
+    config = CrossNodeBeamConfig(max_range_m=75.0, max_nodes=3)
     node_a = _node_candidate("node-a", (2.0, 1.0, 0.0))  # near target
     node_b = _node_candidate("node-b", (28.0, 23.0, 0.0))  # near interferer
+    classify = _tone_ratio_classifier()
 
-    result = await beamformer.classify_across_nodes(
-        candidates=[node_a, node_b],
-        source_position_m=TARGET_POS,
-        classify_fn=_tone_ratio_classifier(),
-    )
-    assert result is not None
-    assert result["label"] == "target"
-    assert result["best_node_id"] == "node-a"
-    assert result["contributing_node_ids"] == ["node-a", "node-b"]
-    assert result["fusion_method"] == "max_late_fusion"
-    assert result["node_count"] == 2
-    assert result["canonical_beam"].size > 0
-    assert result["canonical_alias_cutoff_hz"] > 3000.0  # tetra geometry
+    per_node_scores: dict[str, dict[str, float]] = {}
+    renders = {}
+    for candidate, _distance in select_nodes([node_a, node_b], TARGET_POS, config):
+        render = render_node_beam(candidate, TARGET_POS, config)
+        assert render.samples.size > 0
+        renders[candidate.node_id] = render
+        per_node_scores[candidate.node_id] = await classify(render.samples, candidate.sample_rate_hz)
+    fused = fuse_label_scores(per_node_scores)
 
-
-async def test_disabled_config_returns_none() -> None:
-    beamformer = CrossNodeBeamformer(CrossNodeBeamConfig(enabled=False))
-    result = await beamformer.classify_across_nodes(
-        candidates=[_node_candidate("node-a", (2.0, 1.0, 0.0))],
-        source_position_m=TARGET_POS,
-        classify_fn=_tone_ratio_classifier(),
-    )
-    assert result is None
+    assert fused is not None
+    assert fused.label == "target"
+    assert fused.best_node_id == "node-a"
+    assert fused.contributing_node_ids == ["node-a", "node-b"]
+    assert renders["node-a"].alias_cutoff_hz > 3000.0  # tetra geometry
 
 
-async def test_no_eligible_nodes_returns_none() -> None:
-    beamformer = CrossNodeBeamformer(CrossNodeBeamConfig(enabled=True))
-    result = await beamformer.classify_across_nodes(
-        candidates=[
+def test_no_eligible_nodes_selects_nothing() -> None:
+    selected = select_nodes(
+        [
             _node_candidate("free", (2.0, 1.0, 0.0), sync_grade=SyncGrade.FREE),
             _node_candidate("static", (3.0, 0.0, 0.0), position_trusted=False),
         ],
-        source_position_m=TARGET_POS,
-        classify_fn=_tone_ratio_classifier(),
+        TARGET_POS,
+        CrossNodeBeamConfig(),
     )
-    assert result is None
+    assert selected == []
 
 
 def test_fuse_label_scores_max_with_evidence() -> None:

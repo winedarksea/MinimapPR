@@ -375,7 +375,6 @@ def build_pipeline_graph(
             enabled=True,
             params=[
                 _param("Max τ", float(settings.localization_cross_node_max_tau_seconds), "localization_cross_node_max_tau_seconds", suffix=" s"),
-                _param("Max baseline", float(settings.localization_cross_node_max_baseline_m), "localization_cross_node_max_baseline_m", suffix=" m"),
                 _param("Band max (0 = Nyquist)", float(settings.localization_cross_node_band_max_hz), "localization_cross_node_band_max_hz", suffix=" Hz"),
                 _param("Window taper", float(settings.localization_cross_node_window_taper_fraction), "localization_cross_node_window_taper_fraction"),
                 _param("PHAT beta (1 = plain)", float(settings.localization_cross_node_phat_beta), "localization_cross_node_phat_beta"),
@@ -575,7 +574,6 @@ def build_pipeline_graph(
         params=[
             _param("Type", settings.beamformer_type, "beamformer_type"),
             _param("Diagonal loading", float(settings.mvdr_diagonal_loading), "mvdr_diagonal_loading"),
-            _param("Cross-node beam", bool(settings.cross_node_beam_enabled), "cross_node_beam_enabled"),
             _param(
                 "High band: reference mic",
                 bool(settings.classifier_render_high_band_reference_mic_enabled),

@@ -294,9 +294,10 @@ def test_version_3_selects_v3_classifier(monkeypatch, tmp_path):
 
 
 def test_version_3_with_missing_model_drops_member(tmp_path):
+    # The only member drops, so the context has nothing to run: an error, not a heuristic stand-in.
     settings = Settings(birdnet_model_version="3.0", birdnet_v3_model_path=tmp_path / "absent.onnx")
-    classifier = factory.create_context_classifier(settings, "detection_trigger", routing=_routing_with_birdnet_only())
-    assert not isinstance(classifier, BirdNETV3Classifier)  # fell back to heuristic
+    with pytest.raises(factory.EmptyClassifierContextError, match="unavailable=\\['birdnet'\\]"):
+        factory.create_context_classifier(settings, "detection_trigger", routing=_routing_with_birdnet_only())
 
 
 def test_unknown_version_is_rejected():
