@@ -12,6 +12,12 @@ const COUPLE_DELAY_S: f64 = 0.6 / 343.0;
 /// Scheduler geometry: a window starts 0.5 s before its trigger and is 3 s
 /// long, so its centre sits 1.0 s after the anchor.
 const ANCHOR_TO_CENTRE_S: f64 = 1.0;
+const BIRDNET_MODEL_ID: u16 = 3;
+const YAMNET_MODEL_ID: u16 = 4;
+const DRONE_HEAD_MODEL_ID: u16 = 5;
+/// Session label ids: (label space << 24) | row.
+const DRONE_HEAD_DRONE_LABEL: u32 = (2 << 24) | 1;
+const YAMNET_BIRD_LABEL: u32 = (1 << 24) | 106;
 
 fn scores(label_id: u32, value: f32) -> Vec<SpeciesScore> {
     vec![SpeciesScore { label_id, score: value }]
@@ -20,6 +26,7 @@ fn scores(label_id: u32, value: f32) -> Vec<SpeciesScore> {
 struct Detection<'a> {
     island_id: u32,
     node_id: NodeId,
+    classifier_model_id: u16,
     centre_s: f64,
     anchor_s: Option<f64>,
     onsets_s: &'a [f64],
@@ -29,18 +36,23 @@ struct Detection<'a> {
 impl<'a> Detection<'a> {
     /// A window cut by the scheduler for a call whose trigger opened at `anchor_s`.
     fn anchored(node_id: NodeId, anchor_s: f64, scores: &'a [SpeciesScore]) -> Self {
-        Self { island_id: 1, node_id, centre_s: anchor_s + ANCHOR_TO_CENTRE_S, anchor_s: Some(anchor_s), onsets_s: &[], scores }
+        Self { island_id: 1, node_id, classifier_model_id: BIRDNET_MODEL_ID, centre_s: anchor_s + ANCHOR_TO_CENTRE_S, anchor_s: Some(anchor_s), onsets_s: &[], scores }
     }
 
     /// A window with no onset in it (a silent hop window).
     fn anchorless(node_id: NodeId, centre_s: f64, scores: &'a [SpeciesScore]) -> Self {
-        Self { island_id: 1, node_id, centre_s, anchor_s: None, onsets_s: &[], scores }
+        Self { island_id: 1, node_id, classifier_model_id: BIRDNET_MODEL_ID, centre_s, anchor_s: None, onsets_s: &[], scores }
+    }
+
+    fn from_model(self, classifier_model_id: u16) -> Self {
+        Self { classifier_model_id, ..self }
     }
 
     fn decide(&self, matcher: &mut EventMatcher) -> MatchDecision {
         let detection = DetectionToMatch {
             island_id: self.island_id,
             node_id: self.node_id,
+            classifier_model_id: self.classifier_model_id,
             centre_reference_s: self.centre_s,
             half_window_s: HALF_WINDOW_S,
             species_scores: self.scores,
@@ -233,4 +245,26 @@ fn a_withdrawn_agreement_leaves_the_call_listed_and_a_later_member_can_promote_i
     assert_eq!(Detection::anchored(NodeId(50), 30.001, &wren).decide(&mut matcher), MatchDecision::MergedInto { call_id });
     assert!(!matcher.call(call_id).expect("remembered").localizable);
     assert_eq!(Detection::anchored(NodeId(60), 30.001, &robin).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
+}
+
+#[test]
+fn a_bird_and_a_drone_in_one_window_keep_both_labels() {
+    let mut matcher = EventMatcher::default();
+    let (robin, drone, generic_bird) = (scores(ROBIN, 0.55), scores(DRONE_HEAD_DRONE_LABEL, 0.9), scores(YAMNET_BIRD_LABEL, 0.95));
+    let call_id = Detection::anchored(NODE_A, 30.0, &robin).decide(&mut matcher).call_id();
+    // The same window's other models fold into the call as duplicates.
+    let drone_decision = Detection::anchored(NODE_A, 30.0, &drone).from_model(DRONE_HEAD_MODEL_ID).decide(&mut matcher);
+    assert_eq!(drone_decision, MatchDecision::SameNodeDuplicateOf { call_id });
+    Detection::anchored(NODE_A, 30.0, &generic_bird).from_model(YAMNET_MODEL_ID).decide(&mut matcher);
+    Detection::anchored(NODE_B, 30.001, &scores(WREN, 0.7)).decide(&mut matcher);
+    let families = matcher.call(call_id).expect("remembered").best_label_per_model_family();
+    assert_eq!(
+        families,
+        vec![
+            ModelFamilyBestLabel { classifier_model_id: BIRDNET_MODEL_ID, label_id: WREN, score: 0.7 },
+            ModelFamilyBestLabel { classifier_model_id: DRONE_HEAD_MODEL_ID, label_id: DRONE_HEAD_DRONE_LABEL, score: 0.9 },
+            ModelFamilyBestLabel { classifier_model_id: YAMNET_MODEL_ID, label_id: YAMNET_BIRD_LABEL, score: 0.95 },
+        ],
+        "the higher raw scores of the drone head and YAMNet displace no BirdNET label"
+    );
 }

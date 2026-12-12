@@ -4,7 +4,7 @@
 use minimappr_core::sync::chirp_waveform::ChirpBand;
 use minimappr_ffi::mesh_device::{FieldDeviceSetup, FieldMeshDevice};
 use minimappr_ffi::mesh_tuning::{default_field_mesh_tuning, FieldMeshTuning};
-use minimappr_ffi::stage1_detector::FieldStage1Mode;
+use minimappr_ffi::reportable_sound_category_ffi::FieldReportableSoundCategory;
 use minimappr_ffi::sync_status::FieldDeviceRole;
 
 use super::synthetic_acoustic_pair::{PairWorld, PhoneWorld};
@@ -31,7 +31,7 @@ pub fn setup(node_id: u32, role: FieldDeviceRole, session_id: [u8; 16], can_clas
         app_version: "test".into(),
         can_classify,
         can_emit_chirps: true,
-        stage1_mode: FieldStage1Mode::Birds,
+        reportable_sound_categories: vec![FieldReportableSoundCategory::Birds],
         rolling_buffer_seconds: 20,
         display_name: Some(display_name_for(node_id)),
         transport: None,

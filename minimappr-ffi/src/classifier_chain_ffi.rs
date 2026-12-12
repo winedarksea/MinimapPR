@@ -6,7 +6,7 @@
 
 use minimappr_core::classifier_chain::{
     self as chain, ChainMemberInput, ClassifierChainError, EmbeddingHeadClipDecisionConfig, EmbeddingHeadLabelSet,
-    FieldPhoneChainMember, FieldPhoneClassifierBackend, FieldPhoneClassifierChain,
+    FieldPhoneChainDefaults, FieldPhoneChainMember, FieldPhoneClassifierBackend, FieldPhoneClassifierChain,
 };
 
 use crate::error::FieldFfiError;
@@ -51,6 +51,9 @@ pub struct FieldChainMember {
     pub min_frame_fraction: Option<f64>,
     pub ambient_margin: Option<f64>,
     pub min_mean_confidence: Option<f64>,
+    /// Embedding heads: frames the winning class must win.
+    #[uniffi(default = None)]
+    pub min_winning_frame_count: Option<u32>,
     /// Input conditioning profile (`yamnet` = bounded RMS gain).
     pub preprocess_profile: Option<String>,
 }
@@ -69,6 +72,7 @@ impl From<FieldPhoneChainMember> for FieldChainMember {
             min_frame_fraction: member.min_frame_fraction,
             ambient_margin: member.ambient_margin,
             min_mean_confidence: member.min_mean_confidence,
+            min_winning_frame_count: member.min_winning_frame_count,
             preprocess_profile: member.preprocess_profile,
         }
     }
@@ -82,13 +86,18 @@ pub struct FieldPhoneClassifierChainView {
     pub members: Vec<FieldChainMember>,
 }
 
-/// Embedding-head gates; `None` takes `DroneHeadClassifier`'s defaults.
+/// Embedding-head gates; `None` takes `DroneHeadClassifier`'s defaults,
+/// except the winning-frame count, whose default is the server's routed
+/// drone-head default (2), not the bare classifier's 1.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct FieldEmbeddingHeadGates {
     pub min_confidence: f64,
     pub min_frame_fraction: Option<f64>,
     pub ambient_margin: Option<f64>,
     pub min_mean_confidence: Option<f64>,
+    /// The session member's `min_winning_frame_count`.
+    #[uniffi(default = None)]
+    pub min_winning_frame_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -123,6 +132,7 @@ pub(crate) fn session_members_of(chain: &FieldPhoneClassifierChain) -> Vec<Field
             min_frame_fraction: member.min_frame_fraction.map(|value| value as f32),
             ambient_margin: member.ambient_margin.map(|value| value as f32),
             min_mean_confidence: member.min_mean_confidence.map(|value| value as f32),
+            min_winning_frame_count: member.min_winning_frame_count,
         })
         .collect()
 }
@@ -186,8 +196,9 @@ pub fn embedding_head_clip_decision(
         min_frame_fraction: gates.min_frame_fraction.unwrap_or(defaults.min_frame_fraction),
         ambient_margin: gates.ambient_margin.unwrap_or(defaults.ambient_margin),
         min_mean_confidence: gates.min_mean_confidence.unwrap_or(defaults.min_mean_confidence),
-        // Not a phone gate yet: a phone's 3 s window (6 frames) is past the short-clip range.
-        min_winning_frame_count: defaults.min_winning_frame_count,
+        min_winning_frame_count: gates
+            .min_winning_frame_count
+            .unwrap_or(FieldPhoneChainDefaults::default().drone_head_min_winning_frame_count),
     };
     let decision = chain::embedding_head_clip_decision(&frame_probabilities, &label_set, &config).map_err(chain_error)?;
     Ok(FieldEmbeddingHeadClipDecision {
@@ -257,8 +268,37 @@ mod tests {
     fn drone_head_decision_wraps_the_frame_vote() {
         let labels = vec!["ambient".to_string(), "drone".to_string(), "aircraft".to_string()];
         let frames = vec![0.1, 0.8, 0.1, 0.2, 0.7, 0.1];
-        let gates = FieldEmbeddingHeadGates { min_confidence: 0.5, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None };
+        let gates = FieldEmbeddingHeadGates { min_confidence: 0.5, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None, min_winning_frame_count: None };
         let decision = embedding_head_clip_decision(frames, labels, None, gates).unwrap();
         assert_eq!((decision.label.as_str(), decision.winner_label_index, decision.frame_count), ("drone", Some(1), 2));
+    }
+
+    #[test]
+    fn the_drone_head_publishes_and_applies_the_servers_winning_frame_count() {
+        let json = set_chain_member_enabled(default_field_phone_classifier_chain_json(), "yamnet".into(), true).unwrap();
+        let json = set_chain_member_enabled(json, "drone_head".into(), true).unwrap();
+        let members = field_phone_chain_session_members(json).unwrap();
+        let drone_head = members.iter().find(|member| member.classifier_model_id == 5).expect("drone head published");
+        assert_eq!(drone_head.min_winning_frame_count, Some(2));
+
+        // One drone frame in six clears the 0.1 fraction but not two frames.
+        let labels = vec!["ambient".to_string(), "drone".to_string()];
+        let mut frames = vec![0.2, 0.8];
+        for _ in 1..6 {
+            frames.extend([0.9, 0.1]);
+        }
+        let gates = |min_winning_frame_count| FieldEmbeddingHeadGates {
+            min_confidence: 0.5,
+            min_frame_fraction: Some(0.1),
+            ambient_margin: None,
+            min_mean_confidence: None,
+            min_winning_frame_count,
+        };
+        let session_count = embedding_head_clip_decision(frames.clone(), labels.clone(), None, gates(drone_head.min_winning_frame_count)).unwrap();
+        assert_eq!(session_count.label, "unknown");
+        let unset = embedding_head_clip_decision(frames.clone(), labels.clone(), None, gates(None)).unwrap();
+        assert_eq!(unset.label, "unknown", "unset takes the server default of 2, not 1");
+        let one_frame = embedding_head_clip_decision(frames, labels, None, gates(Some(1))).unwrap();
+        assert_eq!(one_frame.label, "drone");
     }
 }

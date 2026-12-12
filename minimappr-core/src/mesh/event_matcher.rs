@@ -37,6 +37,13 @@
 //!
 //! Known limit: a song longer than the node's window spacing gives one
 //! anchor per window, so one long song can still list as several calls.
+//!
+//! Model families: each detection is one model's report (BirdNET, YAMNet,
+//! the drone head) and its label ids live in that model's label space.
+//! Reports of one window fold into one call whatever their model, and the
+//! call keeps a best label per family (`best_label_per_model_family`): raw
+//! scores of different models are never ranked against each other, so a
+//! drone in a bird's window adds a label and displaces none.
 
 use std::collections::VecDeque;
 
@@ -84,6 +91,8 @@ impl Default for MatcherConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchedDetection {
     pub node_id: NodeId,
+    /// The reporting model (its family's label space).
+    pub classifier_model_id: u16,
     pub centre_reference_s: f64,
     pub top_label_id: Option<u32>,
     pub top_score: f32,
@@ -113,7 +122,35 @@ pub struct CallWindow {
     pub agreed_species_belief: Vec<SpeciesScore>,
 }
 
+/// One model family's strongest label on a call.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModelFamilyBestLabel {
+    pub classifier_model_id: u16,
+    pub label_id: u32,
+    pub score: f32,
+}
+
+/// Each family's strongest member top label, in order of the family's first
+/// report; a score competes only within its own family.
+pub fn best_label_per_model_family(members: impl IntoIterator<Item = (u16, Option<u32>, f32)>) -> Vec<ModelFamilyBestLabel> {
+    let mut best: Vec<ModelFamilyBestLabel> = Vec::new();
+    for (classifier_model_id, label_id, score) in members {
+        let Some(label_id) = label_id else { continue };
+        match best.iter_mut().find(|family| family.classifier_model_id == classifier_model_id) {
+            Some(family) if score > family.score => *family = ModelFamilyBestLabel { classifier_model_id, label_id, score },
+            Some(_) => {}
+            None => best.push(ModelFamilyBestLabel { classifier_model_id, label_id, score }),
+        }
+    }
+    best
+}
+
 impl CallWindow {
+    /// Each model family's best label among the call's members.
+    pub fn best_label_per_model_family(&self) -> Vec<ModelFamilyBestLabel> {
+        best_label_per_model_family(self.members.iter().map(|member| (member.classifier_model_id, member.top_label_id, member.top_score)))
+    }
+
     /// The call onset: the earliest member anchor (the nearest phone hears
     /// the call first). None when no member carried one.
     pub fn onset_reference_s(&self) -> Option<f64> {
@@ -126,6 +163,7 @@ impl CallWindow {
 pub struct DetectionToMatch<'detection> {
     pub island_id: u32,
     pub node_id: NodeId,
+    pub classifier_model_id: u16,
     pub centre_reference_s: f64,
     pub half_window_s: f64,
     pub species_scores: &'detection [SpeciesScore],
@@ -310,6 +348,7 @@ impl EventMatcher {
         let strong = top_score(detection.species_scores) >= config.localize_to_track_score;
         let matched = MatchedDetection {
             node_id: detection.node_id,
+            classifier_model_id: detection.classifier_model_id,
             centre_reference_s: detection.centre_reference_s,
             top_label_id: top_label_id(detection.species_scores),
             top_score: top_score(detection.species_scores),

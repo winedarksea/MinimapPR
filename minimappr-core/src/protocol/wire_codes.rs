@@ -202,10 +202,13 @@ wire_code_enum! {
 }
 
 wire_code_enum! {
-    /// Minor 4: which Stage-1 trigger every phone runs.
-    Stage1ModeCode {
+    /// Minor 4: a sound category the session reports. The Stage-1 triggers
+    /// every phone runs follow from the set (`field_classification::
+    /// reportable_sound_category`).
+    ReportableSoundCategoryCode {
         Birds = 1,
         Drone = 2,
+        GunshotExplosion = 3,
     }
 }
 

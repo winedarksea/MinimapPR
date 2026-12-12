@@ -387,10 +387,10 @@ fn one_of_every_message() -> Vec<FieldMessage> {
                 schedule_lead_time_ms: 1_000,
                 air_temperature_c: 18.5,
             },
-            stage1_mode: Stage1ModeCode::Drone,
+            reportable_sound_categories: vec![ReportableSoundCategoryCode::Birds, ReportableSoundCategoryCode::GunshotExplosion],
             classifier_members: vec![
-                SessionClassifierMember { classifier_model_id: 3, min_confidence: 0.25, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None },
-                SessionClassifierMember { classifier_model_id: 5, min_confidence: 0.5, min_frame_fraction: Some(0.2), ambient_margin: Some(0.1), min_mean_confidence: None },
+                SessionClassifierMember { classifier_model_id: 3, min_confidence: 0.25, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None, min_winning_frame_count: None },
+                SessionClassifierMember { classifier_model_id: 5, min_confidence: 0.5, min_frame_fraction: Some(0.2), ambient_margin: Some(0.1), min_mean_confidence: None, min_winning_frame_count: Some(2) },
             ],
             region: Some(SessionRegion { latitude_degrees: 44.9, longitude_degrees: -93.3, birdnet_week: 45 }),
         }),

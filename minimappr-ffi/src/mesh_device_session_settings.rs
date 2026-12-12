@@ -1,26 +1,28 @@
 //! Kind 36 `SessionSettings` on a device (FFI v6, protocol minor 4).
 //!
 //! - Host: `FieldMeshDevice::new` builds the record from its tuning, its
-//!   Stage-1 mode and `session_classifier_members`, runs exactly what it
-//!   publishes (chirp duration quantized to whole ms) and logs it as entry 1.
-//!   `update_session_settings` publishes a later epoch.
+//!   reportable sound categories and `session_classifier_members`, runs
+//!   exactly what it publishes (chirp duration quantized to whole ms) and
+//!   logs it as entry 1. `update_session_settings` publishes a later epoch.
 //! - Joiner: its node mirrors the record; before the next node actions are
 //!   carried out the device rebuilds its chirp runtime from the host's chirp
-//!   (keeping its own output channel and peak level) and adopts the host's
-//!   Stage-1 mode, then notices `SessionSettingsApplied` and, when a session
-//!   model is not installed here, `SessionModelMissing`. Until the first
-//!   record is adopted the joiner skips chirp rounds, so it never ranges
-//!   with its own chirp. A phone missing a model stays on duty with the
-//!   models it has (`locally_missing_classifier_model_ids` says which).
+//!   (keeping its own output channel and peak level) and runs the Stage-1
+//!   triggers the host's categories need, then notices
+//!   `SessionSettingsApplied` and, when a session model is not installed
+//!   here, `SessionModelMissing`. Until the first record is adopted the
+//!   joiner skips chirp rounds, so it never ranges with its own chirp. A
+//!   phone missing a model stays on duty with the models it has
+//!   (`locally_missing_classifier_model_ids` says which).
 //! - Region: the host's coarse place and week (`publish_session_region`,
 //!   `mesh_device_session_region`) ride the same record; a region-only epoch
 //!   leaves the chirp runtime alone and raises no notice.
 
 use minimappr_core::classifier_chain::FieldPhoneClassifierBackend;
 use minimappr_core::mesh::session_settings_application::{
-    chirp_schedule_mode_from_code, chirp_waveform_kind_from_code, missing_classifier_model_ids, session_chirp_settings_from_scheduler,
-    stage1_mode_code, stage1_mode_from_code, INITIAL_SESSION_SETTINGS_EPOCH,
+    chirp_schedule_mode_from_code, chirp_waveform_kind_from_code, missing_classifier_model_ids, reportable_sound_categories_from_codes,
+    reportable_sound_category_codes, session_chirp_settings_from_scheduler, stage1_detection_modes_for_settings, INITIAL_SESSION_SETTINGS_EPOCH,
 };
+use minimappr_core::field_classification::stage1_detection_modes_for_categories;
 use minimappr_core::mesh::config::ChirpScheduleMode;
 use minimappr_core::protocol::session_settings_messages::{SessionChirpSettings, SessionClassifierMember, SessionSettings};
 use minimappr_core::stage1::Stage1DetectionMode;
@@ -32,6 +34,7 @@ use crate::mesh_device::{DeviceState, FieldDeviceAction, FieldDeviceNotice, Fiel
 use crate::mesh_device_chirp_runtime::ChirpRuntime;
 use crate::mesh_device_session_region::FieldSessionRegion;
 use crate::mesh_tuning::{FieldChirpScheduleMode, FieldMeshTuning};
+use crate::reportable_sound_category_ffi::{core_categories, FieldReportableSoundCategory};
 use crate::stage1_detector::FieldStage1Mode;
 use crate::sync_status::FieldDeviceRole;
 
@@ -46,6 +49,10 @@ pub struct FieldSessionClassifierMember {
     pub min_frame_fraction: Option<f32>,
     pub ambient_margin: Option<f32>,
     pub min_mean_confidence: Option<f32>,
+    /// Embedding heads: frames the winning class must win (None: the
+    /// phone default, the server's 2).
+    #[uniffi(default = None)]
+    pub min_winning_frame_count: Option<u32>,
 }
 
 /// The settings this phone runs, as the host published them.
@@ -59,7 +66,10 @@ pub struct FieldSessionSettings {
     pub coarse_schedule_uncertainty_ms: u64,
     pub waveform: FieldChirpWaveformSpec,
     pub air_temperature_c: f64,
-    pub stage1_mode: FieldStage1Mode,
+    /// What the session reports, as the host chose it.
+    pub reportable_sound_categories: Vec<FieldReportableSoundCategory>,
+    /// The Stage-1 triggers the categories run here, Birds first.
+    pub stage1_modes: Vec<FieldStage1Mode>,
     /// Enabled members in chain order.
     pub classifier_members: Vec<FieldSessionClassifierMember>,
     /// Session models this phone did not list in
@@ -106,6 +116,11 @@ pub(crate) fn validate_session_classifier_members(members: &[FieldSessionClassif
                 detail: format!("classifier model {} thresholds must lie in [0, 1]", member.classifier_model_id),
             });
         }
+        if member.min_winning_frame_count == Some(0) {
+            return Err(FieldFfiError::InvalidArgument {
+                detail: format!("classifier model {} min_winning_frame_count must be at least 1", member.classifier_model_id),
+            });
+        }
     }
     Ok(())
 }
@@ -117,6 +132,7 @@ fn wire_member(member: &FieldSessionClassifierMember) -> SessionClassifierMember
         min_frame_fraction: member.min_frame_fraction,
         ambient_margin: member.ambient_margin,
         min_mean_confidence: member.min_mean_confidence,
+        min_winning_frame_count: member.min_winning_frame_count,
     }
 }
 
@@ -127,23 +143,37 @@ fn ffi_member(member: &SessionClassifierMember) -> FieldSessionClassifierMember 
         min_frame_fraction: member.min_frame_fraction,
         ambient_margin: member.ambient_margin,
         min_mean_confidence: member.min_mean_confidence,
+        min_winning_frame_count: member.min_winning_frame_count,
     }
+}
+
+/// The Stage-1 triggers `categories` need; refused when none is selected
+/// (no trigger would ever open a window).
+pub(crate) fn stage1_detection_modes_for_field_categories(
+    categories: &[FieldReportableSoundCategory],
+) -> Result<Vec<Stage1DetectionMode>, FieldFfiError> {
+    let modes = stage1_detection_modes_for_categories(&core_categories(categories));
+    if modes.is_empty() {
+        return Err(FieldFfiError::InvalidArgument { detail: "select at least one reportable sound category".into() });
+    }
+    Ok(modes)
 }
 
 /// The record a host publishes for `tuning` (validated first).
 pub(crate) fn session_settings_for_host(
     tuning: &FieldMeshTuning,
-    stage1_mode: FieldStage1Mode,
+    categories: &[FieldReportableSoundCategory],
     members: &[FieldSessionClassifierMember],
 ) -> Result<SessionSettings, FieldFfiError> {
     validate_session_classifier_members(members)?;
+    let reportable_sound_categories = reportable_sound_category_codes(&core_categories(categories)).map_err(settings_error)?;
     let config = tuning.mesh_config()?;
     let chirp = session_chirp_settings_from_scheduler(&config.scheduler, tuning.air_temperature_c)
         .map_err(|error| FieldFfiError::InvalidArgument { detail: error.to_string() })?;
     Ok(SessionSettings {
         settings_epoch: INITIAL_SESSION_SETTINGS_EPOCH,
         chirp,
-        stage1_mode: stage1_mode_code(Stage1DetectionMode::from(stage1_mode)),
+        reportable_sound_categories,
         classifier_members: members.iter().map(wire_member).collect(),
         region: None,
     })
@@ -157,13 +187,6 @@ fn field_waveform_kind(kind: ChirpWaveformKind) -> Result<FieldChirpWaveformKind
         ChirpWaveformKind::SessionCodedUpDown => {
             Err(FieldFfiError::InvalidArgument { detail: "session-coded chirps are simulator-only; phones cannot play them".into() })
         }
-    }
-}
-
-fn field_stage1_mode(mode: Stage1DetectionMode) -> FieldStage1Mode {
-    match mode {
-        Stage1DetectionMode::Birds => FieldStage1Mode::Birds,
-        Stage1DetectionMode::Drone => FieldStage1Mode::Drone,
     }
 }
 
@@ -204,7 +227,12 @@ fn field_session_settings(settings: &SessionSettings, tuning: &FieldMeshTuning, 
         coarse_schedule_uncertainty_ms: tuning.coarse_schedule_uncertainty_ms,
         waveform: tuning.waveform,
         air_temperature_c: tuning.air_temperature_c,
-        stage1_mode: field_stage1_mode(stage1_mode_from_code(settings.stage1_mode).map_err(settings_error)?),
+        reportable_sound_categories: reportable_sound_categories_from_codes(&settings.reportable_sound_categories)
+            .map_err(settings_error)?
+            .into_iter()
+            .map(FieldReportableSoundCategory::from)
+            .collect(),
+        stage1_modes: stage1_detection_modes_for_settings(settings).map_err(settings_error)?.into_iter().map(FieldStage1Mode::from).collect(),
         classifier_members: settings.classifier_members.iter().map(ffi_member).collect(),
         locally_missing_classifier_model_ids: missing_classifier_model_ids(settings, available),
         session_region: settings.region.as_ref().map(FieldSessionRegion::from),
@@ -212,11 +240,11 @@ fn field_session_settings(settings: &SessionSettings, tuning: &FieldMeshTuning, 
 }
 
 impl DeviceState {
-    /// Rebuilds the chirp runtime and Stage-1 trigger from `settings`.
+    /// Rebuilds the chirp runtime and Stage-1 triggers from `settings`.
     /// Nothing changes when the record cannot run on this build.
     pub(crate) fn adopt_session_settings(&mut self, settings: &SessionSettings) -> Result<(), FieldFfiError> {
         let tuning = tuning_with_session_chirp(&self.session_settings.local_tuning, &settings.chirp)?;
-        let stage1_mode = stage1_mode_from_code(settings.stage1_mode).map_err(settings_error)?;
+        let stage1_detection_modes = stage1_detection_modes_for_settings(settings).map_err(settings_error)?;
         let runtime = ChirpRuntime::build(&tuning, &self.descriptor.platform_name)?;
         if self.session_settings.adopted.is_some() {
             // Rounds planned under the previous chirp would search for the
@@ -234,9 +262,8 @@ impl DeviceState {
         self.detector = runtime.detector;
         self.geometry = runtime.geometry;
         self.solve_worker.replace_localizer(Box::new(runtime.localizer));
-        if stage1_mode != self.stage1_mode {
-            self.stage1_mode = stage1_mode;
-            self.buffer.restart_stage1(stage1_mode);
+        if stage1_detection_modes != self.buffer.stage1_detection_modes() {
+            self.buffer.restart_stage1(&stage1_detection_modes);
         }
         self.session_settings.adopted = Some(settings.clone());
         Ok(())
@@ -306,14 +333,14 @@ impl FieldMeshDevice {
     pub fn update_session_settings(
         &self,
         tuning: FieldMeshTuning,
-        stage1_mode: FieldStage1Mode,
+        reportable_sound_categories: Vec<FieldReportableSoundCategory>,
         session_classifier_members: Vec<FieldSessionClassifierMember>,
     ) -> Result<FieldSessionSettings, FieldFfiError> {
         let mut state = self.lock();
         if state.role != FieldDeviceRole::Host || state.host.is_none() {
             return Err(FieldFfiError::InvalidArgument { detail: "only the hosting phone publishes session settings".into() });
         }
-        let mut settings = session_settings_for_host(&tuning, stage1_mode, &session_classifier_members)?;
+        let mut settings = session_settings_for_host(&tuning, &reportable_sound_categories, &session_classifier_members)?;
         // A settings edit is not a move: the published region stays.
         settings.region = state.session_settings.adopted.as_ref().and_then(|adopted| adopted.region);
         // Check it runs here before anything is logged.
@@ -328,7 +355,7 @@ impl FieldMeshDevice {
 
 fn differs_only_in_region(adopted: &SessionSettings, next: &SessionSettings) -> bool {
     adopted.chirp == next.chirp
-        && adopted.stage1_mode == next.stage1_mode
+        && adopted.reportable_sound_categories == next.reportable_sound_categories
         && adopted.classifier_members == next.classifier_members
         && adopted.region != next.region
 }
@@ -353,7 +380,7 @@ mod tests {
             app_version: "test".into(),
             can_classify: false,
             can_emit_chirps: true,
-            stage1_mode: FieldStage1Mode::Birds,
+            reportable_sound_categories: vec![FieldReportableSoundCategory::Birds],
             rolling_buffer_seconds: 20,
             display_name: None,
             transport: None,

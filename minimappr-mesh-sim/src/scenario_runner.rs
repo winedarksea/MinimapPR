@@ -155,6 +155,7 @@ impl ScenarioRun {
             min_frame_fraction: None,
             ambient_margin: None,
             min_mean_confidence: None,
+            min_winning_frame_count: None,
         }];
         let (host, actions) = FieldHostStateMachine::new_session(opening, self.spec.mesh.clone(), self.spec.transport_preference, self.spec.initial_cell, 0)
             .expect("scenario session settings apply");

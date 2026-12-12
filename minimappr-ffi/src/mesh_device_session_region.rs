@@ -73,7 +73,7 @@ mod tests {
     use super::*;
     use crate::mesh_device::FieldDeviceSetup;
     use crate::mesh_tuning::default_field_mesh_tuning;
-    use crate::stage1_detector::FieldStage1Mode;
+    use crate::reportable_sound_category_ffi::FieldReportableSoundCategory;
 
     const SECOND_NS: i64 = 1_000_000_000;
 
@@ -86,7 +86,7 @@ mod tests {
             app_version: "test".into(),
             can_classify: false,
             can_emit_chirps: true,
-            stage1_mode: FieldStage1Mode::Birds,
+            reportable_sound_categories: vec![FieldReportableSoundCategory::Birds],
             rolling_buffer_seconds: 20,
             display_name: None,
             transport: None,
@@ -124,7 +124,7 @@ mod tests {
     fn a_settings_edit_keeps_the_region_and_joiners_cannot_publish() {
         let host = device(FieldDeviceRole::Host);
         host.publish_session_region(fix(44.987, -93.258, 45)).unwrap();
-        let edited = host.update_session_settings(default_field_mesh_tuning(), FieldStage1Mode::Drone, Vec::new()).expect("edit");
+        let edited = host.update_session_settings(default_field_mesh_tuning(), vec![FieldReportableSoundCategory::Drone], Vec::new()).expect("edit");
         assert!(edited.session_region.is_some());
         assert!(host.publish_session_region(fix(91.0, 0.0, 45)).is_err(), "not a coordinate");
         let joiner = device(FieldDeviceRole::Joiner);

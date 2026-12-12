@@ -3,18 +3,45 @@
 //! from its mirror. A call lists once however many windows and phones heard
 //! it; `recent_detections` keeps one entry per window for debugging, each
 //! tagged with its call.
+//!
+//! A call's reports may come from several models (BirdNET, YAMNet, the drone
+//! head). Each model family keeps its own best label; raw scores of
+//! different models are never ranked against each other, so a drone in a
+//! bird's window adds a label and displaces none. The call's headline label
+//! is the best label of the first family present in
+//! `HEADLINE_MODEL_FAMILY_PRECEDENCE`, never the highest raw score.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use minimappr_core::classifier_chain::{decode_session_label_id, FieldPhoneClassifierBackend};
 use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CallMembership, DetectionEvent};
 
 use super::{push_capped, species_list, PictureClocks, SessionPictureBuilder, NANOSECONDS_PER_SECOND};
+
+/// Specialised models before the generic one: a species or drone label
+/// says more than YAMNet's general class for the same sound.
+const HEADLINE_MODEL_FAMILY_PRECEDENCE: [FieldPhoneClassifierBackend; 3] =
+    [FieldPhoneClassifierBackend::Birdnet, FieldPhoneClassifierBackend::DroneHead, FieldPhoneClassifierBackend::Yamnet];
+
+/// One model family's best label on a call.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct FieldPictureCallModelLabel {
+    /// 3 BirdNET, 4 YAMNet, 5 drone head.
+    pub classifier_model_id: u16,
+    /// Session label id of that model.
+    pub label_id: u32,
+    /// The family's best top score (None while its detections aged out of
+    /// the recent list before their membership was folded).
+    pub best_score: Option<f32>,
+}
 
 /// One call as every phone lists it.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FieldPictureCall {
     pub call_id: u64,
-    /// Top label of the call's best-scoring detection (BirdNET V3 CSV row).
+    /// Headline: the best label of the most specific model family present
+    /// (BirdNET, then the drone head, then YAMNet); see
+    /// `best_label_per_model_family` for every family's.
     pub label_id: Option<u32>,
     pub best_score: Option<f32>,
     /// Every phone with a detection in the call, ascending.
@@ -39,6 +66,9 @@ pub struct FieldPictureCall {
     /// v8: every entity the call's sources fed, distinct, in source order.
     #[uniffi(default = [])]
     pub bird_entity_ids: Vec<u64>,
+    /// Each model family's best label, in order of the family's first report.
+    #[uniffi(default = [])]
+    pub best_label_per_model_family: Vec<FieldPictureCallModelLabel>,
 }
 
 /// One detection in `recent_detections`, with the call the host put it in.
@@ -57,8 +87,7 @@ pub(super) struct PictureCallAggregate {
     pub(super) onset_reference_s: Option<f64>,
     /// Island clock epoch current when the onset was logged.
     pub(super) onset_logged_epoch: Option<u32>,
-    pub(super) label_id: Option<u32>,
-    pub(super) best_score: Option<f32>,
+    pub(super) best_label_per_model_family: Vec<FieldPictureCallModelLabel>,
     pub(super) heard_by: BTreeSet<u32>,
     pub(super) detection_count: u32,
     pub(super) localizable: bool,
@@ -67,6 +96,35 @@ pub(super) struct PictureCallAggregate {
 }
 
 impl PictureCallAggregate {
+    /// The headline family's best label (see the module notes).
+    pub(super) fn headline_label(&self) -> Option<FieldPictureCallModelLabel> {
+        HEADLINE_MODEL_FAMILY_PRECEDENCE.iter().find_map(|backend| {
+            self.best_label_per_model_family.iter().find(|family| family.classifier_model_id == backend.classifier_model_id()).copied()
+        })
+    }
+
+    /// Folds one member's top label into its family's best. A label outside
+    /// every known label space has no family and is not listed.
+    fn fold_member_label(&mut self, label_id: Option<u32>, score: Option<f32>) {
+        let Some(label_id) = label_id else { return };
+        let Ok(decoded) = decode_session_label_id(label_id) else { return };
+        let classifier_model_id = decoded.classifier_model_id;
+        let member = FieldPictureCallModelLabel { classifier_model_id, label_id, best_score: score };
+        match self.best_label_per_model_family.iter_mut().find(|family| family.classifier_model_id == classifier_model_id) {
+            None => self.best_label_per_model_family.push(member),
+            Some(family) => {
+                let improves = match (score, family.best_score) {
+                    (Some(score), Some(best)) => score > best,
+                    (Some(_), None) => true,
+                    (None, _) => false,
+                };
+                if improves {
+                    *family = member;
+                }
+            }
+        }
+    }
+
     pub(super) fn bird_entity_ids(&self) -> Vec<u64> {
         let mut distinct = Vec::new();
         for entity in self.entity_by_source.values() {
@@ -106,8 +164,7 @@ impl SessionPictureBuilder {
                 island_id: membership.island_id,
                 onset_reference_s: None,
                 onset_logged_epoch: None,
-                label_id: None,
-                best_score: None,
+                best_label_per_model_family: Vec::new(),
                 heard_by: BTreeSet::new(),
                 detection_count: 0,
                 localizable: false,
@@ -125,15 +182,7 @@ impl SessionPictureBuilder {
             call.onset_reference_s = Some(anchor_s);
             call.onset_logged_epoch = logged_epoch;
         }
-        let improves = match (member_score, call.best_score) {
-            (Some(score), Some(best)) => score > best,
-            (Some(_), None) => true,
-            (None, _) => call.label_id.is_none(),
-        };
-        if improves {
-            call.label_id = membership.top_label_id;
-            call.best_score = member_score.or(call.best_score);
-        }
+        call.fold_member_label(membership.top_label_id, member_score);
     }
 }
 
@@ -161,8 +210,8 @@ pub(super) fn picture_calls(builder: &SessionPictureBuilder, clocks: &PictureClo
         .iter()
         .map(|call| FieldPictureCall {
             call_id: call.call_id,
-            label_id: call.label_id,
-            best_score: call.best_score,
+            label_id: call.headline_label().map(|headline| headline.label_id),
+            best_score: call.headline_label().and_then(|headline| headline.best_score),
             heard_by_node_ids: call.heard_by.iter().copied().collect(),
             detection_count: call.detection_count,
             onset_reference_s: call.onset_reference_s,
@@ -174,6 +223,7 @@ pub(super) fn picture_calls(builder: &SessionPictureBuilder, clocks: &PictureClo
             couple_bearing_call_id: builder.couple_bearings.iter().any(|(_, record, _)| record.call_id == call.call_id).then_some(call.call_id),
             bird_entity_id: call.sole_bird_entity_id(),
             bird_entity_ids: call.bird_entity_ids(),
+            best_label_per_model_family: call.best_label_per_model_family.clone(),
         })
         .collect()
 }

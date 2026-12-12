@@ -15,7 +15,7 @@ use minimappr_core::protocol::NodeId;
 use super::*;
 use crate::mesh_device::{FieldDeviceSetup, FieldMeshDevice};
 use crate::mesh_tuning::default_field_mesh_tuning;
-use crate::stage1_detector::FieldStage1Mode;
+use crate::reportable_sound_category_ffi::FieldReportableSoundCategory;
 use crate::sync_status::FieldDeviceRole;
 
 const HOST_NODE_ID: u32 = 7;
@@ -40,7 +40,7 @@ fn host_device() -> FieldMeshDevice {
         app_version: "test".into(),
         can_classify: false,
         can_emit_chirps: true,
-        stage1_mode: FieldStage1Mode::Birds,
+        reportable_sound_categories: vec![FieldReportableSoundCategory::Birds],
         rolling_buffer_seconds: 20,
         display_name: None,
         transport: None,

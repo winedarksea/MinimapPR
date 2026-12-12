@@ -97,7 +97,7 @@ fn add_tone_bursts(
 #[test]
 fn stationary_noise_never_triggers_at_any_absolute_level() {
     for (rms_dbfs, seed) in [(-30.0, 1), (NOISE_RMS_DBFS, 2), (-90.0, 3)] {
-        for mode in [Stage1DetectionMode::Birds, Stage1DetectionMode::Drone] {
+        for mode in [Stage1DetectionMode::Birds, Stage1DetectionMode::LowBand] {
             let result = run_detector(mode, &stationary_noise(20.0, rms_dbfs, seed));
             assert_eq!(
                 result.counters.triggers_opened, 0,
@@ -243,7 +243,7 @@ fn mode_bands_separate_drone_rotor_tones_from_birds() {
             1,
         );
     }
-    let drone = run_detector(Stage1DetectionMode::Drone, &signal);
+    let drone = run_detector(Stage1DetectionMode::LowBand, &signal);
     assert!(
         drone.counters.triggers_opened >= 1,
         "drone mode missed rotor tones: {:?}",

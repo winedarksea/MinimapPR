@@ -3,6 +3,7 @@ package com.minimappr.field.classify
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionClassifierMember
 import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldStage1Mode
@@ -104,7 +105,8 @@ class FieldClassifierChainPlanTest {
         coarseScheduleUncertaintyMs = 50u,
         waveform = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 12_000.0, 18_000.0, 0.05),
         airTemperatureC = 20.0,
-        stage1Mode = FieldStage1Mode.BIRDS,
+        reportableSoundCategories = listOf(FieldReportableSoundCategory.BIRDS),
+        stage1Modes = listOf(FieldStage1Mode.BIRDS),
         classifierMembers = members,
         locallyMissingClassifierModelIds = locallyMissing,
     )

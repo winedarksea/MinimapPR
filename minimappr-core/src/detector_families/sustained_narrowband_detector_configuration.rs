@@ -98,7 +98,7 @@ impl SustainedNarrowbandDetectorConfiguration {
             noise_floor_rise_while_active_smoothing: self.noise_floor_rise_while_active_smoothing,
             noise_floor_fall_smoothing: self.noise_floor_fall_smoothing,
             noise_floor_update_gate_db: self.noise_floor_update_gate_db,
-            ..Stage1Configuration::for_mode(Stage1DetectionMode::Drone)
+            ..Stage1Configuration::for_mode(Stage1DetectionMode::LowBand)
         };
         base.at_sample_rate(sample_rate_hz)
     }

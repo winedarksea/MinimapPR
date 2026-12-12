@@ -12,6 +12,7 @@ use minimappr_ffi::mesh_device_classification::{FieldClassificationWindow, Field
 use minimappr_ffi::mesh_device_session_region::FieldSessionRegion;
 use minimappr_ffi::mesh_device_session_settings::FieldSessionClassifierMember;
 use minimappr_ffi::mesh_tuning::FieldMeshTuning;
+use minimappr_ffi::reportable_sound_category_ffi::FieldReportableSoundCategory;
 use minimappr_ffi::stage1_detector::FieldStage1Mode;
 use minimappr_ffi::sync_status::FieldDeviceRole;
 use support::synthetic_acoustic_pair::{PairWorld, PhoneWorld};
@@ -31,7 +32,7 @@ fn host_tuning() -> FieldMeshTuning {
 }
 
 fn member(classifier_model_id: u16, min_confidence: f32) -> FieldSessionClassifierMember {
-    FieldSessionClassifierMember { classifier_model_id, min_confidence, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None }
+    FieldSessionClassifierMember { classifier_model_id, min_confidence, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None, min_winning_frame_count: None }
 }
 
 fn phone_world(device: FieldMeshDevice, offset_ns: i64, ppm: f64, capture_start_s: f64) -> PhoneWorld {
@@ -105,14 +106,15 @@ fn a_later_epoch_from_the_host_reaches_the_joiner() {
     let mut world = mismatched_world();
     world.run_until(20 * SECOND_NS, STEP_NS);
     let changed = FieldMeshTuning { periodic_round_interval_ms: 6_000, ..host_tuning() };
-    let published = world.phones[0].device.update_session_settings(changed, FieldStage1Mode::Drone, vec![member(BIRDNET, 0.5)]).expect("host publishes");
+    let published = world.phones[0].device.update_session_settings(changed, vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone], vec![member(BIRDNET, 0.5)]).expect("host publishes");
     assert_eq!(published.settings_epoch, 2);
     world.run_until(30 * SECOND_NS, STEP_NS);
     let joiner_settings = world.phones[1].device.session_settings().expect("adopted");
     assert_eq!((joiner_settings.settings_epoch, joiner_settings.periodic_round_interval_ms), (2, 6_000));
-    assert_eq!(joiner_settings.stage1_mode, FieldStage1Mode::Drone);
+    assert_eq!(joiner_settings.reportable_sound_categories, vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone]);
+    assert_eq!(joiner_settings.stage1_modes, vec![FieldStage1Mode::Birds, FieldStage1Mode::LowBand]);
     assert!(joiner_settings.locally_missing_classifier_model_ids.is_empty());
-    let error = world.phones[1].device.update_session_settings(host_tuning(), FieldStage1Mode::Birds, Vec::new());
+    let error = world.phones[1].device.update_session_settings(host_tuning(), vec![FieldReportableSoundCategory::Birds], Vec::new());
     assert!(error.is_err(), "a joiner cannot publish");
 }
 
