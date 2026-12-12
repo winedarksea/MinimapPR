@@ -253,6 +253,10 @@ class NodeRegistry:
         override = self._overrides.get(node_id)
         return override is not None and (override.position_m is not None or override.position_geo is not None)
 
+    def operator_overrides_for(self, node_id: str) -> NodeOverrides | None:
+        """The node's current operator overrides (no I/O; swapped whole, so a read is consistent)."""
+        return self._overrides.get(node_id)
+
     async def set_node_unplaced(self, node_id: str, unplaced: bool) -> None:
         async with self._lock:
             if unplaced:

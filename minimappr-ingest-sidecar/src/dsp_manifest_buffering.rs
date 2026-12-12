@@ -1,6 +1,7 @@
 //! Manifest ingest: decode, geometry/clock resolution and buffer append.
 
 use super::*;
+use crate::dsp_geometry_config::array_overrides::apply_sensor_polarity;
 use minimappr_core::localization_sensor_entry::SolveBufferScope;
 
 impl DspWorker {
@@ -81,6 +82,12 @@ impl DspWorker {
             },
             &mut state.site_geometry,
         );
+        // Read under the same lock as routing, so the flip and the geometry
+        // come from one push.
+        let polarity_signs = state
+            .site_geometry
+            .sensor_polarity_signs(stream_key_node_id(&stream_key), channel_count)
+            .map(<[i8]>::to_vec);
         drop(state);
         let route = routing.route;
         if route.layout.buffer_scope != SolveBufferScope::NodeLocal {
@@ -104,6 +111,12 @@ impl DspWorker {
         let mut manifest_for_final_segment = Some(manifest);
         let mut owned_segments = Vec::with_capacity(segment_count);
         for (segment_index, mut decoded) in decoded_segments.into_iter().enumerate() {
+            // Operator polarity override, before preprocessing, buffers and the
+            // raw_audio_frame Python receives (Python ingest flips at the same
+            // point: core/ingest.py).
+            if let Some(signs) = &polarity_signs {
+                apply_sensor_polarity(&mut decoded.channels, signs);
+            }
             {
                 let node_id_key = stream_key.split("__").next().unwrap_or(&stream_key);
                 let st = self.state.read().await;

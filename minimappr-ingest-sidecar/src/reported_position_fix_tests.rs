@@ -66,6 +66,8 @@ fn placement(
         placement_source,
         body_to_world_quaternion_wxyz: orientation,
         operator_orientation_override,
+        sensor_offsets_m: None,
+        sensor_polarity: None,
     }
 }
 

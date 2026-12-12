@@ -2454,6 +2454,7 @@ mod tests {
                 lag_seconds: 0.0,
                 confidence: 1.0,
                 peak_value: 1.0,
+                negative_to_positive_peak_ratio: None,
             },
         };
 
