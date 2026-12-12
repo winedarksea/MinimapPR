@@ -66,9 +66,10 @@ private fun FieldSessionPicture.gatedPositions(islandEntities: List<FieldPicture
     val transform = frame.enuToScene ?: return emptyList()
     val limitM = inputs.screenConfiguration.positionMaximumRelativeHorizontalOneSigmaRadiusMeters
     return islandEntities.mapNotNull { entity ->
-        val east = entity.eastM ?: return@mapNotNull null
-        val north = entity.northM ?: return@mapNotNull null
-        val sigmaM = inputs.entityPositionUncertainty.relativeHorizontalSigmaMeters(entity) ?: return@mapNotNull null
+        // Non-finite values are unknown: a NaN σ would pass `sigmaM > limitM` and pin.
+        val east = entity.eastM?.takeIf { it.isFinite() } ?: return@mapNotNull null
+        val north = entity.northM?.takeIf { it.isFinite() } ?: return@mapNotNull null
+        val sigmaM = inputs.entityPositionUncertainty.relativeHorizontalSigmaMeters(entity)?.takeIf { it.isFinite() } ?: return@mapNotNull null
         if (sigmaM > limitM) return@mapNotNull null
         LiveScenePosition(
             shapeId = LiveShapeId.BirdEntity(entity.birdEntityId),
@@ -87,7 +88,7 @@ private fun FieldSessionPicture.entityDirections(entities: List<FieldPictureEnti
     val transform = frame.enuToScene ?: return emptyList()
     return entities.mapNotNull { entity ->
         val fromPhone = entity.bearingFromNodeId?.let(frame::phone) ?: return@mapNotNull null
-        val azimuth = entity.bearingAzimuthRad ?: return@mapNotNull null
+        val azimuth = entity.bearingAzimuthRad?.takeIf { it.isFinite() } ?: return@mapNotNull null
         LiveSceneDirection(
             shapeId = LiveShapeId.BirdEntity(entity.birdEntityId),
             soundKey = entity.soundKey(),

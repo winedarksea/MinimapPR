@@ -40,9 +40,10 @@ internal data class LiveSceneFrame(
     fun phone(nodeId: UInt): LiveScenePhone? = phones.firstOrNull { it.nodeId == nodeId }
 }
 
+/** Placed only with finite east and north: a NaN layout coordinate is unplaced, not drawn (it would poison the view fit). */
 private fun FieldPictureNode.eastNorth(): Pair<Double, Double>? {
-    val east = eastM ?: return null
-    val north = northM ?: return null
+    val east = eastM?.takeIf { it.isFinite() } ?: return null
+    val north = northM?.takeIf { it.isFinite() } ?: return null
     return east to north
 }
 
@@ -67,7 +68,7 @@ private fun FieldSessionPicture.solvedLayoutFrame(): LiveSceneFrame? {
     val transform = LiveSceneEnuTransform(selfEast, selfNorth, -atan2(partnerNorth - selfNorth, partnerEast - selfEast))
     val phones = placedNodes.mapNotNull { node ->
         node.eastNorth()?.let { (east, north) ->
-            LiveScenePhone(node.nodeId, phoneName(node.nodeId), node.nodeId == ownNodeId, transform.point(east, north), node.horizontalSigmaM)
+            LiveScenePhone(node.nodeId, phoneName(node.nodeId), node.nodeId == ownNodeId, transform.point(east, north), node.horizontalSigmaM?.takeIf { it.isFinite() })
         }
     }
     return LiveSceneFrame(LiveSceneFrameKind.SOLVED_LAYOUT, phones, islandId, transform)
@@ -75,7 +76,7 @@ private fun FieldSessionPicture.solvedLayoutFrame(): LiveSceneFrame? {
 
 private fun FieldSessionPicture.synthesizedPairFrame(sync: FieldSyncStatus?): LiveSceneFrame? {
     val (partnerId, baselineM) = rangedPartnerOfThisPhone(sync) ?: return null
-    if (baselineM <= 0.0) return null
+    if (!baselineM.isFinite() || baselineM <= 0.0) return null
     val phones = listOf(
         LiveScenePhone(ownNodeId, phoneName(ownNodeId), isSelf = true, LiveScenePoint(0.0, 0.0), horizontalUncertaintyMeters = null),
         LiveScenePhone(partnerId, phoneName(partnerId), isSelf = false, LiveScenePoint(baselineM, 0.0), horizontalUncertaintyMeters = null),

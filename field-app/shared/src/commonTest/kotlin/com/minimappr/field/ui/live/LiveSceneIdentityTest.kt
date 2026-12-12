@@ -154,4 +154,26 @@ class LiveSceneIdentityTest {
         assertEquals(null, fallback.shapeId)
         assertEquals("heard nearby · 5 s ago", fallback.text())
     }
+
+    @Test
+    fun nonFiniteCoordinatesAreUnplacedNotACrash() {
+        // A NaN layout coordinate on a member: that phone is unplaced; the rest of the frame still draws.
+        val nanPhone = triangle(emptyList()).let { it.copy(nodes = it.nodes + node(unplacedId, false, Double.NaN, 0.0)) }
+        val scene = sceneOf(nanPhone)
+        assertEquals(LiveSceneFrameKind.SOLVED_LAYOUT, scene.frameKind)
+        assertEquals(listOf(selfId, partnerId, thirdId), scene.phones.map { it.nodeId })
+        assertTrue(scene.viewHalfExtentMeters.isFinite())
+        // A NaN north on this phone: no solved layout to draw in (falls to a pair or this phone alone).
+        val nanSelf = triangle(emptyList()).let { p -> p.copy(nodes = p.nodes.map { if (it.nodeId == selfId) it.copy(northM = Double.NaN) else it }) }
+        assertTrue(sceneOf(nanSelf).viewHalfExtentMeters.isFinite())
+        // Entities with NaN position, σ or azimuth are neither pinned nor fanned.
+        val entities = listOf(
+            entity(1u, east = Double.NaN, north = 3.0, relativeSigmaM = 0.5),
+            entity(2u, east = 2.0, north = 3.0, relativeSigmaM = Double.NaN),
+            entity(3u, east = null, north = null, bearingFrom = selfId, azimuthRad = Double.NaN, bearingSigmaRad = 0.1),
+        )
+        val entityScene = sceneOf(triangle(entities))
+        assertTrue(entityScene.positions.isEmpty())
+        assertTrue(entityScene.directions.isEmpty())
+    }
 }
