@@ -42,12 +42,13 @@ async def _registry_with_unplaced_neighbour() -> NodeRegistry:
 
 
 def _fake_fusion(registry: NodeRegistry) -> SimpleNamespace:
-    buffer = SimpleNamespace(get_synchronized_window=_zeros_window)
+    buffer = SimpleNamespace(get_synchronized_window_with_coverage=_zeros_window)
     return make_onset_stage_fake_fusion(settings=Settings(), registry=registry, buffer=buffer)
 
 
 async def _zeros_window(*, sensor_ids, center_time_ns, window_seconds, sample_rate_hz):
-    return {sid: np.zeros(int(window_seconds * sample_rate_hz)) for sid in sensor_ids}
+    size = int(window_seconds * sample_rate_hz)
+    return {sid: np.zeros(size) for sid in sensor_ids}, {sid: np.ones(size, dtype=bool) for sid in sensor_ids}
 
 
 @pytest.mark.parametrize(

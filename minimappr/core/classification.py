@@ -109,6 +109,9 @@ class ClassifiedResult:
 
     # Set True when the backend raised an exception (degraded to unknown)
     backend_failed: bool = False
+    # Lost packets concealed for listening (snippets), as the sidecar's listenable
+    # windows; None when the classified signal itself is what gets stored.
+    listening_signal: np.ndarray | None = None
 
 
 @dataclass(slots=True)

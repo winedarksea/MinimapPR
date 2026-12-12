@@ -132,7 +132,41 @@ async def _extract_from_capture_buffer(
         )
         return audio.samples, audio.sample_rate_hz, audio.diagnostics["capture_buffer"]
     if record.use_python_ingest and multi_sensor_buffer is not None:
-        return await multi_sensor_buffer.extract_range(record.channel_sensor_ids, start_ns, end_ns)
+        return await _extract_from_live_buffer(multi_sensor_buffer, record.channel_sensor_ids, start_ns, end_ns)
     raise RuntimeError(
         "IAMF capture requires the dedicated recording buffer or a raw store; Rust raw journal extraction is disabled"
     )
+
+
+async def _extract_from_live_buffer(
+    multi_sensor_buffer: Any,
+    channel_sensor_ids: list[str],
+    start_ns: int,
+    end_ns: int,
+    gap_crossfade_config: GapCrossfadeConfig = DEFAULT_RAW_STORE_AUDIO_READ_CONFIG.gap_crossfade,
+) -> tuple[NDArray[np.float32], int, dict]:
+    """The Python-ingest live buffer, gap-faded like the capture-buffer branch so
+    the ambisonics bed does not hard-cut at lost packets either."""
+    channels, sample_rate_hz, sync_diag, coverage = await multi_sensor_buffer.extract_range_with_coverage(
+        channel_sensor_ids, start_ns, end_ns
+    )
+    coverage = np.atleast_2d(coverage)
+    # A capsule with no audio anywhere in the window stays a zero channel (as before
+    # the fades) and is reported; letting its all-False row into the joint mask would
+    # silence the whole bed.
+    present_rows = coverage.any(axis=1)
+    sync_diag["absent_channel_sensor_ids"] = [
+        sensor_id for sensor_id, present in zip(channel_sensor_ids, present_rows, strict=True) if not present
+    ]
+    if not present_rows.any():
+        return np.asarray(channels, dtype=np.float32), sample_rate_hz, sync_diag
+    # One mask for the present channels, as the capture buffer reports it: the bed
+    # is faded wherever any present capsule is missing, so the B-format stays consistent.
+    present_channels_covered = np.logical_and.reduce(coverage[present_rows], axis=0)
+    samples = await asyncio.to_thread(
+        apply_gap_crossfades,
+        np.asarray(channels, dtype=np.float32),
+        present_channels_covered,
+        gap_crossfade_config.fade_samples(int(sample_rate_hz)),
+    )
+    return samples, sample_rate_hz, sync_diag

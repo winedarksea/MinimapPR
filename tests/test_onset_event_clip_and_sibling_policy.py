@@ -127,12 +127,16 @@ class _RecordingBuffer:
     async def snapshot_state(self, sensor_ids):
         return [{"sensor_id": s, "present": True, "start_time_ns": 0, "end_time_ns": 10**15} for s in sensor_ids]
 
-    async def get_synchronized_window(self, *, sensor_ids, center_time_ns, window_seconds, sample_rate_hz):
-        return {sid: np.zeros(int(window_seconds * sample_rate_hz)) for sid in sensor_ids}
+    async def get_synchronized_window_with_coverage(self, *, sensor_ids, center_time_ns, window_seconds, sample_rate_hz):
+        size = int(window_seconds * sample_rate_hz)
+        return {sid: np.zeros(size) for sid in sensor_ids}, {sid: np.ones(size, dtype=bool) for sid in sensor_ids}
 
-    async def get_synchronized_window_ending_at(self, *, sensor_ids, end_time_ns, window_seconds, sample_rate_hz):
+    async def get_synchronized_window_ending_at_with_coverage(
+        self, *, sensor_ids, end_time_ns, window_seconds, sample_rate_hz
+    ):
         self.ending_at_requests.append((tuple(sensor_ids), end_time_ns, window_seconds))
-        return {sid: np.zeros(int(window_seconds * sample_rate_hz)) for sid in sensor_ids}
+        size = int(window_seconds * sample_rate_hz)
+        return {sid: (np.zeros(size), np.ones(size, dtype=bool)) for sid in sensor_ids}
 
 
 def _sensor_layout():

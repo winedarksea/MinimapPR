@@ -21,7 +21,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, model_validator
 from fastapi.encoders import jsonable_encoder
@@ -154,9 +153,8 @@ from minimappr.core.ambisonics import (
     wav_multichannel_bytes,
 )
 from minimappr.core.audio_buffer import MultiSensorBuffer
-from minimappr.audio_processing.levels import apply_level_profile
-from minimappr.audio_processing.profiles import LISTENING_PROFILE_NAME, load_audio_processing_configuration
 from minimappr.audio_processing.wav_serving import listening_wav_bytes, level_report_headers
+from minimappr.api.node_recent_audio import render_recent_node_audio
 from minimappr.core.auth import extract_federation_token
 from minimappr.core.ble_multilateration import estimate_ble_device_position
 from minimappr.core.ble_observations import BleObservationStore
@@ -264,7 +262,7 @@ from minimappr.training_dataset import (
     materialize_training_example,
 )
 from minimappr.storage.db import Storage
-from minimappr.utils.audio import mono_mix, read_wav_mono
+from minimappr.utils.audio import read_wav_mono
 
 
 logger = logging.getLogger(__name__)
@@ -5758,102 +5756,59 @@ async def get_recent_node_audio(
         raise HTTPException(status_code=404, detail="Node has no live sensors available for audio debug")
 
     sensor_ids = [descriptor.sensor_id for descriptor in sensor_descriptors]
-    recent = await state.audio_buffer.get_recent_window_for_sensors(
+    recent = await state.audio_buffer.get_recent_window_with_coverage_for_sensors(
         sensor_ids=sensor_ids,
         window_seconds=float(seconds),
     )
     if recent is None:
         raise HTTPException(status_code=404, detail="No recent audio available for node")
 
-    windows, sample_rate_hz, latest_sample_time_ns = recent
+    windows, coverage, sample_rate_hz, latest_sample_time_ns = recent
     age_seconds = max(0.0, (time.time_ns() - latest_sample_time_ns) / 1_000_000_000.0)
     if age_seconds > settings.node_degraded_after_seconds:
         raise HTTPException(status_code=404, detail="No recent audio available for node")
 
-    ordered_descriptors = sorted(sensor_descriptors, key=lambda descriptor: descriptor.channel_index)
-    raw_channels: list[np.ndarray] = [
-        windows[d.sensor_id]
-        for d in ordered_descriptors
+    ordered_sensor_ids = [
+        d.sensor_id
+        for d in sorted(sensor_descriptors, key=lambda descriptor: descriptor.channel_index)
         if d.sensor_id in windows
     ]
-    if not raw_channels:
+    if not ordered_sensor_ids or min(windows[sid].size for sid in ordered_sensor_ids) <= 0:
         raise HTTPException(status_code=404, detail="No recent audio available for node")
 
-    common_samples = min(ch.size for ch in raw_channels)
-    if common_samples <= 0:
-        raise HTTPException(status_code=404, detail="No recent audio available for node")
-
-    _channel = channel
-    _render = render
-    _sample_rate_hz = sample_rate_hz
-    _node_id = node_id
-    _level = level
-
-    # numpy stacking and WAV encoding are CPU-bound; run them off the event loop.
-    def _encode_audio():
-        channels_first = np.vstack([ch[-common_samples:] for ch in raw_channels])
-        if _channel is not None:
-            if _channel >= channels_first.shape[0]:
-                return None, None, None, None, None
-            r_mode = "single_channel"
-            rendered = channels_first[_channel : _channel + 1]
-            sel_ch = str(_channel)
-        elif _render == "multichannel":
-            r_mode = "multichannel"
-            rendered = channels_first
-            sel_ch = "all"
-        elif _render == "mix":
-            r_mode = "mix"
-            rendered = mono_mix(channels_first)[None, :]
-            sel_ch = "mix"
-        elif channels_first.shape[0] > 2:
-            # Blindly summing a compact array's raw channels adds comb filtering to
-            # listen-check audio. Default multichannel arrays to ch0 unless the
-            # caller explicitly requests a mix or multichannel WAV.
-            r_mode = "auto_first_channel"
-            rendered = channels_first[0:1]
-            sel_ch = "0"
-        else:
-            r_mode = "auto_mix"
-            rendered = mono_mix(channels_first)[None, :]
-            sel_ch = "mix"
-        report = None
-        if _level == "listening":
-            profile = load_audio_processing_configuration(
-                settings.audio_processing_config_path
-            ).profile(LISTENING_PROFILE_NAME)
-            rendered, report = apply_level_profile(rendered, profile)
-        return (
-            wav_multichannel_bytes(rendered, sample_rate_hz=_sample_rate_hz),
-            r_mode,
-            sel_ch,
-            len(raw_channels),
-            report,
-        )
-
-    wav_bytes, render_mode, selected_channel, n_channels, level_report = await asyncio.to_thread(_encode_audio)
-
-    if wav_bytes is None:
+    # numpy stacking, concealment and WAV encoding are CPU-bound; run them off the event loop.
+    rendered = await asyncio.to_thread(
+        render_recent_node_audio,
+        channel_windows=[windows[sid] for sid in ordered_sensor_ids],
+        channel_coverage=[coverage[sid] for sid in ordered_sensor_ids],
+        sample_rate_hz=sample_rate_hz,
+        channel=channel,
+        render=render,
+        level=level,
+        audio_processing_config_path=settings.audio_processing_config_path,
+    )
+    if rendered is None:
         raise HTTPException(status_code=404, detail="Requested audio channel is unavailable for node")
 
     level_headers = (
-        level_report_headers(level_report)
-        if level_report is not None
+        level_report_headers(rendered.level_report)
+        if rendered.level_report is not None
         else {"X-Minimappr-Audio-Level-Profile": "canonical"}
     )
     return Response(
-        content=wav_bytes,
+        content=rendered.wav_bytes,
         media_type="audio/wav",
         headers={
-            "Content-Disposition": f'inline; filename="{_node_id}_recent_{_level}.wav"',
+            "Content-Disposition": f'inline; filename="{node_id}_recent_{level}.wav"',
             **level_headers,
-            "X-Minimappr-Node-Id": _node_id,
-            "X-Minimappr-Sample-Rate": str(_sample_rate_hz),
-            "X-Minimappr-Source-Channels": str(n_channels),
-            "X-Minimappr-Rendered-Channel": selected_channel,
-            "X-Minimappr-Render-Mode": render_mode,
-            "X-Minimappr-Clip-Seconds": f"{common_samples / float(_sample_rate_hz):.3f}",
+            "X-Minimappr-Node-Id": node_id,
+            "X-Minimappr-Sample-Rate": str(sample_rate_hz),
+            "X-Minimappr-Source-Channels": str(rendered.source_channel_count),
+            "X-Minimappr-Rendered-Channel": rendered.selected_channel,
+            "X-Minimappr-Render-Mode": rendered.render_mode,
+            "X-Minimappr-Clip-Seconds": f"{rendered.clip_sample_count / float(sample_rate_hz):.3f}",
             "X-Minimappr-Audio-Age-Seconds": f"{age_seconds:.3f}",
+            "X-Minimappr-Concealed-Gap-Samples": str(rendered.concealed_sample_count),
         },
     )
 

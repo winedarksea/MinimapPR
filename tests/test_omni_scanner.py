@@ -32,16 +32,18 @@ class _StubRegistry:
 class _StubBuffer:
     """Returns a fixed window for any sensor set."""
 
-    def __init__(self, windows, sample_rate_hz=16000, end_ns=1_000):
+    def __init__(self, windows, sample_rate_hz=16000, end_ns=1_000, coverage=None):
         self._windows = windows
+        self._coverage = coverage or {}
         self._sr = sample_rate_hz
         self._end_ns = end_ns
 
-    async def get_recent_window_for_sensors(self, sensor_ids, window_seconds):
+    async def get_recent_window_with_coverage_for_sensors(self, sensor_ids, window_seconds):
         available = {sid: self._windows[sid] for sid in sensor_ids if sid in self._windows}
         if not available:
             return None
-        return available, self._sr, self._end_ns
+        coverage = {sid: self._coverage.get(sid, np.ones(len(window), dtype=bool)) for sid, window in available.items()}
+        return available, coverage, self._sr, self._end_ns
 
 
 class _StubClassifier:
@@ -305,3 +307,54 @@ async def test_unplaced_node_is_counted_not_silently_skipped():
 
     assert results == [] and classifier.calls == 0
     assert scanner.stats()["scans_skipped_node_position_missing"] == 1
+
+
+@pytest.mark.asyncio
+async def test_listening_audio_conceals_gaps_while_the_classifier_sees_zero_fill():
+    tone = (0.2 * np.sin(2 * np.pi * 300.0 * np.arange(16000) / 16000.0)).astype(np.float32)
+    gapped = tone.copy()
+    gapped[8000:8400] = 0.0  # a 25 ms lost packet, zero-filled as in the canonical buffer
+    coverage = np.ones(16000, dtype=bool)
+    coverage[8000:8400] = False
+
+    class _RecordingClassifier(_StubClassifier):
+        def classify(self, samples, sample_rate_hz):
+            self.seen = np.array(samples, copy=True)
+            return super().classify(samples, sample_rate_hz)
+
+    classifier = _RecordingClassifier()
+    results: list[OmniScanResult] = []
+    scanner = ContinuousOmniScanner(
+        settings=_Settings(),
+        classifier=classifier,
+        registry=_StubRegistry([_Runtime(_node(), ["node-a:ch0"])]),
+        buffer=_StubBuffer({"node-a:ch0": gapped}, coverage={"node-a:ch0": coverage}),
+        sink=lambda r: results.append(r) or _noop(),
+    )
+    await scanner.scan_once()
+
+    assert len(results) == 1
+    assert np.all(classifier.seen[8000:8400] == 0.0)
+    assert np.all(results[0].audio[8000:8400] == 0.0)
+    listening = results[0].listening_audio
+    # Micro-fade: the gap's first sample repeats its left neighbour, then fades to silence.
+    assert listening[8000] == pytest.approx(results[0].audio[7999], abs=1e-6)
+    assert listening[8399] == pytest.approx(results[0].audio[8400], abs=1e-6)
+    assert np.array_equal(listening[:8000], results[0].audio[:8000])
+    assert scanner.stats()["scans_listening_concealed"] == 1
+
+
+@pytest.mark.asyncio
+async def test_gap_free_window_reuses_the_classified_audio_for_listening():
+    loud = np.full(16000, 0.2, dtype=np.float32)
+    results: list[OmniScanResult] = []
+    scanner = ContinuousOmniScanner(
+        settings=_Settings(),
+        classifier=_StubClassifier(),
+        registry=_StubRegistry([_Runtime(_node(), ["node-a:ch0"])]),
+        buffer=_StubBuffer({"node-a:ch0": loud}),
+        sink=lambda r: results.append(r) or _noop(),
+    )
+    await scanner.scan_once()
+    assert results[0].listening_audio is results[0].audio
+    assert scanner.stats()["scans_listening_concealed"] == 0

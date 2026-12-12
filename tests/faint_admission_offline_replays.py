@@ -56,13 +56,14 @@ class _CaptureWindowBuffer:
         self._capture = capture
         self.scan_end_seconds = 0.0
 
-    async def get_recent_window_for_sensors(self, sensor_ids, window_seconds):
+    async def get_recent_window_with_coverage_for_sensors(self, sensor_ids, window_seconds):
         end = int(round(self.scan_end_seconds * SAMPLE_RATE_HZ))
         start = max(0, end - int(round(window_seconds * SAMPLE_RATE_HZ)))
         if end <= start:
             return None
         aligned = {sensor_id: self._capture[index, start:end] for index, sensor_id in enumerate(self._sensor_ids)}
-        return aligned, SAMPLE_RATE_HZ, int(self.scan_end_seconds * 1e9)
+        coverage = {sensor_id: np.ones(end - start, dtype=bool) for sensor_id in aligned}
+        return aligned, coverage, SAMPLE_RATE_HZ, int(self.scan_end_seconds * 1e9)
 
 
 class _SingleNodeRegistry:

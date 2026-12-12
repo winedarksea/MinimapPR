@@ -681,6 +681,10 @@ fn synthesize_micro_fade_gap(
 }
 
 #[cfg(test)]
+#[path = "sensor_stream_buffer_concealment_parity_tests.rs"]
+mod concealment_parity_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
