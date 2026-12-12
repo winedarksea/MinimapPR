@@ -16,6 +16,7 @@ recall, only that the harness saw every upload accepted.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -155,6 +156,9 @@ def test_faint_call_admission_sweep(monkeypatch, tmp_path: Path):
                     relative_enabled=candidate.relative_trigger_enabled,
                     short_block_enabled=candidate.short_block_enabled,
                     replay_seconds=NOISE_REPLAY_SECONDS,
+                    relative_trigger_config=replace(
+                        settings.relative_trigger_config(), median_channel_level=candidate.median_channel_level
+                    ),
                 )
             )
     scene = funnel_scene()

@@ -37,6 +37,20 @@ frame allowance (``mean_excess_db``) is deliberately not seeded: seeding it cut
 cold-start rain triggers (gate rain scene 600 -> 180/h) but halved the
 sidecar's fixes on a drone flying past right after start (Wave 2 review, 7 -> 3).
 
+Median-channel level (``trigger_noise_floor_median_channel_level_enabled``,
+default off): rain is a steady floor plus independent per-microphone drop
+clicks, so the strongest channel's frame RMS has a heavy upper tail (1 h
+replay: 99.99th percentile 12 dB over the 30th) that the mean-excess
+allowance underestimates, and the trigger fired 73/h against 20/h for the
+absolute gate alone. A real source reaches every microphone of a node, a
+click usually one, so the median channel keeps calls and drops clicks (tail
+7 dB; quiet floors are identical). With it on, the floor and frame decision
+follow ``frame_level_rms`` (the median channel) while the caller's absolute
+gate keeps the strongest channel; short blocks stay any-channel and learn
+their own allowance against that floor. Floor-only changes (slower fall,
+p30/p50 running floors) were measured and made rain worse
+(``docs/faint_call_admission_results.md``).
+
 O(1) per frame, no I/O, no per-frame allocation beyond Python floats: safe on
 the ingest hot path (``peak_short_block_rms`` is one O(N) numpy pass).
 Non-finite levels are ignored so one corrupt frame cannot poison a node's
@@ -122,10 +136,28 @@ def peak_short_block_rms(channels_first: np.ndarray, sample_rate_hz: float, bloc
     return math.sqrt(peak_mean_square)
 
 
+def median_channel_rms(channels_first: np.ndarray) -> float:
+    """RMS of the median channel (mean of the two middle mean squares for an
+    even count): one channel's transient cannot move it."""
+    if channels_first.ndim != 2:
+        raise ValueError("Expected channels-first array")
+    if channels_first.shape[0] == 0 or channels_first.shape[1] == 0:
+        return 0.0
+    return float(math.sqrt(float(np.median(np.mean(np.square(channels_first, dtype=np.float64), axis=1)))))
+
+
 class NoiseFloorRelativeTrigger:
     def __init__(self, config: RelativeTriggerConfig) -> None:
         self._config = config
         self._floor_by_node: OrderedDict[str, _NodeFloorState] = OrderedDict()
+
+    def frame_level_rms(self, channels_first: np.ndarray, strongest_channel_rms: float) -> float:
+        """The level this trigger's floor and frame decision follow: the
+        caller's strongest-channel ``trigger_rms`` unless the median-channel
+        level is configured (O(N), so call it off the event loop)."""
+        if not self._config.median_channel_level:
+            return strongest_channel_rms
+        return median_channel_rms(channels_first)
 
     def floor_rms(self, node_id: str) -> float | None:
         state = self._floor_by_node.get(node_id)

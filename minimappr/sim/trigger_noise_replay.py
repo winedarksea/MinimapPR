@@ -124,9 +124,10 @@ def replay_python_trigger_on_noise(
             frame = chunk[:, local_frame * frame_samples : (local_frame + 1) * frame_samples]
             decision_started = time.perf_counter()
             frame_energy = trigger_rms(frame)
+            relative_level = frame_energy if trigger is None else trigger.frame_level_rms(frame, frame_energy)
             block_rms = peak_short_block_rms(frame, sample_rate_hz, block_seconds) if measure_blocks else None
             observation = (
-                None if trigger is None else trigger.observe_with_decision("noise", frame_energy, frame_seconds, block_rms)
+                None if trigger is None else trigger.observe_with_decision("noise", relative_level, frame_seconds, block_rms)
             )
             relatively_loud = broadband_relatively_loud(
                 observation, relative_enabled=relative_enabled, short_block_or_enabled=short_block_enabled

@@ -263,6 +263,10 @@ def build_pipeline_graph(
                         suffix=" x mean excess",
                     )
                 )
+                if settings.trigger_noise_floor_median_channel_level_enabled:
+                    gate_params.append(
+                        _param("Relative level", "median channel", "trigger_noise_floor_median_channel_level_enabled")
+                    )
                 if settings.trigger_short_block_excess_enabled:
                     gate_params.append(
                         _param(

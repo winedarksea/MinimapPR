@@ -817,6 +817,9 @@ class RelativeTriggerConfig:
     warmup_seconds: float
     minimum_rms: float
     fluctuation_multiplier: float
+    # Track the median channel's frame level instead of the strongest channel's
+    # (rain-robust; see NoiseFloorRelativeTrigger.frame_level_rms).
+    median_channel_level: bool = False
 # --- end Field Mode W3-attribution ---
 
 
@@ -1589,6 +1592,11 @@ class Settings:
     # Raise the relative bar by this x the slow mean excess of non-triggering frames over the
     # floor, so gusty wind/rain peaks do not trigger every cooldown (0 = bare snr_db bar).
     trigger_noise_floor_fluctuation_multiplier: float = 1.5
+    # The relative trigger (floor and decision) follows the median channel's frame RMS
+    # instead of the strongest channel's: independent per-microphone transients (raindrop
+    # clicks) lift one channel, a real source lifts them all. The absolute trigger_rms gate
+    # keeps the strongest channel. Rain replay: 73/h -> 20/h (docs/faint_call_admission_results.md).
+    trigger_noise_floor_median_channel_level_enabled: bool = False
     # Relative trigger also judges each frame's loudest short block (OR), so a call
     # shorter than a frame is not diluted by the frame's quiet remainder.
     trigger_short_block_excess_enabled: bool = False
@@ -3619,6 +3627,9 @@ class Settings:
             trigger_noise_floor_fluctuation_multiplier=_env_float(
                 "MINIMAPPR_TRIGGER_NOISE_FLOOR_FLUCTUATION_MULTIPLIER", 1.5
             ),
+            trigger_noise_floor_median_channel_level_enabled=_env_bool(
+                "MINIMAPPR_TRIGGER_NOISE_FLOOR_MEDIAN_CHANNEL_LEVEL_ENABLED", False
+            ),
             trigger_short_block_excess_enabled=_env_bool("MINIMAPPR_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED", False),
             trigger_short_block_seconds=_env_float(
                 "MINIMAPPR_TRIGGER_SHORT_BLOCK_SECONDS", overhaul_defaults.DEFAULT_TRIGGER_SHORT_BLOCK_SECONDS
@@ -4560,6 +4571,7 @@ class Settings:
             warmup_seconds=self.trigger_noise_floor_warmup_seconds,
             minimum_rms=self.trigger_noise_floor_minimum_rms,
             fluctuation_multiplier=self.trigger_noise_floor_fluctuation_multiplier,
+            median_channel_level=self.trigger_noise_floor_median_channel_level_enabled,
         )
     # --- end Field Mode W3-attribution ---
 

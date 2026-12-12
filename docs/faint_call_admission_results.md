@@ -7,11 +7,55 @@ Review item F (faint-call admission). This is a measurement only: every default 
 | setting | today | recommended | why |
 |---|---|---|---|
 | `trigger_noise_floor_relative_enabled` (direct ingest) | off | **on** | Quiet site: admission goes from 0% to 69% of calls with no false triggers. In rain it costs the same 77/h steady false triggers that the sidecar already runs with by default. This also gives both backends the same semantics. **Wave 4: held off.** A 1 h offline replay gives steady rain false triggers of 20/h with it off and 73/h with it on, plus 6 in the first 30 s. The 161/h app figure is 2 triggers in 45 s of exposure. |
+| `trigger_noise_floor_median_channel_level_enabled` (direct ingest, C9) | off | **on together with the relative trigger** | The relative trigger follows the median channel's frame RMS instead of the strongest channel's. Rain false triggers fall to the absolute gate's own rate, and quiet admission is unchanged. It does nothing while the relative trigger is off. See "C9: rain-robust relative trigger" below. |
 | `trigger_short_block_excess_enabled` / `localization_trigger_short_block_excess_enabled` | off | **on, after a warm-up fix** | Sidecar, quiet site: admitted rises from 50% to 73% and solved from 46% to 65%. Chips admitted go from 1/8 to 6/8, and straddling chips from 0/4 to 3/4. Steady false triggers rise only 77 to 83/h in rain. The catch is startup: the block fluctuation term starts at 0 dB and converges on a 20 s time constant, so rain produces a burst (19 vs 6 false triggers in the first 30 s). Seed or warm up `mean_short_block_excess_db` before turning it on. |
 | `omni_scan_clearest_channel_gate_enabled` | off | **off** | No call was classified in either mode at any scan phase. The binding limit is the absolute `omni_scan_min_rms = 0.001` over a 21 s window, not the channel mean. The clearest channel is only about 3 dB above the mean. A gate relative to the floor is the follow-up worth measuring. |
 | `omni_scan_noise_floor_relative_enabled` | off | **on (done, wave 4)** | Calls classified go from 0/26 to 15-20/26 per scan phase on both quiet and rain, which is every call a 21 s scan window fully contains. Scans passing with no call: 0. Over 30 min of rain-only noise, 22 scans/h pass, and the real omni chain labels every one `unknown` at confidence 0, so it costs classifier CPU but adds no false detections. Until wave 4 the sweep replay never passed this gate's config to the scanner, so its 0/26 measured only the absolute gate. |
 
 Compute cost of the short-block candidate is about 1.5x the trigger decision. Python: 22 to 34 µs per 4 x 960 frame. Rust: 4.0 to 8.5 µs (`cargo test --release -p minimappr-core short_block_cost -- --ignored --nocapture`, measured at load average ~20). Either way it is negligible beside the sidecar's 350-500 CPU s per 2-minute run.
+
+## C9: rain-robust relative trigger (2026-12-12)
+
+**Why rain triggers.** Rain is a steady floor plus about 150 independent drop clicks/s on each microphone. The strongest channel's 20 ms frame RMS therefore has a heavy upper tail. Over 1 h of rain, its 99.99th percentile sits 12.4 dB above its 30th percentile. The bar is `snr_db` (8 dB) plus 1.5 x the mean excess, and a mean underestimates that tail. The median channel's tail is only 7.2 dB at the same percentile. On the quiet background, every level statistic tested spreads less than 0.6 dB.
+
+**What was tried.** Offline proxy: the Python trigger decision (absolute OR relative, 0.8 s cooldown) per frame on the sweep capture, scoring admission the way `score_call` does, plus a 1 h replay of rain noise. This proxy reproduces the full-app numbers for `current` and `off`.
+
+| variant (relative trigger on unless noted) | quiet admission | rain admission | rain false/h (1 h, steady) | rain startup false (first 30 s) |
+|---|---|---|---|---|
+| off (absolute gate only, today's default) | 0% | 46% | 20.2 | 0 |
+| current (strongest channel, one-pole 20 s rise / 0.5 s fall) | 69% | 65% | 72.6 | 6 |
+| current + frame allowance seeded during warm-up | 69% | 58% | 71.6 | 1 |
+| fall 2 s (slower release) | 69% | 58% | 90.8 | 5 |
+| fall 5 s | 69% | 58% | 101.8 | 3 |
+| p30 of the last 10 s as floor | 69% | 58% | 102.9 | 3 |
+| p50 of the last 10 s as floor | 69% | 58% | 89.7 | 1 |
+| 1 ms block median per channel, median over channels | 62% | 88% | 20.2 | 0 |
+| top-quartile 1 ms blocks trimmed, median over channels | 58% | 88% | 20.2 | 0 |
+| top-quartile 1 ms blocks trimmed, strongest channel | 58% | 88% | 30.3 | 2 |
+| second-strongest channel | 69% | 77% | 21.2 | 1 |
+| weakest channel | 69% | 96% | 21.2 | 1 |
+| **median channel** | **69%** | **85%** | **20.2** | **1** |
+| median channel, allowance seeded | 69% | 77% | 20.2 | 0 |
+| median channel, `snr_db` 6 | 88% | 100% | 31.3 | 6 |
+
+Changing only the floor tracker (slower release, percentile floors) makes rain worse. A higher floor shrinks the mean excess, so the bar drops while the tail stays. The fix that works is the level statistic, not the floor. A real source reaches every microphone of a node, while a click usually reaches one, so the median channel keeps calls and drops clicks. The weakest channel admits more in rain but would discard a call that one blocked or dead microphone misses. Block-median and trimmed levels lose chips at the quiet site. On three more rain seeds (1 h each), the median channel adds 0-1/h over the absolute gate (24.2 vs 23.2, 19.2 vs 19.2, 16.1 vs 16.1), against +30-42/h for the strongest channel.
+
+**Full-app sweep** (`MINIMAPPR_ENABLE_FAINT_ADMISSION_SWEEP=1`, new candidate `direct_relative_median_channel`; 38 min 55 s at load 15-55 from other worktrees):
+
+| candidate | background | admitted | solved | classified | stored localized | false trig/h (app) | offline steady false/h (20 min) | offline startup false |
+|---|---|---|---|---|---|---|---|---|
+| direct_default | quiet | 0% | 0% | 0% | 0% | 0 | 0 | 0 |
+| direct_relative | quiet | 69% | 65% | 69% | 69% | 0 | 0 | 0 |
+| direct_relative_median_channel | quiet | 69% | 65% | 69% | 69% | 0 | 0 | 0 |
+| direct_default | rain | 46% | 46% | 46% | 46% | 81 (1 in 45 s) | 28 | 0 |
+| direct_relative | rain | 65% | 62% | 65% | 65% | 161 (2 in 45 s) | 77 | 6 |
+| direct_relative_median_channel | rain | **85%** | **81%** | 85% | 85% | 81 (1 in 45 s) | **28** | 1 |
+
+(Solved for direct ingest is 62-65% in this run, against 4-12% in the 2026-11-26 run below, because solver fixes landed in between. The sidecar rows of this run are in the sweep's own markdown output.)
+
+**Decision: `trigger_noise_floor_relative_enabled` stays off; the median-channel level ships default-off.** Admission and rain both pass the bar: quiet holds at 69%, and rain false triggers equal the absolute gate's own rate. `tests/test_onset_attribution_scenarios.py::test_single_tetra_overlap_labels_both_birds` still fails with the relative trigger on, with or without the median channel. Recall is 0.5 and label accuracy 0.75, because the first robin call is lost. This failure has nothing to do with rain or the floor. In that scene the calls are loud (65 dB over a 30 dB ambient). The relative trigger fires on the robin's first 43 ms frame (-52 dB, just under the scene's `trigger_rms` 0.003), one frame before the absolute gate would. The trigger and attribution windows then sit one frame earlier, and the first robin call drops out of the reporting window. Fixing that is a matter for onset attribution and window placement, and the earlier trigger is correct behaviour. Once that is solved, both flags can flip together.
+
+**Sidecar.** The sidecar's relative trigger (`dsp_localization_trigger.rs` `observe_node_frame`) also takes the strongest channel's RMS, and it runs at 77/h in rain. The same median-channel level would likely cut its rain rate the same way. Port it (with a parity golden) when the Python flag flips. The floor and decision math are unchanged, so the existing parity goldens still hold, and only the caller's level input differs.
 
 ## Results
 
