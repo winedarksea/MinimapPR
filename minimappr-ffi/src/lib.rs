@@ -19,6 +19,8 @@
 //! - [`mesh_device_session_settings`] / [`classifier_chain_ffi`] /
 //!   [`mesh_tuning_limits`]: host-chosen session settings on the wire, the
 //!   phone classifier chain and tuning validation (v6).
+//! - [`mesh_device_motion`]: motion state (Still/Walking/Handling) and the
+//!   sensor frames each clip carries (v8).
 //!
 //! Field messages cross the boundary only as encoded frames (`Vec<u8>`), so
 //! the message enum never has to be mirrored in UniFFI types.
@@ -33,6 +35,7 @@ pub mod lan_envelope;
 pub mod mesh_device;
 pub mod classifier_chain_ffi;
 pub mod mesh_device_classification;
+pub mod mesh_device_motion;
 mod mesh_device_chirp_runtime;
 pub mod mesh_device_session_region;
 pub mod mesh_device_session_settings;
@@ -76,7 +79,8 @@ pub use error::FieldFfiError;
 ///    `relative_horizontal_sigma_m` (1σ, no anchor term), node clock
 ///    health, `FieldSessionPicture.islands` (layout age, chirality, clock
 ///    model age), `report_classifier_model_load_failed`. Later additions of
-///    this review round stay within 8.
+///    this review round stay within 8: `report_motion` + `FieldMotionSample`
+///    (motion state and clip sensor frames).
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 8;
 
 /// Lets the shell verify the native library loaded and matches its bindings.

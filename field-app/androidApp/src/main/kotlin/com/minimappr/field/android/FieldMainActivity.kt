@@ -80,6 +80,16 @@ class FieldMainActivity : ComponentActivity() {
             listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         }
 
+    /** Step detector access is optional too: without it a walking phone reads as Handling, not Walking. Asked once. */
+    private var activityRecognitionRequested = false
+
+    private fun activityRecognitionToAsk(): List<String> =
+        if (activityRecognitionRequested || checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED) {
+            emptyList()
+        } else {
+            listOf(Manifest.permission.ACTIVITY_RECOGNITION)
+        }
+
     private val requiredRuntimePermissions: Array<String> get() = buildList {
         add(Manifest.permission.RECORD_AUDIO)
         add(Manifest.permission.POST_NOTIFICATIONS)
@@ -231,12 +241,15 @@ class FieldMainActivity : ComponentActivity() {
         val recordAudioGranted = Manifest.permission.RECORD_AUDIO !in missing
         // Chirp lab has no use for location.
         val locationToAsk = if (!askForLocation || request is FieldLaunchRequest.ChirpLab) emptyList() else locationPermissionsToAsk()
-        if (recordAudioGranted && locationToAsk.isEmpty() && (missing.isEmpty() || request !is FieldLaunchRequest.Session)) {
+        val motionToAsk = if (request is FieldLaunchRequest.ChirpLab) emptyList() else activityRecognitionToAsk()
+        val optionalToAsk = locationToAsk + motionToAsk
+        if (recordAudioGranted && optionalToAsk.isEmpty() && (missing.isEmpty() || request !is FieldLaunchRequest.Session)) {
             startService(request)
         } else {
             pendingLaunch = request
             if (locationToAsk.isNotEmpty()) locationPermissionRequested = true
-            permissionRequest.launch((missing + locationToAsk).toTypedArray())
+            if (motionToAsk.isNotEmpty()) activityRecognitionRequested = true
+            permissionRequest.launch((missing + optionalToAsk).toTypedArray())
         }
     }
 

@@ -170,7 +170,8 @@ impl ScenarioRun {
             self.devices[device].reported_link_up = Some(link_up);
             self.deliver_node_input(device, NodeInput::TransportLinkChanged { link_up });
         }
-        let motion = if self.world.is_walking(device, self.now_s) { MotionState::Walking } else { MotionState::Still };
+        let walking = self.world.devices[device].spec.reports_motion && self.world.is_walking(device, self.now_s);
+        let motion = if walking { MotionState::Walking } else { MotionState::Still };
         if self.devices[device].reported_motion != Some(motion) {
             self.devices[device].reported_motion = Some(motion);
             self.deliver_node_status(device, DeviceStatusChange::Motion(motion));

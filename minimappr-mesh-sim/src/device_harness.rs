@@ -162,7 +162,7 @@ impl NodeAudioWindowSource for DeviceAudioView<'_> {
         let config = &self.world.config;
         let mut sensor_frames = Vec::new();
         let mut frame_time = start_s;
-        while frame_time <= end_s {
+        while truth.spec.reports_motion && frame_time <= end_s {
             let acceleration = if self.world.is_walking(self.device, frame_time) {
                 config.walking_linear_acceleration_m_per_s2
             } else {
