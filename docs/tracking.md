@@ -87,8 +87,17 @@ label of `unknown` keeps the track's current dynamics. `unknown` can't be config
 The mapping replaces the old `tracking_perched_filter_enabled` and
 `tracking_perched_label_categories` flags. It is PATCHable, and a change takes effect on restart.
 Rust mirrors the enum and defaults in `minimappr-core/src/wildlife_tracking/tracking_mode.rs`,
-checked by `tests/test_wildlife_tracking_cross_language_parity.py`. The Rust perched tracker does
-not read the mode yet; it always runs the `stationary_hold` path.
+checked by `tests/test_wildlife_tracking_cross_language_parity.py`. The Rust perched tracker
+(`PerchedTrackerConfig::with_wildlife_category_settings`) runs the wildlife category's mode
+(`stationary_hold`, `continuous_motion` with a port of the Python constant-velocity Kalman filter,
+or `none`) and the per-category fix-pair gate (`association_fix_pair_gate_by_category`). Only the
+oracles read those settings, so parity is pinned for non-default settings there. **Production
+gets the shipped defaults only.** The field-mode mesh host builds `EntityTrackingConfig` from
+`MeshConfig::default()`; its one settings path, FFI `FieldMeshTuning`, carries no tracker keys. A
+server-side PATCH of these keys therefore never reaches a phone mesh. `minimappr-core`
+`mesh_host_tracker_runs_the_shipped_wildlife_settings` pins the host default to what the shipped
+settings resolve to. The ingest sidecar has no tracker: tracking runs in Python on both ingest
+paths.
 
 `entity_reporting_enabled` defaults to on.
 
@@ -203,15 +212,25 @@ Continuous-motion and hidden tracks still update at once, so the drone update-ga
 unaffected.
 
 **Event-only Rust solves** (`core/position_observation_event_solve_hold.py`,
-`position_observation_event_solve_hold_enabled`, default on). An event-only solve carries no
+`position_observation_event_solve_hold_enabled`, default **off**). An event-only solve carries no
 classification; its label comes from the render that covers it, which repeats its solve id and
 usually reaches the tracker after it (`LocalizedRenderHandoff.observe_event_solve`). Under the rule
-above such a fix is now held too. A render covers only the newest event solve in its span, so a
-later render from the same reporter in the same cluster settles every older held event solve it
-did not repeat: one with the same solve window and a new solve id (a fuller re-solve, which reaches
-the tracker itself) is dropped, and an older one is applied geometry-only at once. The
-`position_observation_held_fix_max_wait_seconds` deadline bounds the wait when no later render
-arrives. Measured on a perched robin with a Hermit Thrush event fix 3 m away whose covering render
+above such a fix is now held too. It leaves the hold in one of three ways:
+- Its covering render arrives (same solve id), and that render's classification resolves it.
+- A render from the same reporter and cluster arrives with the same solve window but a new solve
+  id. That is a fuller re-solve, which reaches the tracker itself, so the held fix is dropped.
+- The `position_observation_held_fix_max_wait_seconds` deadline passes, and the fix is applied
+  geometry-only.
+
+A newer window's render never releases an older held fix. With `fusion_worker_count` > 1, renders
+complete out of window order, so the older window's covering render can still arrive.
+The cost is why the hold ships off. A render covers only the newest event in its span, and the
+sidecar renders once per reporter per window minus overlap (28 s). So most event solves are never
+covered, and held, they wait out the 30 s deadline. Renders overlap (28 s interval, 30 s span)
+and complete out of order, so no earlier release is provably safe. With the hold on, the E6
+`drone_with_birds_calling` gate (`tests/test_continuous_source_tracking.py`) fails: robin 1 of 5
+updates, wren 1 of 4, against 5 and 4 with it off. Turning it on is a trade: no neighbour event
+fix lands on a perch before its label, but a perched bird's own uncovered calls arrive up to 30 s late. Measured on a perched robin with a Hermit Thrush event fix 3 m away whose covering render
 says thrush: with the hold off the robin's filter moved 1.27 m and took the fix as its third
 update; with it on the robin stays put and the thrush starts its own track
 (`tests/test_position_observation_event_solve_hold.py`).

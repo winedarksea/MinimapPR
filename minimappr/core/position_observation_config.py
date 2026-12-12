@@ -33,10 +33,15 @@ DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES = 32768
 # long. It must exceed the classifier render interval plus classification
 # latency, or a covered event's label would arrive after its fix was released.
 DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS = 30.0
-# Hold an event-only Rust solve under the hold rule until its covering render
-# is classified, or until a later render on its reporter shows none can cover
-# it (docs/tracking.md, "Hold rule for perched tracks"). Off = apply at once.
-DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED = True
+# Hold an event-only Rust solve under the hold rule until its covering render,
+# a superseding re-solve or the deadline (position_observation_event_solve_hold.py).
+# Default off. The sidecar renders once per (window - overlap) = 28 s per
+# reporter, and each render covers only the newest event in its span. So most
+# event solves are never covered, and held, they wait out the 30 s held-fix
+# deadline. Renders overlap (interval < span) and complete out of order, so no
+# earlier release is provably safe. The E6 `drone_with_birds_calling` gate fails
+# with it on: robin 1 of 5 updates, wren 1 of 4.
+DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED = False
 
 POSITION_OBSERVATION_P5_SETTING_KEYS: tuple[str, ...] = (
     "position_observation_solve_ledger_max_entries",

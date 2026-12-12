@@ -49,7 +49,6 @@ pub struct PerchGuardTrack {
     pub top_species: Vec<String>,
 }
 
-/// Would the perched filter read this fix as a new perch for the track?
 /// May a weak contradicting species claim join this track as one confused bout
 /// of that bird? Only when the fix sits within the snap distance of the track
 /// (the server's `weak_claim_sits_on_track_perch`): statistical consistency is
@@ -67,6 +66,7 @@ pub fn weak_claim_sits_on_track_perch(
     (vector_from_position(position_m) - vector_from_position(track_position_m)).norm() <= snap_distance_m
 }
 
+/// Would the perched filter read this fix as a new perch for the track?
 pub fn fix_lands_on_another_perch(
     position_m: &Position3,
     measurement_covariance_m2: Option<&Covariance3>,

@@ -35,8 +35,10 @@ DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED = False
 DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED = False
 DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED = False
 # Mirrors Rust sound_speed::DEFAULT_SHARED_SOUND_SPEED_ENABLED (pinned by
-# tests/fixtures/sound_speed_cases.json). On: 2 km four-node e2e error ~1257 m
-# -> ~9.5 m; E4 passes with it on or off.
+# tests/fixtures/sound_speed_cases.json). On: the sidecar's no-reading speed is
+# the model at the default air, as in Python direct ingest. The 0.24 % gap had
+# swamped wavefront-curvature range on small clusters; the reasoning is on the
+# Rust constant.
 DEFAULT_SHARED_SOUND_SPEED_ENABLED = True
 DEFAULT_REPORTED_POSITION_FIX_ENABLED = False
 # User-equivalent range error of a consumer GPS (m, 1 sigma); HDOP x UERE is

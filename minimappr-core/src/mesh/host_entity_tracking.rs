@@ -404,6 +404,21 @@ mod tests {
         }
     }
 
+    /// The mesh host has no tracker settings path (the FFI `FieldMeshTuning`
+    /// carries none), so it runs the shipped wildlife settings: these must be
+    /// what the server's default `tracking_mode_by_category` and
+    /// `association_fix_pair_gate_by_category` resolve to.
+    #[test]
+    fn mesh_host_tracker_runs_the_shipped_wildlife_settings() {
+        use crate::wildlife_tracking::fix_pair_gate::{CategoryFixPairGate, WILDLIFE_FIX_PAIR_GATE_CATEGORY};
+        use crate::wildlife_tracking::tracker_config::PerchedTrackerConfig;
+        use crate::wildlife_tracking::tracking_mode::TrackingModeConfig;
+        let shipped_gates = BTreeMap::from([(WILDLIFE_FIX_PAIR_GATE_CATEGORY.to_string(), CategoryFixPairGate::wildlife_default())]);
+        let from_shipped_settings =
+            PerchedTrackerConfig::default().with_wildlife_category_settings(&TrackingModeConfig::default(), Some(&shipped_gates));
+        assert_eq!(EntityTrackingConfig::default().tracker, from_shipped_settings);
+    }
+
     #[test]
     fn call_outcome_history_is_capped_and_non_finite_fixes_are_not_placed() {
         let config = EntityTrackingConfig { max_retained_call_outcomes: 3, ..EntityTrackingConfig::default() };

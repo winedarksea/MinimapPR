@@ -33,8 +33,15 @@ pub const LEGACY_ROUND_SOUND_SPEED_MPS: f64 = 343.0;
 
 /// Default of `shared_sound_speed_enabled` (Python
 /// `front_end_fidelity_settings.DEFAULT_SHARED_SOUND_SPEED_ENABLED`; both are
-/// pinned to `tests/fixtures/sound_speed_cases.json`). On: the 2 km four-node
-/// e2e error falls from ~1257 m (343.2) to ~9.5 m, and E4 passes both ways.
+/// pinned to `tests/fixtures/sound_speed_cases.json`). On: the no-reading speed
+/// is the model at the operator's default air, the same speed Python direct
+/// ingest uses, so the two paths no longer disagree by 0.24 %. That matters
+/// most where range comes from wavefront curvature. On a ~10 m cluster at
+/// 2 km, curvature is ~0.4 cm of path while a 0.24 % speed error is ~2.5 cm.
+/// The solver absorbs the error by pulling range in and tilting direction
+/// (noise-free model: -1236 m, 0.74 deg; km e2e: 1257 -> 9.5 m). That
+/// result holds only when the default air matches the real air. A ~1 C
+/// error (0.18 %) is the same order, so such a range is never trustworthy.
 pub const DEFAULT_SHARED_SOUND_SPEED_ENABLED: bool = true;
 
 /// No-environment sound speed at the shipped defaults (flag + default air).
