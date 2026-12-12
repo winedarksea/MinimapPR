@@ -140,6 +140,7 @@ fn run_association_case(case: &Value) -> Result<Value, serde_json::Error> {
             track_id: track.track_id,
             position_m: track.position_m,
             covariance_m2: track.covariance_m2,
+            last_seen_ns: track.last_seen_ns,
         })
         .collect();
     let matched = associate_nearest_neighbor(
@@ -147,6 +148,7 @@ fn run_association_case(case: &Value) -> Result<Value, serde_json::Error> {
         covariance.as_ref(),
         &candidates,
         &NearestNeighborAssociationConfig::default(),
+        None,
     );
     Ok(json!({ "matched_track_id": matched }))
 }

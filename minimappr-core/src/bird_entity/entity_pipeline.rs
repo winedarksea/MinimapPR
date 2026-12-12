@@ -106,10 +106,11 @@ impl WildlifeEntityPipeline {
                     confidence: detection.confidence,
                     species_evidence: detection.species_evidence.clone(),
                 });
-                if let Some(revert) = outcome.relocation_revert {
+                // None: wildlife's tracking mode is `none`.
+                if let Some(revert) = outcome.and_then(|update| update.relocation_revert) {
                     revert_fixes_released = self.release_post_hop_fixes(revert.track_id, revert.hop_time_ns);
                 }
-                Some(outcome)
+                outcome
             }
             _ => None,
         };

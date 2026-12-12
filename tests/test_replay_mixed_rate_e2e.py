@@ -5,7 +5,14 @@ node's is excluded from that node's solves with ``sample_rate_mismatch``, so a
 mixed-rate cluster never forms a cross-node pair and each capable array must
 localize on its own channels:
 
-- planar 48 kHz + tetra 44.1 kHz: both arrays localize alone;
+- planar 48 kHz + tetra 44.1 kHz: both arrays localize alone. They hear one
+  source, so when both fixes are right they agree within the cross-reporter
+  duplicate merge (``localized_handoff_duplicate_merge_max_separation_m``) and
+  the later render merges into the earlier reporter's detection, as designed
+  for one call heard by two arrays. Measured 2026-12-11 (scene air 344.04 m/s):
+  tetra fix 0.72 m and planar fix 3.24 m from the source, 3.7 m apart. At the
+  sidecar's legacy 343.2 m/s the tetra solve projected 2.57 km away instead,
+  which is the only reason both reporters used to store their own row;
 - planar 48 kHz + point 44.1 kHz: the planar localizes, the point node yields
   an omni classification only (SRP needs 4 channels).
 
@@ -16,6 +23,7 @@ each 100 ms slot leads, the other follows. Bundles are replayed frame by frame
 
 from __future__ import annotations
 
+import math
 from math import comb
 from pathlib import Path
 
@@ -41,6 +49,7 @@ from tests.replay_realism_run import (
     run_replay_scenario,
     solve_digest,
 )
+from minimappr.config import Settings
 from tests.rust_sidecar_e2e_helpers import FAKE_CLASSIFIER_LABEL
 
 SAMPLE_RATE_MISMATCH_REASON = "sample_rate_mismatch"
@@ -58,12 +67,27 @@ def _cross_node_admissions(result: ReplayRunResult) -> list[str]:
     ]
 
 
+def _merged_into_other_reporter(result: ReplayRunResult, own_solves: list[dict], other_node_id: str) -> bool:
+    """A stored, labelled, localized event detection of ``other_node_id`` lies within
+    the cross-reporter duplicate merge of one of this node's own event solves."""
+    max_separation_m = Settings().localized_handoff_duplicate_merge_max_separation_m
+    own_positions = [manifest["localization"]["position_m"] for manifest in own_solves]
+    return any(
+        detection["source_node_id"] == other_node_id
+        and detection["label"] == FAKE_CLASSIFIER_LABEL
+        and detection.get("reporting_modality") == LOCALIZED_MODALITY
+        and any(math.dist(detection["position_m"], own) <= max_separation_m for own in own_positions)
+        for detection in event_detections(result)
+    )
+
+
 def array_solves_alone_violations(
     result: ReplayRunResult, *, node_id: str, sample_rate_hz: int, other_node_id: str
 ) -> list[str]:
     """``node_id`` reports an event solve on exactly its own channels at its own
     rate, the other node's sensors excluded for rate, the lags those of the
-    synthesis; its stored event detections are labelled and never cross-node."""
+    synthesis; its stored event detections are labelled and never cross-node,
+    unless its report merged into the other reporter's agreeing detection."""
     node = result.scene.node(node_id)
     own_sensor_ids = sorted(node.sensor_ids)
     other_sensor_ids = sorted(result.scene.node(other_node_id).sensor_ids)
@@ -111,6 +135,8 @@ def array_solves_alone_violations(
     violations.extend(_cross_node_admissions(result))
 
     stored = [detection for detection in event_detections(result) if detection["source_node_id"] == node_id]
+    if not stored and matching and _merged_into_other_reporter(result, matching, other_node_id):
+        return violations
     if not stored:
         violations.append(f"{node_id} stored no event detection ({len(result.detections)} detections in total)")
     for detection in stored:

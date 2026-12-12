@@ -33,11 +33,16 @@ DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES = 32768
 # long. It must exceed the classifier render interval plus classification
 # latency, or a covered event's label would arrive after its fix was released.
 DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS = 30.0
+# Hold an event-only Rust solve under the hold rule until its covering render
+# is classified, or until a later render on its reporter shows none can cover
+# it (docs/tracking.md, "Hold rule for perched tracks"). Off = apply at once.
+DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED = True
 
 POSITION_OBSERVATION_P5_SETTING_KEYS: tuple[str, ...] = (
     "position_observation_solve_ledger_max_entries",
     "position_observation_solve_id_memory_max_entries",
     "position_observation_held_fix_max_wait_seconds",
+    "position_observation_event_solve_hold_enabled",
 )
 
 
@@ -48,6 +53,7 @@ class PositionObservationConfig:
     unclassified_track_policy: str
     solve_id_memory_max_entries: int = DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES
     held_fix_max_wait_seconds: float = DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS
+    event_solve_hold_enabled: bool = DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED
     # Attempt kinds whose detector-family policy has may_start_track false (plan 2D).
     track_start_denied_attempt_kinds: frozenset[str] = frozenset()
     # Exceptions to the two rules above while provisional tracks are visible
@@ -62,6 +68,7 @@ def position_observation_config_from_settings(settings) -> PositionObservationCo
         unclassified_track_policy=str(settings.position_observation_unclassified_track_policy),
         solve_id_memory_max_entries=int(settings.position_observation_solve_id_memory_max_entries),
         held_fix_max_wait_seconds=float(settings.position_observation_held_fix_max_wait_seconds),
+        event_solve_hold_enabled=bool(settings.position_observation_event_solve_hold_enabled),
         track_start_denied_attempt_kinds=track_start_denied_attempt_kinds(settings.detector_family_policy_set()),
         provisional_track_start_attempt_kinds=provisional_track_start_attempt_kinds(
             provisional_tracks_visible=bool(settings.live_track_provisional_tracks_visible_enabled)

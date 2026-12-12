@@ -16,6 +16,10 @@ from minimappr.core.position_observation_config import (
     POSITION_OBSERVATION_P5_SETTING_KEYS,
     position_observation_setting_errors,
 )
+from minimappr.core.track_association_gate_floor import (
+    ASSOCIATION_FIX_PAIR_GATE_SETTING_KEYS,
+    association_fix_pair_gate_setting_errors,
+)
 from minimappr.core.tracking_mode_config import (  # noqa: F401  (re-exported vocabulary)
     TRACKING_MODE_DEFAULT_CATEGORY_KEY,
     default_tracking_mode_by_category,
@@ -164,6 +168,7 @@ PYTHON_ONLY_LOCALIZATION_OVERHAUL_SETTING_KEYS: tuple[str, ...] = (
     "sidecar_geometry_reconcile_interval_seconds",
     "localized_handoff_duplicate_merge_max_separation_m",
     "tracking_mode_by_category",
+    *ASSOCIATION_FIX_PAIR_GATE_SETTING_KEYS,
     "position_observation_queue_max_items",
     "position_observation_unclassified_track_policy",
     *POSITION_OBSERVATION_P5_SETTING_KEYS,
@@ -253,6 +258,7 @@ def localization_overhaul_setting_errors(settings) -> list[str]:
         errors.append("position_observation_queue_max_items must be >= 1")
     errors.extend(_clock_class_uncertainty_errors(settings.localization_clock_class_uncertainty_seconds))
     errors.extend(tracking_mode_by_category_errors(settings.tracking_mode_by_category))
+    errors.extend(association_fix_pair_gate_setting_errors(settings))
     if settings.position_observation_unclassified_track_policy not in POSITION_OBSERVATION_UNCLASSIFIED_TRACK_POLICIES:
         errors.append(
             "position_observation_unclassified_track_policy must be one of "

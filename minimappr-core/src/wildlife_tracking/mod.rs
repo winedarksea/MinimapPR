@@ -8,7 +8,9 @@
 //! Sans-IO and allocation-light: time is the caller's nanoseconds, no clocks,
 //! threads or randomness. Python↔Rust parity: `tests/test_wildlife_tracking_cross_language_parity.py`.
 
+pub mod constant_velocity_filter;
 pub mod covariance_math;
+pub mod fix_pair_gate;
 pub mod nearest_neighbor_association;
 pub mod perched_concurrency;
 pub mod perched_filter;
