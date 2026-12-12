@@ -4,6 +4,7 @@ use tracing::warn;
 
 use crate::{
     dsp_detection_funnel_counters::record_detection_funnel,
+    dsp_sensor_polarity_monitor::pair_polarity_checks,
     dsp_render_output::{
         compute_render_bytes, write_render_to_cache, RenderComputeRequest, RenderMeta,
     },
@@ -118,6 +119,7 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
                 payload.pair_admission.cross_node_clock_untrusted_pair_count(),
             );
         });
+        record_sensor_polarity_checks(&payload, &pair_tdoas);
     }
 
     let fallback_reason = if let Some(ref reason) = payload.omni_fallback_reason {
@@ -208,6 +210,23 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
         render_coverage_json: render_cov,
         localization_coverage_json,
     }
+}
+
+/// Feeds the solve's positive-lobe (intra-array) pairs to the inverted-mic
+/// check. Pair channels index the solve's buffer, as `sensor_layout.sensors` does.
+fn record_sensor_polarity_checks(payload: &ComputePayload, pair_tdoas: &[PairTdoa]) {
+    let Some(diagnostics) = payload.diagnostics.as_ref() else {
+        return;
+    };
+    let sensor_ids: Vec<&str> = payload
+        .sensor_layout
+        .sensors
+        .iter()
+        .map(|sensor| sensor.sensor_id.as_str())
+        .collect();
+    diagnostics
+        .sensor_polarity()
+        .record(&pair_polarity_checks(pair_tdoas, &sensor_ids));
 }
 
 /// Async I/O phase: build manifests, broadcast via SSE, forward to ClassificationWorker.

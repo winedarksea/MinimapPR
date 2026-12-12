@@ -239,3 +239,67 @@ def test_python_orientation_only_placement_keeps_gps_position_and_pins_rotation_
         rtol=0.0,
         atol=ROTATION_TOLERANCE,
     )
+
+
+_TETRA_REPORTED_OFFSETS_M = [[0.025, 0.025, 0.025], [0.025, -0.025, -0.025], [-0.025, 0.025, -0.025], [-0.025, -0.025, 0.025]]
+
+
+def _array_override_row(overrides: dict) -> dict:
+    return {
+        "id": "tetra",
+        "position_m": [0.0, 0.0, 0.0],
+        "mobility": "stationary",
+        "effective_position_filter": "kde",
+        "orientation": {},
+        "reported_sensor_offsets_m": _TETRA_REPORTED_OFFSETS_M,
+        "overrides": overrides,
+    }
+
+
+def test_operator_offsets_and_polarity_reach_the_rust_array_geometry() -> None:
+    """``overrides.sensor_offsets_m`` / ``sensor_polarity`` ride the push and
+    the sidecar applies them at the reported channel count only; the node
+    keeps its GPS position (no position override)."""
+    origin = SITE_ORIGINS[0]
+    flat_frame = LocalCoordinateFrame(origin=origin, mode="flat")
+    measured_offsets = [_TETRA_REPORTED_OFFSETS_M[index] for index in (1, 0, 3, 2)]
+    snapshot = build_site_geometry_snapshot(
+        node_rows=[_array_override_row({"sensor_offsets_m": measured_offsets, "sensor_polarity": [1, 1, -1, 1]})],
+        estimator_states_by_node_id={},
+        coordinate_frame=flat_frame,
+    )
+    gps = flat_frame.local_to_geo((5.0, 6.0, 0.0))
+    nodes = [{"node_id": "tetra", "fix": _fix(gps), "channel_count": count} for count in (4, 3)]
+    (resolved,) = _run_oracle([{"kind": "resolve_placements", "push": snapshot.to_push_body(1), "nodes": nodes}])
+    four_channel, three_channel = resolved["resolutions"]
+    assert four_channel["position_source"] == "reported_gps"
+    np.testing.assert_allclose(four_channel["position_m"], flat_frame.geo_to_local(gps), rtol=0.0, atol=NEAR_TOLERANCE_M)
+    assert four_channel["array_overrides"] == {"sensor_offsets_m": measured_offsets, "sensor_polarity": [1, 1, -1, 1]}
+    assert three_channel["array_overrides"] == {"sensor_offsets_m": None, "sensor_polarity": None}
+
+
+def test_node_without_array_overrides_pushes_an_unchanged_entry() -> None:
+    flat_frame = LocalCoordinateFrame(origin=SITE_ORIGINS[0], mode="flat")
+    orientation = NodeOrientation(yaw_deg=35.0).model_dump(mode="json")
+    rows = [
+        _array_override_row({"orientation": orientation}),
+        # A no-op (all +1) polarity and a mismatched offset count push nothing either.
+        _array_override_row({"orientation": orientation, "sensor_polarity": [1, 1, 1, 1], "sensor_offsets_m": [[0.0, 0.0, 0.0]]}),
+    ]
+    bodies = [
+        json.dumps(
+            build_site_geometry_snapshot(
+                node_rows=[{**row, "orientation": orientation}], estimator_states_by_node_id={}, coordinate_frame=flat_frame
+            ).to_push_body(1),
+            sort_keys=True,
+        )
+        for row in rows
+    ]
+    assert bodies[0] == bodies[1]
+    assert "sensor_offsets_m" not in bodies[0] and "sensor_polarity" not in bodies[0]
+    empty = build_site_geometry_snapshot(
+        node_rows=[_array_override_row({"sensor_polarity": [1, 1, 1, 1]})],
+        estimator_states_by_node_id={},
+        coordinate_frame=flat_frame,
+    )
+    assert dict(empty.node_placements) == {}

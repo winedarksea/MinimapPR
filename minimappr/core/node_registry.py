@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.node_override_application import (
     DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M,
+    applicable_sensor_polarity_override,
     effective_node_spec,
     operator_override_position_m,
     operator_override_position_std_m,
@@ -257,6 +258,21 @@ class NodeRegistry:
         """Whether an operator pinned this node's position (no I/O; read before normalization)."""
         override = self._overrides.get(node_id)
         return override is not None and (override.position_m is not None or override.position_geo is not None)
+
+    def operator_overrides_for(self, node_id: str) -> NodeOverrides | None:
+        """The node's current operator overrides (no I/O; swapped whole, so a read is consistent)."""
+        return self._overrides.get(node_id)
+
+    def sensor_flipped_by_operator(self, sensor_id: str) -> bool:
+        """Whether ingest negates this sensor (an applicable ``sensor_polarity`` -1; no I/O)."""
+        descriptor = self._sensors.get(sensor_id)
+        runtime = self._nodes.get(descriptor.node_id) if descriptor is not None else None
+        if runtime is None or runtime.reported_spec is None:
+            return False
+        signs = applicable_sensor_polarity_override(
+            self._overrides.get(runtime.spec.id), len(runtime.reported_spec.sensor_offsets_m)
+        )
+        return signs is not None and signs[descriptor.channel_index] == -1
 
     async def set_node_unplaced(self, node_id: str, unplaced: bool) -> None:
         async with self._lock:

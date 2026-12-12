@@ -16,6 +16,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use crate::dsp_detection_funnel_counters::DspDetectionFunnelCounters;
+use crate::dsp_sensor_polarity_monitor::{SensorPolarityCheckConfig, SharedSensorPolarityMonitor};
 
 #[derive(Debug, Default)]
 pub struct IngestDiagnostics {
@@ -32,6 +33,9 @@ pub struct IngestDiagnostics {
     /// `/api/v1/dsp/status`; lives here because this struct already reaches
     /// every stage that records it, lock-free.
     detection_funnel: DspDetectionFunnelCounters,
+    /// Inverted-mic check over every published solve (Python
+    /// `core/sensor_polarity.py`), surfaced by `/api/v1/dsp/status`.
+    sensor_polarity: SharedSensorPolarityMonitor,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -75,6 +79,17 @@ fn avg_ms(sum_ms: u64, count: u64) -> f64 {
 }
 
 impl IngestDiagnostics {
+    pub fn with_sensor_polarity_check(config: SensorPolarityCheckConfig) -> Self {
+        Self {
+            sensor_polarity: SharedSensorPolarityMonitor::new(config),
+            ..Self::default()
+        }
+    }
+
+    pub fn sensor_polarity(&self) -> &SharedSensorPolarityMonitor {
+        &self.sensor_polarity
+    }
+
     pub fn record_overload_rejection(&self) {
         self.overload_rejections.fetch_add(1, Ordering::Relaxed);
     }

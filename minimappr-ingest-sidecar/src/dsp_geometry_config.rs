@@ -24,6 +24,9 @@ use minimappr_core::site_frame_projection::LocalEnuProjector;
 #[path = "reported_position_fix.rs"]
 pub mod reported_position_fix;
 
+#[path = "dsp_geometry_config_array_overrides.rs"]
+pub mod array_overrides;
+
 use reported_position_fix::{
     baked_heading_derotation_quaternion_wxyz, compose_body_to_world_quaternions_wxyz,
     effective_fix_from_section, floored_stationary_position_std_m,
@@ -224,19 +227,39 @@ impl SiteGeometryState {
         }
     }
 
-    /// `&mut` because automatic mode adopts the first trusted GPS fix as origin.
+    /// [`Self::resolve_node_placement_for_channels`] for a node whose
+    /// channel count is unknown: no operator offsets apply to it.
+    #[cfg(test)]
     pub fn resolve_node_placement(
         &mut self,
         node_id: &str,
         reported_fix: Option<&ReportedNodeFix>,
     ) -> NodePlacementResolution {
+        self.resolve_node_placement_for_channels(node_id, reported_fix, None)
+    }
+
+    /// `&mut` because automatic mode adopts the first trusted GPS fix as origin.
+    /// `channel_count` (the packet's) decides, per solve, whether pushed
+    /// operator offsets apply, and so whether a baked heading is undone.
+    pub fn resolve_node_placement_for_channels(
+        &mut self,
+        node_id: &str,
+        reported_fix: Option<&ReportedNodeFix>,
+        channel_count: Option<usize>,
+    ) -> NodePlacementResolution {
         let policy = self.reported_position_fix_policy;
+        // Same count rule as the offsets themselves: offsets that do not
+        // apply leave the firmware's baked ones, which must be derotated.
+        let operator_offsets_apply = channel_count.is_some_and(|channel_count| {
+            self.operator_sensor_offsets_m(node_id, channel_count).is_some()
+        });
         let mut pushed_orientation_only = None;
         if let SiteGeometryFrame::Pushed { push, .. } = &self.frame {
             if let Some(placement) = push.node_placements.get(node_id) {
                 let orientation = pushed_orientation_without_baked_heading(
                     placement.body_to_world_quaternion_wxyz,
                     placement.operator_orientation_override,
+                    operator_offsets_apply,
                     reported_fix,
                     &policy,
                 );
@@ -338,10 +361,13 @@ pub fn effective_reported_fix(
 
 /// A pushed operator orientation applied to offsets the firmware already
 /// rotated by its baked heading would turn the array twice; composing the
-/// inverse heading first leaves `R_override x body offset`.
+/// inverse heading first leaves `R_override x body offset`. Operator offsets
+/// replace the baked ones, so with them nothing is undone (Python
+/// `effective_node_spec`).
 fn pushed_orientation_without_baked_heading(
     pushed_orientation: Option<[f64; 4]>,
     operator_orientation_override: bool,
+    operator_sensor_offsets: bool,
     reported_fix: Option<&ReportedNodeFix>,
     policy: &ReportedPositionFixPolicy,
 ) -> Option<[f64; 4]> {
@@ -350,7 +376,7 @@ fn pushed_orientation_without_baked_heading(
         .and_then(|section| section.baked_heading_deg);
     match (pushed_orientation, baked_heading_deg) {
         (Some(orientation), Some(heading_deg))
-            if policy.enabled && operator_orientation_override =>
+            if policy.enabled && operator_orientation_override && !operator_sensor_offsets =>
         {
             Some(compose_body_to_world_quaternions_wxyz(
                 orientation,
@@ -402,9 +428,12 @@ pub fn validate_site_geometry_push(push: &SiteGeometryPush) -> Result<(), SiteGe
                     "position_std_m without position_m has nothing to describe".to_string(),
                 ));
             }
-            None if placement.body_to_world_quaternion_wxyz.is_none() => {
+            None if placement.body_to_world_quaternion_wxyz.is_none()
+                && !array_overrides::has_array_overrides(placement) =>
+            {
                 return Err(invalid(
-                    "a placement needs position_m, body_to_world_quaternion_wxyz or both"
+                    "a placement needs position_m, body_to_world_quaternion_wxyz, \
+                     sensor_offsets_m or sensor_polarity"
                         .to_string(),
                 ));
             }
@@ -417,6 +446,7 @@ pub fn validate_site_geometry_push(push: &SiteGeometryPush) -> Result<(), SiteGe
                 )));
             }
         }
+        array_overrides::validate_array_overrides(placement).map_err(invalid)?;
         if let Some(quaternion) = placement.body_to_world_quaternion_wxyz {
             let norm = quaternion.iter().map(|c| c * c).sum::<f64>().sqrt();
             if !norm.is_finite() || norm < MINIMUM_QUATERNION_NORM {

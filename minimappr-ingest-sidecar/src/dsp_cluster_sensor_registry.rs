@@ -89,7 +89,14 @@ impl ClusterSensorRegistry {
             .node_context
             .as_ref()
             .and_then(|context| context.get("node"));
-        let array = match validate_node_array_geometry(node, request.channel_count) {
+        // Operator offsets (pushed `sensor_offsets_m`) stand in for the packet's
+        // at the array gate, so gate, routing and placement see one array.
+        let operator_offsets_m = site_geometry.operator_sensor_offsets_m(node_id, request.channel_count);
+        let array = match validate_node_array_geometry_with_offsets(
+            node,
+            request.channel_count,
+            operator_offsets_m,
+        ) {
             NodeArrayGeometryVerdict::LargeArrayOmniFallback { reason } => {
                 self.leave_automatic_cluster(request.stream_key, node_id);
                 return NodeRoutingOutcome {

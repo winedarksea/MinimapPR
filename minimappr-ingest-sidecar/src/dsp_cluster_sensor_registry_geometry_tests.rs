@@ -53,6 +53,8 @@ fn geometry_push_replaces_every_member_in_the_site_frame_and_bumps_the_revision(
                         placement_source: NodePlacementSource::OperatorOverride,
                         body_to_world_quaternion_wxyz: None,
                         operator_orientation_override: false,
+                        sensor_offsets_m: None,
+                        sensor_polarity: None,
                     },
                 ),
                 (
@@ -63,6 +65,8 @@ fn geometry_push_replaces_every_member_in_the_site_frame_and_bumps_the_revision(
                         placement_source: NodePlacementSource::OperatorOverride,
                         body_to_world_quaternion_wxyz: Some(quarter_turn_wxyz),
                         operator_orientation_override: false,
+                        sensor_offsets_m: None,
+                        sensor_polarity: None,
                     },
                 ),
             ],
@@ -197,4 +201,57 @@ fn member_that_routes_elsewhere_leaves_the_automatic_cluster_at_once() {
     assert_eq!(elsewhere.layout.buffer_scope, SolveBufferScope::NodeLocal);
     let planar_after = route_planar(&mut registry, 0.0, 2 * SECOND_NS);
     assert_eq!(ids(&planar_after), &PLANAR_AND_POINT_IDS[..5]);
+}
+
+fn array_override_placement(offsets_m: Vec<[f64; 3]>) -> NodePlacement {
+    NodePlacement {
+        position_m: None,
+        position_std_m: None,
+        placement_source: NodePlacementSource::OperatorOverride,
+        body_to_world_quaternion_wxyz: None,
+        operator_orientation_override: false,
+        sensor_offsets_m: Some(offsets_m),
+        sensor_polarity: None,
+    }
+}
+
+#[test]
+fn pushed_operator_offsets_replace_the_packet_offsets_and_keep_gps() {
+    // Channel order swapped (1, 0, ...) as a measured-order fix would enter it.
+    let mut operator_offsets: Vec<[f64; 3]> =
+        SIRITH_PLANAR_MIC_OFFSETS_M.iter().map(|offset| offset.map(f64::from)).collect();
+    operator_offsets.swap(0, 1);
+    let mut registry = registry();
+    let before = route_planar(&mut registry, 0.0, SECOND_NS).layout;
+    registry
+        .site_geometry
+        .apply_push(site_push(
+            1,
+            &[("planar-a", array_override_placement(operator_offsets.clone()))],
+        ))
+        .unwrap();
+    let after = route_planar(&mut registry, 0.0, 2 * SECOND_NS).layout;
+    assert!(after.layout_revision > before.layout_revision);
+    for (channel, offset) in operator_offsets.iter().enumerate() {
+        let world = after.sensors[channel].position_m;
+        for axis in 0..3 {
+            assert!((world[axis] - offset[axis]).abs() < 1e-6, "{world:?} vs {offset:?}");
+        }
+        assert_eq!(after.sensors[channel].position_source, SensorPositionSource::ReportedGps);
+    }
+}
+
+#[test]
+fn operator_offsets_for_another_channel_count_leave_the_packet_geometry() {
+    let mut registry = registry();
+    let unpushed = route_planar(&mut registry, 0.0, SECOND_NS).layout;
+    registry
+        .site_geometry
+        .apply_push(site_push(1, &[("planar-a", array_override_placement(vec![[0.0; 3]; 4]))]))
+        .unwrap();
+    let pushed = route_planar(&mut registry, 0.0, 2 * SECOND_NS).layout;
+    let positions = |layout: &SolveSensorLayout| {
+        layout.sensors.iter().map(|sensor| sensor.position_m).collect::<Vec<_>>()
+    };
+    assert_eq!(positions(&pushed), positions(&unpushed));
 }
