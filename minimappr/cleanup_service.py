@@ -250,6 +250,7 @@ class CleanupService:
         )
         retention_summary = await self._storage.cleanup_retention(
             now_ns=effective_now_ns,
+            dry_run=dry_run,
             tier_ttls_seconds=retention_tier_row_ttls_seconds(self._settings),
             operational_ttls_seconds={
                 "bit_reports": self._settings.retention_bit_reports_seconds,

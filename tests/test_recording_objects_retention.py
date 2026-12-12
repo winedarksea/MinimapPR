@@ -219,3 +219,28 @@ def test_full_cleanup_removes_calibration_bundles(tmp_path, monkeypatch) -> None
     summary = asyncio.run(CleanupService(settings=settings).run_full_cleanup())
     assert summary["artifact_dir"]["removed"] is True
     assert not bundle_dir.exists()
+
+
+def test_unremovable_session_files_are_counted_and_the_row_kept(tmp_path, monkeypatch) -> None:
+    from minimappr.core import capture_session_rows
+
+    settings = Settings(object_recording_raw_root_dir=tmp_path / "raw", calibration_bundle_retention_days=30.0)
+    rendered_stuck = _record(tmp_path, "rendered-stuck", ended_days_ago=200)
+    raw_stuck = _record(tmp_path, "raw-stuck", ended_days_ago=30)
+    calibration_stuck = _record(tmp_path, "cal-stuck", ended_days_ago=200, capture_kind="calibration")
+    stuck_paths = {rendered_stuck.work_dir, raw_stuck.raw_store_path, calibration_stuck.raw_store_path}
+    real_remove_tree = capture_session_rows._remove_tree
+
+    def remove_tree_failing_on_stuck(path):
+        if path in stuck_paths:
+            raise PermissionError(f"cannot remove {path}")
+        real_remove_tree(path)
+
+    monkeypatch.setattr(capture_session_rows, "_remove_tree", remove_tree_failing_on_stuck)
+    summary, rows = _run_retention(tmp_path, settings, (rendered_stuck, raw_stuck, calibration_stuck))
+    assert summary["recording_session_delete_errors"] == 1
+    assert summary["recording_raw_store_delete_errors"] == 1
+    assert summary["calibration_bundle_delete_errors"] == 1
+    # Rows (and raw-store paths) survive so a later pass can retry.
+    assert {"rendered-stuck", "raw-stuck", "cal-stuck"} <= set(rows)
+    assert rows["raw-stuck"]["raw_store_path"] is not None

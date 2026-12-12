@@ -80,7 +80,11 @@ def _scan_candidate_snippets(snippet_dir: Path, config: SnippetOrphanSweepConfig
                 continue
             if not entry.name.startswith(config.snippet_file_name_prefixes):
                 continue
-            candidates[_resolved(entry.path)] = entry.stat(follow_symlinks=False).st_mtime_ns
+            try:
+                mtime_ns = entry.stat(follow_symlinks=False).st_mtime_ns
+            except FileNotFoundError:
+                continue  # removed mid-scan (retention pass, assembly discard)
+            candidates[_resolved(entry.path)] = mtime_ns
     return candidates
 
 

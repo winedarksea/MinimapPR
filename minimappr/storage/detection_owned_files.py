@@ -48,20 +48,41 @@ class FileUnlinkOutcome:
     existing_files: int = 0
     deleted_files: int = 0
     delete_errors: int = 0
+    # Rewritten after the caller decided to delete it: someone else's audio now.
+    skipped_recently_modified: int = 0
+
+    @property
+    def files_removed(self) -> int:
+        """Files this pass removed (on a dry run: would remove)."""
+        return self.existing_files - self.delete_errors - self.skipped_recently_modified
 
 
-def unlink_file_paths(paths: Iterable[str], *, dry_run: bool = False) -> FileUnlinkOutcome:
+def unlink_file_paths(
+    paths: Iterable[str], *, dry_run: bool = False, modified_before_ns: int | None = None
+) -> FileUnlinkOutcome:
     """Unlink each existing path; errors are counted and logged, never raised.
 
     Blocking: run via ``asyncio.to_thread``. ``dry_run`` only counts files that
     exist, so the cleanup report can say what a real run would remove.
+    ``modified_before_ns`` skips files modified at or after that instant: snippet
+    paths are deterministic (``<detection id>.wav``), so an assembly upgrade can
+    rewrite the same path after the caller's decision but before this unlink.
     """
     outcome = FileUnlinkOutcome()
     for raw_path in dict.fromkeys(paths):
         path = Path(raw_path)
-        if not path.exists():
+        try:
+            modified_ns = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            continue
+        except OSError:
+            outcome.delete_errors += 1
+            logger.warning("cannot stat %s", path, exc_info=True)
             continue
         outcome.existing_files += 1
+        if modified_before_ns is not None and modified_ns >= modified_before_ns:
+            outcome.skipped_recently_modified += 1
+            continue
         if dry_run:
             continue
         try:

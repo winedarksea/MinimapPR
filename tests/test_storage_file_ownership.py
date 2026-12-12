@@ -394,3 +394,116 @@ async def test_ground_truth_update_persists_source_node_id(storage: Storage, tmp
     )
     updated = await storage.update_calibration_ground_truth(event["id"], {"source_node_id": "node-b"})
     assert updated["source_node_id"] == "node-b"
+
+
+# ── review follow-ups: deferred-unlink race, dry run, scan robustness ───────
+
+
+async def _expire_snippet_with_concurrent_upgrade(storage: Storage, tmp_path: Path, monkeypatch, upgrade) -> Path:
+    """Expire det-up's snippet; ``upgrade`` runs between the commit and the unlink."""
+    snippet = await _insert_detection_with_snippet(storage, tmp_path, "det-up", timestamp_ns=1)
+    await storage._require_db().execute("UPDATE detections SET snippet_expires_ns = 1 WHERE id = 'det-up'")
+    await storage._require_db().commit()
+    real_unlink_released = storage._unlink_released_paths
+
+    async def upgrade_then_unlink(paths, **kwargs):
+        await upgrade(snippet)
+        return await real_unlink_released(paths, **kwargs)
+
+    monkeypatch.setattr(storage, "_unlink_released_paths", upgrade_then_unlink)
+    assert await storage.cleanup_expired_snippets(NOW_NS) == 1
+    return snippet
+
+
+@pytest.mark.asyncio
+async def test_deferred_unlink_spares_a_snippet_a_row_references_again(
+    storage: Storage, tmp_path: Path, monkeypatch
+) -> None:
+    async def upgrade_rewrites_file_and_row(snippet: Path) -> None:
+        snippet.write_bytes(b"new audio")
+        # Back-date it so only the row-reference check can protect it.
+        os.utime(snippet, (1.0, 1.0))
+        await storage._require_db().execute(
+            "UPDATE detections SET snippet_path = ? WHERE id = 'det-up'", (str(snippet),)
+        )
+        await storage._require_db().commit()
+
+    snippet = await _expire_snippet_with_concurrent_upgrade(storage, tmp_path, monkeypatch, upgrade_rewrites_file_and_row)
+    assert snippet.read_bytes() == b"new audio"
+
+
+@pytest.mark.asyncio
+async def test_deferred_unlink_spares_a_snippet_rewritten_before_its_row_lands(
+    storage: Storage, tmp_path: Path, monkeypatch
+) -> None:
+    old_mtime_s = NOW_NS / NANOSECONDS_PER_SECOND - 10_000_000
+
+    async def upgrade_rewrites_file_only(snippet: Path) -> None:
+        # Assembly writes the WAV before its batch takes the guard.
+        snippet.write_bytes(b"new audio")
+
+    snippet = tmp_path / "snippets" / "det-up.wav"
+    snippet.parent.mkdir(parents=True, exist_ok=True)
+    snippet.write_bytes(b"old")
+    os.utime(snippet, (old_mtime_s, old_mtime_s))
+    snippet = await _expire_snippet_with_concurrent_upgrade(storage, tmp_path, monkeypatch, upgrade_rewrites_file_only)
+    assert snippet.read_bytes() == b"new audio"
+
+
+@pytest.mark.asyncio
+async def test_retention_dry_run_counts_without_deleting(storage: Storage, tmp_path: Path) -> None:
+    snippet = await _insert_detection_with_snippet(storage, tmp_path, "det-old", timestamp_ns=1)
+    summary = await storage.cleanup_retention(now_ns=NOW_NS, tier_ttls_seconds={"short": 1}, dry_run=True)
+    assert summary["detections"] == 1
+    assert await storage.get_detection("det-old") is not None and snippet.exists()
+
+    settings = Settings(
+        db_path=storage.db_path,
+        snippet_dir=tmp_path / "snippets",
+        large_artifact_dir=tmp_path / "artifacts",
+        retention_policy_path=tmp_path / "missing-policy.json",
+        retention_detection_metadata_seconds=1,
+        retention_long_seconds=1,
+    )
+    housekeeping = await CleanupService(settings=settings, storage=storage).run_housekeeping_cycle(
+        now_ns=NOW_NS, dry_run=True
+    )
+    assert housekeeping["retention_cleanup"]["detections"] == 1
+    assert await storage.get_detection("det-old") is not None and snippet.exists()
+
+
+def test_snippet_scan_skips_a_file_removed_mid_scan(tmp_path: Path, monkeypatch) -> None:
+    from minimappr.core import snippet_orphan_sweep
+
+    snippet_dir = tmp_path / "snippets"
+    snippet_dir.mkdir()
+    survivor = snippet_dir / "det-survivor.wav"
+    survivor.write_bytes(b"x")
+    real_scandir = os.scandir
+
+    class _VanishedEntry:
+        name = "det-vanished.wav"
+        path = str(snippet_dir / "det-vanished.wav")
+
+        def is_symlink(self) -> bool:
+            return False
+
+        def is_file(self, follow_symlinks: bool = True) -> bool:
+            return True
+
+        def stat(self, follow_symlinks: bool = True):
+            raise FileNotFoundError(self.path)
+
+    class _ScanWithVanishedEntry:
+        def __init__(self, path):
+            self._inner = real_scandir(path)
+
+        def __enter__(self):
+            return [_VanishedEntry(), *self._inner]
+
+        def __exit__(self, *exc_info):
+            self._inner.close()
+
+    monkeypatch.setattr(snippet_orphan_sweep.os, "scandir", _ScanWithVanishedEntry)
+    candidates = snippet_orphan_sweep._scan_candidate_snippets(snippet_dir, SnippetOrphanSweepConfig())
+    assert list(candidates) == [str(survivor.resolve())]
