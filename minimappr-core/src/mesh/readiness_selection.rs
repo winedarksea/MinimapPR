@@ -1,20 +1,22 @@
 //! Which ready nodes contribute a clip when more answer yes than the cap
 //! allows (plan: "best in-band SNR and spread kept; the rest counted").
 //!
-//! The classifying node is always in. The rest are picked greedily by
-//! score, where
+//! The classifying node is always in. The rest are picked greedily, one at
+//! a time, by the pair
 //!
-//! `score_db = min(contrast_db, readiness_contrast_saturation_db)
-//!           + min(spread_m × spread_bonus_db_per_m, spread_bonus_cap_db)`
+//! `(spread_m ≥ redundant_node_spacing_m,
+//!   contrast_db + min(spread_m × spread_bonus_db_per_m, spread_bonus_cap_db))`
 //!
-//! `contrast_db` is the node's measured in-band level over its own noise
-//! floor (0 dB when it could not measure: no evidence, not a guess of
-//! clean); `spread_m` is the horizontal distance to the nearest node already
-//! chosen (no bonus without a position). Contrast saturates because past a
-//! sharp correlation peak extra loudness adds little, while a far phone
-//! fixes the geometry: a quiet but well-placed phone beats a loud one beside
-//! a chosen phone. Level only ranks; it never excludes a node by itself.
-//! Only a verified contamination (`Detected`) excludes a node.
+//! compared lexicographically. `spread_m` is the horizontal distance to the
+//! nearest node already chosen (no position: counts as new baseline, no
+//! bonus). `contrast_db` is the node's measured in-band level over its own
+//! noise floor; an unmeasured level counts 0 dB (no evidence, not a guess
+//! of clean). A phone beside a chosen one repeats that phone's arrival
+//! times and adds almost no geometry however loud it is, so a quiet but
+//! well-placed phone outranks it. Among phones that each add baseline,
+//! contrast still leads, since pick timing keeps sharpening with SNR. Level
+//! only ranks; it never excludes a node. Only a verified contamination
+//! (`Detected`) excludes a node.
 
 use crate::protocol::detection_messages::{ReadinessAnswer, WindowContaminationCheck};
 use crate::protocol::NodeId;
@@ -62,6 +64,8 @@ pub fn select_clip_nodes(
         .cloned()
         .collect();
     while chosen.len() < cap && !remaining.is_empty() {
+        // (adds new baseline, level + spread bonus): lexicographic, so a
+        // phone beside a chosen one ranks after every phone that is not.
         let score = |candidate: &ReadinessCandidate| {
             let spread_m = candidate.position_m.and_then(|position| {
                 chosen
@@ -69,14 +73,18 @@ pub fn select_clip_nodes(
                     .filter_map(|picked| picked.position_m.map(|p| horizontal_distance(p, position)))
                     .min_by(f64::total_cmp)
             });
+            let adds_new_baseline = spread_m.is_none_or(|metres| metres >= config.redundant_node_spacing_m);
             let bonus = spread_m.map_or(0.0, |metres| (metres * config.spread_bonus_db_per_m).min(config.spread_bonus_cap_db));
             let contrast_db = candidate.in_band_level_over_floor_db.map_or(0.0, f64::from);
-            contrast_db.min(config.readiness_contrast_saturation_db) + bonus
+            (adds_new_baseline, contrast_db + bonus)
         };
         let best = (0..remaining.len())
             .max_by(|&a, &b| {
-                score(&remaining[a])
-                    .total_cmp(&score(&remaining[b]))
+                let (a_new, a_db) = score(&remaining[a]);
+                let (b_new, b_db) = score(&remaining[b]);
+                a_new
+                    .cmp(&b_new)
+                    .then(a_db.total_cmp(&b_db))
                     .then(remaining[b].node_id.cmp(&remaining[a].node_id))
             })
             .expect("non-empty");

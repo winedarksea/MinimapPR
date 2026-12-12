@@ -169,8 +169,6 @@ fn synthetic_clips_rank_clean_then_faint_then_buried_and_handled_is_excluded() {
     assert_eq!(usable_nodes, vec![NodeId(1), NodeId(3), NodeId(4)]);
 
     let classifier = ReadinessCandidate { node_id: NodeId(0), in_band_level_over_floor_db: Some(f32::INFINITY), position_m: None };
-    // Contrast saturation is lifted so the order is by measured contrast.
-    let config = ClipFetchConfig { readiness_contrast_saturation_db: f64::INFINITY, ..ClipFetchConfig::default() };
-    let selection = select_clip_nodes(&classifier, &usable, 4, &config);
+    let selection = select_clip_nodes(&classifier, &usable, 4, &ClipFetchConfig::default());
     assert_eq!(selection.selected, vec![NodeId(0), NodeId(3), NodeId(4), NodeId(1)]);
 }
