@@ -118,6 +118,14 @@ impl BirdEntityRegistry {
         self.entities.get_mut(&entity_id)
     }
 
+    /// The label may join the entity: a believed species, or (surfacing
+    /// unidentified sources) either side still unnamed, since an undecided
+    /// species is not a different one. Space and time still decide.
+    fn label_compatible(&self, entity: &BirdEntityRecord, label: &str) -> bool {
+        entity.believes_label(label, self.config.absorption_min_species_belief)
+            || (self.config.surface_unattributed_localized_sources && (label == UNKNOWN_LABEL || entity.species_top_label == UNKNOWN_LABEL))
+    }
+
     pub fn entity_for_track(&self, track_id: Option<TrackId>) -> Option<EntityId> {
         let track_id = track_id?;
         self.entities.values().find(|entity| entity.track_id == Some(track_id)).map(|entity| entity.entity_id)
@@ -134,7 +142,7 @@ impl BirdEntityRegistry {
         let candidate_fix = fix_sample(event_time_ns, geometry);
         let mut best: Option<(EntityId, f64)> = None;
         for entity in self.entities.values() {
-            if !entity.believes_label(label, self.config.absorption_min_species_belief)
+            if !self.label_compatible(entity, label)
                 || event_time_ns - entity.last_heard_ns > self.absorption_window_ns
                 || concurrent_fix_conflict(entity, candidate_fix.as_ref(), &self.config)
             {
@@ -240,7 +248,7 @@ impl BirdEntityRegistry {
             return (None, true);
         }
         let floor = self.config.absorption_min_species_belief;
-        if entity.believes_label(&observation.label, floor)
+        if self.label_compatible(entity, &observation.label)
             || (!track.species_belief.is_empty() && entity.believes_label(track_top_label(track), floor))
         {
             return (Some(entity_id), false);
@@ -265,7 +273,8 @@ impl BirdEntityRegistry {
             state: BirdEntitySpatialState::HeardNearby,
             species_top_label: observation.label.clone(),
             species_top_probability: observation.confidence,
-            species_belief: vec![(observation.label.clone(), observation.confidence)],
+            // An unidentified bird has no species to believe yet.
+            species_belief: if observation.label == UNKNOWN_LABEL { Vec::new() } else { vec![(observation.label.clone(), observation.confidence)] },
             first_heard_ns: observation.event_time_ns,
             last_heard_ns: observation.event_time_ns,
             reporting_node_id: observation.reporting_node_id.clone(),
@@ -343,6 +352,10 @@ pub fn refresh_species_from_track(entity: &mut BirdEntityRecord, track: &Wildlif
 
 /// Without a tracker belief, keep each species' best score; the top is the max.
 fn merge_detection_belief(entity: &mut BirdEntityRecord, label: &str, confidence: f64) {
+    // An unnamed source adds no species; a named one replaces "unknown" as top.
+    if label == UNKNOWN_LABEL {
+        return;
+    }
     let best = score_for(&entity.species_belief, label).unwrap_or(0.0).max(confidence);
     set_score(&mut entity.species_belief, label, best);
     if let Some((top_label, top_probability)) = first_maximum(&entity.species_belief).map(|(l, p)| (l.to_string(), p)) {

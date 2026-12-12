@@ -77,6 +77,8 @@ impl FieldMeshTuning {
         config.island_sync.sound_speed_mps = self.speed_of_sound_mps();
         // The phone localizer has no classifier: phones rescore each source.
         config.attribution.remote_rescore = RemoteRescoreConfig::for_phone_mesh();
+        // An overlapped source the rescores cannot name still shows, unidentified.
+        config.entity_tracking.entity.surface_unattributed_localized_sources = true;
     }
 
     pub fn mesh_config(&self) -> Result<MeshConfig, FieldFfiError> {
@@ -133,6 +135,8 @@ mod tests {
         assert_eq!(config.scheduler.mode, ChirpScheduleMode::Periodic);
         assert_eq!(config.scheduler.schedule_lead_time_ms, 1_000);
         assert!((config.island_sync.sound_speed_mps - 343.2).abs() < 0.2);
+        assert!(config.attribution.remote_rescore.enabled && config.entity_tracking.entity.surface_unattributed_localized_sources);
+        assert!(!MeshConfig::default().entity_tracking.entity.surface_unattributed_localized_sources, "the server keeps its rule");
     }
 
     #[test]

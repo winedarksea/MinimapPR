@@ -39,6 +39,10 @@ pub struct EntityMetrics {
     pub merged_entities: usize,
     /// Single-bird entities whose shown species is not that bird's.
     pub label_swaps: usize,
+    /// Single-bird entities shown with no species (an unnamed source the
+    /// phone mesh surfaces): counted, not a failure. Reaching an entity is
+    /// species-blind; a wrong species still fails as a swap.
+    pub unidentified_entities: usize,
     /// Entities built only from echoes.
     pub echo_promotions: usize,
     /// Calls traced to an echo that reached the entity layer at all. An echo
@@ -106,9 +110,10 @@ pub fn entity_metrics(outcome: &ScenarioOutcome, truth: &EntityTruth) -> EntityM
         match birds.as_slice() {
             [] => metrics.echo_promotions += 1,
             [bird] => {
-                let shown = last_update_label.get(entity).copied().flatten();
-                if shown.is_some_and(|label| label != truth.bird_species[*bird]) {
-                    metrics.label_swaps += 1;
+                match last_update_label.get(entity).copied().flatten() {
+                    Some(label) if label != truth.bird_species[*bird] => metrics.label_swaps += 1,
+                    Some(_) => {}
+                    None => metrics.unidentified_entities += 1,
                 }
             }
             _ => metrics.merged_entities += 1,
@@ -140,11 +145,12 @@ pub fn entity_invariants(metrics: &EntityMetrics) -> InvariantResult {
 impl EntityMetrics {
     pub fn summary(&self) -> String {
         format!(
-            "entities/bird {:?}, dup {}, merged {}, swaps {}, echo {} (surfaced {}), pinpointed birds {}",
+            "entities/bird {:?}, dup {}, merged {}, swaps {}, unidentified {}, echo {} (surfaced {}), pinpointed birds {}",
             self.entities_by_bird.iter().map(BTreeSet::len).collect::<Vec<_>>(),
             self.duplicate_entities,
             self.merged_entities,
             self.label_swaps,
+            self.unidentified_entities,
             self.echo_promotions,
             self.echo_calls_surfaced,
             self.pinpointed_birds

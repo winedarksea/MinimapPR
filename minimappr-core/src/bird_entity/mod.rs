@@ -19,3 +19,6 @@ pub mod registry;
 pub mod registry_seed;
 pub mod registry_spatial;
 pub mod reporting_decision;
+
+#[cfg(test)]
+mod unidentified_entity_tests;

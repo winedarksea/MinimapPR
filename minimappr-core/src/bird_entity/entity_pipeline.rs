@@ -114,8 +114,13 @@ impl WildlifeEntityPipeline {
             }
             _ => None,
         };
-        // FusionNode never broadcasts an unknown, zero-confidence detection.
-        if detection.label == UNKNOWN_LABEL && detection.confidence == 0.0 {
+        // FusionNode never broadcasts an unknown, zero-confidence detection;
+        // the phone mesh surfaces a placed one as an unidentified bird.
+        let unidentified = detection.label == UNKNOWN_LABEL && detection.confidence == 0.0;
+        let surfaced_as_unidentified = self.registry.config().surface_unattributed_localized_sources
+            && detection.spatial_display_mode == SpatialDisplayMode::Localized
+            && detection.position_m.is_some();
+        if unidentified && !surfaced_as_unidentified {
             return EntityPipelineOutcome { decision, track_update, change: None, revert_fixes_released };
         }
         let track = track_update.and_then(|outcome| self.tracker.track(outcome.track_id));

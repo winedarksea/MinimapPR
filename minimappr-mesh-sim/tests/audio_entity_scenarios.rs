@@ -53,12 +53,15 @@ fn couple_bearing_sigma_is_honest_across_seeds() {
 
 /// Package 10: the phone mesh's placement. The host has no classifier and
 /// asks the phone that hears each source best to rescore its window.
-/// Known result (2026-12-12, 2 of 19 seeds pass): the tanager calls 0.6 s
+/// Known result (2026-12-12, 16 of 19 seeds pass): the tanager calls 0.6 s
 /// into the robin's note, so its LOCO rescore fails the trust guard (the
-/// robin's mask covers the tanager's own onset) and it stays unnamed; an
-/// unnamed source feeds the tracker but surfaces no entity. Seed 7 also shows
-/// a label swap: the 3 s phone window holds both birds and the gradient tier
-/// keeps the whole answer. Kept as the measurement for field recordings.
+/// robin's mask covers the tanager's own onset); it surfaces as an
+/// unidentified entity ("unidentified 1"). 271828 and 500073 fail as under
+/// InlineOracle (geometry, not classification). Seed 7 shows a label swap
+/// that survives unnaming every gradient-tier source (a top-vs-runner-up
+/// margin was measured: it does not clear seed 7 and fails 10 of 19
+/// InlineOracle seeds), so it enters elsewhere. Kept as the measurement for
+/// field recordings.
 #[test]
 #[ignore = "nightly: rendered-audio mode, seconds per run"]
 fn same_band_two_species_node_rescore() {

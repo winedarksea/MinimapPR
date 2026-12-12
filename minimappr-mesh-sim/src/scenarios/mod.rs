@@ -118,7 +118,10 @@ pub(crate) fn run_checked(mut spec: ScenarioSpec, seed: u64) -> Result<ScenarioO
         spec.classifier_placement = placement;
     }
     // The host waits for phones' rescores exactly when it cannot classify.
-    spec.mesh.attribution.remote_rescore.enabled = spec.classifier_placement == ClassifierPlacement::NodeRescore;
+    // ...and then, like the phone mesh, shows a source it cannot name unidentified.
+    let phone_mesh_classification = spec.classifier_placement == ClassifierPlacement::NodeRescore;
+    spec.mesh.attribution.remote_rescore.enabled = phone_mesh_classification;
+    spec.mesh.entity_tracking.entity.surface_unattributed_localized_sources = phone_mesh_classification;
     let outcome = ScenarioRun::new(spec, seed).run();
     common_invariants(&outcome)?;
     Ok(outcome)

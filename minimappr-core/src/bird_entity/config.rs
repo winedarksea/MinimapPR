@@ -34,6 +34,11 @@ pub struct BirdEntityConfig {
     pub bearing_evidence_absorption_enabled: bool,
     /// Observations carry the bound track's fused position (the canonical row's), not the raw fix.
     pub canonical_row_fused_position_enabled: bool,
+    /// A localized source with no species (unattributed in a multi-source
+    /// window) still becomes an entity, unidentified until a later call names
+    /// it. Off: the server's rule (an unknown, zero-confidence detection only
+    /// feeds the tracker). The phone mesh turns it on.
+    pub surface_unattributed_localized_sources: bool,
 }
 
 impl Default for BirdEntityConfig {
@@ -58,6 +63,7 @@ impl Default for BirdEntityConfig {
             concurrent_fix_window_seconds: 2.0,
             bearing_evidence_absorption_enabled: true,
             canonical_row_fused_position_enabled: true,
+            surface_unattributed_localized_sources: false,
         }
     }
 }
