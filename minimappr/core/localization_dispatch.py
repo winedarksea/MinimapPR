@@ -20,6 +20,7 @@ from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_band_policy import band_policy_from_config
 from minimappr.core.localization_pair_coverage import SensorPairCoverage
+from minimappr.core.pair_search_window import CrossNodeClockSearchMargin
 from minimappr.core.localization_uncertainty import (
     apply_frequency_covariance_scaling,
     covariance_to_nested_list,
@@ -740,11 +741,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
         amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
         far_field_default_range_m=cfg.localization_far_field_default_range_m,
         far_field_max_range_m=cfg.localization_far_field_max_range_m,
-        cross_node_max_tau_s=(
-            getattr(settings, "localization_cross_node_max_tau_seconds", None)
-            if cross_node_enabled
-            else None
-        ),
+        cross_node_tdoa_enabled=cross_node_enabled,
+        cross_node_clock_search_margin=CrossNodeClockSearchMargin.from_settings(cfg),
         bearing_observed_obs_floor=getattr(
             cfg, "localization_obs_factor_bearing_floor", 1.0
         ),

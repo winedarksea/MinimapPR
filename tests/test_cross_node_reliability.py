@@ -36,7 +36,7 @@ def _localize(scene: CrossNodeSyntheticScene, *, sensor_timing_uncertainty_secon
     return LocalizationEngine(
         max_tau_s=0.02,
         interp_factor=8,
-        cross_node_max_tau_s=0.35,
+        cross_node_tdoa_enabled=True,
     ).localize(
         sensor_positions=scene.reported_sensor_positions_m,
         sensor_windows=scene.sensor_windows,
@@ -189,7 +189,7 @@ def test_free_running_node_pairs_are_kept_but_down_weighted() -> None:
             sensor_timing_uncertainty_seconds=_node_clock_uncertainty(scene, free_running_node_id),
             gcc_phat_function=gcc_phat,
             sensor_node_ids=scene.sensor_node_ids,
-            cross_node_max_tau_s=0.35,
+            cross_node_tdoa_enabled=True,
         )
         return {
             (m.sensor_a, m.sensor_b): m.weight

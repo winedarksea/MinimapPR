@@ -1,0 +1,104 @@
+{
+  "cases": [
+    {
+      "name": "intra_array_5cm_no_margin",
+      "baseline_m": 0.05,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.0,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 0.00016660592808551993
+    },
+    {
+      "name": "same_node_without_margin_config",
+      "baseline_m": 0.05,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.0,
+      "clock_margin_sigma": null,
+      "clock_margin_max_seconds": null,
+      "expected_max_tau_seconds": 0.00016660592808551993
+    },
+    {
+      "name": "coincident_sensors_floor_one_sample",
+      "baseline_m": 0.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 16000,
+      "pair_clock_uncertainty_seconds": 0.0,
+      "clock_margin_sigma": null,
+      "clock_margin_max_seconds": null,
+      "expected_max_tau_seconds": 6.25e-05
+    },
+    {
+      "name": "cross_node_gps_locked_pair",
+      "baseline_m": 120.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 1.4142135623730952e-06,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 0.34987930337926826
+    },
+    {
+      "name": "cross_node_ntp_pair",
+      "baseline_m": 500.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.0028284271247461905,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 1.4662320622294378
+    },
+    {
+      "name": "cross_node_free_running_pair_capped",
+      "baseline_m": 30.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.07071067811865477,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 0.1874843901846453
+    },
+    {
+      "name": "kilometre_pair_ntp",
+      "baseline_m": 1500.0,
+      "sound_speed_mps": 340.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.0028284271247461905,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 4.420270820589925
+    },
+    {
+      "name": "sigma_zero_disables_margin",
+      "baseline_m": 500.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.0028284271247461905,
+      "clock_margin_sigma": 0.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 1.4577467808551992
+    },
+    {
+      "name": "cap_zero_disables_margin",
+      "baseline_m": 500.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": 0.0028284271247461905,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.0,
+      "expected_max_tau_seconds": 1.4577467808551992
+    },
+    {
+      "name": "negative_uncertainty_is_zero",
+      "baseline_m": 500.0,
+      "sound_speed_mps": 343.0,
+      "sample_rate_hz": 48000,
+      "pair_clock_uncertainty_seconds": -0.01,
+      "clock_margin_sigma": 3.0,
+      "clock_margin_max_seconds": 0.1,
+      "expected_max_tau_seconds": 1.4577467808551992
+    }
+  ]
+}
