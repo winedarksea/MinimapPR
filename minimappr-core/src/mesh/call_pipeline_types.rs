@@ -252,6 +252,12 @@ pub struct CallPipelineCounters {
     pub calls_without_clip_fetch: u64,
     pub calls_localized: u64,
     pub calls_abandoned: u64,
+    /// Solves whose outcome came back after a clip's clock epoch, or the
+    /// island layout, changed: discarded (counted in `calls_abandoned` too).
+    pub solves_discarded_for_changed_clock: u64,
+    pub solves_discarded_for_changed_layout: u64,
+    /// Solve outcomes that matched no solving call (dropped).
+    pub solve_outcomes_without_call: u64,
     /// Two-clip calls that produced a couple cone / failed to.
     pub couple_bearings_estimated: u64,
     pub couple_bearings_failed: u64,

@@ -13,22 +13,22 @@ use crate::mesh::host_membership::SessionMembership;
 use crate::mesh::island_sync_engine::{IslandLayout, IslandState, IslandSyncEngine};
 use crate::sync::clock_filter::PhoneClockFilter;
 
-const ISLAND_ID: u32 = 1;
-const ROUND_SIGMA_S: f64 = 15e-6;
-const FIRST_ROUND_S: f64 = 100.0;
+pub(super) const ISLAND_ID: u32 = 1;
+pub(super) const ROUND_SIGMA_S: f64 = 15e-6;
+pub(super) const FIRST_ROUND_S: f64 = 100.0;
 const CALL_CENTRE_S: f64 = 180.0;
-const RECEIVED_MS: MeshMilliseconds = 180_000;
+pub(super) const RECEIVED_MS: MeshMilliseconds = 180_000;
 /// A rate-less model 80 s out is off by up to milliseconds, so its σ must be.
 const RATE_LESS_SIGMA_FLOOR_S: f64 = 1e-3;
 /// Pinned by a round 1 s after the call, with a rate from an 81 s baseline.
 const PINNED_SIGMA_CEILING_S: f64 = 50e-6;
 
-fn node(id: u32) -> NodeId {
+pub(super) fn node(id: u32) -> NodeId {
     NodeId(id)
 }
 
 /// Island {0, 1, 2}, reference 0, nodes 1 and 2 seen in one round only.
-fn engine_after_one_round(config: &MeshConfig) -> IslandSyncEngine {
+pub(super) fn engine_after_one_round(config: &MeshConfig) -> IslandSyncEngine {
     let members: BTreeSet<NodeId> = (0..3).map(node).collect();
     let mut filters = BTreeMap::new();
     for id in 1..3 {
@@ -64,8 +64,8 @@ fn engine_after_one_round(config: &MeshConfig) -> IslandSyncEngine {
 
 /// Records each request's clip clock σ and returns a fix at the origin.
 #[derive(Default)]
-struct RecordingLocalizer {
-    clock_sigmas_s: RefCell<Vec<Vec<f64>>>,
+pub(super) struct RecordingLocalizer {
+    pub(super) clock_sigmas_s: RefCell<Vec<Vec<f64>>>,
 }
 
 impl ClipSetLocalizer for RecordingLocalizer {
@@ -82,7 +82,7 @@ impl ClipSetLocalizer for RecordingLocalizer {
 }
 
 /// A call with every clip in, ready to localize.
-fn pipeline_with_clips_in() -> CallPipeline {
+pub(super) fn pipeline_with_clips_in() -> CallPipeline {
     let mut requests = BTreeMap::new();
     let mut received = BTreeMap::new();
     for id in 0..3 {
@@ -119,7 +119,7 @@ fn pipeline_with_clips_in() -> CallPipeline {
     pipeline
 }
 
-fn context<'host>(engine: &'host IslandSyncEngine, membership: &'host SessionMembership, config: &'host MeshConfig) -> CallContext<'host> {
+pub(super) fn context<'host>(engine: &'host IslandSyncEngine, membership: &'host SessionMembership, config: &'host MeshConfig) -> CallContext<'host> {
     CallContext { engine, membership, present: &[], config, clip_fetch_enabled: true }
 }
 

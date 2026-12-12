@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 
+use minimappr_core::mesh::call_solve::CallSolveExecution;
 use minimappr_core::mesh::host_state_machine::{HostAction, HostInput};
 use minimappr_core::mesh::message_routing::delivery_for;
 use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, NodeAction, NodeInput};
@@ -82,12 +83,22 @@ impl DeviceState {
 
     pub(crate) fn step_host(&mut self, session_ms: u64, input: HostInput) -> Vec<HostAction> {
         let Some(host) = self.host.as_mut() else { return Vec::new() };
-        let actions = host.handle(session_ms, input, &self.localizer);
+        let actions = host.handle_with_solver(session_ms, input, CallSolveExecution::Deferred);
         let completed = host.sync.rounds_completed;
         if completed != self.absorbed_rounds_completed {
             self.absorbed_rounds_completed = completed;
             let diagnostics = host.sync.last_round_diagnostics.clone();
             self.peer_board.absorb(&diagnostics, self.node_id);
+        }
+        actions
+    }
+
+    /// Host call solves the worker finished since the last step.
+    pub(crate) fn apply_finished_solves(&mut self, session_ms: u64) -> Vec<FieldDeviceAction> {
+        let mut actions = Vec::new();
+        for outcome in self.solve_worker.take_finished() {
+            let host_actions = self.step_host(session_ms, HostInput::CallSolved(outcome));
+            actions.extend(self.apply_actions(session_ms, Vec::new(), host_actions));
         }
         actions
     }
@@ -200,6 +211,7 @@ impl DeviceState {
                     let produced = self.step_node(session_ms, NodeInput::DeviceStatus(DeviceStatusChange::ShedClassification));
                     self.apply_node_actions(produced, queue, actions);
                 }
+                HostAction::SolveCall(job) => self.solve_worker.submit(job),
                 HostAction::StepDown { .. } => {
                     self.host = None;
                     actions.push(FieldDeviceAction::HostRoleChanged { is_host: false });

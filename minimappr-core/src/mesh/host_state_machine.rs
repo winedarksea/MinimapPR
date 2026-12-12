@@ -14,6 +14,7 @@ use crate::protocol::wire_codes::{BirdEntityState, SessionChangeReasonCode, Sess
 use crate::protocol::{FieldMessage, NodeId};
 
 use super::call_pipeline::{CallContext, CallPipeline, ClipSetLocalizer, LocalizedCallRecord};
+use super::call_solve::{CallSolveExecution, CallSolveJob, CallSolveOutcome};
 use super::classification_rota::clumps_from_layout;
 use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
 use super::event_log::SessionEventLog;
@@ -36,6 +37,9 @@ const CALL_ID_TERM_SHIFT_BITS: u32 = 32;
 /// keep terms apart for 4096 terms before wrapping.
 const MESSAGE_ID_TERM_SHIFT_BITS: u32 = 20;
 
+#[path = "host_call_solving.rs"]
+mod call_solving;
+
 /// What a node knows when it becomes host.
 #[derive(Debug, Clone, Copy)]
 pub struct HostTakeover<'mirror> {
@@ -54,6 +58,8 @@ pub enum HostInput {
     CellLinkChanged(CellLinkQuality),
     RelayRefusedSessionCap,
     OwnThermalHeadroom(f32),
+    /// A `HostAction::SolveCall` job's outcome.
+    CallSolved(CallSolveOutcome),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +70,8 @@ pub enum HostAction {
     ShedLocalClassification,
     /// This device is no longer host (handover sent, or a newer term seen).
     StepDown { successor: Option<NodeId> },
+    /// Run this solve with no host state held; return `HostInput::CallSolved`.
+    SolveCall(CallSolveJob),
 }
 
 #[derive(Debug, Clone)]
@@ -410,7 +418,7 @@ impl FieldHostStateMachine {
         ))]
     }
 
-    fn on_tick(&mut self, now_ms: MeshMilliseconds, localizer: &dyn ClipSetLocalizer) -> Vec<HostAction> {
+    fn on_tick(&mut self, now_ms: MeshMilliseconds, execution: CallSolveExecution<'_>) -> Vec<HostAction> {
         let mut actions = Vec::new();
         let present = self.present_nodes(now_ms);
         let (messages, records) = self.sync.tick(&present, &self.membership, now_ms, &self.config);
@@ -418,20 +426,11 @@ impl FieldHostStateMachine {
         self.log_sync_records(records);
         let ctx_present = present.clone();
         let mut calls = std::mem::take(&mut self.calls);
-        let messages = calls.tick(&self.call_context(&ctx_present), localizer, now_ms);
+        let messages = calls.tick_with_solver(&self.call_context(&ctx_present), execution, now_ms);
         self.calls = calls;
         actions.extend(messages.into_iter().map(HostAction::Send));
-        let fresh: Vec<LocalizedCallRecord> = self.calls.completed[self.published_call_records..].to_vec();
-        self.published_call_records = self.calls.completed.len();
-        for record in &fresh {
-            if self.config.entity_tracking.enabled {
-                self.track_entity_for(record, now_ms);
-            } else {
-                let update = self.entity_update_for(record);
-                self.append(&FieldMessage::BirdEntityUpdate(update));
-            }
-            self.log_couple_bearing(record);
-        }
+        actions.extend(self.calls.take_planned_solves().into_iter().map(HostAction::SolveCall));
+        self.publish_completed_calls(now_ms);
         if self.config.entity_tracking.enabled {
             let context = EntityUpdateContext::for_islands(&self.config.entity_contour, &self.config.fix_covariance_calibration, self.event_log.head_sequence() + 1, &self.sync.engine);
             let updates = self.entities.maintain(now_ms, &self.config.entity_tracking, &context);
@@ -454,12 +453,18 @@ impl FieldHostStateMachine {
         actions
     }
 
+    /// Solves run inline (simulator, tests).
     pub fn handle(&mut self, now_ms: MeshMilliseconds, input: HostInput, localizer: &dyn ClipSetLocalizer) -> Vec<HostAction> {
+        self.handle_with_solver(now_ms, input, CallSolveExecution::Inline(localizer))
+    }
+
+    pub fn handle_with_solver(&mut self, now_ms: MeshMilliseconds, input: HostInput, execution: CallSolveExecution<'_>) -> Vec<HostAction> {
         if self.stepped_down {
             return Vec::new();
         }
         match input {
-            HostInput::Tick => self.on_tick(now_ms, localizer),
+            HostInput::Tick => self.on_tick(now_ms, execution),
+            HostInput::CallSolved(outcome) => self.on_call_solved(outcome, now_ms),
             HostInput::MessageReceived { from, message } => self.on_message(from, message, now_ms),
             HostInput::CellLinkChanged(quality) => match self.transport.on_cell_link(quality) {
                 Some(decision) => {

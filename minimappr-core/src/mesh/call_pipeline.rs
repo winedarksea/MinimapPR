@@ -11,10 +11,8 @@ use std::collections::{BTreeMap, VecDeque};
 use crate::protocol::detection_messages::{ClipPayload, ClipRequest, ReadinessAnswer, ReadinessQuery};
 use crate::protocol::{FieldMessage, NodeId};
 
-use super::call_attribution::attribute_window_clusters;
+use super::call_solve::{CallSolveExecution, CallSolveJob};
 use super::clip_budget::IslandClipBudget;
-use crate::onset_clustering::attribution_cascade::LocoRerunBudget;
-use super::couple_bearing::{estimate_couple_bearing, COUPLE_NODE_COUNT};
 use super::event_matcher::EventMatcher;
 use super::readiness_selection::{select_clip_nodes, ReadinessCandidate};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
@@ -24,6 +22,8 @@ pub use intake::DetectionIntake;
 
 #[path = "call_pipeline_intake.rs"]
 mod intake;
+#[path = "call_pipeline_solve.rs"]
+mod solve;
 
 /// Unanswered readiness queries are re-sent once at timeout / this.
 const READINESS_RETRY_FRACTION_DIVISOR: u64 = 2;
@@ -36,8 +36,10 @@ pub struct CallPipeline {
     next_message_id: u32,
     pub completed: Vec<LocalizedCallRecord>,
     pub counters: CallPipelineCounters,
-    /// S5 LOCO reruns per window (a call's clusters share one budget).
-    loco_budget: LocoRerunBudget,
+    /// Calls whose deferred solve is out, by call id (`solve`).
+    solving: BTreeMap<u64, solve::SolvingCall>,
+    /// Deferred solve jobs not yet handed to the host.
+    planned_solves: Vec<CallSolveJob>,
 }
 
 fn island_aperture_m(ctx: &CallContext<'_>, island_id: u32) -> f64 {
@@ -189,95 +191,6 @@ impl CallPipeline {
         messages
     }
 
-    fn localize(&mut self, index: usize, ctx: &CallContext<'_>, localizer: &dyn ClipSetLocalizer, now_ms: MeshMilliseconds) {
-        let call = self.pending.remove(index).expect("index valid");
-        let PendingStage::FetchingClips { requests, received, readiness_excluded_by_cap, .. } = &call.stage else { return };
-        let mut clips = Vec::new();
-        for (node, payload) in received {
-            let Some(mapping) = ctx.engine.clock_mapping_at(*node, call.centre_reference_s) else {
-                self.counters.stale_clips_discarded += 1;
-                continue;
-            };
-            if mapping.clock_epoch != requests[node].clock_epoch_at_request || !ctx.engine.share_clock_domain(*node, call.classifying_node) {
-                self.counters.stale_clips_discarded += 1;
-                continue;
-            }
-            let walked = walked_at_call(payload, ctx.config.clip_fetch.walking_linear_acceleration_threshold_m_per_s2);
-            let Some(position) = ctx.engine.node_position_for_solve(*node, call.received_ms, walked, &ctx.config.island_sync) else { continue };
-            clips.push(ClipLocalizationInput {
-                node_id: *node,
-                payload: payload.clone(),
-                clock: mapping,
-                position,
-                walked_at_call: walked,
-                island_id: ctx.engine.island_of(*node).map_or(0, |island| island.island_id),
-                island_epoch: ctx.engine.island_of(*node).map_or(0, |island| island.tracker_epoch),
-                clock_epoch_at_request: requests[node].clock_epoch_at_request,
-            });
-        }
-        let mut record = LocalizedCallRecord::from_call(&call, now_ms, *readiness_excluded_by_cap);
-        record.requested_nodes = requests.keys().copied().collect();
-        record.clip_nodes = clips.iter().map(|clip| clip.node_id).collect();
-        record.walked_nodes = clips.iter().filter(|clip| clip.walked_at_call).map(|clip| clip.node_id).collect();
-        record.chirality_confidence = ctx.engine.chirality_confidence(call.classifying_node);
-        record.chirality_locked = ctx.engine.chirality_locked(call.classifying_node);
-        record.region_context = ctx.engine.region_context(call.classifying_node);
-        record.clip_domains = clips
-            .iter()
-            .map(|clip| (clip.node_id, clip.island_id, clip.island_epoch, clip.clock_epoch_at_request, clip.clock.clock_epoch))
-            .collect();
-        let request = CallLocalizationRequest {
-            call_id: call.call_id,
-            island_id: call.island_id,
-            classifying_node: call.classifying_node,
-            centre_reference_s: call.centre_reference_s,
-            half_window_s: call.half_window_s,
-            clips,
-            chirality_confidence: record.chirality_confidence,
-            chirality_locked: record.chirality_locked,
-            region_context: record.region_context,
-        };
-        let minimum_clips_for_fix = ctx.config.clip_fetch.minimum_clips_for_fix;
-        let couple_only = ctx.config.couple_bearing.enabled && request.clips.len() == COUPLE_NODE_COUNT && request.clips.len() < minimum_clips_for_fix;
-        if couple_only {
-            // No fix from two phones: the call stays unlocalized (it binds to
-            // an entity by species) and carries the couple's cone.
-            match estimate_couple_bearing(&request, call.call_band, ctx, localizer) {
-                Ok(estimate) => {
-                    self.counters.couple_bearings_estimated += 1;
-                    record.couple_bearing = Some(estimate);
-                    record.failure = Some("two clips: couple bearing, no fix".to_string());
-                }
-                Err(reason) => {
-                    self.counters.couple_bearings_failed += 1;
-                    self.counters.calls_abandoned += 1;
-                    record.failure = Some(format!("couple bearing failed: {reason}"));
-                }
-            }
-        } else if request.clips.len() < minimum_clips_for_fix {
-            record.failure = Some(format!("only {} usable clips", request.clips.len()));
-            self.counters.calls_abandoned += 1;
-        } else {
-            match localizer.localize_clusters(&request) {
-                Ok(mut clusters) if !clusters.is_empty() => {
-                    self.counters.calls_localized += 1;
-                    attribute_window_clusters(&request, &mut clusters, localizer, &ctx.config.attribution, &mut self.loco_budget);
-                    record.fix = Some(clusters[0].fix.clone());
-                    record.clusters = clusters;
-                }
-                Ok(_) => {
-                    self.counters.calls_abandoned += 1;
-                    record.failure = Some("no source cluster".to_string());
-                }
-                Err(reason) => {
-                    self.counters.calls_abandoned += 1;
-                    record.failure = Some(reason);
-                }
-            }
-        }
-        self.completed.push(record);
-    }
-
     /// Hold a call whose clips are in while a clip's clock σ at the call
     /// (`clock_mapping_at`) is far above one round's pick σ and no round has
     /// landed after the call. That is a model resting on a single round with
@@ -313,8 +226,14 @@ impl CallPipeline {
         !expired
     }
 
-    /// Advance timeouts. Returns messages and how many calls completed.
+    /// Advance timeouts, solving settled calls inline. Returns messages.
     pub fn tick(&mut self, ctx: &CallContext<'_>, localizer: &dyn ClipSetLocalizer, now_ms: MeshMilliseconds) -> Vec<OutboundMessage> {
+        self.tick_with_solver(ctx, CallSolveExecution::Inline(localizer), now_ms)
+    }
+
+    /// Advance timeouts. A deferred solve leaves its job in
+    /// `take_planned_solves`. Returns messages.
+    pub fn tick_with_solver(&mut self, ctx: &CallContext<'_>, execution: CallSolveExecution<'_>, now_ms: MeshMilliseconds) -> Vec<OutboundMessage> {
         let mut messages = Vec::new();
         let mut index = 0;
         while index < self.pending.len() {
@@ -348,7 +267,7 @@ impl CallPipeline {
                 PendingStage::FetchingClips { deadline_ms, requests, received, .. } => {
                     let clips_settled = now_ms >= *deadline_ms || received.len() == requests.len();
                     if clips_settled && !self.hold_for_clock_model(index, ctx, now_ms) {
-                        self.localize(index, ctx, localizer, now_ms);
+                        self.start_solve(index, ctx, execution, now_ms);
                     }
                 }
             }
@@ -359,11 +278,16 @@ impl CallPipeline {
         messages
     }
 
+    /// Calls not yet completed, solving ones included.
     pub fn pending_call_count(&self) -> usize {
-        self.pending.len()
+        self.pending.len() + self.solving.len()
     }
 }
 
 #[cfg(test)]
 #[path = "call_pipeline_clock_model_tests.rs"]
 mod clock_model_tests;
+
+#[cfg(test)]
+#[path = "call_pipeline_solve_tests.rs"]
+mod solve_tests;
