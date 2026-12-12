@@ -558,7 +558,7 @@ async def _start_combined_runtime_background_tasks(
     # on a box where nodes only come online after ingest has started.
     install_site_origin_anchor(app)
     task_handles.node_override_sync_task = maybe_start_node_override_sync_task(
-        settings, storage=storage, registry=fusion_node.registry
+        settings, storage=storage, registry=fusion_node.registry, node_lifecycle=fusion_node
     )
     return task_handles
 

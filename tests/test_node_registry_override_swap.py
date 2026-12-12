@@ -171,3 +171,68 @@ async def test_a_position_override_that_cannot_apply_keeps_the_node_unplaced() -
 
     assert rederived == []
     assert not any(sensor_id.startswith(NODE_ID) for sensor_id in await registry.solve_sensor_positions(other_node_id))
+
+
+PINNED_POSITION_M = (9.0, 4.0, 1.5)
+PINNED_POSITION_STD_M = 0.25
+PINNED_OVERRIDES = {NODE_ID: {"position_m": list(PINNED_POSITION_M), "position_std_m": PINNED_POSITION_STD_M}}
+PINNED_GEOMETRY = expected_sensor_positions(NODE_ID, PINNED_POSITION_M, 0.0, TETRA_SENSOR_OFFSETS_PRE_FIX_M)
+
+
+@pytest.mark.asyncio
+async def test_solve_geometry_snapshot_pairs_positions_with_their_own_accuracy() -> None:
+    """A pinned position always comes with its stated 1σ, never the other geometry's."""
+    registry = await _registered_registry()
+    snapshots = []
+    stop = asyncio.Event()
+
+    async def solve_reader() -> None:
+        while not stop.is_set():
+            snapshots.append(await registry.solve_geometry_snapshot(NODE_ID))
+            await asyncio.sleep(0)
+
+    async def operator_flipping_overrides() -> None:
+        for _ in range(50):
+            await registry.load_overrides(PINNED_OVERRIDES)
+            await asyncio.sleep(0)
+            await registry.load_overrides({})
+            await asyncio.sleep(0)
+        stop.set()
+
+    await asyncio.gather(solve_reader(), solve_reader(), operator_flipping_overrides())
+
+    assert len(snapshots) > 50
+    for snapshot in snapshots:
+        if positions_match(snapshot.sensor_positions, PINNED_GEOMETRY):
+            assert set(snapshot.sensor_position_std_m.values()) == {PINNED_POSITION_STD_M}
+            assert snapshot.node_position_std_m[NODE_ID] == PINNED_POSITION_STD_M
+        else:
+            assert positions_match(snapshot.sensor_positions, REPORTED_GEOMETRY)
+            assert snapshot.sensor_position_std_m == {}
+            assert NODE_ID not in snapshot.node_position_std_m
+
+
+@pytest.mark.asyncio
+async def test_snapshot_carries_temperature_overrides_and_matches_the_single_reads() -> None:
+    registry = await _registered_registry()
+    await registry.load_overrides({NODE_ID: {"temperature_c": 21.5, "position_std_m": 0.1}})
+
+    snapshot = await registry.solve_geometry_snapshot(NODE_ID)
+
+    assert snapshot.node_temperature_override_c == {NODE_ID: 21.5}
+    assert snapshot.sensor_position_std_m == await registry.sensor_position_std_m()
+    assert positions_match(snapshot.sensor_positions, await registry.solve_sensor_positions(NODE_ID))
+    assert set(snapshot.sensor_node_ids.values()) == {NODE_ID}
+
+
+@pytest.mark.asyncio
+async def test_delete_node_drops_its_overrides_and_position_std() -> None:
+    registry = await _registered_registry()
+    await registry.load_overrides(PINNED_OVERRIDES)
+    await registry.set_node_position_std_m(NODE_ID, 3.0)
+
+    await registry.delete_node(NODE_ID)
+    await registry.upsert(tetra_node_spec(NODE_ID, position_m=NODE_POSITION_M), last_seen_ns=2)
+
+    assert positions_match(await registry.sensor_positions(), REPORTED_GEOMETRY)
+    assert await registry.node_position_std_m(NODE_ID) is None

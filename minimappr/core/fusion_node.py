@@ -102,6 +102,11 @@ from minimappr.core.python_ingest_detector_family_solve import (
     family_solve_window,
 )
 from minimappr.core.python_ingest_event_span import python_ingest_event_timing, required_coverage_deadline_seconds
+from minimappr.core.node_registry_solve_snapshot import (
+    READ_NODE_POSITION_STD_FROM_REGISTRY,
+    ReadNodePositionStdFromRegistry,
+)
+from minimappr.core.node_temperature_override import apply_node_temperature_override
 from minimappr.core.ingest import EnvironmentUpdater, IngestProcessor
 from minimappr.core.live_ingest_state import LiveIngestState
 from minimappr.core.localized_render_handoff import LocalizedRenderHandoff
@@ -862,6 +867,12 @@ class FusionNode:
     async def reset_node_position_estimator(self, node_id: str) -> None:
         await self._ingest_processor.reset_position_estimator(node_id)
 
+    async def forget_deleted_node(self, node_id: str) -> None:
+        """Another process deleted the node's row (split mode; core/node_override_storage_sync.py)."""
+        sensor_ids = [descriptor.sensor_id for descriptor in await self.registry.sensors_for_node(node_id)]
+        await self.registry.delete_node(node_id)
+        await self._ingest_processor.forget_deleted_node(node_id, sensor_ids)
+
     def rebind_runtime_dependencies(self, *, classifier: AudioClassifier, coordinate_frame: LocalCoordinateFrame) -> None:
         self.classifier = classifier
         self.coordinate_frame = coordinate_frame
@@ -999,15 +1010,25 @@ class FusionNode:
         *,
         last_seen_ns: int | None = None,
     ) -> NodeSpec:
-        """Refresh runtime liveness and persist only a changed registration."""
-        normalized_node, position_geo = self._ingest_processor._normalize_node_spec(node)
+        """Refresh runtime liveness and persist only a changed registration.
+
+        Same registration rewrite as the frame path (operator position policy,
+        0x0080 section, placement authority), so a heartbeat cannot re-place a
+        node the frame path left unplaced.
+        """
+        normalized_node, position_geo, reported_position_fix = (
+            await self._ingest_processor.prepare_node_registration(node)
+        )
         effective_last_seen_ns = time.time_ns() if last_seen_ns is None else last_seen_ns
         # JSON heartbeats normally lack the 0x0080 section; keep the frame path's baked heading then.
-        baked_heading_deg = self._ingest_processor._reported_position_fix.baked_heading_deg(node)
         await self.registry.upsert(
             normalized_node,
             effective_last_seen_ns,
-            baked_heading_deg=BAKED_HEADING_NOT_REPORTED if baked_heading_deg is None else baked_heading_deg,
+            baked_heading_deg=(
+                BAKED_HEADING_NOT_REPORTED
+                if reported_position_fix is None
+                else reported_position_fix.baked_heading_deg
+            ),
         )
         await self._persist_node_registration_if_changed(
             normalized_node,
@@ -1744,7 +1765,9 @@ class FusionNode:
             return await self._onset_srp_stage.localize_candidate(self, candidate)
         # --- end Field Mode W2-onset-srp ---
         # Plan 4I: unplaced (no-fix) nodes' placeholder positions never join a solve.
-        sensor_positions = await self.registry.solve_sensor_positions(candidate.source_node_id)
+        # Positions, their 1σ and temperature overrides come from ONE registry read.
+        solve_geometry = await self.registry.solve_geometry_snapshot(candidate.source_node_id)
+        sensor_positions = solve_geometry.sensor_positions
         clock_policy = ClockUncertaintyPolicy.from_settings(self.settings)
         sensor_timing_uncertainty_seconds = await self.registry.sensor_timing_uncertainty_seconds(clock_policy)
 
@@ -1794,6 +1817,7 @@ class FusionNode:
             environment_provider=self.environment_provider,
             sensor_positions=sensor_positions,
             node_local_window_seconds=node_local_window_seconds,
+            node_temperature_override_c=solve_geometry.node_temperature_override_c,
         )
         # A detector family's solve window (sustained: its call; impulse: a tight one).
         candidate.event_time_ns, event_timing = family_solve_window(
@@ -2000,7 +2024,12 @@ class FusionNode:
         )
 
         environment_location = self._sensor_centroid(selected_positions)
-        conditions = self.environment_provider.get_conditions(environment_location)
+        conditions = apply_node_temperature_override(
+            self.environment_provider.get_conditions(environment_location),
+            localization_solve_ids,
+            solve_geometry.sensor_node_ids,
+            solve_geometry.node_temperature_override_c,
+        )
         environment_summary = {
             "temperature_c": conditions.temperature_c,
             "humidity_fraction": conditions.humidity_fraction,
@@ -2046,7 +2075,7 @@ class FusionNode:
             localization_kwargs["cross_node_untrusted_sensor_ids"] = selected_cross_node_untrusted_sensor_ids
         if "node_position_std_m" in localize_parameters:
             # Stated node position accuracy widens the solve covariance (owner decision).
-            sensor_position_std_m = await self.registry.sensor_position_std_m()
+            sensor_position_std_m = solve_geometry.sensor_position_std_m
             localization_kwargs["node_position_std_m"] = {
                 sensor_id: sensor_position_std_m[sensor_id] for sensor_id in selected_ids if sensor_id in sensor_position_std_m
             }
@@ -2144,6 +2173,7 @@ class FusionNode:
                 contributing_centroid_m=contributing_centroid_m,
                 event_time_ns=candidate.event_time_ns,
                 sound_speed_mps=None,
+                node_position_std_m=solve_geometry.node_position_std_m.get(candidate.source_node_id),
             )
 
         return LocalizedCandidate(
@@ -2582,6 +2612,7 @@ class FusionNode:
         contributing_centroid_m: np.ndarray | None,
         event_time_ns: int,
         sound_speed_mps: float | None,
+        node_position_std_m: float | None | ReadNodePositionStdFromRegistry = READ_NODE_POSITION_STD_FROM_REGISTRY,
     ) -> LocalizationBranch:
         """Opportunistically upgrade a single-node cone via bearing triangulation.
 
@@ -2625,7 +2656,11 @@ class FusionNode:
         # cone a rigid shift moves the solution ~1:1, so it contributes ~σ² laterally
         # and does not grow with range. Split it off so only the angular part is
         # rescaled to the fused range.
-        node_position_std_m = float(await self.registry.node_position_std_m(node_id) or 0.0)
+        # A Python solve passes its snapshot's value (the std its covariance used);
+        # a Rust render has no snapshot here and reads the registry now.
+        if isinstance(node_position_std_m, ReadNodePositionStdFromRegistry):
+            node_position_std_m = await self.registry.node_position_std_m(node_id)
+        node_position_std_m = float(node_position_std_m or 0.0)
         angular_lateral_var_m2 = max(
             lateral_var_m2 - node_position_std_m * node_position_std_m, BEARING_LATERAL_VARIANCE_FLOOR_M2
         )

@@ -8,8 +8,11 @@ cluster's far node is waited for and read on either path.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 
+from minimappr.core.node_temperature_override import apply_node_temperature_override
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_event_timing import (
     DerivedEventTiming,
@@ -26,11 +29,19 @@ async def python_ingest_event_timing(
     environment_provider,
     sensor_positions: dict[str, np.ndarray],
     node_local_window_seconds: float,
+    node_temperature_override_c: Mapping[str, float] | None = None,
 ) -> DerivedEventTiming:
+    """``node_temperature_override_c``: per-node operator air temperature; the span's
+    speed of sound follows the same all-sensors-overridden rule as the solve."""
     sensor_ids = sorted(sensor_positions)
     sensor_node_ids = await registry.sensor_node_ids(sensor_ids)
     centroid_m = np.mean(np.stack([np.asarray(sensor_positions[sensor_id], dtype=np.float64) for sensor_id in sensor_ids]), axis=0)
-    conditions = environment_provider.get_conditions(tuple(float(axis) for axis in centroid_m))
+    conditions = apply_node_temperature_override(
+        environment_provider.get_conditions(tuple(float(axis) for axis in centroid_m)),
+        sensor_ids,
+        sensor_node_ids,
+        node_temperature_override_c or {},
+    )
     return derive_event_timing(
         cross_node_geometry(sensor_positions, sensor_node_ids),
         speed_of_sound_mps(conditions.temperature_c, conditions.humidity_fraction),

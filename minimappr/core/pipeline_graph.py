@@ -860,7 +860,7 @@ _FRONT_END_FIDELITY_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Stationary std floor", "position_fix_stationary_std_floor_m", " m"),
     ("KDE admission max sigma", "position_fix_kde_admission_max_sigma_m", " m"),
 )
-# Split-process ingest re-reads operator node overrides (core/node_override_storage_sync.py).
+# Split-process ingest re-reads operator node overrides, deletes and estimator resets (core/node_override_storage_sync.py).
 _NODE_OVERRIDE_SYNC_SOURCE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Override sync (split ingest)", "node_override_sync_interval_seconds", " s"),
 )

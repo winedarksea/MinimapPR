@@ -17,6 +17,8 @@ from minimappr.core.node_override_storage_sync import NodeOverrideStorageSync
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.main import app
 from minimappr.storage.db import Storage
+from minimappr.storage.node_registry_sync_queries import NodeRegistrySyncRow
+from tests.node_registry_sync_fixtures import RecordingNodeLifecycle
 from tests.tetra_geometry_fixtures import (
     TETRA_SENSOR_OFFSETS_M,
     expected_sensor_positions,
@@ -44,12 +46,12 @@ class _RecordingOverrideSource:
         self.reads = 0
         self.fail_next = False
 
-    async def list_node_overrides(self) -> dict:
+    async def list_node_registry_sync_rows(self) -> dict[str, NodeRegistrySyncRow]:
         self.reads += 1
         if self.fail_next:
             self.fail_next = False
             raise RuntimeError("database is locked")
-        return self.rows
+        return {node_id: NodeRegistrySyncRow(overrides=overrides) for node_id, overrides in self.rows.items()}
 
 
 @pytest.mark.asyncio
@@ -57,7 +59,9 @@ async def test_sync_once_applies_only_changed_rows() -> None:
     registry = NodeRegistry()
     await registry.upsert(tetra_node_spec(NODE_ID, position_m=NODE_POSITION_M), last_seen_ns=1)
     source = _RecordingOverrideSource({NODE_ID: PATCH_BODY["overrides"]})
-    sync = NodeOverrideStorageSync(storage=source, registry=registry, poll_interval_seconds=1.0)
+    sync = NodeOverrideStorageSync(
+        storage=source, registry=registry, node_lifecycle=RecordingNodeLifecycle(registry), poll_interval_seconds=1.0
+    )
 
     assert await sync.sync_once() == [NODE_ID]
     assert await sync.sync_once() == []
@@ -70,7 +74,9 @@ async def test_sync_loop_survives_a_failed_read() -> None:
     await registry.upsert(tetra_node_spec(NODE_ID, position_m=NODE_POSITION_M), last_seen_ns=1)
     source = _RecordingOverrideSource({NODE_ID: PATCH_BODY["overrides"]})
     source.fail_next = True
-    sync = NodeOverrideStorageSync(storage=source, registry=registry, poll_interval_seconds=0.01)
+    sync = NodeOverrideStorageSync(
+        storage=source, registry=registry, node_lifecycle=RecordingNodeLifecycle(registry), poll_interval_seconds=0.01
+    )
 
     task = asyncio.create_task(sync.run_forever())
     try:
@@ -85,7 +91,12 @@ async def test_sync_loop_survives_a_failed_read() -> None:
 
 def test_non_positive_poll_interval_is_rejected() -> None:
     with pytest.raises(ValueError):
-        NodeOverrideStorageSync(storage=_RecordingOverrideSource({}), registry=NodeRegistry(), poll_interval_seconds=0.0)
+        NodeOverrideStorageSync(
+            storage=_RecordingOverrideSource({}),
+            registry=NodeRegistry(),
+            node_lifecycle=RecordingNodeLifecycle(NodeRegistry()),
+            poll_interval_seconds=0.0,
+        )
 
 
 class _IngestProcessStandIn:
@@ -107,7 +118,10 @@ class _IngestProcessStandIn:
         await self.registry.load_overrides(await self._storage.list_node_overrides())
         await self.registry.upsert(tetra_node_spec(NODE_ID, position_m=NODE_POSITION_M), last_seen_ns=1)
         sync = NodeOverrideStorageSync(
-            storage=self._storage, registry=self.registry, poll_interval_seconds=FAST_POLL_INTERVAL_SECONDS
+            storage=self._storage,
+            registry=self.registry,
+            node_lifecycle=RecordingNodeLifecycle(self.registry),
+            poll_interval_seconds=FAST_POLL_INTERVAL_SECONDS,
         )
         self._task = asyncio.ensure_future(sync.run_forever())
 

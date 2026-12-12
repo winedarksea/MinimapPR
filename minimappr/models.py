@@ -194,6 +194,13 @@ class NodeSafetyConfig(BaseModel):
         return self
 
 
+# Air temperature an operator may pin on a node (indoor array). The span covers
+# heated/cooled rooms and unheated outbuildings; a value outside it is a typo
+# (e.g. Fahrenheit), not a climate.
+NODE_OVERRIDE_TEMPERATURE_MIN_C = -40.0
+NODE_OVERRIDE_TEMPERATURE_MAX_C = 60.0
+
+
 class NodeOverrides(BaseModel):
     # A non-finite position or accuracy is solve geometry the sidecar refuses
     # (Starlette accepts NaN/Infinity in JSON bodies).
@@ -214,6 +221,11 @@ class NodeOverrides(BaseModel):
     # installations and Kalman for mobile nodes.
     position_filter: Literal["raw", "kalman", "kde"] | None = None
     capabilities: list[NodeCapability] | None = None
+    # Air temperature at an indoor array; replaces the site environment's
+    # temperature for solves whose sensors all carry one (core/node_temperature_override.py).
+    temperature_c: float | None = Field(
+        default=None, ge=NODE_OVERRIDE_TEMPERATURE_MIN_C, le=NODE_OVERRIDE_TEMPERATURE_MAX_C
+    )
     updated_ns: int | None = Field(default=None, ge=0)
 
 
