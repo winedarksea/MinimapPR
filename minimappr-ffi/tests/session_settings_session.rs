@@ -9,6 +9,7 @@ use minimappr_core::sync::chirp_waveform::ChirpBand;
 use minimappr_ffi::chirp_waveforms::FieldChirpWaveformSpec;
 use minimappr_ffi::mesh_device::{FieldDeviceNotice, FieldMeshDevice};
 use minimappr_ffi::mesh_device_classification::{FieldClassificationWindow, FieldSpeciesScore};
+use minimappr_ffi::mesh_device_session_region::FieldSessionRegion;
 use minimappr_ffi::mesh_device_session_settings::FieldSessionClassifierMember;
 use minimappr_ffi::mesh_tuning::FieldMeshTuning;
 use minimappr_ffi::stage1_detector::FieldStage1Mode;
@@ -113,6 +114,24 @@ fn a_later_epoch_from_the_host_reaches_the_joiner() {
     assert!(joiner_settings.locally_missing_classifier_model_ids.is_empty());
     let error = world.phones[1].device.update_session_settings(host_tuning(), FieldStage1Mode::Birds, Vec::new());
     assert!(error.is_err(), "a joiner cannot publish");
+}
+
+/// The host's coarse region reaches the joiner (which has no fix of its
+/// own) as a later epoch, without a settings notice or a chirp rebuild.
+#[test]
+fn the_host_region_reaches_a_joiner_silently() {
+    let mut world = mismatched_world();
+    world.run_until(20 * SECOND_NS, STEP_NS);
+    let notices_before = world.phones[1].notices.len();
+    let host_fix = FieldSessionRegion { latitude_degrees: 44.987, longitude_degrees: -93.258, birdnet_week: 45 };
+    let region = world.phones[0].device.publish_session_region(Some(host_fix)).expect("host publishes").expect("region");
+    world.run_until(30 * SECOND_NS, STEP_NS);
+    let joiner_settings = world.phones[1].device.session_settings().expect("adopted");
+    assert_eq!(joiner_settings.settings_epoch, 2);
+    assert_eq!(joiner_settings.session_region, Some(region));
+    let new_notices = &world.phones[1].notices[notices_before..];
+    assert!(!new_notices.contains(&FieldDeviceNotice::SessionSettingsApplied), "{new_notices:?}");
+    assert!(world.phones[1].device.publish_session_region(Some(host_fix)).is_err(), "a joiner cannot publish");
 }
 
 #[test]

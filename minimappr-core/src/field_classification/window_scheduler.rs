@@ -256,8 +256,50 @@ mod tests {
         scheduler.observe_stage1_events(&[opened_at(24_000)]);
         let first = scheduler.take_due_window(0, 500_000, true).expect("first");
         let second = scheduler.take_due_window(0, 500_000, false).expect("started while open");
-        assert_eq!(second.first_device_sample_index - first.first_device_sample_index, 144_000);
+        let hop_samples = seconds_to_samples(ClassificationWindowConfig::default().hop_seconds, RATE_HZ) as u64;
+        assert_eq!(second.first_device_sample_index - first.first_device_sample_index, hop_samples);
         assert_eq!(scheduler.take_due_window(0, 10_000_000, false), None, "trigger closed: no more windows");
+    }
+
+    /// Continuous song with the default hop shorter than the window: windows
+    /// overlap by `window - hop`, each is cut within a block of its audio
+    /// completing (no backlog builds), and any stretch of song up to the
+    /// overlap long lies whole inside some window.
+    #[test]
+    fn continuous_song_is_tiled_by_overlapping_windows_cut_on_time() {
+        let config = ClassificationWindowConfig::default();
+        assert!(config.hop_seconds < config.window_seconds, "the default hop overlaps windows");
+        let mut scheduler = ClassificationWindowScheduler::new(RATE_HZ, &config);
+        let block_samples = 960u64;
+        let trigger_index = 48_000u64;
+        let song_end_index = trigger_index + 10 * u64::from(RATE_HZ);
+        let window_samples = scheduler.window_sample_count() as u64;
+        let overlap_samples = window_samples - seconds_to_samples(config.hop_seconds, RATE_HZ) as u64;
+        scheduler.observe_stage1_events(&[opened_at(trigger_index)]);
+        let mut windows: Vec<u64> = Vec::new();
+        let mut buffer_end_index = 0u64;
+        while buffer_end_index < song_end_index + 2 * window_samples {
+            buffer_end_index += block_samples;
+            let trigger_open = buffer_end_index < song_end_index;
+            if let Some(window) = scheduler.take_due_window(0, buffer_end_index, trigger_open) {
+                let cut_late_by = buffer_end_index - (window.first_device_sample_index + window_samples);
+                assert!(cut_late_by < block_samples, "window cut {cut_late_by} samples after its audio completed");
+                windows.push(window.first_device_sample_index);
+            }
+        }
+        assert!(windows.last().is_some_and(|&last| last + window_samples >= song_end_index), "windows reach the song's end: {windows:?}");
+        for pair in windows.windows(2) {
+            assert_eq!(pair[0] + window_samples - pair[1], overlap_samples, "consecutive windows overlap by window - hop");
+        }
+        let mut stretch_start = trigger_index;
+        while stretch_start + overlap_samples <= song_end_index {
+            let stretch_end = stretch_start + overlap_samples;
+            assert!(
+                windows.iter().any(|&first| first <= stretch_start && stretch_end <= first + window_samples),
+                "song at {stretch_start}..{stretch_end} is cut by every window edge",
+            );
+            stretch_start += block_samples;
+        }
     }
 
     #[test]

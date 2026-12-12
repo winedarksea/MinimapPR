@@ -4,12 +4,14 @@
 //! classifier itself (ONNX Runtime) lives in each shell.
 
 pub mod config;
+pub mod session_region;
 pub mod window_scheduler;
 pub mod windowed_sinc_resampler;
 
 pub use config::{
-    ClassificationReportConfig, ClassificationWindowConfig, WindowedSincResamplerConfig, BIRDNET_INPUT_SAMPLE_RATE_HZ,
+    ClassificationReportConfig, ClassificationWindowConfig, SessionRegionConfig, WindowedSincResamplerConfig, BIRDNET_INPUT_SAMPLE_RATE_HZ,
     BIRDNET_V3_CLASSIFIER_MODEL_ID,
 };
+pub use session_region::{next_session_region, rounded_session_region, SessionRegionError, SessionRegionFix};
 pub use window_scheduler::{ClassificationWindowScheduler, ScheduledClassificationWindow};
 pub use windowed_sinc_resampler::WindowedSincResampler;

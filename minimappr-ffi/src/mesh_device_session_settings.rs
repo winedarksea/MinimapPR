@@ -12,6 +12,9 @@
 //!   record is adopted the joiner skips chirp rounds, so it never ranges
 //!   with its own chirp. A phone missing a model stays on duty with the
 //!   models it has (`locally_missing_classifier_model_ids` says which).
+//! - Region: the host's coarse place and week (`publish_session_region`,
+//!   `mesh_device_session_region`) ride the same record; a region-only epoch
+//!   leaves the chirp runtime alone and raises no notice.
 
 use minimappr_core::classifier_chain::FieldPhoneClassifierBackend;
 use minimappr_core::mesh::session_settings_application::{
@@ -27,6 +30,7 @@ use crate::chirp_waveforms::{FieldChirpWaveformKind, FieldChirpWaveformSpec};
 use crate::error::FieldFfiError;
 use crate::mesh_device::{DeviceState, FieldDeviceAction, FieldDeviceNotice, FieldMeshDevice};
 use crate::mesh_device_chirp_runtime::ChirpRuntime;
+use crate::mesh_device_session_region::FieldSessionRegion;
 use crate::mesh_tuning::{FieldChirpScheduleMode, FieldMeshTuning};
 use crate::stage1_detector::FieldStage1Mode;
 use crate::sync_status::FieldDeviceRole;
@@ -61,6 +65,10 @@ pub struct FieldSessionSettings {
     /// Session models this phone did not list in
     /// `FieldDeviceSetup.available_classifier_model_ids`.
     pub locally_missing_classifier_model_ids: Vec<u16>,
+    /// The host's coarse region (None: no fix yet, or unusual-species
+    /// flagging is off on the host). Every phone evaluates the geomodel here.
+    #[uniffi(default = None)]
+    pub session_region: Option<FieldSessionRegion>,
 }
 
 /// What the device keeps about the session's settings.
@@ -137,6 +145,7 @@ pub(crate) fn session_settings_for_host(
         chirp,
         stage1_mode: stage1_mode_code(Stage1DetectionMode::from(stage1_mode)),
         classifier_members: members.iter().map(wire_member).collect(),
+        region: None,
     })
 }
 
@@ -198,6 +207,7 @@ fn field_session_settings(settings: &SessionSettings, tuning: &FieldMeshTuning, 
         stage1_mode: field_stage1_mode(stage1_mode_from_code(settings.stage1_mode).map_err(settings_error)?),
         classifier_members: settings.classifier_members.iter().map(ffi_member).collect(),
         locally_missing_classifier_model_ids: missing_classifier_model_ids(settings, available),
+        session_region: settings.region.as_ref().map(FieldSessionRegion::from),
     })
 }
 
@@ -244,6 +254,13 @@ impl DeviceState {
         if adopted_epoch == Some(mirrored.settings_epoch) || state.refused_epoch == Some(mirrored.settings_epoch) {
             return;
         }
+        let region_only_change = state.adopted.as_ref().is_some_and(|adopted| differs_only_in_region(adopted, &mirrored));
+        if region_only_change {
+            // Nothing the user chose changed: the chirp runtime (and its
+            // planned rounds) stays, and the regional list follows silently.
+            self.session_settings.adopted = Some(mirrored);
+            return;
+        }
         if self.adopt_session_settings(&mirrored).is_err() {
             self.session_settings.refused_epoch = Some(mirrored.settings_epoch);
             // The core node already put the refused record's schedule into
@@ -261,7 +278,7 @@ impl DeviceState {
         }
     }
 
-    fn field_session_settings(&self) -> Option<FieldSessionSettings> {
+    pub(crate) fn field_session_settings(&self) -> Option<FieldSessionSettings> {
         let settings = self.session_settings.adopted.as_ref()?;
         let tuning = tuning_with_session_chirp(&self.session_settings.local_tuning, &settings.chirp).ok()?;
         field_session_settings(settings, &tuning, &self.session_settings.available_classifier_model_ids).ok()
@@ -296,7 +313,9 @@ impl FieldMeshDevice {
         if state.role != FieldDeviceRole::Host || state.host.is_none() {
             return Err(FieldFfiError::InvalidArgument { detail: "only the hosting phone publishes session settings".into() });
         }
-        let settings = session_settings_for_host(&tuning, stage1_mode, &session_classifier_members)?;
+        let mut settings = session_settings_for_host(&tuning, stage1_mode, &session_classifier_members)?;
+        // A settings edit is not a move: the published region stays.
+        settings.region = state.session_settings.adopted.as_ref().and_then(|adopted| adopted.region);
         // Check it runs here before anything is logged.
         tuning_with_session_chirp(&tuning, &settings.chirp).and_then(|quantized| ChirpRuntime::build(&quantized, &state.descriptor.platform_name))?;
         let host = state.host.as_mut().expect("checked above");
@@ -305,6 +324,13 @@ impl FieldMeshDevice {
         state.adopt_session_settings(&published)?;
         state.field_session_settings().ok_or_else(|| FieldFfiError::InvalidArgument { detail: "published settings unreadable".into() })
     }
+}
+
+fn differs_only_in_region(adopted: &SessionSettings, next: &SessionSettings) -> bool {
+    adopted.chirp == next.chirp
+        && adopted.stage1_mode == next.stage1_mode
+        && adopted.classifier_members == next.classifier_members
+        && adopted.region != next.region
 }
 
 #[cfg(test)]

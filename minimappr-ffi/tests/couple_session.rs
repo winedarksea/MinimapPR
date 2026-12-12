@@ -150,7 +150,10 @@ fn assert_couple_picture(picture: &FieldSessionPicture, source: [f64; 2], who: &
     assert!(bearing.bird_entity_id.is_some(), "{who}: bound to an entity");
     assert!(!bearing.hyperbola_points.is_empty(), "{who}");
     assert!(bearing.centre_session_time_ns.is_some(), "{who}: session time of the call");
-    assert_eq!(bearing.call_onset_session_time_ns, bearing.centre_session_time_ns, "{who}: an anchored call is timed by its onset");
+    // The onset travels in whole ns and the centre in f64 seconds: the two
+    // conversions of one instant may differ by the last nanosecond.
+    let onset_minus_centre_ns = bearing.call_onset_session_time_ns.zip(bearing.centre_session_time_ns).map(|(onset, centre)| (onset - centre).abs());
+    assert!(onset_minus_centre_ns.is_some_and(|difference| difference <= 1), "{who}: an anchored call is timed by its onset: {bearing:#?}");
     // Every first host onset is a note of the call (none before it), and
     // the leading edge itself is caught at least once. Measured: call 1 reads
     // 0.21 s; calls 2 and 3 read 0.73 and 0.47 s, i.e. the host's onset

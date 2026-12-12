@@ -389,6 +389,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
                 SessionClassifierMember { classifier_model_id: 3, min_confidence: 0.25, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None },
                 SessionClassifierMember { classifier_model_id: 5, min_confidence: 0.5, min_frame_fraction: Some(0.2), ambient_margin: Some(0.1), min_mean_confidence: None },
             ],
+            region: Some(SessionRegion { latitude_degrees: 44.9, longitude_degrees: -93.3, birdnet_week: 45 }),
         }),
         FieldMessage::CallMembership(CallMembership {
             call_id: 12,

@@ -215,6 +215,7 @@ impl HostSessionOpening {
                 chirp: session_chirp_settings_from_scheduler(&config.scheduler, air_temperature_c)?,
                 stage1_mode: Stage1ModeCode::Birds,
                 classifier_members: Vec::new(),
+                region: None,
             },
         })
     }
@@ -269,6 +270,7 @@ mod tests {
             chirp: session_chirp_settings_from_scheduler(scheduler, 20.0).unwrap(),
             stage1_mode: Stage1ModeCode::Birds,
             classifier_members: Vec::new(),
+            region: None,
         }
     }
 
