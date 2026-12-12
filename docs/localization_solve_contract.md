@@ -320,8 +320,10 @@ with no covered sensor solves on the largest connected group.
 | `timeline_drift_slew_count` | integer | Drift slews of the node's buffer timeline origin, same lifetime. Absent in older manifests (read as 0). |
 
 One row per node in `sensors[]`, in sensor order, from the clock snapshot
-taken when the solve was **triggered** (a parked / coverage-deferred solve
-reports the snapshot it triggered with). Rules (Rust `dsp_node_clock_quality.rs`):
+taken when the solve was **triggered**; a parked / coverage-deferred solve
+re-reads it when **released** (C3: a step re-anchor during the wait retimes
+the parked audio, and a holdoff that cleared during the wait no longer
+applies). Rules (Rust `dsp_node_clock_quality.rs`):
 
 - **Per-frame evidence.** Decode keeps every frame's packet timestamp,
   `time_quality`, holdover predicted error (MMB3 section `0x0010`, only while
@@ -386,8 +388,20 @@ reports the snapshot it triggered with). Rules (Rust `dsp_node_clock_quality.rs`
     shifts are counted apart (`timeline_step_reanchor_count`,
     `timeline_drift_slew_count` here and per Python sensor buffer;
     `total_timeline_step_reanchors`, `total_timeline_drift_slews` in
-    `/api/v1/dsp/status`). Python has no step penalty or residual gate; only
-    its timeline is corrected, and receipt-time frames skip the discipline.
+    `/api/v1/dsp/status`). Python mirrors the step penalty and the residual
+    gate per buffer (C3, `core/node_clock_trust.py`; a residual-gated node's
+    cross-node pairs are refused like an untrusted clock's), and
+    receipt-time frames skip the discipline.
+  - *Clock pair weighting* (`localization_clock_pair_weighting_enabled`,
+    default off, C3): the sidecar SRP weights each cross-node pair by
+    `1 / (1 + (hypot(u_a, u_b) / sigma_ref)^2)` with `sigma_ref` one
+    interpolated sample (`minimappr-core/src/clock_pair_weight.rs`, Python
+    `inverse_variance_pair_weight` at quality 1; parity fixture
+    `tests/fixtures/clock_pair_weight_parity_cases.json`), relative to the
+    solve's best pair, times its coverage weight. A node over the residual
+    hard limit then keeps its cross-node pairs at that weight (on both
+    paths), so it and its intra-array pairs stay in the solve; the render
+    still leaves it out.
   - *Fitted rate* (`localization_timeline_rate_fit_enabled`, default on
     since use-case plan 4K): per node, packet time is regressed on sample
     index over 1 s buckets of the node's own sample clock (each bucket's
@@ -746,6 +760,7 @@ must equal the Python `Settings` defaults.
 | `MINIMAPPR_LOCALIZATION_CLOCK_UNKNOWN_UNCERTAINTY_SECONDS` | float | `0.005` |
 | `MINIMAPPR_LOCALIZATION_TIMESTAMP_STEP_THRESHOLD_SECONDS` | float | `0.002` |
 | `MINIMAPPR_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS` | float | `30.0` |
+| `MINIMAPPR_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED` | bool (`true`/`false`) | `false` |
 | `MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED` | bool (`true`/`false`) | `true` |
 | `MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_DB` | float | `8.0` |
 | `MINIMAPPR_LOCALIZATION_SOLVER_FLOOR_RELATIVE_DB` | float | `3.0` |

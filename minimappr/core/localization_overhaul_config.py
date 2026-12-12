@@ -47,6 +47,10 @@ DEFAULT_LOCALIZATION_TIMELINE_RESIDUAL_OVER_LIMIT_CLEAR_RATIO = 0.8
 DEFAULT_LOCALIZATION_CLOCK_UNKNOWN_UNCERTAINTY_SECONDS = 0.005
 DEFAULT_LOCALIZATION_TIMESTAMP_STEP_THRESHOLD_SECONDS = 0.002
 DEFAULT_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS = 30.0
+# C3: weight cross-node SRP pairs by their clocks' inverse variance and keep a
+# node over the residual hard limit in the solve at that weight instead of
+# dropping its cross-node pairs. Off until gated (moves the Rust SRP solve).
+DEFAULT_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED = False
 # Timeline discipline (core/timeline_discipline.py, owner decision 2026-11-25):
 # a confirmed step re-anchors the node's buffer timeline, and drift is slewed
 # once the windowed residual passes half the hard limit, so a 20 ppm crystal
@@ -154,6 +158,7 @@ RUST_FORWARDED_LOCALIZATION_SETTING_KEYS: tuple[str, ...] = (
     "localization_clock_unknown_uncertainty_seconds",
     "localization_timestamp_step_threshold_seconds",
     "localization_timestamp_step_recovery_holdoff_seconds",
+    "localization_clock_pair_weighting_enabled",
     "localization_timeline_step_reanchor_enabled",
     "localization_timestamp_step_confirm_frames",
     "localization_late_frame_reanchor_stale_seconds",

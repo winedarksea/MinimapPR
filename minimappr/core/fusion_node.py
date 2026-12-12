@@ -629,6 +629,7 @@ class FusionNode:
             measured_timeline_residual_widens_timing=bool(
                 settings.localization_clock_measured_residual_uncertainty_enabled
             ),
+            timeline_residual_gate_excludes_cross_node_pairs=not settings.localization_clock_pair_weighting_enabled,
             reported_position_fix_policy=ReportedPositionFixPolicy.from_settings(settings),
             sensor_level_tracker=self._sensor_level_tracker,
         )

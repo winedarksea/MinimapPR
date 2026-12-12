@@ -490,6 +490,21 @@ impl NodeClockQualityTracker {
             .retain(|_, state| now_ns.saturating_sub(state.last_heard_ns) <= stale_after_ns);
     }
 
+    /// Sets (or, with `None`, clears) a node's step penalty directly: worker
+    /// tests of when a parked solve reads clock evidence.
+    #[cfg(test)]
+    pub(crate) fn set_step_penalty_for_test(&mut self, node_id: &str, uncertainty_seconds: Option<f64>) {
+        let policy = &self.policy;
+        let state = self
+            .nodes
+            .entry(node_id.to_string())
+            .or_insert_with(|| NodeClockState::new(policy));
+        state.step_penalty = uncertainty_seconds.map(|uncertainty_seconds| StepPenalty {
+            uncertainty_seconds,
+            residual_settled_since_sample_index: None,
+        });
+    }
+
     #[cfg(test)]
     pub(crate) fn tracked_node_count(&self) -> usize {
         self.nodes.len()

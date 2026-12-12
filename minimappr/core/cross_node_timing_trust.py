@@ -9,8 +9,12 @@ amplitude ratios are still sound. Frames Python re-times to server receipt
 (``ingest._buffer_timestamps_for_frame``) are a subset of this condition (they
 additionally need the ``gps_optional`` capability).
 
-This is the one exclusion the clock policy makes; everything else is widened,
-never dropped (``core/pair_timing_uncertainty.py``). The sidecar applies the
+Ingest also marks a node untrusted while its buffer's timeline residual is
+over the hard limit (C3, ``core/node_clock_trust.py``; the sidecar's
+``TimelineResidualOverLimit``) unless ``localization_clock_pair_weighting_enabled``
+keeps it at its residual's weight. Everything else is widened, never dropped
+(``core/pair_timing_uncertainty.py``); the pair counter
+``cross_node_pairs_untrusted_clock_excluded`` counts both reasons. The sidecar applies the
 same rule in ``dsp_solve_pair_admission.rs`` (``CrossNodeClockUntrusted``).
 The threshold is one named constant on each side and must match:
 ``MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS`` in ``dsp_preprocess.rs``

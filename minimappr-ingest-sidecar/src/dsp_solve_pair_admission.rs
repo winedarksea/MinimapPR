@@ -19,6 +19,10 @@
 //! nodes (`cross_node_clock_untrusted`: audio off packet time, or FREE_RUNNING
 //! skewed past trust; same rule as Python's `cross_node_timing_trust.py`). In
 //! the last two cases that node's own intra-node pairs stay admitted.
+//! With `localization_clock_pair_weighting_enabled` the residual case is not
+//! dropped: its cross-node pairs stay at their clock weight (the node's
+//! uncertainty already includes the residual), so the node and its intra-node
+//! pairs stay connected to the solve (`dsp_solve_clock_pair_weights.rs`).
 //! Sensors the layout already excluded (rate, geometry, cap) contribute no
 //! pairs at all: their exclusion is reported once, on the sensor.
 
@@ -44,9 +48,9 @@ pub(crate) struct SolvePairAdmission {
     /// operator's entered accuracy, a stationary estimate's spread); 0 when
     /// none is stated, which adds nothing to the covariance.
     node_position_std_m: Vec<f64>,
-    /// Nodes whose cross-node pairs were dropped (timeline residual over the
-    /// hard limit, or an untrusted clock); their audio cannot be time-aligned
-    /// with other nodes.
+    /// Nodes whose audio cannot be time-aligned with other nodes (timeline
+    /// residual over the hard limit, or an untrusted clock): their cross-node
+    /// pairs are dropped, except a residual node's under clock pair weighting.
     cross_node_rejected_node_ids: BTreeSet<String>,
     reporting_node_id: String,
     /// Active sensors connected to the reporting node through admitted pairs,
@@ -59,6 +63,8 @@ pub(crate) struct SolvePairAdmission {
     pair_coverage: Option<SensorPairCoverage>,
     /// Pairs the joint-coverage rule excluded (rules 1-4 admitted them).
     coverage_excluded_pair_count: usize,
+    /// `localization_clock_pair_weighting_enabled` at compute time.
+    clock_pair_weighting_enabled: bool,
 }
 
 impl SolvePairAdmission {
@@ -103,11 +109,15 @@ impl SolvePairAdmission {
                     node_position_std_m[node_index].max(position_std_m);
             }
         }
+        let clock_pair_weighting_enabled = config.localization_clock_pair_weighting_enabled;
+        // Weighted, the residual widens the node's pairs instead of dropping them.
         let residual_over_hard_limit = |node_id: &str| {
             node_clock
                 .get(node_id)
                 .is_some_and(|assessment| assessment.residual_over_hard_limit)
         };
+        let residual_excludes_cross_node_pairs =
+            |node_id: &str| !clock_pair_weighting_enabled && residual_over_hard_limit(node_id);
         let cross_node_clock_untrusted = |node_id: &str| {
             node_clock
                 .get(node_id)
@@ -136,8 +146,15 @@ impl SolvePairAdmission {
                 let timeline_rejected_nodes: Vec<&str> = cross_node_nodes
                     .iter()
                     .copied()
-                    .filter(|node_id| residual_over_hard_limit(node_id))
+                    .filter(|node_id| residual_excludes_cross_node_pairs(node_id))
                     .collect();
+                // The render still cannot delay-align a node over the limit.
+                cross_node_rejected_node_ids.extend(
+                    cross_node_nodes
+                        .iter()
+                        .filter(|node_id| residual_over_hard_limit(node_id))
+                        .map(|id| id.to_string()),
+                );
                 let clock_untrusted_nodes: Vec<&str> = cross_node_nodes
                     .iter()
                     .copied()
@@ -194,6 +211,7 @@ impl SolvePairAdmission {
             admitted_active_sensor_indices,
             pair_coverage: None,
             coverage_excluded_pair_count: 0,
+            clock_pair_weighting_enabled,
         }
     }
 
@@ -360,6 +378,9 @@ fn sensor_separation_m(
 
 #[path = "dsp_solve_pair_coverage.rs"]
 mod dsp_solve_pair_coverage;
+
+#[path = "dsp_solve_clock_pair_weights.rs"]
+mod dsp_solve_clock_pair_weights;
 
 #[cfg(test)]
 #[path = "dsp_solve_pair_admission_tests.rs"]

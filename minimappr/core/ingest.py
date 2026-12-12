@@ -189,6 +189,7 @@ class IngestProcessor:
         detector_family_dispatcher: IngestDetectorFamilyDispatcher | None = None,
         node_trigger_state_reset: NodeTriggerStateResetTracker | None = None,
         measured_timeline_residual_widens_timing: bool = False,
+        timeline_residual_gate_excludes_cross_node_pairs: bool = True,
         reported_position_fix_policy: ReportedPositionFixPolicy | None = None,
         sensor_level_tracker: SensorLevelTracker | None = None,
     ) -> None:
@@ -218,6 +219,10 @@ class IngestProcessor:
         # Plan 4G (flag-gated): the buffer's measured timeline residual joins the
         # node's clock evidence, as the sidecar's assessment always does.
         self._measured_timeline_residual_widens_timing = measured_timeline_residual_widens_timing
+        # C3: a residual over the hard limit drops the node's cross-node pairs
+        # (the sidecar's gate), unless clock pair weighting keeps them at the
+        # residual's weight (``localization_clock_pair_weighting_enabled``).
+        self._timeline_residual_gate_excludes_cross_node_pairs = timeline_residual_gate_excludes_cross_node_pairs
         # Receipt time the clock-trust decisions (skew past trust, receipt
         # re-timing) compare packet time with. None: the server wall clock. A
         # bundle replay sets it to the recorded timeline (sim/replay.py), so a
@@ -706,10 +711,14 @@ class IngestProcessor:
             await self._live_ingest_state.release_reserved_frame(frame_identity)
             raise
         await self._live_ingest_state.commit_reserved_frame(frame_identity)
-        # After the append: the measured residual includes this frame.
+        # After the append: the measured residual and step state include this frame.
+        buffer_clock_trust = await self._buffer.sensor_clock_trust(runtime.sensor_ids[0]) if runtime.sensor_ids else None
+        residual_over_hard_limit = buffer_clock_trust is not None and buffer_clock_trust.timeline_residual_over_hard_limit
+        # A gated node is always widened by its residual, as the sidecar's is.
         measured_timeline_residual_seconds = (
-            await self._buffer.sensor_timeline_residual_seconds(runtime.sensor_ids[0])
-            if self._measured_timeline_residual_widens_timing and runtime.sensor_ids
+            buffer_clock_trust.windowed_timeline_residual_seconds
+            if buffer_clock_trust is not None
+            and (self._measured_timeline_residual_widens_timing or residual_over_hard_limit)
             else None
         )
         await self._registry.record_node_clock_evidence(
@@ -722,7 +731,10 @@ class IngestProcessor:
                     time_quality=frame.time_quality,
                     frame_start_time_ns=frame.start_time_ns,
                     server_received_ns=clock_trust_received_ns,
-                ),
+                )
+                or (residual_over_hard_limit and self._timeline_residual_gate_excludes_cross_node_pairs),
+                step_penalty_seconds=None if buffer_clock_trust is None else buffer_clock_trust.step_penalty_seconds,
+                timeline_residual_over_hard_limit=residual_over_hard_limit,
             ),
         )
 
