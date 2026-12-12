@@ -18,6 +18,7 @@ so they survive a restart and reach a split ingest process at its next start.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import numpy as np
@@ -300,3 +301,27 @@ def persist_node_audio_overrides(settings: Settings) -> None:
     else:
         persisted.pop(NODE_AUDIO_OVERRIDES_SETTING_KEY, None)
     save_overrides(settings.config_overrides_path, persisted)
+
+
+class NodeAudioOverrideLocks:
+    """One asyncio.Lock per node id, held across merge -> proxy -> store -> persist.
+
+    The merge reads the stored override and the store happens after awaits
+    (worker proxy, sidecar forward); without the lock two concurrent PATCHes on
+    one node each merge against the same old value and one update is lost.
+    Locks are rebuilt when the running loop changes (a new app lifespan).
+    """
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    def for_node(self, node_id: str) -> asyncio.Lock:
+        running_loop = asyncio.get_running_loop()
+        if running_loop is not self._loop:
+            self._loop = running_loop
+            self._locks = {}
+        return self._locks.setdefault(node_id, asyncio.Lock())
+
+
+NODE_AUDIO_OVERRIDE_LOCKS = NodeAudioOverrideLocks()

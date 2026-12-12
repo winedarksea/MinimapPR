@@ -12,7 +12,9 @@ NaN and +Infinity straight through into the pipeline.
 
 from __future__ import annotations
 
+import functools
 import math
+import typing
 from types import SimpleNamespace
 from typing import Any
 
@@ -131,15 +133,44 @@ def _non_finite_number_path(value: object, path: str) -> str | None:
     return None
 
 
-def _coerce_config_patch_value(target_type: type, raw: object) -> object:
+@functools.cache
+def nullable_config_patch_keys() -> frozenset[str]:
+    """Allowlisted keys whose Settings annotation admits ``None``."""
+    settings_type_hints = typing.get_type_hints(Settings)
+    return frozenset(
+        key
+        for key in CONFIG_PATCH_ALLOWLIST
+        if key in settings_type_hints and type(None) in typing.get_args(settings_type_hints[key])
+    )
+
+
+def _require_json_number(raw: object) -> int | float:
+    # bool is an int subclass; ``true`` for a numeric key is a client bug, not 1.
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError("must be a number")
+    return raw
+
+
+def _coerce_config_patch_value(key: str, target_type: type, raw: object) -> object:
+    if raw is None:
+        if key in nullable_config_patch_keys():
+            return None
+        # str(None) used to store the literal string "None".
+        raise ValueError("must not be null")
     if target_type is bool:
         if not isinstance(raw, bool):
             raise ValueError("must be a boolean")
         return raw
     if target_type is float:
-        return float(raw)  # type: ignore[arg-type]
+        return float(_require_json_number(raw))
     if target_type is int:
-        return int(raw)  # type: ignore[call-overload]
+        number = _require_json_number(raw)
+        if isinstance(number, float):
+            # int() truncated 2.7 to 2; an integral float (3.0) is unambiguous.
+            if not math.isfinite(number) or not number.is_integer():
+                raise ValueError("must be an integer")
+            return int(number)
+        return number
     if target_type is dict:
         # Mapping-valued keys are validated whole by their own module.
         if not isinstance(raw, dict):
@@ -213,10 +244,14 @@ def validate_config_patch(body: dict[str, object], settings: Settings) -> tuple[
             # real secret with its redaction.
             continue
         try:
-            value = _coerce_config_patch_value(CONFIG_PATCH_ALLOWLIST[key], raw)
+            value = _coerce_config_patch_value(key, CONFIG_PATCH_ALLOWLIST[key], raw)
         # OverflowError: JSON ``Infinity`` for an int key (int(inf)).
         except (TypeError, ValueError, OverflowError) as exc:
             errors.append(f"{key}: {exc}")
+            continue
+        if value is None:
+            # A nullable key cleared to its "unset" value; range rules do not apply.
+            coerced[key] = None
             continue
         non_finite_path = _non_finite_number_path(value, key)
         if non_finite_path is not None:

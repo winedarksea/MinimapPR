@@ -59,6 +59,7 @@ from minimappr.api.config_patch_validation import (
     validate_config_patch,
 )
 from minimappr.api.node_audio_override import (
+    NODE_AUDIO_OVERRIDE_LOCKS,
     merge_node_audio_override,
     node_audio_override_request_body,
     persist_node_audio_overrides,
@@ -4021,69 +4022,70 @@ async def patch_node_audio(node_id: str, body: NodeAudioOverride, request: Reque
     state = _require_state(request)
     settings: Settings = state.settings
 
-    override_dict = merge_node_audio_override(body, settings.node_audio_overrides.get(node_id))
-    # Split API role: the pipeline runs in the ingest worker, which applies the
-    # same merge to its own (identically loaded) state. Proxy first so a failed
-    # forward leaves this process unchanged too.
-    worker_reply = None
-    if _should_proxy_ingest_to_python_worker(state):
-        worker_reply = await _proxy_json_to_python_worker(
-            state,
-            method="PATCH",
-            endpoint_path=f"/api/v1/pipeline/nodes/{urllib.parse.quote(node_id, safe='')}/audio",
-            json_body=node_audio_override_request_body(body),
-        )
-
-    if override_dict:
-        settings.node_audio_overrides[node_id] = override_dict
-    else:
-        settings.node_audio_overrides.pop(node_id, None)
-    persist_node_audio_overrides(settings)
-    if isinstance(worker_reply, dict):
-        return {**worker_reply, "proxied_to_ingest_worker": True}
-
-    # Apply immediately to the Python ingest preprocessor if running.
-    fusion_node: FusionNode | None = getattr(state, "fusion_node", None)
-    rust_active = _ingest_sidecar_is_running(state) and settings.ingest_backend == "rust"
-    sidecar_forward_ok = False
-    sidecar_forward_error: str | None = None
-
-    if fusion_node is not None:
-        # The Python-side factory remains the source of diagnostics and digital-trim
-        # compensation even when Rust owns the actual ingest processing.
-        fusion_node.apply_node_audio_override(node_id, override_dict if override_dict else None)
-    if rust_active:
-        # Forward to the Rust sidecar so it takes effect in the live DSP path.
-        sidecar_payload = {"node_id": node_id, **override_dict}
-        # Remove None values — sidecar treats missing keys as "unchanged".
-        sidecar_payload = {k: v for k, v in sidecar_payload.items() if v is not None}
-        try:
-            sidecar_reply = await asyncio.to_thread(
-                _post_json_to_sidecar,
-                _ingest_runtime_base_url(settings),
-                "/api/v1/dsp/config",
-                sidecar_payload,
+    async with NODE_AUDIO_OVERRIDE_LOCKS.for_node(node_id):
+        override_dict = merge_node_audio_override(body, settings.node_audio_overrides.get(node_id))
+        # Split API role: the pipeline runs in the ingest worker, which applies the
+        # same merge to its own (identically loaded) state. Proxy first so a failed
+        # forward leaves this process unchanged too.
+        worker_reply = None
+        if _should_proxy_ingest_to_python_worker(state):
+            worker_reply = await _proxy_json_to_python_worker(
+                state,
+                method="PATCH",
+                endpoint_path=f"/api/v1/pipeline/nodes/{urllib.parse.quote(node_id, safe='')}/audio",
+                json_body=node_audio_override_request_body(body),
             )
-        except SidecarRequestError as exc:
-            sidecar_forward_error = str(exc)
-        else:
-            # The sidecar answers {"applied": true} once the override is stored.
-            sidecar_forward_ok = sidecar_reply.get("applied") is True
-            if not sidecar_forward_ok:
-                sidecar_forward_error = f"sidecar did not confirm the override: {sidecar_reply}"
-        if sidecar_forward_error is not None:
-            logger.warning("Node %s audio override was not applied by the Rust sidecar: %s", node_id, sidecar_forward_error)
 
-    return {
-        "node_id": node_id,
-        "override": override_dict,
-        # With Rust ingest the live DSP path is the sidecar's; the Python-side
-        # copy alone does not change what the pipeline hears.
-        "applied_to_pipeline": sidecar_forward_ok if rust_active else fusion_node is not None,
-        "rust_sidecar_active": rust_active,
-        "rust_sidecar_forwarded": sidecar_forward_ok,
-        "rust_sidecar_forward_error": sidecar_forward_error,
-    }
+        if override_dict:
+            settings.node_audio_overrides[node_id] = override_dict
+        else:
+            settings.node_audio_overrides.pop(node_id, None)
+        persist_node_audio_overrides(settings)
+        if isinstance(worker_reply, dict):
+            return {**worker_reply, "proxied_to_ingest_worker": True}
+
+        # Apply immediately to the Python ingest preprocessor if running.
+        fusion_node: FusionNode | None = getattr(state, "fusion_node", None)
+        rust_active = _ingest_sidecar_is_running(state) and settings.ingest_backend == "rust"
+        sidecar_forward_ok = False
+        sidecar_forward_error: str | None = None
+
+        if fusion_node is not None:
+            # The Python-side factory remains the source of diagnostics and digital-trim
+            # compensation even when Rust owns the actual ingest processing.
+            fusion_node.apply_node_audio_override(node_id, override_dict if override_dict else None)
+        if rust_active:
+            # Forward to the Rust sidecar so it takes effect in the live DSP path.
+            sidecar_payload = {"node_id": node_id, **override_dict}
+            # Remove None values — sidecar treats missing keys as "unchanged".
+            sidecar_payload = {k: v for k, v in sidecar_payload.items() if v is not None}
+            try:
+                sidecar_reply = await asyncio.to_thread(
+                    _post_json_to_sidecar,
+                    _ingest_runtime_base_url(settings),
+                    "/api/v1/dsp/config",
+                    sidecar_payload,
+                )
+            except SidecarRequestError as exc:
+                sidecar_forward_error = str(exc)
+            else:
+                # The sidecar answers {"applied": true} once the override is stored.
+                sidecar_forward_ok = sidecar_reply.get("applied") is True
+                if not sidecar_forward_ok:
+                    sidecar_forward_error = f"sidecar did not confirm the override: {sidecar_reply}"
+            if sidecar_forward_error is not None:
+                logger.warning("Node %s audio override was not applied by the Rust sidecar: %s", node_id, sidecar_forward_error)
+
+        return {
+            "node_id": node_id,
+            "override": override_dict,
+            # With Rust ingest the live DSP path is the sidecar's; the Python-side
+            # copy alone does not change what the pipeline hears.
+            "applied_to_pipeline": sidecar_forward_ok if rust_active else fusion_node is not None,
+            "rust_sidecar_active": rust_active,
+            "rust_sidecar_forwarded": sidecar_forward_ok,
+            "rust_sidecar_forward_error": sidecar_forward_error,
+        }
 
 
 @app.get("/api/v1/debug/config")

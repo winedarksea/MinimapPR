@@ -408,3 +408,36 @@ def test_node_audio_override_proxy_failure_changes_nothing_locally(monkeypatch, 
         resp = client.patch("/api/v1/pipeline/nodes/unreached-node/audio", json={"hp_hz": 90.0})
         assert resp.status_code == 503
         assert "unreached-node" not in app.state.settings.node_audio_overrides
+
+
+def test_concurrent_node_audio_patches_do_not_lose_a_field(monkeypatch, tmp_path: Path) -> None:
+    """The merge read the stored override before the proxy await and stored after
+    it, so two overlapping PATCHes on one node each dropped the other's field."""
+    import asyncio
+    import threading
+
+    _configure_env(monkeypatch, tmp_path)
+
+    async def slow_proxy(state, *, method, endpoint_path, json_body=None):
+        await asyncio.sleep(0.3)
+        return {"node_id": "race-node", "applied_to_pipeline": True}
+
+    monkeypatch.setattr("minimappr.main._should_proxy_ingest_to_python_worker", lambda state: True)
+    monkeypatch.setattr("minimappr.main._proxy_json_to_python_worker", slow_proxy)
+
+    with TestClient(app) as client:
+        statuses: list[int] = []
+
+        def patch(body: dict) -> None:
+            statuses.append(client.patch("/api/v1/pipeline/nodes/race-node/audio", json=body).status_code)
+
+        threads = [threading.Thread(target=patch, args=(body,)) for body in ({"hp_hz": 100.0}, {"lp_hz": 5000.0})]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        stored = dict(app.state.settings.node_audio_overrides["race-node"])
+
+    assert statuses == [200, 200]
+    assert stored["hp_hz"] == 100.0
+    assert stored["lp_hz"] == 5000.0

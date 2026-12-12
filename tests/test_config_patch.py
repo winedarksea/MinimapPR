@@ -722,3 +722,55 @@ def test_restart_key_derivation_follows_builder_reads() -> None:
         assert read_keys, builder
         assert read_keys <= restart_keys.python_ingest_restart_required_keys(), builder
         assert read_keys <= restart_keys.rust_ingest_restart_required_keys(), builder
+
+
+# ---------------------------------------------------------------------------
+# Strict JSON-type coercion
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "patch_body",
+    [
+        # str(None) used to store the literal string "None".
+        {"hass_mqtt_host": None},
+        {"hass_mqtt_password": None},
+        # bool is an int subclass: true became 1 / 1.0.
+        {"birdnet_pool_size": True},
+        {"audio_highpass_hz": True},
+        # int() truncated 2.7 to 2.
+        {"birdnet_pool_size": 2.7},
+        {"fusion_worker_count": 1.5},
+        # Numeric strings are not numbers.
+        {"trigger_rms": "0.05"},
+    ],
+)
+def test_patch_rejects_wrongly_typed_values(monkeypatch, tmp_path: Path, patch_body: dict) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    key = next(iter(patch_body))
+    with TestClient(app) as client:
+        before = getattr(app.state.settings, key)
+        resp = client.patch("/api/v1/config", json=patch_body)
+        assert resp.status_code == 422, resp.text
+        assert key in json.dumps(resp.json())
+        assert getattr(app.state.settings, key) == before
+
+
+def test_patch_accepts_integral_float_for_int_key(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/config", json={"birdnet_pool_size": 3.0})
+        assert resp.status_code == 200, resp.text
+        assert app.state.settings.birdnet_pool_size == 3
+        assert isinstance(app.state.settings.birdnet_pool_size, int)
+
+
+def test_null_is_stored_as_none_only_for_nullable_keys(monkeypatch) -> None:
+    from minimappr.api import config_patch_validation
+    from minimappr.config import Settings
+
+    assert "hass_mqtt_host" not in config_patch_validation.nullable_config_patch_keys()
+    monkeypatch.setattr(config_patch_validation, "nullable_config_patch_keys", lambda: frozenset({"hass_base_topic"}))
+    coerced, errors = config_patch_validation.validate_config_patch({"hass_base_topic": None}, Settings())
+    assert errors == []
+    assert coerced == {"hass_base_topic": None}
