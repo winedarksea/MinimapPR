@@ -2,7 +2,7 @@
 //! round-robin classification, faint bird heard by one classifier.
 //! All use the arrival-time abstraction (no acoustics beyond SNR and timing).
 
-use crate::device_spec::DeviceSpec;
+use crate::device_spec::{DeviceSpec, ThermalRamp};
 use crate::invariants::{ensure, event_logs_converge, fixes_within_gate, fixes_within_reported_region, no_silent_detection_loss};
 use crate::scenario::{ring_of_phones, ScenarioSpec};
 use crate::scenario_outcome::ScenarioOutcome;
@@ -70,12 +70,18 @@ pub fn readiness_cap(seed: u64) -> Result<ScenarioReport, String> {
 }
 
 /// Two Mic-only phones still contribute clips; a 3-phone clump within 3 m
-/// classifies each call about once, not three times.
+/// with one warm member shares duty under the host's rota: each call is
+/// classified by one clump phone, or two when its window lands within the
+/// slot-boundary margin, never skipped and never by all three.
 pub fn mic_only_round_robin(seed: u64) -> Result<ScenarioReport, String> {
     const CLUMP: [usize; 3] = [3, 4, 5];
     const MIC_ONLY: [usize; 2] = [1, 2];
+    const WARM_CLUMP_PHONE: usize = 3;
+    // Headroom 1 at -110 s falling to 0 at 190 s: below the rota's deal
+    // threshold (0.6) from ~10 s and above the Mic-only trip (0.35) to 80 s.
+    const WARM_RAMP: ThermalRamp = ThermalRamp { start_s: -110.0, end_s: 190.0, recovered_s: 400.0 };
     const CALL_COUNT: usize = 8;
-    const MAXIMUM_MEAN_CLUMP_CLASSIFICATIONS: f64 = 1.3;
+    const MAXIMUM_CLUMP_CLASSIFICATIONS_PER_CALL: usize = 2;
     let mut devices = vec![
         DeviceSpec::android_at([-10.0, -6.0, PHONE_HEIGHT_M]),
         DeviceSpec::android_at([10.0, -8.0, PHONE_HEIGHT_M]),
@@ -87,6 +93,7 @@ pub fn mic_only_round_robin(seed: u64) -> Result<ScenarioReport, String> {
     for device in MIC_ONLY {
         devices[device].can_classify = false;
     }
+    devices[WARM_CLUMP_PHONE].thermal_ramp = Some(WARM_RAMP);
     let mut spec = ScenarioSpec::new("mic_only_round_robin", 80.0, devices);
     for index in 0..CALL_COUNT {
         let angle = index as f64 * 0.9;
@@ -103,7 +110,7 @@ pub fn mic_only_round_robin(seed: u64) -> Result<ScenarioReport, String> {
             .map(|call| outcome.metrics.classifier_runs.get(&call).map_or(0, |runs| runs.iter().filter(|d| CLUMP.contains(d)).count()))
             .collect();
         let mean = per_call.iter().sum::<usize>() as f64 / CALL_COUNT as f64;
-        ensure(mean <= MAXIMUM_MEAN_CLUMP_CLASSIFICATIONS && per_call.iter().all(|n| *n <= 2), || format!("clump classified {per_call:?} times per call"))?;
+        ensure(per_call.iter().all(|n| (1..=MAXIMUM_CLUMP_CLASSIFICATIONS_PER_CALL).contains(n)), || format!("clump classified {per_call:?} times per call"))?;
         let worst = healthy_path_checks(&outcome, CALL_COUNT, Some(INSIDE_LAYOUT_GATE_M))?;
         Ok(format!("clump classifications per call {mean:.2}, worst {worst:.2} m"))
     })())

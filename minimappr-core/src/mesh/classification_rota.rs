@@ -69,14 +69,16 @@ fn embedding_parent_model_id(classifier_model_id: u16) -> Option<u16> {
     backend.embedding_parent().map(FieldPhoneClassifierBackend::classifier_model_id)
 }
 
-/// The session's run models (duty is dealt per run model), in chain order.
+/// The session's run models (duty is dealt per run model), in chain order,
+/// each once.
 pub fn duty_classifier_model_ids(settings: &SessionSettings) -> Vec<u16> {
-    settings
-        .classifier_members
-        .iter()
-        .map(|member| member.classifier_model_id)
-        .filter(|model| !is_embedding_only_model(*model))
-        .collect()
+    let mut duty_models: Vec<u16> = Vec::new();
+    for model in settings.classifier_members.iter().map(|member| member.classifier_model_id) {
+        if !is_embedding_only_model(model) && !duty_models.contains(&model) {
+            duty_models.push(model);
+        }
+    }
+    duty_models
 }
 
 /// Models a phone must hold to share `duty_model`'s duty: the model and

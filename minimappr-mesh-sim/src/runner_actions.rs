@@ -23,7 +23,6 @@ use crate::simulated_network::{ActiveTransport, OutgoingFrame};
 const HEADROOM_REPORT_STEP: f64 = 0.02;
 /// Per-fix GNSS jitter on top of the device's slowly varying bias.
 const GNSS_FIX_JITTER_M: f64 = 0.5;
-const CLASSIFIER_MODEL_ID: u16 = 3;
 pub(crate) const CALL_BAND_LOW_FRACTION: f64 = 0.5;
 pub(crate) const CALL_BAND_HIGH_FRACTION: f64 = 2.0;
 
@@ -281,7 +280,7 @@ impl ScenarioRun {
         let classification = LocalClassification {
             window_first_device_sample_index: window_first_sample,
             window_sample_count: window_sample_count as u32,
-            classifier_model_id: CLASSIFIER_MODEL_ID,
+            classifier_model_id: crate::scenario_runner::SIMULATED_CLASSIFIER_MODEL_ID,
             species_scores: vec![SpeciesScore { label_id: spec.species_label, score: spec.classifier_score }],
             stage1_contrast_db: snr as f32,
             stage1_active_band: Some(FrequencyBandHz {
