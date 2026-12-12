@@ -9,26 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from minimappr.api.journal_state import JournalConsumerCursor, JournalConsumerStateStore
-from minimappr.api.spool_consumer_types import ClaimedIngestItem, ClaimedLocalizedNodeHeartbeatItem, ClaimedLocalizedRenderItem
-
-
-def _localized_manifest_item_is_cursor_covered(
-    item: ClaimedLocalizedRenderItem | ClaimedLocalizedNodeHeartbeatItem,
-    journal_consumer_state_path: Path,
-    consumer_name: str,
-) -> bool:
-    if not item.cursor_updates:
-        return False
-    state_store = JournalConsumerStateStore(journal_consumer_state_path)
-    cursor_by_stream = state_store.load_cursors(consumer_name)
-    return all(
-        _cursor_covers_entry(
-            cursor_by_stream.get(cursor_update.stream_key),
-            cursor_update.journal_epoch,
-            cursor_update.journal_sequence,
-        )
-        for cursor_update in item.cursor_updates
-    )
+from minimappr.api.spool_consumer_types import ClaimedIngestItem
 
 
 def _list_ready_manifests_oldest_first(ready_dir: Path) -> list[Path]:
@@ -131,26 +112,11 @@ def _delete_item_files(paths: tuple[Path, ...]) -> None:
 
 
 def _complete_claimed_item(
-    item: ClaimedIngestItem | ClaimedLocalizedRenderItem | ClaimedLocalizedNodeHeartbeatItem,
+    item: ClaimedIngestItem,
     journal_consumer_state_path: Path,
     consumer_name: str,
     status: str,
 ) -> None:
-    if isinstance(item, (ClaimedLocalizedRenderItem, ClaimedLocalizedNodeHeartbeatItem)):
-        state_store = JournalConsumerStateStore(journal_consumer_state_path)
-        handled_ns = time.time_ns()
-        for cursor_update in item.cursor_updates:
-            state_store.mark_handled(
-                consumer_name=consumer_name,
-                stream_key=cursor_update.stream_key,
-                journal_epoch=cursor_update.journal_epoch,
-                journal_sequence=cursor_update.journal_sequence,
-                journal_id=cursor_update.journal_id,
-                status=status,
-                handled_ns=handled_ns,
-            )
-        _delete_item_files(item.cleanup_paths)
-        return
     if item.source_kind == "journal":
         if item.stream_key is None or item.journal_epoch is None or item.journal_sequence is None:
             raise ValueError(f"Journal item {item.ingest_id} is missing durable cursor metadata")
@@ -178,27 +144,6 @@ def _move_claimed_item_to_failed(
     with contextlib.suppress(Exception):
         with manifest_path.open("r", encoding="utf-8") as handle:
             metadata = json.load(handle)
-        if str(metadata.get("source_kind", "")).strip().lower() == "journal_localized_render_manifest":
-            state_store = JournalConsumerStateStore(journal_consumer_state_path)
-            handled_ns = time.time_ns()
-            for payload in metadata.get("cursor_updates", []):
-                state_store.mark_handled(
-                    consumer_name=consumer_name,
-                    stream_key=str(payload["stream_key"]),
-                    journal_epoch=int(payload["journal_epoch"]),
-                    journal_sequence=int(payload["journal_sequence"]),
-                    journal_id=str(payload["journal_id"]),
-                    status="failed",
-                    handled_ns=handled_ns,
-                    detail=detail,
-                )
-            for filename in metadata.get("cleanup_filenames", []):
-                path = manifest_path.parent / str(filename)
-                if path.exists():
-                    path.replace(failed_dir / path.name)
-            if manifest_path.exists():
-                manifest_path.replace(failed_dir / manifest_path.name)
-            return
         if str(metadata.get("source_kind", "")).strip().lower() == "journal":
             JournalConsumerStateStore(journal_consumer_state_path).mark_handled(
                 consumer_name=consumer_name,

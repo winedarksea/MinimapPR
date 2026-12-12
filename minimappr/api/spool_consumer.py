@@ -21,23 +21,14 @@ from pydantic import ValidationError
 from minimappr.api.binary_ingest import parse_binary_ingest_payload
 from minimappr.api.spool_consumer_claims import (
     _complete_claimed_item,
-    _localized_manifest_item_is_cursor_covered,
     _move_claimed_item_to_failed,
 )
-from minimappr.api.spool_consumer_cleanup import (
-    SpoolCleanupSummary,
-    _delete_files_older_than,
-    _delete_orphan_ready_bodies,
-)
+from minimappr.api.spool_consumer_cleanup import SpoolCleanupSummary
 from minimappr.api.spool_consumer_strategy import IngestStorageStrategy
 from minimappr.api.spool_consumer_types import (
     ClaimedIngestItem,
     ClaimedItem,
-    ClaimedLocalizedNodeHeartbeatItem,
-    ClaimedLocalizedRenderItem,
     IngestSpoolConfig,
-    IngestStorageMode,
-    SpoolEndpoint,
     SpoolProcessingSummary,
 )
 from minimappr.interfaces import IngestTransport
@@ -124,21 +115,6 @@ class IngestSpoolConsumer:
         for claimed_path in claimed_paths:
             try:
                 item = await self._load_claimed_item(claimed_path)
-                if isinstance(item, (ClaimedLocalizedRenderItem, ClaimedLocalizedNodeHeartbeatItem)) and await asyncio.to_thread(
-                    _localized_manifest_item_is_cursor_covered,
-                    item,
-                    self._config.journal_consumer_state_path,
-                    self._config.consumer_name,
-                ):
-                    await asyncio.to_thread(
-                        _complete_claimed_item,
-                        item,
-                        self._config.journal_consumer_state_path,
-                        self._config.consumer_name,
-                        "processed",
-                    )
-                    processed += 1
-                    continue
                 item_check_now_ns = time.time_ns()
                 age_seconds = max(0.0, (item_check_now_ns - item.received_ns) / 1_000_000_000.0)
                 if age_seconds > self._config.ready_ttl_seconds:
@@ -186,16 +162,7 @@ class IngestSpoolConsumer:
     async def _load_claimed_item(self, claimed_path: Path) -> ClaimedItem:
         return await asyncio.to_thread(self._storage_strategy.load_claimed_item, claimed_path)
 
-    async def _deliver_item(
-        self,
-        item: ClaimedIngestItem | ClaimedLocalizedRenderItem | ClaimedLocalizedNodeHeartbeatItem,
-    ) -> None:
-        if isinstance(item, ClaimedLocalizedRenderItem):
-            await self._ingest_transport.deliver_localized_render(item.localized_render_request)
-            return
-        if isinstance(item, ClaimedLocalizedNodeHeartbeatItem):
-            await self._ingest_transport.deliver_node_heartbeat(item.node)
-            return
+    async def _deliver_item(self, item: ClaimedIngestItem) -> None:
         # Read + decode + validate together in a worker thread: a multi-MB JSON
         # store-forward body parsed on the loop stalled every other coroutine.
         payload = await asyncio.to_thread(_read_and_decode_ingest_payload, item)
