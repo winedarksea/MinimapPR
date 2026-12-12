@@ -232,15 +232,17 @@ impl FieldNodeStateMachine {
         NodeAction::Send(OutboundMessage::control(MessageRecipient::Node(self.link.host_node_id), message))
     }
 
-    /// Whether the classifier should run on a Stage-1 trigger at this index.
-    pub fn has_classification_duty(&self, trigger_device_sample_index: u64) -> bool {
-        !self.mic_only
-            && classification_rota::has_classification_duty(
-                self.rota.as_ref(),
-                self.node_id,
-                self.own_clock.as_ref(),
-                trigger_device_sample_index as f64 / DEVICE_SAMPLE_RATE_HZ,
-            )
+    /// Which models run on the window starting at this device sample.
+    pub fn classification_duty(&self, window_first_device_sample_index: u64) -> classification_rota::ClassificationDuty {
+        let window_start_s = window_first_device_sample_index as f64 / DEVICE_SAMPLE_RATE_HZ;
+        let off_duty = classification_rota::off_duty_classifier_model_ids(self.rota.as_ref(), self.node_id, self.own_clock.as_ref(), window_start_s);
+        let runnable = classification_rota::runnable_duty_model_ids(self.session_settings.as_ref(), &self.available_classifier_model_ids);
+        classification_rota::classification_duty(self.mic_only, &runnable, off_duty)
+    }
+
+    /// Whether any model runs on the window starting at this device sample.
+    pub fn has_classification_duty(&self, window_first_device_sample_index: u64) -> bool {
+        self.classification_duty(window_first_device_sample_index).on_duty
     }
 
     /// In sync once a published model postdates the last local invalidation.

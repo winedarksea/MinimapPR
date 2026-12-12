@@ -343,7 +343,9 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             island_id: 1,
             rota_epoch: 3,
             slot_duration_milliseconds: 1_500,
+            slot_boundary_margin_milliseconds: 200,
             clumps: vec![ClassificationClump {
+                classifier_model_id: 3,
                 member_node_ids: vec![NodeId(2), NodeId(3), NodeId(5)],
             }],
         }),

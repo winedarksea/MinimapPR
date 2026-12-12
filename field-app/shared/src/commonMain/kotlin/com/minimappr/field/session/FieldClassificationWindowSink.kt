@@ -16,6 +16,12 @@ interface FieldClassificationWindowSink {
      * 3 → 32 kHz raw, 4 → 16 kHz conditioned); call it only for an accepted
      * window and only off the capture thread (it copies, resamples and
      * decodes 3 s of audio). It may throw (window evicted, session closed).
+     * [offDutyClassifierModelIds]: models a clump partner covers on this
+     * window (`FieldClassifierChainPlan.membersOnDuty`); empty without a rota.
      */
-    fun offerClassificationWindow(window: FieldClassificationWindow, pcmProvider: FieldClassificationWindowPcmProvider)
+    fun offerClassificationWindow(
+        window: FieldClassificationWindow,
+        offDutyClassifierModelIds: Set<UShort> = emptySet(),
+        pcmProvider: FieldClassificationWindowPcmProvider,
+    )
 }

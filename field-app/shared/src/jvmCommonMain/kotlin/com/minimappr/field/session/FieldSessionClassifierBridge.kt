@@ -75,9 +75,13 @@ class FieldSessionClassifierBridge(
 
     fun stop() = worker.stop()
 
-    override fun offerClassificationWindow(window: FieldClassificationWindow, pcmProvider: FieldClassificationWindowPcmProvider) {
+    override fun offerClassificationWindow(
+        window: FieldClassificationWindow,
+        offDutyClassifierModelIds: Set<UShort>,
+        pcmProvider: FieldClassificationWindowPcmProvider,
+    ) {
         val key = FieldClassificationWindowKey(window.firstDeviceSampleIndex.toLong(), window.sampleCount.toLong())
-        worker.offerWindow(key) { classifierModelId ->
+        worker.offerWindow(key, offDutyClassifierModelIds) { classifierModelId ->
             windowInFlight = window
             pcmProvider.pcmForClassifierModel(classifierModelId)
         }

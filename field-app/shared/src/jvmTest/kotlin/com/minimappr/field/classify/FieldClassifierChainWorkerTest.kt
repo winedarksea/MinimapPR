@@ -130,6 +130,25 @@ class FieldClassifierChainWorkerTest {
     }
 
     @Test
+    fun anOffDutyModelIsSkippedForThatWindowOnlyAndStaysLoaded() {
+        val worker = startWorker(FieldClassifierChainPlanSource.fixed(fullPlan))
+        assertTrue(worker.offerWindow(windowKey(0), pcmProvider()))
+        List(3) { assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS)) }
+        assertTrue(awaitCondition { !worker.status.value.windowInFlight })
+        pcmRequests.clear()
+
+        // A clump partner runs YAMNet (and the drone head on it) this window.
+        assertTrue(worker.offerWindow(windowKey(48_000), setOf(FieldClassifierModelIds.YAMNET), pcmProvider()))
+        assertEquals(FieldModelMemberIds.BIRDNET, assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS)).memberId)
+        assertTrue(awaitCondition { !worker.status.value.windowInFlight })
+        assertEquals(listOf(FieldClassifierModelIds.BIRDNET), pcmRequests.toList())
+        assertEquals(1L, worker.member(FieldModelMemberIds.YAMNET).classifiedWindowCount)
+        assertEquals(0L, worker.member(FieldModelMemberIds.YAMNET).skippedUnavailableWindowCount, "off duty is not unavailability")
+        assertIs<FieldClassifierAvailability.Ready>(worker.member(FieldModelMemberIds.YAMNET).availability, "an off-duty model stays loaded")
+        assertEquals(1, droneHead.loadCount)
+    }
+
+    @Test
     fun theMemberThresholdGatesYamnetAndAnAmbientClipReportsNoDrone() {
         droneRows = floatArrayOf(0.9f, 0.05f, 0.05f)
         val strictYamnet = yamnetPlan.copy(minConfidence = 0.5)

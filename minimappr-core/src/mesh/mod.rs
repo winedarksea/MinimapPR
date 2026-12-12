@@ -35,6 +35,7 @@ pub mod detection_outbox;
 pub mod event_log;
 pub mod event_matcher;
 pub mod fix_contour;
+pub mod host_classification_rota;
 mod host_couple_bearing;
 pub mod host_entity_restoration;
 pub mod host_entity_tracking;

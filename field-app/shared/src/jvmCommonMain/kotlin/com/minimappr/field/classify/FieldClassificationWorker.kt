@@ -59,13 +59,18 @@ class FieldClassificationWorker(
         monotonicNanoTime,
     )
 
-    private class PendingWindow(val windowKey: FieldClassificationWindowKey, val pcmProvider: FieldClassificationWindowPcmProvider, val offeredAtNanoTime: Long)
+    private class PendingWindow(
+        val windowKey: FieldClassificationWindowKey,
+        val offDutyClassifierModelIds: Set<UShort>,
+        val pcmProvider: FieldClassificationWindowPcmProvider,
+        val offeredAtNanoTime: Long,
+    )
 
     private val backpressureGate = DropWhileBusyBackpressureGate()
     // Unbounded only in type: the gate admits one window at a time; the
     // extra slot is the stop sentinel.
     private val handoffQueue = LinkedBlockingQueue<PendingWindow>()
-    private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), { FloatArray(0) }, 0)
+    private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), emptySet(), { FloatArray(0) }, 0)
     private val recorder = FieldClassifierChainStatusRecorder(eventLog) { backpressureGate.droppedWindowCount }
     private val memberRunner = FieldClassifierChainMemberRunner(configuration, chainConfiguration, monotonicNanoTime, birdnetRowAdmission)
     private val eventLog = eventLog
@@ -103,7 +108,18 @@ class FieldClassificationWorker(
      * if it throws, that member counts the window in `pcmUnavailableWindowCount`.
      * Returns true if accepted.
      */
-    fun offerWindow(windowKey: FieldClassificationWindowKey, pcmProvider: FieldClassificationWindowPcmProvider): Boolean {
+    fun offerWindow(windowKey: FieldClassificationWindowKey, pcmProvider: FieldClassificationWindowPcmProvider): Boolean =
+        offerWindow(windowKey, emptySet(), pcmProvider)
+
+    /**
+     * As above, skipping [offDutyClassifierModelIds] on this window only (the
+     * host's rota gives them to a clump partner); their models stay loaded.
+     */
+    fun offerWindow(
+        windowKey: FieldClassificationWindowKey,
+        offDutyClassifierModelIds: Set<UShort>,
+        pcmProvider: FieldClassificationWindowPcmProvider,
+    ): Boolean {
         if (!acceptingWindows) return false
         if (!backpressureGate.tryAcquire()) {
             val dropped = backpressureGate.droppedWindowCount
@@ -115,7 +131,7 @@ class FieldClassificationWorker(
             return false
         }
         recorder.update { it.copy(acceptedWindowCount = backpressureGate.acceptedWindowCount, windowInFlight = true) }
-        handoffQueue.put(PendingWindow(windowKey, pcmProvider, monotonicNanoTime()))
+        handoffQueue.put(PendingWindow(windowKey, offDutyClassifierModelIds, pcmProvider, monotonicNanoTime()))
         return true
     }
 
@@ -158,9 +174,9 @@ class FieldClassificationWorker(
             return
         }
         val window = FieldChainWindowContext(pending.windowKey, pending.offeredAtNanoTime, pending.pcmProvider)
-        val outcomes = ArrayList<FieldChainMemberWindowOutcome>(plan.members.size)
+        val outcomes = ArrayList<FieldChainMemberWindowOutcome>()
         var anyReportFailed = false
-        for (member in plan.members) {
+        for (member in plan.membersOnDuty(pending.offDutyClassifierModelIds)) {
             val outcome = runMember(member, plan, window)
             outcomes += outcome
             recorder.recordMemberOutcome(pending.windowKey, member, outcome)

@@ -178,6 +178,8 @@ class FieldSessionController(
 
     private fun offerClassificationWindow(event: FieldStage1Event.ClassificationWindowReady) {
         classificationWindowsAnnounced.incrementAndGet()
+        // Off duty: Mic-only, or every model this phone runs is covered by a
+        // clump partner this window. Discarded before any PCM is copied.
         if (!event.onDuty) return
         classificationWindowsOnDuty.incrementAndGet()
         val sink = classificationSink ?: return
@@ -198,7 +200,9 @@ class FieldSessionController(
         // is buffered for rolling_buffer_seconds − window ≫ one inference; a
         // late fetch errors in the FFI and the worker counts it.
         // Per model: 3 → 32 kHz raw, 4 → 16 kHz gain-conditioned (YAMNet).
-        sink.offerClassificationWindow(window) { classifierModelId ->
+        // Off-duty models are skipped per window (a clump partner runs them
+        // under the host's thermal rota); the rest of the chain still runs.
+        sink.offerClassificationWindow(window, event.offDutyClassifierModelIds.toSet()) { classifierModelId ->
             check(!closed.value) { "session closed before the window was classified" }
             device.classificationWindowPcmLeF32ForModel(event.firstDeviceSampleIndex, event.sampleCount, classifierModelId)
                 .float32LittleEndianToFloatArray()

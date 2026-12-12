@@ -216,6 +216,7 @@ impl PairWorld {
                 on_duty,
                 anchor_onset_device_sample_index,
                 ref onset_device_sample_indices,
+                ..
             } = *event
             else {
                 continue;

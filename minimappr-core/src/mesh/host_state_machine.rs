@@ -5,20 +5,18 @@
 //! [`super::host_message_handling`]; `new_session` and settings publication
 //! in [`super::session_settings_application`].
 
-use std::collections::BTreeMap;
-
 use crate::protocol::detection_messages::{BirdEntityUpdate, EntityCallSource};
-use crate::protocol::mesh_messages::{ClassificationRota, EventLogAppend, HostAnnouncement, HostHandover, TransportNotice};
+use crate::protocol::mesh_messages::{EventLogAppend, HostAnnouncement, HostHandover, TransportNotice};
 use crate::protocol::session_messages::NodeDescriptor;
 use crate::protocol::wire_codes::{BirdEntityState, SessionChangeReasonCode, SessionTransportCode};
 use crate::protocol::{FieldMessage, NodeId};
 
 use super::call_pipeline::{CallContext, CallPipeline, ClipSetLocalizer, LocalizedCallRecord};
 use super::call_solve::{CallSolveExecution, CallSolveJob, CallSolveOutcome};
-use super::classification_rota::clumps_from_layout;
 use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
 use super::event_log::SessionEventLog;
 use super::fix_contour::{published_contour, relative_horizontal_sigma_m};
+use super::host_classification_rota::HostClassificationRota;
 use super::host_entity_tracking::{node_set_is_collinear, ClusterReportingNode, EntityUpdateContext, HostEntityTracking};
 use super::host_membership::SessionMembership;
 use super::host_restoration::restore_from_mirror;
@@ -91,8 +89,8 @@ pub struct FieldHostStateMachine {
     published_call_records: usize,
     pub stepped_down: bool,
     pub shed_classification: bool,
-    rota_epoch: u32,
-    published_rotas: BTreeMap<u32, ClassificationRota>,
+    /// Classification rota dealt under thermal pressure (`host_classification_rota`).
+    pub rota: HostClassificationRota,
     pub catch_up_requests_served: u64,
     own_thermal_headroom: f32,
     /// Newest published `SessionSettings` (`session_settings_application`).
@@ -116,8 +114,7 @@ impl FieldHostStateMachine {
             published_call_records: 0,
             stepped_down: false,
             shed_classification: false,
-            rota_epoch: 0,
-            published_rotas: BTreeMap::new(),
+            rota: HostClassificationRota::default(),
             catch_up_requests_served: 0,
             own_thermal_headroom: 1.0,
             session_settings: None,
@@ -253,35 +250,8 @@ impl FieldHostStateMachine {
             };
             self.append(&message);
         }
-        if layouts_changed && self.config.rota.enabled {
+        if layouts_changed {
             self.refresh_rotas();
-        }
-    }
-
-    pub(super) fn refresh_rotas(&mut self) {
-        let islands: Vec<_> = self.sync.engine.islands.values().cloned().collect();
-        for island in islands {
-            let Some(layout) = &island.layout else { continue };
-            let classifiers = island
-                .members
-                .iter()
-                .copied()
-                .filter(|node| self.membership.members.get(node).is_some_and(|m| !m.mic_only))
-                .collect();
-            let clumps = clumps_from_layout(&layout.local_positions_m, &classifiers, self.config.rota.clump_radius_m);
-            let unchanged = self.published_rotas.get(&island.island_id).is_some_and(|r| r.clumps == clumps);
-            if unchanged {
-                continue;
-            }
-            self.rota_epoch += 1;
-            let rota = ClassificationRota {
-                island_id: island.island_id,
-                rota_epoch: self.rota_epoch,
-                slot_duration_milliseconds: self.config.rota.slot_duration_ms,
-                clumps,
-            };
-            self.published_rotas.insert(island.island_id, rota.clone());
-            self.append(&FieldMessage::ClassificationRota(rota));
         }
     }
 

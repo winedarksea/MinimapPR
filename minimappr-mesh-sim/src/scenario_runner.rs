@@ -6,10 +6,13 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+use minimappr_core::classifier_chain::classifier_model_registry::BIRDNET_CLASSIFIER_MODEL_ID;
+use minimappr_core::classifier_chain::field_phone_chain_defaults::FieldPhoneChainDefaults;
 use minimappr_core::mesh::host_state_machine::FieldHostStateMachine;
 use minimappr_core::mesh::local_tangent_plane::LocalTangentPlane;
 use minimappr_core::mesh::node_state_machine::FieldNodeStateMachine;
 use minimappr_core::mesh::session_settings_application::HostSessionOpening;
+use minimappr_core::protocol::session_settings_messages::SessionClassifierMember;
 use minimappr_core::protocol::{FieldMessage, NodeId, SessionId};
 
 use crate::acoustic_world::AcousticWorld;
@@ -97,7 +100,7 @@ impl ScenarioRun {
             .iter()
             .enumerate()
             .map(|(index, device)| {
-                let node = FieldNodeStateMachine::new(
+                let mut node = FieldNodeStateMachine::new(
                     NodeId(index as u32),
                     device.node_descriptor(),
                     SIMULATED_SESSION_ID,
@@ -105,6 +108,7 @@ impl ScenarioRun {
                     spec.mesh.clone(),
                     0,
                 );
+                node.available_classifier_model_ids = simulated_available_classifier_model_ids(device.can_classify);
                 SimulatedDevice::new(index, node)
             })
             .collect();
@@ -140,8 +144,18 @@ impl ScenarioRun {
 
     fn schedule_initial_events(&mut self) {
         let host_device = self.spec.initial_host_device;
-        let opening = HostSessionOpening::for_mesh_config(NodeId(host_device as u32), self.spec.devices[host_device].node_descriptor(), &self.spec.mesh)
+        let mut opening = HostSessionOpening::for_mesh_config(NodeId(host_device as u32), self.spec.devices[host_device].node_descriptor(), &self.spec.mesh)
             .expect("scenario scheduler fits the session settings wire record");
+        // The stand-in classifier is BirdNET, selected like a real session's,
+        // so the host can deal the rota per model.
+        opening.host_available_classifier_model_ids = simulated_available_classifier_model_ids(self.spec.devices[host_device].can_classify);
+        opening.session_settings.classifier_members = vec![SessionClassifierMember {
+            classifier_model_id: SIMULATED_CLASSIFIER_MODEL_ID,
+            min_confidence: FieldPhoneChainDefaults::default().field_phone_birdnet_min_confidence as f32,
+            min_frame_fraction: None,
+            ambient_margin: None,
+            min_mean_confidence: None,
+        }];
         let (host, actions) = FieldHostStateMachine::new_session(opening, self.spec.mesh.clone(), self.spec.transport_preference, self.spec.initial_cell, 0)
             .expect("scenario session settings apply");
         self.devices[host_device].host = Some(host);
@@ -275,4 +289,12 @@ impl ScenarioRun {
             _ => None,
         }
     }
+}
+
+/// The model the simulator's stand-in classifier reports as.
+pub(crate) const SIMULATED_CLASSIFIER_MODEL_ID: u16 = BIRDNET_CLASSIFIER_MODEL_ID;
+
+/// What a simulated phone declares at join, as a real phone with BirdNET does.
+fn simulated_available_classifier_model_ids(can_classify: bool) -> Vec<u16> {
+    if can_classify { vec![SIMULATED_CLASSIFIER_MODEL_ID] } else { Vec::new() }
 }

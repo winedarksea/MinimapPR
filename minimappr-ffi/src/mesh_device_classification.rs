@@ -3,7 +3,8 @@
 //!
 //! 1. `push_capture_block` also runs the shared window scheduler
 //!    (`minimappr_core::field_classification`, the PWA's own) and emits
-//!    `FieldStage1Event::ClassificationWindowReady` with the rota duty;
+//!    `FieldStage1Event::ClassificationWindowReady` with the rota duty
+//!    (per model: `off_duty_classifier_model_ids`);
 //! 2. the shell's classifier thread (never the capture thread) fetches the
 //!    window as 32 kHz float PCM (`classification_window_pcm_le_f32`, 96 000
 //!    samples for 3 s as little-endian bytes) and runs BirdNET; for YAMNet
@@ -107,7 +108,9 @@ impl DeviceState {
             self.classification.scheduler.attach_stage1_onsets(&mut window, &onsets);
             self.classification.windows_announced += 1;
             // No node yet (joiner before clock lock) means no rota: classify.
-            let on_duty = self.node.as_ref().is_none_or(|node| node.has_classification_duty(window.first_device_sample_index));
+            let duty = self.node.as_ref().map(|node| node.classification_duty(window.first_device_sample_index));
+            let (on_duty, off_duty_classifier_model_ids) =
+                duty.map_or((true, Vec::new()), |duty| (duty.on_duty, duty.off_duty_classifier_model_ids));
             events.push(FieldStage1Event::ClassificationWindowReady {
                 first_device_sample_index: window.first_device_sample_index,
                 sample_count: window.sample_count as u32,
@@ -115,6 +118,7 @@ impl DeviceState {
                 active_band_low_hz: window.stage1_active_band_hz.0,
                 active_band_high_hz: window.stage1_active_band_hz.1,
                 on_duty,
+                off_duty_classifier_model_ids,
                 anchor_onset_device_sample_index: window.anchor_onset_device_sample_index,
                 onset_device_sample_indices: window.onset_device_sample_indices,
             });
