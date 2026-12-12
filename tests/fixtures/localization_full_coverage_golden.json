@@ -65,19 +65,19 @@
     },
     "position_covariance_m2": [
      [
-      10254.851514922515,
-      -17383.341614824472,
-      -165.77566720761257
+      10255.075106843944,
+      -17383.262661020868,
+      -166.06973576397974
      ],
      [
-      -17383.341614824472,
-      29837.384568421156,
-      283.6378377911636
+      -17383.262661020868,
+      29837.431862900423,
+      283.5217803761501
      ],
      [
-      -165.77566720761257,
-      283.6378377911636,
-      97.64588921953438
+      -166.06973576397974,
+      283.5217803761501,
+      98.0403368086019
      ]
     ],
     "range_observability": 0.025614618954986863,
@@ -201,19 +201,19 @@
     },
     "position_covariance_m2": [
      [
-      4496.742750608899,
-      12494.860831926595,
-      42.50601526361659
+      4515.702779741579,
+      12490.387060682553,
+      20.046675619398165
      ],
      [
-      12494.860831926595,
-      35602.15165651894,
-      120.77641764377796
+      12490.387060682553,
+      35603.70976790104,
+      126.27088024717185
      ],
      [
-      42.50601526361659,
-      120.77641764377796,
-      99.71614085033198
+      20.046675619398165,
+      126.27088024717185,
+      126.39630652574319
      ]
     ],
     "range_observability": 0.02607847400475172,
@@ -275,5 +275,8 @@
    }
   }
  ],
- "amended": "2026-12-12 (C7): one array's far-field 'localize' result is range_asymptotic (bearing_only) at the 0.20 confidence cap instead of range_bearing_projected; nothing else changed."
+ "amended": [
+  "2026-12-12 (C7): one array's far-field 'localize' result is range_asymptotic (bearing_only) at the 0.20 confidence cap instead of range_bearing_projected; nothing else changed.",
+  "2026-12-12 (C5): 'localize' position_covariance_m2 only: the plane-mirror covariance term (core/plane_mirror_covariance.py) adds w (m - p)(m - p)^T for the far-field fix's reflection through the tetrahedron's narrowest axis (trace ~0.2 m^2 / ~13 m^2 on seeds 1 / 2); the shared-clock term is zero (one node). Position, mode, confidence and every other field unchanged."
+ ]
 }
