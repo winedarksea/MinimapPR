@@ -16,7 +16,7 @@ HEURISTIC_ROUTING_JSON = """{
   "contexts": {
     "detection_trigger": {"run": ["heuristic"]},
     "localized_render": {"run": ["heuristic"]},
-    "omni_continuous": {"run": []}
+    "omni_continuous": {"run": ["heuristic"]}
   },
   "chains": [],
   "triggers": []
@@ -58,7 +58,8 @@ def _heuristic_classifier_routing(monkeypatch, tmp_path):
     The shipped routing config always runs YAMNet (+BirdNET) — loading real
     models in every TestClient/from_env test would be prohibitively slow.
     Tests exercising real routing write their own config and re-set
-    MINIMAPPR_CLASSIFIER_ROUTING_CONFIG_PATH.
+    MINIMAPPR_CLASSIFIER_ROUTING_CONFIG_PATH. Every context names the heuristic
+    explicitly: a context with zero runnable members is a factory error.
     """
     routing_path = tmp_path / "classifier_routing.json"
     routing_path.write_text(HEURISTIC_ROUTING_JSON, encoding="utf-8")

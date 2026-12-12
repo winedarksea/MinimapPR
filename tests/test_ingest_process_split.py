@@ -17,6 +17,29 @@ from minimappr.models import NodeSpec, NodeType, TimeQuality
 from minimappr.storage.db import Storage
 
 
+def _seed_registered_tetra_node(db_path: Path, node_id: str = "node-a") -> None:
+    """Register a 4-channel node before the app starts: capture refuses unknown stream keys."""
+
+    async def seed() -> None:
+        storage = Storage(db_path)
+        await storage.initialize()
+        try:
+            await storage.upsert_node(
+                NodeSpec(
+                    id=node_id,
+                    node_type=NodeType.SIRITH_TETRA,
+                    position_m=(0.0, 0.0, 0.0),
+                    sensor_offsets_m=[(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.1, 0.0), (0.0, 0.0, 0.1)],
+                    capabilities=["audio"],
+                ),
+                last_seen_ns=time.time_ns(),
+            )
+        finally:
+            await storage.close()
+
+    asyncio.run(seed())
+
+
 def test_settings_prefers_canonical_ingest_port(monkeypatch) -> None:
     monkeypatch.setenv("MINIMAPPR_INGEST_PORT", "19091")
     monkeypatch.setenv("MINIMAPPR_SIDECAR_PORT", "18081")
@@ -170,6 +193,7 @@ def test_capture_start_uses_configured_ingest_base_url(monkeypatch, tmp_path: Pa
     monkeypatch.setenv("MINIMAPPR_INGEST_PORT", "19091")
     monkeypatch.setenv("MINIMAPPR_INGEST_BASE_URL", "http://127.0.0.1:19091")
     monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "capture.db"))
+    _seed_registered_tetra_node(tmp_path / "capture.db")
     monkeypatch.setenv("MINIMAPPR_SNIPPET_DIR", str(tmp_path / "snippets"))
     monkeypatch.setenv("MINIMAPPR_LARGE_ARTIFACT_DIR", str(tmp_path / "artifacts"))
     observed: dict[str, object] = {}
@@ -330,6 +354,7 @@ def test_recordings_start_uses_live_buffer_for_combined_rust_ingest(
     monkeypatch.setenv("MINIMAPPR_DIRECT_INGEST_ENABLED", "false")
     monkeypatch.setenv("MINIMAPPR_INGEST_SIDECAR_ENABLED", "false")
     monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "recordings-rust-combined.db"))
+    _seed_registered_tetra_node(tmp_path / "recordings-rust-combined.db")
     monkeypatch.setenv("MINIMAPPR_SNIPPET_DIR", str(tmp_path / "snippets"))
     monkeypatch.setenv("MINIMAPPR_LARGE_ARTIFACT_DIR", str(tmp_path / "artifacts"))
     observed: dict[str, object] = {}
@@ -392,6 +417,7 @@ def test_capture_start_uses_live_buffer_for_python_ingest(
     monkeypatch.setenv("MINIMAPPR_DIRECT_INGEST_ENABLED", "true")
     monkeypatch.setenv("MINIMAPPR_INGEST_SIDECAR_ENABLED", "false")
     monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "capture-python-live.db"))
+    _seed_registered_tetra_node(tmp_path / "capture-python-live.db")
     monkeypatch.setenv("MINIMAPPR_SNIPPET_DIR", str(tmp_path / "snippets"))
     monkeypatch.setenv("MINIMAPPR_LARGE_ARTIFACT_DIR", str(tmp_path / "artifacts"))
     monkeypatch.setenv("MINIMAPPR_FEDERATION_ENABLED", "false")
@@ -431,6 +457,32 @@ def test_capture_start_uses_live_buffer_for_python_ingest(
         "node-a:ch2",
         "node-a:ch3",
     ]
+
+
+def test_capture_start_refuses_unregistered_stream_key(monkeypatch, tmp_path: Path) -> None:
+    # Guessed channel ids match no buffered audio: the session would record silence.
+    monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", "combined")
+    monkeypatch.setenv("MINIMAPPR_INGEST_BACKEND", "python")
+    monkeypatch.setenv("MINIMAPPR_DIRECT_INGEST_ENABLED", "true")
+    monkeypatch.setenv("MINIMAPPR_INGEST_SIDECAR_ENABLED", "false")
+    monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "capture-unregistered.db"))
+    monkeypatch.setenv("MINIMAPPR_SNIPPET_DIR", str(tmp_path / "snippets"))
+    monkeypatch.setenv("MINIMAPPR_LARGE_ARTIFACT_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("MINIMAPPR_FEDERATION_ENABLED", "false")
+    started: list[object] = []
+
+    async def fake_start(self, request):
+        started.append(request)
+        raise AssertionError("capture must not start for an unregistered stream key")
+
+    monkeypatch.setattr("minimappr.core.capture_session.CaptureSessionManager.start", fake_start)
+
+    with TestClient(app) as client:
+        response = client.post("/api/v1/capture/start", json={"stream_key": "ghost-node"})
+
+    assert response.status_code == 404
+    assert "ghost-node" in response.json()["detail"]
+    assert started == []
 
 
 def test_recording_stop_is_idempotent_after_worker_completed_session(
