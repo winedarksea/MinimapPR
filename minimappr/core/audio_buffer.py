@@ -394,7 +394,7 @@ class SensorStreamBuffer:
 
         timeline = _state_timeline(state, self.sample_rate_hz)
         if self._timeline_discipline is not None and not timeline_on_packet_time:
-            self._timeline_discipline.reset()
+            self._timeline_discipline.reset(on_packet_time=False)
         elif self._timeline_discipline is not None and frame_timeline_residual_ns is not None:
             timeline = self._timeline_discipline.corrected_timeline(
                 timeline=timeline,
@@ -420,8 +420,9 @@ class SensorStreamBuffer:
     ) -> None:
         if self._timeline_discipline is not None:
             self._timeline_discipline.restart(
-                anchor_sample_index=anchor_sample_index if timeline_on_packet_time else None,
+                anchor_sample_index=anchor_sample_index,
                 anchor_time_ns=anchor_time_ns,
+                on_packet_time=timeline_on_packet_time,
             )
 
     def shift_timeline_origin(self, shift_ns: int) -> None:

@@ -86,16 +86,15 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);
     // Joint window coverage (1.0 for a gapless solve, which keeps it
     // bit-identical), times the clock weight when clock pair weighting is on
-    // (C3; 1.0 for same-node pairs and for the solve's best-timed pair).
+    // (C3; 1.0 for same-node pairs and for steady clocks of the network's
+    // best class).
     let clock_pair_weights = payload
         .pair_admission
         .clock_pair_weights(payload.sr, payload.config.gcc_phat_interp_factor);
     let pair_weight = |ch_a: usize, ch_b: usize| {
-        let coverage_weight = payload.pair_admission.pair_weight(ch_a, ch_b);
-        match clock_pair_weights.as_ref() {
-            Some(clock_weights) => coverage_weight * clock_weights.weight(ch_a, ch_b),
-            None => coverage_weight,
-        }
+        payload
+            .pair_admission
+            .solve_pair_weight(clock_pair_weights.as_ref(), ch_a, ch_b)
     };
     estimate_tetrahedral_steering_with_solve_constraints(
         windows.as_slice(),

@@ -213,6 +213,9 @@ class BufferTimelineDiscipline:
     _previous_point: tuple[int, int] | None = None
     _recent_residuals_ns: deque[int] = field(init=False)
     _clock_trust: ClockTrustState | None = field(init=False)
+    # Off packet time (receipt-time placement), a held step penalty is not
+    # reported, as the sidecar's assessment ignores it for such a node.
+    _on_packet_time: bool = True
 
     def __post_init__(self) -> None:
         self._discipline = TimelineDiscipline(self.policy)
@@ -224,30 +227,35 @@ class BufferTimelineDiscipline:
         )
         self._recent_residuals_ns = deque(maxlen=self.policy.residual_window_frames)
 
-    def reset(self) -> None:
+    def reset(self, *, on_packet_time: bool = True) -> None:
         """Nothing measured so far applies (fresh anchor, or receipt-time audio).
         A rate already applied to the buffer stays: it is the crystal's, as
-        is a step penalty: the clock it covers has not been shown good yet."""
+        is a step penalty: the clock it covers has not been shown good yet.
+        ``on_packet_time=False`` (receipt-time audio) keeps the last packet-time
+        frame, so a step across the receipt-time gap is still detected when
+        packet time returns: the sidecar's step detector outlives such a gap."""
+        self._on_packet_time = on_packet_time
         self._discipline.cancel_pending_step()
-        self._previous_point = None
+        if on_packet_time:
+            self._previous_point = None
         self._recent_residuals_ns.clear()
         if self._clock_trust is not None:
             self._clock_trust.forget_residual()
         self._reset_rate_fitter()
 
-    def restart(self, *, anchor_sample_index: int | None, anchor_time_ns: int) -> None:
+    def restart(self, *, anchor_sample_index: int | None, anchor_time_ns: int, on_packet_time: bool = True) -> None:
         """A fresh anchor: reset, then record the anchor frame itself (residual
         0) so a step on the very next frame is seen, as the sidecar's detector
-        sees every frame. ``None``: the anchor has no sample index or is off
-        packet time. A previous frame's step against the new anchor raises the
+        sees every frame. Nothing is recorded when the anchor has no sample index
+        or is off packet time (``on_packet_time=False``). A previous frame's step against the new anchor raises the
         step penalty first, as the sidecar's detector (which outlives a buffer
         re-anchor) sees it."""
-        if anchor_sample_index is not None and self._clock_trust is not None:
+        if on_packet_time and anchor_sample_index is not None and self._clock_trust is not None:
             detected_step_ns = self._step_from_previous_frame_ns(anchor_sample_index, anchor_time_ns)
             if detected_step_ns is not None:
                 self._clock_trust.raise_step_penalty(detected_step_ns)
-        self.reset()
-        if anchor_sample_index is not None:
+        self.reset(on_packet_time=on_packet_time)
+        if on_packet_time and anchor_sample_index is not None:
             self.observe_frame(
                 timeline=SampleTimelineMapping(anchor_time_ns, anchor_sample_index, self.sample_rate_hz),
                 start_sample_index=anchor_sample_index,
@@ -290,7 +298,7 @@ class BufferTimelineDiscipline:
         trust = self._clock_trust
         windowed_residual_ns = self.windowed_residual_ns
         return BufferClockTrust(
-            step_penalty_seconds=None if trust is None else trust.step_penalty_seconds,
+            step_penalty_seconds=None if trust is None or not self._on_packet_time else trust.step_penalty_seconds,
             timeline_residual_over_hard_limit=trust is not None and trust.residual_over_hard_limit,
             windowed_timeline_residual_seconds=(
                 None if windowed_residual_ns is None else windowed_residual_ns / NANOSECONDS_PER_SECOND
@@ -310,6 +318,7 @@ class BufferTimelineDiscipline:
         self, *, timeline: SampleTimelineMapping, start_sample_index: int, packet_timestamp_ns: int
     ) -> BufferTimelineUpdate:
         """One frame against the buffer's current ``timeline``."""
+        self._on_packet_time = True
         detected_step_ns = self._step_from_previous_frame_ns(start_sample_index, packet_timestamp_ns)
         self._previous_point = (start_sample_index, packet_timestamp_ns)
         trust = self._clock_trust

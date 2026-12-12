@@ -18,6 +18,12 @@ Mirror of the sidecar's node clock tracker (``dsp_node_clock_quality.rs``,
   so one late-stamped frame cannot flip it. A re-anchor or reset forgets the
   residual and the flag (measured against a timeline that no longer applies);
   the step penalty survives both, as in the sidecar.
+- Receipt-time audio: the penalty is held but not reported
+  (``BufferTimelineDiscipline.clock_trust``) while the buffer is off packet
+  time, as the sidecar's assessment times such a node as free-running and
+  ignores it; it is reported again once packet time returns.
+
+Frame-by-frame parity with the sidecar: ``tests/fixtures/clock_trust_parity_cases.json``.
 
 Not mirrored: the sidecar's boot-session penalty (Python frames carry no boot
 session).

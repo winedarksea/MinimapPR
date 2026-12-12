@@ -389,19 +389,50 @@ applies). Rules (Rust `dsp_node_clock_quality.rs`):
     `timeline_drift_slew_count` here and per Python sensor buffer;
     `total_timeline_step_reanchors`, `total_timeline_drift_slews` in
     `/api/v1/dsp/status`). Python mirrors the step penalty and the residual
-    gate per buffer (C3, `core/node_clock_trust.py`; a residual-gated node's
-    cross-node pairs are refused like an untrusted clock's), and
-    receipt-time frames skip the discipline.
+    gate per buffer (C3, `core/node_clock_trust.py`), and receipt-time frames
+    skip the discipline. The per-frame state machine (penalty held and
+    reported, gate, windowed residual, sigma; overlapping steps keep the
+    larger penalty, a buffer restart forgets the residual and keeps the
+    penalty) is pinned on both paths by
+    `tests/fixtures/clock_trust_parity_cases.json`. Off packet time
+    (receipt-time audio) a held penalty is kept but not reported on either
+    path: the node is timed as a free-running clock and is cross-node
+    untrusted, and the penalty returns with packet time.
+  - **Default behaviour change on the Python path (C3, not flag-gated;
+    matches what the sidecar already did):** by default the Python path now
+    drops a residual-gated node's cross-node pairs and widens sigma for the
+    holdoff after every step. A node whose windowed residual is over
+    `localization_cross_node_max_timeline_residual_seconds` has its
+    cross-node pairs refused (counted as
+    `cross_node_pairs_residual_gated_excluded`, apart from untrusted-clock
+    refusals) until the residual is back under `limit * clear_ratio`; every
+    detected timestamp step raises the node's sigma to the step size until
+    the residual has stayed under the step threshold for
+    `localization_timestamp_step_recovery_holdoff_seconds`. The quick ladder
+    and the km e2e gate were unchanged by it.
   - *Clock pair weighting* (`localization_clock_pair_weighting_enabled`,
     default off, C3): the sidecar SRP weights each cross-node pair by
     `1 / (1 + (hypot(u_a, u_b) / sigma_ref)^2)` with `sigma_ref` one
     interpolated sample (`minimappr-core/src/clock_pair_weight.rs`, Python
     `inverse_variance_pair_weight` at quality 1; parity fixture
-    `tests/fixtures/clock_pair_weight_parity_cases.json`), relative to the
-    solve's best pair, times its coverage weight. A node over the residual
-    hard limit then keeps its cross-node pairs at that weight (on both
-    paths), so it and its intra-array pairs stay in the solve; the render
-    still leaves it out.
+    `tests/fixtures/clock_pair_weight_parity_cases.json`), times its
+    coverage weight. Same-node pairs weigh 1. Cross-node weights are divided
+    by the best admitted cross-node pair's *nominal* weight (its nodes at
+    their clock-class default sigma), so steady clocks of the network's best
+    class weigh exactly 1 and the solve is bit-identical to the flag-off
+    solve, for point nodes and arrays alike; only a sigma above the class
+    default (step penalty, measured residual, holdover error) or a weaker
+    class than the network's best down-weights a pair. (Normalising by the
+    best pair's actual weight would erase the penalty whenever every
+    cross-node pair shares the stepped node; the raw weights would leave two
+    NTP tetras intra-array only, cross weight ~3e-5 against 1.) A node over
+    the residual hard limit then keeps its cross-node pairs at that weight
+    (on both paths), so it and its intra-array pairs stay in the solve; the
+    render still leaves it out. Python's solvers keep absolute weights
+    (P9's `inverse_variance_pair_weight`, rescaled uniformly only for the
+    optimizer), so in a mixed array network they rank cross-node against
+    intra-array pairs by the raw ratio; the two paths agree on point-only
+    networks.
   - *Fitted rate* (`localization_timeline_rate_fit_enabled`, default on
     since use-case plan 4K): per node, packet time is regressed on sample
     index over 1 s buckets of the node's own sample clock (each bucket's

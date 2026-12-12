@@ -12,7 +12,7 @@ use crate::{
     localization_solve_config::LocalizationSolveConfig,
     srp_phat::{
         estimate_tetrahedral_steering_with_solve_constraints, SolveChannelConstraints,
-        SrpPhatConfig, SrpPhatLocalization,
+        SrpPhatConfig, SrpPhatEvaluation, SrpPhatLocalization,
     },
 };
 use minimappr_core::localization_sensor_entry::NodeTimeQuality;
@@ -21,6 +21,8 @@ const INTERPOLATION_FACTOR: usize = 4;
 const NODE_SPREAD_M: f64 = 8.0;
 const SOURCE_M: [f32; 3] = [5.0, 1.5, 0.8];
 const GPS_SIGMA_S: f64 = 1.0e-6;
+/// `localization_clock_ntp_disciplined_uncertainty_seconds` default.
+const NTP_SIGMA_S: f64 = 2.0e-3;
 /// The wrong step: tetra-b's packet time sits this far from true time.
 const PERSISTENT_OFFSET_S: f32 = 0.003;
 /// Step penalty = step size, held for the recovery holdoff.
@@ -40,6 +42,15 @@ fn clocks_with_tetra_b_sigma(tetra_b_sigma_s: f64) -> NodeClockAssessments {
     ])
 }
 
+/// Two tetras on NTP: tetra-a steady at the class default, tetra-b at
+/// `tetra_b_sigma_s` (the default, or a step penalty above it).
+fn ntp_clocks_with_tetra_b_sigma(tetra_b_sigma_s: f64) -> NodeClockAssessments {
+    clocks(&[
+        assessment("tetra-a", NodeTimeQuality::NtpDisciplined, NTP_SIGMA_S, false),
+        assessment("tetra-b", NodeTimeQuality::NtpDisciplined, tetra_b_sigma_s, false),
+    ])
+}
+
 fn layout() -> SolveSensorLayout {
     two_tetra_layout("tetra-a", NODE_SPREAD_M)
 }
@@ -55,6 +66,17 @@ fn admission(node_clock: &NodeClockAssessments, weighting_enabled: bool) -> Solv
 
 /// The sidecar's SRP call (`dsp_compute_srp_solve.rs`) on synthetic windows.
 fn solve(admission: &SolvePairAdmission, tetra_b_clock_offset_s: f32) -> SrpPhatLocalization {
+    let clock_pair_weights = admission.clock_pair_weights(RATE_HZ, INTERPOLATION_FACTOR);
+    let pair_weight =
+        |a: usize, b: usize| admission.solve_pair_weight(clock_pair_weights.as_ref(), a, b);
+    evaluate(admission, tetra_b_clock_offset_s, Some(&pair_weight)).localization
+}
+
+fn evaluate(
+    admission: &SolvePairAdmission,
+    tetra_b_clock_offset_s: f32,
+    pair_weight: Option<&dyn Fn(usize, usize) -> f32>,
+) -> SrpPhatEvaluation {
     let layout = layout();
     let clock_offsets_s: Vec<f32> = layout
         .sensors
@@ -69,14 +91,7 @@ fn solve(admission: &SolvePairAdmission, tetra_b_clock_offset_s: f32) -> SrpPhat
         .collect();
     let windows =
         point_source_windows_with_clock_offsets(SOURCE_M, &layout.positions_m, &clock_offsets_s);
-    let clock_pair_weights = admission.clock_pair_weights(RATE_HZ, INTERPOLATION_FACTOR);
     let admits_pair = |a: usize, b: usize| admission.admits_pair(a, b);
-    let pair_weight = |a: usize, b: usize| {
-        let coverage_weight = admission.pair_weight(a, b);
-        clock_pair_weights
-            .as_ref()
-            .map_or(coverage_weight, |clock| coverage_weight * clock.weight(a, b))
-    };
     estimate_tetrahedral_steering_with_solve_constraints(
         &windows,
         admission.solve_sensor_indices(),
@@ -92,10 +107,9 @@ fn solve(admission: &SolvePairAdmission, tetra_b_clock_offset_s: f32) -> SrpPhat
             channel_clock_offsets: Some(admission.channel_clock_offsets()),
             channel_node_position_std: Some(admission.channel_node_position_std()),
             array_index_by_channel: Some(admission.sensor_node_indices()),
-            pair_weight: Some(&pair_weight),
+            pair_weight,
         },
     )
-    .localization
 }
 
 fn position_error_m(localization: &SrpPhatLocalization) -> f32 {
@@ -133,17 +147,19 @@ fn a_step_penalty_weights_only_the_suspect_nodes_cross_node_pairs_down_until_the
     let cross_during = during_holdoff.weight(0, 4);
     let cross_after = after_holdoff.weight(0, 4);
     let reference_std_s = solver_reference_time_std_seconds(RATE_HZ, INTERPOLATION_FACTOR);
-    let expected_during =
-        cross_node_clock_pair_weight(GPS_SIGMA_S, STEP_PENALTY_SIGMA_S, reference_std_s) as f32;
+    // Relative to the network's nominal (both GPS-locked at the default).
+    let expected_during = (cross_node_clock_pair_weight(GPS_SIGMA_S, STEP_PENALTY_SIGMA_S, reference_std_s)
+        / cross_node_clock_pair_weight(GPS_SIGMA_S, GPS_SIGMA_S, reference_std_s))
+        as f32;
     assert_eq!(cross_during, expected_during);
     assert!(cross_during < 1.0e-4, "{cross_during}");
-    assert!(cross_after > 0.98, "{cross_after}");
+    assert_eq!(cross_after, 1.0);
 }
 
 #[test]
 fn equal_clocks_on_point_nodes_weigh_every_pair_exactly_one() {
-    // Every pair cross-node and equally timed: normalized to the best pair,
-    // the solve is the unweighted one bit for bit.
+    // Every pair cross-node, steady at the class default: normalised to the
+    // network's nominal, the solve is the unweighted one bit for bit.
     let admission = SolvePairAdmission::compute(
         &super::super::dsp_solve_pair_admission_tests::layout("point-b"),
         &[2, 4],
@@ -224,4 +240,77 @@ fn a_true_recovery_restores_the_cross_node_fix_and_narrows_the_published_uncerta
     );
     assert!(after_trace_m2 < during_trace_m2);
     assert!(after_error_m < 0.5, "{after_error_m} m");
+}
+
+#[test]
+fn the_flag_off_solve_is_bit_identical_to_a_solve_without_pair_weights() {
+    let admission = admission(&clocks_with_tetra_b_sigma(STEP_PENALTY_SIGMA_S), false);
+    let clock_pair_weights = admission.clock_pair_weights(RATE_HZ, INTERPOLATION_FACTOR);
+    let production_pair_weight =
+        |a: usize, b: usize| admission.solve_pair_weight(clock_pair_weights.as_ref(), a, b);
+    let weighted = evaluate(&admission, PERSISTENT_OFFSET_S, Some(&production_pair_weight));
+    let unweighted = evaluate(&admission, PERSISTENT_OFFSET_S, None);
+    assert_eq!(format!("{weighted:?}"), format!("{unweighted:?}"));
+}
+
+#[test]
+fn two_steady_ntp_tetras_solve_bit_identically_with_the_flag_on() {
+    // Same-node pairs (1) and cross-node pairs (~3e-5 raw) must not be mixed
+    // at their absolute ratio: steady equal clocks normalise to exactly 1.
+    let node_clock = ntp_clocks_with_tetra_b_sigma(NTP_SIGMA_S);
+    let weighted_admission = admission(&node_clock, true);
+    let weights = weighted_admission
+        .clock_pair_weights(RATE_HZ, INTERPOLATION_FACTOR)
+        .expect("weights");
+    for a in BOTH_TETRAS {
+        for b in BOTH_TETRAS {
+            assert_eq!(weights.weight(a, b), 1.0, "pair ({a}, {b})");
+        }
+    }
+    let flag_on = solve(&weighted_admission, 0.0);
+    let flag_off = solve(&admission(&node_clock, false), 0.0);
+    assert_eq!(format!("{flag_on:?}"), format!("{flag_off:?}"));
+}
+
+#[test]
+fn a_stepped_ntp_tetra_weighs_its_cross_node_pairs_down_against_the_network_nominal() {
+    let node_clock = ntp_clocks_with_tetra_b_sigma(STEP_PENALTY_SIGMA_S);
+    let weighted_admission = admission(&node_clock, true);
+    let weights = weighted_admission
+        .clock_pair_weights(RATE_HZ, INTERPOLATION_FACTOR)
+        .expect("weights");
+    let reference_std_s = solver_reference_time_std_seconds(RATE_HZ, INTERPOLATION_FACTOR);
+    let expected_relative = (cross_node_clock_pair_weight(NTP_SIGMA_S, STEP_PENALTY_SIGMA_S, reference_std_s)
+        / cross_node_clock_pair_weight(NTP_SIGMA_S, NTP_SIGMA_S, reference_std_s))
+        as f32;
+    assert_eq!(weights.weight(0, 4), expected_relative);
+    assert!(expected_relative < 0.7, "{expected_relative}");
+    for (a, b) in [(0, 1), (4, 5)] {
+        assert_eq!(weights.weight(a, b), 1.0);
+    }
+    let unweighted = solve(&admission(&node_clock, false), PERSISTENT_OFFSET_S);
+    let weighted = solve(&weighted_admission, PERSISTENT_OFFSET_S);
+    // The absolute weighting, for comparison: cross-node pairs at ~2e-5.
+    let raw_pair_weight = |a: usize, b: usize| {
+        let node_a = weighted_admission.sensor_node_indices()[a];
+        let node_b = weighted_admission.sensor_node_indices()[b];
+        if node_a == node_b {
+            return 1.0;
+        }
+        // Node 0 is tetra-a (first seen in the layout), node 1 tetra-b.
+        let sigma = |node: usize| if node == 0 { NTP_SIGMA_S } else { STEP_PENALTY_SIGMA_S };
+        cross_node_clock_pair_weight(sigma(node_a), sigma(node_b), reference_std_s) as f32
+    };
+    let absolute = evaluate(&weighted_admission, PERSISTENT_OFFSET_S, Some(&raw_pair_weight)).localization;
+    eprintln!(
+        "two NTP tetras, tetra-b offset {PERSISTENT_OFFSET_S} s: flag off error {:.3} m (trace \
+         {:.3}), nominal-normalised error {:.3} m (trace {:.3}), absolute error {:.3} m (trace {:.3})",
+        position_error_m(&unweighted),
+        covariance_trace_m2(&unweighted),
+        position_error_m(&weighted),
+        covariance_trace_m2(&weighted),
+        position_error_m(&absolute),
+        covariance_trace_m2(&absolute),
+    );
+    assert!(position_error_m(&weighted) <= position_error_m(&unweighted));
 }

@@ -32,7 +32,7 @@ use minimappr_core::localization_pair_coverage::SensorPairCoverage;
 use minimappr_core::localization_sensor_entry::{ExcludedSensorPair, SolveExclusionReason};
 
 use crate::{
-    dsp_worker::{NodeClockAssessments, SolveSensorLayout},
+    dsp_worker::{clock_class_default_uncertainty_seconds, NodeClockAssessments, SolveSensorLayout},
     localization_solve_config::LocalizationSolveConfig,
     srp_phat::{ChannelClockOffsets, SensorNodePositionStd},
 };
@@ -44,6 +44,9 @@ pub(crate) struct SolvePairAdmission {
     sensor_node_indices: Vec<usize>,
     /// Per node of the layout (first-seen order): 1-sigma timing uncertainty.
     node_timing_uncertainty_seconds: Vec<f64>,
+    /// Per node: its clock class's default 1-sigma (never above the node's
+    /// uncertainty): the nominal timing clock pair weights are relative to.
+    node_nominal_uncertainty_seconds: Vec<f64>,
     /// Per node: the 1-sigma position error its placement states (an
     /// operator's entered accuracy, a stationary estimate's spread); 0 when
     /// none is stated, which adds nothing to the covariance.
@@ -97,6 +100,18 @@ impl SolvePairAdmission {
                 node_clock.get(*node_id).map_or(
                     config.localization_clock_unknown_uncertainty_seconds,
                     |assessment| assessment.timing_uncertainty_seconds,
+                )
+            })
+            .collect();
+        let node_nominal_uncertainty_seconds = node_ids
+            .iter()
+            .map(|node_id| {
+                node_clock.get(*node_id).map_or(
+                    config.localization_clock_unknown_uncertainty_seconds,
+                    |assessment| {
+                        clock_class_default_uncertainty_seconds(config, assessment.time_quality)
+                            .min(assessment.timing_uncertainty_seconds)
+                    },
                 )
             })
             .collect();
@@ -204,6 +219,7 @@ impl SolvePairAdmission {
             excluded_pairs,
             sensor_node_indices,
             node_timing_uncertainty_seconds,
+            node_nominal_uncertainty_seconds,
             node_position_std_m,
             cross_node_rejected_node_ids,
             reporting_node_id: layout.reporting_node_id.clone(),

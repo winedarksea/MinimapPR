@@ -25,6 +25,8 @@ from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
 from minimappr.models import TimeQuality
 from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
 from tests.clock_pair_weight_parity_cases import FIXTURE_PATH, build_fixture
+from tests.clock_trust_parity_cases import FIXTURE_PATH as CLOCK_TRUST_FIXTURE_PATH
+from tests.clock_trust_parity_cases import build_fixture as build_clock_trust_fixture
 
 START_NS = 1_764_000_000_000_000_000
 RATE_HZ = 16_000
@@ -61,6 +63,37 @@ def test_clock_pair_weight_fixture_matches_python() -> None:
         assert fresh_case["expected_reference_time_std_seconds"] == pytest.approx(
             stored_case["expected_reference_time_std_seconds"], rel=1e-12
         )
+
+
+def test_clock_trust_state_machine_fixture_matches_python() -> None:
+    """The stored per-frame penalty, gate, residual and sigma the Rust tracker
+    is checked against are what the Python discipline produces now."""
+    stored = json.loads(CLOCK_TRUST_FIXTURE_PATH.read_text())
+    assert build_clock_trust_fixture() == stored
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_time_frame_holds_the_penalty_without_reporting_it() -> None:
+    """Rust's choice on both paths: off packet time the node is timed as a
+    free-running clock, so the held step penalty is not reported until packet
+    time returns."""
+    settings = Settings()
+    buffer = MultiSensorBuffer(4.0, TimelineDisciplinePolicy.from_settings(settings))
+    await _append_frames(buffer, 0, 10, lambda frame: 0)
+    await _append_frames(buffer, 10, 4, lambda frame: STEP_NS)
+    assert (await buffer.sensor_clock_trust(SENSOR)).step_penalty_seconds == pytest.approx(0.021)
+    await buffer.append(
+        SENSOR,
+        RATE_HZ,
+        START_NS + 14 * FRAME_NS + STEP_NS,
+        np.zeros(FRAME_SAMPLES, dtype=np.float32),
+        start_sample_index=14 * FRAME_SAMPLES,
+        end_sample_index=15 * FRAME_SAMPLES,
+        timeline_on_packet_time=False,
+    )
+    assert (await buffer.sensor_clock_trust(SENSOR)).step_penalty_seconds is None
+    await _append_frames(buffer, 15, 2, lambda frame: STEP_NS)
+    assert (await buffer.sensor_clock_trust(SENSOR)).step_penalty_seconds == pytest.approx(0.021)
 
 
 @pytest.mark.asyncio
