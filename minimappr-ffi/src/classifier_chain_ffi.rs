@@ -189,6 +189,9 @@ pub fn embedding_head_clip_decision(
     negative_label: Option<String>,
     gates: FieldEmbeddingHeadGates,
 ) -> Result<FieldEmbeddingHeadClipDecision, FieldFfiError> {
+    if gates.min_winning_frame_count == Some(0) {
+        return Err(FieldFfiError::InvalidArgument { detail: "min_winning_frame_count must be at least 1".into() });
+    }
     let label_set = EmbeddingHeadLabelSet::resolve(labels, negative_label.as_deref()).map_err(chain_error)?;
     let defaults = EmbeddingHeadClipDecisionConfig::default();
     let config = EmbeddingHeadClipDecisionConfig {
@@ -298,7 +301,8 @@ mod tests {
         assert_eq!(session_count.label, "unknown");
         let unset = embedding_head_clip_decision(frames.clone(), labels.clone(), None, gates(None)).unwrap();
         assert_eq!(unset.label, "unknown", "unset takes the server default of 2, not 1");
-        let one_frame = embedding_head_clip_decision(frames, labels, None, gates(Some(1))).unwrap();
+        let one_frame = embedding_head_clip_decision(frames.clone(), labels.clone(), None, gates(Some(1))).unwrap();
         assert_eq!(one_frame.label, "drone");
+        assert!(embedding_head_clip_decision(frames, labels, None, gates(Some(0))).is_err(), "zero frames is refused, not clamped");
     }
 }

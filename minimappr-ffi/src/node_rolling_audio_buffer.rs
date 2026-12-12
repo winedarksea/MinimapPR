@@ -40,10 +40,11 @@ impl NodeRollingAudioBuffer {
         }
     }
 
-    /// Fresh Stage-1 detectors for `detection_modes` (the session's
-    /// categories changed them); buffered audio is kept.
-    pub fn restart_stage1(&mut self, detection_modes: &[Stage1DetectionMode]) {
-        self.stage1_detectors = Stage1DetectorBank::for_modes(detection_modes, Stage1DetectorBankConfiguration::default());
+    /// Runs `detection_modes` from now on (the session's categories changed
+    /// them): a detector whose mode stays keeps its floor, trigger and
+    /// onsets, so a pending window still finds them; buffered audio is kept.
+    pub fn set_stage1_detection_modes(&mut self, detection_modes: &[Stage1DetectionMode]) {
+        self.stage1_detectors.set_detection_modes(detection_modes);
     }
 
     pub fn stage1_detection_modes(&self) -> Vec<Stage1DetectionMode> {

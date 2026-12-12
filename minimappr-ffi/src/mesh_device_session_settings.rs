@@ -22,7 +22,7 @@ use minimappr_core::mesh::session_settings_application::{
     chirp_schedule_mode_from_code, chirp_waveform_kind_from_code, missing_classifier_model_ids, reportable_sound_categories_from_codes,
     reportable_sound_category_codes, session_chirp_settings_from_scheduler, stage1_detection_modes_for_settings, INITIAL_SESSION_SETTINGS_EPOCH,
 };
-use minimappr_core::field_classification::stage1_detection_modes_for_categories;
+use minimappr_core::field_classification::{classifier_model_ids_for_categories, stage1_detection_modes_for_categories};
 use minimappr_core::mesh::config::ChirpScheduleMode;
 use minimappr_core::protocol::session_settings_messages::{SessionChirpSettings, SessionClassifierMember, SessionSettings};
 use minimappr_core::stage1::Stage1DetectionMode;
@@ -159,6 +159,23 @@ pub(crate) fn stage1_detection_modes_for_field_categories(
     Ok(modes)
 }
 
+/// Every model a selected category needs must be a session member: a
+/// Drone session with BirdNET alone would open low-band windows that no
+/// model can name. Refused rather than adding members behind the shell's
+/// back; the shell picks members with `classifier_model_ids_for_sound_categories`.
+fn validate_members_serve_categories(categories: &[FieldReportableSoundCategory], members: &[FieldSessionClassifierMember]) -> Result<(), FieldFfiError> {
+    let missing: Vec<u16> = classifier_model_ids_for_categories(&core_categories(categories))
+        .into_iter()
+        .filter(|model_id| !members.iter().any(|member| member.classifier_model_id == *model_id))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(FieldFfiError::InvalidArgument {
+        detail: format!("the selected sound categories need classifier models {missing:?}, which are not session members"),
+    })
+}
+
 /// The record a host publishes for `tuning` (validated first).
 pub(crate) fn session_settings_for_host(
     tuning: &FieldMeshTuning,
@@ -166,6 +183,7 @@ pub(crate) fn session_settings_for_host(
     members: &[FieldSessionClassifierMember],
 ) -> Result<SessionSettings, FieldFfiError> {
     validate_session_classifier_members(members)?;
+    validate_members_serve_categories(categories, members)?;
     let reportable_sound_categories = reportable_sound_category_codes(&core_categories(categories)).map_err(settings_error)?;
     let config = tuning.mesh_config()?;
     let chirp = session_chirp_settings_from_scheduler(&config.scheduler, tuning.air_temperature_c)
@@ -263,7 +281,7 @@ impl DeviceState {
         self.geometry = runtime.geometry;
         self.solve_worker.replace_localizer(Box::new(runtime.localizer));
         if stage1_detection_modes != self.buffer.stage1_detection_modes() {
-            self.buffer.restart_stage1(&stage1_detection_modes);
+            self.buffer.set_stage1_detection_modes(&stage1_detection_modes);
         }
         self.session_settings.adopted = Some(settings.clone());
         Ok(())

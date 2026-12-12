@@ -106,14 +106,14 @@ fn a_later_epoch_from_the_host_reaches_the_joiner() {
     let mut world = mismatched_world();
     world.run_until(20 * SECOND_NS, STEP_NS);
     let changed = FieldMeshTuning { periodic_round_interval_ms: 6_000, ..host_tuning() };
-    let published = world.phones[0].device.update_session_settings(changed, vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone], vec![member(BIRDNET, 0.5)]).expect("host publishes");
+    let published = world.phones[0].device.update_session_settings(changed, vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone], vec![member(BIRDNET, 0.5), member(YAMNET, 0.4), member(DRONE_HEAD, 0.5)]).expect("host publishes");
     assert_eq!(published.settings_epoch, 2);
     world.run_until(30 * SECOND_NS, STEP_NS);
     let joiner_settings = world.phones[1].device.session_settings().expect("adopted");
     assert_eq!((joiner_settings.settings_epoch, joiner_settings.periodic_round_interval_ms), (2, 6_000));
     assert_eq!(joiner_settings.reportable_sound_categories, vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone]);
     assert_eq!(joiner_settings.stage1_modes, vec![FieldStage1Mode::Birds, FieldStage1Mode::LowBand]);
-    assert!(joiner_settings.locally_missing_classifier_model_ids.is_empty());
+    assert_eq!(joiner_settings.locally_missing_classifier_model_ids, vec![YAMNET, DRONE_HEAD]);
     let error = world.phones[1].device.update_session_settings(host_tuning(), vec![FieldReportableSoundCategory::Birds], Vec::new());
     assert!(error.is_err(), "a joiner cannot publish");
 }

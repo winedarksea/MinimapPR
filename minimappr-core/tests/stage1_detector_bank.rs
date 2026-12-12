@@ -7,7 +7,7 @@ mod common;
 
 use common::{decibels_to_amplitude, SeededGaussianNoise, DEVICE_SAMPLE_RATE_HZ};
 use minimappr_core::field_classification::{stage1_detection_modes_for_categories, ReportableSoundCategory};
-use minimappr_core::stage1::{Stage1DetectorBank, Stage1DetectorBankConfiguration, Stage1Event};
+use minimappr_core::stage1::{Stage1DetectionMode, Stage1DetectorBank, Stage1DetectorBankConfiguration, Stage1Event};
 
 const NOISE_RMS_DBFS: f64 = -50.0;
 const NOISE_LEAD_SECONDS: f64 = 3.0;
@@ -15,14 +15,20 @@ const TONE_SECONDS: f64 = 1.0;
 const TRAILING_NOISE_SECONDS: f64 = 2.0;
 /// Raised-cosine edges: no click, so only the tone's own band can trigger.
 const TONE_TAPER_SECONDS: f64 = 0.1;
+/// Rise times over which one note's two stamps were measured to pair.
+const MEASURED_TAPER_SECONDS: [f64; 3] = [0.005, 0.02, 0.1];
 const BLOCK_SAMPLES: usize = 960;
 
 fn tone_after_noise(tone_hz: f64) -> Vec<i16> {
+    tapered_tone_after_noise(tone_hz, TONE_TAPER_SECONDS)
+}
+
+fn tapered_tone_after_noise(tone_hz: f64, taper_seconds: f64) -> Vec<i16> {
     let total_samples = ((NOISE_LEAD_SECONDS + TONE_SECONDS + TRAILING_NOISE_SECONDS) * DEVICE_SAMPLE_RATE_HZ) as usize;
     let mut signal = SeededGaussianNoise::new(700).samples(total_samples, decibels_to_amplitude(NOISE_RMS_DBFS));
     let tone_start = (NOISE_LEAD_SECONDS * DEVICE_SAMPLE_RATE_HZ) as usize;
     let tone_length = (TONE_SECONDS * DEVICE_SAMPLE_RATE_HZ) as usize;
-    let taper_length = TONE_TAPER_SECONDS * DEVICE_SAMPLE_RATE_HZ;
+    let taper_length = taper_seconds * DEVICE_SAMPLE_RATE_HZ;
     // Tone RMS equal to the broadband noise RMS.
     let tone_amplitude = decibels_to_amplitude(NOISE_RMS_DBFS) * std::f64::consts::SQRT_2;
     for offset in 0..tone_length {
@@ -74,16 +80,40 @@ fn a_3_khz_tone_opens_a_window_with_or_without_the_low_band() {
 }
 
 #[test]
-fn both_detectors_marking_one_note_list_it_once() {
+fn one_note_in_both_bands_lists_exactly_one_onset() {
     let modes = stage1_detection_modes_for_categories(&[ReportableSoundCategory::Birds, ReportableSoundCategory::Drone]);
-    let mut bank = Stage1DetectorBank::for_modes(&modes, Stage1DetectorBankConfiguration::default());
+    for tone_hz in [2_000.0, 3_000.0] {
+        for taper_seconds in MEASURED_TAPER_SECONDS {
+            let mut bank = Stage1DetectorBank::for_modes(&modes, Stage1DetectorBankConfiguration::default());
+            let signal = tapered_tone_after_noise(tone_hz, taper_seconds);
+            for (block_index, block) in signal.chunks(BLOCK_SAMPLES).enumerate() {
+                bank.process_pcm16_block((block_index * BLOCK_SAMPLES) as u64, block);
+            }
+            let end = signal.len() as u64;
+            let per_detector: Vec<usize> = bank.detectors().iter().map(|detector| detector.onsets_in_device_range(0, end).len()).collect();
+            assert_eq!(per_detector, vec![1, 1], "{tone_hz} Hz, {taper_seconds} s rise: each band marks the note");
+            let onsets = bank.onsets_in_device_range(0, end);
+            assert_eq!(onsets.len(), 1, "{tone_hz} Hz, {taper_seconds} s rise: {onsets:?}");
+            let birds_onset = bank.detectors()[0].onsets_in_device_range(0, end)[0];
+            assert_eq!(onsets[0].device_sample_index, birds_onset.device_sample_index, "timed by the Birds stamp");
+        }
+    }
+}
+
+#[test]
+fn adding_a_mode_keeps_the_running_birds_detector() {
+    let mut bank = Stage1DetectorBank::for_modes(&[Stage1DetectionMode::Birds], Stage1DetectorBankConfiguration::default());
     let signal = tone_after_noise(3_000.0);
     for (block_index, block) in signal.chunks(BLOCK_SAMPLES).enumerate() {
         bank.process_pcm16_block((block_index * BLOCK_SAMPLES) as u64, block);
     }
-    let onsets = bank.onsets_in_device_range(0, signal.len() as u64);
-    let spacing = Stage1DetectorBankConfiguration::default().duplicate_onset_spacing_samples;
-    assert!(onsets.windows(2).all(|pair| pair[1].device_sample_index - pair[0].device_sample_index >= spacing), "{onsets:?}");
-    let per_detector: usize = bank.detectors().iter().map(|detector| detector.onsets_in_device_range(0, signal.len() as u64).len()).sum();
-    assert!(onsets.len() <= per_detector);
+    let end = signal.len() as u64;
+    let before = bank.detectors()[0].counters();
+    bank.set_detection_modes(&[Stage1DetectionMode::Birds, Stage1DetectionMode::LowBand]);
+    assert_eq!(bank.detection_modes(), vec![Stage1DetectionMode::Birds, Stage1DetectionMode::LowBand]);
+    assert_eq!(bank.detectors()[0].counters(), before, "the Birds detector kept its state");
+    assert_eq!(bank.onsets_in_device_range(0, end).len(), 1, "its onsets survive the change");
+    assert_eq!(bank.detectors()[1].counters().frames_evaluated, 0, "the low band starts fresh");
+    bank.set_detection_modes(&[Stage1DetectionMode::Birds]);
+    assert_eq!(bank.detectors()[0].counters(), before);
 }

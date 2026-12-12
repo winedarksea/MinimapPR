@@ -124,7 +124,7 @@ mod tests {
     fn a_settings_edit_keeps_the_region_and_joiners_cannot_publish() {
         let host = device(FieldDeviceRole::Host);
         host.publish_session_region(fix(44.987, -93.258, 45)).unwrap();
-        let edited = host.update_session_settings(default_field_mesh_tuning(), vec![FieldReportableSoundCategory::Drone], Vec::new()).expect("edit");
+        let edited = host.update_session_settings(default_field_mesh_tuning(), vec![FieldReportableSoundCategory::Birds], crate::classifier_chain_ffi::default_session_classifier_members()).expect("edit");
         assert!(edited.session_region.is_some());
         assert!(host.publish_session_region(fix(91.0, 0.0, 45)).is_err(), "not a coordinate");
         let joiner = device(FieldDeviceRole::Joiner);

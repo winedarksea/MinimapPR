@@ -6,7 +6,8 @@
 mod support;
 
 use minimappr_ffi::mesh_device::FieldMeshDevice;
-use minimappr_ffi::reportable_sound_category_ffi::FieldReportableSoundCategory;
+use minimappr_ffi::mesh_device_session_settings::FieldSessionClassifierMember;
+use minimappr_ffi::reportable_sound_category_ffi::{classifier_model_ids_for_sound_categories, FieldReportableSoundCategory};
 use minimappr_ffi::stage1_detector::{FieldStage1Event, FieldStage1Mode};
 use minimappr_ffi::sync_status::FieldDeviceRole;
 use support::two_phone_session::{setup, tuning, HOST_NODE_ID, SECOND_NS, SESSION_ID};
@@ -46,10 +47,26 @@ fn tone_after_noise(tone_hz: f64) -> Vec<i16> {
     signal.into_iter().map(|value| value.round() as i16).collect()
 }
 
+/// One member per model the categories need, at a 0.5 threshold.
+fn members_for(categories: &[FieldReportableSoundCategory]) -> Vec<FieldSessionClassifierMember> {
+    classifier_model_ids_for_sound_categories(categories.to_vec())
+        .into_iter()
+        .map(|classifier_model_id| FieldSessionClassifierMember {
+            classifier_model_id,
+            min_confidence: 0.5,
+            min_frame_fraction: None,
+            ambient_margin: None,
+            min_mean_confidence: None,
+            min_winning_frame_count: None,
+        })
+        .collect()
+}
+
 fn host(categories: Vec<FieldReportableSoundCategory>) -> FieldMeshDevice {
     let mut host_setup = setup(HOST_NODE_ID, FieldDeviceRole::Host, SESSION_ID, true);
+    let members = members_for(&categories);
     host_setup.reportable_sound_categories = categories;
-    FieldMeshDevice::new(host_setup, tuning(), SECOND_NS, None).expect("host")
+    FieldMeshDevice::new(host_setup, tuning(), SECOND_NS, Some(members)).expect("host")
 }
 
 fn windows_opened(device: &FieldMeshDevice, samples: &[i16]) -> usize {
@@ -82,12 +99,22 @@ fn a_3_khz_tone_opens_a_window_with_or_without_the_low_band() {
 fn a_settings_epoch_adding_drone_starts_the_low_band_trigger() {
     let device = host(vec![FieldReportableSoundCategory::Birds]);
     assert_eq!(device.session_settings().expect("host settings").stage1_modes, vec![FieldStage1Mode::Birds]);
-    let published = device
-        .update_session_settings(tuning(), vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone], Vec::new())
-        .expect("host publishes");
+    let birds_and_drone = vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone];
+    let published = device.update_session_settings(tuning(), birds_and_drone.clone(), members_for(&birds_and_drone)).expect("host publishes");
     assert_eq!(published.stage1_modes, vec![FieldStage1Mode::Birds, FieldStage1Mode::LowBand]);
     assert!(windows_opened(&device, &tone_after_noise(700.0)) >= 1);
     assert!(device.update_session_settings(tuning(), Vec::new(), Vec::new()).is_err(), "a session reports at least one category");
+}
+
+#[test]
+fn a_category_without_its_models_is_refused() {
+    let mut drone_setup = setup(HOST_NODE_ID, FieldDeviceRole::Host, SESSION_ID, true);
+    drone_setup.reportable_sound_categories = vec![FieldReportableSoundCategory::Birds, FieldReportableSoundCategory::Drone];
+    let birdnet_only = members_for(&[FieldReportableSoundCategory::Birds]);
+    assert!(FieldMeshDevice::new(drone_setup, tuning(), SECOND_NS, Some(birdnet_only.clone())).is_err(), "nothing could name a drone");
+    let device = host(vec![FieldReportableSoundCategory::Birds]);
+    let refused = device.update_session_settings(tuning(), vec![FieldReportableSoundCategory::Drone], birdnet_only);
+    assert!(refused.is_err());
 }
 
 #[test]
