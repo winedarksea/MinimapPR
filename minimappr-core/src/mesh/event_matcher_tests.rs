@@ -178,6 +178,7 @@ fn three_faint_phones_agreeing_on_one_onset_make_the_call_localizable() {
     assert!(call.localizable && call.localizable_by_agreement);
     let member_scores: Vec<f32> = call.members.iter().map(|member| member.top_score).collect();
     assert_eq!(member_scores, vec![0.40, 0.41, 0.45], "agreement leaves every reported score as it was");
+    assert_eq!(call.agreed_species_belief, scores(ROBIN, 0.45), "the belief is the agreeing reports' max, no higher");
 }
 
 /// One phone's overlapping windows on one call count as one phone.
@@ -225,6 +226,11 @@ fn a_withdrawn_agreement_leaves_the_call_listed_and_a_later_member_can_promote_i
     assert_eq!(Detection::anchored(NODE_C, 30.001, &robin).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
     matcher.withdraw_agreement(call_id);
     assert!(!matcher.call(call_id).expect("remembered").localizable);
-    let node_d = NodeId(40);
-    assert_eq!(Detection::anchored(node_d, 30.001, &robin).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
+    // A joiner that is not itself an agreeing report never promotes, even
+    // though the members already in the call still agree.
+    let (robin_below_floor, wren) = (scores(ROBIN, 0.2), scores(WREN, 0.45));
+    assert_eq!(Detection::anchored(NodeId(40), 30.001, &robin_below_floor).decide(&mut matcher), MatchDecision::MergedInto { call_id });
+    assert_eq!(Detection::anchored(NodeId(50), 30.001, &wren).decide(&mut matcher), MatchDecision::MergedInto { call_id });
+    assert!(!matcher.call(call_id).expect("remembered").localizable);
+    assert_eq!(Detection::anchored(NodeId(60), 30.001, &robin).decide(&mut matcher), MatchDecision::PromotedByAgreement { call_id });
 }

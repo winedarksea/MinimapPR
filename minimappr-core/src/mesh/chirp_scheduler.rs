@@ -97,6 +97,17 @@ impl IslandChirpScheduler {
         (since_last >= config.heartbeat_round_interval_ms).then_some(RoundTrigger::Heartbeat)
     }
 
+    /// A due round sent nothing (too few phones may emit). Other triggers
+    /// are consumed as by a started round, so the host does not retry them
+    /// every tick; a post-detection request stays pending and its gap is
+    /// not restarted, since no chirp served it.
+    pub fn mark_round_not_emitted(&mut self, now_ms: MeshMilliseconds, trigger: RoundTrigger) {
+        let (pending_request, last_served_ms) = (self.post_detection_due_ms, self.last_post_detection_round_ms);
+        self.mark_round_started(now_ms, trigger);
+        self.post_detection_due_ms = pending_request;
+        self.last_post_detection_round_ms = last_served_ms;
+    }
+
     pub fn mark_round_started(&mut self, now_ms: MeshMilliseconds, trigger: RoundTrigger) {
         self.last_round_started_ms = Some(now_ms);
         match trigger {
@@ -179,3 +190,7 @@ mod tests {
         assert!(CHORUS_END_MS - last_round_ms < config.post_detection_round_minimum_gap_ms + DETECTION_SPACING_MS, "the chorus kept getting rounds");
     }
 }
+
+#[cfg(test)]
+#[path = "chirp_scheduler_tests.rs"]
+mod gap_tests;

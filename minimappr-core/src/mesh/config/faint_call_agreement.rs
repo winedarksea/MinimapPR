@@ -28,7 +28,9 @@ pub struct FaintCallAgreementConfig {
     pub onset_compatibility_margin_s: f64,
     /// Per-island token bucket for clips fetched by this route: two
     /// six-clip calls at once, then one every 6 s, against the main budget's
-    /// 36 clips and 4 clips/s.
+    /// 36 clips and 4 clips/s. A call is charged at most the burst, so a
+    /// readiness cap above it still lets the route run; a burst under one
+    /// clip turns the route off.
     pub clip_budget_burst: f64,
     pub clip_budget_refill_per_s: f64,
 }

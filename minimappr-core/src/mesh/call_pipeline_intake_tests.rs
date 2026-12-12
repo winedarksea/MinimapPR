@@ -1,6 +1,6 @@
 //! Faint-call agreement through the intake: three faint phones start a
 //! clip fetch without raising the call's scores, one phone's repeats do
-//! not, and the route's own clip budget bounds it.
+//! not, and the route's own clip budget bounds it (even below the cap).
 
 use crate::mesh::config::MeshConfig;
 use crate::mesh::host_membership::SessionMembership;
@@ -53,7 +53,9 @@ fn three_faint_phones_start_a_clip_fetch_without_raising_the_call_score() {
     let present = [node(0), node(1), node(2)];
     let ctx = CallContext { present: &present, ..context(&engine, &membership, &config) };
     let mut pipeline = CallPipeline::default();
-    let reports = [(node(0), 0.40), (node(1), 0.41), (node(2), 0.45)];
+    // The strongest report comes first, so the promoter (the third) is not
+    // the call's best score: the belief must merge the agreeing reports.
+    let reports = [(node(0), 0.45), (node(1), 0.40), (node(2), 0.41)];
     let intakes: Vec<DetectionIntake> =
         reports.iter().map(|(node_id, score)| pipeline.on_detection(&faint_detection(&engine, *node_id, 1, 180.0, *score), &ctx, NOW_MS)).collect();
     assert!(!intakes[0].membership.localizable && !intakes[1].membership.localizable);
@@ -62,7 +64,7 @@ fn three_faint_phones_start_a_clip_fetch_without_raising_the_call_score() {
     assert_eq!(pipeline.counters.weak_calls_promoted_by_agreement, 1);
     let pending = pipeline.pending.front().expect("the agreed call is pending");
     let top_belief = pending.species_belief.iter().map(|score| score.score).fold(0.0, f32::max);
-    assert!(top_belief <= 0.45, "agreement never raises the call's score: {top_belief}");
+    assert_eq!(top_belief, 0.45, "the agreeing reports' max, neither raised nor only the promoter's 0.41");
     assert_eq!(pending.call_onset_reference_s.map(|onset| (onset * 1e3).round()), Some(180_000.0));
 }
 
@@ -102,4 +104,20 @@ fn agreed_calls_beyond_the_route_clip_budget_stay_listed() {
     assert_eq!(pipeline.pending_call_count(), 1);
     let second_call = pipeline.matcher.call(2).expect("remembered");
     assert!(!second_call.localizable, "a call the route could not pay for is listed, not localized");
+}
+
+#[test]
+fn a_readiness_cap_above_the_route_burst_still_lets_agreed_calls_through() {
+    let mut config = MeshConfig::default();
+    config.clip_fetch.readiness_clip_cap = 6;
+    config.matcher.faint_call_agreement.clip_budget_burst = 2.0;
+    let engine = engine_after_one_round(&config);
+    let membership = SessionMembership::default();
+    let present = [node(0), node(1), node(2)];
+    let ctx = CallContext { present: &present, ..context(&engine, &membership, &config) };
+    let mut pipeline = CallPipeline::default();
+    for id in 0..3 {
+        pipeline.on_detection(&faint_detection(&engine, node(id), 1, 180.0, 0.45), &ctx, NOW_MS);
+    }
+    assert_eq!(pipeline.counters.weak_calls_promoted_by_agreement, 1, "charged at most the burst");
 }
