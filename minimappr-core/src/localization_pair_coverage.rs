@@ -138,9 +138,11 @@ impl SensorPairCoverage {
         covered_count(jointly_covered) as f64 / common_length as f64
     }
 
+    /// A pair sharing no real audio is never admitted, even under a 0.0
+    /// floor (its weight would be 0), as in Python.
     pub fn admits_pair(&self, channel_a: usize, channel_b: usize) -> bool {
-        self.pair_covered_fraction(channel_a, channel_b)
-            >= self.policy.minimum_pair_covered_fraction
+        let covered_fraction = self.pair_covered_fraction(channel_a, channel_b);
+        covered_fraction > 0.0 && covered_fraction >= self.policy.minimum_pair_covered_fraction
     }
 
     /// The linear coverage weight: exactly 1.0 at full joint coverage (so

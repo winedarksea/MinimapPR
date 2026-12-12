@@ -150,3 +150,12 @@ fn unit_weighted_mean_square_is_the_plain_mean_square() {
     );
     assert!(WeightedMeanSquare::default().value().is_infinite());
 }
+
+#[test]
+fn weighted_mean_square_divides_by_the_measurement_count_not_the_weight_sum() {
+    // Variance sigma0^2 / w per pair: sum(w e^2) / n estimates sigma0^2.
+    let mut weighted = WeightedMeanSquare::default();
+    weighted.add(2.0, 0.5);
+    weighted.add(1.0, 1.0);
+    assert_eq!(weighted.value(), (0.5 * 4.0 + 1.0) / 2.0);
+}

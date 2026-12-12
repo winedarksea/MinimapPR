@@ -72,3 +72,21 @@ fn dilation_samples_round_half_to_even_like_python() {
     assert_eq!(policy(1.75).gap_dilation_samples(2), 4);
     assert_eq!(policy(-1.0).gap_dilation_samples(1_000), 0);
 }
+
+#[test]
+fn a_pair_sharing_no_audio_is_refused_even_at_a_zero_floor() {
+    let first_half: Vec<bool> = (0..100).map(|index| index < 50).collect();
+    let second_half: Vec<bool> = first_half.iter().map(|covered| !covered).collect();
+    let coverage = SensorPairCoverage::from_coverage_masks(
+        PairCoveragePolicy {
+            minimum_pair_covered_fraction: 0.0,
+            ..PairCoveragePolicy::default()
+        },
+        &[&first_half, &second_half, &[true; 100]],
+        16_000,
+    )
+    .expect("gapped");
+    assert_eq!(coverage.pair_covered_fraction(0, 1), 0.0);
+    assert!(!coverage.admits_pair(0, 1));
+    assert!(coverage.admits_pair(0, 2));
+}

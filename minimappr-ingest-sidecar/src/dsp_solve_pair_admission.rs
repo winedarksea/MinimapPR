@@ -57,6 +57,8 @@ pub(crate) struct SolvePairAdmission {
     /// The solve windows' joint coverage; `None` until
     /// `exclude_low_joint_coverage_pairs` sees a gap (every pair weight 1.0).
     pair_coverage: Option<SensorPairCoverage>,
+    /// Pairs the joint-coverage rule excluded (rules 1-4 admitted them).
+    coverage_excluded_pair_count: usize,
 }
 
 impl SolvePairAdmission {
@@ -191,6 +193,7 @@ impl SolvePairAdmission {
             solve_sensor_indices,
             admitted_active_sensor_indices,
             pair_coverage: None,
+            coverage_excluded_pair_count: 0,
         }
     }
 

@@ -53,6 +53,11 @@ PAIR_RULE_CASES = {
     # 0.00028125 s * 16 kHz = 4.5 samples exactly: both round half to even (4).
     "dilation_half_sample_rounds_to_even": ([_mask((10, 30), (700, 30)), _mask(), _mask(), _mask((300, 50))], 0.85, 0.00028125),
     "lowered_floor_admits_more": ([_mask((0, 200)), _mask((640, 200)), _mask(), _mask()], 0.6, 0.0),
+    "zero_floor_refuses_pairs_sharing_no_audio": (
+        [_mask((0, 640)), _mask((640, 640)), _mask((0, 640)), _mask()],
+        0.0,
+        0.0,
+    ),
 }
 
 

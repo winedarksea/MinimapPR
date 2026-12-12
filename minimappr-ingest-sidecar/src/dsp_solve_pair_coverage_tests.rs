@@ -61,6 +61,7 @@ fn a_gapless_solve_keeps_its_admission_and_unit_weights() {
     let after = admission_after_rule(&channel_states([&[], &[], &[], &[]]), &config);
     assert_eq!(after, before);
     assert_eq!(after.pair_weight(0, 2), 1.0);
+    assert_eq!(after.pair_coverage_counts(), None);
 }
 
 #[test]
@@ -79,6 +80,8 @@ fn disjoint_gaps_that_each_pass_alone_exclude_their_pair_and_weight_the_rest() {
     assert_eq!(admission.pair_weight(0, 1), 0.9);
     assert_eq!(admission.pair_weight(1, 2), 0.9);
     assert_eq!(admission.pair_weight(1, 3), 1.0);
+    // Down-weighted: 0-1, 0-3, 1-2 (0.9 each); 2-3 is baseline-excluded.
+    assert_eq!(admission.pair_coverage_counts(), Some((1, 3)));
 }
 
 #[test]
@@ -113,4 +116,28 @@ fn the_pair_floor_is_configurable_apart_from_the_channel_gate() {
     let admission = admission_after_rule(&states, &config);
     assert!(admission.admits_pair(0, 2));
     assert_eq!(admission.pair_weight(0, 2), 0.8);
+}
+
+#[test]
+fn a_reporter_channel_left_without_any_admitted_pair_leaves_the_solve() {
+    // Reporter channel 0's gap is disjoint from the shared gap of 1-3:
+    // every pair of 0 keeps 80 %, the others 90 %.
+    let shared_gap: &[(usize, usize)] = &[(900, 160)];
+    let states = channel_states([&[(100, 160)], shared_gap, shared_gap, shared_gap]);
+    let admission = admission_after_rule(&states, &LocalizationSolveConfig::default());
+    assert!(!admission.admits_pair(0, 1) && !admission.admits_pair(0, 3));
+    assert_eq!(admission.solve_sensor_indices(), [1, 2, 3]);
+}
+
+#[test]
+fn a_zero_floor_still_refuses_a_pair_sharing_no_audio() {
+    let states = channel_states([&[(0, 800)], &[(800, 800)], &[], &[]]);
+    let config = LocalizationSolveConfig {
+        localization_pair_min_covered_fraction: 0.0,
+        ..LocalizationSolveConfig::default()
+    };
+    let admission = admission_after_rule(&states, &config);
+    assert!(!admission.admits_pair(0, 1));
+    assert!(admission.admits_pair(0, 2));
+    assert_eq!(admission.pair_weight(0, 2), 0.5);
 }

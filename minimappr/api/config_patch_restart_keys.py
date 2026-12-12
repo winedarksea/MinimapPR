@@ -53,6 +53,7 @@ from minimappr.core.fusion_node import FusionNode
 from minimappr.core.localization_overhaul_config import RUST_FORWARDED_LOCALIZATION_SETTING_KEYS
 from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_SETTING_KEYS
 from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
+from minimappr.core.localization_pair_coverage import SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS
 from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
 
 SETTINGS_FIELD_NAMES = frozenset(field.name for field in dataclass_fields(Settings))
@@ -277,6 +278,7 @@ def _sidecar_spawn_forwarded_keys() -> set[str]:
         "localization_coverage_total_cap_seconds",
     }
     keys.update(RUST_FORWARDED_LOCALIZATION_SETTING_KEYS)
+    keys.update(SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS)
     keys.update(DETECTOR_FAMILY_SETTING_KEYS)
     keys.update(SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS)
     keys.update(CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)

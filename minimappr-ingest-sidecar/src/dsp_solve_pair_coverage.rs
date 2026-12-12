@@ -59,12 +59,52 @@ impl SolvePairAdmission {
                 }
             }
         }
+        self.coverage_excluded_pair_count = low_coverage_pairs.len();
         if low_coverage_pairs.is_empty() {
             return;
         }
         self.excluded_pairs.extend(low_coverage_pairs);
-        self.solve_sensor_indices =
-            reporter_connected_sensor_indices(layout, active, &self.excluded_pairs);
+        let connected = reporter_connected_sensor_indices(layout, active, &self.excluded_pairs);
+        self.solve_sensor_indices = self.sensors_with_an_admitted_pair(connected);
+    }
+
+    /// `sensors` without any that shares no admitted pair with another of
+    /// them, repeated until stable. The connectivity walk keeps every
+    /// reporter sensor as a seed, so a reporter channel whose pairs all
+    /// failed would otherwise stay in the solve (and its tier count); Python
+    /// `coverage_admitted_sensor_ids` applies the same rule.
+    fn sensors_with_an_admitted_pair(&self, mut sensors: Vec<usize>) -> Vec<usize> {
+        loop {
+            let paired: Vec<usize> = sensors
+                .iter()
+                .copied()
+                .filter(|&sensor| {
+                    sensors
+                        .iter()
+                        .any(|&partner| partner != sensor && self.admits_pair(sensor, partner))
+                })
+                .collect();
+            if paired.len() == sensors.len() {
+                return sensors;
+            }
+            sensors = paired;
+        }
+    }
+
+    /// `(pairs_coverage_excluded, pairs_coverage_downweighted)` as Python's
+    /// `LocalizationResult` reports them: `None` when no window had a gap.
+    /// Down-weighted pairs are the admitted pairs among the solve's sensors
+    /// whose joint fraction is below 1.
+    pub(crate) fn pair_coverage_counts(&self) -> Option<(usize, usize)> {
+        let pair_coverage = self.pair_coverage.as_ref()?;
+        let solve = &self.solve_sensor_indices;
+        let downweighted = solve
+            .iter()
+            .enumerate()
+            .flat_map(|(left, &a)| solve[left + 1..].iter().map(move |&b| (a, b)))
+            .filter(|&(a, b)| self.admits_pair(a, b) && pair_coverage.pair_weight(a, b) < 1.0)
+            .count();
+        Some((self.coverage_excluded_pair_count, downweighted))
     }
 
     /// SRP weight of an admitted pair: its joint covered fraction below full

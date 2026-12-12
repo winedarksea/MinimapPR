@@ -280,6 +280,11 @@ covariance term (`J^T W J`, the clock-offset and node-position sandwiches).
 Weights multiply in last and weighted means divide by the summed weights, so
 a gapless solve (all weights 1.0) is bit-identical to the unweighted solve.
 
+When any solve window had a gap, the `localization` block also carries
+`pairs_coverage_excluded` (pairs rule 1b dropped) and
+`pairs_coverage_downweighted` (admitted solve pairs with weight < 1), the
+names Python's `LocalizationResult` uses; both are omitted otherwise.
+
 Pairs are listed with `sensor_index_a < sensor_index_b`. An excluded pair is
 never correlated, so it is absent from `pair_tdoas` and contributes nothing to
 the SRP grid, the reference TDOAs or the covariance. A node whose timeline is
