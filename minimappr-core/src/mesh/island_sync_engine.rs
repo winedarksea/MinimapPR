@@ -47,6 +47,9 @@ pub struct IslandState {
     pub layout: Option<IslandLayout>,
     pub previous_layout: Option<IslandLayout>,
     pub layout_epoch: u32,
+    /// Bumped whenever the map anchor is refit or the chirality cue changes
+    /// (`island_anchor`), which move anchored positions without a new layout.
+    pub anchor_generation: u32,
     pub chirality_cue: ChiralityCue,
     /// The filtered anchor (`anchor_tracker`'s), what positions are drawn with.
     pub anchor: Option<AnchorFit>,
@@ -168,6 +171,7 @@ impl IslandSyncEngine {
                         layout: None,
                         previous_layout: None,
                         layout_epoch: 0,
+                        anchor_generation: 0,
                         chirality_cue: ChiralityCue::Unknown,
                         anchor: None,
                         anchor_tracker: FilteredMapAnchor::new(config.anchor_tracking.clone()),

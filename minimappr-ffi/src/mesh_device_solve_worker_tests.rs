@@ -1,5 +1,6 @@
-//! The capture path never waits on a host call solve, a solve that panics
-//! still completes its call, and dropping the device stops the thread.
+//! The capture path never waits on a host call solve, every accepted job
+//! yields one outcome (a panicking solve, a dead thread), and dropping the
+//! device stops the thread.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
@@ -85,6 +86,92 @@ impl ClipSetLocalizer for PanickingLocalizer {
     fn localize(&self, _request: &CallLocalizationRequest) -> Result<CallFix, String> {
         panic!("singular matrix")
     }
+}
+
+/// Fails every solve (so its outcome is recognisable) and panics when dropped.
+struct PanicOnDropLocalizer;
+
+impl ClipSetLocalizer for PanicOnDropLocalizer {
+    fn localize(&self, _request: &CallLocalizationRequest) -> Result<CallFix, String> {
+        Err("old localizer".to_string())
+    }
+}
+
+impl Drop for PanicOnDropLocalizer {
+    fn drop(&mut self) {
+        panic!("localizer drop failed");
+    }
+}
+
+/// A panic payload whose own drop panics: dropping it after `catch_unwind`
+/// kills the worker thread outside any guard.
+struct PoisonedPanicPayload;
+
+impl Drop for PoisonedPanicPayload {
+    fn drop(&mut self) {
+        panic!("panic payload drop failed");
+    }
+}
+
+struct ThreadKillingLocalizer;
+
+impl ClipSetLocalizer for ThreadKillingLocalizer {
+    fn localize(&self, _request: &CallLocalizationRequest) -> Result<CallFix, String> {
+        std::panic::panic_any(PoisonedPanicPayload)
+    }
+}
+
+/// Fails every solve with a recognisable reason.
+struct RefusingLocalizer;
+
+impl ClipSetLocalizer for RefusingLocalizer {
+    fn localize(&self, _request: &CallLocalizationRequest) -> Result<CallFix, String> {
+        Err("new localizer".to_string())
+    }
+}
+
+fn outcomes_until(worker: &mut CallSolveWorker, count: usize) -> Vec<CallSolveOutcome> {
+    let deadline = Instant::now() + WORKER_STEP_WAIT;
+    let mut outcomes = Vec::new();
+    while outcomes.len() < count {
+        outcomes.extend(worker.take_finished());
+        assert!(Instant::now() < deadline, "only {} of {count} outcomes came back", outcomes.len());
+        std::thread::yield_now();
+    }
+    outcomes
+}
+
+fn failure_reason(outcome: &CallSolveOutcome) -> &str {
+    match &outcome.result {
+        CallSolveResult::SourceClusters(Err(reason)) => reason,
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_localizer_whose_drop_panics_is_replaced_and_solves_go_on() {
+    let mut worker = CallSolveWorker::spawn(Box::new(PanicOnDropLocalizer)).expect("worker");
+    worker.replace_localizer(Box::new(RefusingLocalizer));
+    worker.submit(job(8));
+    let outcomes = outcomes_until(&mut worker, 1);
+    assert_eq!(outcomes[0].job.call_id(), 8);
+    assert_eq!(failure_reason(&outcomes[0]), "new localizer");
+}
+
+#[test]
+fn a_dead_worker_thread_fails_every_job_it_had_not_returned() {
+    let mut worker = CallSolveWorker::spawn(Box::new(ThreadKillingLocalizer)).expect("worker");
+    worker.submit(job(11));
+    worker.submit(job(12));
+    let mut outcomes = outcomes_until(&mut worker, 2);
+    outcomes.sort_by_key(|outcome| outcome.job.call_id());
+    assert_eq!(outcomes.iter().map(|outcome| outcome.job.call_id()).collect::<Vec<_>>(), vec![11, 12]);
+    assert!(outcomes.iter().all(|outcome| failure_reason(outcome) == "call solve worker stopped"));
+
+    worker.submit(job(13));
+    let refused = worker.take_finished();
+    assert_eq!(refused.len(), 1, "a job after the thread died is failed at once");
+    assert_eq!(refused[0].job.call_id(), 13);
 }
 
 fn gated() -> (BoxedClipSetLocalizer, Receiver<()>, Sender<()>) {

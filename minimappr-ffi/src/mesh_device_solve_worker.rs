@@ -11,10 +11,16 @@
 //!
 //! Lifetime: the thread ends when the worker is dropped (queued jobs are
 //! skipped, the job channel closes) and the drop joins it, waiting only for
-//! an in-flight solve. A job the
-//! thread can no longer take, or a solve that panics, completes as a
-//! failed outcome, so its call fails visibly instead of waiting forever.
+//! an in-flight solve.
+//!
+//! Every accepted job yields exactly one outcome, so no call waits forever
+//! in the host's solving state: a solve that panics is caught on the
+//! thread; a job the thread can no longer take is failed at once; and the
+//! submit side keeps a receipt (the job without its audio) of every job not
+//! yet returned, so if the thread dies anyway, each is failed on the next
+//! `take_finished`.
 
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -29,6 +35,7 @@ use crate::error::FieldFfiError;
 pub(crate) type BoxedClipSetLocalizer = Box<dyn ClipSetLocalizer + Send>;
 
 const SOLVE_WORKER_THREAD_NAME: &str = "minimappr-call-solve";
+const WORKER_STOPPED_REASON: &str = "call solve worker stopped";
 
 enum SolveWorkerMessage {
     Solve(CallSolveJob),
@@ -40,6 +47,8 @@ pub(crate) struct CallSolveWorker {
     outcomes: Receiver<CallSolveOutcome>,
     /// Outcomes of jobs the thread could not take, returned with the rest.
     refused: Vec<CallSolveOutcome>,
+    /// Receipts of jobs sent and not yet returned, by call id.
+    in_flight: BTreeMap<u64, CallSolveJob>,
     /// Set on drop: queued jobs are skipped, only an in-flight solve is waited for.
     stopping: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -60,7 +69,10 @@ fn run_worker(mut localizer: BoxedClipSetLocalizer, jobs: Receiver<SolveWorkerMe
         }
         let job = match message {
             SolveWorkerMessage::ReplaceLocalizer(replacement) => {
-                localizer = replacement;
+                let previous = std::mem::replace(&mut localizer, replacement);
+                // The new localizer is in place either way; a panicking
+                // drop of the old one must not stop later solves.
+                let _ = catch_unwind(AssertUnwindSafe(move || drop(previous)));
                 continue;
             }
             SolveWorkerMessage::Solve(job) => job,
@@ -86,17 +98,27 @@ impl CallSolveWorker {
             .name(SOLVE_WORKER_THREAD_NAME.to_owned())
             .spawn(move || run_worker(localizer, job_receiver, outcome_sender, worker_stopping))
             .map_err(|error| FieldFfiError::InvalidArgument { detail: format!("could not start the call solve thread: {error}") })?;
-        Ok(Self { jobs: Some(job_sender), outcomes: outcome_receiver, refused: Vec::new(), stopping, thread: Some(thread) })
+        Ok(Self {
+            jobs: Some(job_sender),
+            outcomes: outcome_receiver,
+            refused: Vec::new(),
+            in_flight: BTreeMap::new(),
+            stopping,
+            thread: Some(thread),
+        })
     }
 
     pub(crate) fn submit(&mut self, job: CallSolveJob) {
         let Some(jobs) = &self.jobs else {
-            self.refused.push(CallSolveOutcome::failed(job, "call solve worker stopped".to_owned()));
+            self.refused.push(CallSolveOutcome::failed(job, WORKER_STOPPED_REASON.to_owned()));
             return;
         };
-        if let Err(refused) = jobs.send(SolveWorkerMessage::Solve(job)) {
-            let SolveWorkerMessage::Solve(job) = refused.0 else { unreachable!("sent a Solve") };
-            self.refused.push(CallSolveOutcome::failed(job, "call solve worker stopped".to_owned()));
+        let receipt = job.receipt();
+        match jobs.send(SolveWorkerMessage::Solve(job)) {
+            Ok(()) => {
+                self.in_flight.insert(receipt.call_id(), receipt);
+            }
+            Err(_) => self.refused.push(CallSolveOutcome::failed(receipt, WORKER_STOPPED_REASON.to_owned())),
         }
     }
 
@@ -108,10 +130,23 @@ impl CallSolveWorker {
         }
     }
 
-    /// Every outcome ready now, without waiting.
+    /// Every outcome ready now, without waiting. If the thread has died,
+    /// every job it had not returned comes back failed, and later jobs are
+    /// refused.
     pub(crate) fn take_finished(&mut self) -> Vec<CallSolveOutcome> {
+        // Checked before draining: whatever the thread sent before it ended
+        // is in the channel by then.
+        let thread_ended = self.thread.as_ref().is_some_and(|thread| thread.is_finished());
         let mut finished = std::mem::take(&mut self.refused);
-        finished.extend(self.outcomes.try_iter());
+        for outcome in self.outcomes.try_iter() {
+            self.in_flight.remove(&outcome.job.call_id());
+            finished.push(outcome);
+        }
+        if thread_ended {
+            self.jobs = None;
+            let lost = std::mem::take(&mut self.in_flight);
+            finished.extend(lost.into_values().map(|receipt| CallSolveOutcome::failed(receipt, WORKER_STOPPED_REASON.to_owned())));
+        }
         finished
     }
 }
