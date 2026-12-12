@@ -618,6 +618,9 @@ class LocalizationResult(BaseModel):
     # Cross-node pairs refused for a FREE_RUNNING clock skewed past trust
     # (core/cross_node_timing_trust.py); None as above.
     cross_node_pairs_untrusted_clock_excluded: int | None = Field(default=None, ge=0)
+    # Cross-node pairs refused for a buffer timeline residual over the hard
+    # limit (C3, core/node_clock_trust.py); None as above.
+    cross_node_pairs_residual_gated_excluded: int | None = Field(default=None, ge=0)
     # Positive-lobe intra-array pairs' lobe ratios, for the inverted-mic check
     # in FusionNode (in-process only, never serialized).
     intra_array_polarity_checks: list[PairPolarityCheck] | None = Field(default=None, exclude=True)

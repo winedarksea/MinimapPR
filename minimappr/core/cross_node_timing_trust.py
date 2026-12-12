@@ -9,7 +9,14 @@ amplitude ratios are still sound. Frames Python re-times to server receipt
 (``ingest._buffer_timestamps_for_frame``) are a subset of this condition (they
 additionally need the ``gps_optional`` capability).
 
-This is the one exclusion the clock policy makes; everything else is widened,
+A node whose buffer's timeline residual is over the hard limit is refused the
+same way (C3, ``core/node_clock_trust.py``; the sidecar's
+``TimelineResidualOverLimit``) unless ``localization_clock_pair_weighting_enabled``
+keeps it at its residual's weight. The registry hands both as one
+``CrossNodeExcludedSensorIds`` set that remembers the residual-gated subset, so
+a refused pair is counted under one reason, residual first as in the sidecar
+(``cross_node_pairs_residual_gated_excluded``, else
+``cross_node_pairs_untrusted_clock_excluded``). Everything else is widened,
 never dropped (``core/pair_timing_uncertainty.py``). The sidecar applies the
 same rule in ``dsp_solve_pair_admission.rs`` (``CrossNodeClockUntrusted``).
 The threshold is one named constant on each side and must match:
@@ -40,6 +47,40 @@ SignalT = TypeVar("SignalT")
 # equal the sidecar's MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS (dsp_preprocess.rs).
 MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS = 300
 MAX_TRUSTED_NODE_CLOCK_SKEW_NS = MAX_TRUSTED_NODE_CLOCK_SKEW_SECONDS * NANOSECONDS_PER_SECOND
+
+
+class CrossNodeExcludedSensorIds(frozenset):
+    """Sensors whose cross-node pairs are refused (a plain frozenset to every
+    admission check), plus which of them were refused for a timeline residual
+    over the hard limit rather than an untrusted clock, for the counters."""
+
+    residual_gated_sensor_ids: frozenset[str]
+
+    def __new__(cls, skew_untrusted_sensor_ids: Iterable[str], residual_gated_sensor_ids: Iterable[str]):
+        residual_gated = frozenset(residual_gated_sensor_ids)
+        excluded = super().__new__(cls, frozenset(skew_untrusted_sensor_ids) | residual_gated)
+        excluded.residual_gated_sensor_ids = residual_gated
+        return excluded
+
+    def restricted_to(self, sensor_ids: Iterable[str]) -> "CrossNodeExcludedSensorIds":
+        """``intersection`` that keeps the reasons (a set operation returns a plain frozenset)."""
+        kept = frozenset(sensor_ids)
+        return CrossNodeExcludedSensorIds(
+            (self - self.residual_gated_sensor_ids) & kept, self.residual_gated_sensor_ids & kept
+        )
+
+
+def restrict_cross_node_excluded_sensor_ids(excluded: frozenset[str], sensor_ids: Iterable[str]) -> frozenset[str]:
+    if isinstance(excluded, CrossNodeExcludedSensorIds):
+        return excluded.restricted_to(sensor_ids)
+    return excluded.intersection(sensor_ids)
+
+
+def refusal_is_residual_gated(sensor_a: str, sensor_b: str, excluded: Collection[str] | None) -> bool:
+    """A refused pair's reason: the residual gate when either sensor is
+    residual-gated (the sidecar checks it before the untrusted clock)."""
+    residual_gated = getattr(excluded, "residual_gated_sensor_ids", frozenset())
+    return sensor_a in residual_gated or sensor_b in residual_gated
 
 
 def node_clock_skew_exceeds_trust(frame_start_time_ns: int, server_received_ns: int) -> bool:

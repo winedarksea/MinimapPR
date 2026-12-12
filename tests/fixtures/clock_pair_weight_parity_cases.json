@@ -1,0 +1,94 @@
+{
+  "cases": [
+    {
+      "name": "gps_gps_48k",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 1e-06,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 0.9313345651785182
+    },
+    {
+      "name": "gps_holdover_48k",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.0001,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 0.0027050651457592974
+    },
+    {
+      "name": "gps_ntp_48k",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.002,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 6.7816363414538335e-06
+    },
+    {
+      "name": "ntp_ntp_16k",
+      "sample_rate_hz": 16000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 0.002,
+      "node_b_sigma_seconds": 0.002,
+      "expected_reference_time_std_seconds": 1.5625e-05,
+      "expected_weight": 3.0516646830846233e-05
+    },
+    {
+      "name": "gps_free_running_48k",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.05,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 1.0850694322366596e-08
+    },
+    {
+      "name": "gps_step_penalty_25ms_48k",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.025,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 4.34027758245323e-08
+    },
+    {
+      "name": "gps_residual_12ms_48k",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.012,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 1.8838007508746145e-07
+    },
+    {
+      "name": "zero_sigma_both",
+      "sample_rate_hz": 48000,
+      "interpolation_factor": 4,
+      "node_a_sigma_seconds": 0.0,
+      "node_b_sigma_seconds": 0.0,
+      "expected_reference_time_std_seconds": 5.208333333333333e-06,
+      "expected_weight": 1.0
+    },
+    {
+      "name": "interp_one_16k",
+      "sample_rate_hz": 16000,
+      "interpolation_factor": 1,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.0001,
+      "expected_reference_time_std_seconds": 6.25e-05,
+      "expected_weight": 0.2808786783871722
+    },
+    {
+      "name": "interp_zero_clamped",
+      "sample_rate_hz": 16000,
+      "interpolation_factor": 0,
+      "node_a_sigma_seconds": 1e-06,
+      "node_b_sigma_seconds": 0.0001,
+      "expected_reference_time_std_seconds": 6.25e-05,
+      "expected_weight": 0.2808786783871722
+    }
+  ]
+}

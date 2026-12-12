@@ -267,6 +267,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_clock_unknown_uncertainty_seconds",
             "localization_timestamp_step_threshold_seconds",
             "localization_timestamp_step_recovery_holdoff_seconds",
+            "localization_clock_pair_weighting_enabled",  # C3
             "localization_timeline_step_reanchor_enabled",
             "localization_timestamp_step_confirm_frames",
             "localization_late_frame_reanchor_stale_seconds",

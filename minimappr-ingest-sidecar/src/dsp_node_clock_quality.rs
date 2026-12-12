@@ -52,7 +52,8 @@ pub(crate) use self::dsp_node_timeline_rate::packet_time_buffer_timeline;
 use self::dsp_node_timeline_rate::{NodeTimelineControl, NodeTimelinePolicy};
 
 use super::{
-    NodeClockAssessment, NodeClockAssessments, NodeTimelineCorrections, SolveSensorLayout,
+    class_default_uncertainty_seconds, NodeClockAssessment, NodeClockAssessments,
+    NodeTimelineCorrections, SolveSensorLayout,
 };
 use crate::localization_solve_config::LocalizationSolveConfig;
 
@@ -98,21 +99,12 @@ impl NodeClockPolicy {
         }
     }
 
-    /// Unknown class, or a class the configured map leaves out, takes the
-    /// conservative unknown default: widened, never excluded.
     fn class_default_seconds(&self, time_quality: NodeTimeQuality) -> f64 {
-        if time_quality == NodeTimeQuality::Unknown {
-            return self.unknown_uncertainty_seconds;
-        }
-        // The map is keyed by the same spellings the enum serializes to.
-        serde_json::to_value(time_quality)
-            .ok()
-            .and_then(|class| {
-                self.clock_class_uncertainty_seconds
-                    .get(class.as_str()?)
-                    .copied()
-            })
-            .unwrap_or(self.unknown_uncertainty_seconds)
+        class_default_uncertainty_seconds(
+            &self.clock_class_uncertainty_seconds,
+            self.unknown_uncertainty_seconds,
+            time_quality,
+        )
     }
 }
 
@@ -432,7 +424,10 @@ impl NodeClockQualityTracker {
             // Mirrors Python's buffer restart (`audio_buffer.py`): a fitted
             // span across the new anchor would mix two clocks, and a counter
             // restart would otherwise leave every frame "late" for the fitter.
+            // The residuals were measured against the replaced anchor (Python
+            // restarts its discipline here too); a step penalty survives.
             state.timeline_control.forget_fitted_span();
+            state.clear_residual();
         }
         state.latest_segment_on_packet_time = observation.segment_on_packet_time;
         state.latest_segment_clock_skew_exceeds_trust = observation.segment_clock_skew_exceeds_trust;
@@ -495,6 +490,10 @@ impl NodeClockQualityTracker {
         self.nodes.len()
     }
 }
+
+#[cfg(test)]
+#[path = "dsp_node_clock_quality_test_support.rs"]
+mod dsp_node_clock_quality_test_support;
 
 #[cfg(test)]
 #[path = "dsp_node_clock_quality_tests.rs"]

@@ -1,0 +1,3296 @@
+{
+ "sample_rate_hz": 16000,
+ "frame_samples": 512,
+ "time_quality": "ntp_disciplined",
+ "cases": [
+  {
+   "name": "persistent_step_reanchors_then_recovers",
+   "settings": {
+    "localization_timestamp_step_threshold_seconds": 0.002,
+    "localization_timestamp_step_recovery_holdoff_seconds": 0.5,
+    "localization_cross_node_max_timeline_residual_seconds": 0.01,
+    "localization_timeline_residual_over_limit_clear_ratio": 0.8,
+    "localization_timeline_residual_window_frames": 4,
+    "localization_timeline_residual_percentile": 50.0,
+    "localization_timestamp_step_confirm_frames": 3,
+    "localization_timeline_drift_slew_fraction": 0.5,
+    "localization_timeline_step_reanchor_enabled": true,
+    "localization_timeline_rate_fit_enabled": false,
+    "localization_clock_class_uncertainty_seconds": {
+     "gps_locked": 1e-06,
+     "gps_holdover": 0.0001,
+     "ntp_disciplined": 0.002,
+     "free_running": 0.05
+    },
+    "localization_clock_unknown_uncertainty_seconds": 0.005
+   },
+   "frames": [
+    {
+     "kind": "restart",
+     "sample_index": 0,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000000000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 512,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000032000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1024,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000064000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1536,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000096000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2048,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000128000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2560,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000160000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3072,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000192000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3584,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000224000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4096,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000256000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4608,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000288000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5120,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000341000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5632,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000373000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6144,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000405000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6656,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000437000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7168,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000469000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7680,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000501000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8192,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000533000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8704,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000565000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9216,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000597000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9728,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000629000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10240,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000661000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10752,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000693000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11264,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000725000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11776,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000757000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12288,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000789000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12800,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000821000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13312,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000853000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13824,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000885000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14336,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000917000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14848,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000949000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15360,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000981000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15872,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001013000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16384,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001045000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16896,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001077000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17408,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001109000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17920,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001141000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18432,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001173000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18944,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001205000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19456,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001237000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19968,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001269000000
+    }
+   ],
+   "expected": [
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.021,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    }
+   ]
+  },
+  {
+   "name": "overlapping_steps_keep_the_larger_penalty",
+   "settings": {
+    "localization_timestamp_step_threshold_seconds": 0.002,
+    "localization_timestamp_step_recovery_holdoff_seconds": 0.5,
+    "localization_cross_node_max_timeline_residual_seconds": 0.01,
+    "localization_timeline_residual_over_limit_clear_ratio": 0.8,
+    "localization_timeline_residual_window_frames": 4,
+    "localization_timeline_residual_percentile": 50.0,
+    "localization_timestamp_step_confirm_frames": 3,
+    "localization_timeline_drift_slew_fraction": 0.5,
+    "localization_timeline_step_reanchor_enabled": true,
+    "localization_timeline_rate_fit_enabled": false,
+    "localization_clock_class_uncertainty_seconds": {
+     "gps_locked": 1e-06,
+     "gps_holdover": 0.0001,
+     "ntp_disciplined": 0.002,
+     "free_running": 0.05
+    },
+    "localization_clock_unknown_uncertainty_seconds": 0.005
+   },
+   "frames": [
+    {
+     "kind": "restart",
+     "sample_index": 0,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000000000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 512,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000032000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1024,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000064000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1536,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000096000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2048,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000128000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2560,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000160000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3072,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000192000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3584,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000224000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4096,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000256000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4608,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000288000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5120,
+     "extra_ns": 5000000,
+     "packet_timestamp_ns": 1764000000325000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5632,
+     "extra_ns": 5000000,
+     "packet_timestamp_ns": 1764000000357000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6144,
+     "extra_ns": 5000000,
+     "packet_timestamp_ns": 1764000000389000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6656,
+     "extra_ns": 5000000,
+     "packet_timestamp_ns": 1764000000421000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7168,
+     "extra_ns": 26000000,
+     "packet_timestamp_ns": 1764000000474000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7680,
+     "extra_ns": 26000000,
+     "packet_timestamp_ns": 1764000000506000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8192,
+     "extra_ns": 26000000,
+     "packet_timestamp_ns": 1764000000538000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8704,
+     "extra_ns": 26000000,
+     "packet_timestamp_ns": 1764000000570000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9216,
+     "extra_ns": 26000000,
+     "packet_timestamp_ns": 1764000000602000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9728,
+     "extra_ns": 26000000,
+     "packet_timestamp_ns": 1764000000634000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10240,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000663000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10752,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000695000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11264,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000727000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11776,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000759000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12288,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000791000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12800,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000823000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13312,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000855000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13824,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000887000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14336,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000919000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14848,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000951000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15360,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000000983000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15872,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001015000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16384,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001047000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16896,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001079000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17408,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001111000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17920,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001143000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18432,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001175000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18944,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001207000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19456,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001239000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19968,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001271000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 20480,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001303000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 20992,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001335000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 21504,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001367000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 22016,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001399000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 22528,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001431000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 23040,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001463000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 23552,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001495000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 24064,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001527000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 24576,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001559000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 25088,
+     "extra_ns": 23000000,
+     "packet_timestamp_ns": 1764000001591000000
+    }
+   ],
+   "expected": [
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": 0.005,
+     "step_penalty_reported_seconds": 0.005,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.005
+    },
+    {
+     "step_penalty_held_seconds": 0.005,
+     "step_penalty_reported_seconds": 0.005,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.005,
+     "timing_uncertainty_seconds": 0.005
+    },
+    {
+     "step_penalty_held_seconds": 0.005,
+     "step_penalty_reported_seconds": 0.005,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.005
+    },
+    {
+     "step_penalty_held_seconds": 0.005,
+     "step_penalty_reported_seconds": 0.005,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.005
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.021,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": -0.003,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    }
+   ]
+  },
+  {
+   "name": "residual_gate_hysteresis",
+   "settings": {
+    "localization_timestamp_step_threshold_seconds": 0.002,
+    "localization_timestamp_step_recovery_holdoff_seconds": 0.5,
+    "localization_cross_node_max_timeline_residual_seconds": 0.01,
+    "localization_timeline_residual_over_limit_clear_ratio": 0.8,
+    "localization_timeline_residual_window_frames": 4,
+    "localization_timeline_residual_percentile": 50.0,
+    "localization_timestamp_step_confirm_frames": 3,
+    "localization_timeline_drift_slew_fraction": 0.0,
+    "localization_timeline_step_reanchor_enabled": false,
+    "localization_timeline_rate_fit_enabled": false,
+    "localization_clock_class_uncertainty_seconds": {
+     "gps_locked": 1e-06,
+     "gps_holdover": 0.0001,
+     "ntp_disciplined": 0.002,
+     "free_running": 0.05
+    },
+    "localization_clock_unknown_uncertainty_seconds": 0.005
+   },
+   "frames": [
+    {
+     "kind": "restart",
+     "sample_index": 0,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000000000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 512,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000032000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1024,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000064000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1536,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000096000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2048,
+     "extra_ns": 1500000,
+     "packet_timestamp_ns": 1764000000129500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2560,
+     "extra_ns": 3000000,
+     "packet_timestamp_ns": 1764000000163000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3072,
+     "extra_ns": 4500000,
+     "packet_timestamp_ns": 1764000000196500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3584,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000000230000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4096,
+     "extra_ns": 7500000,
+     "packet_timestamp_ns": 1764000000263500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4608,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000297000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5120,
+     "extra_ns": 10500000,
+     "packet_timestamp_ns": 1764000000330500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5632,
+     "extra_ns": 12000000,
+     "packet_timestamp_ns": 1764000000364000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6144,
+     "extra_ns": 13500000,
+     "packet_timestamp_ns": 1764000000397500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6656,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000431000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7168,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000463000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7680,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000495000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8192,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000527000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8704,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000559000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9216,
+     "extra_ns": 13500000,
+     "packet_timestamp_ns": 1764000000589500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9728,
+     "extra_ns": 12000000,
+     "packet_timestamp_ns": 1764000000620000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10240,
+     "extra_ns": 10500000,
+     "packet_timestamp_ns": 1764000000650500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10752,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000681000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11264,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000713000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11776,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000745000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12288,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000777000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12800,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000809000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13312,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000841000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13824,
+     "extra_ns": 7500000,
+     "packet_timestamp_ns": 1764000000871500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14336,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000000902000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14848,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000000934000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15360,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000000966000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15872,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000000998000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16384,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000001030000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16896,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000001062000000
+    }
+   ],
+   "expected": [
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0015,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.003,
+     "timing_uncertainty_seconds": 0.003
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0045,
+     "timing_uncertainty_seconds": 0.0045
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.006,
+     "timing_uncertainty_seconds": 0.006
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0075,
+     "timing_uncertainty_seconds": 0.0075
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.0105,
+     "timing_uncertainty_seconds": 0.0105
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.012,
+     "timing_uncertainty_seconds": 0.012
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.0135,
+     "timing_uncertainty_seconds": 0.0135
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.0135,
+     "timing_uncertainty_seconds": 0.0135
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.012,
+     "timing_uncertainty_seconds": 0.012
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.0105,
+     "timing_uncertainty_seconds": 0.0105
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0075,
+     "timing_uncertainty_seconds": 0.0075
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.006,
+     "timing_uncertainty_seconds": 0.006
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.006,
+     "timing_uncertainty_seconds": 0.006
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.006,
+     "timing_uncertainty_seconds": 0.006
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.006,
+     "timing_uncertainty_seconds": 0.006
+    }
+   ]
+  },
+  {
+   "name": "restart_forgets_the_residual_and_keeps_a_step_penalty",
+   "settings": {
+    "localization_timestamp_step_threshold_seconds": 0.002,
+    "localization_timestamp_step_recovery_holdoff_seconds": 0.5,
+    "localization_cross_node_max_timeline_residual_seconds": 0.01,
+    "localization_timeline_residual_over_limit_clear_ratio": 0.8,
+    "localization_timeline_residual_window_frames": 4,
+    "localization_timeline_residual_percentile": 50.0,
+    "localization_timestamp_step_confirm_frames": 3,
+    "localization_timeline_drift_slew_fraction": 0.0,
+    "localization_timeline_step_reanchor_enabled": false,
+    "localization_timeline_rate_fit_enabled": false,
+    "localization_clock_class_uncertainty_seconds": {
+     "gps_locked": 1e-06,
+     "gps_holdover": 0.0001,
+     "ntp_disciplined": 0.002,
+     "free_running": 0.05
+    },
+    "localization_clock_unknown_uncertainty_seconds": 0.005
+   },
+   "frames": [
+    {
+     "kind": "restart",
+     "sample_index": 0,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000000000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 512,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000032000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1024,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000064000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1536,
+     "extra_ns": 1500000,
+     "packet_timestamp_ns": 1764000000097500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2048,
+     "extra_ns": 3000000,
+     "packet_timestamp_ns": 1764000000131000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2560,
+     "extra_ns": 4500000,
+     "packet_timestamp_ns": 1764000000164500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3072,
+     "extra_ns": 6000000,
+     "packet_timestamp_ns": 1764000000198000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3584,
+     "extra_ns": 7500000,
+     "packet_timestamp_ns": 1764000000231500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4096,
+     "extra_ns": 9000000,
+     "packet_timestamp_ns": 1764000000265000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4608,
+     "extra_ns": 10500000,
+     "packet_timestamp_ns": 1764000000298500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5120,
+     "extra_ns": 12000000,
+     "packet_timestamp_ns": 1764000000332000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5632,
+     "extra_ns": 13500000,
+     "packet_timestamp_ns": 1764000000365500000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6144,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000399000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6656,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000431000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7168,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000463000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7680,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000495000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8192,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000527000000
+    },
+    {
+     "kind": "restart",
+     "sample_index": 8704,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000559000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9216,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000591000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9728,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000623000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10240,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000655000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 10752,
+     "extra_ns": 15000000,
+     "packet_timestamp_ns": 1764000000687000000
+    },
+    {
+     "kind": "restart",
+     "sample_index": 11264,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000749000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 11776,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000781000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12288,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000813000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12800,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000845000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13312,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000877000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13824,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000909000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14336,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000941000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14848,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000000973000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15360,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001005000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15872,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001037000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16384,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001069000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16896,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001101000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17408,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001133000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17920,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001165000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18432,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001197000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18944,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001229000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19456,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001261000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19968,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001293000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 20480,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001325000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 20992,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001357000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 21504,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001389000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 22016,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001421000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 22528,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001453000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 23040,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001485000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 23552,
+     "extra_ns": 45000000,
+     "packet_timestamp_ns": 1764000001517000000
+    }
+   ],
+   "expected": [
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0015,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.003,
+     "timing_uncertainty_seconds": 0.003
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0045,
+     "timing_uncertainty_seconds": 0.0045
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.006,
+     "timing_uncertainty_seconds": 0.006
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0075,
+     "timing_uncertainty_seconds": 0.0075
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.009,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.0105,
+     "timing_uncertainty_seconds": 0.0105
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.012,
+     "timing_uncertainty_seconds": 0.012
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.0135,
+     "timing_uncertainty_seconds": 0.0135
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.015,
+     "timing_uncertainty_seconds": 0.015
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": 0.03,
+     "step_penalty_reported_seconds": 0.03,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.03
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    }
+   ]
+  },
+  {
+   "name": "receipt_time_gap_holds_but_does_not_report_the_penalty",
+   "settings": {
+    "localization_timestamp_step_threshold_seconds": 0.002,
+    "localization_timestamp_step_recovery_holdoff_seconds": 0.5,
+    "localization_cross_node_max_timeline_residual_seconds": 0.01,
+    "localization_timeline_residual_over_limit_clear_ratio": 0.8,
+    "localization_timeline_residual_window_frames": 4,
+    "localization_timeline_residual_percentile": 50.0,
+    "localization_timestamp_step_confirm_frames": 3,
+    "localization_timeline_drift_slew_fraction": 0.5,
+    "localization_timeline_step_reanchor_enabled": true,
+    "localization_timeline_rate_fit_enabled": false,
+    "localization_clock_class_uncertainty_seconds": {
+     "gps_locked": 1e-06,
+     "gps_holdover": 0.0001,
+     "ntp_disciplined": 0.002,
+     "free_running": 0.05
+    },
+    "localization_clock_unknown_uncertainty_seconds": 0.005
+   },
+   "frames": [
+    {
+     "kind": "restart",
+     "sample_index": 0,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000000000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 512,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000032000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1024,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000064000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 1536,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000096000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2048,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000128000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 2560,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000160000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3072,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000192000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 3584,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000224000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4096,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000256000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 4608,
+     "extra_ns": 0,
+     "packet_timestamp_ns": 1764000000288000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5120,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000341000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 5632,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000373000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6144,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000405000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 6656,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000437000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7168,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000469000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 7680,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000501000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8192,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000533000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 8704,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000565000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9216,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000597000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 9728,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000629000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 10240,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000661000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 10752,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000693000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 11264,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000725000000
+    },
+    {
+     "kind": "restart",
+     "sample_index": 11776,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000757000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12288,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000789000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 12800,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000821000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13312,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000853000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 13824,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000885000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14336,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000917000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 14848,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000949000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15360,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000000981000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 15872,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001013000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16384,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001045000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 16896,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001077000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17408,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001109000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 17920,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001141000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18432,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001173000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 18944,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001205000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19456,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001237000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 19968,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001269000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 20480,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001301000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 20992,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001333000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 21504,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001365000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 22016,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001397000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 22528,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001429000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 23040,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001461000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 23552,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001493000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 24064,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001525000000
+    },
+    {
+     "kind": "receipt",
+     "sample_index": 24576,
+     "extra_ns": 21000000,
+     "packet_timestamp_ns": 1764000001557000000
+    },
+    {
+     "kind": "restart",
+     "sample_index": 25088,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001598000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 25600,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001630000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 26112,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001662000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 26624,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001694000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 27136,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001726000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 27648,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001758000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 28160,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001790000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 28672,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001822000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 29184,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001854000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 29696,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001886000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 30208,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001918000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 30720,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001950000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 31232,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000001982000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 31744,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002014000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 32256,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002046000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 32768,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002078000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 33280,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002110000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 33792,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002142000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 34304,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002174000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 34816,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002206000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 35328,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002238000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 35840,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002270000000
+    },
+    {
+     "kind": "packet",
+     "sample_index": 36352,
+     "extra_ns": 30000000,
+     "packet_timestamp_ns": 1764000002302000000
+    }
+   ],
+   "expected": [
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": true,
+     "windowed_residual_seconds": 0.021,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": 0.021,
+     "step_penalty_reported_seconds": 0.021,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.021
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": null,
+     "timing_uncertainty_seconds": null
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": 0.009,
+     "step_penalty_reported_seconds": 0.009,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.009
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    },
+    {
+     "step_penalty_held_seconds": null,
+     "step_penalty_reported_seconds": null,
+     "residual_over_hard_limit": false,
+     "windowed_residual_seconds": 0.0,
+     "timing_uncertainty_seconds": 0.002
+    }
+   ]
+  }
+ ]
+}

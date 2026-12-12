@@ -1,6 +1,6 @@
 //! Worker-level clock evidence (R5): per-frame timestamps of a binary upload
 //! reach the node clock tracker and the solve provenance, and a parked solve
-//! publishes the clock snapshot it triggered with.
+//! publishes the clock evidence of its release (C3), not of its trigger.
 
 use super::dsp_worker_coverage_race_tests::{
     race_config, RaceHarness, CLUSTER_BUFFER_KEY, NODE_A, NODE_B,
@@ -180,7 +180,7 @@ pub(super) fn shift_packet_time(manifest: &mut DspManifest, offset_ns: u64) {
 }
 
 #[tokio::test]
-async fn a_parked_solve_publishes_the_clock_snapshot_it_triggered_with() {
+async fn a_parked_solve_publishes_the_clock_evidence_of_its_release() {
     const TRIGGER_FRAME: usize = 25;
     let mut harness = RaceHarness::new(race_config(true)).await;
     // Node b runs two frames behind, so node a's trigger at frame 25 parks.
@@ -222,11 +222,80 @@ async fn a_parked_solve_publishes_the_clock_snapshot_it_triggered_with() {
         .iter()
         .find(|row| row.node_id == NODE_B)
         .expect("node b contributes to the cluster solve");
+    // The step re-anchored node b's buffer during the wait, retiming the
+    // parked window's audio: the released solve carries its penalty.
     assert_eq!(
-        node_b_timing.timestamp_step_count, 0,
-        "trigger-time snapshot"
+        node_b_timing.timestamp_step_count, 1,
+        "release-time evidence"
     );
-    assert_eq!(node_b_timing.last_timestamp_step_ns, None);
+    assert_eq!(
+        node_b_timing.last_timestamp_step_ns,
+        Some(IN_UPLOAD_STEP_NS as i64)
+    );
+    let step_penalty_s = IN_UPLOAD_STEP_NS as f64 / 1e9;
+    assert!(node_b_timing.clock_offset_std_s.unwrap() >= step_penalty_s);
+}
+
+#[tokio::test]
+async fn a_recovery_during_the_wait_releases_the_solve_without_the_stale_penalty() {
+    const TRIGGER_FRAME: usize = 25;
+    const STEP_PENALTY_S: f64 = 0.021;
+    let mut harness = RaceHarness::new(race_config(true)).await;
+    harness.set_step_penalty(NODE_B, Some(STEP_PENALTY_S));
+    for frame_index in 0..=TRIGGER_FRAME {
+        harness.advance_clock_ms(FIXTURE_FRAME_DURATION_NS / 1_000_000);
+        harness.deliver(NODE_A, frame_index).await;
+        if frame_index >= 2 {
+            harness.deliver(NODE_B, frame_index - 2).await;
+        }
+    }
+    assert!(harness.has_pending_localization(CLUSTER_BUFFER_KEY));
+    let penalized_sigma_s = harness
+        .node_clock_assessment(NODE_B)
+        .timing_uncertainty_seconds;
+    assert_eq!(penalized_sigma_s, STEP_PENALTY_S, "triggered under the penalty");
+    drain_published_manifests(&mut harness.events);
+
+    // The holdoff clears while the solve waits; node b's late frames release it.
+    harness.set_step_penalty(NODE_B, None);
+    let recovered_sigma_s = harness
+        .node_clock_assessment(NODE_B)
+        .timing_uncertainty_seconds;
+    assert!(recovered_sigma_s < STEP_PENALTY_S);
+    for frame_index in [TRIGGER_FRAME - 1, TRIGGER_FRAME] {
+        harness.deliver(NODE_B, frame_index).await;
+    }
+    assert!(!harness.has_pending_localization(CLUSTER_BUFFER_KEY));
+
+    let published = drain_published_manifests(&mut harness.events);
+    let trigger_segment_id = format!("seg-{NODE_A}-{TRIGGER_FRAME}");
+    let released = attempted_localization_results(&published)
+        .into_iter()
+        .find(|manifest| {
+            manifest
+                .source_handles
+                .iter()
+                .any(|handle| handle.segment_id == trigger_segment_id)
+        })
+        .expect("the parked solve is released");
+    let node_b_timing = solve_provenance(released)
+        .node_timing
+        .iter()
+        .find(|row| row.node_id == NODE_B)
+        .expect("node b contributes to the cluster solve");
+    assert_eq!(node_b_timing.clock_offset_std_s, Some(recovered_sigma_s));
+    // Every published cross-node pair is timed by the recovered clocks.
+    let localization = released.localization.as_ref().expect("localization");
+    let cross_node_pair_uncertainties: Vec<f32> = localization
+        .pair_tdoas
+        .iter()
+        .filter(|pair| pair.is_cross_node == Some(true))
+        .filter_map(|pair| pair.timing_uncertainty_seconds)
+        .collect();
+    assert!(!cross_node_pair_uncertainties.is_empty());
+    assert!(cross_node_pair_uncertainties
+        .iter()
+        .all(|sigma_s| f64::from(*sigma_s) < STEP_PENALTY_S));
 }
 
 #[tokio::test]

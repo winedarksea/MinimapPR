@@ -19,6 +19,10 @@
 //! nodes (`cross_node_clock_untrusted`: audio off packet time, or FREE_RUNNING
 //! skewed past trust; same rule as Python's `cross_node_timing_trust.py`). In
 //! the last two cases that node's own intra-node pairs stay admitted.
+//! With `localization_clock_pair_weighting_enabled` the residual case is not
+//! dropped: its cross-node pairs stay at their clock weight (the node's
+//! uncertainty already includes the residual), so the node and its intra-node
+//! pairs stay connected to the solve (`dsp_solve_clock_pair_weights.rs`).
 //! Sensors the layout already excluded (rate, geometry, cap) contribute no
 //! pairs at all: their exclusion is reported once, on the sensor.
 
@@ -28,7 +32,7 @@ use minimappr_core::localization_pair_coverage::SensorPairCoverage;
 use minimappr_core::localization_sensor_entry::{ExcludedSensorPair, SolveExclusionReason};
 
 use crate::{
-    dsp_worker::{NodeClockAssessments, SolveSensorLayout},
+    dsp_worker::{clock_class_default_uncertainty_seconds, NodeClockAssessments, SolveSensorLayout},
     localization_solve_config::LocalizationSolveConfig,
     srp_phat::{ChannelClockOffsets, SensorNodePositionStd},
 };
@@ -40,13 +44,16 @@ pub(crate) struct SolvePairAdmission {
     sensor_node_indices: Vec<usize>,
     /// Per node of the layout (first-seen order): 1-sigma timing uncertainty.
     node_timing_uncertainty_seconds: Vec<f64>,
+    /// Per node: its clock class's default 1-sigma (never above the node's
+    /// uncertainty): the nominal timing clock pair weights are relative to.
+    node_nominal_uncertainty_seconds: Vec<f64>,
     /// Per node: the 1-sigma position error its placement states (an
     /// operator's entered accuracy, a stationary estimate's spread); 0 when
     /// none is stated, which adds nothing to the covariance.
     node_position_std_m: Vec<f64>,
-    /// Nodes whose cross-node pairs were dropped (timeline residual over the
-    /// hard limit, or an untrusted clock); their audio cannot be time-aligned
-    /// with other nodes.
+    /// Nodes whose audio cannot be time-aligned with other nodes (timeline
+    /// residual over the hard limit, or an untrusted clock): their cross-node
+    /// pairs are dropped, except a residual node's under clock pair weighting.
     cross_node_rejected_node_ids: BTreeSet<String>,
     reporting_node_id: String,
     /// Active sensors connected to the reporting node through admitted pairs,
@@ -59,6 +66,8 @@ pub(crate) struct SolvePairAdmission {
     pair_coverage: Option<SensorPairCoverage>,
     /// Pairs the joint-coverage rule excluded (rules 1-4 admitted them).
     coverage_excluded_pair_count: usize,
+    /// `localization_clock_pair_weighting_enabled` at compute time.
+    clock_pair_weighting_enabled: bool,
 }
 
 impl SolvePairAdmission {
@@ -94,6 +103,18 @@ impl SolvePairAdmission {
                 )
             })
             .collect();
+        let node_nominal_uncertainty_seconds = node_ids
+            .iter()
+            .map(|node_id| {
+                node_clock.get(*node_id).map_or(
+                    config.localization_clock_unknown_uncertainty_seconds,
+                    |assessment| {
+                        clock_class_default_uncertainty_seconds(config, assessment.time_quality)
+                            .min(assessment.timing_uncertainty_seconds)
+                    },
+                )
+            })
+            .collect();
         // Every sensor of a node carries its node's placement accuracy; the
         // largest is kept so a mixed snapshot never understates it.
         let mut node_position_std_m = vec![0.0_f64; node_ids.len()];
@@ -103,11 +124,15 @@ impl SolvePairAdmission {
                     node_position_std_m[node_index].max(position_std_m);
             }
         }
+        let clock_pair_weighting_enabled = config.localization_clock_pair_weighting_enabled;
+        // Weighted, the residual widens the node's pairs instead of dropping them.
         let residual_over_hard_limit = |node_id: &str| {
             node_clock
                 .get(node_id)
                 .is_some_and(|assessment| assessment.residual_over_hard_limit)
         };
+        let residual_excludes_cross_node_pairs =
+            |node_id: &str| !clock_pair_weighting_enabled && residual_over_hard_limit(node_id);
         let cross_node_clock_untrusted = |node_id: &str| {
             node_clock
                 .get(node_id)
@@ -136,8 +161,15 @@ impl SolvePairAdmission {
                 let timeline_rejected_nodes: Vec<&str> = cross_node_nodes
                     .iter()
                     .copied()
-                    .filter(|node_id| residual_over_hard_limit(node_id))
+                    .filter(|node_id| residual_excludes_cross_node_pairs(node_id))
                     .collect();
+                // The render still cannot delay-align a node over the limit.
+                cross_node_rejected_node_ids.extend(
+                    cross_node_nodes
+                        .iter()
+                        .filter(|node_id| residual_over_hard_limit(node_id))
+                        .map(|id| id.to_string()),
+                );
                 let clock_untrusted_nodes: Vec<&str> = cross_node_nodes
                     .iter()
                     .copied()
@@ -187,6 +219,7 @@ impl SolvePairAdmission {
             excluded_pairs,
             sensor_node_indices,
             node_timing_uncertainty_seconds,
+            node_nominal_uncertainty_seconds,
             node_position_std_m,
             cross_node_rejected_node_ids,
             reporting_node_id: layout.reporting_node_id.clone(),
@@ -194,6 +227,7 @@ impl SolvePairAdmission {
             admitted_active_sensor_indices,
             pair_coverage: None,
             coverage_excluded_pair_count: 0,
+            clock_pair_weighting_enabled,
         }
     }
 
@@ -360,6 +394,9 @@ fn sensor_separation_m(
 
 #[path = "dsp_solve_pair_coverage.rs"]
 mod dsp_solve_pair_coverage;
+
+#[path = "dsp_solve_clock_pair_weights.rs"]
+mod dsp_solve_clock_pair_weights;
 
 #[cfg(test)]
 #[path = "dsp_solve_pair_admission_tests.rs"]

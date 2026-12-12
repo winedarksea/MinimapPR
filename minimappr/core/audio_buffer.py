@@ -18,6 +18,7 @@ from minimappr.core.sample_timeline_mapping import (
 )
 from minimappr.core.synchronized_window_skips import SampleRateMismatch
 from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
+from minimappr.core.node_clock_trust import BufferClockTrust
 from minimappr.core.timeline_discipline import BufferTimelineDiscipline, TimelineDisciplinePolicy
 
 logger = logging.getLogger(__name__)
@@ -393,7 +394,7 @@ class SensorStreamBuffer:
 
         timeline = _state_timeline(state, self.sample_rate_hz)
         if self._timeline_discipline is not None and not timeline_on_packet_time:
-            self._timeline_discipline.reset()
+            self._timeline_discipline.reset(on_packet_time=False)
         elif self._timeline_discipline is not None and frame_timeline_residual_ns is not None:
             timeline = self._timeline_discipline.corrected_timeline(
                 timeline=timeline,
@@ -419,8 +420,9 @@ class SensorStreamBuffer:
     ) -> None:
         if self._timeline_discipline is not None:
             self._timeline_discipline.restart(
-                anchor_sample_index=anchor_sample_index if timeline_on_packet_time else None,
+                anchor_sample_index=anchor_sample_index,
                 anchor_time_ns=anchor_time_ns,
+                on_packet_time=timeline_on_packet_time,
             )
 
     def shift_timeline_origin(self, shift_ns: int) -> None:
@@ -463,6 +465,12 @@ class SensorStreamBuffer:
         clock evidence the sidecar also reports); ``None`` before it is
         measured, off packet time, or without a discipline policy."""
         return None if self._timeline_discipline is None else self._timeline_discipline.windowed_residual_ns
+
+    @property
+    def clock_trust(self) -> BufferClockTrust | None:
+        """Step penalty and residual gate of this buffer's clock
+        (``core/node_clock_trust.py``); ``None`` without a discipline policy."""
+        return None if self._timeline_discipline is None else self._timeline_discipline.clock_trust
 
     def _anchored_state(
         self,
@@ -1335,6 +1343,13 @@ class MultiSensorBuffer:
             buf = self._buffers.get(sensor_id)
             residual_ns = None if buf is None else buf.windowed_timeline_residual_ns
         return None if residual_ns is None else residual_ns / NANOSECONDS_PER_SECOND
+
+    async def sensor_clock_trust(self, sensor_id: str) -> BufferClockTrust | None:
+        """The sensor buffer's step penalty, residual gate and windowed
+        residual, read together (``core/node_clock_trust.py``)."""
+        async with self._lock:
+            buf = self._buffers.get(sensor_id)
+            return None if buf is None else buf.clock_trust
 
     async def sensor_end_time_ns(self, sensor_id: str) -> int | None:
         """Return the sample-count-based end timestamp for one sensor's buffer.

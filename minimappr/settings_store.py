@@ -418,6 +418,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_clock_unknown_uncertainty_seconds": float,
     "localization_timestamp_step_threshold_seconds": float,
     "localization_timestamp_step_recovery_holdoff_seconds": float,
+    "localization_clock_pair_weighting_enabled": bool,  # C3
     "localization_timeline_step_reanchor_enabled": bool,
     "localization_timestamp_step_confirm_frames": int,
     "localization_late_frame_reanchor_stale_seconds": float,
