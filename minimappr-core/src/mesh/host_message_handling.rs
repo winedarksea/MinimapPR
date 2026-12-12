@@ -61,7 +61,7 @@ impl FieldHostStateMachine {
                 ))]
             }
             FieldMessage::Heartbeat(heartbeat) => {
-                if self.membership.apply_heartbeat(&heartbeat).capture_overrun_increased {
+                if self.membership.apply_heartbeat(&heartbeat, self.config.island_sync.gnss_fix_maximum_walking_age_s).capture_overrun_increased {
                     self.sync.note_clock_invalid(heartbeat.node_id);
                 }
                 Vec::new()

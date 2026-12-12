@@ -166,6 +166,13 @@ pub struct LayoutModel {
     pub origin_longitude_deg: f64,
     pub origin_altitude_m: f32,
     pub node_positions: Vec<NodePositionEstimate>,
+    /// Session ms when these relative positions were last ranged (the
+    /// model is re-logged every round, also when the solve was skipped).
+    pub solved_session_ms: u64,
+    /// A chirp-bearing pair fixed the map's handedness for good.
+    pub chirality_locked: bool,
+    /// P(the GPS anchor picked the true handedness); None while unanchored.
+    pub chirality_confidence: Option<f32>,
 }
 
 /// Maps a node's device clock onto the island reference clock:
@@ -186,6 +193,8 @@ pub struct ClockModel {
     pub clock_epoch: u32,
     pub reference_node_id: NodeId,
     pub node_clocks: Vec<NodeClockEstimate>,
+    /// Session ms of the round this model was fitted at.
+    pub fitted_session_ms: u64,
 }
 
 /// Coarse GNSS fix carried in heartbeats.

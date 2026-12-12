@@ -14,7 +14,7 @@ use crate::bird_entity::entity_pipeline::{EntityPipelineDetection, EntityPipelin
 use crate::bird_entity::model::{BirdEntityRecord, BirdEntitySpatialState, EntityId, SpatialDisplayMode};
 use crate::bird_entity::registry::{BirdEntityChange, BirdEntityChangeKind};
 use crate::bird_entity::reporting_decision::EntityReportingAction;
-use crate::protocol::detection_messages::{BirdEntityUpdate, EntityBearing};
+use crate::protocol::detection_messages::{BirdEntityUpdate, EntityBearing, EntityCallSource};
 use crate::protocol::session_messages::ClockModel;
 use crate::wildlife_tracking::perched_relocation::RelocationRevert;
 use crate::protocol::wire_codes::{BirdEntityState, SpeciesScore};
@@ -24,7 +24,7 @@ use crate::wildlife_tracking::{Position3, NANOSECONDS_PER_SECOND};
 
 use super::call_pipeline::{CallFix, LocalizedCallRecord};
 use super::config::{EntityContourConfig, EntityTrackingConfig, DEVICE_SAMPLE_RATE_HZ};
-use super::fix_contour::{published_contour, RegionContext};
+use super::fix_contour::{published_contour, relative_horizontal_sigma_m, RegionContext};
 use super::config::FixCovarianceCalibrationConfig;
 use super::island_sync_engine::IslandSyncEngine;
 use super::MeshMilliseconds;
@@ -243,8 +243,9 @@ impl HostEntityTracking {
             self.repoint_reverted_calls(record.island_id, revert);
         }
         let track_id = outcome.track_update.map(|update| update.track_id);
+        let mut attributed_call_sources = Vec::new();
         if let (Some(track_id), Some(wire_id)) = (track_id, wire_id) {
-            self.resolve_repointed_calls(record.island_id, track_id, wire_id);
+            attributed_call_sources = self.resolve_repointed_calls(record.island_id, track_id, wire_id);
         }
         // Bounded history: revert re-pointing only needs calls since a hop
         // (the ghost window), and the shell persists outcomes it wants to keep.
@@ -264,7 +265,9 @@ impl HostEntityTracking {
         });
         let change = change?;
         let entity = self.pipelines[&record.island_id].registry.get(change.entity_id)?;
-        Some(self.wire_update(record.island_id, entity, wire_id?, None, true, update_context, config))
+        let cluster_index = u16::try_from(cluster_index).unwrap_or(u16::MAX);
+        attributed_call_sources.push(EntityCallSource { call_id: record.call_id, cluster_index });
+        Some(self.wire_update(record.island_id, entity, wire_id?, None, true, attributed_call_sources, update_context, config))
     }
 
     /// Periodic maintenance: step-backs and expiries become wire updates.
@@ -294,7 +297,7 @@ impl HostEntityTracking {
                 };
                 let Some(entity) = entity else { continue };
                 let state_override = expired.then_some(BirdEntityState::Expired);
-                updates.push(self.wire_update(island_id, &entity, wire_id, state_override, false, update_context, config));
+                updates.push(self.wire_update(island_id, &entity, wire_id, state_override, false, Vec::new(), update_context, config));
                 if expired {
                     self.wire_ids.remove(&(island_id, change.entity_id));
                 }
@@ -322,12 +325,16 @@ impl HostEntityTracking {
         }
     }
 
-    fn resolve_repointed_calls(&mut self, island_id: u32, track_id: u64, wire_id: u64) {
+    /// Returns the resolved sources, so the entity's update re-attributes them.
+    fn resolve_repointed_calls(&mut self, island_id: u32, track_id: u64, wire_id: u64) -> Vec<EntityCallSource> {
+        let mut resolved = Vec::new();
         for call in self.call_outcomes.iter_mut().filter(|call| {
             call.island_id == island_id && call.repointed_by_revert && call.bird_entity_id.is_none() && call.track_id == Some(track_id)
         }) {
             call.bird_entity_id = Some(wire_id);
+            resolved.push(EntityCallSource { call_id: call.call_id, cluster_index: u16::try_from(call.cluster_index).unwrap_or(u16::MAX) });
         }
+        resolved
     }
 
     fn wire_id_for(&mut self, island_id: u32, entity_id: EntityId, next_bird_entity_id: &mut u64) -> u64 {
@@ -345,14 +352,17 @@ impl HostEntityTracking {
         wire_id: u64,
         state_override: Option<BirdEntityState>,
         just_sang: bool,
+        attributed_call_sources: Vec<EntityCallSource>,
         update_context: &EntityUpdateContext<'_>,
         config: &EntityTrackingConfig,
     ) -> BirdEntityUpdate {
-        let contour = match (entity.state, entity.position_m, entity.position_covariance_m2) {
-            (BirdEntitySpatialState::Pinpointed, Some(position), Some(covariance)) => {
-                published_contour(position, &covariance, update_context.region_context_by_island.get(&island_id), update_context.contour, update_context.calibration)
-            }
-            _ => Vec::new(),
+        let region_context = update_context.region_context_by_island.get(&island_id);
+        let (contour, relative_horizontal_sigma_m) = match (entity.state, entity.position_m, entity.position_covariance_m2) {
+            (BirdEntitySpatialState::Pinpointed, Some(position), Some(covariance)) => (
+                published_contour(position, &covariance, region_context, update_context.contour, update_context.calibration),
+                Some(relative_horizontal_sigma_m(position, &covariance, region_context, update_context.calibration) as f32),
+            ),
+            _ => (Vec::new(), None),
         };
         let bearing = entity.bearing.as_ref().and_then(|bearing| {
             Some(EntityBearing {
@@ -376,6 +386,8 @@ impl HostEntityTracking {
                 .collect(),
             just_sang,
             last_heard_reference_sample_index: (entity.last_heard_ns.max(0) as f64 / NANOSECONDS_PER_SECOND as f64 * DEVICE_SAMPLE_RATE_HZ) as u64,
+            relative_horizontal_sigma_m,
+            attributed_call_sources,
         }
     }
 }

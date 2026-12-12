@@ -11,6 +11,7 @@ import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
 import com.minimappr.field.ffi.FieldPictureDetection
 import com.minimappr.field.ffi.FieldPictureEntity
+import com.minimappr.field.ffi.FieldPictureIsland
 import com.minimappr.field.ffi.FieldPictureNode
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSpeciesScore
@@ -34,6 +35,12 @@ import com.minimappr.field.json.jsonObject
  * (`seam`), which tell "nothing triggered" apart from "classified, nothing found".
  * [regional] adds each detection's and call's `regional_likelihood` /
  * `occurrence` and `classifier.regional` (this phone's view; UI-only).
+ * FFI v8: calls and detections carry `bird_entity_id` (calls also
+ * `bird_entity_ids`), the join key to `entities[]`; entities carry
+ * `relative_horizontal_sigma_m` (1σ, no map anchor error) next to the
+ * contour radius `horizontal_position_uncertainty_m` (≈ 2.465σ, anchor
+ * error included); nodes carry clock health; `islands` carries layout
+ * age, mirror (chirality) state and clock model age.
  */
 fun FieldSessionPicture.toSessionPictureJson(
     classifier: FieldClassifierStatus?,
@@ -50,6 +57,7 @@ fun FieldSessionPicture.toSessionPictureJson(
     putObjects("couple_bearings", coupleBearings.map { bearing -> { coupleBearing(bearing, names) } })
     putObjects("recent_detections", recentDetections.map { detection -> { detection(detection, names); regionalVerdict(detection.labelId, regional) } })
     putObjects("calls", calls.map { call -> { pictureCall(call, names); regionalVerdict(call.labelId, regional) } })
+    putObjects("islands", islands.map { island -> { pictureIsland(island) } })
     if (classifier == null) put("classifier", null as String?) else putObject("classifier") { classifierBlock(classifier, regional) }
     session?.let { status -> putObject("seam") { seamBlock(status) } }
 }
@@ -91,6 +99,21 @@ private fun JsonObjectBuilder.pictureNode(node: FieldPictureNode) {
     put("up_m", node.upM)
     put("horizontal_sigma_m", node.horizontalSigmaM)
     put("display_name", node.displayName)
+    put("clock_synced", node.clockSynced)
+    put("is_clock_reference", node.isClockReference)
+    put("clock_offset_sigma_s", node.clockOffsetSigmaS)
+}
+
+private fun JsonObjectBuilder.pictureIsland(island: FieldPictureIsland) {
+    put("island_id", island.islandId.toLong())
+    put("layout_epoch", island.layoutEpoch?.toLong())
+    put("layout_age_s", island.layoutAgeS)
+    put("chirality_locked", island.chiralityLocked)
+    put("chirality_confidence", island.chiralityConfidence)
+    put("mirror_resolved", island.mirrorResolved)
+    put("clock_epoch", island.clockEpoch?.toLong())
+    put("clock_reference_node_id", island.clockReferenceNodeId?.toLong())
+    put("clock_model_age_s", island.clockModelAgeS)
 }
 
 private fun JsonObjectBuilder.pictureEntity(entity: FieldPictureEntity, names: FieldSpeciesNameLookup) {
@@ -101,6 +124,7 @@ private fun JsonObjectBuilder.pictureEntity(entity: FieldPictureEntity, names: F
     put("north_m", entity.northM)
     put("up_m", entity.upM)
     put(ENTITY_HORIZONTAL_POSITION_UNCERTAINTY_JSON_KEY, entity.horizontalPositionUncertaintyM)
+    put("relative_horizontal_sigma_m", entity.relativeHorizontalSigmaM)
     put("bearing_from_node_id", entity.bearingFromNodeId?.toLong())
     put("bearing_azimuth_rad", entity.bearingAzimuthRad)
     put("bearing_sigma_rad", entity.bearingSigmaRad)
@@ -146,6 +170,7 @@ private fun JsonObjectBuilder.detection(detection: FieldPictureDetection, names:
     put("stage1_contrast_db", detection.stage1ContrastDb)
     put("call_id", detection.callId?.toLong())
     put("anchor_onset_session_time_ns", detection.anchorOnsetSessionTimeNs)
+    put("bird_entity_id", detection.birdEntityId?.toLong())
 }
 
 private fun JsonObjectBuilder.pictureCall(call: FieldPictureCall, names: FieldSpeciesNameLookup) {
@@ -158,6 +183,8 @@ private fun JsonObjectBuilder.pictureCall(call: FieldPictureCall, names: FieldSp
     put("onset_session_time_ns", call.onsetSessionTimeNs)
     put("localizable", call.localizable)
     put("bearing_call_id", call.coupleBearingCallId?.toLong())
+    put("bird_entity_id", call.birdEntityId?.toLong())
+    putLongs("bird_entity_ids", call.birdEntityIds.map { it.toLong() })
 }
 
 private fun JsonObjectBuilder.classifierBlock(status: FieldClassifierStatus, regional: FieldRegionalPicture) {

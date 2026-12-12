@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::protocol::detection_messages::BirdEntityUpdate;
+use crate::protocol::detection_messages::{BirdEntityUpdate, EntityCallSource};
 use crate::protocol::mesh_messages::{ClassificationRota, EventLogAppend, HostAnnouncement, HostHandover, TransportNotice};
 use crate::protocol::session_messages::NodeDescriptor;
 use crate::protocol::wire_codes::{BirdEntityState, SessionChangeReasonCode, SessionTransportCode};
@@ -17,7 +17,7 @@ use super::call_pipeline::{CallContext, CallPipeline, ClipSetLocalizer, Localize
 use super::classification_rota::clumps_from_layout;
 use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
 use super::event_log::SessionEventLog;
-use super::fix_contour::published_contour;
+use super::fix_contour::{published_contour, relative_horizontal_sigma_m};
 use super::host_entity_tracking::{node_set_is_collinear, ClusterReportingNode, EntityUpdateContext, HostEntityTracking};
 use super::host_membership::SessionMembership;
 use super::host_restoration::restore_from_mirror;
@@ -279,8 +279,9 @@ impl FieldHostStateMachine {
 
     fn entity_update_for(&mut self, record: &LocalizedCallRecord) -> BirdEntityUpdate {
         self.next_bird_entity_id += 1;
+        let calibration = &self.config.fix_covariance_calibration;
         let contour = record.fix.as_ref().map_or_else(Vec::new, |fix| {
-            published_contour(fix.position_m, &fix.covariance_m2, record.region_context.as_ref(), &self.config.entity_contour, &self.config.fix_covariance_calibration)
+            published_contour(fix.position_m, &fix.covariance_m2, record.region_context.as_ref(), &self.config.entity_contour, calibration)
         });
         BirdEntityUpdate {
             bird_entity_id: self.next_bird_entity_id,
@@ -293,6 +294,10 @@ impl FieldHostStateMachine {
             species_belief: record.species_belief.clone(),
             just_sang: true,
             last_heard_reference_sample_index: (record.centre_reference_s.max(0.0) * DEVICE_SAMPLE_RATE_HZ) as u64,
+            relative_horizontal_sigma_m: record.fix.as_ref().map(|fix| {
+                relative_horizontal_sigma_m(fix.position_m, &fix.covariance_m2, record.region_context.as_ref(), calibration) as f32
+            }),
+            attributed_call_sources: vec![EntityCallSource { call_id: record.call_id, cluster_index: 0 }],
         }
     }
 

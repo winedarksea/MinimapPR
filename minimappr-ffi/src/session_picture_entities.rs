@@ -1,7 +1,11 @@
-//! Bird entities in the session picture, with the horizontal uncertainty
-//! (v6) the Live screen gates "pinpointed" on: a position whose
-//! uncertainty exceeds the screen's limit falls back to a direction or
-//! "heard nearby" instead of a confident dot.
+//! Bird entities in the session picture, with two horizontal
+//! uncertainties: the published contour's radius (v6, geographic, at the
+//! contour's σ multiplier, map anchor error included) for drawing the
+//! ring, and the relative 1σ (v8, no anchor term) the Live screen gates
+//! "pinpointed" on: a position whose relative σ exceeds the screen's limit
+//! falls back to a direction or "heard nearby" instead of a confident dot.
+//! Gating on the contour radius would hide good fixes behind GNSS error
+//! the phones' relative geometry does not have.
 
 use minimappr_core::protocol::detection_messages::BirdEntityUpdate;
 
@@ -28,9 +32,15 @@ pub struct FieldPictureEntity {
     /// v6: semi-major radius (metres) of the host's published likelihood
     /// contour around the position: the calibrated fix covariance plus the
     /// map anchor's error, at `EntityContourConfig.contour_sigma_multiplier`
-    /// σ (≈ 95 % in 2-D). `None` without a position or a contour.
+    /// σ (default 2.465, ≈ 95 % in 2-D), not 1σ. `None` without a position or a
+    /// contour. For drawing; never compare it with a 1σ limit.
     #[uniffi(default = None)]
     pub horizontal_position_uncertainty_m: Option<f64>,
+    /// v8: 1σ semi-major axis (metres) of the calibrated fix covariance in
+    /// the island's relative frame, without the map anchor's error. What a
+    /// "pinpointed" gate should compare with a 1σ limit.
+    #[uniffi(default = None)]
+    pub relative_horizontal_sigma_m: Option<f64>,
 }
 
 /// The contour is the only covariance the log carries for an entity, so the
@@ -64,6 +74,8 @@ mod tests {
             species_belief: Vec::new(),
             just_sang: true,
             last_heard_reference_sample_index: 0,
+            relative_horizontal_sigma_m: None,
+            attributed_call_sources: Vec::new(),
         }
     }
 

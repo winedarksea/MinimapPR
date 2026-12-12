@@ -12,6 +12,7 @@ import com.minimappr.field.ffi.FieldPictureCall
 import com.minimappr.field.ffi.FieldPictureCoupleBearing
 import com.minimappr.field.ffi.FieldPictureDetection
 import com.minimappr.field.ffi.FieldPictureEntity
+import com.minimappr.field.ffi.FieldPictureIsland
 import com.minimappr.field.ffi.FieldPictureNode
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSpeciesScore
@@ -39,12 +40,35 @@ internal object LiveTestPictures {
     val liveViewConfiguration = FieldLiveViewConfiguration()
     val screenConfiguration = LiveScreenConfiguration()
 
-    /** A member; [east] null = not in a solved layout. */
-    fun node(id: UInt, isSelf: Boolean, east: Double?, north: Double? = east?.let { 0.0 }, displayName: String? = null, sigmaM: Double? = null) =
-        FieldPictureNode(
-            id, isSelf, if (isSelf) "Pixel 7a" else if (id == thirdId) "pixel_3a" else "SM-A037F", true,
-            if (east != null) 1u else null, east, north, null, sigmaM, displayName,
-        )
+    /** A member; [east] null = not in a solved layout. [clockSynced] defaults to "placed means synced". */
+    @Suppress("LongParameterList")
+    fun node(
+        id: UInt,
+        isSelf: Boolean,
+        east: Double?,
+        north: Double? = east?.let { 0.0 },
+        displayName: String? = null,
+        sigmaM: Double? = null,
+        clockSynced: Boolean = east != null,
+        clockOffsetSigmaS: Double? = if (clockSynced) 20e-6 else null,
+    ) = FieldPictureNode(
+        id, isSelf, if (isSelf) "Pixel 7a" else if (id == thirdId) "pixel_3a" else "SM-A037F", true,
+        if (east != null) 1u else null, east, north, null, sigmaM, displayName,
+        clockSynced = clockSynced, isClockReference = clockSynced && isSelf, clockOffsetSigmaS = clockOffsetSigmaS,
+    )
+
+    /** Island 1 (the fixtures' only island): a fresh layout and clock model, mirror resolved unless told otherwise. */
+    fun island(
+        layoutAgeS: Double? = 5.0,
+        mirrorResolved: Boolean = true,
+        chiralityLocked: Boolean = false,
+        chiralityConfidence: Double? = if (mirrorResolved) 0.97 else 0.6,
+        clockModelAgeS: Double? = 5.0,
+    ) = FieldPictureIsland(
+        islandId = 1u, layoutEpoch = layoutAgeS?.let { 2u }, layoutAgeS = layoutAgeS, chiralityLocked = chiralityLocked,
+        chiralityConfidence = chiralityConfidence, mirrorResolved = mirrorResolved, clockEpoch = clockModelAgeS?.let { 1u },
+        clockReferenceNodeId = clockModelAgeS?.let { selfId }, clockModelAgeS = clockModelAgeS,
+    )
 
     @Suppress("LongParameterList")
     fun bearing(
@@ -64,10 +88,12 @@ internal object LiveTestPictures {
         hyperbolaPoints = listOf(FieldCouplePoint(1.0, 1.0), FieldCouplePoint(3.0, 4.0)), eventLogSequence = 3u,
     )
 
-    fun detection(node: UInt, sessionNs: Long?, score: Float, label: UInt = robinId, callId: ULong? = 1u) = FieldPictureDetection(
+    @Suppress("LongParameterList")
+    fun detection(node: UInt, sessionNs: Long?, score: Float, label: UInt = robinId, callId: ULong? = 1u, birdEntityId: ULong? = null) = FieldPictureDetection(
         nodeId = node, localSequence = 1u, labelId = label, score = score, species = listOf(FieldSpeciesScore(label, score)),
         windowFirstDeviceSampleIndex = 48_000u, windowSampleCount = 144_000u, sessionTimeNs = sessionNs, referenceTimeS = 1.0,
         stage1ContrastDb = 12f, eventLogSequence = 2u, callId = callId, anchorOnsetSessionTimeNs = sessionNs?.plus(SECOND_NS / 2),
+        birdEntityId = birdEntityId,
     )
 
     @Suppress("LongParameterList")
@@ -79,9 +105,11 @@ internal object LiveTestPictures {
         label: UInt = robinId,
         bearingCallId: ULong? = null,
         windowCount: UInt = 1u,
+        birdEntityIds: List<ULong> = emptyList(),
     ) = FieldPictureCall(
         callId = callId, labelId = label, bestScore = score, heardByNodeIds = heardBy, detectionCount = windowCount,
         onsetReferenceS = null, onsetSessionTimeNs = onsetNs, localizable = true, coupleBearingCallId = bearingCallId,
+        birdEntityId = birdEntityIds.singleOrNull(), birdEntityIds = birdEntityIds,
     )
 
     @Suppress("LongParameterList")
@@ -94,10 +122,13 @@ internal object LiveTestPictures {
         bearingFrom: UInt? = null,
         azimuthRad: Double? = null,
         bearingSigmaRad: Double? = null,
+        relativeSigmaM: Double? = null,
+        contourRadiusM: Double? = null,
     ) = FieldPictureEntity(
         birdEntityId = id, state = if (east != null) FieldEntityState.PINPOINTED else FieldEntityState.DIRECTION_KNOWN, islandId = 1u,
         eastM = east, northM = north, upM = null, bearingFromNodeId = bearingFrom, bearingAzimuthRad = azimuthRad, bearingSigmaRad = bearingSigmaRad,
         species = listOf(FieldSpeciesScore(label, 0.7f)), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = null, eventLogSequence = 4u,
+        horizontalPositionUncertaintyM = contourRadiusM, relativeHorizontalSigmaM = relativeSigmaM,
     )
 
     /** Self + partner on the layout's east axis 1.5 m apart (the original two-phone fixture). */
@@ -109,9 +140,10 @@ internal object LiveTestPictures {
         partnerDisplayName: String? = null,
         nodes: List<FieldPictureNode> = listOf(node(selfId, true, 0.0), node(partnerId, false, 1.5, displayName = partnerDisplayName)),
         entities: List<FieldPictureEntity> = emptyList(),
+        islands: List<FieldPictureIsland> = listOf(island()),
     ) = FieldSessionPicture(
         sessionTimeNs = 100 * SECOND_NS, ownNodeId = selfId, hostNodeId = selfId, eventLogHeadSequence = 5u,
-        nodes = nodes, entities = entities, coupleBearings = bearings, recentDetections = detections, calls = calls,
+        nodes = nodes, entities = entities, coupleBearings = bearings, recentDetections = detections, calls = calls, islands = islands,
     )
 
     fun peer(id: UInt, rangeM: Double?) = FieldPeerSyncStatus(

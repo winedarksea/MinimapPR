@@ -65,6 +65,12 @@ pub struct IslandSyncConfig {
     pub anchor_fit: AnchorFitConfig,
     /// Per-island anchor filter and still-phone jump holding.
     pub anchor_tracking: FilteredMapAnchorConfig,
+    /// A member's GNSS fix expires once the member has reported walking for
+    /// this long (capture sample time) without a newer fix. Age alone is
+    /// not the test: the app asks for a fix only after a 10 m move
+    /// (`FieldLocationConfiguration`), so a still phone legitimately keeps
+    /// one fix for the whole session.
+    pub gnss_fix_maximum_walking_age_s: f64,
 }
 
 impl Default for IslandSyncConfig {
@@ -80,6 +86,10 @@ impl Default for IslandSyncConfig {
             maximum_plausible_round_rate_offset: 2e-3,
             walking_position_growth_mps: 1.5,
             confident_chirality_threshold: 0.9,
+            // Two of the app's 30 s location intervals: a walking phone with
+            // GNSS (≥ 40 m per interval at 1.4 m/s) has delivered a new fix by
+            // then, so one that has not lost GNSS, and its fix is ≥ 80 m off.
+            gnss_fix_maximum_walking_age_s: 60.0,
             relative_bearing_noise_std_deg: 8.0,
             // Run A1 / 2026-11-26 round two (bottoms facing on pads, 1.00 and
             // 1.80 m tape, per-emission channel cycle). Pixel 10 Pro XL: Left

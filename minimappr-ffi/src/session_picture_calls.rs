@@ -4,9 +4,9 @@
 //! it; `recent_detections` keeps one entry per window for debugging, each
 //! tagged with its call.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use minimappr_core::protocol::detection_messages::{CallMembership, DetectionEvent};
+use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CallMembership, DetectionEvent};
 
 use super::{push_capped, species_list, PictureClocks, SessionPictureBuilder, NANOSECONDS_PER_SECOND};
 
@@ -31,6 +31,14 @@ pub struct FieldPictureCall {
     /// `FieldPictureCoupleBearing.call_id` of the call's couple bearing, if
     /// one is in the picture's recent bearings (at most one per call).
     pub couple_bearing_call_id: Option<u64>,
+    /// v8: the bird entity the call fed, when it fed exactly one; None
+    /// before the host tracked it, or when its sources went to different
+    /// birds (see `bird_entity_ids`). The Live join key, not the label.
+    #[uniffi(default = None)]
+    pub bird_entity_id: Option<u64>,
+    /// v8: every entity the call's sources fed, distinct, in source order.
+    #[uniffi(default = [])]
+    pub bird_entity_ids: Vec<u64>,
 }
 
 /// One detection in `recent_detections`, with the call the host put it in.
@@ -54,6 +62,28 @@ pub(super) struct PictureCallAggregate {
     pub(super) heard_by: BTreeSet<u32>,
     pub(super) detection_count: u32,
     pub(super) localizable: bool,
+    /// Entity per source (cluster index), as the latest update naming it said.
+    pub(super) entity_by_source: BTreeMap<u16, u64>,
+}
+
+impl PictureCallAggregate {
+    pub(super) fn bird_entity_ids(&self) -> Vec<u64> {
+        let mut distinct = Vec::new();
+        for entity in self.entity_by_source.values() {
+            if !distinct.contains(entity) {
+                distinct.push(*entity);
+            }
+        }
+        distinct
+    }
+
+    /// The entity when the call fed exactly one.
+    pub(super) fn sole_bird_entity_id(&self) -> Option<u64> {
+        match self.bird_entity_ids().as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
+    }
 }
 
 impl SessionPictureBuilder {
@@ -81,6 +111,7 @@ impl SessionPictureBuilder {
                 heard_by: BTreeSet::new(),
                 detection_count: 0,
                 localizable: false,
+                entity_by_source: BTreeMap::new(),
             };
             push_capped(&mut self.calls, fresh, self.limits.recent_call_capacity);
         }
@@ -106,6 +137,19 @@ impl SessionPictureBuilder {
     }
 }
 
+impl SessionPictureBuilder {
+    /// Entity updates are logged after the call's memberships (localization
+    /// follows acceptance), so the call is still in the recent list unless
+    /// it aged out, and then nothing shows it anyway.
+    pub(super) fn attribute_call_sources(&mut self, update: &BirdEntityUpdate) {
+        for source in &update.attributed_call_sources {
+            if let Some(call) = self.calls.iter_mut().find(|call| call.call_id == source.call_id) {
+                call.entity_by_source.insert(source.cluster_index, update.bird_entity_id);
+            }
+        }
+    }
+}
+
 pub(super) fn picture_calls(builder: &SessionPictureBuilder, clocks: &PictureClocks<'_>) -> Vec<FieldPictureCall> {
     builder
         .calls
@@ -123,6 +167,8 @@ pub(super) fn picture_calls(builder: &SessionPictureBuilder, clocks: &PictureClo
                 .and_then(|(onset_s, island_id)| clocks.session_ns_of_logged_reference_s(onset_s, island_id, call.onset_logged_epoch)),
             localizable: call.localizable,
             couple_bearing_call_id: builder.couple_bearings.iter().any(|(_, record, _)| record.call_id == call.call_id).then_some(call.call_id),
+            bird_entity_id: call.sole_bird_entity_id(),
+            bird_entity_ids: call.bird_entity_ids(),
         })
         .collect()
 }

@@ -41,6 +41,7 @@ pub mod host_membership;
 pub mod host_message_handling;
 pub mod host_restoration;
 pub mod host_state_machine;
+mod host_sync_island_records;
 pub mod host_sync_pipeline;
 pub mod host_transport_policy;
 pub mod island_anchor;

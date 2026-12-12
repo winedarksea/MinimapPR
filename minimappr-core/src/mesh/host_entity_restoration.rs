@@ -167,6 +167,9 @@ mod tests {
                 .enumerate()
                 .map(|(index, [east, north])| NodePositionEstimate { node_id: NodeId(index as u32 + 1), east_north_up_m: [*east, *north, 1.4], position_standard_deviation_m: [0.1; 3] })
                 .collect(),
+            solved_session_ms: 0,
+            chirality_locked: false,
+            chirality_confidence: None,
         }
     }
 
@@ -187,6 +190,8 @@ mod tests {
             species_belief: vec![SpeciesScore { label_id: 103, score: 0.8 }],
             just_sang: true,
             last_heard_reference_sample_index: (last_heard_s * DEVICE_SAMPLE_RATE_HZ) as u64,
+            relative_horizontal_sigma_m: None,
+            attributed_call_sources: Vec::new(),
         }
     }
 
@@ -248,6 +253,7 @@ mod tests {
             clock_epoch: 4,
             reference_node_id: NodeId(1),
             node_clocks: vec![NodeClockEstimate { node_id: NodeId(3), anchor_node_sample_index: 0, offset_samples: 2.5 * DEVICE_SAMPLE_RATE_HZ, rate_offset_ppm: 0.0, offset_standard_deviation_samples: 1.0 }],
+            fitted_session_ms: 0,
         };
         let mut tracking = HostEntityTracking::default();
         tracking.restore_entities(&updates, &BTreeMap::from([(1, model)]), &BTreeMap::new(), &config, &contour, &calibration, 30_000);

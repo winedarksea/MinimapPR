@@ -2,8 +2,8 @@
 //! under, so a re-referenced or foreign-island phone does not mistime them.
 
 use minimappr_core::mesh::event_log::SessionEventLog;
-use minimappr_core::protocol::detection_messages::{CallMembership, CoupleBearingRecord, DetectionEvent};
-use minimappr_core::protocol::wire_codes::SpeciesScore;
+use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CallMembership, CoupleBearingRecord, DetectionEvent, EntityCallSource};
+use minimappr_core::protocol::wire_codes::{BirdEntityState, SpeciesScore};
 use minimappr_core::protocol::session_messages::{ClockModel, NodeClockEstimate};
 use minimappr_core::protocol::{FieldMessage, NodeId};
 
@@ -27,6 +27,7 @@ fn clock_model(island_id: u32, clock_epoch: u32) -> FieldMessage {
             rate_offset_ppm: 0.0,
             offset_standard_deviation_samples: 1.0,
         }],
+        fitted_session_ms: 0,
     })
 }
 
@@ -144,4 +145,79 @@ fn call_memberships_fold_into_calls_and_tag_their_detections() {
     assert!(first.localizable, "promoted by the strong member");
     let call_ids: Vec<Option<u64>> = builder.detections.iter().map(|entry| entry.call_id).collect();
     assert_eq!(call_ids, vec![Some(5), Some(5), Some(5), Some(6)]);
+}
+
+fn entity_update(bird_entity_id: u64, sources: &[(u64, u16)]) -> FieldMessage {
+    FieldMessage::BirdEntityUpdate(BirdEntityUpdate {
+        bird_entity_id,
+        event_log_sequence: 0,
+        state: BirdEntityState::Pinpointed,
+        island_id: ISLAND,
+        position_east_north_up_m: Some([1.0, 2.0, 1.4]),
+        bearing: None,
+        likelihood_contour_east_north_m: Vec::new(),
+        species_belief: Vec::new(),
+        just_sang: true,
+        last_heard_reference_sample_index: 0,
+        relative_horizontal_sigma_m: Some(0.4),
+        attributed_call_sources: sources.iter().map(|&(call_id, cluster_index)| EntityCallSource { call_id, cluster_index }).collect(),
+    })
+}
+
+/// Calls join entities by the host's attribution, never by label: two
+/// calls with one label can be two birds, and one call can feed two.
+#[test]
+fn entity_updates_attribute_calls_by_source() {
+    let records = [
+        clock_model(ISLAND, 1),
+        detection(REFERENCE, 1, 811, 0.8),
+        membership(5, REFERENCE, 1, 20_000_000_000, 811, true),
+        detection(REFERENCE, 2, 811, 0.8),
+        membership(6, REFERENCE, 2, 22_000_000_000, 811, true),
+        entity_update(100, &[(5, 0)]),
+        entity_update(200, &[(6, 0)]),
+        entity_update(100, &[(6, 1)]),
+    ];
+    let builder = builder_from(&records);
+    let (first, second) = (&builder.calls[0], &builder.calls[1]);
+    assert_eq!((first.sole_bird_entity_id(), first.bird_entity_ids()), (Some(100), vec![100]));
+    assert_eq!(second.sole_bird_entity_id(), None, "two birds in one call: no single entity");
+    assert_eq!(second.bird_entity_ids(), vec![200, 100]);
+}
+
+/// A perched-hop revert re-attributes a source: the latest update wins.
+#[test]
+fn a_later_update_naming_a_source_moves_it() {
+    let records = [
+        detection(REFERENCE, 1, 811, 0.8),
+        membership(5, REFERENCE, 1, 20_000_000_000, 811, true),
+        entity_update(100, &[(5, 0)]),
+        entity_update(300, &[(5, 0)]),
+    ];
+    let builder = builder_from(&records);
+    assert_eq!(builder.calls[0].sole_bird_entity_id(), Some(300));
+}
+
+#[test]
+fn a_node_left_out_of_its_islands_latest_clock_model_has_lost_sync() {
+    let synced = builder_from(&[clock_model(ISLAND, 1)]);
+    let joiner = synced.node_clock_health(JOINER);
+    assert!(joiner.clock_synced && !joiner.is_clock_reference);
+    assert_eq!(joiner.clock_offset_sigma_s, Some(1.0 / 48_000.0));
+    assert!(synced.node_clock_health(REFERENCE).is_clock_reference);
+    let dropped = FieldMessage::ClockModel(ClockModel { island_id: ISLAND, clock_epoch: 2, reference_node_id: REFERENCE, node_clocks: Vec::new(), fitted_session_ms: 0 });
+    let lost = builder_from(&[clock_model(ISLAND, 1), dropped]);
+    let joiner = lost.node_clock_health(JOINER);
+    assert!(!joiner.clock_synced);
+    assert_eq!(joiner.clock_offset_sigma_s, None);
+    assert!(!builder_from(&[]).node_clock_health(JOINER).clock_synced, "never synced");
+}
+
+#[test]
+fn the_mirror_is_resolved_by_a_lock_or_a_confident_anchor() {
+    use super::islands::mirror_resolved;
+    assert!(mirror_resolved(true, None, 0.9));
+    assert!(mirror_resolved(false, Some(0.95), 0.9));
+    assert!(!mirror_resolved(false, Some(0.6), 0.9));
+    assert!(!mirror_resolved(false, None, 0.9), "unanchored and unlocked: may be flipped");
 }
