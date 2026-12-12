@@ -657,6 +657,22 @@ class SensorStreamBuffer:
     _round_divide = staticmethod(round_divide_half_away_from_zero)
 
 
+def _bucketed_rms_history(samples: np.ndarray, n_buckets: int) -> list[float]:
+    """RMS of ``n_buckets`` equal chunks of ``samples`` (the last takes the remainder)."""
+    n = samples.size
+    chunk_size = max(1, n // n_buckets)
+    result: list[float] = []
+    for i in range(n_buckets):
+        start = i * chunk_size
+        end = start + chunk_size if i < n_buckets - 1 else n
+        chunk = samples[start:end]
+        if chunk.size > 0:
+            result.append(float(np.sqrt(np.mean(np.square(chunk)) + 1e-12)))
+        else:
+            result.append(0.0)
+    return result
+
+
 class MultiSensorBuffer:
     # Maximum duration a pin can protect (mirrors Rust sidecar's hard cap).
     _PIN_MAX_DURATION_NS: int = 300_000_000_000  # 5 minutes
@@ -1267,21 +1283,13 @@ class MultiSensorBuffer:
             buffer = self._buffers.get(sensor_id)
             if buffer is None:
                 return []
+            # _BufferState is published by whole-object replacement and its
+            # samples are never written in place, so this reference is a stable
+            # snapshot: the reduction can run outside the lock and off the loop.
             samples = buffer._state.samples
-            if samples.size < n_buckets:
-                return []
-            n = samples.size
-            chunk_size = max(1, n // n_buckets)
-            result: list[float] = []
-            for i in range(n_buckets):
-                start = i * chunk_size
-                end = start + chunk_size if i < n_buckets - 1 else n
-                chunk = samples[start:end]
-                if chunk.size > 0:
-                    result.append(float(np.sqrt(np.mean(np.square(chunk)) + 1e-12)))
-                else:
-                    result.append(0.0)
-            return result
+        if samples.size < n_buckets:
+            return []
+        return await asyncio.to_thread(_bucketed_rms_history, samples, n_buckets)
 
     async def summarize_sensors(self, sensor_ids: list[str], now_ns: int) -> dict[str, float | int | None]:
         async with self._lock:

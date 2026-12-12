@@ -8,12 +8,16 @@ Discovers available video capture devices for the recording UI dropdown:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import platform
 import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
+
+# Per-device v4l2-ctl query budget; a wedged driver must not stall the route.
+V4L2_LABEL_QUERY_TIMEOUT_SECONDS = 2.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +88,7 @@ async def _discover_linux() -> list[CameraInfo]:
                 dev_path = os.path.join(dev_dir, entry)
                 devices.append(CameraInfo(
                     id=dev_path,
-                    label=_v4l2_device_label(dev_path) or entry,
+                    label=await _v4l2_device_label(dev_path) or entry,
                     platform="v4l2",
                 ))
 
@@ -95,19 +99,31 @@ async def _discover_linux() -> list[CameraInfo]:
     return devices
 
 
-def _v4l2_device_label(dev_path: str) -> str | None:
-    """Try to get a friendly name from v4l2-ctl (best-effort, non-blocking)."""
+async def _v4l2_device_label(dev_path: str) -> str | None:
+    """Friendly name from v4l2-ctl, or None when the tool is absent or slow.
+
+    An asyncio subprocess, not subprocess.run: this runs inside an async route,
+    and a blocking call froze the event loop for up to the timeout per device.
+    """
     try:
-        import subprocess
-        result = subprocess.run(
-            ["v4l2-ctl", "--device", dev_path, "--info"],
-            capture_output=True, text=True, timeout=2,
+        proc = await asyncio.create_subprocess_exec(
+            "v4l2-ctl", "--device", dev_path, "--info",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
         )
-        for line in result.stdout.splitlines():
-            if "Card type" in line:
-                return line.split(":", 1)[-1].strip()
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        pass
+    except (FileNotFoundError, OSError):
+        return None
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=V4L2_LABEL_QUERY_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        # The process can exit between the timeout firing and the kill.
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+        return None
+    for line in stdout.decode("utf-8", errors="replace").splitlines():
+        if "Card type" in line:
+            return line.split(":", 1)[-1].strip()
     return None
 
 

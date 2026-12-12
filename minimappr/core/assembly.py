@@ -100,28 +100,17 @@ def _collapse_long_exact_zero_runs(
     if min_gap_samples <= 1:
         return arr
 
+    # Zero-run edges from the mask's transitions (vectorised: a per-sample
+    # Python loop cost ~100 ms on a 30 s, 48 kHz snippet).
+    padded_mask = np.concatenate(([False], zero_mask, [False])).astype(np.int8)
+    transitions = np.diff(padded_mask)
+    run_starts = np.flatnonzero(transitions == 1)
+    run_ends = np.flatnonzero(transitions == -1)
+    long_runs = (run_ends - run_starts) >= min_gap_samples
+    removed_run_starts = [int(start) for start in run_starts[long_runs]]
     keep_mask = np.ones(arr.size, dtype=np.bool_)
-    removed_run_starts: list[int] = []
-    in_zero_run = False
-    run_start = 0
-
-    for index, is_zero in enumerate(zero_mask):
-        if is_zero and not in_zero_run:
-            in_zero_run = True
-            run_start = index
-            continue
-        if not is_zero and in_zero_run:
-            run_length = index - run_start
-            if run_length >= min_gap_samples:
-                removed_run_starts.append(run_start)
-                keep_mask[run_start:index] = False
-            in_zero_run = False
-
-    if in_zero_run:
-        run_length = arr.size - run_start
-        if run_length >= min_gap_samples:
-            removed_run_starts.append(run_start)
-            keep_mask[run_start:] = False
+    for run_start, run_end in zip(removed_run_starts, run_ends[long_runs]):
+        keep_mask[run_start:int(run_end)] = False
 
     compacted = arr[keep_mask]
     if compacted.size == 0:

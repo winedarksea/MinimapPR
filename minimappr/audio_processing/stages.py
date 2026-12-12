@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 from scipy.signal import butter, sosfilt, sosfilt_zi
@@ -20,6 +21,41 @@ def _require_mono_window(samples: np.ndarray) -> None:
 
 def _clamp_cutoff(cutoff_hz: float, sample_rate_hz: int) -> float:
     return float(min(max(cutoff_hz, 1.0), 0.5 * sample_rate_hz * 0.95))
+
+
+@lru_cache(maxsize=256)
+def _cached_butterworth_sos(order: int, cutoff_hz: float, btype: str, sample_rate_hz: float) -> np.ndarray:
+    # butter() costs ~100 us and ran on every window and frame; the design is a
+    # pure function of its arguments. The cached array is read-only so no caller
+    # (worker threads included) can corrupt it; callers filter with a copy
+    # because scipy's Cython sosfilt rejects read-only coefficient buffers.
+    sos = butter(order, cutoff_hz, btype=btype, fs=sample_rate_hz, output="sos")
+    sos.setflags(write=False)
+    return sos
+
+
+@lru_cache(maxsize=256)
+def _cached_bandpass_sos(order: int, low_hz: float, high_hz: float, sample_rate_hz: float) -> np.ndarray:
+    # Cascaded HP+LP is the canonical Rust wire behavior, including order.
+    sos = np.vstack(
+        (
+            _cached_butterworth_sos(order, low_hz, "highpass", sample_rate_hz),
+            _cached_butterworth_sos(order, high_hz, "lowpass", sample_rate_hz),
+        )
+    )
+    sos.setflags(write=False)
+    return sos
+
+
+@lru_cache(maxsize=256)
+def _cached_unit_step_zi(sos_key: bytes, section_count: int) -> np.ndarray:
+    zi = sosfilt_zi(np.frombuffer(sos_key, dtype=np.float64).reshape(section_count, 6))
+    zi.setflags(write=False)
+    return zi
+
+
+def _unit_step_zi(sos: np.ndarray) -> np.ndarray:
+    return _cached_unit_step_zi(np.ascontiguousarray(sos, dtype=np.float64).tobytes(), sos.shape[0])
 
 
 class _StatelessStage:
@@ -75,7 +111,7 @@ class _CausalButterworthStage(AudioPreprocessor):
         samples64 = samples.astype(np.float64, copy=False)
         # sosfilt_zi is the unit-step steady state; scaling by x[0] is the
         # memory of a filter that had seen x[0] forever (no onset step).
-        return sosfilt(sos, samples64, zi=sosfilt_zi(sos) * samples64[0])[0].astype(np.float32)
+        return sosfilt(sos, samples64, zi=_unit_step_zi(sos) * samples64[0])[0].astype(np.float32)
 
     def reset(self) -> None:
         self._state.clear()
@@ -90,7 +126,7 @@ class HighpassFilterStage(_CausalButterworthStage):
         if self.cutoff_hz <= 0.0:
             return None
         cutoff = _clamp_cutoff(self.cutoff_hz, sample_rate_hz)
-        return butter(self.order, cutoff, btype="highpass", fs=sample_rate_hz, output="sos")
+        return _cached_butterworth_sos(self.order, cutoff, "highpass", float(sample_rate_hz)).copy()
 
 
 @dataclass(slots=True)
@@ -101,7 +137,7 @@ class LowpassFilterStage(_CausalButterworthStage):
         if self.cutoff_hz <= 0.0:
             return None
         cutoff = _clamp_cutoff(self.cutoff_hz, sample_rate_hz)
-        return butter(self.order, cutoff, btype="lowpass", fs=sample_rate_hz, output="sos")
+        return _cached_butterworth_sos(self.order, cutoff, "lowpass", float(sample_rate_hz)).copy()
 
 
 @dataclass(slots=True)
@@ -114,10 +150,7 @@ class BandpassFilterStage(_CausalButterworthStage):
         high = _clamp_cutoff(self.high_hz, sample_rate_hz)
         if low >= high:
             return None
-        # Cascaded HP+LP is the canonical Rust wire behavior, including order.
-        highpass = butter(self.order, low, btype="highpass", fs=sample_rate_hz, output="sos")
-        lowpass = butter(self.order, high, btype="lowpass", fs=sample_rate_hz, output="sos")
-        return np.vstack((highpass, lowpass))
+        return _cached_bandpass_sos(self.order, low, high, float(sample_rate_hz)).copy()
 
 
 @dataclass(slots=True)

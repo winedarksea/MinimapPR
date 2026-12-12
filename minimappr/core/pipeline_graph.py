@@ -401,6 +401,11 @@ def build_pipeline_graph(
             _param("Strategy", settings.localization_strategy, "localization_strategy"),
             _param("Band min", float(settings.localization_band_min_hz), "localization_band_min_hz", suffix=" Hz"),
             _param(
+                "Skip window high-pass if ingest high-passed",
+                bool(settings.localization_skip_window_highpass_when_ingest_highpassed),
+                "localization_skip_window_highpass_when_ingest_highpassed",
+            ),
+            _param(
                 "Array band max (0 = c/2d per array)",
                 float(settings.localization_band_max_hz),
                 "localization_band_max_hz",

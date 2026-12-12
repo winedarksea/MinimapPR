@@ -186,6 +186,7 @@ def test_register_stage_rejects_a_class_without_a_window_path() -> None:
 
 def test_fusion_localization_windows_use_the_stateless_path() -> None:
     fusion = object.__new__(FusionNode)
+    fusion.localization_config = Settings().localization_config()
     fusion.localization_preprocessor = _localization_chain()
     sensor_windows = {f"node-a:ch{index}": _window(40 + index, offset=0.4 * index) for index in range(3)}
     isolated = {

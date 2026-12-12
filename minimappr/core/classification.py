@@ -377,13 +377,25 @@ class ClassificationOrchestrator:
             return signal
         return self._classification_preprocessor.process_window(signal, sample_rate_hz)
 
+    async def _prepare_signal_for_classification_off_loop(
+        self,
+        signal: np.ndarray,
+        sample_rate_hz: int,
+    ) -> np.ndarray:
+        # A multi-second clip filter blocks the event loop for milliseconds.
+        # process_window is stateless (no shared filter memory), so a worker
+        # thread is safe; the input is only read, never mutated.
+        if self._classification_preprocessor is None:
+            return signal
+        return await asyncio.to_thread(self._prepare_signal_for_classification, signal, sample_rate_hz)
+
     async def _classify_omni_candidate(
         self,
         *,
         reference_signal: np.ndarray,
         sample_rate_hz: int,
     ) -> _ClassificationPathCandidate:
-        omni_signal = self._prepare_signal_for_classification(reference_signal, sample_rate_hz)
+        omni_signal = await self._prepare_signal_for_classification_off_loop(reference_signal, sample_rate_hz)
         return _ClassificationPathCandidate(
             classification=await self._classify_with_timeout(omni_signal, sample_rate_hz),
             signal=omni_signal,
@@ -431,7 +443,7 @@ class ClassificationOrchestrator:
                 localization_position_m,
                 sound_speed,
             )
-            prepared_signal = self._prepare_signal_for_classification(
+            prepared_signal = await self._prepare_signal_for_classification_off_loop(
                 beamformed_signal,
                 sample_rate_hz,
             )
