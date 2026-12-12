@@ -137,3 +137,54 @@ async def test_failed_batch_rolls_back_its_writes(tmp_path: Path) -> None:
     assert storage._batch_depth == 0
     await storage.close()
     assert await _node_ids(storage.db_path) == set()
+
+
+def _fail_next_commit(storage: Storage) -> None:
+    db = storage._require_db()
+    real_commit = db.commit
+    armed = True
+
+    async def flaky_commit() -> None:
+        nonlocal armed
+        if armed:
+            armed = False
+            raise sqlite3.OperationalError("database is locked")
+        await real_commit()
+
+    db.commit = flaky_commit  # type: ignore[method-assign]
+
+
+@pytest.mark.asyncio
+async def test_failed_batch_commit_is_rolled_back_immediately(tmp_path: Path) -> None:
+    """The failing batch itself rolls back, not whichever writer comes next."""
+    storage = Storage(tmp_path / "commit-rollback.db")
+    await storage.initialize()
+    _fail_next_commit(storage)
+
+    with pytest.raises(sqlite3.OperationalError):
+        async with storage.begin_batch():
+            await storage.upsert_node(_node("lost"), last_seen_ns=1)
+
+    assert not storage._in_transaction(storage._require_db())
+    # A plain (non-batch) write and a batch both work straight after.
+    await storage.upsert_node(_node("plain-after"), last_seen_ns=2)
+    async with storage.begin_batch():
+        await storage.upsert_node(_node("batch-after"), last_seen_ns=3)
+    await storage.close()
+    assert await _node_ids(storage.db_path) == {"plain-after", "batch-after"}
+
+
+@pytest.mark.asyncio
+async def test_failed_single_write_commit_is_rolled_back(tmp_path: Path) -> None:
+    storage = Storage(tmp_path / "single-rollback.db")
+    await storage.initialize()
+    _fail_next_commit(storage)
+
+    with pytest.raises(sqlite3.OperationalError):
+        await storage.upsert_node(_node("lost"), last_seen_ns=1)
+
+    assert not storage._in_transaction(storage._require_db())
+    async with storage.begin_batch():
+        await storage.upsert_node(_node("after"), last_seen_ns=2)
+    await storage.close()
+    assert await _node_ids(storage.db_path) == {"after"}

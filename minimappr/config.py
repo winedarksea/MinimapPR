@@ -1847,7 +1847,12 @@ class Settings:
     event_stale_seconds: float = 30.0
     retention_ephemeral_seconds: int = 900
     retention_short_seconds: int = 86_400
-    retention_long_seconds: int = 2_592_000
+    # Housekeeping drops detection/observation/ping/artifact rows of each tier at
+    # its key's age (cleanup_service): ephemeral (zone-suppressed) and experiment
+    # rows early, short rows at retention_detection_metadata_seconds. The long
+    # tier (high-confidence security) must outlive short rows, so its default
+    # equals the metadata age and validation rejects a shorter one.
+    retention_long_seconds: int = 63_072_000
     retention_experiment_seconds: int = 21_600
     retention_bit_reports_seconds: int = 604_800
     retention_pings_seconds: int = 86_400
@@ -2169,6 +2174,7 @@ class Settings:
     object_recording_rendered_retention_days: float = (
         object_recording_defaults.DEFAULT_OBJECT_RECORDING_RENDERED_RETENTION_DAYS
     )
+    calibration_bundle_retention_days: float = object_recording_defaults.DEFAULT_CALIBRATION_BUNDLE_RETENTION_DAYS
     object_extraction_stft_size: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_STFT_SIZE
     object_extraction_stft_hop: int = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_STFT_HOP
     object_extraction_diagonal_loading: float = object_recording_defaults.DEFAULT_OBJECT_EXTRACTION_DIAGONAL_LOADING
@@ -2905,6 +2911,11 @@ class Settings:
             value = getattr(self, field_name)
             if value < -1:
                 raise ValueError(f"{field_name} must be >= -1")
+        if 0 <= self.retention_long_seconds < self.retention_detection_metadata_seconds:
+            raise ValueError(
+                "retention_long_seconds must be >= retention_detection_metadata_seconds (or -1 to keep): "
+                "long-tier detections would otherwise expire before ordinary short-tier ones"
+            )
 
         if self.kalman_process_noise < 0.0:
             raise ValueError("kalman_process_noise must be >= 0 (MINIMAPPR_KALMAN_PROCESS_NOISE)")
@@ -3829,7 +3840,7 @@ class Settings:
             event_stale_seconds=_env_float("MINIMAPPR_EVENT_STALE_SECONDS", 30.0),
             retention_ephemeral_seconds=_env_int("MINIMAPPR_RETENTION_EPHEMERAL_SECONDS", 900),
             retention_short_seconds=_env_int("MINIMAPPR_RETENTION_SHORT_SECONDS", 86_400),
-            retention_long_seconds=_env_int("MINIMAPPR_RETENTION_LONG_SECONDS", 2_592_000),
+            retention_long_seconds=_env_int("MINIMAPPR_RETENTION_LONG_SECONDS", 63_072_000),
             retention_experiment_seconds=_env_int("MINIMAPPR_RETENTION_EXPERIMENT_SECONDS", 21_600),
             retention_bit_reports_seconds=_env_int("MINIMAPPR_RETENTION_BIT_REPORTS_SECONDS", 604_800),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
