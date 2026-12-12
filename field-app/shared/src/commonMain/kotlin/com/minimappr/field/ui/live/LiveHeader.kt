@@ -74,11 +74,21 @@ private fun LiveHeaderActions(onStop: () -> Unit, onOpenSettings: (() -> Unit)?)
     OutlinedButton(onClick = onStop, modifier = Modifier.testTag(LiveScreenTestTags.STOP)) { Text(LiveUserFacingText.STOP) }
 }
 
-/** The plain status line and, below it, one chip per problem. */
+/**
+ * The plain status line, its detail rows (clocks, layout, last call; each
+ * with a tone dot, so the colour is never the only signal) and, below them,
+ * one chip per problem.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun LiveStatusAndProblems(statusLine: String, problemChips: List<LiveProblemChip>) {
+internal fun LiveStatusAndProblems(statusLine: String, statusDetails: List<LiveStatusDetail>, problemChips: List<LiveProblemChip>) {
     Text(statusLine, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(LiveScreenTestTags.STATUS_LINE))
+    statusDetails.forEach { detail ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+            FieldSyncDot(detail.tone, detail.text, testTag = LiveScreenTestTags.statusDetailDot(detail.kind))
+            Text(detail.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(LiveScreenTestTags.statusDetail(detail.kind)))
+        }
+    }
     if (problemChips.isEmpty()) return
     FlowRow(
         modifier = Modifier.fillMaxWidth().testTag(LiveScreenTestTags.PROBLEM_CHIPS),

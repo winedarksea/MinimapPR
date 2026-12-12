@@ -14,6 +14,9 @@
 //!    `NodeInput::ClassifierFired`, which becomes a `DetectionEvent` to the
 //!    host (and, once logged, in every phone's session picture). v6: the
 //!    report names its model; label ids are session label ids of that model.
+//! 4. `report_classifier_model_load_failed` (v8): a declared model that
+//!    failed to load leaves the phone's runnable list, which the heartbeat
+//!    carries to the host so it re-deals that model's rota duty.
 
 use minimappr_core::classifier_chain::{
     apply_bounded_rms_gain, decode_session_label_id, BoundedRmsGainConfig, FieldPhoneClassifierBackend,
@@ -70,6 +73,9 @@ pub(crate) struct DeviceClassification {
     pub observed_capture_gaps: u64,
     pub windows_announced: u64,
     pub classifications_reported: u64,
+    /// Declared models that failed to load (`report_classifier_model_load_failed`):
+    /// kept off the node's runnable list, also for a node created later.
+    pub load_failed_classifier_model_ids: Vec<u16>,
 }
 
 impl DeviceClassification {
@@ -83,6 +89,7 @@ impl DeviceClassification {
             observed_capture_gaps: 0,
             windows_announced: 0,
             classifications_reported: 0,
+            load_failed_classifier_model_ids: Vec::new(),
         }
     }
 }
@@ -265,5 +272,23 @@ impl FieldMeshDevice {
         state.classification.classifications_reported += 1;
         let node_actions = state.step_node(session_ms, NodeInput::ClassifierFired(classification));
         Ok(state.apply_actions(session_ms, node_actions, Vec::new()))
+    }
+}
+
+#[uniffi::export]
+impl FieldMeshDevice {
+    /// A declared model failed to load and will not be retried: the node
+    /// stops counting it as runnable and the next heartbeat tells the host,
+    /// so its rota duty goes to clump partners that hold it.
+    pub fn report_classifier_model_load_failed(&self, classifier_model_id: u16) -> Result<(), FieldFfiError> {
+        FieldPhoneClassifierBackend::from_classifier_model_id(classifier_model_id).map_err(|error| FieldFfiError::InvalidArgument { detail: error.to_string() })?;
+        let mut state = self.lock();
+        if !state.classification.load_failed_classifier_model_ids.contains(&classifier_model_id) {
+            state.classification.load_failed_classifier_model_ids.push(classifier_model_id);
+        }
+        if let Some(node) = state.node.as_mut() {
+            node.mark_classifier_model_unavailable(classifier_model_id);
+        }
+        Ok(())
     }
 }

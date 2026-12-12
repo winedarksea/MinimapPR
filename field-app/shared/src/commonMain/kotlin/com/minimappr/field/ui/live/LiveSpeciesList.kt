@@ -82,7 +82,10 @@ private fun LiveSpeciesCardView(card: LiveSpeciesCard, highlighted: Boolean, onC
             Text(card.confidenceText(), style = MaterialTheme.typography.labelLarge)
         }
         Text("${card.callCountText()} · ${card.lastHeardText()}", style = MaterialTheme.typography.bodyMedium)
-        Text(card.where.text(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // One line per drawn bird or call: two robins are two lines, each with its own time.
+        card.locations.forEach { location ->
+            Text(location.text(), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         if (card.unlikelyHere) {
             Text(LiveUserFacingText.UNUSUAL_HERE, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag(LiveScreenTestTags.unusualHere(card.soundKey)))
         }

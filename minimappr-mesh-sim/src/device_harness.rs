@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use minimappr_core::clip_codec::field_clip::encode_field_clip;
 use minimappr_core::clip_codec::{DecimationFilterId, FieldClipDecimator};
-use minimappr_core::mesh::config::ClipReadinessMeasurementConfig;
 use minimappr_core::mesh::host_state_machine::FieldHostStateMachine;
-use minimappr_core::mesh::node_state_machine::{EncodedLocalClip, FieldNodeStateMachine, LocalAudioReadiness, NodeAudioWindowSource};
+use minimappr_core::mesh::node_state_machine::{
+    EncodedLocalClip, FieldNodeStateMachine, LocalAudioReadiness, LocalReadinessWindow, NodeAudioWindowSource,
+};
 use minimappr_core::protocol::detection_messages::{SensorFrameSample, WindowContaminationCheck};
 use minimappr_core::protocol::session_messages::ChirpArrival;
-use minimappr_core::protocol::wire_codes::{FrequencyBandHz, MotionState};
+use minimappr_core::protocol::wire_codes::MotionState;
 
 use crate::acoustic_world::{AcousticWorld, NoiseKind, DEVICE_SAMPLE_RATE_HZ};
 use crate::seeded_random::hashed_gaussian;
@@ -121,13 +122,7 @@ impl DeviceAudioView<'_> {
 }
 
 impl NodeAudioWindowSource for DeviceAudioView<'_> {
-    fn readiness(
-        &self,
-        centre_device_sample_index: u64,
-        half_window_samples: u32,
-        _band: FrequencyBandHz,
-        _measurement: &ClipReadinessMeasurementConfig,
-    ) -> LocalAudioReadiness {
+    fn readiness_window(&self, centre_device_sample_index: u64, half_window_samples: u32) -> LocalReadinessWindow {
         let centre = centre_device_sample_index as f64;
         let half = half_window_samples as f64;
         let (start_s, end_s) = self.window_true_times(centre - half, centre + half);
@@ -144,12 +139,12 @@ impl NodeAudioWindowSource for DeviceAudioView<'_> {
                 WindowContaminationCheck::Clear
             }
         };
-        LocalAudioReadiness {
+        LocalReadinessWindow::Answered(LocalAudioReadiness {
             audio_still_buffered: self.buffered(start_s, end_s),
             speech: check(NoiseKind::Speech),
             handling_noise: check(NoiseKind::Handling),
             in_band_level_over_floor_db: Some(level),
-        }
+        })
     }
 
     fn encode_clip(&self, window_first_device_sample_index: u64, window_sample_count: u32, decimation_filter_id: u8) -> Option<EncodedLocalClip> {

@@ -10,15 +10,22 @@ pub struct ClipFetchConfig {
     /// Most clips fetched per call, classifying node included.
     pub readiness_clip_cap: usize,
     pub readiness_answer_timeout_ms: MeshMilliseconds,
-    /// Ranking bonus per metre of separation from already chosen nodes.
-    pub spread_bonus_db_per_m: f64,
-    pub spread_bonus_cap_db: f64,
     /// A candidate nearer than this (horizontal) to a node already chosen
-    /// ranks after every candidate that is not: its arrival times nearly
-    /// repeat that node's, so it adds level but almost no geometry. 2 m is
-    /// a small fraction of field source ranges (10–100 m) yet wider than a
-    /// group of phones held side by side.
+    /// ranks after every candidate that is not, and after one with no known
+    /// position: its arrival times nearly repeat that node's, so it adds
+    /// level but almost no geometry. 2 m is a small fraction of field source
+    /// ranges (10–100 m) yet wider than a group of phones held side by side.
     pub redundant_node_spacing_m: f64,
+    /// Geometry picks clips: each pick is the phone farthest from the
+    /// phones already chosen. Measured contrast breaks the tie only among
+    /// phones whose spacing is within this fraction of the best spacing, so
+    /// a level never drops a phone that is clearly better placed (a faint
+    /// phone 60 m out beats loud phones 6 m out). Within the band, pick
+    /// timing sharpening with SNR decides: on `readiness_cap` (8-phone
+    /// 10 m ring, 19 seeds) mean error was 0.118 m at 0.05, 0.093 m at
+    /// 0.15 and 0.082 m at 0.30 (0.088 m for the old contrast-plus-capped-
+    /// spread-bonus rank).
+    pub readiness_spacing_tie_tolerance_fraction: f64,
     /// How each node measures its own readiness window.
     pub readiness_measurement: ClipReadinessMeasurementConfig,
     /// The shared clip spans [call onset − pre, call onset + post] (plus the
@@ -65,9 +72,8 @@ impl Default for ClipFetchConfig {
         Self {
             readiness_clip_cap: 6,
             readiness_answer_timeout_ms: 1_500,
-            spread_bonus_db_per_m: 0.25,
-            spread_bonus_cap_db: 6.0,
             redundant_node_spacing_m: 2.0,
+            readiness_spacing_tie_tolerance_fraction: 0.30,
             readiness_measurement: ClipReadinessMeasurementConfig::default(),
             clip_pre_onset_s: 0.25,
             clip_post_onset_s: 1.25,

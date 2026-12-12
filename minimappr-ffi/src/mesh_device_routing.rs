@@ -161,6 +161,8 @@ impl DeviceState {
                     actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::HostTakeoverRequested });
                 }
                 NodeAction::UserNotice(notice) => actions.push(FieldDeviceAction::UserNotice { notice: notice.into() }),
+                // Measured off the lock by `FieldMeshDevice::answer_pending_readiness`.
+                NodeAction::MeasureReadinessWindow(pending) => self.pending_readiness_measurements.push(*pending),
             }
         }
         for (round_id, emit_at_ms) in emissions {

@@ -48,7 +48,8 @@ pub const FIELD_PROTOCOL_MAJOR_VERSION: u16 = 1;
 ///    appended; `NodeStatusChangeCode::ThermalRecovered` (8).
 /// 4: kind 36 `SessionSettings` (logged; entry 1 of every session log);
 ///    `JoinRequest.available_classifier_model_ids` and
-///    `SessionMemberRecord.available_classifier_model_ids` appended.
+///    `SessionMemberRecord.available_classifier_model_ids` appended;
+///    `Heartbeat.available_classifier_model_ids` appended.
 pub const FIELD_PROTOCOL_MINOR_VERSION: u16 = 4;
 /// Kind id of `JoinRequest` (the `field_messages!` table below), named so a
 /// receiver can refuse a join by its header alone.

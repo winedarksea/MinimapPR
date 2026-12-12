@@ -40,7 +40,7 @@ internal fun fitLiveSceneView(
     val arraySpanM = phones.flatMap { first -> phones.map { second -> hypot(first.position.xM - second.position.xM, first.position.yM - second.position.yM) } }
         .maxOrNull() ?: 0.0
     val farthestPositionM = positions.maxOfOrNull { located ->
-        (max(abs(located.position.xM - center.xM), abs(located.position.yM - center.yM)) + located.horizontalUncertaintyMeters) *
+        (max(abs(located.position.xM - center.xM), abs(located.position.yM - center.yM)) + located.relativeHorizontalSigmaMeters) *
             screenConfiguration.sceneEntityExtentMarginFactor
     } ?: 0.0
     val halfExtent = maxOf(liveViewConfiguration.plotMinimumHalfWidthBaselines * arraySpanM, liveViewConfiguration.plotMinimumHalfWidthMeters, farthestPositionM)

@@ -247,7 +247,7 @@ class LivePictureModelTest {
             ),
         )
         val scene = sceneOf(p)
-        assertEquals("2 phones synced — showing directions. Add a third to pinpoint.", liveStatusLine(connected, scene, solo = false))
+        assertEquals("2 phones placed — showing directions. Add a third to locate sounds.", liveStatusLine(connected, scene, solo = false))
         assertEquals("Hosting · Wi-Fi", liveHeaderTitle(connected, solo = false))
         assertEquals("Hosting · Cellular", liveHeaderTitle(connected.copy(sync = syncStatus(transportUnsealed = false)), solo = false))
         assertEquals(

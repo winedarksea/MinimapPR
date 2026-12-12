@@ -9,8 +9,8 @@ import com.minimappr.field.transport.FieldLanTransportCounters
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
 import com.minimappr.field.ui.live.LiveTestPictures.bearing
 import com.minimappr.field.ui.live.LiveTestPictures.call
+import com.minimappr.field.ui.live.LiveTestPictures.cardsOf
 import com.minimappr.field.ui.live.LiveTestPictures.entity
-import com.minimappr.field.ui.live.LiveTestPictures.names
 import com.minimappr.field.ui.live.LiveTestPictures.node
 import com.minimappr.field.ui.live.LiveTestPictures.partnerId
 import com.minimappr.field.ui.live.LiveTestPictures.peer
@@ -57,9 +57,9 @@ class LiveSceneModelTest {
         val scene = sceneOf(solo)
         assertEquals(LiveSceneFrameKind.SINGLE_PHONE, scene.frameKind)
         assertEquals(1, scene.syncedPhoneCount)
-        assertEquals(listOf(LiveSceneHeardNearby(LiveSoundKey(robinId), selfId, 0)), scene.heardNearby)
+        assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey(robinId), selfId, 5.0, 0)), scene.heardNearby)
         assertTrue(scene.directions.isEmpty() && scene.positions.isEmpty())
-        assertEquals("heard near this phone", solo.liveSpeciesCards(solo.speciesRows(names, LiveTestPictures.liveViewConfiguration), scene).single().where.text())
+        assertEquals("heard near this phone · 5 s ago", cardsOf(solo, scene).single().locations.single().text())
     }
 
     @Test
@@ -105,7 +105,7 @@ class LiveSceneModelTest {
         assertPoint(LiveScenePoint(2.0, 0.0), scene.phones.single { it.nodeId == partnerId }.position)
         assertPoint(LiveScenePoint(1.0, -1.0), scene.phones.single { it.nodeId == thirdId }.position)
         val session = FieldSessionStatus(isHost = true, picture = triangle(emptyList()))
-        assertEquals("3 phones synced — pinpointing.", liveStatusLine(session, scene, solo = false))
+        assertEquals("3 phones placed — ready to locate sounds.", liveStatusLine(session, scene, solo = false), "the unplaced fourth member does not hold the fix")
         val header = liveHeaderPhones(triangle(emptyList()), scene, solo = false)
         assertEquals(listOf(selfId, partnerId, thirdId, fourthId), header.map { it.nodeId })
         assertEquals(listOf(true, true, true, false), header.map { it.isSynced })
@@ -116,13 +116,13 @@ class LiveSceneModelTest {
     fun aPositionIsDrawnOnlyUnderTheUncertaintyLimit() {
         // Robin located at ENU (2, 3) → scene (2, −1), also measured as a fan from this phone due layout-north.
         val robin = entity(1u, east = 2.0, north = 3.0, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = 0.1)
-        val p = triangle(listOf(robin), calls = listOf(call(1u, 95 * SECOND_NS, 0.8f, listOf(thirdId))))
-        val limit = LiveTestPictures.screenConfiguration.positionMaximumHorizontalUncertaintyMeters
+        val p = triangle(listOf(robin), calls = listOf(call(1u, 95 * SECOND_NS, 0.8f, listOf(thirdId), birdEntityIds = listOf(1u))))
+        val limit = LiveTestPictures.screenConfiguration.positionMaximumRelativeHorizontalOneSigmaRadiusMeters
 
         val located = sceneOf(p, uncertainty = { limit / 3 })
         val position = located.positions.single()
         assertPoint(LiveScenePoint(2.0, -1.0), position.position)
-        assertEquals(limit / 3, position.horizontalUncertaintyMeters)
+        assertEquals(limit / 3, position.relativeHorizontalSigmaMeters)
         assertTrue(located.directions.isEmpty(), "a drawn position replaces its direction")
 
         val tooUncertain = sceneOf(p, uncertainty = { limit * 2 })
@@ -134,13 +134,13 @@ class LiveSceneModelTest {
         val unknown = sceneOf(p.copy(entities = listOf(robin.copy(bearingFromNodeId = null, bearingAzimuthRad = null))))
         assertTrue(unknown.positions.isEmpty(), "no uncertainty in the picture means not drawn as a position")
         assertTrue(unknown.directions.isEmpty())
-        assertEquals(listOf(LiveSceneHeardNearby(LiveSoundKey(robinId), thirdId, 0)), unknown.heardNearby)
+        assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey(robinId), thirdId, 5.0, 0)), unknown.heardNearby)
     }
 
     @Test
     fun positionedSoundsDropTheirPairDirectionsAndWidenTheView() {
         val robin = entity(1u, east = 1.0, north = 31.0)
-        val bearings = listOf(bearing(0.5, partnerId, null, callId = 1u), bearing(0.7, partnerId, null, label = wrenId, callId = 2u))
+        val bearings = listOf(bearing(0.5, partnerId, null, callId = 1u, birdEntityId = 1u), bearing(0.7, partnerId, null, label = wrenId, callId = 2u, birdEntityId = null))
         val scene = sceneOf(triangle(listOf(robin), bearings = bearings), uncertainty = { 2.0 })
         assertEquals(listOf(LiveSoundKey(wrenId)), scene.directions.map { it.soundKey }, "the robin is drawn as a position, not as rays")
         // Phones span x 0..2 around centre x 1; the robin at scene (30, 0) with σ 2 m.
@@ -152,19 +152,19 @@ class LiveSceneModelTest {
         val robin = entity(1u, east = 2.2, north = 3.0)
         val calls = listOf(
             call(1u, 90 * SECOND_NS, 0.6f, listOf(selfId), label = wrenId, bearingCallId = 5u),
-            call(2u, 95 * SECOND_NS, 0.82f, listOf(partnerId, thirdId)),
+            call(2u, 95 * SECOND_NS, 0.82f, listOf(partnerId, thirdId), birdEntityIds = listOf(1u)),
         )
         val p = triangle(listOf(robin), calls = calls, bearings = listOf(bearing(40 * PI / 180, partnerId, 90 * SECOND_NS, label = wrenId, callId = 5u)))
         val scene = sceneOf(p, uncertainty = { 1.0 })
-        val cards = p.liveSpeciesCards(p.speciesRows(names, LiveTestPictures.liveViewConfiguration), scene)
+        val cards = cardsOf(p, scene)
         assertEquals(listOf("American Robin", "House Wren"), cards.map { it.commonName })
         val robinCard = cards.first()
         // Scene (2, −1.2): the third phone (1, −1) is 1.02 m away, the partner (2, 0) 1.2 m.
-        assertEquals("about 1.0 m from Pixel 3a (±1.0 m)", robinCard.where.text())
+        assertEquals("about 1.0 m from Pixel 3a (±1.0 m)", robinCard.locations.single().where.text())
         assertEquals("0.82", robinCard.confidenceText())
         assertEquals("1 call", robinCard.callCountText())
         assertEquals("5 s ago", robinCard.lastHeardText())
-        assertEquals("40° off the line, SM-A037F's end (±3°)", cards.last().where.text())
+        assertEquals("40° off the line, SM-A037F's end (±3°) · 10 s ago", cards.last().locations.single().text())
         assertEquals("heard near SM-A037F, Pixel 3a", LiveSoundWhere.HeardNearby(listOf("SM-A037F", "Pixel 3a")).text())
     }
 

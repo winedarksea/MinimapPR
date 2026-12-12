@@ -117,6 +117,8 @@ pub(crate) struct DeviceState {
     pub counters: DeviceCounters,
     pub classification: crate::mesh_device_classification::DeviceClassification,
     pub picture: crate::session_picture::SessionPictureBuilder,
+    /// Readiness windows copied under the lock, measured after it is released.
+    pub pending_readiness_measurements: Vec<minimappr_core::mesh::node_state_machine::PendingReadinessMeasurement>,
 }
 
 impl DeviceState {
@@ -146,7 +148,9 @@ impl DeviceState {
         };
         let mut node = FieldNodeStateMachine::new(self.node_id, self.descriptor.clone(), SessionId(session_id), host, self.config.clone(), session_ms);
         node.display_name = self.display_name.clone();
-        node.available_classifier_model_ids = self.session_settings.available_classifier_model_ids.clone();
+        let load_failed = &self.classification.load_failed_classifier_model_ids;
+        node.available_classifier_model_ids =
+            self.session_settings.available_classifier_model_ids.iter().copied().filter(|model| !load_failed.contains(model)).collect();
         node.link.set_link_up(self.link_up, session_ms);
         self.node = Some(node);
         actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionClockLocked });
@@ -202,8 +206,8 @@ impl FieldMeshDevice {
         })
     }
 
-    /// Steps that may produce chirp rounds: plan under the lock, detect
-    /// outside it, report under it again.
+    /// Steps that may produce chirp rounds or readiness measurements: plan
+    /// under the lock, detect and measure outside it, report under it again.
     fn finish_ready_rounds(&self, local_ns: i64, mut actions: Vec<FieldDeviceAction>) -> Vec<FieldDeviceAction> {
         let (planned, self_path_length_m, detector) = {
             let mut state = self.lock();
@@ -214,6 +218,7 @@ impl FieldMeshDevice {
             let results = run_searches(&round.jobs, &detector, self_path_length_m);
             actions.extend(self.lock().report_round(local_ns, round, results));
         }
+        self.answer_pending_readiness(local_ns, &mut actions);
         actions
     }
 }
@@ -335,6 +340,7 @@ impl FieldMeshDevice {
             counters: DeviceCounters::default(),
             classification: crate::mesh_device_classification::DeviceClassification::new(PHONE_CAPTURE_SAMPLE_RATE_HZ),
             picture: crate::session_picture::SessionPictureBuilder::default(),
+            pending_readiness_measurements: Vec::new(),
             config: runtime.config,
         };
         // The host's opening announcements reach only its own node now;

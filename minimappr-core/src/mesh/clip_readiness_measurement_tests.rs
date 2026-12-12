@@ -1,4 +1,5 @@
 use super::*;
+use crate::butterworth_biquad::butter_lowpass_sos;
 use crate::mesh::config::{ClipFetchConfig, DEVICE_SAMPLE_RATE_HZ};
 use crate::mesh::readiness_selection::{readiness_answer_is_usable, select_clip_nodes, ReadinessCandidate};
 use crate::protocol::detection_messages::ReadinessAnswer;
@@ -39,9 +40,8 @@ fn add_call(signal: &mut [f64], amplitude: f64, frequency_hz: f64, duration_s: f
 }
 
 /// A grip thump: a decaying 60 Hz knock with a short broadband click on
-/// its leading edge, a quarter of the way into the window.
-fn add_handling_thump(signal: &mut [f64]) {
-    let start = signal.len() / 4;
+/// its leading edge, starting at sample `start`.
+fn add_handling_thump_at(signal: &mut [f64], start: usize) {
     let knock_length = (0.08 * DEVICE_SAMPLE_RATE_HZ) as usize;
     for offset in 0..knock_length {
         let time_s = offset as f64 / DEVICE_SAMPLE_RATE_HZ;
@@ -75,7 +75,8 @@ fn buried_clip() -> Vec<f64> {
 
 fn handled_clip() -> Vec<f64> {
     let mut signal = clean_clip();
-    add_handling_thump(&mut signal);
+    let quarter_way_in = signal.len() / 4;
+    add_handling_thump_at(&mut signal, quarter_way_in);
     signal
 }
 
@@ -144,6 +145,116 @@ fn loud_close_call_and_steady_wind_are_not_handling() {
 fn too_short_window_is_not_measured() {
     let config = ClipReadinessMeasurementConfig::default();
     assert!(measure_readiness_window(&[0; 100], DEVICE_SAMPLE_RATE_HZ, BIRD_BAND, &config).is_none());
+    // Long enough for the minimum frame count but not for the signal span
+    // plus a floor frame: not measured, never an index panic.
+    let long_signal = ClipReadinessMeasurementConfig { signal_loudest_duration_s: 0.2, ..config };
+    assert!(measure_readiness_window(&[0; 9_600], DEVICE_SAMPLE_RATE_HZ, BIRD_BAND, &long_signal).is_none());
+}
+
+#[test]
+fn invalid_band_is_not_measured_never_clear() {
+    let config = ClipReadinessMeasurementConfig::default();
+    let pcm = to_pcm16(&clean_clip());
+    let invalid_bands = [
+        FrequencyBandHz { low_hz: f32::NAN, high_hz: 10_000.0 },
+        FrequencyBandHz { low_hz: 1_500.0, high_hz: f32::INFINITY },
+        FrequencyBandHz { low_hz: 10_000.0, high_hz: 1_500.0 },
+        FrequencyBandHz { low_hz: 4_000.0, high_hz: 4_000.0 },
+        FrequencyBandHz { low_hz: 0.0, high_hz: 4_000.0 },
+        FrequencyBandHz { low_hz: 1_500.0, high_hz: 24_000.0 },
+    ];
+    for band in invalid_bands {
+        assert!(measure_readiness_window(&pcm, DEVICE_SAMPLE_RATE_HZ, band, &config).is_none(), "{band:?}");
+    }
+}
+
+/// A 30 ms note sets the level wherever it falls; one 3 ms click does not.
+#[test]
+fn thirty_ms_note_counts_and_a_single_click_does_not() {
+    let mut note = white_noise(1e-3, 7);
+    add_call(&mut note, 0.05, CALL_FREQUENCY_HZ, 0.030);
+    let note = measure(&note);
+    assert!(note.in_band_level_over_floor_db > 20.0, "{note:?}");
+
+    let mut click = white_noise(1e-3, 8);
+    let start = click.len() / 2 + 37;
+    click[start..start + 144].iter_mut().zip(white_noise(0.05, 9)).for_each(|(value, burst)| *value += burst);
+    let click = measure(&click);
+    assert!(click.in_band_level_over_floor_db < note.in_band_level_over_floor_db - 8.0, "{click:?} vs {note:?}");
+}
+
+/// White noise low-passed at `cutoff_hz`, scaled to `rms` before filtering.
+fn low_passed_noise(rms: f64, cutoff_hz: f64, seed: u64) -> Vec<f64> {
+    let cascade = butter_lowpass_sos(cutoff_hz, DEVICE_SAMPLE_RATE_HZ as u32, 4);
+    let mut states = vec![BiquadState::default(); cascade.len()];
+    white_noise(rms, seed)
+        .into_iter()
+        .map(|sample| f64::from(cascade.iter().zip(states.iter_mut()).fold(sample as f32, |value, (section, state)| section.process(value, state))))
+        .collect()
+}
+
+/// Adds `event` scaled by an envelope that ramps up over `rise_s` from
+/// `start_s`, holds, and ramps down over `rise_s` before `end_s`.
+fn add_enveloped(signal: &mut [f64], event: &[f64], start_s: f64, end_s: f64, rise_s: f64) {
+    for (index, value) in signal.iter_mut().enumerate() {
+        let time_s = index as f64 / DEVICE_SAMPLE_RATE_HZ;
+        let gain = ((time_s - start_s) / rise_s).min((end_s - time_s) / rise_s).clamp(0.0, 1.0);
+        *value += gain * event[index];
+    }
+}
+
+/// A bird call centred in the window, starting at `call_start_s()`.
+fn bird_call_over_quiet_floor(seed: u64) -> Vec<f64> {
+    let mut signal = white_noise(1e-3, seed);
+    add_call(&mut signal, 0.05, CALL_FREQUENCY_HZ, 0.3);
+    signal
+}
+
+fn call_start_s() -> f64 {
+    WINDOW_S / 2.0 - 0.15
+}
+
+#[test]
+fn sudden_gust_under_a_bird_call_is_not_handling() {
+    let mut signal = bird_call_over_quiet_floor(10);
+    // A sharp-edged gust: 10 ms onset, energy below ~200 Hz, starting with the call.
+    add_enveloped(&mut signal, &low_passed_noise(0.5, 200.0, 11), call_start_s(), call_start_s() + 0.4, 0.01);
+    assert_ne!(measure(&signal).handling_noise, WindowContaminationCheck::Detected);
+}
+
+#[test]
+fn bittern_boom_at_120_hz_under_a_bird_call_is_not_handling() {
+    let mut signal = bird_call_over_quiet_floor(12);
+    let boom: Vec<f64> = (0..signal.len())
+        .map(|index| 0.5 * (2.0 * std::f64::consts::PI * 120.0 * index as f64 / DEVICE_SAMPLE_RATE_HZ).sin())
+        .collect();
+    add_enveloped(&mut signal, &boom, call_start_s() + 0.05, call_start_s() + 0.35, 0.01);
+    assert_ne!(measure(&signal).handling_noise, WindowContaminationCheck::Detected);
+}
+
+#[test]
+fn passing_engine_rumble_under_a_bird_call_is_not_handling() {
+    let mut signal = bird_call_over_quiet_floor(13);
+    // 40 Hz firing rate with harmonics to ~1 kHz, swelling over 0.5 s as
+    // the vehicle approaches.
+    let engine: Vec<f64> = (0..signal.len())
+        .map(|index| {
+            let time_s = index as f64 / DEVICE_SAMPLE_RATE_HZ;
+            (1..=25).map(|harmonic| 0.3 / harmonic as f64 * (2.0 * std::f64::consts::PI * 40.0 * harmonic as f64 * time_s).sin()).sum()
+        })
+        .collect();
+    add_enveloped(&mut signal, &engine, 0.2, WINDOW_S + 1.0, 0.5);
+    assert_ne!(measure(&signal).handling_noise, WindowContaminationCheck::Detected);
+}
+
+/// A real handling knock is broadband: it reaches the requested band, so it
+/// is detected even under a call.
+#[test]
+fn handling_knock_under_a_bird_call_is_detected() {
+    let mut signal = bird_call_over_quiet_floor(14);
+    let mid_call = ((call_start_s() + 0.1) * DEVICE_SAMPLE_RATE_HZ) as usize;
+    add_handling_thump_at(&mut signal, mid_call);
+    assert_eq!(measure(&signal).handling_noise, WindowContaminationCheck::Detected);
 }
 
 /// Equal geometry: clean outranks buried, handled is excluded, and a faint

@@ -276,6 +276,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
                 horizontal_accuracy_m: 4.0,
                 fix_device_sample_index: 1_999_000,
             }),
+            available_classifier_model_ids: vec![3, 4, 5],
         }),
         FieldMessage::PeopleNearbySummary(PeopleNearbySummary {
             node_id: NodeId(3),
@@ -558,6 +559,7 @@ fn unknown_wire_code_inside_a_body_degrades_to_unrecognized() {
         mic_only_mode: true,
         capture_overrun_count: 0,
         gnss_fix: None,
+        available_classifier_model_ids: vec![3],
     };
     let frame = FieldMessage::Heartbeat(heartbeat.clone())
         .encode_frame()

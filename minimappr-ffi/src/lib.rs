@@ -38,6 +38,7 @@ pub mod mesh_device_session_region;
 pub mod mesh_device_session_settings;
 pub mod mesh_device_setup;
 mod mesh_device_lan;
+mod mesh_device_readiness;
 mod mesh_device_routing;
 mod mesh_device_solve_worker;
 pub mod mesh_tuning;
@@ -75,11 +76,11 @@ pub use error::FieldFfiError;
 ///    detections (+ `FieldPictureCall.bird_entity_ids`), entity
 ///    `relative_horizontal_sigma_m` (1σ, no anchor term), node clock
 ///    health, `FieldSessionPicture.islands` (layout age, chirality, clock
-///    model age). Later additions of this review round stay within 8:
-///    reportable sound categories in place of the session Stage-1 mode
-///    (`FieldDeviceSetup`, `FieldSessionSettings`, `update_session_settings`),
-///    `FieldStage1Mode::LowBand`, drone-head `min_winning_frame_count`,
-///    per-model-family best labels on picture calls.
+///    model age), `report_classifier_model_load_failed`. Later additions of
+///    this review round stay within 8: reportable sound categories in place
+///    of the session Stage-1 mode (`FieldDeviceSetup`, `FieldSessionSettings`,
+///    `update_session_settings`), `FieldStage1Mode::LowBand`, drone-head
+///    `min_winning_frame_count`, per-model-family best labels on picture calls.
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 8;
 
 /// Lets the shell verify the native library loaded and matches its bindings.
