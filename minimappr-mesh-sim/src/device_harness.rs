@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use minimappr_core::clip_codec::field_clip::encode_field_clip;
 use minimappr_core::clip_codec::{DecimationFilterId, FieldClipDecimator};
+use minimappr_core::mesh::config::ClipReadinessMeasurementConfig;
 use minimappr_core::mesh::host_state_machine::FieldHostStateMachine;
 use minimappr_core::mesh::node_state_machine::{EncodedLocalClip, FieldNodeStateMachine, LocalAudioReadiness, NodeAudioWindowSource};
-use minimappr_core::protocol::detection_messages::SensorFrameSample;
+use minimappr_core::protocol::detection_messages::{SensorFrameSample, WindowContaminationCheck};
 use minimappr_core::protocol::session_messages::ChirpArrival;
 use minimappr_core::protocol::wire_codes::{FrequencyBandHz, MotionState};
 
@@ -120,7 +121,13 @@ impl DeviceAudioView<'_> {
 }
 
 impl NodeAudioWindowSource for DeviceAudioView<'_> {
-    fn readiness(&self, centre_device_sample_index: u64, half_window_samples: u32, _band: FrequencyBandHz) -> LocalAudioReadiness {
+    fn readiness(
+        &self,
+        centre_device_sample_index: u64,
+        half_window_samples: u32,
+        _band: FrequencyBandHz,
+        _measurement: &ClipReadinessMeasurementConfig,
+    ) -> LocalAudioReadiness {
         let centre = centre_device_sample_index as f64;
         let half = half_window_samples as f64;
         let (start_s, end_s) = self.window_true_times(centre - half, centre + half);
@@ -129,11 +136,19 @@ impl NodeAudioWindowSource for DeviceAudioView<'_> {
             .iter()
             .map(|(_, _, snr)| *snr as f32)
             .fold(EMPTY_WINDOW_LEVEL_DB, f32::max);
+        // The simulator answers from ground truth, as a perfect detector.
+        let check = |kind| {
+            if self.world.noise_overlaps(self.device, start_s, end_s, kind) {
+                WindowContaminationCheck::Detected
+            } else {
+                WindowContaminationCheck::Clear
+            }
+        };
         LocalAudioReadiness {
             audio_still_buffered: self.buffered(start_s, end_s),
-            speech_free: !self.world.noise_overlaps(self.device, start_s, end_s, NoiseKind::Speech),
-            handling_noise_free: !self.world.noise_overlaps(self.device, start_s, end_s, NoiseKind::Handling),
-            in_band_level_over_floor_db: level,
+            speech: check(NoiseKind::Speech),
+            handling_noise: check(NoiseKind::Handling),
+            in_band_level_over_floor_db: Some(level),
         }
     }
 

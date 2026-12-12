@@ -68,16 +68,29 @@ pub struct ReadinessQuery {
     pub band: FrequencyBandHz,
 }
 
-/// Node -> host. In-band level only ranks; it never excludes a node.
+/// A node's verdict on one kind of contamination in its window.
+/// `NotMeasured` is its own value: a node without that detector says so
+/// rather than claiming the window is clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowContaminationCheck {
+    NotMeasured,
+    Clear,
+    Detected,
+}
+
+/// Node -> host. In-band level only ranks; it never excludes a node. Only a
+/// `Detected` contamination excludes; `NotMeasured` keeps the node.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReadinessAnswer {
     pub query_id: u32,
     pub node_id: NodeId,
     pub clock_in_sync: bool,
     pub audio_still_buffered: bool,
-    pub speech_free: bool,
-    pub handling_noise_free: bool,
-    pub in_band_level_over_floor_db: f32,
+    pub speech: WindowContaminationCheck,
+    pub handling_noise: WindowContaminationCheck,
+    /// In-band level over the window's own noise floor (dB); `None` when
+    /// the node could not measure it (window not buffered).
+    pub in_band_level_over_floor_db: Option<f32>,
 }
 
 /// Array node -> host: per-call direction of arrival.

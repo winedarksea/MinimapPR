@@ -4,6 +4,7 @@
 mod liveness;
 mod event_log;
 mod clip_fetch;
+mod clip_readiness;
 mod chirp_scheduler;
 mod island_sync;
 mod thermal;
@@ -15,6 +16,7 @@ mod faint_call_agreement;
 pub use liveness::*;
 pub use event_log::*;
 pub use clip_fetch::*;
+pub use clip_readiness::*;
 pub use chirp_scheduler::*;
 pub use island_sync::*;
 pub use thermal::*;

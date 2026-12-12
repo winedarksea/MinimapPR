@@ -133,9 +133,9 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             node_id: NodeId(4),
             clock_in_sync: true,
             audio_still_buffered: true,
-            speech_free: true,
-            handling_noise_free: false,
-            in_band_level_over_floor_db: 6.5,
+            speech: WindowContaminationCheck::NotMeasured,
+            handling_noise: WindowContaminationCheck::Detected,
+            in_band_level_over_floor_db: Some(6.5),
         }),
         FieldMessage::DoaBearing(DoaBearing {
             node_id: NodeId(9),

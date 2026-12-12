@@ -14,7 +14,7 @@ use crate::protocol::{FieldMessage, NodeId};
 use super::call_solve::{CallSolveExecution, CallSolveJob};
 use super::clip_budget::IslandClipBudget;
 use super::event_matcher::EventMatcher;
-use super::readiness_selection::{select_clip_nodes, ReadinessCandidate};
+use super::readiness_selection::{readiness_answer_is_usable, select_clip_nodes, ReadinessCandidate};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
 pub use super::call_pipeline_types::*;
@@ -126,12 +126,12 @@ impl CallPipeline {
         };
         let classifier = ReadinessCandidate {
             node_id: call.classifying_node,
-            in_band_level_over_floor_db: f32::INFINITY,
+            in_band_level_over_floor_db: Some(f32::INFINITY),
             position_m: position_of(call.classifying_node),
         };
         let ready: Vec<ReadinessCandidate> = answers
             .values()
-            .filter(|a| a.clock_in_sync && a.audio_still_buffered && a.speech_free && a.handling_noise_free)
+            .filter(|a| readiness_answer_is_usable(a))
             .filter(|a| ctx.engine.share_clock_domain(a.node_id, call.classifying_node))
             .map(|a| ReadinessCandidate {
                 node_id: a.node_id,

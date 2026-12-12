@@ -191,15 +191,20 @@ impl FieldNodeStateMachine {
                 actions
             }
             FieldMessage::ReadinessQuery(query) => {
-                let local = audio.readiness(query.centre_device_sample_index, query.half_window_samples, query.band);
+                let local = audio.readiness(
+                    query.centre_device_sample_index,
+                    query.half_window_samples,
+                    query.band,
+                    &self.config.clip_fetch.readiness_measurement,
+                );
                 self.counters.readiness_answers_sent += 1;
                 vec![self.to_host(FieldMessage::ReadinessAnswer(ReadinessAnswer {
                     query_id: query.query_id,
                     node_id: self.node_id,
                     clock_in_sync: self.clock_in_sync(),
                     audio_still_buffered: local.audio_still_buffered,
-                    speech_free: local.speech_free,
-                    handling_noise_free: local.handling_noise_free,
+                    speech: local.speech,
+                    handling_noise: local.handling_noise,
                     in_band_level_over_floor_db: local.in_band_level_over_floor_db,
                 }))]
             }

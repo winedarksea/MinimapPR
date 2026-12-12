@@ -3,6 +3,7 @@
 //! an exact prefix of the tie winner's log, never interleaved with the
 //! loser's entries, which carry identical `(sequence, term)` pairs.
 
+use crate::protocol::detection_messages::WindowContaminationCheck;
 use crate::protocol::mesh_messages::{EventLogAppend, HostAnnouncement, SessionMemberRecord};
 use crate::protocol::session_messages::NodeDescriptor;
 use crate::protocol::wire_codes::{
@@ -10,7 +11,7 @@ use crate::protocol::wire_codes::{
 };
 use crate::protocol::{FieldMessage, NodeId};
 
-use super::config::MeshConfig;
+use super::config::{ClipReadinessMeasurementConfig, MeshConfig};
 use super::event_log::SessionEventLog;
 use super::node_state_machine::{
     EncodedLocalClip, FieldNodeStateMachine, LocalAudioReadiness, NodeAudioWindowSource, NodeInput,
@@ -25,12 +26,18 @@ const CONTESTED_TERM: u32 = 2;
 pub(super) struct SilentAudio;
 
 impl NodeAudioWindowSource for SilentAudio {
-    fn readiness(&self, _centre: u64, _half_window: u32, _band: FrequencyBandHz) -> LocalAudioReadiness {
+    fn readiness(
+        &self,
+        _centre: u64,
+        _half_window: u32,
+        _band: FrequencyBandHz,
+        _measurement: &ClipReadinessMeasurementConfig,
+    ) -> LocalAudioReadiness {
         LocalAudioReadiness {
             audio_still_buffered: false,
-            speech_free: true,
-            handling_noise_free: true,
-            in_band_level_over_floor_db: 0.0,
+            speech: WindowContaminationCheck::NotMeasured,
+            handling_noise: WindowContaminationCheck::NotMeasured,
+            in_band_level_over_floor_db: None,
         }
     }
 

@@ -2,6 +2,8 @@
 
 use crate::mesh::MeshMilliseconds;
 
+use super::ClipReadinessMeasurementConfig;
+
 /// Readiness query/answer and clip fetch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipFetchConfig {
@@ -10,7 +12,15 @@ pub struct ClipFetchConfig {
     pub readiness_answer_timeout_ms: MeshMilliseconds,
     /// Ranking bonus per metre of separation from already chosen nodes.
     pub spread_bonus_db_per_m: f64,
+    /// Above the contrast saturation, a well-spread phone (up to this cap)
+    /// outranks a louder phone sitting next to one already chosen.
     pub spread_bonus_cap_db: f64,
+    /// In-band contrast above which more contrast no longer ranks higher.
+    /// GCC-PHAT picks are already sharp at ~10 dB; past that a phone's
+    /// position adds more to the fix than its extra loudness.
+    pub readiness_contrast_saturation_db: f64,
+    /// How each node measures its own readiness window.
+    pub readiness_measurement: ClipReadinessMeasurementConfig,
     /// The shared clip spans [call onset − pre, call onset + post] (plus the
     /// island delay margin each side), so the call's leading edge, its
     /// cleanest direct path, is inside. A call with no onset is centred on
@@ -56,7 +66,9 @@ impl Default for ClipFetchConfig {
             readiness_clip_cap: 6,
             readiness_answer_timeout_ms: 1_500,
             spread_bonus_db_per_m: 0.25,
-            spread_bonus_cap_db: 6.0,
+            spread_bonus_cap_db: 8.0,
+            readiness_contrast_saturation_db: 10.0,
+            readiness_measurement: ClipReadinessMeasurementConfig::default(),
             clip_pre_onset_s: 0.25,
             clip_post_onset_s: 1.25,
             inter_node_delay_margin_s: 0.1,
