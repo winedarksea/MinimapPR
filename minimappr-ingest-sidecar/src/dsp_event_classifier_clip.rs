@@ -23,9 +23,12 @@
 //! `classifier_event_clip_min_interval_seconds` of onset time, spent when a
 //! clip is emitted (not at registration, so a clip later dropped for lost
 //! coverage or ledger eviction does not block the next event). Onsets must
-//! advance past every emitted and pending clip, so a render that repeats an
-//! event never clips it twice. Every drop is counted in the detection
-//! funnel's `classifier_clip_drops_by_reason`.
+//! advance past every emitted and pending clip. A render or re-solve of an
+//! event already clipped or pending (same solve window centre) is the same
+//! event, not a drop, and is not counted; every other event solve that gets
+//! no clip is counted in the detection funnel's
+//! `classifier_clip_drops_by_reason` (an earlier-onset event arriving after
+//! a later one as `onset_not_advancing`).
 //!
 //! Impulse family (plan 2A): an impulse solve always gets its clip while the
 //! family is enabled, even with `classifier_event_clip_enabled` off. A single
@@ -123,6 +126,8 @@ struct PendingEventClip {
 struct GateEventClips {
     /// Onset of the last clip actually emitted (the rate limit's anchor).
     last_emitted_onset_ns: Option<i128>,
+    /// Solve window centre (event identity) of that clip.
+    last_emitted_event_window_center_time_ns: Option<i128>,
     /// Pending onsets strictly increase (see `register_event_classifier_clip`).
     pending_oldest_first: VecDeque<PendingEventClip>,
 }
@@ -135,8 +140,20 @@ impl GateEventClips {
             .is_some_and(|last_ns| onset_ns <= last_ns || onset_ns - last_ns < min_interval_ns)
     }
 
-    /// A repeat of an already emitted or pending event, or an onset that
-    /// moved backwards: never registered twice.
+    /// The same event as the newest pending or the last emitted clip (a
+    /// covering render or a fuller re-solve repeats its window centre).
+    fn is_clipped_or_pending_event(&self, event_window_center_time_ns: i128) -> bool {
+        let newest_pending_center_ns = self
+            .pending_oldest_first
+            .back()
+            .map(|pending| pending.event_window_center_time_ns);
+        self.last_emitted_event_window_center_time_ns
+            .into_iter()
+            .chain(newest_pending_center_ns)
+            .any(|center_ns| center_ns == event_window_center_time_ns)
+    }
+
+    /// An onset at or before an emitted or pending clip's: never registered.
     fn onset_already_covered(&self, onset_ns: i128) -> bool {
         let newest_pending_ns = self.pending_oldest_first.back().map(|pending| pending.onset_ns);
         self.last_emitted_onset_ns
@@ -299,7 +316,13 @@ impl DspWorker {
             .gates_by_key
             .entry(gate_key.to_string())
             .or_default();
+        if gate.is_clipped_or_pending_event(payload.localization_window_center_time_ns) {
+            return;
+        }
         if gate.onset_already_covered(onset_ns) {
+            record_detection_funnel(diagnostics.as_ref(), |funnel| {
+                funnel.record_classifier_clip_drop(ClassifierClipDropReason::OnsetNotAdvancing)
+            });
             return;
         }
         // Already inside the interval of an emitted clip: it can never be
@@ -361,10 +384,13 @@ impl DspWorker {
                 pending
             };
             let onset_ns = pending.onset_ns;
+            let event_window_center_time_ns = pending.event_window_center_time_ns;
             if let Some(clip) = self.cut_event_classifier_clip(gate_key, pending) {
                 // Spent only now: a clip dropped above leaves the interval open.
                 if let Some(gate) = self.event_classifier_clips.gates_by_key.get_mut(gate_key) {
                     gate.last_emitted_onset_ns = Some(onset_ns);
+                    gate.last_emitted_event_window_center_time_ns =
+                        Some(event_window_center_time_ns);
                 }
                 return Some(clip);
             }

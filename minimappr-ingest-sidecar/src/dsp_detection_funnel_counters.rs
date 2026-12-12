@@ -176,16 +176,20 @@ pub(crate) enum ClassifierClipDropReason {
     /// An earlier clip of the gate was emitted within
     /// `classifier_event_clip_min_interval_seconds` of this onset.
     RateLimited,
+    /// A different event whose onset is at or before an emitted or pending
+    /// clip's (out-of-order solves); a repeat of the same event is not a drop.
+    OnsetNotAdvancing,
 }
 
 impl ClassifierClipDropReason {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::PendingOverLedgerCapacity,
         Self::SolveLeftLedger,
         Self::ChannelsReordered,
         Self::NoChannelCoverage,
         Self::BufferForgotten,
         Self::RateLimited,
+        Self::OnsetNotAdvancing,
     ];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -196,6 +200,7 @@ impl ClassifierClipDropReason {
             Self::NoChannelCoverage => "no_channel_coverage",
             Self::BufferForgotten => "buffer_forgotten",
             Self::RateLimited => "rate_limited",
+            Self::OnsetNotAdvancing => "onset_not_advancing",
         }
     }
 }

@@ -37,6 +37,7 @@
     "channels_reordered": ["rust"],
     "no_channel_coverage": ["rust"],
     "buffer_forgotten": ["rust"],
-    "rate_limited": ["rust"]
+    "rate_limited": ["rust"],
+    "onset_not_advancing": ["rust"]
   }
 }

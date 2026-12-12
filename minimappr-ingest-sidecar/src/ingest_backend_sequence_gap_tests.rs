@@ -1,6 +1,7 @@
 //! A payload rejected with 503 after admission (raw manifest channel full)
 //! must not advance the firmware sequence high-water mark, so its frames
-//! surface as a gap (packet loss) at the next admitted payload.
+//! surface as a gap (packet loss) at the next admitted payload; a successful
+//! retry later credits it back (`sequence_gap_recovered_count`).
 
 use super::*;
 
@@ -99,4 +100,12 @@ async fn a_payload_rejected_for_a_full_channel_counts_as_a_sequence_gap() {
         health.sequence_gaps.total_gap_count, 1,
         "the rejected sequence 2 is lost"
     );
+    assert_eq!(health.sequence_gaps.sequence_gap_recovered_count, 0);
+
+    // The node retries sequence 2: no longer lost.
+    rx.recv().await.expect("sequence 3 was queued");
+    enqueue(&backend, 2).await.unwrap();
+    let health = backend.health().await.unwrap();
+    assert_eq!(health.sequence_gaps.total_gap_count, 1);
+    assert_eq!(health.sequence_gaps.sequence_gap_recovered_count, 1);
 }

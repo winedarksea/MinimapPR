@@ -1468,12 +1468,42 @@ fn solve_normal_equations(rows: &[[f32; 3]], targets: &[f32]) -> Option<[f32; 3]
     solve_3x3(ata, atb)
 }
 
-/// Pivot tolerance relative to the matrix's largest absolute entry. Equal
-/// to the old absolute `EPSILON` at unit scale (so well-scaled solves are
-/// unchanged), but near-field normal matrices have entries of 1e-5 to 1e-10
-/// (squared 1/c Jacobians), where an absolute 1e-9 rejected well-conditioned
-/// systems or skipped real elimination steps (non-symmetric inverses).
-const RELATIVE_PIVOT_TOLERANCE: f32 = 1e-9;
+/// Pivot tolerance in f32 roundoff units of the matrix's largest absolute
+/// entry. Elimination leaves a few ulps of that scale on an exactly singular
+/// system, so a smaller tolerance accepts roundoff-singular Gram matrices and
+/// returns ~1e12 solutions. Scale-relative because near-field normal matrices
+/// have entries of 1e-5 to 1e-10 (squared 1/c Jacobians), where the old
+/// absolute 1e-9 rejected well-conditioned systems.
+const PIVOT_TOLERANCE_F32_EPSILONS: f32 = 16.0;
+
+/// Infinity-norm condition number of the f32 matrix as given (computed in
+/// f64 from its adjugate, so the estimate itself carries no f32 roundoff).
+/// A pivot test alone misses some roundoff-singular Gram matrices (their
+/// last pivot lands a few dozen ulps up); past `1 / (16 * f32::EPSILON)`
+/// (~5e5) an f32 solve has no reliable digits, so the system is treated as
+/// singular.
+fn infinity_norm_condition_number(matrix: &[[f32; 3]; 3]) -> f64 {
+    let m: [[f64; 3]; 3] = matrix.map(|row| row.map(f64::from));
+    let cofactor = |r0: usize, r1: usize, c0: usize, c1: usize| {
+        m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]
+    };
+    // adjugate[i][j] = cofactor of m[j][i].
+    let adjugate = [
+        [cofactor(1, 2, 1, 2), -cofactor(0, 2, 1, 2), cofactor(0, 1, 1, 2)],
+        [-cofactor(1, 2, 0, 2), cofactor(0, 2, 0, 2), -cofactor(0, 1, 0, 2)],
+        [cofactor(1, 2, 0, 1), -cofactor(0, 2, 0, 1), cofactor(0, 1, 0, 1)],
+    ];
+    let determinant = m[0][0] * adjugate[0][0] + m[0][1] * adjugate[1][0] + m[0][2] * adjugate[2][0];
+    let row_sum_norm = |rows: &[[f64; 3]; 3]| {
+        rows.iter()
+            .map(|row| row.iter().map(|entry| entry.abs()).sum::<f64>())
+            .fold(0.0_f64, f64::max)
+    };
+    if determinant == 0.0 || !determinant.is_finite() {
+        return f64::INFINITY;
+    }
+    row_sum_norm(&m) * row_sum_norm(&adjugate) / determinant.abs()
+}
 
 fn solve_3x3(mut matrix: [[f32; 3]; 3], mut rhs: [f32; 3]) -> Option<[f32; 3]> {
     let matrix_scale = matrix
@@ -1483,7 +1513,11 @@ fn solve_3x3(mut matrix: [[f32; 3]; 3], mut rhs: [f32; 3]) -> Option<[f32; 3]> {
     if !(matrix_scale.is_finite() && matrix_scale > 0.0) {
         return None;
     }
-    let pivot_tolerance = RELATIVE_PIVOT_TOLERANCE * matrix_scale;
+    let pivot_tolerance = PIVOT_TOLERANCE_F32_EPSILONS * f32::EPSILON * matrix_scale;
+    let max_condition_number = 1.0 / f64::from(PIVOT_TOLERANCE_F32_EPSILONS * f32::EPSILON);
+    if infinity_norm_condition_number(&matrix) > max_condition_number {
+        return None;
+    }
     for pivot in 0..3 {
         let mut best_row = pivot;
         let mut best_value = matrix[pivot][pivot].abs();
@@ -1511,7 +1545,9 @@ fn solve_3x3(mut matrix: [[f32; 3]; 3], mut rhs: [f32; 3]) -> Option<[f32; 3]> {
                 continue;
             }
             let factor = matrix[row][pivot];
-            if factor.abs() <= pivot_tolerance {
+            // Exact zero only: skipping a small but real factor would leave
+            // the elimination incomplete (non-symmetric inverses).
+            if factor == 0.0 {
                 continue;
             }
             for col in pivot..3 {

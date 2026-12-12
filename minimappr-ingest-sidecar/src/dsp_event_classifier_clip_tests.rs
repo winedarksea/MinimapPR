@@ -208,7 +208,7 @@ async fn every_event_solve_is_clipped_counted_as_rate_limited_or_still_pending()
         .classifier_event_clip
         .min_interval_seconds = 1.0;
     let diagnostics = Arc::new(crate::diagnostics::IngestDiagnostics::default());
-    let (dispatched, worker) =
+    let (dispatched, mut worker) =
         dispatched_payloads_with_diagnostics(config, Some(diagnostics.clone())).await;
     let trigger_count = dispatched
         .iter()
@@ -218,10 +218,24 @@ async fn every_event_solve_is_clipped_counted_as_rate_limited_or_still_pending()
     let drops = diagnostics.detection_funnel().snapshot().classifier_clip_drops_by_reason;
     let rate_limited = drops.get("rate_limited").copied().unwrap_or(0);
     assert!(rate_limited >= 1, "{drops:?}");
+    let pending_count = worker.event_classifier_clips.pending_clip_count();
     assert_eq!(
-        clip_count + rate_limited + worker.event_classifier_clips.pending_clip_count() as u64,
+        clip_count + rate_limited + pending_count as u64,
         trigger_count,
         "{drops:?}"
+    );
+    // A repeat of the last (emitted or pending) event solve is the same
+    // event: neither a new clip nor a counted drop.
+    let last_trigger = dispatched
+        .iter()
+        .filter(|payload| is_trigger_solve(payload))
+        .last()
+        .unwrap();
+    assert!(worker.event_classifier_clip_for(last_trigger).is_none());
+    assert_eq!(worker.event_classifier_clips.pending_clip_count(), pending_count);
+    assert_eq!(
+        diagnostics.detection_funnel().snapshot().classifier_clip_drops_by_reason,
+        drops
     );
 }
 
@@ -236,6 +250,9 @@ fn the_rate_limit_anchors_on_emitted_clips_only() {
     assert!(!gate.emission_rate_limited(110, 10));
     assert!(gate.onset_already_covered(100));
     assert!(!gate.onset_already_covered(101));
+    gate.last_emitted_event_window_center_time_ns = Some(120);
+    assert!(gate.is_clipped_or_pending_event(120));
+    assert!(!gate.is_clipped_or_pending_event(90), "a different, earlier event");
 }
 
 #[tokio::test]

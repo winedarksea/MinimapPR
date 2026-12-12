@@ -76,3 +76,47 @@ fn singular_and_zero_matrices_are_rejected_at_any_scale() {
     assert!(invert_3x3([[0.0; 3]; 3]).is_none());
     assert!(solve_3x3([[f32::NAN; 3]; 3], [1.0, 0.0, 0.0]).is_none());
 }
+
+/// Deterministic uniform values in [-1, 1).
+struct Lcg(u64);
+
+impl Lcg {
+    fn next_unit(&mut self) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
+    }
+}
+
+/// Gram matrix (A^T A, built in f32) of rows that all lie in one plane:
+/// exactly rank 2, singular only up to f32 roundoff.
+fn roundoff_singular_gram(rng: &mut Lcg, scale: f32) -> [[f32; 3]; 3] {
+    let basis_a = [rng.next_unit(), rng.next_unit(), rng.next_unit()];
+    let basis_b = [rng.next_unit(), rng.next_unit(), rng.next_unit()];
+    let mut gram = [[0.0_f32; 3]; 3];
+    for _ in 0..6 {
+        let (weight_a, weight_b) = (rng.next_unit(), rng.next_unit());
+        let row: [f32; 3] =
+            std::array::from_fn(|axis| (weight_a * basis_a[axis] + weight_b * basis_b[axis]) * scale.sqrt());
+        for out_axis in 0..3 {
+            for in_axis in 0..3 {
+                gram[out_axis][in_axis] += row[out_axis] * row[in_axis];
+            }
+        }
+    }
+    gram
+}
+
+#[test]
+fn roundoff_singular_gram_matrices_are_rejected_at_every_scale() {
+    for scale in [1.0_f32, 1e-4, 1e-8] {
+        let mut rng = Lcg(0x5eed_u64 ^ scale.to_bits() as u64);
+        let trials = 2_000;
+        let accepted = (0..trials)
+            .filter(|_| invert_3x3(roundoff_singular_gram(&mut rng, scale)).is_some())
+            .count();
+        assert_eq!(accepted, 0, "scale {scale}: {accepted} of {trials} accepted");
+    }
+}
