@@ -10,6 +10,10 @@
 //! its window centre with the same span length. The span is fixed when the
 //! call opens (see the merge arm of `on_detection`); the logged call onset
 //! still follows the earliest member anchor.
+//!
+//! A call promoted by faint-call agreement is charged to the route's own
+//! per-island clip budget when it opens (on top of the main budget charged
+//! at clip request); short of it, the call goes back to listed-only.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +24,7 @@ use crate::protocol::FieldMessage;
 use super::super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::super::couple_bearing::reference_seconds_to_ns;
 use super::super::event_matcher::{merge_species, top_label_id, CallWindow, DetectionToMatch, MatchDecision};
+use super::super::clip_budget::IslandClipBudget;
 use super::super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 use super::{island_aperture_m, CallContext, CallPipeline, LocalizedCallRecord, PendingCall, PendingStage, READINESS_RETRY_FRACTION_DIVISOR};
 
@@ -102,8 +107,13 @@ impl CallPipeline {
             onset_reference_s: &onset_reference_s,
             island_delay_s,
         };
-        let decision = self.matcher.decide(&candidate, &ctx.config.matcher);
+        let mut decision = self.matcher.decide(&candidate, &ctx.config.matcher);
         let call_id = decision.call_id();
+        if matches!(decision, MatchDecision::PromotedByAgreement { .. }) && !self.take_agreement_clip_budget(island_id, detection.node_id, ctx, now_ms) {
+            self.matcher.withdraw_agreement(call_id);
+            self.counters.agreed_calls_skipped_for_clip_budget += 1;
+            decision = MatchDecision::MergedInto { call_id };
+        }
         let call = self.matcher.call(call_id).cloned().expect("the matcher just placed the detection in this call");
         let span = clip_span(&call, island_delay_s + config.inter_node_delay_margin_s, ctx);
         let window_end_sample = detection.window_first_device_sample_index as f64 + detection.window_sample_count as f64;
@@ -131,14 +141,37 @@ impl CallPipeline {
                 }
                 Vec::new()
             }
-            MatchDecision::NewCall { .. } | MatchDecision::PromotedToLocalizable { .. } => {
-                if matches!(decision, MatchDecision::PromotedToLocalizable { .. }) {
-                    self.counters.weak_calls_promoted += 1;
+            MatchDecision::NewCall { .. } | MatchDecision::PromotedToLocalizable { .. } | MatchDecision::PromotedByAgreement { .. } => {
+                match decision {
+                    MatchDecision::PromotedToLocalizable { .. } => self.counters.weak_calls_promoted += 1,
+                    MatchDecision::PromotedByAgreement { .. } => self.counters.weak_calls_promoted_by_agreement += 1,
+                    _ => {}
                 }
                 self.open_localizable_call(call_id, island_id, island.tracker_epoch, span, wait_ms, detection, ctx, now_ms)
             }
         };
         DetectionIntake { messages, membership: membership(call_id, Some(island_id), Some(&call)) }
+    }
+
+    /// Charge an agreed call's clips (at most the readiness cap, at most
+    /// every present phone in the detecting phone's clock domain) to the
+    /// agreement route's budget. False when the budget is short.
+    fn take_agreement_clip_budget(&mut self, island_id: u32, detecting_node: crate::protocol::NodeId, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) -> bool {
+        if !ctx.clip_fetch_enabled {
+            return true;
+        }
+        let route = &ctx.config.matcher.faint_call_agreement;
+        let peers_in_domain = ctx.present.iter().filter(|node| **node != detecting_node && ctx.engine.share_clock_domain(**node, detecting_node)).count();
+        let expected_clips = (peers_in_domain + 1).min(ctx.config.clip_fetch.readiness_clip_cap);
+        let budget = self
+            .agreement_budgets
+            .entry(island_id)
+            .or_insert_with(|| IslandClipBudget::new(route.clip_budget_burst, route.clip_budget_refill_per_s, now_ms));
+        if budget.available(now_ms) < expected_clips {
+            return false;
+        }
+        budget.take(expected_clips, now_ms);
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -234,6 +267,10 @@ impl CallPipeline {
         messages
     }
 }
+
+#[cfg(test)]
+#[path = "call_pipeline_intake_tests.rs"]
+mod agreement_tests;
 
 #[cfg(test)]
 mod tests {

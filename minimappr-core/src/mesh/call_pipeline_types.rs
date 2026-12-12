@@ -273,6 +273,10 @@ pub struct CallPipelineCounters {
     /// strong detection promoted to localizable.
     pub weak_calls_listed: u64,
     pub weak_calls_promoted: u64,
+    /// Weak calls made localizable by faint-call agreement, and agreed
+    /// calls left listed-only because the route's clip budget was short.
+    pub weak_calls_promoted_by_agreement: u64,
+    pub agreed_calls_skipped_for_clip_budget: u64,
     /// Detections from a node with no island clock yet, listed alone.
     pub detections_without_island_clock: u64,
     /// Calls held for a round because a clip's clock σ at the call was

@@ -3,7 +3,10 @@
 //! Every detection lands in a call. One at or above the localize-to-track
 //! score makes its call localizable; a call whose members are all weaker is
 //! listed (the host logs its `CallMembership`) but never localized, until a
-//! strong detection joins and promotes it.
+//! strong detection joins and promotes it, or enough distinct phones agree
+//! on it (`FaintCallAgreementConfig`: the faint, long-range call no single
+//! phone is sure of). Agreement only makes the call eligible for a fix; it
+//! never changes the scores the call carries.
 //!
 //! A detection carries its window's call onset (the anchor: the strongest
 //! Stage-1 trigger) and the window's onset list, both on the island clock.
@@ -40,6 +43,8 @@ use std::collections::VecDeque;
 use crate::protocol::wire_codes::SpeciesScore;
 use crate::protocol::NodeId;
 
+use super::config::FaintCallAgreementConfig;
+
 /// Event matcher: which detections form one call, and which localize.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatcherConfig {
@@ -58,6 +63,8 @@ pub struct MatcherConfig {
     /// anchors are the same device sample; this only absorbs the clock
     /// model moving between the two detections.
     pub same_node_anchor_tolerance_s: f64,
+    /// Second route to localization for calls with no strong report.
+    pub faint_call_agreement: FaintCallAgreementConfig,
 }
 
 impl Default for MatcherConfig {
@@ -68,6 +75,7 @@ impl Default for MatcherConfig {
             remembered_window_count: 32,
             onset_match_margin_s: 0.15,
             same_node_anchor_tolerance_s: 0.03,
+            faint_call_agreement: FaintCallAgreementConfig::default(),
         }
     }
 }
@@ -78,6 +86,7 @@ pub struct MatchedDetection {
     pub node_id: NodeId,
     pub centre_reference_s: f64,
     pub top_label_id: Option<u32>,
+    pub top_score: f32,
     pub anchor_reference_s: Option<f64>,
     pub onset_reference_s: Vec<f64>,
 }
@@ -90,8 +99,12 @@ pub struct CallWindow {
     pub half_window_s: f64,
     /// Every detection placed in the call, the opening one first.
     pub members: Vec<MatchedDetection>,
-    /// Some member reached the localize-to-track score.
+    /// Some member reached the localize-to-track score, or the members
+    /// agreed (`localizable_by_agreement`).
     pub localizable: bool,
+    /// Localizable only through faint-call agreement (no strong member when
+    /// it was promoted): the host fetches its clips from the route's budget.
+    pub localizable_by_agreement: bool,
 }
 
 impl CallWindow {
@@ -128,6 +141,9 @@ pub enum MatchDecision {
     SameNodeDuplicateOf { call_id: u64 },
     /// The first strong detection of a call that was only weak: localize now.
     PromotedToLocalizable { call_id: u64 },
+    /// Weak members from enough distinct phones agree on one call: localize
+    /// now, from the agreement route's clip budget.
+    PromotedByAgreement { call_id: u64 },
 }
 
 impl MatchDecision {
@@ -137,7 +153,8 @@ impl MatchDecision {
             | Self::NewUnlocalizableCall { call_id }
             | Self::MergedInto { call_id }
             | Self::SameNodeDuplicateOf { call_id }
-            | Self::PromotedToLocalizable { call_id } => call_id,
+            | Self::PromotedToLocalizable { call_id }
+            | Self::PromotedByAgreement { call_id } => call_id,
         }
     }
 }
@@ -236,6 +253,34 @@ fn rule_distance(window: &CallWindow, detection: &DetectionToMatch<'_>, rule: Ma
     }
 }
 
+/// Faint-call agreement: some top label is reported at or above the floor
+/// by enough distinct phones whose anchors fit in one span of the island
+/// delay plus the margin. Anchorless members never count: without an onset
+/// there is nothing to agree on. A phone's overlapping windows count once.
+fn faint_members_agree(window: &CallWindow, island_delay_s: f64, config: &FaintCallAgreementConfig) -> bool {
+    if !config.enabled || config.minimum_distinct_reporting_nodes == 0 {
+        return false;
+    }
+    let anchor_span_s = island_delay_s + config.onset_compatibility_margin_s;
+    let mut qualifying: Vec<(u32, f64, NodeId)> = window
+        .members
+        .iter()
+        .filter(|member| member.top_score >= config.faint_report_floor_score)
+        .filter_map(|member| Some((member.top_label_id?, member.anchor_reference_s?, member.node_id)))
+        .collect();
+    qualifying.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    qualifying.iter().enumerate().any(|(start, (label, first_anchor_s, _))| {
+        let mut nodes: Vec<NodeId> = qualifying[start..]
+            .iter()
+            .take_while(|(other_label, anchor_s, _)| other_label == label && anchor_s - first_anchor_s <= anchor_span_s)
+            .map(|(_, _, node)| *node)
+            .collect();
+        nodes.sort();
+        nodes.dedup();
+        nodes.len() >= config.minimum_distinct_reporting_nodes
+    })
+}
+
 impl EventMatcher {
     /// The first rule that places the detection, and the closest call it
     /// places it in.
@@ -256,6 +301,7 @@ impl EventMatcher {
             node_id: detection.node_id,
             centre_reference_s: detection.centre_reference_s,
             top_label_id: top_label_id(detection.species_scores),
+            top_score: top_score(detection.species_scores),
             anchor_reference_s: detection.anchor_reference_s,
             onset_reference_s: detection.onset_reference_s.to_vec(),
         };
@@ -273,6 +319,13 @@ impl EventMatcher {
                 window.half_window_s = detection.half_window_s;
                 return MatchDecision::PromotedToLocalizable { call_id };
             }
+            if !window.localizable && faint_members_agree(window, detection.island_delay_s, &config.faint_call_agreement) {
+                // The call's shared window stays where it opened: an agreed
+                // call has anchors, so its clip is onset-centred anyway.
+                window.localizable = true;
+                window.localizable_by_agreement = true;
+                return MatchDecision::PromotedByAgreement { call_id };
+            }
             return match rule {
                 MatchRule::SameNodeAnchor => MatchDecision::SameNodeDuplicateOf { call_id },
                 _ => MatchDecision::MergedInto { call_id },
@@ -286,6 +339,7 @@ impl EventMatcher {
             half_window_s: detection.half_window_s,
             members: vec![matched],
             localizable: strong,
+            localizable_by_agreement: false,
         });
         // At least the call just opened stays remembered: callers read it back.
         while self.remembered.len() > config.remembered_window_count.max(1) {
@@ -303,6 +357,15 @@ impl EventMatcher {
     pub fn allocate_call_id(&mut self) -> u64 {
         self.next_call_id += 1;
         self.next_call_id
+    }
+
+    /// The host had no clip budget for an agreed call: it goes back to
+    /// listed-only, and a later agreeing member may promote it again.
+    pub fn withdraw_agreement(&mut self, call_id: u64) {
+        if let Some(window) = self.remembered.iter_mut().find(|window| window.call_id == call_id && window.localizable_by_agreement) {
+            window.localizable = false;
+            window.localizable_by_agreement = false;
+        }
     }
 
     /// A remembered call (None once it has aged out).

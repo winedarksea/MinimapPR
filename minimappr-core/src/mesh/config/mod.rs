@@ -10,6 +10,7 @@ mod thermal;
 mod classification_rota;
 mod entity;
 mod attribution;
+mod faint_call_agreement;
 
 pub use liveness::*;
 pub use event_log::*;
@@ -20,6 +21,7 @@ pub use thermal::*;
 pub use classification_rota::*;
 pub use entity::*;
 pub use attribution::*;
+pub use faint_call_agreement::*;
 
 use super::couple_bearing::CoupleBearingConfig;
 pub use super::event_matcher::MatcherConfig;

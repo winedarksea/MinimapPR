@@ -33,6 +33,8 @@ pub struct CallPipeline {
     pending: VecDeque<PendingCall>,
     pub matcher: EventMatcher,
     budgets: BTreeMap<u32, IslandClipBudget>,
+    /// Faint-call agreement route's own per-island clip budget.
+    agreement_budgets: BTreeMap<u32, IslandClipBudget>,
     next_message_id: u32,
     pub completed: Vec<LocalizedCallRecord>,
     pub counters: CallPipelineCounters,
