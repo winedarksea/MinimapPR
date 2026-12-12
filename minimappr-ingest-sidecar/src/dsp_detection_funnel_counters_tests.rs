@@ -122,6 +122,23 @@ fn solve_outcome_mirrors_the_render_fallback_reason() {
 }
 
 #[test]
+fn three_point_node_fix_is_usable_and_heard_is_its_own_drop() {
+    let min_confidence = 0.3;
+    assert_eq!(
+        LocalizationDropReason::of_solve_outcome("height_constrained_tdoa", 0.5, min_confidence),
+        None
+    );
+    assert_eq!(
+        LocalizationDropReason::of_solve_outcome("height_constrained_tdoa", 0.1, min_confidence),
+        Some(LocalizationDropReason::LowLocalizationConfidence)
+    );
+    assert_eq!(
+        LocalizationDropReason::of_solve_outcome("height_constrained_tdoa_heard", 0.0, min_confidence),
+        Some(LocalizationDropReason::HeightConstrainedTdoaHeard)
+    );
+}
+
+#[test]
 fn snapshot_counts_each_stage_and_omits_zero_reasons() {
     let counters = DspDetectionFunnelCounters::default();
     assert_eq!(counters.snapshot(), DspDetectionFunnelSnapshot::default());

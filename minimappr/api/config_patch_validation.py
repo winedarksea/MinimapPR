@@ -34,6 +34,7 @@ from minimappr.core.localization_overhaul_config import (
 )
 from minimappr.core.recording_objects_settings_registry import recording_objects_patch_errors
 from minimappr.core.sensor_participation_settings import sensor_participation_patch_errors
+from minimappr.core.height_constrained_localization_settings import height_constrained_patch_errors
 from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
 
 # Secrets are redacted to this placeholder in GET /api/v1/config. A PATCH
@@ -214,6 +215,7 @@ def _cross_field_errors(coerced: dict[str, object], settings: Settings) -> list[
     errors.extend(continuous_classifier_clip_patch_errors(coerced, settings))
     errors.extend(front_end_fidelity_patch_errors(coerced, settings))
     errors.extend(sensor_participation_patch_errors(coerced, settings))
+    errors.extend(height_constrained_patch_errors(coerced, settings))
     hass_enabled = bool(coerced.get("hass_enabled", settings.hass_enabled))
     hass_host = str(coerced.get("hass_mqtt_host", settings.hass_mqtt_host)).strip()
     if hass_enabled and not hass_host:

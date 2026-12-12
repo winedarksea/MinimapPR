@@ -15,6 +15,7 @@ from minimappr.api.classifier_render_clip_contract import (
 )
 from minimappr.api.journal_reader import JournalPayloadHandle
 from minimappr.api.rust_localization_solve_contract import RustLocalizationSolve
+from minimappr.api.rust_manifest_audio_coverage import load_audio_coverage_stats
 from minimappr.api.rust_solve_contract_degradation import parse_rust_localization_solve_or_degrade
 from minimappr.api.rust_manifest_value_coercion import (
     coerce_covariance_matrix,
@@ -67,6 +68,9 @@ class LocalizedClassifierRenderRequest:
     # Absent on un-rebuilt sidecars → None (falls back to the config default range).
     localization_received_level_dbfs: float | None = None
     localization_method: str = "rust_dsp_worker"
+    # Three-point-node outcome record (sidecar ``height_constraint``); also on a
+    # heard outcome, which carries no position.
+    localization_height_constraint: dict[str, Any] | None = None
     source_type: str = "raw_sensor"
     reporting_modality: Literal["localized", "omni"] = "localized"
     time_quality: TimeQuality = TimeQuality.FREE_RUNNING
@@ -203,7 +207,7 @@ def load_localized_render_manifest_bundle(
     coverage_payload = manifest_payload.get("coverage_stats")
     if coverage_payload is None and paired_classifier_manifest_payload is not None:
         coverage_payload = paired_classifier_manifest_payload.get("coverage_stats")
-    audio_quality = _load_audio_coverage_stats(coverage_payload)
+    audio_quality = load_audio_coverage_stats(coverage_payload)
 
     if isinstance(localization_payload, dict) and isinstance(localization_payload.get("position_m"), list):
         localization_fields = sidecar_localization_request_fields(localization_payload)
@@ -226,6 +230,8 @@ def load_localized_render_manifest_bundle(
         }
         reporting_modality = "omni"
 
+    if isinstance(localization_payload, dict) and isinstance(localization_payload.get("height_constraint"), dict):
+        localization_fields["localization_height_constraint"] = localization_payload["height_constraint"]
     cursor_updates = _resolve_cursor_updates(source_handles_payload, journal_streams_dir)
     return LocalizedRenderManifestBundle(
         request=LocalizedClassifierRenderRequest(
@@ -285,46 +291,6 @@ def sidecar_localization_request_fields(localization_payload: dict[str, Any]) ->
         ),
         "localization_received_level_dbfs": optional_finite_float(localization_payload.get("received_level_dbfs")),
     }
-
-
-def _load_audio_coverage_stats(payload: Any) -> AudioCoverageStats | None:
-    if not isinstance(payload, dict):
-        return None
-    per_channel = payload.get("per_channel")
-    if isinstance(per_channel, list):
-        stats = [
-            _audio_coverage_stats_from_mapping(item)
-            for item in per_channel
-            if isinstance(item, dict)
-        ]
-        stats = [item for item in stats if item is not None]
-        if stats:
-            return max(stats, key=lambda item: (item.missing_ratio, item.max_gap_seconds))
-    return _audio_coverage_stats_from_mapping(payload)
-
-
-def _audio_coverage_stats_from_mapping(payload: dict[str, Any]) -> AudioCoverageStats | None:
-    try:
-        sample_count = int(payload.get("sample_count") or 0)
-        covered_samples = int(payload.get("covered_samples") or 0)
-        missing_samples = int(payload.get("missing_samples") or 0)
-        coverage_ratio = float(payload.get("coverage_ratio") or 0.0)
-        missing_ratio = float(payload.get("missing_ratio") or 0.0)
-        max_gap_samples = int(payload.get("max_gap_samples") or 0)
-        max_gap_seconds = float(payload.get("max_gap_seconds") or 0.0)
-    except (TypeError, ValueError):
-        return None
-    return AudioCoverageStats(
-        sample_count=sample_count,
-        covered_samples=covered_samples,
-        missing_samples=missing_samples,
-        coverage_ratio=coverage_ratio,
-        missing_ratio=missing_ratio,
-        max_gap_samples=max_gap_samples,
-        max_gap_seconds=max_gap_seconds,
-        warning=bool(payload.get("warning")),
-        degraded=bool(payload.get("degraded")),
-    )
 
 
 def _load_authoritative_classification(

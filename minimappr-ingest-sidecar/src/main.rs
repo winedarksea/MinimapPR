@@ -35,6 +35,7 @@ mod ingest_backend;
 mod journal_reader;
 mod leases;
 mod localization_coverage_wait;
+mod height_constrained_solve_config;
 mod localization_solve_config;
 mod localization_solve_provenance;
 mod manifests;
