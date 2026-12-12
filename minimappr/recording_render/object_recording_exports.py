@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,7 @@ from minimappr.core.object_recording_config import (
     EXPORT_FORMAT_TRAJECTORIES,
     ThirdOrderMixdownConfig,
 )
+from minimappr.core.source_trajectory import SourceTrajectoryPoint
 from minimappr.export.output_conditioning import ConditionedAmbixResult
 from minimappr.object_render.types import RenderedArtifact, RenderStatus
 from minimappr.recording_render.adm_scene_export import AdmSceneExportConfig, export_scene_to_adm_bwf
@@ -104,9 +105,12 @@ async def export_rendered_scene(
     raw_store_path: Path | None,
     config: ObjectRecordingExportConfig = ObjectRecordingExportConfig(),
     omit_unrequested: bool = False,
+    site_points_by_track_id: Mapping[str, Sequence[SourceTrajectoryPoint]] | None = None,
 ) -> SceneExportOutcome:
     """``omit_unrequested``: a partial re-render leaves formats it did not run out of the outcome
-    (their previous status and manifest entry are kept) instead of reporting them skipped."""
+    (their previous status and manifest entry are kept) instead of reporting them skipped.
+    ``site_points_by_track_id``: the stored site-ENU solves of each live track in the render
+    window; an object linked to a track gets them in its trajectory file."""
     exports_dir.mkdir(parents=True, exist_ok=True)
     paths = export_file_paths(exports_dir, scene.session_id)
     outcome = SceneExportOutcome()
@@ -125,8 +129,14 @@ async def export_rendered_scene(
 
     async def trajectories() -> Path:
         directory = paths[EXPORT_FORMAT_TRAJECTORIES]
+        site_points = site_points_by_track_id or {}
         outcome.trajectory_paths = {
-            obj.source_id: await asyncio.to_thread(write_object_trajectory_file, obj.trajectory, directory)
+            obj.source_id: await asyncio.to_thread(
+                write_object_trajectory_file,
+                obj.trajectory,
+                directory,
+                site_points.get(obj.trajectory.track_id, ()) if obj.trajectory.track_id else (),
+            )
             for obj in scene.objects
         }
         directory.mkdir(parents=True, exist_ok=True)

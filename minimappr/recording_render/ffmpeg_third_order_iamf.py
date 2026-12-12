@@ -12,8 +12,6 @@ Commands follow the Wave 0 probe (ffmpeg 9.0.2):
   unique non-zero ``-streamid``.
 * Every encode/mux is verified with ffprobe; a file that does not report
   ``ambisonic 3`` is deleted and the call raises.
-
-The first-order functions in :mod:`ffmpeg_iamf` are untouched for current callers.
 """
 
 from __future__ import annotations

@@ -200,6 +200,70 @@ async def test_wait_for_ingest_sidecar_ready_terminates_on_timeout(
 
 
 @pytest.mark.asyncio
+async def test_wait_for_ingest_sidecar_ready_stops_child_when_startup_is_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lifespan cancelled mid-wait must not orphan the child: the caller has no handle on it yet."""
+    process = _FakeProcess()
+    monkeypatch.setattr(main, "_probe_ingest_sidecar_ready", lambda *args, **kwargs: False)
+    waiting = asyncio.create_task(
+        main._wait_for_ingest_sidecar_ready(process, port=18081, timeout_seconds=60.0, poll_interval_seconds=0.01)
+    )
+    await asyncio.sleep(0.05)
+    waiting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+
+    assert process.terminate_calls == 1
+    assert process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_wait_for_ingest_sidecar_ready_stops_child_when_probe_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = _FakeProcess()
+
+    def failing_probe(*args, **kwargs) -> bool:
+        raise OSError("probe socket error")
+
+    monkeypatch.setattr(main, "_probe_ingest_sidecar_ready", failing_probe)
+    with pytest.raises(OSError):
+        await main._wait_for_ingest_sidecar_ready(process, port=18081, timeout_seconds=60.0, poll_interval_seconds=0.0)
+
+    assert process.terminate_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_wait_for_ingest_sidecar_ready_kills_process_tree_when_terminate_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from minimappr import ingest_sidecar_runtime
+
+    class _StubbornProcess(_FakeProcess):
+        async def wait(self) -> int:
+            self.wait_calls += 1
+            if self.wait_calls == 1:
+                await asyncio.sleep(3600)  # ignores SIGTERM
+            self.returncode = -9
+            return self.returncode
+
+    process = _StubbornProcess()
+    signals: list[object] = []
+    monkeypatch.setattr(main, "_probe_ingest_sidecar_ready", lambda *args, **kwargs: False)
+    monkeypatch.setattr(ingest_sidecar_runtime, "UNREADY_SIDECAR_TERMINATE_GRACE_SECONDS", 0.01)
+    monkeypatch.setattr(
+        ingest_sidecar_runtime,
+        "_signal_ingest_sidecar_process_tree",
+        lambda proc, sig, *, logger: signals.append(sig),
+    )
+    with pytest.raises(RuntimeError, match="did not become ready"):
+        await main._wait_for_ingest_sidecar_ready(process, port=18081, timeout_seconds=0.0, poll_interval_seconds=0.0)
+
+    assert signals == [ingest_sidecar_runtime.signal.SIGKILL]
+
+
+@pytest.mark.asyncio
 async def test_wait_for_ingest_sidecar_ready_reports_existing_worker_when_port_already_healthy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -448,3 +512,87 @@ async def test_ensure_ingest_stream_consumer_running_stops_consumer_when_runtime
     assert result is False
     assert consumer.stop_calls == 1
     assert not hasattr(state, "ingest_stream_consumer")
+
+
+def test_api_lifespan_stops_launched_sidecar_when_later_startup_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Startup steps between the sidecar launch and the lifespan's try/finally used to leak the child."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", "api")
+    monkeypatch.setenv("MINIMAPPR_INGEST_BACKEND", "python")
+    monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "api.db"))
+    monkeypatch.setenv("MINIMAPPR_SNIPPET_DIR", str(tmp_path / "snippets"))
+    monkeypatch.setenv("MINIMAPPR_LARGE_ARTIFACT_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("MINIMAPPR_FEDERATION_ENABLED", "false")
+    process = _FakeProcess()
+
+    async def fake_launch(settings, *, startup_failure_log_message: str):
+        state = IngestSidecarRuntimeState()
+        state._current_process = process
+        state.status = "running"
+        return state, None
+
+    class _FailingNodeRegistry:
+        def __init__(self, *args, **kwargs) -> None:
+            raise RuntimeError("registry construction failed")
+
+    opened_storages: list = []
+    original_initialize = main._initialize_storage_and_resolve_site_origin
+
+    async def recording_initialize(*args, **kwargs):
+        storage, origin = await original_initialize(*args, **kwargs)
+        opened_storages.append(storage)
+        return storage, origin
+
+    monkeypatch.setattr(main, "_initialize_storage_and_resolve_site_origin", recording_initialize)
+    monkeypatch.setattr(main, "_launch_managed_ingest_sidecar", fake_launch)
+    monkeypatch.setattr(main, "NodeRegistry", _FailingNodeRegistry)
+
+    with pytest.raises(RuntimeError, match="registry construction failed"):
+        with TestClient(main.app):
+            pass
+
+    assert process.terminate_calls == 1
+    assert process.returncode is not None
+    (storage,) = opened_storages
+    assert storage._db is None  # closed, not left for its worker thread to hit a dead loop
+
+
+def test_api_lifespan_closes_storage_when_startup_fails_before_sidecar_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MINIMAPPR_PROCESS_ROLE", "api")
+    monkeypatch.setenv("MINIMAPPR_INGEST_BACKEND", "python")
+    monkeypatch.setenv("MINIMAPPR_DB_PATH", str(tmp_path / "api.db"))
+    monkeypatch.setenv("MINIMAPPR_FEDERATION_ENABLED", "false")
+    opened_storages: list = []
+    original_initialize = main._initialize_storage_and_resolve_site_origin
+    launches: list = []
+
+    async def recording_initialize(*args, **kwargs):
+        storage, origin = await original_initialize(*args, **kwargs)
+        opened_storages.append(storage)
+        return storage, origin
+
+    def failing_effector_manager(*args, **kwargs):
+        raise RuntimeError("effector manager construction failed")
+
+    async def fake_launch(settings, *, startup_failure_log_message: str):
+        launches.append(settings)
+        return IngestSidecarRuntimeState(), None
+
+    monkeypatch.setattr(main, "_initialize_storage_and_resolve_site_origin", recording_initialize)
+    monkeypatch.setattr(main, "_build_effector_manager", failing_effector_manager)
+    monkeypatch.setattr(main, "_launch_managed_ingest_sidecar", fake_launch)
+
+    with pytest.raises(RuntimeError, match="effector manager construction failed"):
+        with TestClient(main.app):
+            pass
+
+    assert launches == []
+    (storage,) = opened_storages
+    assert storage._db is None

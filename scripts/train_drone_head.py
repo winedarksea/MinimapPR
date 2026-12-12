@@ -854,11 +854,12 @@ def main(argv: Iterable[str] | None = None) -> int:
     yamnet_profile = load_audio_processing_configuration(args.audio_processing_config).profile("yamnet")
     yamnet_profile_fingerprint = profile_fingerprint(yamnet_profile)
     embedder = YamnetEmbedder(yamnet_profile)
-    cache = EmbeddingCache(
+    # The cache holds its generation's lock only while embedding; closing it lets other trainers prune.
+    with EmbeddingCache(
         args.cache_dir,
         prep_version=f"{YAMNET_PREPROCESS_VERSION}-{yamnet_profile_fingerprint}",
-    )
-    frames, y, groups, train_only, counts = embed_plan(plan, embedder, cache, labels)
+    ) as cache:
+        frames, y, groups, train_only, counts = embed_plan(plan, embedder, cache, labels)
 
     logger.info("Frames per label: %s", {labels[i]: int((y == i).sum()) for i in range(n_labels)})
 

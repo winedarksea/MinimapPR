@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from minimappr.core.source_trajectory import SourceTrajectoryPoint
+from minimappr.core.source_trajectory_query import trajectory_point_distance_observed
 from minimappr.object_render.types import SourceTrajectory
 
 OBJECT_TRAJECTORY_FILE_KIND = "minimappr_object_trajectory"
@@ -73,6 +74,9 @@ def object_trajectory_document(
                 "vertical_std_m": point.vertical_std_m,
                 "reporting_node_id": point.reporting_node_id,
                 "solve_origin": point.solve_origin,
+                "range_projection_mode": point.range_projection_mode,
+                # A bearing-projected solve sits at a prior range: only its direction is real.
+                "distance_observed": trajectory_point_distance_observed(point),
             }
             for point in site_points
         ],
@@ -122,7 +126,7 @@ def trajectory_csv_rows(documents: Iterable[dict[str, Any]]) -> Iterable[dict[st
                 "azimuth_deg": "",
                 "elevation_deg": "",
                 "distance_m": "",
-                "distance_observed": True,
+                "distance_observed": point["distance_observed"],
                 "x_m": point["x_m"],
                 "y_m": point["y_m"],
                 "z_m": point["z_m"],

@@ -469,6 +469,9 @@ def all_on_gate_failures(all_on_rows: list[dict], baseline_rows: list[dict]) -> 
         failures.append(f"summed individual recall all-on {recall_on:.2f} <= baseline {recall_off:.2f}")
     for row in all_on_rows:
         scene = row["scene"]
+        if row.get("median_position_error_m") is None and row.get("median_bearing_error_deg") is None:
+            # "Error no worse" below skips a None error: a configuration that localized nothing would pass.
+            failures.append(f"{scene}: no surfaced detection has a position (localization unscored)")
         for key in ("label_swap_count", "duplicate_entities", "echo_promotions"):
             if int(row[key]) > 0:
                 failures.append(f"{scene}: {key} = {row[key]}")
