@@ -205,7 +205,8 @@ impl CallPipeline {
             });
             return Vec::new();
         }
-        if self.pending.len() >= ctx.config.matcher.pending_call_capacity {
+        // Calls in a deferred solve still hold clips and a record, so they count.
+        if self.pending_call_count() >= ctx.config.matcher.pending_call_capacity {
             if let Some(dropped) = self.pending.pop_front() {
                 self.counters.calls_dropped_backpressure += 1;
                 self.completed.push(LocalizedCallRecord::abandoned(&dropped, now_ms, "dropped oldest pending call"));
