@@ -124,6 +124,98 @@ rows come from the Python offline trigger model, and the startup count is
 broadband + impulse (`offline_rain_startup_impulse_false_triggers` is the
 impulse-only count); rain FT/h resolves one trigger per 60 s scene (60/h).
 
+## C8: Doppler-tolerant cross-node correlation (research, 2026-12-12) — no-go
+
+Question: does the inter-node Doppler (time-scale) difference decorrelate
+cross-node GCC-PHAT for a fast drone, and does a time-scale-tolerant
+correlation give the sidecar fixes it can track? Offline only; no production
+code changed. Spike: `scripts/spikes/drone_doppler_cross_node_gcc.py` (renders
+the gate scenes, compares production `gcc_phat` with the cross-node front end
+against a time-scale grid, makes 2-D fixes from the passing pairs). Windows:
+0.25 s every 0.5 s (continuous-source family), ch0 of each tetra, 3 node
+pairs, scored against the ground-truth lag; "correct" = within 0.5 ms.
+
+**Physics.** On `fast_close` (25 m/s, 20 m closest approach, 40 m triangle)
+the cross-node lag drifts at up to 0.087 s/s, but only within about ±3 s of
+closest approach (|rate| >= 0.005 in 28 of 153 audible pair-windows). Over a
+0.25 s window that drift smears the lag by up to 22 ms. Elsewhere the drift is
+below 0.003 s/s.
+
+**Time-scale grid** (stretch node a's window about its centre by 1 + rate, rate
+in ±0.08, coarse step 0.004 then fine 0.0005, keep the best peak-to-sidelobe
+quality, and refer the lag back to b's arrival time with x(1 + rate)):
+
+| Scene | Pair-windows | Baseline correct / median quality | Grid correct / median quality |
+|---|---|---|---|
+| fast_close, high Doppler | 28 | 0.07 / 0.51 | **0.86 / 0.65** (median error 0.05 ms) |
+| fast_close, low Doppler | 125 | 0.36 / 0.52 | 0.17 / 0.57 |
+| medium_mid, high Doppler | 80 | 0.05 / 0.52 | 0.34 / 0.58 |
+| medium_mid, low Doppler | 73 | 0.19 / 0.52 | 0.16 / 0.57 |
+| ambient_only, share of pair-windows at quality >= 0.60 / 0.62 / 0.64 | 192 | 0.005 / 0 / 0 | 0.031 / 0.005 / 0 |
+
+Fix proxy (2-D TDOA fix per window from pairs above the quality gate, z held
+at the true altitude, so optimistic): baseline gives **0 fixes** on every
+scene at any gate >= 0.6. With the grid at gate 0.62, `fast_close` gets 12
+fixes, all within the 20 m association radius (median error 0.8 m), 11 of them
+consecutive at the 0.5 s cadence (16.5–24 s). `medium_mid` gets 5 (longest run
+2). The grid raises the chance-level quality from about 0.52 to 0.57–0.61, so a
+grid-selected lag needs its own gate (about 0.62); at 0.60, false peaks get in
+(medium_mid: 4 of 8 fixes off by more than 20 m).
+
+**Live sidecar cross-check** (`fast_close`, sidecar, Wave 2/3 flags on with
+`trigger_noise_floor_relative`, stub classifier): 64 cadence SRP solves and 0
+tracks; 52 position observations, all not tracker-eligible. The cadence
+solves' cross-node ch0 pairs match the offline baseline: confidence
+0.50–0.57 (chance), and wrong by tens of ms on every high-Doppler pair from
+18 to 21.5 s. The solves land inside the triangle, often below ground, with
+`range_boundary` (displayed as bearing only). Event-triggered
+`sustained_narrowband` solves use a 4.15 s window, so the lag drifts by 100 ms
+or more within them; the rate is not constant over that span, so one stretch
+cannot correct it. They lock onto an ambient bed, for example (84, 77) m
+against the bed at (106, 106) m.
+
+**What the Doppler fix cannot reach.** For 8–16 s and 24–33 s (drone 100–300 m
+out, near endfire) the baseline lags lock onto the 72 dB ambient beds: the
+a–b lag at 10 s is −76.9 ms against bed 1's −78 ms. The grid does not help
+there. This is an SNR and interference problem, not a Doppler one, so the
+Wave 3 bar (first visible track within 2 s of the audible onset at 8 s) stays
+out of reach even with a perfect Doppler fix. The fix only covers 16.5–24 s.
+
+**Also tried:** a tonal-line mask (keep bins at least 6 dB above a 200 Hz
+running median on both nodes) was worse than baseline: 0.24 correct against
+0.31, and 0.06 with the grid. Hilbert-envelope correlation (200–6000 Hz) was
+coarse but often right (0.53 within 0.5 ms, 0.71 within 5 ms), but its
+normalised peak (median 0.23) does not separate right lags from wrong ones,
+so it cannot gate a solve.
+
+**Verdict: no-go for this unit.** Doppler explains the failure near closest
+approach, and a time-scale grid recovers it offline. The Go bar (a track on
+`fast_close` on both backends, no new false tracks on bird chorus) cannot be
+reached by changing correlation alone. Design for a follow-up, behind a
+default-off flag:
+
+1. Cross-node front end, both languages (`srp_phat_pair_spectra.rs`
+   `pair_phat_correlation`; `localization.py` cross-node pairs): estimate one
+   rate per node pair on a reference channel pair (coarse-to-fine, about 58
+   GCCs). Apply that rate to every channel pair of the two nodes, not 58 GCCs
+   per channel pair: about 170 extra GCCs per solve for 3 nodes, instead of
+   about 2,800.
+2. The window builder must supply rate_max x window / 2 (about 10 ms) of
+   context outside the window, or the stretched window loses its edges.
+3. A per-front-end quality scale: the max over the grid lifts chance from
+   about 0.52 to about 0.57–0.61. Without that, the existing 0.62 refine gate
+   would admit grid false peaks (0.5 % of ambient pair-windows).
+4. Parity fixture: a synthetic moving source with a known lag ramp, giving the
+   same rate, lag and quality in both languages.
+5. Track start: continuous-source solves have `may_start_track: false`, and
+   the event solves that may start a track (4 s `sustained_narrowband`) are
+   too long for a linear time-scale model. A track needs a short event window
+   (about 0.25–0.5 s) for moving sources, or permission for cadence fixes to
+   start a provisional track.
+6. The far-range ambient capture (8–16 s) needs its own work, for example
+   noise-floor-weighted (ML/SCOT) GCC weights from a running per-node noise
+   spectrum, before the 2 s first-track bar is possible.
+
 ## Results
 
 ### Before / after by wave (final runs 2026-11-29 UTC)
