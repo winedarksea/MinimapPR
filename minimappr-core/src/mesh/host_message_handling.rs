@@ -64,6 +64,8 @@ impl FieldHostStateMachine {
                 if self.membership.apply_heartbeat(&heartbeat).capture_overrun_increased {
                     self.sync.note_clock_invalid(heartbeat.node_id);
                 }
+                // Headroom may have crossed the rota's deal or withdraw threshold.
+                self.refresh_rotas();
                 Vec::new()
             }
             FieldMessage::DetectionEvent(detection) => self.accept_detection(&detection, now_ms),
@@ -110,9 +112,7 @@ impl FieldHostStateMachine {
                         // Re-deal duty now rather than at the next layout
                         // change, so a clump partner covers (or hands back)
                         // this node's windows without a gap.
-                        if self.config.rota.enabled {
-                            self.refresh_rotas();
-                        }
+                        self.refresh_rotas();
                     }
                     _ => {}
                 }

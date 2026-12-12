@@ -73,4 +73,12 @@ impl FieldPhoneClassifierBackend {
     pub fn is_embedding_only(self) -> bool {
         matches!(self, Self::DroneHead)
     }
+
+    /// The run backend whose embeddings an embedding-only backend reads.
+    pub fn embedding_parent(self) -> Option<Self> {
+        match self {
+            Self::DroneHead => Some(Self::Yamnet),
+            Self::Birdnet | Self::Yamnet => None,
+        }
+    }
 }

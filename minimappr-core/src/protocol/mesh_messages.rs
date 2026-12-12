@@ -107,21 +107,29 @@ pub struct ChirpDirectionReport {
     pub azimuth_standard_deviation_deg: f32,
 }
 
-/// Phones within a few metres of each other share classification duty.
+/// Phones within a few metres of each other that can all run one model
+/// share that model's duty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassificationClump {
+    /// The audio model whose duty is shared (its embedding-only chain stages,
+    /// e.g. the drone head on YAMNet, follow it). Every member can run it.
+    pub classifier_model_id: u16,
     /// Duty order: slot k of the rota belongs to `member_node_ids[k % n]`.
     pub member_node_ids: Vec<NodeId>,
 }
 
-/// Host -> island: round-robin classification inside chirp-ranged clumps.
-/// A node classifies a trigger only when `floor(reference_s / slot_s) % n`
-/// is its rank; nodes not in any clump always classify.
+/// Host -> island: round-robin classification inside chirp-ranged clumps,
+/// dealt only while a clump member is warm (empty `clumps` withdraws it).
+/// A node runs a clump's model on a window when some slot within
+/// `slot_boundary_margin_milliseconds` of the window start, on the island
+/// reference clock, is its rank (`floor(reference_s / slot_s) % n`); a
+/// model with no clump containing the node always runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassificationRota {
     pub island_id: u32,
     pub rota_epoch: u32,
     pub slot_duration_milliseconds: u32,
+    pub slot_boundary_margin_milliseconds: u32,
     pub clumps: Vec<ClassificationClump>,
 }
 

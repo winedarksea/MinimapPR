@@ -44,8 +44,9 @@ pub enum FieldStage1Event {
     },
     /// `FieldMeshDevice` only: a 3 s window (48 kHz device samples) is fully
     /// buffered. Fetch it with `classification_window_pcm` and classify it
-    /// when `on_duty` (the host's classification rota; true without one).
-    /// Echo every field except `on_duty` back in `FieldClassificationWindow`.
+    /// when `on_duty` (false: Mic-only, or every model this phone runs is
+    /// covered by a clump partner under the host's rota). Echo every field
+    /// except the two duty fields back in `FieldClassificationWindow`.
     ClassificationWindowReady {
         first_device_sample_index: u64,
         sample_count: u32,
@@ -53,6 +54,9 @@ pub enum FieldStage1Event {
         active_band_low_hz: f32,
         active_band_high_hz: f32,
         on_duty: bool,
+        /// Models (and the chain stages reading them) to skip on this
+        /// window: a clump partner runs them. Empty without a rota.
+        off_duty_classifier_model_ids: Vec<u16>,
         /// v5: the window's call onset (device clock): its strongest Stage-1
         /// trigger, or a hop window's strongest onset; None without one.
         anchor_onset_device_sample_index: Option<u64>,

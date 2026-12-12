@@ -41,6 +41,20 @@ data class FieldClassifierChainPlan(val members: List<FieldClassifierChainMember
         require(members.map { it.memberId }.toSet().size == members.size) { "duplicate chain member in plan: $members" }
     }
 
+    /**
+     * The members to run on one window, in run order: the plan minus the
+     * models a clump partner covers under the host's rota
+     * (`ClassificationWindowReady.offDutyClassifierModelIds`), and minus any
+     * chain stage whose parent is skipped (it reads the parent's embeddings).
+     * Filtered per window, never by replacing the plan, so the worker keeps
+     * off-duty models loaded for the next window they are due.
+     */
+    fun membersOnDuty(offDutyClassifierModelIds: Set<UShort>): List<FieldClassifierChainMemberPlan> {
+        if (offDutyClassifierModelIds.isEmpty()) return members
+        val skippedMemberIds = members.filter { it.classifierModelId in offDutyClassifierModelIds }.map { it.memberId }.toSet()
+        return members.filter { it.memberId !in skippedMemberIds && it.parentMemberId !in skippedMemberIds }
+    }
+
     companion object {
         /** No members: windows are skipped (a joiner before adoption). */
         val EMPTY = FieldClassifierChainPlan(emptyList())

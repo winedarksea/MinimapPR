@@ -54,6 +54,17 @@ class FieldClassifierChainPlanTest {
     }
 
     @Test
+    fun offDutyYamnetSkipsYamnetAndTheHeadReadingItButKeepsBirdnet() {
+        val plan = FieldClassifierChainPlan.fromChainJson(chainWithDroneDetection())
+        assertEquals(plan.members, plan.membersOnDuty(emptySet()))
+        assertEquals(listOf(FieldModelMemberIds.BIRDNET), plan.membersOnDuty(setOf(FieldClassifierModelIds.YAMNET)).map { it.memberId })
+        assertEquals(
+            listOf(FieldModelMemberIds.YAMNET, FieldModelMemberIds.DRONE_HEAD),
+            plan.membersOnDuty(setOf(FieldClassifierModelIds.BIRDNET)).map { it.memberId },
+        )
+    }
+
+    @Test
     fun aDroneHeadWhoseParentIsOffIsNotEnabled() {
         val headOnly = setChainMemberEnabled(defaultFieldPhoneClassifierChainJson(), FieldModelMemberIds.DRONE_HEAD, true)
         assertEquals(listOf(FieldModelMemberIds.BIRDNET), FieldClassifierChainPlan.fromChainJson(headOnly).members.map { it.memberId })
