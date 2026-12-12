@@ -169,6 +169,18 @@ def _gap(base: str, detail: str) -> str:
 
 
 KNOWN_PIPELINE_GAPS: dict[str, str] = {
+    # Resolved 2026-12-12 (passed 3 of 3 full-matrix runs after the C1/C3/C5/C6/C7 round, removed):
+    #   1000m-four_node_spread-ntp_timed-gps
+    #   1000m-planar_point_coplanar-ntp_timed-gps
+    #   1000m-planar_point_coplanar-ntp_timed-hand_measured
+    #   100m-four_node_spread-gps_locked-gps
+    #   100m-four_node_spread-ntp_timed-gps
+    #   100m-planar_point_coplanar-gps_locked-gps
+    #   100m-planar_point_coplanar-gps_locked-hand_measured
+    #   10m-four_node_spread-ntp_timed-hand_measured
+    #   10m-planar_point_coplanar-ntp_timed-gps
+    #   1m-four_node_spread-ntp_timed-gps
+    #   1m-planar_point_coplanar-ntp_timed-gps
     # -- diagonal --
     # "10m-four_node_spread-ntp_timed-gps": see FLAKY_DIAGONAL_CELLS.
     "1000m-four_node_spread-gps_locked-gps": _gap(
@@ -182,40 +194,15 @@ KNOWN_PIPELINE_GAPS: dict[str, str] = {
         "claims RANGE_RESOLVED (0.45 m off, contained) with the cross-node PHAT-beta front end; before M4 it "
         "claimed a 3-D fix on a 0.05 m covariance",
     ),
-    "1m-planar_point_coplanar-ntp_timed-gps": _gap(
-        _COMPACT_PLANAR_POINT_WEAK_CLOCK, "1.74 m off vs stated std [0.20, 0.14, 0.25] m (Mahalanobis^2 47 > 16.3)"
-    ),
-    "1m-four_node_spread-ntp_timed-gps": _gap(
-        _NTP_CROSS_NODE_UNUSABLE, "no stored detection covers the event (twice); earlier 1.5 m off vs stated 0.05 m"
-    ),
-    "10m-planar_point_coplanar-ntp_timed-gps": _gap(
-        _COMPACT_PLANAR_POINT_WEAK_CLOCK, "9.4 m off vs stated std [0.18, 0.13, 0.24] m, claims a 3-D fix"
-    ),
     "10m-four_node_spread-gps_locked-hand_measured": _gap(
         _HAND_MEASURED_SPREAD_RANGE, "2.1 m off, bearing 0.3 deg, bearing-only claim (3 of 3 runs on the M4 head)"
-    ),
-    "10m-four_node_spread-ntp_timed-hand_measured": _gap(
-        _NTP_CROSS_NODE_UNUSABLE, "stored omni (render fallback); oracle guarantees a 3-D fix"
     ),
     # -- planar far field --
     # (The four 1000m-single_planar cells pass since loc/km-range: bearing right
     # and inside the stated uncertainty, after the far-field envelope, bounded
     # radial search and unobservable-range covariance changes.)
-    "100m-planar_point_coplanar-gps_locked-gps": _gap(_PLANAR_FAR_FIELD, "stored omni (low_localization_confidence)"),
-    "100m-planar_point_coplanar-gps_locked-hand_measured": _gap(
-        _PLANAR_FAR_FIELD, "bearing 51 deg wrong vs stated angular std 8 deg (Mahalanobis^2 46 > 13.8)"
-    ),
-    "1000m-planar_point_coplanar-ntp_timed-gps": _gap(
-        _COMPACT_PLANAR_POINT_WEAK_CLOCK, "1001 m off (at the array) vs stated std [1.46, 1.11, 2.66] m, claims a 3-D fix"
-    ),
-    "1000m-planar_point_coplanar-ntp_timed-hand_measured": _gap(
-        _COMPACT_PLANAR_POINT_WEAK_CLOCK, "1001 m off (at the array) vs stated std [2.63, 3.01, 3.14] m, claims a 3-D fix"
-    ),
     # -- spread far field --
-    "100m-four_node_spread-gps_locked-gps": _gap(_SPREAD_FAR_FIELD, "no stored detection covers the event"),
-    "100m-four_node_spread-ntp_timed-gps": _gap(_SPREAD_FAR_FIELD, "stored omni"),
     "100m-four_node_spread-ntp_timed-hand_measured": _gap(_SPREAD_FAR_FIELD, "stored omni"),
-    "1000m-four_node_spread-ntp_timed-gps": _gap(_SPREAD_FAR_FIELD, "stored omni"),
     "1000m-four_node_spread-ntp_timed-hand_measured": _gap(_SPREAD_FAR_FIELD, "stored omni"),
 }
 # Cells that both passed and failed across full-matrix runs (opt-in only):
