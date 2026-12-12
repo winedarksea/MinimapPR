@@ -36,10 +36,9 @@ pub struct ClaimScoringConfig {
     /// `ScoringConfig::coverage_confidence_level` is at most this; wider
     /// spans ground to treetop and says nothing about height.
     pub height_claim_max_half_width_m: f64,
-    /// chi-square(1 dof) quantile at `ScoringConfig::coverage_confidence_level`:
-    /// the per-axis (radial, tangential, vertical) coverage threshold on
-    /// (e·u)² / (uᵀ S u). Its square root is the normal quantile.
-    pub axis_coverage_chi_square_threshold: f64,
+    /// Radial/tangential axes are undefined for a source closer than this
+    /// fraction of the aperture to the centroid (its direction is noise).
+    pub radial_axis_minimum_centroid_distance_aperture_fraction: f64,
 }
 
 impl Default for ClaimScoringConfig {
@@ -52,15 +51,46 @@ impl Default for ClaimScoringConfig {
             collinear_minor_to_major_std_ratio: 0.25,
             height_observable_vertical_to_horizontal_std_ratio: 0.1,
             height_claim_max_half_width_m: 20.0,
-            axis_coverage_chi_square_threshold: 3.841_458_820_694_124,
+            radial_axis_minimum_centroid_distance_aperture_fraction: 1.0e-3,
         }
+    }
+}
+
+/// Two-sided standard-normal quantile at `confidence_level` (0.95 → 1.959964):
+/// the per-axis coverage bound on |e·u| / √(uᵀSu), i.e. √χ²₁(level). Acklam's
+/// rational approximation (relative error < 1.2e-9); the crate has no special
+/// functions dependency.
+pub fn two_sided_normal_quantile(confidence_level: f64) -> f64 {
+    standard_normal_quantile(0.5 * (1.0 + confidence_level))
+}
+
+const ACKLAM_A: [f64; 6] = [-3.969_683_028_665_376e1, 2.209_460_984_245_205e2, -2.759_285_104_469_687e2, 1.383_577_518_672_690e2, -3.066_479_806_614_716e1, 2.506_628_277_459_239];
+const ACKLAM_B: [f64; 5] = [-5.447_609_879_822_406e1, 1.615_858_368_580_409e2, -1.556_989_798_598_866e2, 6.680_131_188_771_972e1, -1.328_068_155_288_572e1];
+const ACKLAM_C: [f64; 6] = [-7.784_894_002_430_293e-3, -3.223_964_580_411_365e-1, -2.400_758_277_161_838, -2.549_732_539_343_734, 4.374_664_141_464_968, 2.938_163_982_698_783];
+const ACKLAM_D: [f64; 4] = [7.784_695_709_041_462e-3, 3.224_671_290_700_398e-1, 2.445_134_137_142_996, 3.754_408_661_907_416];
+const ACKLAM_LOWER_TAIL_BREAK: f64 = 0.024_25;
+
+fn standard_normal_quantile(probability: f64) -> f64 {
+    let polynomial = |coefficients: &[f64], x: f64| coefficients.iter().fold(0.0, |sum, coefficient| sum * x + coefficient);
+    let tail = |p: f64| {
+        let q = (-2.0 * p.ln()).sqrt();
+        polynomial(&ACKLAM_C, q) / (polynomial(&ACKLAM_D, q) * q + 1.0)
+    };
+    if probability < ACKLAM_LOWER_TAIL_BREAK {
+        tail(probability)
+    } else if probability > 1.0 - ACKLAM_LOWER_TAIL_BREAK {
+        -tail(1.0 - probability)
+    } else {
+        let q = probability - 0.5;
+        let r = q * q;
+        polynomial(&ACKLAM_A, r) * q / (polynomial(&ACKLAM_B, r) * r + 1.0)
     }
 }
 
 /// Shape of the measured node layout (what the server knows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum LayoutShape {
-    /// Horizontal spread close to a line: range and the cross-line side are weak.
+    /// Horizontal spread close to a line (or none): range and the cross-line side are weak.
     NearCollinear,
     /// Horizontally 2D, vertically flat: height is not observed.
     Coplanar,
@@ -95,7 +125,9 @@ pub fn layout_spread_std_m(scene: &BakeoffScene) -> (f64, f64, f64) {
 
 pub fn layout_shape(scene: &BakeoffScene, config: &ClaimScoringConfig) -> LayoutShape {
     let (major_std_m, minor_std_m, vertical_std_m) = layout_spread_std_m(scene);
-    if minor_std_m < config.collinear_minor_to_major_std_ratio * major_std_m {
+    // No horizontal spread at all is degenerate: no horizontal geometry, and
+    // no scale against which height spread could count as volumetric.
+    if major_std_m <= 0.0 || minor_std_m < config.collinear_minor_to_major_std_ratio * major_std_m {
         LayoutShape::NearCollinear
     } else if vertical_std_m < config.height_observable_vertical_to_horizontal_std_ratio * major_std_m {
         LayoutShape::Coplanar

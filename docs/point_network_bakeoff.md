@@ -140,10 +140,17 @@ is still published as a bearing ray. Attribution is the same cue rule as above.
 
 | axis | eligible | claim | correct | overclaim |
 |---|---|---|---|---|
-| heard | every call | a trigger whose node/time lies within `heard_attribution_tolerance_s` (0.1 s) of the call's direct-path sounding interval at that node, or any of the candidate's fixes attributed to the call | – | a trigger within the tolerance of no call (rate over triggers) |
-| directed | heard calls | the first attributed fix that is published, or gated only for unobservable range (out-of-range fixes are demoted to omni and claim nothing) | azimuth from the measured layout centroid within `bearing_tolerance_deg` (10°) of the truth's, or horizontal error within the recall gate (sources near the centroid, where azimuth is ill-conditioned) | the bearing is outside both |
+| heard (triggers) | every call | a scene trigger whose node/time lies within `heard_attribution_tolerance_s` (0.1 s) of the call's direct-path sounding interval at that node; the same for every candidate | – | a trigger within the tolerance of no call (rate over triggers) |
+| heard (candidate) | every call | a trigger as above, or one of the candidate's fixes whose cues lie within the same 0.1 s of the call | – | a fix whose cues lie within the tolerance of no call (rate over the candidate's fixes) |
+| directed | calls heard by the candidate | the first attributed fix that passes every reportability gate except range observability: published, or a finite in-range bearing ray (out-of-range and non-finite fixes are demoted to omni and claim nothing, whatever their range mode) | azimuth from the measured layout centroid within `bearing_tolerance_deg` (10°) of the truth's, or horizontal error within the recall gate (sources near the centroid, where azimuth is ill-conditioned) | the bearing is outside both |
 | bounded range | heard calls where range is geometrically observable: ≥ `range_observable_minimum_node_count` (3) nodes, layout not near-collinear, source within `range_observable_max_centroid_distance_aperture_multiple` (1.0) × aperture of the centroid | the first attributed *published* fix (the primary fix, with its clamped covariance) | its stated horizontal 95 % region contains the truth (exactly the primary coverage test) | the region excludes the truth, or no valid covariance |
-| height | heard calls on a volumetric layout (vertical node std ≥ `height_observable_vertical_to_horizontal_std_ratio` (0.1) × major horizontal std) | the published fix's stated vertical 95 % half-width (√χ²₁ × σ_z) is at most `height_claim_max_half_width_m` (20 m, wider spans ground to treetop) | (z error)² / σ_z² ≤ χ²₁(0.95) = 3.841 | outside it, or no valid vertical variance |
+| height | heard calls on a volumetric layout (vertical node std ≥ `height_observable_vertical_to_horizontal_std_ratio` (0.1) × major horizontal std) | the published fix's stated vertical half-width (z_q × σ_z) is at most `height_claim_max_half_width_m` (20 m, wider spans ground to treetop) | \|z error\| / σ_z ≤ z_q | outside it, or no valid vertical variance (a height stated without a region) |
+
+z_q is the two-sided normal quantile at `ScoringConfig::coverage_confidence_level`
+(0.95 → 1.960 = √χ²₁(0.95)), derived in code, not configured separately.
+Attribution for directed / range / height stays the nearest-call cue rule of
+the primary metrics (no tolerance), so those axes score the same fixes the
+primary table does; only "heard" applies the tolerance.
 
 A claim on an ineligible call is still scored correct or overclaimed; it just
 cannot be a miss. Every E8 layout is coplanar (node heights 1.2–1.8 m), so
@@ -152,17 +159,24 @@ a claim the geometry does not support unless it is correct by luck.
 
 **Layout shape** (from the measured positions): near-collinear when the
 minor/major std of the horizontal node positions is below
-`collinear_minor_to_major_std_ratio` (0.25); otherwise volumetric when the
-height test above passes, else coplanar.
+`collinear_minor_to_major_std_ratio` (0.25), or when there is no horizontal
+spread at all (degenerate); otherwise volumetric when the height test above
+passes, else coplanar.
 
 **Per-axis coverage** (for the covariance calibration, C5): for each primary
-published fix with a covariance, the error is projected on three axes:
-radial (horizontal, from the measured layout centroid towards the truth),
-tangential (horizontal, perpendicular to it) and vertical. Each axis is
-covered when (e·u)² / (uᵀSu) ≤ χ²₁(0.95) (`axis_coverage_chi_square_threshold`).
-"Std scale needed" is the 95th percentile of |e·u| / √(uᵀSu) divided by
-1.96: the factor that axis's stated std would need for 95 % coverage. It is
-a diagnostic for which covariance term is short, not a proposed inflation.
+published fix, the error is projected on three axes: radial (horizontal,
+from the measured layout centroid towards the truth), tangential
+(horizontal, perpendicular to it) and vertical. Each axis is covered when
+|e·u| / √(uᵀSu) ≤ z_q. A fix with no covariance, or a non-positive or
+non-finite variance on an axis, counts as *not covering* on that axis (as in
+the primary coverage and the range/height claims). Radial and tangential are
+undefined, and left out of their denominators, for a source within
+`radial_axis_minimum_centroid_distance_aperture_fraction` (0.001) × aperture
+of the centroid; each axis therefore reports its own denominator.
+"Std scale needed" is the coverage-level percentile of |e·u| / √(uᵀSu)
+(no stated variance = unbounded) divided by z_q: the factor that axis's
+stated std would need for nominal coverage. It is a diagnostic for which
+covariance term is short, not a proposed inflation.
 
 ## Decision rule (pre-registered)
 
@@ -393,7 +407,8 @@ coverage 0.777, attribution error 0.373; `historical_pre_km_range` 0.491,
 2026-11-26 figures above before this change, with Wave 2).
 
 Claim axes, held-out, `current_production` (`production_gcc_phat_lsq`;
-eligible / claims, miss rate / overclaim rate):
+eligible / claims, miss rate / overclaim rate; heard by triggers and by the
+candidate agree for production, and neither ever overclaims):
 
 | slice | calls | heard miss | directed | bounded range | height (claims, overclaim) |
 |---|---|---|---|---|---|
@@ -405,14 +420,20 @@ eligible / claims, miss rate / overclaim rate):
 | coplanar layout | 246 | 0.276 | 178 / 155, 0.129 / 0.168 | 178 / 153, 0.140 / 0.222 | 89, 0.416 |
 | near-collinear layout | 19 | 0.368 | 12 / 4, 0.667 / 0.500 | 0 / 4, – / 0.250 | 1, 1.000 |
 
-Heard overclaim is 0 everywhere (no trigger lands away from a call). Onset
-clustering hears more (miss 0.215; its led onsets reach the second caller)
-but overclaims every axis: directed 0.471, bounded range 0.622.
+Under `historical_pre_km_range` only directed differs: 156 claims, miss
+0.179, overclaim 0.160 (its unbounded re-solve sends three bearing rays out of
+range, which now claim no direction). The two-bird heard miss is the trigger
+model: a second caller starting inside the first caller's trigger cooldown
+gets no trigger of its own. Onset clustering hears more (candidate heard miss
+0.215, fix heard overclaim 0.025; its led onsets reach the second caller) but
+overclaims every other axis: directed 0.471, bounded range 0.622, height 0.491.
 
 Per-axis 95 % coverage of the published primary fix, `production_gcc_phat_lsq`
-(std scale needed in brackets: radial / tangential / vertical):
+(the radial, tangential and vertical denominators are equal on every slice
+here: no E8 fix lacks a stated variance and no source sits on the centroid;
+std scale needed as radial / tangential / vertical):
 
-| slice | fixes | radial | tangential | vertical | std scale needed |
+| slice | fixes per axis | radial | tangential | vertical | std scale needed |
 |---|---|---|---|---|---|
 | all (`current_production`) | 157 | 0.796 | 0.841 | 0.669 | 3.05 / 6.77 / 6.26 |
 | all (`historical_pre_km_range`) | 156 | 0.795 | 0.840 | 0.667 | 3.05 / 6.77 / 6.26 |

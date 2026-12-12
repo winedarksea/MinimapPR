@@ -156,12 +156,11 @@ pub fn render_markdown(report: &PointBakeoffReport) -> String {
     }
     let _ = writeln!(text, "\n### Decision (held-out seeds only)\n\n{}", decision_section(&report.decision));
     let _ = writeln!(text, "### Held-out slices\n\n{}", slice_table(&report.held_out_scores));
-    let claims = &report.config.scoring.claims;
     let _ = writeln!(text, "### Claim axes: heard, directed, bounded range, height (held-out)\n\n{}", claim_axes_markdown(&report.held_out_scores, &claim_slice_keys));
     let _ = writeln!(
         text,
         "### Per-axis 95 % coverage of the published fix (held-out)\n\n{}",
-        axis_coverage_markdown(&report.held_out_scores, &claim_slice_keys, claims, report.config.scoring.coverage_confidence_level)
+        axis_coverage_markdown(&report.held_out_scores, &claim_slice_keys, report.config.scoring.coverage_confidence_level)
     );
     let _ = writeln!(text, "### Why solves published nothing (held-out)\n\n{}", failure_reasons(&report.held_out_scores));
     for (seed, message) in &report.failed_seeds {

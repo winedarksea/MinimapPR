@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use crate::bakeoff_candidate_fix::{BakeoffCandidate, CandidateFix, CandidateSolveOutcome};
 use crate::bakeoff_claim_config::{layout_shape, LayoutShape};
-use crate::bakeoff_claim_scoring::{CallClaimScore, HeardScore};
+use crate::bakeoff_claim_scoring::{CandidateClaimScore, HeardScore};
 use crate::bakeoff_config::ScoringConfig;
 use crate::bakeoff_scenes::{horizontal_distance_m, BakeoffEventKind, BakeoffScene, ClockRegime};
 
@@ -57,8 +57,8 @@ pub struct CandidateSceneScore {
     pub solve_wall_times_s: Vec<f64>,
     /// Why solves published nothing (degraded SRP reason, onset summary).
     pub failure_reasons: Vec<String>,
-    /// Indexed by call: the claim axes (`bakeoff_claim_scoring`); empty when not scored.
-    pub claims_by_call: Vec<CallClaimScore>,
+    /// The claim axes (`bakeoff_claim_scoring`); empty when not scored.
+    pub claims: CandidateClaimScore,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +93,11 @@ pub fn nearest_call_for_cue(scene: &BakeoffScene, node: usize, cue_time_s: f64) 
 /// the call's direct-path sounding interval at the cue's node, ties broken
 /// by distance from the call's arrival.
 pub fn attributed_call(scene: &BakeoffScene, fix: &CandidateFix) -> Option<usize> {
+    attributed_call_with_gap(scene, fix).map(|(call, _)| call)
+}
+
+/// `attributed_call` plus the winning cue's gap to the call (s).
+pub fn attributed_call_with_gap(scene: &BakeoffScene, fix: &CandidateFix) -> Option<(usize, f64)> {
     let mut best: Option<(usize, f64, f64)> = None;
     for &(node, cue_time_s) in &fix.attribution_cues {
         if let Some((call, gap_s, onset_distance_s)) = nearest_call_for_cue(scene, node, cue_time_s) {
@@ -101,7 +106,7 @@ pub fn attributed_call(scene: &BakeoffScene, fix: &CandidateFix) -> Option<usize
             }
         }
     }
-    best.map(|(call, _, _)| call)
+    best.map(|(call, gap_s, _)| (call, gap_s))
 }
 
 fn horizontal_mahalanobis_squared(error: [f64; 2], covariance: &[[f64; 3]; 3]) -> Option<f64> {

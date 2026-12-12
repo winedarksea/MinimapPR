@@ -152,7 +152,7 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
     let claim_inputs = ClaimScoringInputs { scene: &scene, heard: &heard, scoring, reportability: &config.reportability, gate_centroid_m: &centroid };
     for (candidate, outcomes) in &pre_gate {
         if let Some(score) = by_candidate.get_mut(candidate) {
-            score.claims_by_call = score_candidate_claims(&claim_inputs, outcomes);
+            score.claims = score_candidate_claims(&claim_inputs, outcomes);
         }
     }
     let score = SceneScore { class: scene_class(&scene, scoring), call_count: scene.calls.len(), by_candidate, heard };
