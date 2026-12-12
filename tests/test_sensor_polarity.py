@@ -126,3 +126,115 @@ def test_fusion_metrics_expose_the_suspected_sensor() -> None:
         node._record_cross_node_pair_stats(SimpleNamespace(intra_array_polarity_checks=checks))
     assert node._metrics.sensors_suspected_inverted_polarity == [INVERTED_SENSOR]
     assert node._metrics.localization_polarity_inverted_pair_count == 24
+
+
+# --- Rust sidecar parity -------------------------------------------------------
+
+
+def test_sidecar_flags_the_same_inverted_sensor_as_python() -> None:
+    """Same windows through the Python solver + monitor and the sidecar's SRP
+    solve + monitor (``sensor-polarity-oracle``): same pair verdicts, same
+    flagged sensor, same counts."""
+    import dataclasses
+    import json
+    import subprocess
+
+    from minimappr.core.localization_band_policy import band_policy_from_config
+    from minimappr.core.sensor_polarity import polarity_check_config_from_settings
+    from tests.rust_sidecar_binary import build_rust_sidecar_binary, cargo_is_available
+
+    if not cargo_is_available():
+        pytest.skip("cargo is required to build the Rust sidecar oracle")
+    settings = Settings()
+    config = dataclasses.replace(polarity_check_config_from_settings(settings), min_decisive_pairs=12)
+    sensor_ids = sorted(SENSOR_POSITIONS)
+    solves = [_plane_wave_windows(seed, frozenset({INVERTED_SENSOR})) for seed in range(8)]
+
+    python_monitor = SensorPolarityMonitor(config)
+    python_ratios: list[dict[frozenset[str], float]] = []
+    for windows in solves:
+        checks = _solve_checks(windows)
+        python_monitor.record(checks)
+        python_ratios.append({frozenset((c.sensor_a, c.sensor_b)): c.negative_to_positive_peak_ratio for c in checks})
+
+    request = {
+        "config": dataclasses.asdict(config),
+        "sample_rate_hz": SAMPLE_RATE_HZ,
+        "sound_speed_mps": SOUND_SPEED_MPS,
+        "interp_factor": settings.gcc_phat_interp_factor,
+        "band_policy": dataclasses.asdict(band_policy_from_config(settings)),
+        "sensor_ids": sensor_ids,
+        "mic_positions_m": [SENSOR_POSITIONS[sensor_id].tolist() for sensor_id in sensor_ids],
+        "solves": [[windows[sensor_id].astype(np.float32).tolist() for sensor_id in sensor_ids] for windows in solves],
+    }
+    completed = subprocess.run(
+        [str(build_rust_sidecar_binary()), "sensor-polarity-oracle"],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rust = json.loads(completed.stdout)
+
+    decisive = config.decisive_lobe_ratio
+
+    def verdict(ratio: float) -> str:
+        return "inverted" if ratio >= decisive else "normal" if ratio <= 1.0 / decisive else "undecided"
+
+    for python_solve, rust_solve in zip(python_ratios, rust["pair_checks"]):
+        rust_solve_ratios = {
+            frozenset((check["sensor_a"], check["sensor_b"])): (
+                float("inf") if check["negative_to_positive_peak_ratio"] is None else check["negative_to_positive_peak_ratio"]
+            )
+            for check in rust_solve
+        }
+        assert set(rust_solve_ratios) == set(python_solve)
+        for pair, python_ratio in python_solve.items():
+            assert verdict(rust_solve_ratios[pair]) == verdict(python_ratio), (pair, rust_solve_ratios[pair], python_ratio)
+    assert rust["snapshot"] == {
+        "sensors_suspected_inverted_polarity": python_monitor.suspected_inverted_sensors(),
+        "localization_polarity_decisive_pair_count": python_monitor.decisive_pair_count,
+        "localization_polarity_inverted_pair_count": python_monitor.inverted_pair_count,
+    }
+    assert python_monitor.suspected_inverted_sensors() == [INVERTED_SENSOR]
+
+
+# --- Operator polarity override ----------------------------------------------
+
+
+def test_polarity_override_validation_and_count_rule() -> None:
+    from pydantic import ValidationError
+
+    from minimappr.core.node_override_application import (
+        applicable_sensor_polarity_override,
+        sensor_polarity_signs_for_frame,
+    )
+    from minimappr.models import NodeOverrides
+
+    for invalid in ([1, 0], [1, 2], [True, -1], [1.0, -1], [], "1,-1"):
+        with pytest.raises(ValidationError):
+            NodeOverrides(sensor_polarity=invalid)
+    override = NodeOverrides(sensor_polarity=[1, -1, 1, 1])
+    assert applicable_sensor_polarity_override(override, 4) == (1, -1, 1, 1)
+    assert applicable_sensor_polarity_override(override, 3) is None
+    assert applicable_sensor_polarity_override(NodeOverrides(sensor_polarity=[1, 1]), 2) is None
+    np.testing.assert_array_equal(sensor_polarity_signs_for_frame("n", override, 4), [1.0, -1.0, 1.0, 1.0])
+    assert sensor_polarity_signs_for_frame("n", override, 2) is None
+
+
+def test_polarity_override_clears_the_python_flag() -> None:
+    """Flipping the flagged mic at ingest gives the solver same-polarity audio."""
+    from minimappr.core.node_override_application import sensor_polarity_signs_for_frame
+    from minimappr.models import NodeOverrides
+
+    sensor_ids = sorted(SENSOR_POSITIONS)
+    signs = sensor_polarity_signs_for_frame(
+        "tetra", NodeOverrides(sensor_polarity=[1, 1, -1, 1]), len(sensor_ids)
+    )
+    monitor = SensorPolarityMonitor(SensorPolarityCheckConfig(min_decisive_pairs=12))
+    for seed in range(8):
+        windows = _plane_wave_windows(seed, frozenset({INVERTED_SENSOR}))
+        frame = np.stack([windows[sensor_id] for sensor_id in sensor_ids]) * signs[:, np.newaxis]
+        monitor.record(_solve_checks(dict(zip(sensor_ids, frame))))
+    assert monitor.suspected_inverted_sensors() == []
+    assert monitor.inverted_pair_count == 0

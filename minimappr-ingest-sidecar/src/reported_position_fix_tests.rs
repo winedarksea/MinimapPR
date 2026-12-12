@@ -458,3 +458,27 @@ fn a_corrupt_section_fix_is_no_fix() {
     assert!(!section.has_fix());
     assert_eq!(effective_reported_fix(&fix, &policy), None);
 }
+
+#[test]
+fn operator_offsets_are_not_derotated_by_the_baked_heading() {
+    // Operator offsets replace the baked ones (Python effective_node_spec):
+    // the override rotation applies to them as entered.
+    let override_orientation = body_to_world_quaternion_wxyz_from_yaw_pitch_roll_deg(30.0, 0.0, 0.0);
+    let mut placement = placement(
+        NodePlacementSource::OperatorOverride,
+        Some(1.0),
+        Some(override_orientation),
+        true,
+    );
+    placement.sensor_offsets_m = Some(vec![[0.05, 0.0, 0.02]]);
+    let mut state = pushed_state(Some(placement)).with_reported_position_fix_policy(
+        ReportedPositionFixPolicy {
+            enabled: true,
+            ..ReportedPositionFixPolicy::default()
+        },
+    );
+    let orientation = placed_orientation(
+        state.resolve_node_placement(NODE_ID, Some(&fix_with_baked_heading(120.5))),
+    );
+    assert_eq!(orientation, Some(override_orientation));
+}

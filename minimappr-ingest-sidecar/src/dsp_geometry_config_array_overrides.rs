@@ -91,3 +91,7 @@ pub(super) fn validate_array_overrides(placement: &NodePlacement) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "dsp_geometry_config_array_overrides_tests.rs"]
+mod dsp_geometry_config_array_overrides_tests;
