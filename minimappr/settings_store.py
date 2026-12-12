@@ -430,6 +430,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_event_span_clock_margin_sigma": float,
     "localization_event_span_max_cross_node_lag_seconds": float,
     "localization_coverage_max_pending_per_buffer": int,
+    "localization_cross_node_clock_margin_sigma": float,
+    "localization_cross_node_clock_margin_max_seconds": float,
     # --- end localization overhaul ---
     # --- use-case plan 0A (core/detector_family_settings.py) ---
     "localization_detector_family_policies": dict,

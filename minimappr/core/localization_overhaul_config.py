@@ -165,6 +165,8 @@ RUST_FORWARDED_LOCALIZATION_SETTING_KEYS: tuple[str, ...] = (
     "localization_event_span_clock_margin_sigma",
     "localization_event_span_max_cross_node_lag_seconds",
     "localization_coverage_max_pending_per_buffer",
+    "localization_cross_node_clock_margin_sigma",
+    "localization_cross_node_clock_margin_max_seconds",
 )
 PYTHON_ONLY_LOCALIZATION_OVERHAUL_SETTING_KEYS: tuple[str, ...] = (
     "sidecar_geometry_push_estimate_move_threshold_m",
@@ -243,7 +245,12 @@ def localization_overhaul_setting_errors(settings) -> list[str]:
     slew_fraction = settings.localization_timeline_drift_slew_fraction
     if not (math.isfinite(slew_fraction) and 0.0 <= slew_fraction <= 1.0):
         errors.append("localization_timeline_drift_slew_fraction must be in [0, 1] (0 disables the slew)")
-    for key in ("localization_coverage_delivery_margin_seconds", "localization_event_span_clock_margin_sigma"):
+    for key in (
+        "localization_coverage_delivery_margin_seconds",
+        "localization_event_span_clock_margin_sigma",
+        "localization_cross_node_clock_margin_sigma",
+        "localization_cross_node_clock_margin_max_seconds",
+    ):
         value = getattr(settings, key)
         if not (math.isfinite(value) and value >= 0.0):
             errors.append(f"{key} must be a finite value >= 0")

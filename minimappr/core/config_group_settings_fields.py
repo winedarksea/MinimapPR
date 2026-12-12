@@ -152,7 +152,6 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "localization_amplitude_prior_max_range_m",
         "localization_amplitude_prior_std_factor",
         "localization_cross_node_tdoa_enabled",
-        "localization_cross_node_max_tau_seconds",
         "localization_cross_node_max_extra_sensors",
         "localization_planar_half_space",
         "localization_single_node_solver",
