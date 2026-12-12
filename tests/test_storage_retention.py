@@ -591,6 +591,7 @@ async def test_policy_cleanup_respects_label_overrides_and_keeps_metadata(tmp_pa
         "snippet_records_cleared": 2,
         "artifact_files_deleted": 1,
         "artifact_rows_deleted": 1,
+        "file_delete_errors": 0,
     }
     assert old_common_snippet.exists() is False
     assert old_rare_snippet.exists() is True

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from minimappr.storage.detection_owned_files import collect_detection_owned_file_paths
+
 REPORTING_WINDOW_UNIQUE_INDEX_NAME = "uq_detections_reporting_window_canonical"
 REPORT_WINDOW_DISCRIMINATOR_JSON_PATH = "$.report_window_discriminator"
 # json_valid guards rows written before feature_summary_json was always valid JSON.
@@ -32,10 +34,16 @@ _REPORTING_KEY_SQL = f"""
 """
 
 
-async def deduplicate_reporting_window_canonicals(db: Any) -> None:
-    """Keep one canonical row per reporting key (localized first, then newest)."""
+async def deduplicate_reporting_window_canonicals(db: Any) -> list[str]:
+    """Keep one canonical row per reporting key (localized first, then newest).
+
+    Returns the files the deleted rows owned (snippets, training examples) for
+    the caller to unlink after commit; deleting the rows alone orphaned them.
+    """
+    await db.execute("DROP TABLE IF EXISTS temp.reporting_window_duplicate_rowids")
     await db.execute(
         f"""
+        CREATE TEMP TABLE reporting_window_duplicate_rowids AS
         WITH ranked AS (
             SELECT
                 rowid,
@@ -50,12 +58,16 @@ async def deduplicate_reporting_window_canonicals(db: Any) -> None:
             WHERE report_window_start_ns IS NOT NULL
               AND report_window_end_ns IS NOT NULL
         )
-        DELETE FROM detections
-        WHERE rowid IN (
-            SELECT rowid FROM ranked WHERE duplicate_rank > 1
-        )
+        SELECT rowid AS duplicate_rowid FROM ranked WHERE duplicate_rank > 1
         """
     )
+    duplicate_selector = "rowid IN (SELECT duplicate_rowid FROM temp.reporting_window_duplicate_rowids)"
+    try:
+        owned_file_paths = await collect_detection_owned_file_paths(db, f"d.{duplicate_selector}", ())
+        await db.execute(f"DELETE FROM detections WHERE {duplicate_selector}")
+    finally:
+        await db.execute("DROP TABLE IF EXISTS temp.reporting_window_duplicate_rowids")
+    return owned_file_paths
 
 
 async def ensure_reporting_window_uniqueness_index(db: Any) -> None:

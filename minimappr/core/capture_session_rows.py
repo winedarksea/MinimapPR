@@ -69,11 +69,27 @@ def capture_session_record_from_row(row: dict) -> CaptureSessionRecord:
     )
 
 
+def _ignore_already_gone(function, path, exc: BaseException) -> None:
+    """``rmtree`` error handler: a concurrent delete is fine, anything else raises."""
+    if isinstance(exc, FileNotFoundError):
+        return
+    raise exc
+
+
+def _remove_tree(path: Path) -> None:
+    # No ignore_errors: callers delete the row only after its files are gone, so
+    # a failure must raise to keep the row (and the path) for a later retry.
+    shutil.rmtree(path, onexc=_ignore_already_gone)
+
+
 def delete_capture_session_rendered_files(row: dict) -> None:
-    """Remove the session work dir and every artifact path the row names."""
+    """Remove the session work dir and every artifact path the row names.
+
+    Raises ``OSError`` when something could not be removed.
+    """
     work_dir = _optional_path(row, "work_dir")
     if work_dir is not None and work_dir.exists():
-        shutil.rmtree(work_dir, ignore_errors=True)
+        _remove_tree(work_dir)
     for column in CAPTURE_SESSION_ARTIFACT_PATH_COLUMNS:
         artifact_path = _optional_path(row, column)
         if artifact_path is not None and artifact_path.exists():
@@ -81,9 +97,12 @@ def delete_capture_session_rendered_files(row: dict) -> None:
 
 
 def delete_capture_session_raw_store(row: dict) -> bool:
-    """Remove the raw write-through store; True when something was deleted."""
+    """Remove the raw write-through store; True when something was deleted.
+
+    Raises ``OSError`` when the store exists but could not be removed.
+    """
     raw_store_path = _optional_path(row, "raw_store_path")
     if raw_store_path is None or not raw_store_path.exists():
         return False
-    shutil.rmtree(raw_store_path, ignore_errors=True)
+    _remove_tree(raw_store_path)
     return True

@@ -31,6 +31,7 @@ from minimappr.core.handoff_spatial_status import (
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.audio_processing.chain import NodePreprocessorFactory
 from minimappr.core.retention import RetentionPolicy
+from minimappr.core.snippet_orphan_sweep import discard_unreferenced_snippet_file
 from minimappr.core.zones import ZoneMatcher
 from minimappr.interfaces import StorageBackend
 from minimappr.models import (
@@ -545,80 +546,97 @@ class DetectionAssembler:
 
         # -- storage persistence -----------------------------------------------
         persists_detection = track_resolution.persists_detection
-        async with storage_batch_ctx():
-            if track is not None and not suppressed_by_zone:
-                await self._storage.upsert_track(track)
+        # The WAV lands before its row; a failed or no-op write must not leave it
+        # behind unreferenced. In update mode the existing row may already point
+        # at this same path (same detection id), and then the file is its audio.
+        snippet_owned_by_existing_row = (
+            existing_detection is not None
+            and snippet_path is not None
+            and existing_detection.get("snippet_path") == snippet_path
+        )
+        detection_row_written = False
+        try:
+            async with storage_batch_ctx():
+                if track is not None and not suppressed_by_zone:
+                    await self._storage.upsert_track(track)
 
-            detection_row_written = persists_detection
-            if persists_detection and persist_mode == "update":
-                # An upgrade whose row vanished (retention) must not insert an
-                # orphan embedding: the FK would fail the whole batch.
-                detection_row_written = await self._storage.update_detection(
-                    detection=detection,
-                    snippet_path=snippet_path,
-                    snippet_expires_ns=snippet_expires_ns,
-                    retention_tier=retention_tier,
-                )
-            elif persists_detection:
-                await self._storage.insert_detection(
-                    detection=detection,
-                    snippet_path=snippet_path,
-                    snippet_expires_ns=snippet_expires_ns,
-                    retention_tier=retention_tier,
-                )
-                await self._storage.insert_ping(
-                    timestamp_ns=detection.timestamp_ns,
-                    ping_type="acoustic",
-                    label=detection.label,
-                    label_id=detection.label_id,
-                    received_level_db=detection.received_level_db,
-                    position_m=detection.position_m,
-                    position_geo=detection.position_geo,
-                    source_detection_id=detection.id,
-                    source_observation_id=(
-                        detection.source_observation_ids[0]
-                        if detection.source_observation_ids
-                        else None
-                    ),
-                    source_track_id=detection.track_id,
-                    retention_tier=retention_tier,
-                    metadata={
-                        "label_category": detection.label_category,
-                        "confidence": detection.label_confidence,
-                        "zone_ids": detection.zone_ids,
-                        "capability_tier": capability_tier,
-                    },
-                )
-            # Embeddings live only as long as a kept snippet (expire with it), and
-            # always describe the snippet's current audio: an upgrade that rewrites
-            # the WAV without a vector clears the previous one.
-            if detection_row_written and snippet_path is not None and compact_embedding is None:
-                if persist_mode == "update":  # a fresh insert has no prior vector
-                    await self._storage.delete_detection_embedding(detection.id)
-            elif detection_row_written and snippet_path is not None:
-                await self._storage.upsert_detection_embedding(
-                    detection_id=detection.id,
-                    embedding=compact_embedding,
-                    modality=str(
-                        classification_features.get(CLASSIFICATION_AUDIO_MODALITY_FEATURE_KEY)
-                        or reporting_modality
-                    ),
-                    created_ns=event_time_ns,
-                )
-            if track is not None and not suppressed_by_zone:
-                await self._storage.insert_track_update(
-                    track=track,
-                    timestamp_ns=event_time_ns,
-                    event_id=detection.event_id,
-                    update_type="detection",
-                    detection_id=detection.id,
-                    observation_ids=all_observation_ids,
-                    metadata={
-                        "gdop": detection.gdop,
-                        "reference_sensor": detection.reference_sensor,
-                        "capability_tier": capability_tier,
-                    },
-                )
+                detection_row_written = persists_detection
+                if persists_detection and persist_mode == "update":
+                    # An upgrade whose row vanished (retention) must not insert an
+                    # orphan embedding: the FK would fail the whole batch.
+                    detection_row_written = await self._storage.update_detection(
+                        detection=detection,
+                        snippet_path=snippet_path,
+                        snippet_expires_ns=snippet_expires_ns,
+                        retention_tier=retention_tier,
+                    )
+                elif persists_detection:
+                    await self._storage.insert_detection(
+                        detection=detection,
+                        snippet_path=snippet_path,
+                        snippet_expires_ns=snippet_expires_ns,
+                        retention_tier=retention_tier,
+                    )
+                    await self._storage.insert_ping(
+                        timestamp_ns=detection.timestamp_ns,
+                        ping_type="acoustic",
+                        label=detection.label,
+                        label_id=detection.label_id,
+                        received_level_db=detection.received_level_db,
+                        position_m=detection.position_m,
+                        position_geo=detection.position_geo,
+                        source_detection_id=detection.id,
+                        source_observation_id=(
+                            detection.source_observation_ids[0]
+                            if detection.source_observation_ids
+                            else None
+                        ),
+                        source_track_id=detection.track_id,
+                        retention_tier=retention_tier,
+                        metadata={
+                            "label_category": detection.label_category,
+                            "confidence": detection.label_confidence,
+                            "zone_ids": detection.zone_ids,
+                            "capability_tier": capability_tier,
+                        },
+                    )
+                # Embeddings live only as long as a kept snippet (expire with it), and
+                # always describe the snippet's current audio: an upgrade that rewrites
+                # the WAV without a vector clears the previous one.
+                if detection_row_written and snippet_path is not None and compact_embedding is None:
+                    if persist_mode == "update":  # a fresh insert has no prior vector
+                        await self._storage.delete_detection_embedding(detection.id)
+                elif detection_row_written and snippet_path is not None:
+                    await self._storage.upsert_detection_embedding(
+                        detection_id=detection.id,
+                        embedding=compact_embedding,
+                        modality=str(
+                            classification_features.get(CLASSIFICATION_AUDIO_MODALITY_FEATURE_KEY)
+                            or reporting_modality
+                        ),
+                        created_ns=event_time_ns,
+                    )
+                if track is not None and not suppressed_by_zone:
+                    await self._storage.insert_track_update(
+                        track=track,
+                        timestamp_ns=event_time_ns,
+                        event_id=detection.event_id,
+                        update_type="detection",
+                        detection_id=detection.id,
+                        observation_ids=all_observation_ids,
+                        metadata={
+                            "gdop": detection.gdop,
+                            "reference_sensor": detection.reference_sensor,
+                            "capability_tier": capability_tier,
+                        },
+                    )
+        except BaseException:
+            if snippet_path is not None and not snippet_owned_by_existing_row:
+                discard_unreferenced_snippet_file(snippet_path)
+            raise
+        if snippet_path is not None and not detection_row_written:
+            # Update of a row retention already removed: nothing references the file.
+            discard_unreferenced_snippet_file(snippet_path)
 
         return AssemblyResult(
             detection=detection,
