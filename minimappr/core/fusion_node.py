@@ -71,6 +71,7 @@ from minimappr.core.fusion_stage_carriers import (  # noqa: F401
     LocalizedCandidate,
 )
 from minimappr.core.cluster_registry import ClusterRegistry
+from minimappr.core.cross_node_timing_trust import restrict_cross_node_excluded_sensor_ids
 from minimappr.core.birdnet_label_categories import correct_persisted_birdnet_species_label_categories
 from minimappr.core.onset_srp_localization_stage import LOCALIZATION_METHOD_NAME as ONSET_SRP_LOCALIZATION_METHOD
 from minimappr.core.onset_srp_localization_stage import OnsetSrpLocalizationStage
@@ -275,6 +276,7 @@ class FusionMetrics:
     # FREE_RUNNING and skewed past trust (core/cross_node_timing_trust.py),
     # from the solve paths and the onset-SRP stage.
     localization_cross_node_pairs_untrusted_clock_excluded_count: int = 0
+    localization_cross_node_pairs_residual_gated_excluded_count: int = 0
     # Inverted-mic check (core/sensor_polarity.py): decisive positive-lobe
     # intra-array pairs, those whose correlation peaked negative, and the
     # sensors whose pairs mostly do.
@@ -629,6 +631,7 @@ class FusionNode:
             measured_timeline_residual_widens_timing=bool(
                 settings.localization_clock_measured_residual_uncertainty_enabled
             ),
+            timeline_residual_gate_excludes_cross_node_pairs=not settings.localization_clock_pair_weighting_enabled,
             reported_position_fix_policy=ReportedPositionFixPolicy.from_settings(settings),
             sensor_level_tracker=self._sensor_level_tracker,
         )
@@ -2076,7 +2079,9 @@ class FusionNode:
             localization_kwargs["sensor_timing_uncertainty_seconds"] = selected_timing_uncertainty_seconds
         if "sensor_node_ids" in localize_parameters:
             localization_kwargs["sensor_node_ids"] = selected_sensor_node_ids
-        selected_cross_node_untrusted_sensor_ids = cross_node_untrusted_sensor_ids.intersection(selected_ids)
+        selected_cross_node_untrusted_sensor_ids = restrict_cross_node_excluded_sensor_ids(
+            cross_node_untrusted_sensor_ids, selected_ids
+        )
         if selected_cross_node_untrusted_sensor_ids and "cross_node_untrusted_sensor_ids" in localize_parameters:
             localization_kwargs["cross_node_untrusted_sensor_ids"] = selected_cross_node_untrusted_sensor_ids
         if "node_position_std_m" in localize_parameters:
@@ -3611,6 +3616,9 @@ class FusionNode:
         untrusted_clock_excluded = getattr(localization, "cross_node_pairs_untrusted_clock_excluded", None)
         if untrusted_clock_excluded is not None:
             self._metrics.localization_cross_node_pairs_untrusted_clock_excluded_count += int(untrusted_clock_excluded)
+        residual_gated_excluded = getattr(localization, "cross_node_pairs_residual_gated_excluded", None)
+        if residual_gated_excluded is not None:
+            self._metrics.localization_cross_node_pairs_residual_gated_excluded_count += int(residual_gated_excluded)
         self._metrics.localization_pairs_coverage_excluded_count += int(
             getattr(localization, "pairs_coverage_excluded", None) or 0
         )

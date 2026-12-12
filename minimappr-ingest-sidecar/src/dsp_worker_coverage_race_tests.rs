@@ -138,6 +138,12 @@ impl RaceHarness {
         self.worker.node_clock_quality.assessment(node_id)
     }
 
+    pub(super) fn set_step_penalty(&mut self, node_id: &str, uncertainty_seconds: Option<f64>) {
+        self.worker
+            .node_clock_quality
+            .set_step_penalty_for_test(node_id, uncertainty_seconds);
+    }
+
     pub(super) async fn deliver(&mut self, node_id: &str, frame_index: usize) {
         self.deliver_with_cluster_positions(node_id, frame_index, two_tetra_cluster_positions())
             .await;

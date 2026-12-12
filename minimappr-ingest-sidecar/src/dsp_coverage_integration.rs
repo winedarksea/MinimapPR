@@ -56,7 +56,8 @@ impl DspWorker {
         poll_tick: bool,
     ) -> Vec<ComputePayload> {
         if poll_tick {
-            self.deferred_localizations.service_all(&self.buffers);
+            self.deferred_localizations
+                .service_all(&self.buffers, &self.node_clock_quality);
         }
         let outcomes = self.deferred_localizations.take_outcomes();
         if !outcomes.is_empty() {

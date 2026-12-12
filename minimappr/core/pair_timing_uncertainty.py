@@ -7,9 +7,10 @@ The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
 ``dsp_solve_pair_admission.rs``) so a site behaves the same on either path:
 
 - node timing uncertainty = the largest of its clock-class default, its
-  reported holdover predicted error and the magnitude of its buffer's measured
-  timeline residual (plan 4G; the sidecar's ``NodeClockAssessment`` takes the
-  same max). A class missing from the configured map,
+  reported holdover predicted error, the magnitude of its buffer's measured
+  timeline residual (plan 4G) and its post-step penalty (C3,
+  ``core/node_clock_trust.py``); the sidecar's ``NodeClockAssessment`` takes
+  the same max. A class missing from the configured map,
   or no reported class, takes ``localization_clock_unknown_uncertainty_seconds``
   (the map replaces the defaults; it does not merge, same as Rust).
 - pair timing uncertainty = 0 for a same-node pair (one clock cancels out),
@@ -23,11 +24,13 @@ The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
   are relative to the same ``sigma_ref`` the solver turns into its covariance,
   the published covariance widens by the timing variance with no extra step.
 
-Only a *measured* timeline residual over the hard limit drops a pair, and only
-the sidecar gates on it; the Python ingest path widens by its measured residual
-but has no such gate. Neither path consults a cluster's declared sync grade:
-uncertainty comes from what each node reports and measures (the sidecar also
-adds a post-step penalty).
+Only a *measured* timeline residual over the hard limit drops a pair (its
+node's cross-node pairs), on both paths (C3: Python marks the evidence
+``cross_node_timeline_residual_gated`` at ingest). With
+``localization_clock_pair_weighting_enabled`` neither path drops it: the
+node's uncertainty includes the residual and its pairs are weighted by it.
+Neither path consults a cluster's declared sync grade: uncertainty comes from
+what each node reports and measures.
 """
 
 from __future__ import annotations
@@ -86,6 +89,13 @@ class NodeClockEvidence:
     # FREE_RUNNING and skewed past trust (``core/cross_node_timing_trust.py``):
     # the node's sensors join no cross-node pair; intra-node pairs are kept.
     cross_node_timing_untrusted: bool = False
+    # C3: residual over the hard limit while clock pair weighting is off:
+    # refused the same way, counted apart.
+    cross_node_timeline_residual_gated: bool = False
+    # C3: post-step uncertainty (s) until the holdoff clears (``core/node_clock_trust.py``).
+    step_penalty_seconds: float | None = None
+    # C3: the windowed residual is over the hard limit (with hysteresis).
+    timeline_residual_over_hard_limit: bool = False
 
 
 def node_clock_evidence_from_frame(
@@ -93,12 +103,18 @@ def node_clock_evidence_from_frame(
     timing_diagnostics: Mapping[str, Any] | None,
     measured_timeline_residual_seconds: float | None = None,
     cross_node_timing_untrusted: bool = False,
+    step_penalty_seconds: float | None = None,
+    timeline_residual_over_hard_limit: bool = False,
+    cross_node_timeline_residual_gated: bool = False,
 ) -> NodeClockEvidence:
     return NodeClockEvidence(
         time_quality=_time_quality_value(time_quality),
         holdover_predicted_error_seconds=holdover_predicted_error_seconds(timing_diagnostics),
         measured_timeline_residual_seconds=measured_timeline_residual_seconds,
         cross_node_timing_untrusted=cross_node_timing_untrusted,
+        step_penalty_seconds=step_penalty_seconds,
+        timeline_residual_over_hard_limit=timeline_residual_over_hard_limit,
+        cross_node_timeline_residual_gated=cross_node_timeline_residual_gated,
     )
 
 
@@ -124,6 +140,8 @@ def node_timing_uncertainty_seconds(evidence: NodeClockEvidence | None, policy: 
         uncertainty_seconds = max(uncertainty_seconds, evidence.holdover_predicted_error_seconds)
     if evidence.measured_timeline_residual_seconds is not None:
         uncertainty_seconds = max(uncertainty_seconds, abs(evidence.measured_timeline_residual_seconds))
+    if evidence.step_penalty_seconds is not None:
+        uncertainty_seconds = max(uncertainty_seconds, evidence.step_penalty_seconds)
     return uncertainty_seconds
 
 
