@@ -80,5 +80,8 @@ def test_builder_lifts_the_cross_node_lag_only_when_cross_node_tdoa_is_on() -> N
     on = build_localizer_from_settings(Settings())
     off = build_localizer_from_settings(Settings(localization_cross_node_tdoa_enabled=False))
     for name in ("gcc_phat", "srp_phat", "music", "esprit"):
-        assert on.algorithms[name].cross_node_search == CrossNodeClockSearchMargin.from_settings(Settings()), name
-        assert off.algorithms[name].cross_node_search is None, name
+        margin = CrossNodeClockSearchMargin.from_settings(Settings())
+        assert on.algorithms[name].cross_node_tdoa_enabled is True, name
+        assert off.algorithms[name].cross_node_tdoa_enabled is False, name
+        assert on.algorithms[name].cross_node_clock_search_margin == margin, name
+        assert off.algorithms[name].cross_node_clock_search_margin == margin, name

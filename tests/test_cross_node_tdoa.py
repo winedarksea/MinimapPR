@@ -26,7 +26,7 @@ def _broadband(seed: int, duration_s: float = 0.4) -> np.ndarray:
     return rng.normal(0.0, 0.3, size=int(duration_s * SAMPLE_RATE_HZ)).astype(np.float32)
 
 
-def _localize(source_m, nodes, *, cross_node_search, sensor_timing_uncertainty_seconds=None):
+def _localize(source_m, nodes, *, cross_node_tdoa_enabled, sensor_timing_uncertainty_seconds=None):
     positions, windows, node_ids = synthesize_multinode_windows(
         _broadband(3),
         SAMPLE_RATE_HZ,
@@ -38,7 +38,7 @@ def _localize(source_m, nodes, *, cross_node_search, sensor_timing_uncertainty_s
     engine = LocalizationEngine(
         max_tau_s=0.02,
         interp_factor=8,
-        cross_node_search=cross_node_search,
+        cross_node_tdoa_enabled=cross_node_tdoa_enabled,
     )
     result = engine.localize(
         positions, windows, SAMPLE_RATE_HZ, 20.0, 0.5,
@@ -82,7 +82,7 @@ def test_cross_node_tau_lift_unclamps_wide_baseline_lag() -> None:
         sensor_node_ids=node_ids,
     )
     clamped = measure_pair_tdoas(**common)
-    lifted = measure_pair_tdoas(**common, cross_node_search=CrossNodeClockSearchMargin())
+    lifted = measure_pair_tdoas(**common, cross_node_tdoa_enabled=True)
 
     clamped_lag = abs(clamped[0].tdoa_seconds)
     lifted_lag = abs(lifted[0].tdoa_seconds)
@@ -97,7 +97,7 @@ def test_two_node_tetra_cluster_localizes_100m_source() -> None:
     cross-node TDOA) to within the cluster's expected accuracy."""
     nodes = {"tetra-a": (0.0, 0.0, 0.0), "tetra-b": (30.0, 0.0, 0.0)}
     source = np.array([80.0, 100.0, 0.0])
-    result, _ = _localize(source, nodes, cross_node_search=CrossNodeClockSearchMargin())
+    result, _ = _localize(source, nodes, cross_node_tdoa_enabled=True)
     err = float(np.linalg.norm(np.asarray(result.position_m) - source))
     assert err < 20.0, f"position error {err:.1f} m"
 
@@ -109,7 +109,7 @@ def test_three_node_cross_node_tdoa_range_error_under_10pct() -> None:
         "tetra-c": (50.0, 60.0, 0.0),
     }
     source = np.array([50.0, 300.0, 0.0])
-    result, centroid = _localize(source, nodes, cross_node_search=CrossNodeClockSearchMargin())
+    result, centroid = _localize(source, nodes, cross_node_tdoa_enabled=True)
     pos = np.asarray(result.position_m, dtype=np.float64)
     true_range = float(np.linalg.norm(source - centroid))
     est_range = float(np.linalg.norm(pos - centroid))
@@ -143,7 +143,7 @@ def test_weak_clock_cross_node_pairs_are_kept_and_down_weighted() -> None:
             },
             gcc_phat_function=gcc_phat,
             sensor_node_ids=node_ids,
-            cross_node_search=CrossNodeClockSearchMargin(),
+            cross_node_tdoa_enabled=True,
         )
 
     def _cross(pairs):
@@ -173,7 +173,7 @@ def test_hand_measured_node_widens_the_ingest_covariance_without_moving_the_fix(
         tetra_node_ids=tuple(nodes),
         sound_speed_mps=SOUND_SPEED_MPS,
     )
-    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_search=CrossNodeClockSearchMargin())
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_tdoa_enabled=True)
 
     def localize(node_position_std_m):
         return engine.localize(
@@ -216,7 +216,8 @@ def test_build_localizer_from_localization_config_carries_cross_node_settings() 
         None,
     )
     assert resolved is not None, "gcc_phat LocalizationEngine not found on dispatcher"
-    assert resolved.cross_node_search == CrossNodeClockSearchMargin()
+    assert resolved.cross_node_tdoa_enabled is True
+    assert resolved.cross_node_clock_search_margin == CrossNodeClockSearchMargin()
     # P9: no clock-class gate exists to carry any more.
     assert not hasattr(resolved, "cross_node_min_sync_weight")
 
@@ -246,7 +247,7 @@ def test_pair_measurement_stats_count_cross_node_activity() -> None:
         sensor_timing_uncertainty_seconds=None,
         gcc_phat_function=gcc_phat,
         sensor_node_ids=node_ids,
-        cross_node_search=CrossNodeClockSearchMargin(),
+        cross_node_tdoa_enabled=True,
         stats=stats,
     )
     assert measurements
@@ -266,7 +267,7 @@ def test_pair_measurement_stats_count_cross_node_activity() -> None:
         sensor_timing_uncertainty_seconds=uncertainty,
         gcc_phat_function=gcc_phat,
         sensor_node_ids=node_ids,
-        cross_node_search=CrossNodeClockSearchMargin(),
+        cross_node_tdoa_enabled=True,
         stats=weak_clock_stats,
     )
     assert weak_clock_stats.cross_node_pairs_measured == stats.cross_node_pairs_measured
@@ -282,7 +283,7 @@ def test_engine_localize_surfaces_cross_node_pair_stats() -> None:
         tetra_node_ids=("node-a", "node-b"),
         sound_speed_mps=SOUND_SPEED_MPS,
     )
-    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_search=CrossNodeClockSearchMargin())
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_tdoa_enabled=True)
     result = engine.localize(
         positions,
         windows,
@@ -312,7 +313,7 @@ def test_localize_2d_is_node_aware() -> None:
     engine = LocalizationEngine(
         max_tau_s=0.002,  # ~0.7 m same-node cap: would clip the 12 m baseline
         interp_factor=8,
-        cross_node_search=CrossNodeClockSearchMargin(),
+        cross_node_tdoa_enabled=True,
     )
     result = engine.localize_2d(
         positions,
@@ -341,7 +342,7 @@ def test_localize_2d_keeps_free_running_cross_node_sensors_with_wider_covariance
         tetra_node_ids=("node-a", "node-b"),
         sound_speed_mps=SOUND_SPEED_MPS,
     )
-    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_search=CrossNodeClockSearchMargin())
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_tdoa_enabled=True)
 
     def _solve(node_b_uncertainty_s: float):
         return engine.localize_2d(
@@ -377,7 +378,7 @@ def test_localize_2d_weak_clock_cross_node_solve_reports_lower_confidence() -> N
         tetra_node_ids=("node-a", "node-b"),
         sound_speed_mps=SOUND_SPEED_MPS,
     )
-    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_search=CrossNodeClockSearchMargin())
+    engine = LocalizationEngine(max_tau_s=0.02, interp_factor=8, cross_node_tdoa_enabled=True)
 
     def _solve(sensor_timing_uncertainty_seconds: dict[str, float] | None):
         return engine.localize_2d(

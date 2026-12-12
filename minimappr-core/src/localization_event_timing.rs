@@ -12,9 +12,12 @@
 //!
 //! - lag = max cross-node distance / c, bounded by `max_cross_node_lag_seconds`
 //!   (memory/latency safety) and by what the sensor buffer can hold. No clock
-//!   margin: GCC-PHAT searches each pair only to `baseline / c`
-//!   (`gcc_phat::pair_max_tau_s`), so audio past that lag cannot move a peak;
-//!   a span margin would cost latency for nothing;
+//!   margin: GCC-PHAT searches a pair to `baseline / c` plus a capped clock
+//!   margin (`pair_search_window`), and the half node-local window the span
+//!   keeps beyond the lag already holds a clock-shifted copy up to that half
+//!   window (40 ms at the 80 ms default: 3 sigma of two NTP clocks). Only a
+//!   weaker clock's larger offset can fall outside, and such a pair is already
+//!   down-weighted; a span margin would cost every event latency;
 //! - span = node-local window grown by the lag beyond half that window on
 //!   each side (centred on the trigger, so a trigger-length event keeps at
 //!   least half of itself inside the span at every sensor);

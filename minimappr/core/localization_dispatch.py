@@ -742,7 +742,11 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
     band_policy = band_policy_from_config(cfg)
     compact_array_guard = CompactArrayGuardSettings.from_config(cfg)
     bearing_observed_obs_floor = float(cfg.localization_obs_factor_bearing_floor)
-    cross_node_search = CrossNodeClockSearchMargin.from_settings(cfg) if cross_node_enabled else None
+    # One cross-node lag policy for every algorithm (core/pair_search_window.py).
+    cross_node_search_kwargs = {
+        "cross_node_tdoa_enabled": cross_node_enabled,
+        "cross_node_clock_search_margin": CrossNodeClockSearchMargin.from_settings(cfg),
+    }
     gcc = LocalizationEngine(
         max_tau_s=cfg.localization_max_tau_seconds,
         interp_factor=cfg.gcc_phat_interp_factor,
@@ -750,7 +754,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
         amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
         far_field_default_range_m=cfg.localization_far_field_default_range_m,
         far_field_max_range_m=cfg.localization_far_field_max_range_m,
-        cross_node_search=cross_node_search,
+        **cross_node_search_kwargs,
         bearing_observed_obs_floor=bearing_observed_obs_floor,
         band_policy=band_policy,
         curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
@@ -774,7 +778,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
-            cross_node_search=cross_node_search,
+            **cross_node_search_kwargs,
         ),
         "music": MusicLocalizer(
             max_tau_s=cfg.localization_max_tau_seconds,
@@ -790,7 +794,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
-            cross_node_search=cross_node_search,
+            **cross_node_search_kwargs,
         ),
         "esprit": EspritLocalizer(
             max_tau_s=cfg.localization_max_tau_seconds,
@@ -804,7 +808,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
-            cross_node_search=cross_node_search,
+            **cross_node_search_kwargs,
         ),
     }
     return LocalizationDispatcher(

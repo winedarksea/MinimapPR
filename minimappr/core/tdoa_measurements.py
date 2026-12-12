@@ -89,7 +89,8 @@ def measure_pair_tdoas(
     sensor_timing_uncertainty_seconds: dict[str, float] | None,
     gcc_phat_function: Callable[..., tuple[float, float]],
     sensor_node_ids: dict[str, str] | None = None,
-    cross_node_search: CrossNodeClockSearchMargin | None = None,
+    cross_node_tdoa_enabled: bool = False,
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = CrossNodeClockSearchMargin(),
     stats: PairMeasurementStats | None = None,
     pair_front_ends: SensorPairFrontEnds | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
@@ -97,11 +98,12 @@ def measure_pair_tdoas(
 ) -> list[PairTdoaMeasurement]:
     """Measure pairwise TDOAs, optionally enabling true cross-node correlation.
 
-    ``cross_node_search`` (Phase 5) lifts the tau search cap for *cross-node*
-    pairs to their own baseline / c plus a clock margin
-    (``core/pair_search_window.py``), so any baseline can be correlated;
-    ``None`` holds them to ``max_tau_s``. Same-node pairs search
-    ``min(max_tau_s, baseline / c + 1 sample)``. ``sensor_timing_uncertainty_seconds`` is
+    ``cross_node_tdoa_enabled`` (Phase 5) lifts the tau search cap for
+    *cross-node* pairs to their own baseline / c plus the clock margin
+    (``cross_node_clock_search_margin``, ``core/pair_search_window.py``), so
+    any baseline can be correlated; off, they are held to ``max_tau_s``. The
+    margin applies whether or not the lift is on, as in the sidecar (sigma 0
+    disables it). Same-node pairs search ``min(max_tau_s, baseline / c + 1 sample)``. ``sensor_timing_uncertainty_seconds`` is
     each sensor's node clock uncertainty (``core/pair_timing_uncertainty.py``):
     every cross-node pair is kept and inverse-variance weighted by it, never
     rejected by clock class. Node position accuracy never enters the weights
@@ -205,9 +207,9 @@ def measure_pair_tdoas(
             sound_speed_mps=sound_speed_mps,
             sample_rate_hz=sample_rate_hz,
             pair_clock_uncertainty_seconds=timing_uncertainty_s,
-            clock_margin=None if same_node else cross_node_search,
+            clock_margin=None if same_node else cross_node_clock_search_margin,
         )
-        if not same_node and cross_node_search is not None:
+        if not same_node and cross_node_tdoa_enabled:
             effective_max_tau_s = pair_window_max_tau_s
         else:
             effective_max_tau_s = min(max_tau_s, pair_window_max_tau_s)

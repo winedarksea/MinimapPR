@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -258,10 +258,12 @@ class LocalizationEngine:
     far_field_default_range_m: float = 50.0
     # Bounds the radial range search (radial_range_refinement.py); None = unbounded.
     far_field_max_range_m: float | None = None
-    # Phase 5: cross-node TDOA. When set, cross-node pairs search their own
-    # baseline / c plus this clock margin, past the same-node max_tau_s.
-    # None → tier-c disabled (cross-node pairs held to max_tau_s).
-    cross_node_search: CrossNodeClockSearchMargin | None = None
+    # Phase 5: cross-node TDOA. On, cross-node pairs search their own
+    # baseline / c (plus the clock margin) past the same-node max_tau_s; off,
+    # they are held to max_tau_s (tier-c disabled). The margin itself applies
+    # either way, as in the sidecar, which has no such flag; sigma 0 disables it.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
     # obs_factor floor for bearing-observed solves (see cartesian_tdoa.py
     # BEARING_OBSERVED_OBS_FACTOR_FLOOR). 0.0 = legacy confidence crushing.
     bearing_observed_obs_floor: float = 1.0
@@ -345,7 +347,8 @@ class LocalizationEngine:
             sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
             gcc_phat_function=gcc_phat,
             sensor_node_ids=sensor_node_ids,
-            cross_node_search=self.cross_node_search,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             stats=pair_stats,
             pair_front_ends=pair_front_ends,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
@@ -527,11 +530,11 @@ class LocalizationEngine:
                 sensor_node_ids=sensor_node_ids,
                 sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
             )
-            # Every pair searches no wider than its own baseline / c + 1 sample
-            # (mirrors measure_pair_tdoas and Rust `pair_max_tau_s`). Without
+            # Every pair searches its own baseline / c + 1 sample, plus its
+            # clocks' margin when it spans two nodes (core/pair_search_window.py;
+            # mirrors measure_pair_tdoas and Rust `pair_max_tau_s`). Without
             # this a 5 cm same-node pair searched the ±20 ms global ceiling and
-            # reported physically impossible 0.2–19 ms TDOAs live. A cross-node
-            # pair also searches its clocks' margin (core/pair_search_window.py).
+            # reported physically impossible 0.2–19 ms TDOAs live.
             pair_window_max_tau_s = pair_search_max_tau_seconds(
                 baseline_m=float(
                     np.linalg.norm(
@@ -541,9 +544,9 @@ class LocalizationEngine:
                 sound_speed_mps=speed_of_sound_mps(temperature_c, humidity_fraction),
                 sample_rate_hz=sample_rate_hz,
                 pair_clock_uncertainty_seconds=timing_uncertainty_s,
-                clock_margin=self.cross_node_search if is_cross_node else None,
+                clock_margin=self.cross_node_clock_search_margin if is_cross_node else None,
             )
-            if is_cross_node and self.cross_node_search is not None:
+            if is_cross_node and self.cross_node_tdoa_enabled:
                 effective_max_tau_s = pair_window_max_tau_s
             else:
                 effective_max_tau_s = min(self.max_tau_s, pair_window_max_tau_s)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
@@ -96,7 +96,8 @@ def _localize_cartesian(
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
     sensor_pair_coverage: SensorPairCoverage | None = None,
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR,
-    cross_node_search: CrossNodeClockSearchMargin | None = None,
+    cross_node_tdoa_enabled: bool = False,
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = CrossNodeClockSearchMargin(),
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -148,7 +149,8 @@ def _localize_cartesian(
         sensor_timing_uncertainty_seconds=sensor_timing_uncertainty_seconds,
         gcc_phat_function=gcc_phat,
         sensor_node_ids=sensor_node_ids,
-        cross_node_search=cross_node_search,
+        cross_node_tdoa_enabled=cross_node_tdoa_enabled,
+        cross_node_clock_search_margin=cross_node_clock_search_margin,
         pair_front_ends=pair_front_ends,
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         stats=pair_stats,
@@ -247,12 +249,13 @@ class SRPPhatLocalizer:
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
-    # Widens a cross-node pair's lag search to baseline / c plus its clock
-    # margin (core/pair_search_window.py), as the GCC engine and the sidecar
-    # do. None holds cross-node pairs to `max_tau_s` (20 ms = 6.9 m of path),
-    # which aliased every pair of an 80 m triangle onto a wrong lag: ladder
-    # howls solved 18-171 deg off.
-    cross_node_search: CrossNodeClockSearchMargin | None = None
+    # Cross-node pairs search to baseline / c plus the clock margin
+    # (core/pair_search_window.py), as the GCC engine and the sidecar do.
+    # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
+    # every pair of an 80 m triangle onto a wrong lag: ladder howls solved
+    # 18-171 deg off.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
 
     def localize(
         self,
@@ -286,7 +289,8 @@ class SRPPhatLocalizer:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
-            cross_node_search=self.cross_node_search,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
         )
 
@@ -310,12 +314,13 @@ class MusicLocalizer:
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
-    # Widens a cross-node pair's lag search to baseline / c plus its clock
-    # margin (core/pair_search_window.py), as the GCC engine and the sidecar
-    # do. None holds cross-node pairs to `max_tau_s` (20 ms = 6.9 m of path),
-    # which aliased every pair of an 80 m triangle onto a wrong lag: ladder
-    # howls solved 18-171 deg off.
-    cross_node_search: CrossNodeClockSearchMargin | None = None
+    # Cross-node pairs search to baseline / c plus the clock margin
+    # (core/pair_search_window.py), as the GCC engine and the sidecar do.
+    # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
+    # every pair of an 80 m triangle onto a wrong lag: ladder howls solved
+    # 18-171 deg off.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
 
     def localize(
         self,
@@ -370,7 +375,8 @@ class MusicLocalizer:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
-            cross_node_search=self.cross_node_search,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
         )
 
@@ -391,12 +397,13 @@ class EspritLocalizer:
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
-    # Widens a cross-node pair's lag search to baseline / c plus its clock
-    # margin (core/pair_search_window.py), as the GCC engine and the sidecar
-    # do. None holds cross-node pairs to `max_tau_s` (20 ms = 6.9 m of path),
-    # which aliased every pair of an 80 m triangle onto a wrong lag: ladder
-    # howls solved 18-171 deg off.
-    cross_node_search: CrossNodeClockSearchMargin | None = None
+    # Cross-node pairs search to baseline / c plus the clock margin
+    # (core/pair_search_window.py), as the GCC engine and the sidecar do.
+    # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
+    # every pair of an 80 m triangle onto a wrong lag: ladder howls solved
+    # 18-171 deg off.
+    cross_node_tdoa_enabled: bool = False
+    cross_node_clock_search_margin: CrossNodeClockSearchMargin = field(default_factory=CrossNodeClockSearchMargin)
 
     def localize(
         self,
@@ -448,6 +455,7 @@ class EspritLocalizer:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
-            cross_node_search=self.cross_node_search,
+            cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
+            cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
         )
