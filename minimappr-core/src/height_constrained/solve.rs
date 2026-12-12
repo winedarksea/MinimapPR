@@ -110,14 +110,48 @@ pub enum HeightConstrainedInputError {
     DegeneratePair,
     CoincidentNodes,
     NoiseCovarianceNotPositiveDefinite,
+    /// A position, std, variance or measurement is NaN/inf (or a std/variance
+    /// is negative): `f64::max` would silently drop a NaN.
+    NonFiniteInput,
+    /// `source_z_min_m > source_z_max_m` (or a non-finite band).
+    InvalidHeightBand,
+    /// A node's surveyed position std or clock 1-sigma is not stated.
+    MissingUncertainty,
+    /// The three pair clock uncertainties imply a negative node variance.
+    InconsistentPairClockUncertainty,
 }
 
-fn validate_inputs(sensors: &[PointNodeSensor], pairs: &[PointNodePairTdoa], sound_speed_mps: f64) -> Result<(), HeightConstrainedInputError> {
+fn finite_nonnegative(value: f64) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+fn validate_inputs(
+    sensors: &[PointNodeSensor],
+    pairs: &[PointNodePairTdoa],
+    sound_speed_mps: f64,
+    config: &HeightConstrainedSolverConfig,
+) -> Result<(), HeightConstrainedInputError> {
     if sensors.len() != REQUIRED_POINT_NODE_COUNT {
         return Err(HeightConstrainedInputError::WrongNodeCount);
     }
-    if !(sound_speed_mps > 0.0) {
+    if !(sound_speed_mps.is_finite() && sound_speed_mps > 0.0) {
         return Err(HeightConstrainedInputError::NonPositiveSoundSpeed);
+    }
+    if !(config.source_z_min_m.is_finite() && config.source_z_max_m.is_finite())
+        || config.source_z_min_m > config.source_z_max_m
+    {
+        return Err(HeightConstrainedInputError::InvalidHeightBand);
+    }
+    let sensors_finite = sensors.iter().all(|sensor| {
+        sensor.position_m.iter().all(|axis| axis.is_finite())
+            && finite_nonnegative(sensor.position_std_m)
+            && finite_nonnegative(sensor.clock_offset_variance_s2)
+    });
+    let pairs_finite = pairs
+        .iter()
+        .all(|pair| pair.measurement_std_s.is_finite() && pair.measurement_std_s > 0.0);
+    if !(sensors_finite && pairs_finite) {
+        return Err(HeightConstrainedInputError::NonFiniteInput);
     }
     let mut touched = [false; REQUIRED_POINT_NODE_COUNT];
     for pair in pairs {
@@ -201,7 +235,7 @@ pub fn solve_height_constrained_horizontal(
     sound_speed_mps: f64,
     config: &HeightConstrainedSolverConfig,
 ) -> Result<HeightConstrainedHorizontalOutcome, HeightConstrainedInputError> {
-    validate_inputs(sensors, pairs, sound_speed_mps)?;
+    validate_inputs(sensors, pairs, sound_speed_mps, config)?;
     let centroid_xy_m = [
         (sensors[0].position_m[0] + sensors[1].position_m[0] + sensors[2].position_m[0]) / 3.0,
         (sensors[0].position_m[1] + sensors[1].position_m[1] + sensors[2].position_m[1]) / 3.0,
@@ -270,7 +304,8 @@ pub fn solve_height_constrained_horizontal(
     }
     let (radial_std_m, tangential_std_m) = polar_stds_m(covariance, azimuth_rad);
     let mut alternatives: Vec<PlaneSolve> = others
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|solve| {
             mahalanobis_squared([solve.xy_m[0] - primary.xy_m[0], solve.xy_m[1] - primary.xy_m[1]], covariance) > config.distinct_alternative_chi2
         })
@@ -308,7 +343,8 @@ pub fn solve_height_constrained_horizontal(
     } else {
         HorizontalOutcomeReason::RadialUnbounded
     };
-    let bearings_agree = alternatives.iter().all(|solve| {
+    // Every survivor, distinct or not, plus the far fit (see Python).
+    let bearings_agree = others.iter().chain(far_fit.iter()).all(|solve| {
         let alternative_azimuth = (solve.xy_m[1] - centroid_xy_m[1]).atan2(solve.xy_m[0] - centroid_xy_m[0]);
         wrapped_angle_difference_rad(alternative_azimuth, azimuth_rad) <= config.max_bearing_std_rad
     });

@@ -7,6 +7,7 @@ Scene scores come from ``height_constrained_scenes.py``; the oracle checks use
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,6 +18,7 @@ from height_constrained_scenes import (
     SCENES,
     SENSOR_IDS,
     SOUND_SPEED_MPS,
+    TRIANGLE_NODES_M,
     draw_trial,
     score_scene,
     solver_config,
@@ -40,6 +42,7 @@ from minimappr.core.height_constrained_localization_settings import (
 )
 from minimappr.core.localized_render_localization import python_cartesian_estimate_from_rust_tdoas
 from minimappr.core.range_projection import RANGE_BEARING_PROJECTED, RANGE_REFINED
+from minimappr.models import DetectionEvent
 from minimappr.sim.replay_gate_config import TierScoringConfig
 from range_observability_oracle import ObservabilityOracleConfig, OracleNode, PassClass, assess_observability
 
@@ -185,14 +188,20 @@ def test_result_publishes_height_assumption_and_feature_record() -> None:
     # Vertical variance is the band's uniform variance, not a solver artefact.
     assert result.position_covariance_m2[2][2] == pytest.approx(100.0 / 12.0)
     record = height_constrained_feature_record(outcome)
-    assert record["outcome"] == "horizontal_position" and record["height_reference"] == "site_frame_z"
-    assert (record["source_z_min_m"], record["source_z_max_m"]) == (0.0, 10.0)
+    assert record["outcome"] == "horizontal_position" and record["height_assumption"]["reference"] == "site_frame_z"
+    assert (record["height_assumption"]["source_z_min_m"], record["height_assumption"]["source_z_max_m"]) == (0.0, 10.0)
 
 
 def _handoff_host(enabled: bool) -> SimpleNamespace:
     settings = Settings()
     settings.localization_height_constrained_enabled = enabled
-    metrics = SimpleNamespace(localization_single_node_python_fallback_count=0, localization_single_node_python_solved_count=0)
+    metrics = SimpleNamespace(
+        localization_single_node_python_fallback_count=0,
+        localization_single_node_python_solved_count=0,
+        localization_height_constrained_solved_count=0,
+        localization_height_constrained_heard_count=0,
+        localization_height_constrained_input_rejected_count=0,
+    )
     return SimpleNamespace(settings=settings, _metrics=metrics, localization_config=settings.localization_config())
 
 
@@ -221,7 +230,141 @@ def test_handoff_routes_three_point_nodes_only_when_enabled() -> None:
     assert estimate.method == "height_constrained_tdoa"
     assert estimate.range_projection_mode == RANGE_BEARING_PROJECTED
     assert estimate.stored_features[HEIGHT_CONSTRAINED_FEATURE_KEY]["outcome"] == "bearing"
-    assert enabled_host._metrics.localization_single_node_python_solved_count == 1
+    assert estimate.height_assumption is not None and estimate.horizontal_outcome == "bearing"
+    # Its own counters: the single-node Python re-solve counters stay untouched.
+    assert enabled_host._metrics.localization_height_constrained_solved_count == 1
+    assert enabled_host._metrics.localization_single_node_python_solved_count == 0
+
+
+def _render_payload_stub() -> SimpleNamespace:
+    """What ``HandoffLocalizationEstimate.from_render_payload`` reads."""
+    return SimpleNamespace(
+        localization_sound_speed_mps=SOUND_SPEED_MPS,
+        localization_solve=None,
+        sample_rate_hz=48_000,
+        localization_received_level_dbfs=None,
+        localization_position_m=(1.0, 2.0, 0.0),
+        localization_confidence=0.4,
+        localization_gdop=float("inf"),
+        localization_position_covariance_m2=None,
+        localization_range_observability=None,
+        localization_residual_rms_seconds=None,
+        localization_range_projection_mode=None,
+        localization_method="srp_phat_degraded_partial_array",
+        localization_height_constraint=None,
+    )
+
+
+def test_heard_handoff_stores_its_record_and_is_counted() -> None:
+    nodes_m = TRIANGLE_NODES_M
+    arrival_s = [math.dist((45.0, 30.0, 1.2), node_m) / SOUND_SPEED_MPS for node_m in nodes_m]
+    # Clocks far beyond their statement: no fit closes anywhere (heard).
+    arrival_s = [arrival_s[0], arrival_s[1] + 0.5, arrival_s[2] - 0.4]
+    pair_tdoas = [
+        {"ch_a": a, "ch_b": b, "lag_seconds": arrival_s[a] - arrival_s[b], "confidence": 0.6, "timing_uncertainty_seconds": 2.8e-5}
+        for a, b in ((0, 1), (0, 2), (1, 2))
+    ]
+    host = _handoff_host(enabled=True)
+    estimate = python_cartesian_estimate_from_rust_tdoas(
+        host,
+        _render_payload_stub(),
+        ordered_sensor_ids=list(SENSOR_IDS),
+        sensor_positions={sensor_id: np.asarray(node_m) for sensor_id, node_m in zip(SENSOR_IDS, nodes_m)},
+        pair_tdoas=pair_tdoas,
+        steering_direction=None,
+        sensor_node_ids=dict(zip(SENSOR_IDS, NODE_IDS)),
+        sensor_position_std_m=dict.fromkeys(SENSOR_IDS, 0.3),
+    )
+    assert estimate is not None and estimate.horizontal_outcome == "heard"
+    assert estimate.stored_features[HEIGHT_CONSTRAINED_FEATURE_KEY]["reason"] == "no_near_field_solution"
+    assert host._metrics.localization_height_constrained_heard_count == 1
+
+
+def test_missing_surveyed_accuracy_is_refused_not_zero() -> None:
+    scene = SCENE_BY_NAME["speaker_on_known_plane"]
+    trial = draw_trial(scene, np.random.default_rng(3))
+    host = _handoff_host(enabled=True)
+    estimate = python_cartesian_estimate_from_rust_tdoas(
+        host,
+        _render_payload_stub(),
+        ordered_sensor_ids=list(SENSOR_IDS),
+        sensor_positions=trial.surveyed_positions_m,
+        pair_tdoas=trial.pair_tdoas,
+        steering_direction=None,
+        sensor_node_ids=dict(zip(SENSOR_IDS, NODE_IDS)),
+        sensor_position_std_m={SENSOR_IDS[0]: 0.3, SENSOR_IDS[1]: None, SENSOR_IDS[2]: 0.3},
+    )
+    assert estimate is None
+    assert host._metrics.localization_height_constrained_input_rejected_count == 1
+    # No node clock statement and a pair without its clock sigma: refused too.
+    pair_tdoas = [dict(pair, timing_uncertainty_seconds=None) for pair in trial.pair_tdoas]
+    with pytest.raises(ValueError, match="clock"):
+        solve_height_constrained_localization(
+            ordered_sensor_ids=list(SENSOR_IDS),
+            sensor_positions=trial.surveyed_positions_m,
+            pair_tdoas=pair_tdoas,
+            request=HeightConstrainedSolveRequest(
+                config=solver_config(scene),
+                sensor_node_ids=dict(zip(SENSOR_IDS, NODE_IDS)),
+                sensor_position_std_m=dict.fromkeys(SENSOR_IDS, 0.3),
+            ),
+            sound_speed_mps=SOUND_SPEED_MPS,
+            reference_time_std_s=1.0 / (48_000 * 4),
+        )
+
+
+def test_two_pair_clock_split_takes_the_conservative_bound_and_three_pairs_report_inconsistency() -> None:
+    # Two pairs: either node of a pair could carry all of its variance.
+    two_pairs = clock_variances_from_pair_uncertainties({(0, 1): 3.0e-5, (0, 2): 4.0e-5})
+    assert two_pairs == pytest.approx([16.0e-10, 9.0e-10, 16.0e-10])
+    # Three pairs that no node split satisfies (s_bc > s_ab + s_ac in variance).
+    with pytest.raises(ValueError, match="inconsistent"):
+        clock_variances_from_pair_uncertainties({(0, 1): 1.0e-5, (0, 2): 1.0e-5, (1, 2): 1.0e-3})
+
+
+def test_solver_refuses_non_finite_input_and_a_reversed_band() -> None:
+    scene = SCENE_BY_NAME["speaker_on_known_plane"]
+    sensors = [PointNodeSensor(sensor_id, node_m, 0.3, 4.0e-10) for sensor_id, node_m in zip(SENSOR_IDS, scene.nodes_m)]
+    pairs = [PointNodePairTdoa(a, b, 1.0e-3, 1.0e-5) for a, b in ((0, 1), (0, 2), (1, 2))]
+    config = solver_config(scene)
+    nan_std = [replace(sensors[0], position_std_m=float("nan")), *sensors[1:]]
+    with pytest.raises(ValueError, match="position std"):
+        solve_height_constrained_horizontal(nan_std, pairs, SOUND_SPEED_MPS, config)
+    nan_position = [replace(sensors[0], position_m=(float("nan"), 0.0, 0.0)), *sensors[1:]]
+    with pytest.raises(ValueError, match="position"):
+        solve_height_constrained_horizontal(nan_position, pairs, SOUND_SPEED_MPS, config)
+    nan_measurement = [replace(pairs[0], measurement_std_s=float("nan")), *pairs[1:]]
+    with pytest.raises(ValueError, match="measurement std"):
+        solve_height_constrained_horizontal(sensors, nan_measurement, SOUND_SPEED_MPS, config)
+    reversed_band = replace(config, source_z_min_m=10.0, source_z_max_m=0.0)
+    with pytest.raises(ValueError, match="reversed"):
+        solve_height_constrained_horizontal(sensors, pairs, SOUND_SPEED_MPS, reversed_band)
+
+
+def test_detection_event_lifts_the_record_into_typed_fields() -> None:
+    scene = SCENE_BY_NAME["bird_inside_band"]
+    trial = draw_trial(scene, np.random.default_rng(11))
+    _result, outcome = solve_height_constrained_localization(
+        ordered_sensor_ids=list(SENSOR_IDS),
+        sensor_positions=trial.surveyed_positions_m,
+        pair_tdoas=trial.pair_tdoas,
+        request=HeightConstrainedSolveRequest(
+            config=solver_config(scene),
+            sensor_node_ids=dict(zip(SENSOR_IDS, NODE_IDS)),
+            sensor_position_std_m=dict.fromkeys(SENSOR_IDS, scene.position_std_m),
+        ),
+        sound_speed_mps=SOUND_SPEED_MPS,
+        reference_time_std_s=1.0 / (48_000 * 4),
+    )
+    event = DetectionEvent(
+        id="d1", timestamp_ns=1, position_m=(0.0, 0.0, 5.0), confidence=0.5, gdop=1.0, label="x",
+        label_confidence=0.5, reference_sensor=SENSOR_IDS[0],
+        feature_summary={HEIGHT_CONSTRAINED_FEATURE_KEY: height_constrained_feature_record(outcome)},
+    )
+    assert event.height_assumption is not None and event.height_assumption.plane_z_m == pytest.approx(5.0)
+    assert event.horizontal_outcome == "horizontal_position"
+    round_trip = DetectionEvent.model_validate(event.model_dump(mode="json"))
+    assert round_trip.height_assumption == event.height_assumption
 
 
 def test_settings_default_off_and_patch_validation() -> None:

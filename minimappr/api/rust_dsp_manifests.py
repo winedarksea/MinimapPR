@@ -67,6 +67,9 @@ class LocalizedClassifierRenderRequest:
     # Absent on un-rebuilt sidecars → None (falls back to the config default range).
     localization_received_level_dbfs: float | None = None
     localization_method: str = "rust_dsp_worker"
+    # Three-point-node outcome record (sidecar ``height_constraint``); also on a
+    # heard outcome, which carries no position.
+    localization_height_constraint: dict[str, Any] | None = None
     source_type: str = "raw_sensor"
     reporting_modality: Literal["localized", "omni"] = "localized"
     time_quality: TimeQuality = TimeQuality.FREE_RUNNING
@@ -226,6 +229,8 @@ def load_localized_render_manifest_bundle(
         }
         reporting_modality = "omni"
 
+    if isinstance(localization_payload, dict) and isinstance(localization_payload.get("height_constraint"), dict):
+        localization_fields["localization_height_constraint"] = localization_payload["height_constraint"]
     cursor_updates = _resolve_cursor_updates(source_handles_payload, journal_streams_dir)
     return LocalizedRenderManifestBundle(
         request=LocalizedClassifierRenderRequest(

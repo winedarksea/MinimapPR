@@ -2,7 +2,7 @@
 //!
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- \
 //!     [--tuning-seeds 40] [--held-out-seeds 200] [--held-out-base B] [--threads T] [--markdown PATH] \
-//!     [--settings current_production|historical_pre_km_range]
+//!     [--settings current_production|historical_pre_km_range] [--height-constrained]
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- --seed S
 //!
 //! The full run tunes the onset grid reach on seeds 1..=N, then scores the
@@ -32,6 +32,8 @@ struct Options {
     single_seed: Option<u64>,
     held_out_base: u64,
     settings_profile: BakeoffSettingsProfile,
+    /// Turns on the three-point-node height-constrained fallback (C2).
+    height_constrained: bool,
 }
 
 fn parse_options() -> Options {
@@ -43,6 +45,7 @@ fn parse_options() -> Options {
         single_seed: None,
         held_out_base: HELD_OUT_SEED_BASE,
         settings_profile: BakeoffSettingsProfile::default(),
+        height_constrained: false,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(flag) = arguments.next() {
@@ -61,6 +64,7 @@ fn parse_options() -> Options {
                     panic!("--settings {label}: expected one of {known:?}")
                 });
             }
+            "--height-constrained" => options.height_constrained = true,
             other => panic!("unknown flag {other}"),
         }
     }
@@ -96,7 +100,8 @@ fn print_single_seed(seed: u64, config: &PointBakeoffConfig) {
 
 fn main() {
     let options = parse_options();
-    let config = PointBakeoffConfig::for_settings_profile(options.settings_profile);
+    let mut config = PointBakeoffConfig::for_settings_profile(options.settings_profile);
+    config.production.height_constrained.enabled = options.height_constrained;
     if let Some(seed) = options.single_seed {
         print_single_seed(seed, &config);
         return;

@@ -81,6 +81,10 @@ pub struct LocalizationManifestPayload {
     pub pairs_coverage_excluded: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pairs_coverage_downweighted: Option<u32>,
+    /// Three-point-node outcome (height band assumption, horizontal outcome,
+    /// alternatives); omitted for every other solve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_constraint: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

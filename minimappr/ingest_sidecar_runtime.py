@@ -26,6 +26,7 @@ from minimappr.core.continuous_classifier_clip_settings import sidecar_continuou
 from minimappr.core.detector_family_settings import sidecar_detector_family_environment
 from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
 from minimappr.core.front_end_fidelity_settings import sidecar_front_end_fidelity_environment
+from minimappr.core.height_constrained_localization_settings import sidecar_height_constrained_environment
 from minimappr.core.localization_band_policy import (
     INTRA_ARRAY_PHAT_BETA_DEFAULT,
     INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
@@ -278,6 +279,8 @@ def build_ingest_sidecar_environment(
         # stall-budget / total-cap meaning as sensor_span_coverage_wait.py.
         **sidecar_coverage_wait_environment(settings),
         **sidecar_localization_solve_environment(settings),
+        # Three point nodes (height_constrained_solve_config.rs); off by default.
+        **sidecar_height_constrained_environment(settings),
         **sidecar_pair_coverage_environment(settings),
         # Use-case plan 0A: detector-family policies / enables, event clips,
         # score pooling, and the onset_* Settings as one JSON variable.

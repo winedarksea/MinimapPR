@@ -16,9 +16,11 @@ as an assumption, and the outcome is the strongest claim the data still bounds:
 3. ``horizontal_position`` only with no distinct surviving alternative, a
    bounded band sweep and a radial 1-sigma under
    ``max_radial_std_fraction x max(range, aperture)``; else ``bearing`` (from
-   the node centroid) when the azimuth 1-sigma and every survivor agree within
-   ``max_bearing_std_rad``; else ``heard``. With no near-field minimum, a
-   plane-wave fit may still give a bearing.
+   the node centroid) when the azimuth 1-sigma is under ``max_bearing_std_rad``
+   and every survivor (each closure-passing minimum, distinct or not, plus a
+   far fit beyond the ceiling) lies within that angle of the primary's
+   azimuth; else ``heard``. With no near-field minimum, a plane-wave fit may
+   still give a bearing.
 
 Rust port: ``minimappr-core/src/height_constrained/solve.rs``.
 """
@@ -96,17 +98,41 @@ class HeightConstrainedHorizontalOutcome:
         return [[xx, xy, 0.0], [xy, yy, 0.0], [0.0, 0.0, vertical_variance_m2]]
 
 
-def _validate_inputs(sensors: list[PointNodeSensor], pairs: list[PointNodePairTdoa], sound_speed_mps: float) -> None:
+def _is_finite_nonnegative(value: float) -> bool:
+    return math.isfinite(value) and value >= 0.0
+
+
+def _validate_inputs(
+    sensors: list[PointNodeSensor],
+    pairs: list[PointNodePairTdoa],
+    sound_speed_mps: float,
+    config: HeightConstrainedSolverConfig,
+) -> None:
+    """Every number the noise model reads must be finite: ``max`` over a NaN
+    (aperture, variances) would otherwise silently drop it."""
     if len(sensors) != REQUIRED_POINT_NODE_COUNT:
         raise ValueError(f"height-constrained solve needs exactly {REQUIRED_POINT_NODE_COUNT} point nodes")
-    if not sound_speed_mps > 0.0:
-        raise ValueError("sound speed must be positive")
+    if not (math.isfinite(sound_speed_mps) and sound_speed_mps > 0.0):
+        raise ValueError("sound speed must be finite and positive")
+    if not (math.isfinite(config.source_z_min_m) and math.isfinite(config.source_z_max_m)):
+        raise ValueError("source height band must be finite")
+    if config.source_z_min_m > config.source_z_max_m:
+        raise ValueError("source height band is reversed (source_z_min_m > source_z_max_m)")
+    for sensor in sensors:
+        if len(sensor.position_m) != 3 or not all(math.isfinite(axis) for axis in sensor.position_m):
+            raise ValueError(f"sensor {sensor.sensor_id!r} position is not three finite values")
+        if not _is_finite_nonnegative(sensor.position_std_m):
+            raise ValueError(f"sensor {sensor.sensor_id!r} position std must be finite and >= 0")
+        if not _is_finite_nonnegative(sensor.clock_offset_variance_s2):
+            raise ValueError(f"sensor {sensor.sensor_id!r} clock variance must be finite and >= 0")
     touched = {index for pair in pairs for index in (pair.sensor_index_a, pair.sensor_index_b)}
     if len(pairs) < MINIMUM_INDEPENDENT_PAIR_COUNT or touched != set(range(len(sensors))):
         raise ValueError("height-constrained solve needs pairs connecting all three nodes")
     for pair in pairs:
         if pair.sensor_index_a == pair.sensor_index_b or not math.isfinite(pair.arrival_difference_s):
             raise ValueError("height-constrained solve got a degenerate pair")
+        if not (math.isfinite(pair.measurement_std_s) and pair.measurement_std_s > 0.0):
+            raise ValueError("pair measurement std must be finite and positive")
 
 
 def _distinct_minima(solves: list[PlaneSolve], centroid_xy_m: np.ndarray, config: HeightConstrainedSolverConfig) -> list[PlaneSolve]:
@@ -176,7 +202,7 @@ def solve_height_constrained_horizontal(
     Raises ``ValueError`` on unusable input (wrong node count, unconnected
     pairs, non-positive-definite noise): the caller counts it, never substitutes.
     """
-    _validate_inputs(sensors, pairs, sound_speed_mps)
+    _validate_inputs(sensors, pairs, sound_speed_mps, config)
     positions_m = np.array([sensor.position_m for sensor in sensors], dtype=np.float64)
     centroid_xy_m = positions_m[:, :2].mean(axis=0)
     aperture_m = max(
@@ -260,11 +286,15 @@ def solve_height_constrained_horizontal(
         reason = HorizontalOutcomeReason.HEIGHT_SWEEP_UNBOUNDED
     else:
         reason = HorizontalOutcomeReason.RADIAL_UNBOUNDED
+    # Every survivor, not only the distinct ones: a near-duplicate minimum
+    # whose azimuth still differs by more than the bearing tolerance means the
+    # direction is not pinned either.
+    bearing_survivors = [*survivors[1:], *([far_fit] if far_fit is not None else [])]
     bearings_agree = all(
         wrapped_angle_difference_rad(
             math.atan2(solve.xy_m[1] - centroid_xy_m[1], solve.xy_m[0] - centroid_xy_m[0]), azimuth_rad
         ) <= config.max_bearing_std_rad
-        for solve in alternatives
+        for solve in bearing_survivors
     )
     if azimuth_std_rad <= config.max_bearing_std_rad and bearings_agree:
         # Range unobserved: the ray is published at the solve's range with a

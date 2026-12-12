@@ -99,6 +99,8 @@ pub struct LocalizationSolveConfig {
     pub position_fix_stationary_std_floor_m: f64,
     /// `MINIMAPPR_SITE_GEOMETRY_JSON`: same body as `POST /api/v1/dsp/geometry`.
     pub site_geometry_at_launch: Option<SiteGeometryPush>,
+    /// Three point nodes (`height_constrained_solve_config.rs`).
+    pub height_constrained: crate::height_constrained_solve_config::HeightConstrainedSolveConfig,
 }
 
 impl Default for LocalizationSolveConfig {
@@ -145,6 +147,7 @@ impl Default for LocalizationSolveConfig {
             position_fix_gps_uere_m: 5.0,
             position_fix_stationary_std_floor_m: 0.5,
             site_geometry_at_launch: None,
+            height_constrained: Default::default(),
         }
     }
 }
@@ -380,6 +383,9 @@ pub struct LocalizationSolveArgs {
 
     #[arg(long, env = "MINIMAPPR_SITE_GEOMETRY_JSON", value_parser = parse_site_geometry_json)]
     site_geometry_json: Option<SiteGeometryPush>,
+
+    #[command(flatten)]
+    height_constrained: crate::height_constrained_solve_config::HeightConstrainedSolveArgs,
 }
 
 impl LocalizationSolveArgs {
@@ -442,6 +448,7 @@ impl LocalizationSolveArgs {
             position_fix_gps_uere_m: self.position_fix_gps_uere_m,
             position_fix_stationary_std_floor_m: self.position_fix_stationary_std_floor_m,
             site_geometry_at_launch: self.site_geometry_json,
+            height_constrained: self.height_constrained.into_config(),
         }
     }
 }

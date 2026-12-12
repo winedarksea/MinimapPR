@@ -4,7 +4,11 @@
 use serde_json::Value;
 
 use super::geometry::{HeightConstrainedSolverConfig, PointNodePairTdoa, PointNodeSensor};
-use super::localization::{height_constrained_localization, PointNodeChannels, HEIGHT_CONSTRAINED_ALGORITHM};
+use std::collections::BTreeMap;
+
+use super::localization::{
+    height_constrained_localization, PointNodeChannels, HEIGHT_CONSTRAINED_ALGORITHM, HEIGHT_CONSTRAINED_HEARD_ALGORITHM,
+};
 use super::solve::{solve_height_constrained_horizontal, HeightConstrainedHorizontalOutcome};
 use crate::gcc_phat::{PairTdoa, TdoaResult};
 use crate::range_projection::RANGE_REFINED;
@@ -131,13 +135,17 @@ fn rust_reproduces_the_python_parity_fixture() {
 }
 
 fn pair_tdoa(ch_a: usize, ch_b: usize, lag_seconds: f64) -> PairTdoa {
+    pair_tdoa_with_confidence(ch_a, ch_b, lag_seconds, 0.6)
+}
+
+fn pair_tdoa_with_confidence(ch_a: usize, ch_b: usize, lag_seconds: f64, confidence: f64) -> PairTdoa {
     PairTdoa {
         ch_a,
         ch_b,
         tdoa: TdoaResult {
             delay_samples: 0.0,
             lag_seconds: lag_seconds as f32,
-            confidence: 0.6,
+            confidence: confidence as f32,
             peak_value: 0.0,
             negative_to_positive_peak_ratio: None,
         },
@@ -164,11 +172,13 @@ fn sidecar_adapter_places_a_speaker_on_its_known_plane() {
         pair_tdoa(2, 7, arrival(nodes[0]) - arrival(nodes[2])),
         pair_tdoa(5, 7, arrival(nodes[1]) - arrival(nodes[2])),
     ];
+    let no_pair_clock = |_: usize, _: usize| None;
     let channels = PointNodeChannels {
         solve_channels: &[2, 5, 7],
         positions_m: &positions_m,
-        clock_offset_std_s: &[2.0e-5; 8],
-        position_std_m: &[0.3; 8],
+        clock_offset_std_s: &[Some(2.0e-5); 8],
+        position_std_m: &[Some(0.3); 8],
+        pair_clock_offset_std_s: &no_pair_clock,
     };
     let config = HeightConstrainedSolverConfig::with_defaults(1.2, 1.2, 0.25, 10.0_f64.to_radians(), 5_000.0, 50.0);
     let solved = height_constrained_localization(&pairs, &channels, 1.0 / 192_000.0, 343.0, &config).unwrap();
@@ -181,4 +191,147 @@ fn sidecar_adapter_places_a_speaker_on_its_known_plane() {
     // Known plane: the vertical variance is the survey floor, not a solver artefact.
     let covariance = localization.position_covariance_m2.unwrap();
     assert!((f64::from(covariance[2][2]) - 0.01).abs() < 1.0e-6);
+}
+
+fn option_f64(value: Option<f64>) -> Value {
+    value.map_or(Value::Null, |value| serde_json::json!(value))
+}
+
+/// The adapter's published numbers in the fixture's shape (f32 on the wire).
+fn adapter_json(solved: &super::localization::HeightConstrainedLocalization) -> Value {
+    let localization = &solved.localization;
+    let placed = localization.resolved_algorithm == HEIGHT_CONSTRAINED_ALGORITHM;
+    let published = if placed {
+        serde_json::json!({
+            "resolved_algorithm": localization.resolved_algorithm,
+            "position_m": localization.position_m.unwrap().map(f64::from),
+            "position_covariance_m2": localization.position_covariance_m2.unwrap().map(|row| row.map(f64::from)),
+            "confidence": f64::from(localization.confidence),
+            "range_observability": localization.range_observability.map(f64::from),
+            "range_projection_mode": localization.range_projection_mode,
+            "gdop": option_f64(solved.gdop),
+            "residual_rms_seconds": if localization.residual_rms_seconds.is_finite() {
+                serde_json::json!(localization.residual_rms_seconds)
+            } else {
+                Value::Null
+            },
+        })
+    } else {
+        assert_eq!(localization.resolved_algorithm, HEIGHT_CONSTRAINED_HEARD_ALGORITHM);
+        assert!(localization.position_m.is_none() && solved.gdop.is_none());
+        Value::Null
+    };
+    serde_json::json!({"outcome": outcome_json(&solved.outcome), "localization": published})
+}
+
+#[test]
+fn rust_adapter_reproduces_the_python_adapter_fixture() {
+    let fixture: Value = serde_json::from_str(FIXTURE_JSON).unwrap();
+    let cases = fixture["adapter_cases"].as_array().unwrap();
+    assert!(cases.len() >= 4);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let positions_m: Vec<[f32; 3]> = case["nodes_m"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| {
+                let axes: Vec<f64> = node.as_array().unwrap().iter().map(number).collect();
+                [axes[0] as f32, axes[1] as f32, axes[2] as f32]
+            })
+            .collect();
+        let clock_offset_std_s: Vec<Option<f64>> = match case["node_clock_std_s"].as_array() {
+            Some(stated) => stated.iter().map(|value| Some(number(value))).collect(),
+            None => vec![None; 3],
+        };
+        let position_std_m: Vec<Option<f64>> =
+            case["position_std_m"].as_array().unwrap().iter().map(|value| Some(number(value))).collect();
+        let mut pair_clock: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+        let pairs: Vec<PairTdoa> = case["pair_tdoas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|pair| {
+                let (ch_a, ch_b) = (pair["ch_a"].as_u64().unwrap() as usize, pair["ch_b"].as_u64().unwrap() as usize);
+                pair_clock.insert((ch_a, ch_b), number(&pair["timing_uncertainty_seconds"]));
+                pair_tdoa_with_confidence(ch_a, ch_b, number(&pair["lag_seconds"]), number(&pair["confidence"]))
+            })
+            .collect();
+        let pair_clock_offset_std_s = |ch_a: usize, ch_b: usize| pair_clock.get(&(ch_a, ch_b)).copied();
+        let channels = PointNodeChannels {
+            solve_channels: &[0, 1, 2],
+            positions_m: &positions_m,
+            clock_offset_std_s: &clock_offset_std_s,
+            position_std_m: &position_std_m,
+            pair_clock_offset_std_s: &pair_clock_offset_std_s,
+        };
+        let solved = height_constrained_localization(
+            &pairs,
+            &channels,
+            number(&case["reference_time_std_s"]),
+            number(&case["sound_speed_mps"]) as f32,
+            &config_from(&case["config"]),
+        )
+        .unwrap();
+        assert_close(&adapter_json(&solved), &case["expected"], name);
+    }
+}
+
+#[test]
+fn adapter_refuses_a_node_without_a_surveyed_accuracy() {
+    let positions_m = [[0.0_f32, 0.0, 1.5], [100.0, 0.0, 1.0], [40.0, 85.0, 2.0]];
+    let pairs = [pair_tdoa(0, 1, 1.0e-3), pair_tdoa(0, 2, -2.0e-3), pair_tdoa(1, 2, -3.0e-3)];
+    let no_pair_clock = |_: usize, _: usize| None;
+    let config = HeightConstrainedSolverConfig::with_defaults(0.0, 10.0, 0.25, 10.0_f64.to_radians(), 5_000.0, 50.0);
+    let missing_position = PointNodeChannels {
+        solve_channels: &[0, 1, 2],
+        positions_m: &positions_m,
+        clock_offset_std_s: &[Some(2.0e-5); 3],
+        position_std_m: &[Some(0.3), None, Some(0.3)],
+        pair_clock_offset_std_s: &no_pair_clock,
+    };
+    assert_eq!(
+        height_constrained_localization(&pairs, &missing_position, 1.0 / 192_000.0, 343.0, &config).err(),
+        Some(super::solve::HeightConstrainedInputError::MissingUncertainty)
+    );
+    // No node clock and no pair clock either: refused, never zero.
+    let missing_clock = PointNodeChannels {
+        clock_offset_std_s: &[Some(2.0e-5), None, Some(2.0e-5)],
+        position_std_m: &[Some(0.3); 3],
+        ..missing_position
+    };
+    assert_eq!(
+        height_constrained_localization(&pairs, &missing_clock, 1.0 / 192_000.0, 343.0, &config).err(),
+        Some(super::solve::HeightConstrainedInputError::MissingUncertainty)
+    );
+}
+
+#[test]
+fn solver_refuses_non_finite_input_and_a_reversed_band() {
+    let sensors = |position_std_m: f64| -> Vec<PointNodeSensor> {
+        [[0.0, 0.0, 1.5], [100.0, 0.0, 1.0], [40.0, 85.0, 2.0]]
+            .into_iter()
+            .map(|position_m| PointNodeSensor { position_m, position_std_m, clock_offset_variance_s2: 4.0e-10 })
+            .collect()
+    };
+    let pairs: Vec<PointNodePairTdoa> = [(0, 1), (0, 2), (1, 2)]
+        .into_iter()
+        .map(|(a, b)| PointNodePairTdoa { sensor_index_a: a, sensor_index_b: b, arrival_difference_s: 1.0e-3, measurement_std_s: 1.0e-5 })
+        .collect();
+    let config = HeightConstrainedSolverConfig::with_defaults(0.0, 10.0, 0.25, 10.0_f64.to_radians(), 5_000.0, 50.0);
+    assert_eq!(
+        solve_height_constrained_horizontal(&sensors(f64::NAN), &pairs, 343.0, &config).err(),
+        Some(super::solve::HeightConstrainedInputError::NonFiniteInput)
+    );
+    let mut nan_position = sensors(0.3);
+    nan_position[1].position_m[0] = f64::NAN;
+    assert_eq!(
+        solve_height_constrained_horizontal(&nan_position, &pairs, 343.0, &config).err(),
+        Some(super::solve::HeightConstrainedInputError::NonFiniteInput)
+    );
+    let reversed = HeightConstrainedSolverConfig::with_defaults(10.0, 0.0, 0.25, 10.0_f64.to_radians(), 5_000.0, 50.0);
+    assert_eq!(
+        solve_height_constrained_horizontal(&sensors(0.3), &pairs, 343.0, &reversed).err(),
+        Some(super::solve::HeightConstrainedInputError::InvalidHeightBand)
+    );
 }

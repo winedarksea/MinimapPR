@@ -3,8 +3,10 @@
 validation, flat-config entries and the PATCH allowlist.
 
 ``Settings`` (config.py) declares the fields; this module owns their defaults
-(``SettingSpec`` pattern). The handoff re-solve reads them from ``Settings`` on
-every solve, so a PATCH takes effect immediately. Off by default: it turns
+(``SettingSpec`` pattern). Python ingest and the handoff re-solve read them
+from ``Settings`` on every solve; the Rust sidecar gets them in its spawn
+environment (``sidecar_height_constrained_environment``), so under the
+sidecar a PATCH needs a restart. Off by default: it turns
 renders that today stay omni into placed or bearing detections, which moves
 the detection gate counts.
 
@@ -19,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from minimappr.core.height_constrained_horizontal_geometry import HeightConstrainedSolverConfig
+from minimappr.core.localization_overhaul_config import sidecar_environment_value, sidecar_environment_variable_name
 from minimappr.core.setting_spec import SettingSpec, settings_values_from_environment
 
 DEFAULT_LOCALIZATION_HEIGHT_CONSTRAINED_ENABLED = False
@@ -64,6 +67,18 @@ HEIGHT_CONSTRAINED_SETTING_KEYS: tuple[str, ...] = tuple(spec.key for spec in HE
 HEIGHT_CONSTRAINED_PATCH_ALLOWLIST: dict[str, type] = {
     spec.key: spec.patch_coercion_type for spec in HEIGHT_CONSTRAINED_SETTING_SPECS if spec.patchable
 }
+
+
+def sidecar_height_constrained_environment(settings) -> dict[str, str]:
+    """Spawn env of the sidecar (``height_constrained_solve_config.rs``).
+
+    A partial settings object (test double) takes the spec defaults, as the
+    sibling ``sidecar_*_environment`` helpers do.
+    """
+    return {
+        sidecar_environment_variable_name(spec.key): sidecar_environment_value(getattr(settings, spec.key, spec.default))
+        for spec in HEIGHT_CONSTRAINED_SETTING_SPECS
+    }
 
 
 def height_constrained_settings_from_env() -> dict[str, Any]:
@@ -132,4 +147,5 @@ __all__ = [
     "height_constrained_setting_errors",
     "height_constrained_settings_from_env",
     "height_constrained_solver_config_from_settings",
+    "sidecar_height_constrained_environment",
 ]

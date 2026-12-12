@@ -119,14 +119,14 @@ impl DspWorker {
     pub(super) fn resolve_buffered_manifest_timing_gates(
         &mut self,
         gate_key: &str,
-        solve_eligible_sensor_count: usize,
+        layout_can_solve: bool,
         audio_end_ns: u128,
         pending_backlog_depth: usize,
         trigger_evidence: LocalizationTriggerEvidence<'_>,
     ) -> BufferedManifestTimingGates {
         // A buffer that cannot solve has no event trigger; its node stays
         // visible through the heartbeat cadence.
-        let (event_trigger, broadband_rejection) = if solve_eligible_sensor_count >= MIN_SRP_CHANNEL_COUNT {
+        let (event_trigger, broadband_rejection) = if layout_can_solve {
             let broadband_outcome =
                 self.localization_trigger_opening(gate_key, audio_end_ns, trigger_evidence);
             let broadband_trigger = broadband_outcome.ok();
@@ -189,8 +189,7 @@ impl DspWorker {
         let on_localization_cadence = event_trigger.is_some();
         let run_classifier_render =
             self.should_publish_classifier_render(gate_key, audio_end_ns, pending_backlog_depth);
-        let run_srp = solve_eligible_sensor_count >= MIN_SRP_CHANNEL_COUNT
-            && (on_localization_cadence || run_classifier_render);
+        let run_srp = layout_can_solve && (on_localization_cadence || run_classifier_render);
         let on_heartbeat_cadence =
             on_localization_cadence || self.should_emit_heartbeat(gate_key, audio_end_ns);
         BufferedManifestTimingGates {
@@ -210,6 +209,13 @@ impl DspWorker {
     ) -> Option<ComputePayload> {
         let gate_key = owned.sensor_layout.dispatch_gate_key(&owned.buffer_key);
         let solve_eligible_sensor_count = owned.sensor_layout.solve_eligible_sensor_count();
+        // SRP's minimum, or (height-constrained solve on) three point nodes;
+        // flag off this is exactly `solve_eligible_sensor_count >= 4`.
+        let layout_can_solve = self
+            .config
+            .localization_solve
+            .height_constrained
+            .layout_can_solve(&owned.sensor_layout);
         // Only the final contiguous segment of an upload reaches dispatch, so
         // the floor follows the audio each solve decision is made on.
         self.localization_trigger.observe_node_session(
@@ -372,7 +378,7 @@ impl DspWorker {
             .collect();
         let mut timing_gates = self.resolve_buffered_manifest_timing_gates(
             &gate_key,
-            solve_eligible_sensor_count,
+            layout_can_solve,
             buffered.audio_end_ns,
             pending_backlog_depth,
             LocalizationTriggerEvidence {
@@ -446,6 +452,8 @@ impl DspWorker {
             buffered.localization_center_time_ns,
             event_timing,
             timing_gates.on_localization_cadence,
+            // A three-point-node solve is not parked: the released template
+            // (`deferred_localization.rs`) re-derives `run_srp` from SRP's minimum.
             solve_eligible_sensor_count,
         );
         let mut deferred_classifier_render = None;
@@ -623,7 +631,9 @@ impl DspWorker {
             run_classifier_render: timing_gates.run_classifier_render,
             skip_localization_result: false,
             // Fewer usable sensors than SRP needs (a point node, or the only
-            // node at its rate in a mixed-rate cluster): omni render.
+            // node at its rate in a mixed-rate cluster): omni render. Three
+            // point nodes stay omni too (nodes metres to km apart are no
+            // beamforming array); their height-constrained solve rides along.
             omni_fallback_reason: (solve_eligible_sensor_count < MIN_SRP_CHANNEL_COUNT)
                 .then(|| "single_point_node".to_string()),
             shared_event_solve: None,

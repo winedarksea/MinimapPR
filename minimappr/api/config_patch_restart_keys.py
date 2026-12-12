@@ -50,6 +50,7 @@ from minimappr.core.front_end_fidelity_settings import (
     FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS,
 )
 from minimappr.core.fusion_node import FusionNode
+from minimappr.core.height_constrained_localization_settings import HEIGHT_CONSTRAINED_SETTING_KEYS
 from minimappr.core.localization_overhaul_config import RUST_FORWARDED_LOCALIZATION_SETTING_KEYS
 from minimappr.core.position_observation_config import position_observation_config_from_settings
 from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_SETTING_KEYS
@@ -298,6 +299,7 @@ def _sidecar_spawn_forwarded_keys() -> set[str]:
     keys.update(SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS)
     keys.update(CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
     keys.update(FRONT_END_FIDELITY_SIDECAR_SETTING_KEYS)
+    keys.update(HEIGHT_CONSTRAINED_SETTING_KEYS)
     keys |= {key for key in CONFIG_PATCH_ALLOWLIST if key.startswith("onset_")}
     keys.add("localization_onset_clustering_enabled")
     # The sidecar's Python classifier subprocess reads these once at spawn.

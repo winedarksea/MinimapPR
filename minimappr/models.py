@@ -580,6 +580,11 @@ class PairPolarityCheck(BaseModel):
     negative_to_positive_peak_ratio: float
 
 
+# ``feature_summary`` key of a three-point-node solve's record
+# (``core/height_constrained_localization.height_constrained_feature_record``).
+LOCALIZATION_HEIGHT_CONSTRAINT_FEATURE_KEY = "localization_height_constraint"
+
+
 class LocalizationHeightAssumption(BaseModel):
     """Source height a solve *assumed* (three point nodes cannot observe it).
 
@@ -629,7 +634,7 @@ class LocalizationResult(BaseModel):
     # surviving distinct alternative position (mirror / second intersection).
     height_assumption: LocalizationHeightAssumption | None = None
     horizontal_outcome: str | None = None
-    alternative_positions_m: list[Vec3] = Field(default_factory=list)
+    alternative_positions_m: list[Vec3] | None = None
 
 
 class ContributorSummary(BaseModel):
@@ -702,6 +707,13 @@ class DetectionEvent(BaseModel):
     retention_tier: RetentionTier = RetentionTier.SHORT
     snippet_path: str | None = None
     contributors: list[ContributorSummary] = Field(default_factory=list)
+    # Three-point-node solves: the assumed source height band (the stored z is
+    # this assumption, never a measurement), the claim made and the surviving
+    # alternative positions. Lifted from the feature_summary record, so stored
+    # rows carry them without a schema change.
+    height_assumption: LocalizationHeightAssumption | None = None
+    horizontal_outcome: str | None = None
+    alternative_positions_m: list[Vec3] | None = None
 
     @field_validator("gdop", mode="before")
     @classmethod
@@ -728,6 +740,15 @@ class DetectionEvent(BaseModel):
             self.time_quality = TimeQuality.NTP_DISCIPLINED
         if self.review_label is not None and self.review_label_category is None:
             self.review_label_category = self.label_category
+        height_constraint = self.feature_summary.get(LOCALIZATION_HEIGHT_CONSTRAINT_FEATURE_KEY)
+        if isinstance(height_constraint, dict) and self.height_assumption is None:
+            self.height_assumption = LocalizationHeightAssumption.model_validate(
+                height_constraint["height_assumption"]
+            )
+            self.horizontal_outcome = height_constraint["outcome"]
+            self.alternative_positions_m = [
+                tuple(position) for position in height_constraint["alternative_positions_m"]
+            ]
         if self.spatial_display_mode is None:
             self.spatial_display_mode = spatial_display_mode_for_detection(
                 reporting_modality=self.reporting_modality,
