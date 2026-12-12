@@ -9,10 +9,13 @@ the listener's render window by packet timestamps.
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from minimappr.core.object_recording_config import ObjectRecordingConfig
+from minimappr.core.source_trajectory import SourceTrajectoryPoint
 from minimappr.object_render.cross_node_alignment import NodeTimeQualitySummary
 from minimappr.recording_render.multi_node_object_render import RenderNodeInputs
 from minimappr.recording_render.node_render_audio import NodeRenderAudio
@@ -79,3 +82,26 @@ async def listener_trajectories(
             microphone_positions_node_local_m=listener.geometry.microphone_positions_node_local_m,
         )
     )
+
+
+async def site_points_for_tracks(
+    db_storage: Any,
+    trajectories: Sequence[Any],  # SourceTrajectory
+    *,
+    start_time_ns: int,
+    end_time_ns: int,
+) -> dict[str, tuple[SourceTrajectoryPoint, ...]]:
+    """Stored site-ENU solves of every live track the trajectories link to, grouped by track id.
+
+    Offline-only sources (no ``track_id``) and a render without storage (CLI) have none.
+    """
+    track_ids = sorted({trajectory.track_id for trajectory in trajectories if trajectory.track_id})
+    if db_storage is None or not track_ids:
+        return {}
+    points = await db_storage.query_source_trajectory_points(
+        start_ns=start_time_ns, end_ns=end_time_ns, track_ids=track_ids
+    )
+    grouped: dict[str, list[SourceTrajectoryPoint]] = defaultdict(list)
+    for point in points:
+        grouped[point.track_id].append(point)
+    return {track_id: tuple(track_points) for track_id, track_points in grouped.items()}

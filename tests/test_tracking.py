@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import dataclasses
+
 import pytest
 
 from minimappr.config import Settings
-from minimappr.core.tracking import TrackManager
+from minimappr.core.tracking import TrackManager, _DormantRecord
 from minimappr.models import TrackStatus
 
 
@@ -181,3 +184,58 @@ async def test_same_label_confidence_still_ratchets() -> None:
         confidence=0.20,
     )
     assert held.confidence == pytest.approx(0.50)
+
+
+@pytest.mark.asyncio
+async def test_out_of_order_update_does_not_move_last_seen_backwards() -> None:
+    manager = TrackManager(Settings(association_distance_m=20.0))
+    t0 = 1_700_000_000_000_000_000
+    await manager.update(timestamp_ns=t0, position_m=(0.0, 0.0, 0.0), label="bird", confidence=0.5)
+    latest = await manager.update(
+        timestamp_ns=t0 + 2_000_000_000, position_m=(1.0, 0.0, 0.0), label="bird", confidence=0.6
+    )
+    late = await manager.update(
+        timestamp_ns=t0 + 1_000_000_000, position_m=(0.5, 0.0, 0.0), label="bird", confidence=0.6
+    )
+    assert late.id == latest.id
+    assert late.last_seen_ns == t0 + 2_000_000_000
+
+
+def test_revive_of_still_present_track_keeps_newest_last_seen() -> None:
+    manager = TrackManager(Settings(association_distance_m=20.0))
+    t0 = 1_700_000_000_000_000_000
+    newer_ns = t0 + 5_000_000_000
+    track = asyncio.run(
+        manager.update(timestamp_ns=newer_ns, position_m=(0.0, 0.0, 0.0), label="bird", confidence=0.5)
+    )
+    field_values = {field.name: None for field in dataclasses.fields(_DormantRecord)}
+    field_values.update(
+        track_id=track.id,
+        first_seen_ns=t0,
+        last_seen_ns=t0,
+        position_m=(0.0, 0.0, 0.0),
+        label="bird",
+        label_category="unknown",
+        confidence=0.5,
+        update_count=1,
+        contributor_node_ids=[],
+    )
+    record = _DormantRecord(**field_values)
+    revived = manager._revive_dormant(
+        record,
+        timestamp_ns=t0 + 1_000_000_000,
+        position_m=(0.0, 0.0, 0.0),
+        label="bird",
+        confidence=0.5,
+        label_category="unknown",
+        iff_category="unknown",
+        sensor_count=1,
+        label_id=None,
+        capability_tier="full_3d",
+        measurement_covariance_m2=None,
+        source_node_id=None,
+        classifier_scores=None,
+        can_confirm=False,
+    )
+    assert revived.id == track.id
+    assert revived.last_seen_ns == newer_ns

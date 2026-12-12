@@ -884,7 +884,7 @@ def test_direct_binary_ingest_falls_back_when_sidecar_unavailable(monkeypatch, t
         assert body["accepted_frames"] == 1
 
 
-def test_direct_binary_ingest_is_blocked_when_sidecar_running(monkeypatch, tmp_path: Path) -> None:
+def _install_running_fake_sidecar_with_direct_ingest_disabled(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
     monkeypatch.setenv("MINIMAPPR_DIRECT_INGEST_ENABLED", "false")
     monkeypatch.setenv("MINIMAPPR_INGEST_SIDECAR_ENABLED", "1")
@@ -916,6 +916,10 @@ def test_direct_binary_ingest_is_blocked_when_sidecar_running(monkeypatch, tmp_p
     monkeypatch.setattr("minimappr.main._start_ingest_sidecar", fake_start_ingest_sidecar)
     monkeypatch.setattr("minimappr.main._supervise_ingest_sidecar", fake_supervise_ingest_sidecar)
 
+
+def test_direct_binary_ingest_is_blocked_when_sidecar_running(monkeypatch, tmp_path: Path) -> None:
+    _install_running_fake_sidecar_with_direct_ingest_disabled(monkeypatch, tmp_path)
+
     samples = np.random.default_rng(25).normal(0.0, 0.2, size=(1, 256)).astype(np.float32)
     payload = _binary_ingest_payload(
         [
@@ -934,6 +938,35 @@ def test_direct_binary_ingest_is_blocked_when_sidecar_running(monkeypatch, tmp_p
             content=payload,
             headers={"content-type": "application/octet-stream"},
         )
+        assert response.status_code == 410
+        assert "sidecar" in response.json()["detail"]
+
+
+def test_direct_json_frame_ingest_is_blocked_when_sidecar_running(monkeypatch, tmp_path: Path) -> None:
+    """``/ingest/frame`` used to skip the gate its sibling ingest routes apply."""
+    _install_running_fake_sidecar_with_direct_ingest_disabled(monkeypatch, tmp_path)
+    samples = np.random.default_rng(26).normal(0.0, 0.2, size=(1, 256)).astype(np.float32)
+    payload = {
+        "node": {
+            "id": "http-node-blocked",
+            "node_type": "point",
+            "position_m": [0.0, 0.0, 0.0],
+            "sensor_offsets_m": [[0.0, 0.0, 0.0]],
+            "capabilities": ["audio"],
+        },
+        "frame": {
+            "start_time_ns": time.time_ns(),
+            "sample_rate_hz": 16000,
+            "channels": 1,
+            "encoding": "pcm16le",
+            "samples_b64": encode_pcm16le_b64(samples),
+            "sequence": 1,
+            "source_type": "raw_sensor",
+        },
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/api/v1/ingest/frame", json=payload)
         assert response.status_code == 410
         assert "sidecar" in response.json()["detail"]
 

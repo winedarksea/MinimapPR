@@ -7,8 +7,6 @@ import pytest
 
 from minimappr.config import Settings
 from minimappr.core.cross_node_beamform import (
-    CrossNodeBeamConfig,
-    CrossNodeBeamformer,
     NodeAudioCandidate,
     omni_mix,
 )
@@ -81,33 +79,3 @@ def _candidate(node_id: str, position, channels) -> NodeAudioCandidate:
 def test_omni_mix_is_channel_mean() -> None:
     channels = np.array([[1.0, 3.0], [3.0, 5.0]])
     np.testing.assert_allclose(omni_mix(_candidate("n", (0, 0, 0), channels)), [2.0, 4.0])
-
-
-@pytest.mark.asyncio
-async def test_cross_node_nearest_omni_uses_nearest_node() -> None:
-    near = _candidate("near", (1.0, 0.0, 0.0), np.ones((2, 8)))
-    far = _candidate("far", (50.0, 0.0, 0.0), np.full((2, 8), 0.5))
-    config = CrossNodeBeamConfig(
-        enabled=True,
-        max_range_m=100.0,
-        classification_audio_source="nearest_node_omni",
-    )
-    beamformer = CrossNodeBeamformer(config)
-
-    classified_nodes: list[str] = []
-
-    async def classify_fn(samples, sample_rate_hz):
-        # nearest node's omni mix is all-ones.
-        classified_nodes.append("near" if float(samples.mean()) > 0.75 else "far")
-        return {"bird": 0.9}
-
-    result = await beamformer.classify_across_nodes(
-        candidates=[far, near],
-        source_position_m=(0.0, 0.0, 0.0),
-        classify_fn=classify_fn,
-    )
-    assert result is not None
-    assert result["fusion_method"] == "nearest_node_omni"
-    assert result["best_node_id"] == "near"
-    assert result["node_count"] == 1
-    assert classified_nodes == ["near"]

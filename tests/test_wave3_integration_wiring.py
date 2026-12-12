@@ -173,11 +173,11 @@ def test_the_runtime_classifier_routes_by_clip_kind(monkeypatch) -> None:
 
 
 def test_3e_keys_reach_flat_config_restart_lists_sidecar_env_and_validation() -> None:
-    from minimappr import main
+    from minimappr.api import config_patch_restart_keys as restart_keys
 
     for key in CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS:
-        assert key in main._STARTUP_SNAPSHOT_RESTART_REQUIRED_KEYS, key
-        assert key in main._SIDECAR_RESTART_REQUIRED_KEYS, key
+        assert key in restart_keys.python_ingest_restart_required_keys(), key
+        assert key in restart_keys.rust_ingest_restart_required_keys(), key
     environment = build_ingest_sidecar_environment(
         Settings(classifier_continuous_clip_enabled=True, classifier_continuous_clip_min_interval_seconds=1.5),
         default_classifier_command_json_builder=lambda _: None,

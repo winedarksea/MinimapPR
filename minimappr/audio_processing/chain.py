@@ -170,6 +170,9 @@ class NodePreprocessorFactory:
         self._chain_cache: dict[str, AudioProcessingChain] = {}
         self._chain_signature: dict[str, tuple] = {}
         self._latest_metrics: dict[str, dict[str, Any]] = {}
+        # Last-seen properties.preprocess per node (for_node), so the digital
+        # trim lookup by sensor id resolves the same precedence as the chain.
+        self._node_preprocess_configs: dict[str, dict[str, Any]] = {}
 
     def set_node_override(self, node_id: str, override: dict | None) -> None:
         if override is None:
@@ -185,6 +188,7 @@ class NodePreprocessorFactory:
             chain.reset()
 
     def for_node(self, node: NodeSpec) -> AudioProcessingChain:
+        self._node_preprocess_configs[node.id] = self._node_config(node)
         signature = self._signature(node)
         if node.id in self._chain_cache and self._chain_signature.get(node.id) == signature:
             return self._chain_cache[node.id]
@@ -216,20 +220,12 @@ class NodePreprocessorFactory:
         signature = repr(self._chain_signature.get(node_id, ()))
         updated["profile_fingerprint"] = hashlib.sha256(signature.encode()).hexdigest()[:16]
         chain = self._chain_cache.get(node_id)
-        scalar_gain_db = 0.0
-        channel_gain_stage = None
-        if chain is not None:
-            for stage in chain.stages:
-                if isinstance(stage, GainStage):
-                    scalar_gain_db += 20.0 * float(np.log10(stage.multiplier))
-                elif isinstance(stage, ChannelGainStage):
-                    channel_gain_stage = stage
-        if channel_gain_stage is None:
+        scalar_gain_db, channel_gains_db = _chain_fixed_gains_db(chain.stages if chain is not None else [])
+        if channel_gains_db is None:
             updated["fixed_gain_db_by_channel"] = [scalar_gain_db] if scalar_gain_db else []
         else:
             updated["fixed_gain_db_by_channel"] = [
-                scalar_gain_db + 20.0 * float(np.log10(multiplier))
-                for multiplier in channel_gain_stage.multipliers_by_channel
+                scalar_gain_db + channel_gain_db for channel_gain_db in channel_gains_db
             ]
         self._latest_metrics[node_id] = updated
 
@@ -237,43 +233,35 @@ class NodePreprocessorFactory:
         return {node_id: dict(metrics) for node_id, metrics in self._latest_metrics.items()}
 
     def fixed_gain_db_for_sensor(self, sensor_id: str) -> float:
+        """Digital gain the node's ingest chain applies to this sensor's channel.
+
+        Resolved through ``_effective_stage_specs``, the same precedence
+        ``_build`` uses, from the current overrides and the node's last-seen
+        ``properties.preprocess`` (``for_node`` records it), so it can neither
+        disagree with the chain nor read a stale cached one.
+        """
         parsed_node_id, separator, channel_text = sensor_id.rpartition(":ch")
         node_id = parsed_node_id if separator else sensor_id
         channel_index = int(channel_text) if separator and channel_text.isdigit() else 0
-        override = self._node_overrides.get(node_id, {})
-        stages = override.get("stages") if isinstance(override, dict) else None
-        if isinstance(stages, list):
-            gain_db = 0.0
-            for stage in stages:
-                if stage.get("type") == "gain":
-                    gain_db += float(stage.get("db", 0.0))
-                elif stage.get("type") == "channel_gain":
-                    values = stage.get("db_by_channel", [])
-                    if channel_index < len(values):
-                        gain_db += float(values[channel_index])
-            return gain_db
-        values = override.get("channel_gains_db", override.get("mic_gains_db"))
-        if isinstance(values, list) and channel_index < len(values):
-            return float(values[channel_index])
-        base_gain_db = 20.0 * float(np.log10(self._settings.ingest_gain_multiplier))
-        return base_gain_db + float(override.get("gain_db", 0.0))
+        stage_specs = self._effective_stage_specs(node_id, self._node_preprocess_configs.get(node_id, {}))
+        return _stage_specs_gain_db(stage_specs, channel_index)
 
-    def _build(self, node: NodeSpec) -> AudioProcessingChain:
-        if not self._settings.preprocess_enabled:
-            return AudioProcessingChain([])
-        node_config = self._node_config(node)
-        if node_config.get("enabled") is False:
-            return AudioProcessingChain([])
-        override = self._node_overrides.get(node.id, {})
+    def _effective_stage_specs(self, node_id: str, node_config: dict[str, Any]) -> list[dict[str, Any]]:
+        """The single source of the node's chain precedence: an explicit
+        override stage list (Rust stage format) verbatim, else the gain + filter
+        specs ``build_preprocessing_chain`` takes; [] when preprocessing is off."""
+        if not self._settings.preprocess_enabled or node_config.get("enabled") is False:
+            return []
+        override = self._node_overrides.get(node_id, {})
         explicit_stages = override.get("stages")
         if isinstance(explicit_stages, list):
-            return build_chain_from_rust_stages(explicit_stages)
-
+            return explicit_stages
         stages: list[dict[str, Any]] = []
         mic_gains_db = override.get("channel_gains_db", override.get("mic_gains_db"))
         if isinstance(mic_gains_db, list) and mic_gains_db:
             stages.append({"type": "channel_gain", "db_by_channel": mic_gains_db})
         elif override:
+            # Any override replaces the global chain: its gain_db is the only gain.
             gain_db = float(override.get("gain_db", 0.0))
             if abs(gain_db) > 1e-12:
                 stages.append({"type": "gain", "db": gain_db})
@@ -305,7 +293,16 @@ class NodePreprocessorFactory:
             stages.append({"type": "highpass", "cutoff_hz": highpass, "order": 4})
         if lowpass > 0.0:
             stages.append({"type": "lowpass", "cutoff_hz": lowpass, "order": 4})
-        return build_preprocessing_chain(stages, ingest=True)
+        return stages
+
+    def _build(self, node: NodeSpec) -> AudioProcessingChain:
+        node_config = self._node_config(node)
+        stage_specs = self._effective_stage_specs(node.id, node_config)
+        if not stage_specs:
+            return AudioProcessingChain([])
+        if isinstance(self._node_overrides.get(node.id, {}).get("stages"), list):
+            return build_chain_from_rust_stages(stage_specs)
+        return build_preprocessing_chain(stage_specs, ingest=True)
 
     def _signature(self, node: NodeSpec) -> tuple:
         return (
@@ -321,6 +318,32 @@ class NodePreprocessorFactory:
     def _node_config(node: NodeSpec) -> dict[str, Any]:
         raw = node.properties.get("preprocess") if isinstance(node.properties, dict) else None
         return raw if isinstance(raw, dict) else {}
+
+
+def _stage_specs_gain_db(stage_specs: list[dict[str, Any]], channel_index: int) -> float:
+    """Summed gain/channel_gain dB of stage specs for one channel (filters ignored)."""
+    gain_db = 0.0
+    for stage in stage_specs:
+        if stage.get("type") == "gain":
+            gain_db += float(stage.get("db", 0.0))
+        elif stage.get("type") == "channel_gain":
+            values = stage.get("db_by_channel", [])
+            # A channel past the list is left unscaled by ChannelGainStage.
+            if channel_index < len(values):
+                gain_db += float(values[channel_index])
+    return gain_db
+
+
+def _chain_fixed_gains_db(stages: list[AudioPreprocessor]) -> tuple[float, list[float] | None]:
+    """(summed scalar gain dB, per-channel gain dB of the chain's ChannelGainStage or None)."""
+    scalar_gain_db = 0.0
+    channel_gains_db: list[float] | None = None
+    for stage in stages:
+        if isinstance(stage, GainStage):
+            scalar_gain_db += 20.0 * float(np.log10(stage.multiplier))
+        elif isinstance(stage, ChannelGainStage):
+            channel_gains_db = [20.0 * float(np.log10(multiplier)) for multiplier in stage.multipliers_by_channel]
+    return scalar_gain_db, channel_gains_db
 
 
 def create_classification_preprocessor(config: LocalizationConfig, *, extra_stages=None):

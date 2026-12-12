@@ -396,3 +396,47 @@ async fn forgetting_the_buffer_drops_its_windows() {
         0
     );
 }
+
+/// Cluster manifests persist by the payload's own disk-backed flag, not the
+/// window template's memory-path marker (`raw_payload = Some(empty)`).
+#[tokio::test]
+async fn cluster_manifests_persist_by_the_payload_flag_not_the_template_marker() {
+    let mut harness = OnsetWindowHarness::new(onset_config(true)).await;
+    let mut released = harness
+        .deliver_frames(0..FRAMES_TO_COVER_SECOND_TRIGGER_WINDOW, &[NODE_A, NODE_B])
+        .await;
+    let mut payload = released.remove(0);
+    assert!(
+        !payload.persist_results_to_disk,
+        "channel-delivered frames are memory-path"
+    );
+    assert!(payload.manifest.raw_payload.is_some(), "template marker");
+    let cluster_manifest = |manifest_id: &str| DspManifest {
+        manifest_id: manifest_id.to_string(),
+        manifest_type: "localization_result".to_string(),
+        raw_payload: None,
+        ..payload.manifest.clone()
+    };
+    let output = |manifest_id: &str| crate::actors::dsp_compute_onset_clusters::OnsetClusterComputeOutput {
+        manifests: vec![cluster_manifest(manifest_id)],
+        window_cluster_count: 1,
+        onset_count: 1,
+    };
+    let store = payload.manifest_store.clone();
+    crate::actors::dsp_compute_onset_clusters::publish_onset_cluster_manifests(
+        &payload,
+        output("cluster-memory"),
+    )
+    .await;
+    assert!(store.query_pending("localization_result").await.unwrap().is_empty());
+
+    payload.persist_results_to_disk = true;
+    crate::actors::dsp_compute_onset_clusters::publish_onset_cluster_manifests(
+        &payload,
+        output("cluster-disk"),
+    )
+    .await;
+    let persisted = store.query_pending("localization_result").await.unwrap();
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(persisted[0].manifest_id, "cluster-disk");
+}

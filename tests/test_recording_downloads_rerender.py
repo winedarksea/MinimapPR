@@ -132,6 +132,17 @@ def test_rerender_409_when_raw_store_has_no_manifest(tmp_path: Path) -> None:
     assert response.status_code == 409 and "unreadable" in response.json()["detail"]
 
 
+def test_rerender_409_when_raw_store_lacks_the_listener_node(tmp_path: Path) -> None:
+    # The store's only node is not the session's listener: refuse rather than render it as the listener.
+    session = build_fake_rendered_session(tmp_path)
+    session.record.stream_key = "node-elsewhere"
+    handler = _RecordingHandler()
+    with TestClient(_app_with_handler(session, handler)) as client:
+        response = client.post("/api/v1/recordings/rec-1/rerender")
+    assert response.status_code == 409 and "node-elsewhere" in response.json()["detail"]
+    assert handler.requests == []
+
+
 def test_rerender_409_while_recording(tmp_path: Path) -> None:
     session = build_fake_rendered_session(tmp_path)
     session.record.state = CaptureState.RECORDING

@@ -64,6 +64,8 @@ DEFAULT_OBJECT_RECORDING_RAW_WRITE_THROUGH_ENABLED = True
 DEFAULT_OBJECT_RECORDING_RAW_ROOT_DIR = Path("data/recordings_raw")
 DEFAULT_OBJECT_RECORDING_RAW_RETENTION_DAYS = 14.0
 DEFAULT_OBJECT_RECORDING_RENDERED_RETENTION_DAYS = 90.0
+# 0 = keep forever: calibration bundles are curated training/replay data (owner decision 2026-12-11).
+DEFAULT_CALIBRATION_BUNDLE_RETENTION_DAYS = 0.0
 DEFAULT_OBJECT_EXTRACTION_STFT_SIZE = 1024
 DEFAULT_OBJECT_EXTRACTION_STFT_HOP = 256
 DEFAULT_OBJECT_EXTRACTION_DIAGONAL_LOADING = 1e-3
@@ -101,6 +103,11 @@ OBJECT_RECORDING_SETTING_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
         "object_recording_rendered_retention_days", float, DEFAULT_OBJECT_RECORDING_RENDERED_RETENTION_DAYS, True,
         "Rendered sessions (artifacts + row) older than this are deleted by housekeeping.",
+    ),
+    SettingSpec(
+        "calibration_bundle_retention_days", float, DEFAULT_CALIBRATION_BUNDLE_RETENTION_DAYS, True,
+        "Calibration capture bundles (bundle dir, raw store, ground truth, session row) older than "
+        "this are deleted by housekeeping; 0 keeps them forever. Full cleanup always removes them.",
     ),
     SettingSpec(
         "object_extraction_stft_size", int, DEFAULT_OBJECT_EXTRACTION_STFT_SIZE, True,
@@ -204,6 +211,8 @@ class ObjectRecordingConfig:
     raw_root_dir: Path
     raw_retention_seconds: float
     rendered_retention_seconds: float
+    # 0 = calibration bundles are never expired by housekeeping.
+    calibration_bundle_retention_seconds: float
     extraction: ObjectExtractionConfig
     single_node_nominal_distance_m: float
     mixdown: ThirdOrderMixdownConfig
@@ -222,6 +231,7 @@ def object_recording_config_from_settings(settings) -> ObjectRecordingConfig:
         raw_root_dir=Path(settings.object_recording_raw_root_dir),
         raw_retention_seconds=float(settings.object_recording_raw_retention_days) * SECONDS_PER_DAY,
         rendered_retention_seconds=float(settings.object_recording_rendered_retention_days) * SECONDS_PER_DAY,
+        calibration_bundle_retention_seconds=float(settings.calibration_bundle_retention_days) * SECONDS_PER_DAY,
         extraction=ObjectExtractionConfig(
             stft_size=int(settings.object_extraction_stft_size),
             stft_hop=int(settings.object_extraction_stft_hop),
@@ -263,6 +273,14 @@ def object_recording_setting_errors(values) -> list[str]:
     ):
         if not _is_positive_finite(getattr(values, key)):
             errors.append(f"{key}: must be finite and > 0")
+    calibration_retention_days = getattr(values, "calibration_bundle_retention_days")
+    if not (
+        isinstance(calibration_retention_days, (int, float))
+        and not isinstance(calibration_retention_days, bool)
+        and math.isfinite(calibration_retention_days)
+        and calibration_retention_days >= 0
+    ):
+        errors.append("calibration_bundle_retention_days: must be finite and >= 0 (0 keeps bundles forever)")
     stft_size = getattr(values, "object_extraction_stft_size")
     stft_hop = getattr(values, "object_extraction_stft_hop")
     if not (isinstance(stft_size, int) and stft_size >= 64 and stft_size & (stft_size - 1) == 0):

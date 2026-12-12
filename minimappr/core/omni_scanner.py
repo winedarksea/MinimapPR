@@ -57,6 +57,32 @@ def _rms(signal: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(signal, dtype=np.float64))))
 
 
+def _clearest_channel_and_common_length(
+    aligned: dict[str, np.ndarray],
+) -> tuple[str, np.ndarray, int]:
+    """(sensor id, samples) of the loudest channel, and the shortest channel length."""
+    sensor_id, clearest_channel = max(aligned.items(), key=lambda kv: _rms(kv[1]))
+    common_sample_count = min(channel.size for channel in aligned.values())
+    return sensor_id, clearest_channel, common_sample_count
+
+
+def _render_unsteered_window(
+    aligned: dict[str, np.ndarray],
+    sensor_ids: list[str],
+    common_sample_count: int,
+    sample_rate_hz: int,
+    sensor_positions_m: np.ndarray | None,
+    render_config: UnsteeredBandSplitRenderConfig,
+) -> np.ndarray:
+    """Band-split render when geometry is given, else the plain channel mean."""
+    stacked = np.stack(
+        [np.asarray(aligned[sid][:common_sample_count], dtype=np.float32) for sid in sensor_ids]
+    )
+    if sensor_positions_m is not None:
+        return render_unsteered_band_split(stacked, sensor_positions_m, int(sample_rate_hz), render_config).samples
+    return np.mean(stacked, axis=0, dtype=np.float32)
+
+
 class ContinuousOmniScanner:
     def __init__(
         self,
@@ -102,6 +128,7 @@ class ContinuousOmniScanner:
         self._scans_completed = 0
         self._scans_skipped_rms = 0
         self._scans_skipped_no_audio = 0
+        self._scans_skipped_node_position_missing = 0
         self._overruns = 0
         self._last_scan_monotonic: float | None = None
         self._errors = 0
@@ -188,7 +215,11 @@ class ContinuousOmniScanner:
             await self._scan_node(runtime.spec, runtime.sensor_ids)
 
     async def _scan_node(self, node: NodeSpec, sensor_ids: list[str]) -> None:
-        if not sensor_ids or node.position_m is None:
+        if not sensor_ids:
+            return
+        if node.position_m is None:
+            # Counted: an unplaced node (e.g. GPS dropout) is otherwise invisible here.
+            self._scans_skipped_node_position_missing += 1
             return
         window = await self._buffer.get_recent_window_for_sensors(
             sensor_ids, self._window_seconds
@@ -197,8 +228,12 @@ class ContinuousOmniScanner:
             self._scans_skipped_no_audio += 1
             return
         aligned, sample_rate_hz, end_time_ns = window
-        sensor_id, clearest_channel = max(aligned.items(), key=lambda kv: _rms(kv[1]))
-        common_sample_count = min(channel.size for channel in aligned.values())
+        # A ~15 s multi-channel window: per-channel RMS, stack, mean and RMS all
+        # run in worker threads. ``aligned`` holds buffer copies the loop never
+        # touches again, so handing them to a thread is race-free.
+        sensor_id, clearest_channel, common_sample_count = await asyncio.to_thread(
+            _clearest_channel_and_common_length, aligned
+        )
         if common_sample_count == 0:
             self._scans_skipped_no_audio += 1
             return
@@ -208,7 +243,7 @@ class ContinuousOmniScanner:
             audio = np.asarray(clearest_channel, dtype=np.float32)
         else:
             audio = await self._unsteered_audio(aligned, common_sample_count, sample_rate_hz)
-        rms = _rms(audio)
+        rms = await asyncio.to_thread(_rms, audio)
         stands_over_floor = await self._stands_over_noise_floor(node.id, audio, sample_rate_hz)
         if rms < self._min_rms:
             if not stands_over_floor:
@@ -257,24 +292,25 @@ class ContinuousOmniScanner:
         unknown and the plain sum is kept.
         """
         sensor_ids = list(aligned)
-        stacked = np.stack(
-            [np.asarray(aligned[sid][:common_sample_count], dtype=np.float32) for sid in sensor_ids]
-        )
+        sensor_positions_m: np.ndarray | None = None
         if self._high_band_reference_mic_enabled and len(sensor_ids) > 1:
             positions = await self._registry.sensor_positions()
             if all(sid in positions for sid in sensor_ids):
-                # FFTs over a ~15 s multi-channel window: keep them off the loop.
-                render = await asyncio.to_thread(
-                    render_unsteered_band_split,
-                    stacked,
-                    np.vstack([positions[sid] for sid in sensor_ids]),
-                    int(sample_rate_hz),
-                    self._unsteered_render_config,
-                )
-                self._high_band_reference_renders += 1
-                return render.samples
-            self._high_band_reference_skipped_no_geometry += 1
-        return np.mean(stacked, axis=0, dtype=np.float32)
+                sensor_positions_m = np.vstack([positions[sid] for sid in sensor_ids])
+            else:
+                self._high_band_reference_skipped_no_geometry += 1
+        audio = await asyncio.to_thread(
+            _render_unsteered_window,
+            aligned,
+            sensor_ids,
+            common_sample_count,
+            sample_rate_hz,
+            sensor_positions_m,
+            self._unsteered_render_config,
+        )
+        if sensor_positions_m is not None:
+            self._high_band_reference_renders += 1
+        return audio
 
     # ------------------------------------------------------------------ #
     # Telemetry
@@ -296,6 +332,7 @@ class ContinuousOmniScanner:
             "scans_completed": self._scans_completed,
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
+            "scans_skipped_node_position_missing": self._scans_skipped_node_position_missing,
             "overruns": self._overruns,
             "errors": self._errors,
             "high_band_reference_mic_enabled": self._high_band_reference_mic_enabled,

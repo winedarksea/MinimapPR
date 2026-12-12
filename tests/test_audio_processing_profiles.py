@@ -164,3 +164,45 @@ def test_default_localization_band_rejects_rumble_and_keeps_the_bird_band() -> N
     assert _rms(preprocessor.process_window(rumble, sample_rate_hz)) < 0.10 * _rms(rumble)
     assert _rms(preprocessor.process_window(in_band, sample_rate_hz)) > 0.70 * _rms(in_band)
     assert _rms(preprocessor.process_window(bird_call, sample_rate_hz)) > 0.70 * _rms(bird_call)
+
+
+def test_digital_trim_matches_the_gain_the_chain_applies_for_a_gain_db_only_override() -> None:
+    from minimappr.models import NodeSpec, NodeType
+
+    factory = NodePreprocessorFactory(Settings(ingest_gain_multiplier=2.0))
+    factory.set_node_override("node-b", {"gain_db": 3.0})
+    # Any override replaces the global chain, so the global x2 is not applied.
+    assert factory.fixed_gain_db_for_sensor("node-b:ch0") == pytest.approx(3.0)
+
+    node = NodeSpec(id="node-b", node_type=NodeType.POINT, position_m=(0.0, 0.0, 0.0), sensor_offsets_m=[(0.0, 0.0, 0.0)])
+    chain = factory.for_node(node)
+    probe = np.ones(16, dtype=np.float32)
+    applied_gain_db = 20.0 * float(np.log10(float(chain.process(probe, 48_000, node_id="node-b")[0])))
+    assert factory.fixed_gain_db_for_sensor("node-b:ch0") == pytest.approx(applied_gain_db, abs=1e-4)
+    assert applied_gain_db == pytest.approx(3.0, abs=1e-4)
+
+    # No override: the global gain is what the chain applies.
+    assert factory.fixed_gain_db_for_sensor("node-c:ch0") == pytest.approx(20.0 * np.log10(2.0))
+
+
+def test_digital_trim_follows_the_node_preprocess_gain_and_override_changes() -> None:
+    from minimappr.models import NodeSpec, NodeType
+
+    factory = NodePreprocessorFactory(Settings(ingest_gain_multiplier=2.0))
+    node = NodeSpec(
+        id="node-d",
+        node_type=NodeType.POINT,
+        position_m=(0.0, 0.0, 0.0),
+        sensor_offsets_m=[(0.0, 0.0, 0.0)],
+        properties={"preprocess": {"gain_multiplier": 4.0}},
+    )
+    chain = factory.for_node(node)
+    probe = np.ones(16, dtype=np.float32)
+    applied_gain_db = 20.0 * float(np.log10(float(chain.process(probe, 48_000, node_id="node-d")[0])))
+    # properties.preprocess.gain_multiplier wins over the global x2, as in the chain.
+    assert applied_gain_db == pytest.approx(20.0 * np.log10(4.0), abs=1e-4)
+    assert factory.fixed_gain_db_for_sensor("node-d:ch0") == pytest.approx(applied_gain_db, abs=1e-4)
+
+    # An override set after the chain was built is reflected at once, never the stale chain.
+    factory.set_node_override("node-d", {"gain_db": -3.0})
+    assert factory.fixed_gain_db_for_sensor("node-d:ch0") == pytest.approx(-3.0)

@@ -339,9 +339,9 @@ def test_a_product_pooling_override_wins_over_the_configured_request() -> None:
 
 
 def test_new_keys_reach_flat_config_restart_lists_and_the_sidecar_env() -> None:
-    from minimappr import main
+    from minimappr.api import config_patch_restart_keys as restart_keys
 
-    restart_required = main._STARTUP_SNAPSHOT_RESTART_REQUIRED_KEYS
+    restart_required = restart_keys.python_ingest_restart_required_keys()
     for key in (
         *FAINT_CONTINUOUS_DETECTION_SETTING_KEYS,
         "trigger_noise_floor_relative_enabled",
@@ -350,7 +350,7 @@ def test_new_keys_reach_flat_config_restart_lists_and_the_sidecar_env() -> None:
         "localization_impulse_family_enabled",
     ):
         assert key in restart_required, key
-    assert "dsp_stream_inactivity_evict_seconds" in main._SIDECAR_RESTART_REQUIRED_KEYS
+    assert "dsp_stream_inactivity_evict_seconds" in restart_keys.rust_ingest_restart_required_keys()
     environment = build_ingest_sidecar_environment(
         Settings(dsp_stream_inactivity_evict_seconds=120), default_classifier_command_json_builder=lambda _: None
     )

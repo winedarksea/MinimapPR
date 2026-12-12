@@ -170,6 +170,11 @@ class NodeRegistry:
             baked_heading_deg=baked_heading_deg,
         )
         self._nodes[spec.id] = runtime
+        if existing is not None:
+            # A re-registration with fewer channels must retire the dropped
+            # channels, or solvers keep pairing against sensors that no longer exist.
+            for stale_sensor_id in set(existing.sensor_ids) - sensor_descriptors.keys():
+                self._sensors.pop(stale_sensor_id, None)
         self._sensors.update(sensor_descriptors)
         return runtime
 

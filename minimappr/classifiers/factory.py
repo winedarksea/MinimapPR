@@ -9,6 +9,10 @@ Failure policy (mirrors routing.OPTIONAL_BACKENDS): a missing optional backend
 failure is a hard startup error — YAMNet is bundled and load-bearing (drone
 head chain, speech triggers). A missing drone-head model file drops the chain
 with a WARNING (the artifact ships separately from the code).
+
+A context left with zero runnable members raises
+``EmptyClassifierContextError``: substituting the feature heuristic would emit
+plausible-looking labels from a classifier nobody configured.
 """
 
 from __future__ import annotations
@@ -29,7 +33,9 @@ from minimappr.classifiers.routing import (
     ChainSpec,
     ClassifierSpec,
     RoutingConfig,
+    apply_settings,
     load_routing,
+    load_routing_file,
 )
 from minimappr.config import Settings
 from minimappr.audio_processing.chain import build_preprocessing_chain
@@ -47,9 +53,26 @@ except Exception:
 logger = logging.getLogger(__name__)
 
 
+class EmptyClassifierContextError(RuntimeError):
+    """A routing context resolved to zero runnable classifier members."""
+
+
 def create_classifier(settings: Settings) -> AudioClassifier:
-    """Classifier for the detection-trigger pipeline (back-compat entry point)."""
-    return create_context_classifier(settings, CONTEXT_DETECTION_TRIGGER)
+    """Classifier for the detection-trigger context (back-compat entry point, sim/replay).
+
+    The default routing configures that context with an empty ``run`` list,
+    which this entry point defines as the feature-heuristic baseline. The check
+    reads the file as configured, before kill switches: a run list emptied by
+    ``birdnet_enabled=False`` or by members failing to build still raises.
+    """
+    configured_routing = load_routing_file(
+        Path(getattr(settings, "classifier_routing_config_path", "data/classifier_routing.json"))
+    )
+    if not configured_routing.context(CONTEXT_DETECTION_TRIGGER).run:
+        return _create_heuristic(settings)
+    return create_context_classifier(
+        settings, CONTEXT_DETECTION_TRIGGER, apply_settings(configured_routing, settings)
+    )
 
 
 def create_context_classifier(
@@ -70,9 +93,11 @@ def create_context_classifier(
 
     context_spec = routing.context(context)
     members: list[CompositeMember] = []
+    unavailable_member_ids: list[str] = []
     for member_id in context_spec.run:
         spec = routing.classifiers.get(member_id)
         if spec is None:
+            unavailable_member_ids.append(member_id)
             continue
         if member_id not in built_members_by_id:
             built_members_by_id[member_id] = _build_member(
@@ -80,15 +105,16 @@ def create_context_classifier(
             )
         classifier = built_members_by_id[member_id]
         if classifier is None:
+            unavailable_member_ids.append(member_id)
             continue
         members.append(CompositeMember(member_id=member_id, classifier=classifier))
 
     if not members:
-        logger.info(
-            "Classifier routing resolved zero members for context %r; using heuristic.",
-            context,
+        raise EmptyClassifierContextError(
+            f"Classifier routing context {context!r} has no runnable members "
+            f"(configured run={list(context_spec.run)!r}, unavailable={unavailable_member_ids!r}); "
+            "configure at least one available backend for it."
         )
-        return _create_heuristic(settings)
     if len(members) == 1:
         return members[0].classifier
     # Members may advertise safety-critical labels (e.g. the T3/T4 alarm
@@ -445,4 +471,9 @@ def _create_heuristic(settings: Settings) -> HeuristicClassifier:
     )
 
 
-__all__ = ["create_classifier", "create_context_classifier", "create_context_classifiers"]
+__all__ = [
+    "EmptyClassifierContextError",
+    "create_classifier",
+    "create_context_classifier",
+    "create_context_classifiers",
+]

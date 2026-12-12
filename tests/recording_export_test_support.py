@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +28,7 @@ from minimappr.core.object_recording_config import (
     EXPORT_FORMAT_TRAJECTORIES,
 )
 from minimappr.core.source_trajectory import SourceTrajectoryPoint
+from minimappr.object_render.listener_frame_trajectory_resampling import resample_trajectory_to_block_times
 from minimappr.object_render.types import (
     ActivityInterval,
     CovarianceTier,
@@ -47,6 +48,7 @@ from minimappr.recording_render.artifacts import (
     write_object_stem_wav,
 )
 from minimappr.recording_render.object_trajectory_files import write_object_trajectory_file
+from minimappr.recording_render.rendered_object_scene import RenderedObjectScene, SceneObject
 from minimappr.recording_render.session_manifest import (
     ManifestBedInfo,
     ManifestListenerPose,
@@ -281,3 +283,43 @@ def build_recording_test_app(db_path: Path, settings: Settings | None = None) ->
     app.state.capture_manager = _NoLiveSessions()
     app.include_router(recording_router)
     return app
+
+
+# ── Rendered object scenes (visual / trajectory export tests) ────────────────
+
+SCENE_SAMPLE_RATE_HZ = 48_000
+SCENE_SECONDS = 1.0
+BLOCK_SAMPLES = 4_800  # 0.1 s
+
+
+def build_test_scene_object(source_id: str, azimuth_deg: float, active_s: tuple[float, float]) -> SceneObject:
+    active = ActivityInterval(
+        SESSION_START_NS + int(active_s[0] * 1e9), SESSION_START_NS + int(active_s[1] * 1e9)
+    )
+    base = fake_trajectory(source_id, azimuth_deg)
+    # Direction samples every 0.1 s over the whole scene (the fixture's cover only its first 0.5 s).
+    samples = tuple(
+        replace(base.samples[0], time_ns=SESSION_START_NS + index * 100_000_000)
+        for index in range(int(SCENE_SECONDS * 10) + 1)
+    )
+    trajectory = replace(base, samples=samples, activity_intervals=(active,))
+    block_count = int(SCENE_SECONDS * SCENE_SAMPLE_RATE_HZ) // BLOCK_SAMPLES
+    block_times = SESSION_START_NS + np.arange(block_count, dtype=np.int64) * (BLOCK_SAMPLES * 10**9 // SCENE_SAMPLE_RATE_HZ)
+    return SceneObject(
+        stem=_stem(source_id, 500.0),
+        trajectory=trajectory,
+        block_directions=resample_trajectory_to_block_times(trajectory, block_times, activity_fade_ms=0.0),
+        stem_summary=None,
+    )
+
+
+def build_test_scene(*objects: SceneObject, session_id: str = "rec-1") -> RenderedObjectScene:
+    return RenderedObjectScene(
+        session_id=session_id,
+        listener_node_id=NODE_ID,
+        sample_rate_hz=SCENE_SAMPLE_RATE_HZ,
+        start_time_ns=SESSION_START_NS,
+        bed_first_order=np.zeros((4, int(SCENE_SECONDS * SCENE_SAMPLE_RATE_HZ)), dtype=np.float32),
+        objects=objects,
+        direction_block_samples=BLOCK_SAMPLES,
+    )

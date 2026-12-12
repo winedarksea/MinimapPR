@@ -139,3 +139,37 @@ fn an_evicted_stream_that_reappears_re_anchors_without_a_false_gap() {
     assert_eq!(node_gap_count(&snapshot, "returning-node"), Some(2));
     assert_eq!(snapshot.total_gap_count, 4);
 }
+
+#[test]
+fn a_late_arrival_of_a_gapped_sequence_is_recovered_once() {
+    let tracker = SequenceTracker::new(TEST_IDLE_EVICT_AFTER);
+    let now = Instant::now();
+    tracker.record("node-a", 0, 1, 1, now);
+    // 2..=4 missing.
+    assert_eq!(tracker.record("node-a", 0, 5, 5, now), 3);
+    // 3 arrives late (a retried 503), then again (a duplicate).
+    assert_eq!(tracker.record("node-a", 0, 3, 3, now), 0);
+    assert_eq!(tracker.record("node-a", 0, 3, 3, now), 0);
+    let snapshot = tracker.snapshot();
+    assert_eq!(snapshot.total_gap_count, 3);
+    assert_eq!(snapshot.sequence_gap_recovered_count, 1);
+    // The rest of the range, and an already-seen sequence, in one payload.
+    tracker.record("node-a", 0, 1, 4, now);
+    assert_eq!(tracker.snapshot().sequence_gap_recovered_count, 3);
+}
+
+#[test]
+fn only_the_newest_gap_ranges_are_recoverable() {
+    let tracker = SequenceTracker::new(TEST_IDLE_EVICT_AFTER);
+    let now = Instant::now();
+    tracker.record("node-a", 0, 1, 1, now);
+    // Gaps at 2, 4, 6, ...: one more range than the per-stream window.
+    let gap_count = RECOVERABLE_GAP_RANGES_PER_STREAM as u64 + 1;
+    for index in 0..gap_count {
+        tracker.record("node-a", 0, 3 + 2 * index, 3 + 2 * index, now);
+    }
+    tracker.record("node-a", 0, 2, 2, now);
+    assert_eq!(tracker.snapshot().sequence_gap_recovered_count, 0, "oldest forgotten");
+    tracker.record("node-a", 0, 2 * gap_count, 2 * gap_count, now);
+    assert_eq!(tracker.snapshot().sequence_gap_recovered_count, 1);
+}

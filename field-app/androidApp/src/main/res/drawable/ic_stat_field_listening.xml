@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Notification small icon: the launcher glyph, white, cropped to its bounds
-     (status bar icons are alpha-only masks). -->
+<!-- Phone mesh glyph for the listening notification. Status bar icons use only its alpha. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="46" android:viewportHeight="46" android:tint="#FFFFFF">
     <group android:translateX="-31" android:translateY="-28">

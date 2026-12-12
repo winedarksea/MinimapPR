@@ -28,7 +28,9 @@ def verify_constant_time(
     if not provided_token:
         return False
         
-    return secrets.compare_digest(provided_token, expected_token)
+    # compare_digest raises TypeError on non-ASCII str (a 500 instead of a 401);
+    # comparing the UTF-8 bytes keeps it constant-time for any header value.
+    return secrets.compare_digest(provided_token.encode("utf-8"), expected_token.encode("utf-8"))
 
 
 def extract_federation_token(

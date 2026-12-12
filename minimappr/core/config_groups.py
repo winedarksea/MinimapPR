@@ -9,14 +9,20 @@ federation, system). The flat GET/PATCH ``/api/v1/config`` is unchanged.
 ``PipelineParam.config_key`` and structured ``entries[].key`` share the flat
 top-level key namespace, so DAG deep links resolve to ``/settings/config#{id}``.
 
-Every flat config key MUST live in exactly one group or in ``UNGROUPED_KEYS``;
-``tests/test_config_structured.py`` enforces this so new Settings keys cannot be
-added without also being placed in the structured view.
+Every flat config key MUST live in exactly one group or in ``UNGROUPED_KEYS``,
+and every ``Settings`` field MUST be placed in exactly one group (by flat key,
+via a composite flat key, or in ``config_group_settings_fields``);
+``tests/test_config_structured.py`` enforces both, so new Settings keys cannot
+be added without a group.
 """
 
 from __future__ import annotations
 
 from ..models import PipelineStageKind
+from .config_group_settings_fields import (
+    COMPOSITE_FLAT_KEY_SETTINGS_FIELDS,
+    SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP,
+)
 from .recording_objects_settings_registry import RECORDING_OBJECTS_CONFIG_GROUPS
 
 # (group_id, title, stage_kind | None, keys) — group_id matches DAG column ids
@@ -258,6 +264,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_timestamp_step_recovery_holdoff_seconds",
             "localization_timeline_step_reanchor_enabled",
             "localization_timestamp_step_confirm_frames",
+            "localization_late_frame_reanchor_stale_seconds",
             "localization_timeline_drift_slew_fraction",
             "localization_timeline_rate_fit_enabled",  # plan 4F
             "localization_clock_measured_residual_uncertainty_enabled",  # plan 4G
@@ -580,6 +587,29 @@ GROUPED_CONFIG_KEYS: frozenset[str] = frozenset(
 )
 
 EXPOSED_CONFIG_KEYS: frozenset[str] = GROUPED_CONFIG_KEYS | UNGROUPED_KEYS
+
+
+def settings_field_group_placements(settings_field_names) -> dict[str, list[str]]:
+    """Map each Settings field name to every group id that claims it.
+
+    A field is claimed by a group when it is one of the group's flat keys, is
+    built into one of the group's composite flat keys, or is listed for that
+    group in ``SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP``. A correct registry
+    yields exactly one group per field; the coverage test asserts that.
+    """
+    placements: dict[str, list[str]] = {name: [] for name in settings_field_names}
+    for group_id, _title, _stage, keys in CONFIG_STAGE_GROUPS:
+        for key in keys:
+            if key in placements:
+                placements[key].append(group_id)
+            for field_name in COMPOSITE_FLAT_KEY_SETTINGS_FIELDS.get(key, ()):
+                if field_name in placements:
+                    placements[field_name].append(group_id)
+    for group_id, field_names in SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP.items():
+        for field_name in field_names:
+            if field_name in placements:
+                placements[field_name].append(group_id)
+    return placements
 
 
 def group_flat_config(flat: dict) -> dict:

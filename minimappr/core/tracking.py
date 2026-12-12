@@ -446,7 +446,9 @@ class TrackManager(
                     dt_s,
                 )
 
-            best_track.last_seen_ns = timestamp_ns
+            # max(): an out-of-order (late) update must not move last_seen
+            # backwards, which would age the track and shorten its coast.
+            best_track.last_seen_ns = max(best_track.last_seen_ns, timestamp_ns)
             best_track.position_m = filtered.position_m
             best_track.velocity_mps = filtered.velocity_mps
             best_track.position_covariance_m2 = filtered.position_covariance_m2
@@ -760,7 +762,7 @@ class TrackManager(
         if revived is not None:
             # Still present in the table (dropped but not yet reaped): mutate in
             # place so the snapshot keeps exactly one entry for this identity.
-            revived.last_seen_ns = timestamp_ns
+            revived.last_seen_ns = max(revived.last_seen_ns, timestamp_ns)
             revived.position_m = resolved_position
             revived.position_covariance_m2 = covariance
             revived.velocity_mps = (0.0, 0.0, 0.0)

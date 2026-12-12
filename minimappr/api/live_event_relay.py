@@ -76,6 +76,10 @@ class LiveEventRelayConfig:
     client_read_timeout_seconds: float = 15.0
     client_initial_reconnect_backoff_seconds: float = 0.25
     client_max_reconnect_backoff_seconds: float = 5.0
+    # A session resets the reconnect backoff only once it proved stable: it
+    # delivered a frame after the handshake, or stayed up this long. A stream
+    # that dies right after its hello (crash-looping ingest) keeps backing off.
+    client_stable_session_min_seconds: float = 10.0
 
     def __post_init__(self) -> None:
         if self.outbox_capacity_events < 1:
@@ -92,6 +96,8 @@ class LiveEventRelayConfig:
             raise ValueError("client_connect_timeout_seconds must be > 0")
         if not 0.0 < self.client_initial_reconnect_backoff_seconds <= self.client_max_reconnect_backoff_seconds:
             raise ValueError("reconnect backoff must satisfy 0 < initial <= max")
+        if self.client_stable_session_min_seconds < 0.0:
+            raise ValueError("client_stable_session_min_seconds must be >= 0")
 
 
 def ingest_process_should_run_live_event_relay(settings: Any) -> bool:

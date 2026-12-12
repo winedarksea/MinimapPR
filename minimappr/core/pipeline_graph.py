@@ -375,7 +375,6 @@ def build_pipeline_graph(
             enabled=True,
             params=[
                 _param("Max τ", float(settings.localization_cross_node_max_tau_seconds), "localization_cross_node_max_tau_seconds", suffix=" s"),
-                _param("Max baseline", float(settings.localization_cross_node_max_baseline_m), "localization_cross_node_max_baseline_m", suffix=" m"),
                 _param("Band max (0 = Nyquist)", float(settings.localization_cross_node_band_max_hz), "localization_cross_node_band_max_hz", suffix=" Hz"),
                 _param("Window taper", float(settings.localization_cross_node_window_taper_fraction), "localization_cross_node_window_taper_fraction"),
                 _param("PHAT beta (1 = plain)", float(settings.localization_cross_node_phat_beta), "localization_cross_node_phat_beta"),
@@ -401,6 +400,11 @@ def build_pipeline_graph(
             _param("Algorithm", settings.localization_algorithm, "localization_algorithm"),
             _param("Strategy", settings.localization_strategy, "localization_strategy"),
             _param("Band min", float(settings.localization_band_min_hz), "localization_band_min_hz", suffix=" Hz"),
+            _param(
+                "Skip window high-pass if ingest high-passed",
+                bool(settings.localization_skip_window_highpass_when_ingest_highpassed),
+                "localization_skip_window_highpass_when_ingest_highpassed",
+            ),
             _param(
                 "Array band max (0 = c/2d per array)",
                 float(settings.localization_band_max_hz),
@@ -575,7 +579,6 @@ def build_pipeline_graph(
         params=[
             _param("Type", settings.beamformer_type, "beamformer_type"),
             _param("Diagonal loading", float(settings.mvdr_diagonal_loading), "mvdr_diagonal_loading"),
-            _param("Cross-node beam", bool(settings.cross_node_beam_enabled), "cross_node_beam_enabled"),
             _param(
                 "High band: reference mic",
                 bool(settings.classifier_render_high_band_reference_mic_enabled),
@@ -823,6 +826,7 @@ _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Step recovery holdoff", "localization_timestamp_step_recovery_holdoff_seconds", " s"),
     ("Step re-anchor", "localization_timeline_step_reanchor_enabled", ""),
     ("Step confirm frames", "localization_timestamp_step_confirm_frames", " frames"),
+    ("Late-frame re-anchor after stale", "localization_late_frame_reanchor_stale_seconds", " s"),
     ("Drift slew fraction of limit", "localization_timeline_drift_slew_fraction", ""),
     ("Sensor registry stale", "localization_sensor_registry_stale_seconds", " s"),
     ("Geometry push move threshold", "sidecar_geometry_push_estimate_move_threshold_m", " m"),

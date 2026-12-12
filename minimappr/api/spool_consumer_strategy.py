@@ -6,7 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from minimappr.api.journal_state import JournalConsumerStateStore
-from minimappr.api.spool_consumer_claims import _claim_journal_entries_oldest_first, _claim_manifest, _claim_rust_dsp_manifests_oldest_first, _lease_existing_processing_claims_oldest_first, _list_ready_manifests_oldest_first, _load_claimed_journal_item, _load_claimed_rust_dsp_item, _load_claimed_spool_item
+from minimappr.api.spool_consumer_claims import (
+    _claim_journal_entries_oldest_first,
+    _claim_manifest,
+    _lease_existing_processing_claims_oldest_first,
+    _list_ready_manifests_oldest_first,
+    _load_claimed_journal_item,
+    _load_claimed_spool_item,
+)
 from minimappr.api.spool_consumer_cleanup import SpoolCleanupSummary, cleanup_startup_processing_directory, run_spool_cleanup_policy
 from minimappr.api.spool_consumer_types import ClaimedItem, IngestSpoolConfig
 
@@ -14,7 +21,6 @@ from minimappr.api.spool_consumer_types import ClaimedItem, IngestSpoolConfig
 @dataclass(frozen=True, slots=True)
 class IngestStorageStrategy:
     config: IngestSpoolConfig
-    consume_rust_dsp_manifests: bool = False
 
     def ensure_directories(self) -> None:
         directories = [
@@ -48,15 +54,8 @@ class IngestStorageStrategy:
         )
 
     def claim_ready_items(self) -> list[Path]:
-        if self.consume_rust_dsp_manifests:
-            return _claim_rust_dsp_manifests_oldest_first(
-                self.config.journal_manifest_dir,
-                self.config.journal_streams_dir,
-                self.config.processing_dir,
-                self.config.journal_consumer_state_path,
-                self.config.consumer_name,
-                self.config.rust_dsp_claim_batch_size,
-            )
+        # Rust DSP disk manifests are never claimed: the SSE stream_consumer
+        # delivers those results inline, and claiming them too double-delivered.
         if self.config.storage_mode == "journal":
             return _claim_journal_entries_oldest_first(
                 self.config.journal_streams_dir,
@@ -77,11 +76,6 @@ class IngestStorageStrategy:
         return claimed_paths
 
     def load_claimed_item(self, claimed_path: Path) -> ClaimedItem:
-        if claimed_path.name.endswith(".rustdsp.json"):
-            return _load_claimed_rust_dsp_item(
-                claimed_path,
-                self.config.journal_streams_dir,
-            )
         if self.config.storage_mode == "journal":
             return _load_claimed_journal_item(
                 claimed_path,

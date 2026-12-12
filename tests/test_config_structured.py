@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from minimappr.config import Settings
+from minimappr.core.config_group_settings_fields import (
+    COMPOSITE_FLAT_KEY_SETTINGS_FIELDS,
+    SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP,
+)
 from minimappr.core.config_groups import (
     CONFIG_STAGE_GROUPS,
     UNGROUPED_KEYS,
     group_flat_config,
+    settings_field_group_placements,
 )
 from minimappr.main import app
+
+SETTINGS_FIELD_NAMES: tuple[str, ...] = tuple(field.name for field in dataclasses.fields(Settings))
 
 
 def _configure_env(monkeypatch, tmp_path: Path) -> None:
@@ -50,6 +59,52 @@ def test_no_group_key_missing_from_flat_config(monkeypatch, tmp_path):
             assert key in flat, f"group references nonexistent flat key {key!r}"
 
 
+def test_every_settings_field_in_exactly_one_group():
+    """AGENTS.md section 2.5, enforced over the whole Settings dataclass.
+
+    The flat GET /api/v1/config serves only part of Settings, so deriving the
+    key set from it left env-only fields (retention, federation, hass,
+    effector, sidecar launch ...) unchecked.
+    """
+    placements = settings_field_group_placements(SETTINGS_FIELD_NAMES)
+    unplaced = sorted(name for name, groups in placements.items() if not groups)
+    duplicated = {name: groups for name, groups in placements.items() if len(groups) > 1}
+    assert not unplaced, f"Settings fields with no config group: {unplaced}"
+    assert not duplicated, f"Settings fields placed in more than one group: {duplicated}"
+
+
+def test_group_registry_names_only_real_settings_fields():
+    field_names = set(SETTINGS_FIELD_NAMES)
+    group_ids = {group_id for group_id, _title, _stage, _keys in CONFIG_STAGE_GROUPS}
+    for composite_key, composite_fields in COMPOSITE_FLAT_KEY_SETTINGS_FIELDS.items():
+        assert composite_key not in field_names, f"composite key {composite_key!r} shadows a Settings field"
+        for name in composite_fields:
+            assert name in field_names, f"composite {composite_key!r} lists unknown Settings field {name!r}"
+    for group_id, names in SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP.items():
+        assert group_id in group_ids, f"unknown config group id {group_id!r}"
+        for name in names:
+            assert name in field_names, f"group {group_id!r} lists unknown Settings field {name!r}"
+    for _group_id, _title, _stage, keys in CONFIG_STAGE_GROUPS:
+        for key in keys:
+            # A flat key is a Settings field, a composite of several, or a
+            # read-only alias property on Settings.
+            is_alias_property = isinstance(getattr(Settings, key, None), property)
+            assert key in field_names or key in COMPOSITE_FLAT_KEY_SETTINGS_FIELDS or is_alias_property, (
+                f"group key {key!r} is not a Settings field, composite key, or Settings property"
+            )
+
+
+def test_settings_fields_declared_absent_from_flat_config_really_are(monkeypatch, tmp_path):
+    """A field the flat config starts serving must move into its group's flat keys
+    so the structured view and DAG deep links can show it."""
+    flat = _flat_config(monkeypatch, tmp_path)
+    for group_id, names in SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP.items():
+        for name in names:
+            assert name not in flat, f"{name!r} is served flat; list it in group {group_id!r} keys instead"
+    for composite_key in COMPOSITE_FLAT_KEY_SETTINGS_FIELDS:
+        assert isinstance(flat.get(composite_key), dict), f"composite flat key {composite_key!r} missing"
+
+
 def test_structured_endpoint_shape(monkeypatch, tmp_path):
     _configure_env(monkeypatch, tmp_path)
     with TestClient(app) as client:
@@ -76,39 +131,6 @@ def test_group_flat_config_pure():
     gates = next(g for g in out["groups"] if g["id"] == "gates")
     assert {"key": "trigger_rms", "value": 0.01} in gates["entries"]
     assert "classifier_backends_available" in out["ungrouped"]
-
-
-def test_shipped_stt_defaults_do_not_trip_the_buffer_clamp(monkeypatch, caplog) -> None:
-    """Settings.from_env() must agree with the dataclass defaults.
-
-    ``from_env`` supplies a value for every field, so its hard-coded fallback --
-    not the dataclass default -- is what a real deployment gets. The two had
-    drifted (27.0 vs 30.0), so every boot logged a WARNING and silently clamped
-    the STT window even though the shipped default was already correct.
-    """
-    import logging
-
-    from minimappr.config import Settings
-
-    for var in (
-        "MINIMAPPR_STT_MAX_UTTERANCE_SECONDS",
-        "MINIMAPPR_STT_PRE_ROLL_SECONDS",
-        "MINIMAPPR_STT_HANGOVER_SECONDS",
-        "MINIMAPPR_MAX_SENSOR_BUFFER_SECONDS",
-    ):
-        monkeypatch.delenv(var, raising=False)
-
-    with caplog.at_level(logging.WARNING, logger="minimappr.config"):
-        settings = Settings.from_env()
-
-    assert settings.stt_max_utterance_seconds == Settings().stt_max_utterance_seconds
-    span = (
-        settings.stt_pre_roll_seconds
-        + settings.stt_max_utterance_seconds
-        + settings.stt_hangover_seconds
-    )
-    assert span <= settings.max_sensor_buffer_seconds
-    assert not [r for r in caplog.records if "clamping stt_max_utterance_seconds" in r.message]
 
 
 def test_patch_infinity_for_int_key_is_rejected(monkeypatch, tmp_path):

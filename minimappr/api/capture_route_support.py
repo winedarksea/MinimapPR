@@ -56,11 +56,21 @@ def capture_pipeline_unavailable_reason(state) -> str:
 
 
 async def capture_channel_sensor_ids(storage: Storage, stream_key: str) -> list[str]:
+    """Channel sensor ids of the registered node named by ``stream_key``.
+
+    Refuses (404 / 409) rather than inventing channels: guessed ids match no
+    buffered audio, so the session would record silence and report success.
+    """
     node_row = await storage.get_node_by_id(stream_key)
-    channel_sensor_ids = sensor_ids_from_node_row(node_row) if node_row is not None else []
-    if channel_sensor_ids:
-        return channel_sensor_ids
-    return [f"{stream_key}:ch{i}" for i in range(4)]
+    if node_row is None:
+        raise HTTPException(status_code=404, detail=f"Capture stream key {stream_key!r} is not a registered node")
+    channel_sensor_ids = sensor_ids_from_node_row(node_row)
+    if not channel_sensor_ids:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Node {stream_key!r} has no sensor offsets, so its capture channels are unknown",
+        )
+    return channel_sensor_ids
 
 
 async def build_capture_start_request(

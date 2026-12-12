@@ -61,8 +61,16 @@ impl OnsetClusterAnalysisSpan {
         format!("onset-window-{}", Uuid::new_v4())
     }
 
-    fn seconds(&self) -> f64 {
-        (self.end_ns - self.start_ns) as f64 / NANOSECONDS_PER_SECOND_F64
+    /// Length of the widest window centred on `onset_ns` that stays inside
+    /// the analysed span. A cluster's provenance window is centred on its own
+    /// onset (the event time a classifier render binds to), so consumers that
+    /// rebuild it as `centre ± seconds / 2` must land on analysed audio, not
+    /// half a span early as the whole span's length would put them.
+    pub(crate) fn onset_centred_window_seconds(&self, onset_ns: i128) -> f64 {
+        let half_window_ns = (onset_ns - self.start_ns)
+            .min(self.end_ns - onset_ns)
+            .max(0);
+        (2 * half_window_ns) as f64 / NANOSECONDS_PER_SECOND_F64
     }
 }
 
@@ -219,7 +227,7 @@ fn cluster_localization_payload(
             // candidate (`event_time_ns = onset_ns`); the shared analysis
             // span is in `onset_cluster.analysis_window_*_ns`.
             window_center_time_ns: reported.onset_time_ns,
-            window_seconds: inputs.span.seconds(),
+            window_seconds: inputs.span.onset_centred_window_seconds(reported.onset_time_ns),
             node_clock_assessments: inputs.node_clock_assessments,
         },
     );

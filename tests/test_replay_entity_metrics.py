@@ -293,6 +293,18 @@ def test_entity_gates_are_report_only_by_default(tmp_path):
     assert report.passed, report.errors
 
 
+def test_gate_fails_when_no_matched_detection_has_a_position(tmp_path):
+    """Position/bearing thresholds are skipped with nothing to measure: an unlocalized run must not pass."""
+    events = [_static_event("a", "robin", ROBIN_POSITION_M, 0, 1)]
+    bundle = load_bundle(_write_bundle(tmp_path, events))
+    relaxed = {key: value for key, value in STRICT_EXPECTATIONS.items() if key != "entities"}
+    report = evaluate_bundle([_detection(0.5, "robin", modality="omni")], bundle, relaxed)
+    assert report.event_recall == 1.0
+    assert report.median_position_error_m is None and report.median_bearing_error_deg is None
+    assert not report.passed
+    assert any("localization unscored" in error for error in report.errors)
+
+
 def test_omni_detection_ambiguity_is_left_unassociated(tmp_path):
     events = [_static_event("a", "robin", ROBIN_POSITION_M, 0, 2),
               _static_event("b", "tanager", TANAGER_POSITION_M, 0, 2)]

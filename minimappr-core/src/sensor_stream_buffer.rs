@@ -5,6 +5,13 @@ use crate::sample_timeline_mapping::SampleTimelineMapping;
 
 const MAX_SPLINE_GAP_SAMPLES: usize = 15;
 const MICRO_FADE_EDGE_SECONDS: f64 = 0.002;
+/// Seconds of consecutive time-placed audio (no sample indices) older than the
+/// whole buffer before it counts as a backward wall-clock step (re-anchor);
+/// shorter runs are late stragglers, dropped while the buffered audio is kept.
+/// A duration, so it means the same at every frame size. Mirrors Python
+/// `DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS` (Settings
+/// `localization_late_frame_reanchor_stale_seconds`).
+pub const DEFAULT_LATE_FRAME_REANCHOR_STALE_SECONDS: f64 = 0.5;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AudioCoverageStats {
@@ -37,6 +44,11 @@ pub struct SensorStreamBuffer {
     /// surfaced via the cross-process status JSON so operators can correlate
     /// silent-pipeline-drop spikes to actual timeline drift.
     reanchor_count: u64,
+    /// Frames older than the whole buffer span, dropped instead of wiping it.
+    /// Mirrors Python `SensorStreamBuffer.late_frames_dropped_count`.
+    late_frames_dropped_count: u64,
+    late_frame_reanchor_stale_seconds: f64,
+    consecutive_stale_time_placed_samples: u64,
 }
 
 impl SensorStreamBuffer {
@@ -54,11 +66,24 @@ impl SensorStreamBuffer {
             samples: VecDeque::new(),
             coverage: VecDeque::new(),
             reanchor_count: 0,
+            late_frames_dropped_count: 0,
+            late_frame_reanchor_stale_seconds: DEFAULT_LATE_FRAME_REANCHOR_STALE_SECONDS,
+            consecutive_stale_time_placed_samples: 0,
         }
+    }
+
+    /// Overrides `DEFAULT_LATE_FRAME_REANCHOR_STALE_SECONDS`.
+    pub fn with_late_frame_reanchor_stale_seconds(mut self, seconds: f64) -> Self {
+        self.late_frame_reanchor_stale_seconds = seconds;
+        self
     }
 
     pub fn reanchor_count(&self) -> u64 {
         self.reanchor_count
+    }
+
+    pub fn late_frames_dropped_count(&self) -> u64 {
+        self.late_frames_dropped_count
     }
 
     // These accessors mirror the Python `MultiSensorBuffer.snapshot_state`
@@ -173,9 +198,31 @@ impl SensorStreamBuffer {
             }
         }
 
-        if incoming_start > current_end + self.max_samples
-            || incoming_start < current_start - self.max_samples
-        {
+        // A frame older than the whole buffer span is a late straggler (e.g. a
+        // store-forward replay): drop it, never the live audio. Index-placed
+        // frames reach here only with a timestamp that agrees with their index
+        // (a clock correction re-anchored above), so they are always late.
+        // Time-placed ones may instead be a backward wall-clock step, which
+        // shows as every following frame being stale: re-anchor after a run.
+        let frame_is_older_than_buffer = incoming_start < current_start - self.max_samples;
+        if frame_is_older_than_buffer {
+            if explicit_sample_coverage {
+                self.late_frames_dropped_count = self.late_frames_dropped_count.saturating_add(1);
+                return Ok(());
+            }
+            self.consecutive_stale_time_placed_samples = self
+                .consecutive_stale_time_placed_samples
+                .saturating_add(samples.len() as u64);
+            let stale_seconds =
+                self.consecutive_stale_time_placed_samples as f64 / f64::from(self.sample_rate_hz);
+            if stale_seconds < self.late_frame_reanchor_stale_seconds {
+                self.late_frames_dropped_count = self.late_frames_dropped_count.saturating_add(1);
+                return Ok(());
+            }
+        }
+        self.consecutive_stale_time_placed_samples = 0;
+
+        if incoming_start > current_end + self.max_samples || frame_is_older_than_buffer {
             self.reanchor_count = self.reanchor_count.saturating_add(1);
             #[cfg(feature = "tracing")]
             tracing::warn!(
@@ -800,6 +847,88 @@ mod tests {
             )
             .unwrap();
         assert_eq!(buffer.reanchor_count(), 2);
+    }
+
+    /// Parity with Python `test_late_frame_older_than_buffer_is_dropped_not_reanchored`.
+    #[test]
+    fn late_frame_older_than_buffer_is_dropped_not_reanchored() {
+        let sr = 16_000;
+        let frame_samples = 1_024_usize;
+        let mut buffer = SensorStreamBuffer::new(sr, 1.0);
+        let t0 = 1_000_000_000_000_000_000_i128;
+        let frame_ns = frame_samples as i128 * 1_000_000_000 / i128::from(sr);
+        let late_start_index = -(3 * sr as i64);
+        buffer
+            .append(
+                t0,
+                &vec![1.0; frame_samples],
+                Some(0),
+                Some(frame_samples as i64),
+            )
+            .unwrap();
+
+        // Index-placed straggler from 3 s earlier: dropped, buffer kept.
+        buffer
+            .append(
+                t0 - 3_000_000_000,
+                &vec![9.0; frame_samples],
+                Some(late_start_index),
+                Some(late_start_index + frame_samples as i64),
+            )
+            .unwrap();
+        assert_eq!(buffer.reanchor_count(), 0);
+        assert_eq!(buffer.late_frames_dropped_count(), 1);
+        assert_eq!(buffer.sample_count(), frame_samples);
+
+        // Time-placed: stale audio short of the configured duration is dropped;
+        // the frame that reaches it is a clock step and re-anchors. Same
+        // duration at two frame sizes -> different frame counts.
+        for (frame_samples, expected_frames_to_reanchor) in [(1_024_usize, 8_u64), (320, 25)] {
+            assert_eq!(
+                stale_time_placed_frames_until_reanchor(sr, frame_samples, t0),
+                expected_frames_to_reanchor
+            );
+        }
+        let mut short_threshold =
+            SensorStreamBuffer::new(sr, 1.0).with_late_frame_reanchor_stale_seconds(0.1);
+        short_threshold
+            .append(t0, &vec![1.0; 1_024], None, None)
+            .unwrap();
+        short_threshold
+            .append(t0 - 3_600_i128 * 1_000_000_000, &vec![2.0; 1_024], None, None)
+            .unwrap();
+        short_threshold
+            .append(
+                t0 - 3_600_i128 * 1_000_000_000 + frame_ns,
+                &vec![2.0; 1_024],
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(short_threshold.reanchor_count(), 1);
+    }
+
+    /// Frames (1-based) of a backward-stepped time-placed run until the re-anchor.
+    fn stale_time_placed_frames_until_reanchor(sr: u32, frame_samples: usize, t0: i128) -> u64 {
+        let frame_ns = frame_samples as i128 * 1_000_000_000 / i128::from(sr);
+        let mut buffer = SensorStreamBuffer::new(sr, 1.0);
+        buffer.append(t0, &vec![1.0; frame_samples], None, None).unwrap();
+        let stepped_back_t0 = t0 - 3_600_i128 * 1_000_000_000;
+        for frame in 0..1_000_u64 {
+            buffer
+                .append(
+                    stepped_back_t0 + i128::from(frame) * frame_ns,
+                    &vec![2.0; frame_samples],
+                    None,
+                    None,
+                )
+                .unwrap();
+            if buffer.reanchor_count() == 1 {
+                assert_eq!(buffer.late_frames_dropped_count(), frame);
+                return frame + 1;
+            }
+        }
+        panic!("never re-anchored");
     }
 
     /// A step re-anchor or drift slew retimes the buffer without touching
