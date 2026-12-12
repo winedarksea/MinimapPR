@@ -76,6 +76,8 @@ pub enum NodeInput {
     ClassifierFired(LocalClassification),
     ChirpRoundHeard(LocalChirpRound),
     DeviceStatus(DeviceStatusChange),
+    /// The shell's answer to `NodeAction::RescoreWindow` (`node_window_rescore`).
+    WindowRescored(crate::protocol::detection_messages::LocoRescoredSpecies),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +121,9 @@ pub enum NodeAction {
     /// Measure this window and send the answer it returns, off the device
     /// lock (`node_audio_window`).
     MeasureReadinessWindow(Box<PendingReadinessMeasurement>),
+    /// Score this buffered window as heard and with its spans noise-filled,
+    /// off the capture thread; answer with `NodeInput::WindowRescored`.
+    RescoreWindow(crate::protocol::detection_messages::LocoOcclusionRequest),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -126,6 +131,7 @@ pub struct NodeCounters {
     pub detections_made: u64,
     pub readiness_answers_sent: u64,
     pub clips_sent: u64,
+    pub rescores_answered: u64,
     pub catch_up_requests_sent: u64,
     pub queued_uploads_sent: u64,
     pub solo_entries: u64,
@@ -460,6 +466,7 @@ impl FieldNodeStateMachine {
             NodeInput::ClassifierFired(classification) => self.on_classification(classification, now_ms),
             NodeInput::ChirpRoundHeard(round) => self.on_chirp_round(round, now_ms),
             NodeInput::DeviceStatus(change) => self.on_device_status(change, device_sample_index_now, now_ms),
+            NodeInput::WindowRescored(answer) => self.on_window_rescored(answer),
         }
     }
 }

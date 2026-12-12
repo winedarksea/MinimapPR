@@ -7,7 +7,8 @@
 //! `docs/field_mode_progress/closeout_D.md`.
 
 use minimappr_mesh_sim::audio_world::AcousticMode;
-use minimappr_mesh_sim::run_scenario_by_name_in_mode;
+use minimappr_mesh_sim::scenario::ClassifierPlacement;
+use minimappr_mesh_sim::{run_scenario_by_name_in_mode, run_scenario_by_name_with_placement};
 use minimappr_mesh_sim::seeded_random::seeds_for_test;
 
 fn run_all_seeds_with_audio(name: &str) {
@@ -48,4 +49,26 @@ fn couple_bearing_sigma_is_honest_across_seeds() {
     use minimappr_mesh_sim::scenarios::couple_scenarios::couple_bearing_sigma_honesty;
     let summary = couple_bearing_sigma_honesty(&seeds_for_test(), AcousticMode::RenderedAudio).unwrap_or_else(|message| panic!("{message}"));
     println!("couple σ honesty (rendered audio): {summary}");
+}
+
+/// Package 10: the phone mesh's placement. The host has no classifier and
+/// asks the phone that hears each source best to rescore its window.
+/// Known result (2026-12-12, 2 of 19 seeds pass): the tanager calls 0.6 s
+/// into the robin's note, so its LOCO rescore fails the trust guard (the
+/// robin's mask covers the tanager's own onset) and it stays unnamed; an
+/// unnamed source feeds the tracker but surfaces no entity. Seed 7 also shows
+/// a label swap: the 3 s phone window holds both birds and the gradient tier
+/// keeps the whole answer. Kept as the measurement for field recordings.
+#[test]
+#[ignore = "nightly: rendered-audio mode, seconds per run"]
+fn same_band_two_species_node_rescore() {
+    let name = "same_band_two_species";
+    let mut failures = Vec::new();
+    for seed in seeds_for_test() {
+        match run_scenario_by_name_with_placement(name, seed, AcousticMode::RenderedAudio, ClassifierPlacement::NodeRescore) {
+            Ok(report) => println!("{name} (node rescore) seed {seed}: {}", report.summary),
+            Err(message) => failures.push(format!("{message}\n  reproduce: MINIMAPPR_SIM_SEED={seed} cargo test --release -p minimappr-mesh-sim --test audio_entity_scenarios {name}_node_rescore -- --ignored")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

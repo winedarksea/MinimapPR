@@ -216,6 +216,7 @@ impl FieldNodeStateMachine {
                     }
                 }
             }
+            FieldMessage::LocoOcclusionRequest(request) => self.on_rescore_request(request, audio),
             FieldMessage::ClipRequest(request) => {
                 let Some(clip) = audio.encode_clip(
                     request.window_first_device_sample_index,

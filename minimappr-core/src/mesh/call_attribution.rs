@@ -66,7 +66,7 @@ fn distance_m(first: &[f64; 3], second: &[f64; 3]) -> f64 {
 }
 
 /// The request's node centroid (ranges for the colocation radius are measured from it).
-fn node_centroid_m(request: &CallLocalizationRequest) -> Option<[f64; 3]> {
+pub(super) fn node_centroid_m(request: &CallLocalizationRequest) -> Option<[f64; 3]> {
     if request.clips.is_empty() {
         return None;
     }
@@ -75,7 +75,7 @@ fn node_centroid_m(request: &CallLocalizationRequest) -> Option<[f64; 3]> {
 }
 
 /// Within one clustering radius: spatially the same source, never an interferer.
-fn colocated(first: &[f64; 3], second: &[f64; 3], centroid_m: &[f64; 3], config: &MeshAttributionConfig) -> bool {
+pub(super) fn colocated(first: &[f64; 3], second: &[f64; 3], centroid_m: &[f64; 3], config: &MeshAttributionConfig) -> bool {
     let range_m = distance_m(first, centroid_m).min(distance_m(second, centroid_m));
     let radius_m = spatial_cluster_radius_m(range_m, config.colocated_cluster_radius_m, config.colocated_cluster_range_fraction);
     distance_m(first, second) <= radius_m

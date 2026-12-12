@@ -182,7 +182,7 @@ impl FieldMeshDevice {
     }
 }
 
-fn little_endian_f32_bytes(samples: &[f32]) -> Vec<u8> {
+pub(crate) fn little_endian_f32_bytes(samples: &[f32]) -> Vec<u8> {
     samples.iter().flat_map(|sample| sample.to_le_bytes()).collect()
 }
 
@@ -216,7 +216,7 @@ impl FieldMeshDevice {
 }
 
 /// Every label must belong to the reporting model's label space.
-fn validate_label_space(classifier_model_id: u16, species_scores: &[FieldSpeciesScore]) -> Result<(), FieldFfiError> {
+pub(crate) fn validate_label_space(classifier_model_id: u16, species_scores: &[FieldSpeciesScore]) -> Result<(), FieldFfiError> {
     FieldPhoneClassifierBackend::from_classifier_model_id(classifier_model_id).map_err(|error| FieldFfiError::InvalidArgument { detail: error.to_string() })?;
     for species in species_scores {
         let decoded = decode_session_label_id(species.label_id).map_err(|error| FieldFfiError::InvalidArgument { detail: error.to_string() })?;

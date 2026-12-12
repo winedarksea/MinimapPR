@@ -4,7 +4,7 @@
 //! `SessionSettings`, `mesh_device_session_settings`); output channel and
 //! peak level stay per phone. Limits and validation: `mesh_tuning_limits`.
 
-use minimappr_core::mesh::config::{ChirpScheduleMode, MeshConfig};
+use minimappr_core::mesh::config::{ChirpScheduleMode, MeshConfig, RemoteRescoreConfig};
 use minimappr_core::mesh::session_settings_application::speed_of_sound_for_air_temperature;
 use minimappr_core::sync::chirp_waveform::ChirpWaveformKind;
 
@@ -75,6 +75,8 @@ impl FieldMeshTuning {
         scheduler.chirp_waveform_kind = core_waveform_kind(self.waveform.kind);
         scheduler.chirp_duration_s = self.waveform.duration_s;
         config.island_sync.sound_speed_mps = self.speed_of_sound_mps();
+        // The phone localizer has no classifier: phones rescore each source.
+        config.attribution.remote_rescore = RemoteRescoreConfig::for_phone_mesh();
     }
 
     pub fn mesh_config(&self) -> Result<MeshConfig, FieldFfiError> {

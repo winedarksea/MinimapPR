@@ -182,4 +182,10 @@ impl NodeAudioWindowSource for DeviceAudioView<'_> {
             sensor_frames,
         })
     }
+
+    fn holds_window(&self, window_first_device_sample_index: u64, window_sample_count: u32) -> bool {
+        let first = window_first_device_sample_index as f64;
+        let (start_s, end_s) = self.window_true_times(first, first + f64::from(window_sample_count));
+        self.buffered(start_s, end_s)
+    }
 }

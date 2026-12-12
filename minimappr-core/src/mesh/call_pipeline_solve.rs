@@ -13,6 +13,7 @@ use crate::protocol::NodeId;
 use super::super::couple_bearing::{couple_bearing_from_measurement, COUPLE_NODE_COUNT};
 use super::super::call_solve::{run_call_solve, CallSolveExecution, CallSolveJob, CallSolveKind, CallSolveOutcome, CallSolveResult};
 use super::super::MeshMilliseconds;
+use super::attribution::needs_remote_attribution;
 use super::{walked_at_call, CallContext, CallLocalizationRequest, CallPipeline, ClipLocalizationInput, LocalizedCallRecord, PendingCall, PendingStage};
 
 /// (island id, tracker epoch, layout epoch, anchor generation) of the
@@ -220,6 +221,9 @@ impl CallPipeline {
                 self.counters.calls_localized += 1;
                 record.fix = Some(clusters[0].fix.clone());
                 record.clusters = clusters;
+                if needs_remote_attribution(&record, &ctx.config.attribution) {
+                    return self.start_remote_attribution(record, outcome.job.receipt().request, ctx, now_ms);
+                }
             }
             CallSolveResult::SourceClusters(Ok(_)) => {
                 self.counters.calls_abandoned += 1;

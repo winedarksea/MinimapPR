@@ -24,6 +24,8 @@ pub use intake::DetectionIntake;
 mod intake;
 #[path = "call_pipeline_solve.rs"]
 mod solve;
+#[path = "call_pipeline_attribution.rs"]
+mod attribution;
 
 /// Unanswered readiness queries are re-sent once at timeout / this.
 const READINESS_RETRY_FRACTION_DIVISOR: u64 = 2;
@@ -42,6 +44,10 @@ pub struct CallPipeline {
     solving: BTreeMap<u64, solve::SolvingCall>,
     /// Deferred solve jobs not yet handed to the host.
     planned_solves: Vec<CallSolveJob>,
+    /// Solved calls waiting on phones' rescores, by call id (`attribution`).
+    attributing: BTreeMap<u64, attribution::AttributingCall>,
+    /// Rescore requests not yet sent (drained by `tick_with_solver` and the host).
+    planned_rescore_requests: Vec<OutboundMessage>,
 }
 
 fn island_aperture_m(ctx: &CallContext<'_>, island_id: u32) -> f64 {
@@ -277,12 +283,14 @@ impl CallPipeline {
                 index += 1;
             }
         }
+        self.finish_remote_attributions(&ctx.config.attribution, now_ms);
+        messages.extend(self.take_planned_rescore_requests());
         messages
     }
 
-    /// Calls not yet completed, solving ones included.
+    /// Calls not yet completed, solving and attributing ones included.
     pub fn pending_call_count(&self) -> usize {
-        self.pending.len() + self.solving.len()
+        self.pending.len() + self.solving.len() + self.attributing.len()
     }
 }
 

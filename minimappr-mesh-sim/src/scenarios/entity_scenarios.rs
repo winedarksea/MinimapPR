@@ -182,7 +182,12 @@ pub fn same_band_two_species(seed: u64) -> Result<ScenarioReport, String> {
         let clusters_per_call = outcome.call_records().iter().map(|record| record.clusters.len()).max().unwrap_or(0);
         ensure(clusters_per_call >= 2, || "no window resolved two clusters".into())?;
         healthy_path_checks(&outcome, 4, Some(INSIDE_LAYOUT_GATE_M))?;
-        Ok(format!("{}, LOCO cap {cap}", metrics.summary()))
+        // Tier mix over multi-source calls (None: unnamed, e.g. a missing rescore).
+        let mut tiers: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for cluster in outcome.call_records().iter().filter(|record| record.clusters.len() > 1).flat_map(|record| &record.clusters) {
+            *tiers.entry(format!("{:?}", cluster.attribution_tier)).or_default() += 1;
+        }
+        Ok(format!("{}, LOCO cap {cap}, tiers {tiers:?}", metrics.summary()))
     })())
 }
 

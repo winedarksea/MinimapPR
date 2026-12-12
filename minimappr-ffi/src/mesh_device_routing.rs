@@ -163,6 +163,8 @@ impl DeviceState {
                 NodeAction::UserNotice(notice) => actions.push(FieldDeviceAction::UserNotice { notice: notice.into() }),
                 // Measured off the lock by `FieldMeshDevice::answer_pending_readiness`.
                 NodeAction::MeasureReadinessWindow(pending) => self.pending_readiness_measurements.push(*pending),
+                // Scored on the shell's classifier thread, answered via `report_window_rescore`.
+                NodeAction::RescoreWindow(request) => actions.push(crate::mesh_device_rescore::rescore_source_window_action(request)),
             }
         }
         for (round_id, emit_at_ms) in emissions {

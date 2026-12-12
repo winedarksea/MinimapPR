@@ -233,10 +233,6 @@ pub fn classify_arrivals(
     detection_snr_db: f64,
     mask_tolerance_s: f64,
 ) -> Option<(ClassifierAnswer, f64)> {
-    let audible: Vec<&SyntheticArrival> = arrivals.iter().filter(|arrival| f64::from(arrival.snr_db) >= detection_snr_db).collect();
-    if audible.is_empty() {
-        return None;
-    }
     let is_masked = |arrival: &SyntheticArrival| {
         let onset_s = clock.reference_seconds_from_node_sample(arrival.arrival_device_sample) - window_start_s;
         masked.iter().any(|seed| {
@@ -244,6 +240,20 @@ pub fn classify_arrivals(
                 && band_overlap_fraction(arrival_band(arrival), (seed.band_min_hz, seed.band_max_hz)) >= SAME_BAND_MIN_OVERLAP_FRACTION
         })
     };
+    classify_arrivals_masked_by(arrivals, detection_snr_db, is_masked)
+}
+
+/// The SNR-graded classifier stand-in over the arrivals `is_masked` leaves:
+/// (answer, masked share of the audible calls). None when nothing is audible.
+pub fn classify_arrivals_masked_by(
+    arrivals: &[SyntheticArrival],
+    detection_snr_db: f64,
+    is_masked: impl Fn(&SyntheticArrival) -> bool,
+) -> Option<(ClassifierAnswer, f64)> {
+    let audible: Vec<&SyntheticArrival> = arrivals.iter().filter(|arrival| f64::from(arrival.snr_db) >= detection_snr_db).collect();
+    if audible.is_empty() {
+        return None;
+    }
     let mut scores: Vec<(String, f64)> = Vec::new();
     let mut masked_count = 0usize;
     for arrival in &audible {

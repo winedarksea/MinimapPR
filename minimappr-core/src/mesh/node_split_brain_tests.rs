@@ -32,6 +32,10 @@ impl NodeAudioWindowSource for SilentAudio {
     fn encode_clip(&self, _first: u64, _count: u32, _filter: u8) -> Option<EncodedLocalClip> {
         None
     }
+
+    fn holds_window(&self, _first: u64, _count: u32) -> bool {
+        false
+    }
 }
 
 pub(super) fn phone() -> NodeDescriptor {

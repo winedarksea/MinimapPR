@@ -20,6 +20,7 @@ pub fn is_host_bound(message: &FieldMessage) -> bool {
             | FieldMessage::NodeStatusChange(_)
             | FieldMessage::EventLogCatchUpRequest(_)
             | FieldMessage::ChirpDirectionReport(_)
+            | FieldMessage::LocoRescoredSpecies(_)
     )
 }
 

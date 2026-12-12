@@ -58,6 +58,19 @@ pub struct ScenarioSpec {
     pub site_origin_deg: (f64, f64),
     pub acoustic_mode: AcousticMode,
     pub audio: AudioModeConfig,
+    pub classifier_placement: ClassifierPlacement,
+}
+
+/// Where a run's species classifier sits (package 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClassifierPlacement {
+    /// The host's localizer classifies each source inline from truth (the
+    /// server's shape; the PR seeds run this).
+    #[default]
+    InlineOracle,
+    /// The phone mesh: the host has no classifier and asks the phone that
+    /// hears a source best to rescore its window (`remote_rescore` on).
+    NodeRescore,
 }
 
 impl ScenarioSpec {
@@ -85,6 +98,7 @@ impl ScenarioSpec {
             site_origin_deg: (47.6, -122.3),
             acoustic_mode: AcousticMode::default(),
             audio: AudioModeConfig::default(),
+            classifier_placement: ClassifierPlacement::default(),
         }
     }
 

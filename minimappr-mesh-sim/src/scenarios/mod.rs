@@ -13,7 +13,7 @@ use std::cell::Cell;
 
 use crate::audio_world::{AcousticMode, AudioModeConfig};
 use crate::invariants::common_invariants;
-use crate::scenario::ScenarioSpec;
+use crate::scenario::{ClassifierPlacement, ScenarioSpec};
 use crate::scenario_outcome::ScenarioOutcome;
 use crate::scenario_runner::ScenarioRun;
 
@@ -75,6 +75,16 @@ pub fn run_scenario_by_name(name: &str, seed: u64) -> Result<ScenarioReport, Str
 thread_local! {
     static ACOUSTIC_MODE_OVERRIDE: Cell<Option<AcousticMode>> = const { Cell::new(None) };
     static AUDIO_CONFIG_OVERRIDE: std::cell::RefCell<Option<AudioModeConfig>> = const { std::cell::RefCell::new(None) };
+    static CLASSIFIER_PLACEMENT_OVERRIDE: Cell<Option<ClassifierPlacement>> = const { Cell::new(None) };
+}
+
+/// [`run_scenario_by_name_in_mode`] with the species classifier at `placement`
+/// (package 10: `NodeRescore` runs the phone mesh's remote attribution).
+pub fn run_scenario_by_name_with_placement(name: &str, seed: u64, mode: AcousticMode, placement: ClassifierPlacement) -> Result<ScenarioReport, String> {
+    let previous = CLASSIFIER_PLACEMENT_OVERRIDE.with(|cell| cell.replace(Some(placement)));
+    let result = run_scenario_by_name_in_mode(name, seed, mode);
+    CLASSIFIER_PLACEMENT_OVERRIDE.with(|cell| cell.set(previous));
+    result
 }
 
 /// [`run_scenario_by_name_in_mode`] in rendered-audio mode with `audio` settings.
@@ -104,6 +114,11 @@ pub(crate) fn run_checked(mut spec: ScenarioSpec, seed: u64) -> Result<ScenarioO
     if let Some(audio) = AUDIO_CONFIG_OVERRIDE.with(|cell| cell.borrow().clone()) {
         spec.audio = audio;
     }
+    if let Some(placement) = CLASSIFIER_PLACEMENT_OVERRIDE.with(Cell::get) {
+        spec.classifier_placement = placement;
+    }
+    // The host waits for phones' rescores exactly when it cannot classify.
+    spec.mesh.attribution.remote_rescore.enabled = spec.classifier_placement == ClassifierPlacement::NodeRescore;
     let outcome = ScenarioRun::new(spec, seed).run();
     common_invariants(&outcome)?;
     Ok(outcome)

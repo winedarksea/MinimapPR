@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::wire_codes::{BirdEntityState, FrequencyBandHz, NodeId, SpeciesScore};
+use super::wire_codes::{BirdEntityState, FrequencyBandHz, NodeId, RescoreOutcomeCode, SpeciesScore};
 
 /// Node -> host: one classification window's result. `(node_id,
 /// local_sequence)` is the idempotency key for queued uploads.
@@ -155,52 +155,40 @@ pub struct ClipPayloadChunk {
     pub chunk_bytes: Vec<u8>,
 }
 
-/// Stage-1 frame range (relative to the classification window start).
+/// A span of one node's device samples.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct FrameIndexRange {
-    pub first_frame: u32,
-    pub end_frame: u32,
+pub struct DeviceSampleSpan {
+    pub first_device_sample_index: u64,
+    pub sample_count: u32,
 }
 
-/// Stage-1 band range `[first_band, end_band)`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct BandIndexRange {
-    pub first_band: u8,
-    pub end_band: u8,
-}
-
-/// Frames x bands owned by one spatial cluster.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ClusterOcclusionMask {
-    pub cluster_id: u16,
-    pub frame_ranges: Vec<FrameIndexRange>,
-    pub band_ranges: Vec<BandIndexRange>,
-}
-
-/// Host -> classifying node: noise-fill each cluster and rerun the classifier.
+/// Host -> the node that hears one source most clearly (package 10): score
+/// one classifier window as heard, and again with `masked_spans` (the other
+/// sources' onsets) noise-filled. An empty `masked_spans` asks for the
+/// unmasked scores only. Leave-one-cluster-out (LOCO) attribution runs on the
+/// host from the answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocoOcclusionRequest {
     pub request_id: u32,
     pub target_node_id: NodeId,
-    pub classification_window_first_device_sample_index: u64,
-    pub cluster_masks: Vec<ClusterOcclusionMask>,
-    pub maximum_reruns: u8,
+    pub classifier_model_id: u16,
+    pub window_first_device_sample_index: u64,
+    pub window_sample_count: u32,
+    pub masked_spans: Vec<DeviceSampleSpan>,
 }
 
-/// Scores with one cluster occluded.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ClusterRescore {
-    pub occluded_cluster_id: u16,
-    pub species_scores: Vec<SpeciesScore>,
-}
-
-/// Node -> host: LOCO result.
+/// Node -> host: the rescored window. Scores are ranked, below the report
+/// gate too (LOCO compares a label's score before and after masking).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocoRescoredSpecies {
     pub request_id: u32,
     pub node_id: NodeId,
-    pub rescores: Vec<ClusterRescore>,
-    pub reruns_used: u8,
+    pub outcome: RescoreOutcomeCode,
+    pub unmasked_scores: Vec<SpeciesScore>,
+    /// Empty when no spans were asked for.
+    pub masked_scores: Vec<SpeciesScore>,
+    /// Share of the window the masked spans covered.
+    pub masked_fraction: f32,
 }
 
 /// Any phone -> classifying node (via host): play this bird's window.

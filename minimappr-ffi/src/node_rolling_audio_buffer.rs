@@ -84,6 +84,11 @@ impl NodeRollingAudioBuffer {
 
     /// Full-scale-normalised copy of a buffered window, for chirp detection
     /// outside the device lock. `None` unless the whole window is buffered.
+    /// Stage-1 broadband noise-floor RMS (full scale 1.0): the LOCO fill level.
+    pub fn noise_fill_rms(&self) -> f32 {
+        self.stage1_detector.noise_fill_rms()
+    }
+
     pub fn copy_window_as_f32(&self, window_first_device_sample_index: u64, window_sample_count: usize) -> Option<Vec<f32>> {
         let window_end_exclusive = window_first_device_sample_index.checked_add(window_sample_count as u64)?;
         if window_sample_count == 0 || !self.window_is_buffered(window_first_device_sample_index, window_end_exclusive) {
@@ -157,6 +162,13 @@ impl NodeAudioWindowSource for NodeRollingAudioBuffer {
             // Sensor frames on the audio timeline land with the sensor stream.
             sensor_frames: Vec::new(),
         })
+    }
+
+    fn holds_window(&self, window_first_device_sample_index: u64, window_sample_count: u32) -> bool {
+        window_sample_count > 0
+            && window_first_device_sample_index
+                .checked_add(u64::from(window_sample_count))
+                .is_some_and(|window_end_exclusive| self.window_is_buffered(window_first_device_sample_index, window_end_exclusive))
     }
 }
 

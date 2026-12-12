@@ -82,6 +82,10 @@ impl FieldHostStateMachine {
                 self.calls.on_readiness_answer(&answer);
                 Vec::new()
             }
+            FieldMessage::LocoRescoredSpecies(answer) => {
+                self.calls.on_rescore_answer(&answer);
+                Vec::new()
+            }
             FieldMessage::ClipPayload(payload) => {
                 let present = self.present_nodes(now_ms);
                 let mut calls = std::mem::take(&mut self.calls);

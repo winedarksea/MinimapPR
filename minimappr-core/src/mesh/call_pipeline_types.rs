@@ -284,4 +284,13 @@ pub struct CallPipelineCounters {
     pub calls_held_for_clock_model: u64,
     /// Of those, calls localized when the wait ran out with no round.
     pub clock_model_waits_expired: u64,
+    /// Remote attribution (package 10): window rescores asked of phones,
+    /// answers matched to a waiting call, answers for none (late), calls
+    /// completed with an answer still missing, and sources left unnamed
+    /// because their masked rescore failed the trust guard.
+    pub rescore_requests_sent: u64,
+    pub rescore_answers_received: u64,
+    pub rescore_answers_without_call: u64,
+    pub rescore_waits_expired: u64,
+    pub rescores_refused_by_trust_guard: u64,
 }

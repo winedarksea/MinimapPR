@@ -178,28 +178,18 @@ fn one_of_every_message() -> Vec<FieldMessage> {
         FieldMessage::LocoOcclusionRequest(LocoOcclusionRequest {
             request_id: 7,
             target_node_id: NodeId(3),
-            classification_window_first_device_sample_index: 9_876_543_210,
-            cluster_masks: vec![ClusterOcclusionMask {
-                cluster_id: 0,
-                frame_ranges: vec![FrameIndexRange {
-                    first_frame: 3,
-                    end_frame: 9,
-                }],
-                band_ranges: vec![BandIndexRange {
-                    first_band: 20,
-                    end_band: 31,
-                }],
-            }],
-            maximum_reruns: 2,
+            classifier_model_id: 1,
+            window_first_device_sample_index: 9_876_543_210,
+            window_sample_count: 144_000,
+            masked_spans: vec![DeviceSampleSpan { first_device_sample_index: 9_876_600_000, sample_count: 48_960 }],
         }),
         FieldMessage::LocoRescoredSpecies(LocoRescoredSpecies {
             request_id: 7,
             node_id: NodeId(3),
-            rescores: vec![ClusterRescore {
-                occluded_cluster_id: 0,
-                species_scores: species(),
-            }],
-            reruns_used: 1,
+            outcome: RescoreOutcomeCode::Scored,
+            unmasked_scores: species(),
+            masked_scores: species(),
+            masked_fraction: 0.34,
         }),
         FieldMessage::TapToHearRequest(TapToHearRequest {
             request_id: 5,

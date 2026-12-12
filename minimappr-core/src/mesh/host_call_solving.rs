@@ -33,7 +33,10 @@ impl FieldHostStateMachine {
         calls.on_call_solved(outcome, &self.call_context(&present), now_ms);
         self.calls = calls;
         self.publish_completed_calls(now_ms);
-        // A layout change mid-solve re-plans the call: its new job goes out.
-        self.calls.take_planned_solves().into_iter().map(HostAction::SolveCall).collect()
+        // A layout change mid-solve re-plans the call: its new job goes out,
+        // as do rescore requests for a multi-source call (package 10).
+        let mut actions: Vec<HostAction> = self.calls.take_planned_rescore_requests().into_iter().map(HostAction::Send).collect();
+        actions.extend(self.calls.take_planned_solves().into_iter().map(HostAction::SolveCall));
+        actions
     }
 }

@@ -223,3 +223,16 @@ pub struct FrequencyBandHz {
     pub low_hz: f32,
     pub high_hz: f32,
 }
+
+wire_code_enum! {
+    /// How a node answered a `LocoOcclusionRequest`.
+    RescoreOutcomeCode {
+        Scored = 0,
+        /// The window is no longer (or not yet) in the node's audio buffer.
+        WindowNotBuffered = 1,
+        /// The node cannot run that classifier model (Mic-only included).
+        ModelUnavailable = 2,
+        /// The classifier's rescore queue is full.
+        Busy = 3,
+    }
+}

@@ -33,6 +33,7 @@ pub mod lan_envelope;
 pub mod mesh_device;
 pub mod classifier_chain_ffi;
 pub mod mesh_device_classification;
+pub mod mesh_device_rescore;
 mod mesh_device_chirp_runtime;
 pub mod mesh_device_session_region;
 pub mod mesh_device_session_settings;

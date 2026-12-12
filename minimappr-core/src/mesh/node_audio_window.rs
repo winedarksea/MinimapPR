@@ -58,6 +58,8 @@ pub struct EncodedLocalClip {
 pub trait NodeAudioWindowSource {
     fn readiness_window(&self, centre_device_sample_index: u64, half_window_samples: u32) -> LocalReadinessWindow;
     fn encode_clip(&self, window_first_device_sample_index: u64, window_sample_count: u32, decimation_filter_id: u8) -> Option<EncodedLocalClip>;
+    /// Is every sample of this window still in the buffer (a rescore can run)?
+    fn holds_window(&self, window_first_device_sample_index: u64, window_sample_count: u32) -> bool;
 }
 
 /// A readiness answer waiting on its window's measurement.
@@ -116,6 +118,10 @@ mod tests {
 
         fn encode_clip(&self, _first: u64, _count: u32, _filter: u8) -> Option<EncodedLocalClip> {
             None
+        }
+
+        fn holds_window(&self, _first: u64, _count: u32) -> bool {
+            true
         }
     }
 

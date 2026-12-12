@@ -23,6 +23,7 @@ pub mod call_attribution;
 pub mod call_pipeline;
 pub mod call_pipeline_types;
 pub mod call_solve;
+mod call_rescore_localizers;
 pub mod chirality_cue;
 pub mod chirp_scheduler;
 pub mod classification_rota;
@@ -59,6 +60,7 @@ pub mod node_classification_duty;
 pub mod node_host_link;
 pub mod node_message_handling;
 pub mod node_state_machine;
+pub mod node_window_rescore;
 mod node_thermal_latch;
 #[cfg(test)]
 mod node_thermal_latch_tests;

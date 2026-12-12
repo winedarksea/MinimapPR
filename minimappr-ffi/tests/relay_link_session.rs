@@ -103,7 +103,7 @@ fn forward_actions(device: &FieldMeshDevice, link: &FieldRelayLink, actions: Vec
             FieldDeviceAction::EmitChirp { emission_id, emit_at_local_ns, .. } => {
                 device.report_chirp_emission_outcome(emission_id, false, emit_at_local_ns)
             }
-            FieldDeviceAction::UserNotice { .. } | FieldDeviceAction::HostRoleChanged { .. } => {}
+            FieldDeviceAction::UserNotice { .. } | FieldDeviceAction::HostRoleChanged { .. } | FieldDeviceAction::RescoreSourceWindow { .. } => {}
         }
     }
 }

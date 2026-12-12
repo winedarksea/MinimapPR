@@ -59,6 +59,8 @@ pub enum FieldDeviceAction {
     EmitChirp { emission_id: u64, round_id: u32, emit_at_local_ns: i64, pcm16_stereo_little_endian: Vec<u8> },
     UserNotice { notice: FieldDeviceNotice },
     HostRoleChanged { is_host: bool },
+    /// Score this window as heard and masked (`mesh_device_rescore`).
+    RescoreSourceWindow { request_id: u32, classifier_model_id: u16, first_device_sample_index: u64, sample_count: u32, masked_spans: Vec<crate::mesh_device_rescore::FieldDeviceSampleSpan> },
 }
 
 #[derive(Debug, Default, Clone)]

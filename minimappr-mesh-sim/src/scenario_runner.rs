@@ -21,7 +21,7 @@ use crate::run_metrics::{HostTenure, RunMetrics};
 use crate::scenario::{ScenarioSpec, ScriptAction};
 use crate::scenario_outcome::ScenarioOutcome;
 use crate::simulated_network::SimulatedNetwork;
-use crate::audio_clip_localizer::{AudioClipLocalizer, SimulatedClipLocalizer};
+use crate::audio_clip_localizer::{AudioClipLocalizer, SimulatedClipLocalizer, SimulatedSolver};
 use crate::audio_world::{render_session_audio, AcousticMode};
 use crate::synthetic_clip::ArrivalClipLocalizer;
 use minimappr_core::mesh::onset_clip_set_localizer::OnsetClipLocalizerConfig;
@@ -78,8 +78,8 @@ impl ScenarioRun {
             spec.noise_intervals.clone(),
             spec.duration_s,
         );
-        let localizer = match spec.acoustic_mode {
-            AcousticMode::ArrivalTimes => SimulatedClipLocalizer::Arrival(ArrivalClipLocalizer {
+        let solver = match spec.acoustic_mode {
+            AcousticMode::ArrivalTimes => SimulatedSolver::Arrival(ArrivalClipLocalizer {
                 classifier_detection_snr_db: spec.world.classifier_detection_snr_db,
                 ..ArrivalClipLocalizer::default()
             }),
@@ -89,9 +89,10 @@ impl ScenarioRun {
                     .unwrap_or_else(|error| panic!("{} seed {seed}: audio mode cannot render: {error}", spec.name));
                 world.rendered_audio = Some(audio);
                 let config = OnsetClipLocalizerConfig::for_phone_mesh(spec.mesh.island_sync.sound_speed_mps, spec.mesh.scheduler.chirp_band_hz);
-                SimulatedClipLocalizer::Audio(Box::new(AudioClipLocalizer::new(std::sync::Arc::new(world.clone()), config, &spec.audio)))
+                SimulatedSolver::Audio(Box::new(AudioClipLocalizer::new(std::sync::Arc::new(world.clone()), config, &spec.audio)))
             }
         };
+        let localizer = SimulatedClipLocalizer { solver, placement: spec.classifier_placement };
         let mut network = SimulatedNetwork::new(seed, spec.network.clone(), spec.devices.len());
         network.cell = vec![spec.initial_cell; spec.devices.len()];
         let host_node = NodeId(spec.initial_host_device as u32);

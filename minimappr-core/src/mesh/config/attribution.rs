@@ -18,6 +18,8 @@ pub struct MeshAttributionConfig {
     /// default off there too): a gradient-settled cluster drops labels that are
     /// another settled cluster's top label in the same window.
     pub window_label_reconciliation_enabled: bool,
+    /// Phones re-score a source's window for the host (package 10).
+    pub remote_rescore: RemoteRescoreConfig,
 }
 
 impl Default for MeshAttributionConfig {
@@ -29,6 +31,50 @@ impl Default for MeshAttributionConfig {
             colocated_cluster_radius_m: onset.cluster_radius_m,
             colocated_cluster_range_fraction: onset.cluster_range_fraction,
             window_label_reconciliation_enabled: false,
+            remote_rescore: RemoteRescoreConfig::default(),
         }
+    }
+}
+
+/// A host without a classifier of its own (the phone host) asks the phone
+/// that hears a source most clearly to score that source's window, with the
+/// other sources' onsets noise-filled for LOCO. Off by default (the server
+/// and simulator classify inline); the phone mesh turns it on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RemoteRescoreConfig {
+    pub enabled: bool,
+    /// A call waits this long for its answers; a missing one leaves that
+    /// source unnamed.
+    pub answer_timeout_ms: u64,
+    /// Bound on requests one call sends (one per source cluster asked).
+    pub max_requests_per_call: usize,
+    /// A masked span opens this long before the interferer onset (the
+    /// onset picker lags the true attack).
+    pub mask_pre_onset_seconds: f64,
+    /// LOCO on a source whose own onsets fall inside the masked spans
+    /// would erase the target too; a masked rescore is asked only when at
+    /// most this share of the target's onsets at that node is inside one.
+    pub max_masked_target_onset_fraction: f64,
+    /// The window a phone scores: one classifier window centred on the call.
+    pub classifier_window_seconds: f64,
+}
+
+impl Default for RemoteRescoreConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            answer_timeout_ms: 5_000,
+            max_requests_per_call: 4,
+            mask_pre_onset_seconds: 0.02,
+            max_masked_target_onset_fraction: 0.0,
+            classifier_window_seconds: crate::field_classification::config::ClassificationWindowConfig::default().window_seconds,
+        }
+    }
+}
+
+impl RemoteRescoreConfig {
+    /// The phone mesh: on (its localizer has no classifier).
+    pub fn for_phone_mesh() -> Self {
+        Self { enabled: true, ..Self::default() }
     }
 }

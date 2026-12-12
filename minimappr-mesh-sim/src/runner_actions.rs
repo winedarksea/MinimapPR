@@ -109,6 +109,11 @@ impl ScenarioRun {
                 NodeAction::UserNotice(notice) => self.metrics.notices.push((self.now_s, device, notice)),
                 // The simulator has no device lock: measure inline.
                 NodeAction::MeasureReadinessWindow(pending) => self.send_message(device, pending.measure_into_answer()),
+                // The phone's classifier thread, inline: the window from this device's truth.
+                NodeAction::RescoreWindow(request) => {
+                    let answer = crate::node_rescore::rescore_from_truth(&self.world, device, &request);
+                    self.deliver_node_input(device, NodeInput::WindowRescored(answer));
+                }
             }
         }
     }

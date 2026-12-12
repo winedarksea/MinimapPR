@@ -24,11 +24,12 @@ use minimappr_core::onset_clustering::attribution_decision::{ClassifierAnswer, I
 
 use crate::acoustic_world::{AcousticWorld, DEVICE_SAMPLE_RATE_HZ};
 use crate::audio_world::AudioModeConfig;
+use crate::scenario::ClassifierPlacement;
 use crate::synthetic_clip::{ArrivalClipLocalizer, SolveTrace, SyntheticArrival};
 use crate::synthetic_clusters::classify_arrivals;
 
 /// Calls a node's window held, as the classifier stand-in's arrivals.
-fn truth_arrivals(world: &AcousticWorld, device: usize, start_s: f64, end_s: f64) -> Vec<SyntheticArrival> {
+pub(crate) fn truth_arrivals(world: &AcousticWorld, device: usize, start_s: f64, end_s: f64) -> Vec<SyntheticArrival> {
     let truth = &world.devices[device];
     world
         .calls_arriving_between(device, start_s, end_s)
@@ -166,25 +167,37 @@ impl ClipSetLocalizer for AudioClipLocalizer {
     }
 }
 
-/// The localizer a run hands its hosts.
-pub enum SimulatedClipLocalizer {
+/// The host-side solver of a run.
+pub enum SimulatedSolver {
     Arrival(ArrivalClipLocalizer),
     Audio(Box<AudioClipLocalizer>),
 }
 
+/// The localizer a run hands its hosts. Under `ClassifierPlacement::NodeRescore`
+/// it classifies nothing, as the phone host's localizer: the phones rescore
+/// each source (`node_rescore`).
+pub struct SimulatedClipLocalizer {
+    pub solver: SimulatedSolver,
+    pub placement: ClassifierPlacement,
+}
+
 impl SimulatedClipLocalizer {
     pub fn take_traces(&self) -> Vec<SolveTrace> {
-        match self {
-            Self::Arrival(localizer) => localizer.traces.take(),
-            Self::Audio(localizer) => localizer.traces.take(),
+        match &self.solver {
+            SimulatedSolver::Arrival(localizer) => localizer.traces.take(),
+            SimulatedSolver::Audio(localizer) => localizer.traces.take(),
         }
     }
 
     fn inner(&self) -> &dyn ClipSetLocalizer {
-        match self {
-            Self::Arrival(localizer) => localizer,
-            Self::Audio(localizer) => localizer.as_ref(),
+        match &self.solver {
+            SimulatedSolver::Arrival(localizer) => localizer,
+            SimulatedSolver::Audio(localizer) => localizer.as_ref(),
         }
+    }
+
+    fn classifies_inline(&self) -> bool {
+        self.placement == ClassifierPlacement::InlineOracle
     }
 }
 
@@ -198,11 +211,11 @@ impl ClipSetLocalizer for SimulatedClipLocalizer {
     }
 
     fn classify_cluster_window(&self, request: &CallLocalizationRequest, cluster: &LocalizedCluster, masked: &[InterfererOnset]) -> Option<(ClassifierAnswer, f64)> {
-        self.inner().classify_cluster_window(request, cluster, masked)
+        self.classifies_inline().then(|| self.inner().classify_cluster_window(request, cluster, masked)).flatten()
     }
 
     fn masked_cell_fraction(&self, request: &CallLocalizationRequest, cluster: &LocalizedCluster, masked: &[InterfererOnset]) -> f64 {
-        self.inner().masked_cell_fraction(request, cluster, masked)
+        if self.classifies_inline() { self.inner().masked_cell_fraction(request, cluster, masked) } else { 0.0 }
     }
 
     fn measure_couple_tdoa(&self, request: &CallLocalizationRequest, call_band: FrequencyBandHz, config: &CoupleBearingConfig) -> Result<PairTdoaMeasurement, String> {

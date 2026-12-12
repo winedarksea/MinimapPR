@@ -164,7 +164,7 @@ impl PairWorld {
                     self.emissions.push(Emission { emitter: phone, true_start_s: true_start_ns as f64 / NS_PER_S });
                 }
                 FieldDeviceAction::UserNotice { notice } => self.phones[phone].notices.push(notice),
-                FieldDeviceAction::HostRoleChanged { .. } => {}
+                FieldDeviceAction::HostRoleChanged { .. } | FieldDeviceAction::RescoreSourceWindow { .. } => {}
             }
         }
     }
