@@ -13,7 +13,8 @@
 //!    python_cartesian`): the pair TDOAs, inverse-variance weighted by pair
 //!    clock uncertainty, into `solve_cartesian_tdoa` with the SRP steering
 //!    direction as a bearing prior, the stated position accuracies widening
-//!    its covariance (`minimappr/core/rust_tdoa_solve.py`).
+//!    its covariance (`minimappr/core/rust_tdoa_solve.py`), and the nodes'
+//!    stated clock offsets adding their cross-pair correlation.
 //!    No re-solve (fewer than 4 sensors or 3 pairs, or a solver error) falls
 //!    back to the sidecar estimate, as `localized_handoff_solution.py` does.
 //!    With `height_constrained.enabled` (default off), exactly three point
@@ -34,7 +35,7 @@ use minimappr_core::srp_phat::{
     SolveChannelConstraints, SolverReferenceChannelFloor, SrpPhatConfig, SrpPhatEvaluation, DEFAULT_ABSOLUTE_REFERENCE_CHANNEL_RMS,
 };
 use minimappr_core::localization_event_timing::{derive_event_timing, CrossNodeGeometry, EventTimingConfig};
-use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveRequest, NodePositionUncertainty};
+use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveRequest, ClockOffsetUncertainty, NodePositionUncertainty};
 use minimappr_core::tdoa_solver::measurement_types::{normalized_pair_quality, BearingPrior, PairTdoaMeasurement, SensorPositions};
 use minimappr_core::tdoa_solver::nalgebra::{DMatrix, DVector, Vector3};
 
@@ -192,6 +193,11 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
     request.node_position_uncertainty = Some(NodePositionUncertainty {
         sensor_node_ids: sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect(),
         node_position_std_m: sensor_ids.iter().cloned().zip(scene.nodes.iter().map(|node| node.stated_position_std_m)).collect(),
+    });
+    // The provenance's per-sensor `clock_offset_std_s` (`localized_handoff_solution.py`).
+    request.clock_offset_uncertainty = Some(ClockOffsetUncertainty {
+        sensor_clock_ids: sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect(),
+        clock_offset_std_s: sensor_ids.iter().cloned().zip(scene.nodes.iter().map(|node| node.clock_class.declared_offset_std_s())).collect(),
     });
     let solve = solve_cartesian_tdoa(&request).ok()?;
     let position = [solve.position_m[0], solve.position_m[1], solve.position_m[2]];

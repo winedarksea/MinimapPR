@@ -18,6 +18,7 @@ import numpy as np
 
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.core.ambi_atob import alias_cutoff_from_positions
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.amplitude_range import amplitude_range_prior_m
 from minimappr.core.localization_uncertainty import (
     apply_frequency_covariance_scaling,
@@ -251,6 +252,14 @@ def python_cartesian_estimate_from_rust_tdoas(
         bearing_strength=cfg.localization_node_bearing_strength,
         bearing_observed_obs_floor=getattr(cfg, "localization_obs_factor_bearing_floor", None),
         node_position_uncertainty=node_position_uncertainty,
+        clock_offset_uncertainty=(
+            SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
+                sensor_node_ids=sensor_node_ids,
+                sensor_clock_offset_std_s=sensor_clock_offset_std_s,
+            )
+            if sensor_node_ids is not None and sensor_clock_offset_std_s is not None
+            else None
+        ),
         curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
         minimum_near_field_range_apertures=cfg.localization_compact_array_minimum_near_field_range_apertures,
         sensor_node_ids=sensor_node_ids,

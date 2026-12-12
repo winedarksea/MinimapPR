@@ -464,6 +464,76 @@ Reading it for the covariance calibration:
   collinear question needs a targeted scene set.
 - 3-node sites claim nothing on any axis (C2's gap).
 
+### Primary numbers after C1, and the covariance calibration (C5, 2026-12-12)
+
+**The primary numbers shifted with C1** (cross-node clock search margin on
+the pair search window). On main 2e2ce835 (C1, C3 with its flags off, C6),
+`current_production` is recall 0.494, 157 fixed, median / p90 1.0 / 67.0 m,
+coverage 0.777, attribution error 0.373 (recorded before: 0.491 / 63.1 m);
+`historical_pre_km_range` is 0.494, p90 57.7 m. These are the "before"
+figures below.
+
+C5 adds two covariance terms after the observability (so position, range
+mode, confidence and therefore recall are unchanged by construction), in the
+Python Cartesian re-solve and its Rust port alike (parity fixture
+`tests/fixtures/supplementary_covariance_parity_cases.json`):
+
+- **Shared-clock correlation** (`clock_correlation_covariance.py`,
+  `tdoa_clock_correlation_covariance.rs`). Inverse-variance pair weights
+  already hold each pair's clock variance, but as if independent per pair;
+  one node's offset moves all its pairs together, so with all pairs of N
+  equal clocks the clock information was counted N/2 times over. The term
+  adds `G K Gᵀ − G diag(k) Gᵀ` (the cross-pair part), in the base's fit
+  scale: the base is `σ_eff² (JᵀWJ)⁻¹`, `σ_eff` the weighted residual rms
+  floored at one interpolated sample, so the term is multiplied by
+  `(σ_eff / σ_ref)²` like everything else the weights state. The harness now
+  passes each node's declared clock std, as the server does from the solve
+  provenance.
+- **Plane mirror** (`plane_mirror_covariance.py`,
+  `tdoa_plane_mirror_covariance.rs`, also on the sidecar SRP covariance).
+  Most vertical misses were fixes on the reflection of the source through
+  the node plane, stated ~1 m wide. The term weighs the fix against its
+  mirror by their likelihood on the reference arrivals (independent timing
+  noise; each node's clock and position as an offset its sensors share, so a
+  single array's own geometry is not blurred by its GPS error) and adds
+  `w (m − p)(m − p)ᵀ`; a volumetric layout rules the mirror out and adds
+  nothing. Layout shape is judged in metres against `c σ_eff`: coincident
+  sensors add nothing, a line adds the whole ring of points at the fix's
+  distance from it (`ρ² (3/2 r rᵀ + 1/2 t tᵀ)`). Where another mechanism
+  already owns the twin it is not added: a half-space-constrained planar node
+  (D7, Python solve and sidecar SRP) and the onset single-array path
+  (`onset_height_resolution`).
+
+Held-out, `production_gcc_phat_lsq`, before (main 2e2ce835) → after (C5
+with its review fixes):
+
+| metric | before | after |
+|---|---|---|
+| recall / fixed / p90 (m) | 0.494 / 157 / 67.0 | 0.494 / 157 / 67.0 |
+| 95 % coverage (horizontal) | 0.777 | 0.847 |
+| coverage all GPS / all NTP / mixed | 0.897 / 0.651 / 0.806 | 0.914 / 0.794 / 0.833 |
+| per-axis radial / tangential / vertical | 0.796 / 0.841 / 0.682 | 0.866 / 0.866 / 0.981 |
+| std scale needed radial / tangential / vertical | – / – / 6.26 | 2.12 / 4.57 / 0.89 |
+| height claims, overclaim rate | 90, 0.411 | 37, 0.027 |
+| bounded-range overclaim | 0.223 | 0.153 |
+
+The fit scale on the clock term accounts for all of 0.822 → 0.847 (and NTP
+0.730 → 0.794): without it the run reproduces the first C5 numbers exactly;
+the mirror's shared-offset noise model and metre thresholds leave E8
+unchanged. `production_sidecar_srp` vertical coverage 0.831 → 0.974
+(horizontal unchanged, 0.870). What is left of the horizontal shortfall:
+9 of 157 primary fixes are gross (> 10 σ; wrong cycle or wrong bird), which
+no covariance should absorb; the rest is radial and tangential on NTP sites,
+the linearised range at weak radial observability.
+
+The terms are added after the observability, so the range-observability
+gates downstream do not move with them where the solve's covariance feeds
+them directly. Bearing fusion (default off) reads a single-node cone's
+lateral std from the stored covariance: the clock term is zero for one node,
+a volumetric array's mirror term ~0 and a half-space planar node's off, so
+only a planar node with `half_space: none` (its elevation sign genuinely
+open) states a wider cone.
+
 ## Production findings (reported when found)
 
 The bake-off changed no production behaviour. These findings come from it:

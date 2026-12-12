@@ -177,6 +177,8 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
         canopy_height_prior: None,
         refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
         node_position_uncertainty: None,
+        clock_offset_uncertainty: None,
+        plane_mirror_covariance_enabled: true,
         compact_array_guard: CompactArrayGuardSettings {
             curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,

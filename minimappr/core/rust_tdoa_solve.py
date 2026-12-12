@@ -33,6 +33,7 @@ from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 )
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.height_constrained_horizontal_solve import HeightConstrainedHorizontalOutcome
 from minimappr.core.height_constrained_localization import (
     HeightConstrainedSolveRequest,
@@ -175,6 +176,7 @@ def solve_localization_from_rust_tdoas(
     node_position_uncertainty: NodePositionUncertainty | None = None,
     curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+    clock_offset_uncertainty: SensorClockOffsetUncertainty | None = None,
     sensor_node_ids: Mapping[str, str] | None = None,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
@@ -187,7 +189,9 @@ def solve_localization_from_rust_tdoas(
     trust dial as the multi-node dispatch path in ``core/localization_dispatch.py``.
 
     ``node_position_uncertainty`` (the solve's stated node position accuracies)
-    widens the covariance the way the sidecar widens its SRP covariance.
+    widens the covariance the way the sidecar widens its SRP covariance;
+    ``clock_offset_uncertainty`` (each node's stated clock offset) adds the
+    shared-clock correlation the pair weights leave out.
 
     ``sensor_node_ids`` (the solve's sensor -> node membership) decides whether an
     unobservable-range far field is one array's bearing_only fix or a network's
@@ -243,6 +247,7 @@ def solve_localization_from_rust_tdoas(
             radial_refinement_enabled=True,
             far_field_max_range_m=far_field_max_range_m,
             node_position_uncertainty=node_position_uncertainty,
+            clock_offset_uncertainty=clock_offset_uncertainty,
             curvature_evidence_timing_floor_seconds=curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=minimum_near_field_range_apertures,
             sensor_node_ids=sensor_node_ids,

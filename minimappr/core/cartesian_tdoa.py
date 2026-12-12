@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.optimize import least_squares
 
+from minimappr.core.cartesian_supplementary_covariance import cartesian_supplementary_covariance_m2
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
@@ -254,13 +256,19 @@ def solve_cartesian_tdoa(
     node_position_uncertainty: NodePositionUncertainty | None = None,
     curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+    clock_offset_uncertainty: SensorClockOffsetUncertainty | None = None,
+    plane_mirror_covariance_enabled: bool = True,
     sensor_node_ids: Mapping[str, str] | None = None,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
     solve's sensitivity (``core/node_position_covariance.py``); ``None`` keeps
-    the timing-only covariance. ``far_field_max_range_m`` bounds the radial
-    range search (``radial_range_refinement.py``); ``None`` leaves it unbounded.
+    the timing-only covariance. ``clock_offset_uncertainty`` (each node's
+    stated clock offset) adds the cross-pair correlation of shared clocks that
+    the independent pair weights leave out; ``plane_mirror_covariance_enabled``
+    adds the flat-layout mirror solution's spread
+    (``core/cartesian_supplementary_covariance.py``). ``far_field_max_range_m``
+    bounds the radial range search (``radial_range_refinement.py``); ``None`` leaves it unbounded.
     ``curvature_evidence_timing_floor_seconds`` and
     ``minimum_near_field_range_apertures`` tune the compact-array collapse guard
     (``far_field_model_selection.py``); their defaults are the live Settings
@@ -554,6 +562,20 @@ def solve_cartesian_tdoa(
             sound_speed_mps=sound_speed_mps,
             uncertainty=node_position_uncertainty,
         )
+    supplementary_term_m2 = cartesian_supplementary_covariance_m2(
+        position_m=best_position,
+        sensor_positions=sensor_positions,
+        measurements=measurements,
+        constraint_jacobian=jacobian[len(measurements) :],
+        reference_sensor=reference_sensor,
+        reference_tdoa_s=reference_tdoa_s,
+        sound_speed_mps=sound_speed_mps,
+        sample_time_std_s=sample_time_std_s,
+        effective_time_std_s=effective_time_std_s,
+        node_position_uncertainty=node_position_uncertainty,
+        clock_offset_uncertainty=clock_offset_uncertainty,
+        plane_mirror_enabled=plane_mirror_covariance_enabled,
+    )
     radial_axis = (best_position - centroid_m) / max(solved_range_m, EPSILON)
     if radial_refinement_std_m is not None:
         radial_variance_m2 = float(radial_axis @ covariance_m2 @ radial_axis)
@@ -663,6 +685,8 @@ def solve_cartesian_tdoa(
     # observability and turn a bearing into a range claim.
     if node_position_term_m2 is not None:
         covariance_m2 = covariance_m2 + node_position_term_m2
+    if supplementary_term_m2 is not None:
+        covariance_m2 = covariance_m2 + supplementary_term_m2
     return CartesianTdoaSolve(
         position_m=best_position,
         covariance_m2=covariance_m2,

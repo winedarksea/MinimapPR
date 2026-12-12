@@ -18,6 +18,8 @@ use crate::{
 mod srp_phat_clock_covariance;
 #[path = "srp_phat_pair_spectra.rs"]
 mod srp_phat_pair_spectra;
+#[path = "srp_phat_plane_mirror_covariance.rs"]
+mod srp_phat_plane_mirror_covariance;
 #[path = "srp_phat_pair_weights.rs"]
 mod srp_phat_pair_weights;
 pub use crate::tdoa_node_position_covariance::SensorNodePositionStd;
@@ -26,6 +28,7 @@ use crate::pair_search_window::{ChannelPairClockMargins, CrossNodeClockSearchMar
 use srp_phat_clock_covariance::clock_offset_position_covariance_m2;
 pub use srp_phat_clock_covariance::ChannelClockOffsets;
 use srp_phat_pair_spectra::{pair_phat_correlation, FullWindowSpectra};
+use srp_phat_plane_mirror_covariance::{srp_plane_mirror_covariance_m2, SrpMirrorInputs};
 pub use srp_phat_pair_weights::ChannelPairWeight;
 use srp_phat_pair_weights::{resolved_pair_weight, WeightedMeanSquare};
 
@@ -522,6 +525,27 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
         })
     {
         add_covariance_term(&mut position_covariance_m2, node_position_covariance_m2);
+    }
+    // After observability, like the terms above. The mirror widens the error
+    // along the reflection (the plane normal: height for a level layout, tilted
+    // with the plane). A half-space constraint (D7) already picks the side, so
+    // the twin it rules out is not added back.
+    let mirror_covariance_m2 = if config.half_space == HalfSpace::None {
+        srp_plane_mirror_covariance_m2(&SrpMirrorInputs {
+            position_m: candidate.position_m,
+            reference_channel,
+            measurements: &measured_tdoa,
+            mic_positions_m,
+            sound_speed_mps,
+            measurement_time_std_s: f64::from(candidate.residual_rms_seconds.max(1.0 / sample_rate_hz.max(1) as f32)),
+            clocks: constraints.channel_clock_offsets,
+            nodes: constraints.channel_node_position_std,
+        })
+    } else {
+        None
+    };
+    if let Some(mirror_covariance_m2) = mirror_covariance_m2 {
+        add_covariance_term(&mut position_covariance_m2, mirror_covariance_m2);
     }
 
     SrpPhatEvaluation {

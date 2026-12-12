@@ -44,7 +44,9 @@ pub mod srp_phat;
 // C2: three point nodes, height-constrained horizontal outcome.
 pub mod height_constrained;
 // Owner decision: a stated node position accuracy widens the solve error.
+pub mod tdoa_clock_correlation_covariance;
 pub mod tdoa_node_position_covariance;
+pub mod tdoa_plane_mirror_covariance;
 // Use-case plan 4E: f32le / pcm16le / packed pcm24le codec with TPDF dither (Python twin utils/pcm_sample_codec.py).
 pub mod pcm_sample_codec;
 // W2-core-codec-proto
