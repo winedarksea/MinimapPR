@@ -31,6 +31,21 @@ pub const LEGACY_FIXED_SOUND_SPEED_MPS: f64 = 343.2;
 /// struct default, kept unchanged so fixtures built on it stay valid.
 pub const LEGACY_ROUND_SOUND_SPEED_MPS: f64 = 343.0;
 
+/// Default of `shared_sound_speed_enabled` (Python
+/// `front_end_fidelity_settings.DEFAULT_SHARED_SOUND_SPEED_ENABLED`; both are
+/// pinned to `tests/fixtures/sound_speed_cases.json`). On: the 2 km four-node
+/// e2e error falls from ~1257 m (343.2) to ~9.5 m, and E4 passes both ways.
+pub const DEFAULT_SHARED_SOUND_SPEED_ENABLED: bool = true;
+
+/// No-environment sound speed at the shipped defaults (flag + default air).
+pub fn shipped_no_environment_sound_speed_mps() -> f64 {
+    no_environment_sound_speed_mps(
+        DEFAULT_SHARED_SOUND_SPEED_ENABLED,
+        DEFAULT_AIR_TEMPERATURE_C,
+        DEFAULT_HUMIDITY_FRACTION,
+    )
+}
+
 /// Speed of sound (m/s) at `temperature_c` °C and `humidity_fraction`
 /// (0..1; clamped, since sensors occasionally report slightly over 100 %).
 pub fn speed_of_sound_mps(temperature_c: f64, humidity_fraction: f64) -> f64 {

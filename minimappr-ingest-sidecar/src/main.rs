@@ -558,7 +558,7 @@ struct Args {
     #[arg(
         long,
         env = "MINIMAPPR_SHARED_SOUND_SPEED_ENABLED",
-        default_value_t = false,
+        default_value_t = minimappr_core::sound_speed::DEFAULT_SHARED_SOUND_SPEED_ENABLED,
         action = clap::ArgAction::Set
     )]
     shared_sound_speed_enabled: bool,

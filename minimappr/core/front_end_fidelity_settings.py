@@ -34,7 +34,10 @@ from minimappr.core.server_sample_encoding_sidecar_environment import (
 DEFAULT_CLASSIFIER_RENDER_F32LE_ENABLED = False
 DEFAULT_RAW_AUDIO_FRAME_PCM24LE_ENABLED = False
 DEFAULT_LOCALIZATION_CLOCK_MEASURED_RESIDUAL_UNCERTAINTY_ENABLED = False
-DEFAULT_SHARED_SOUND_SPEED_ENABLED = False
+# Mirrors Rust sound_speed::DEFAULT_SHARED_SOUND_SPEED_ENABLED (pinned by
+# tests/fixtures/sound_speed_cases.json). On: 2 km four-node e2e error ~1257 m
+# -> ~9.5 m; E4 passes with it on or off.
+DEFAULT_SHARED_SOUND_SPEED_ENABLED = True
 DEFAULT_REPORTED_POSITION_FIX_ENABLED = False
 # User-equivalent range error of a consumer GPS (m, 1 sigma); HDOP x UERE is
 # the horizontal sigma when the receiver states no accuracy of its own.

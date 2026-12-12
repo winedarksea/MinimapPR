@@ -42,8 +42,9 @@ PYTHON_ONLY_ENVIRONMENT_NAMES = (
 )
 
 
-# Flags flipped on after their gate passed (4K): the fitted-rate timeline.
-FLAGS_ON_BY_DEFAULT = frozenset({RATE_FIT_KEY})
+# Flags flipped on after their gate passed: the fitted-rate timeline (4K) and the
+# shared no-environment sound speed (B3: E4 + km e2e pass on both paths).
+FLAGS_ON_BY_DEFAULT = frozenset({RATE_FIT_KEY, "shared_sound_speed_enabled"})
 
 
 def _expected_environment_value(key: str, *, enabled: bool) -> str:
