@@ -54,7 +54,7 @@ async def test_channel_mean_selection() -> None:
 
 async def test_empty_buffer_window_raises_explicit_error() -> None:
     class _EmptyBuffer:
-        async def extract_range(self, sensor_ids, start_ns, end_ns):
+        async def extract_range_with_coverage(self, sensor_ids, start_ns, end_ns):
             raise RuntimeError("no audio data found in Python buffer for time range")
 
     fetcher = PinnedBufferClipAudioFetcher(_EmptyBuffer())
