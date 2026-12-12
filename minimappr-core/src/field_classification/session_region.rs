@@ -58,12 +58,18 @@ fn snap(degrees: f64, step_degrees: f64) -> f32 {
     ((degrees / step_degrees).round() * step_degrees) as f32
 }
 
+/// One spelling per meridian: +180 and -180 are the same place, and the
+/// geomodel takes raw longitude, so both must publish as -180.
+fn canonical_longitude_degrees(longitude_degrees: f32) -> f32 {
+    if longitude_degrees >= 180.0 { longitude_degrees - 360.0 } else { longitude_degrees }
+}
+
 /// `fix` snapped to the config's grid.
 pub fn rounded_session_region(fix: &SessionRegionFix, config: &SessionRegionConfig) -> Result<SessionRegion, SessionRegionError> {
     validate(fix)?;
     Ok(SessionRegion {
         latitude_degrees: snap(fix.latitude_degrees, config.rounding_degrees),
-        longitude_degrees: snap(fix.longitude_degrees, config.rounding_degrees),
+        longitude_degrees: canonical_longitude_degrees(snap(fix.longitude_degrees, config.rounding_degrees)),
         birdnet_week: fix.birdnet_week,
     })
 }
@@ -145,8 +151,10 @@ mod tests {
     fn the_antimeridian_is_one_cell_edge_not_a_world_away() {
         let config = SessionRegionConfig::default();
         let current = rounded_session_region(&fix(-17.0, 179.98, 10), &config).unwrap();
-        assert_eq!(current.longitude_degrees, 180.0);
+        assert_eq!(current.longitude_degrees, -180.0, "+180 publishes as -180");
         let across = next_session_region(Some(&current), Some(&fix(-17.0, -179.99, 10)), &config).unwrap();
         assert_eq!(across, Some(current));
+        let west_of_line = rounded_session_region(&fix(-17.0, -179.99, 10), &config).unwrap();
+        assert_eq!(west_of_line, current, "one place, one region");
     }
 }
