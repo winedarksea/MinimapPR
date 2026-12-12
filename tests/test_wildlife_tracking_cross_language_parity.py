@@ -77,8 +77,28 @@ def test_python_reference_still_matches_goldens() -> None:
 def test_pipeline_scenarios_keep_one_entity_per_bird() -> None:
     """The scripted scenes' decision-level contract, independent of Rust."""
     cases, _ = _load_goldens()
-    by_name = {case["name"]: case for case in cases if case["kind"] == "pipeline" and case["seed"] == 0}
-    expected_entity_counts = {"countersinging_pair": 2, "rotating_flock": 3, "two_species_close": 2, "omni_then_localized": 1}
+    by_name = {
+        case["name"]: case for case in cases if case["kind"] == "pipeline" and case["seed"] == 0 and "settings" not in case
+    }
+    expected_entity_counts = {
+        "countersinging_pair": 2, "rotating_flock": 3, "two_species_close": 2, "omni_then_localized": 1,
+        "neighbours_four_metres": 2,
+    }
     for name, count in expected_entity_counts.items():
         result = run_pipeline_case(by_name[name]["steps"])
         assert len(result["entities"]) == count, name
+
+
+def test_fix_pair_gate_and_tracking_modes_change_the_python_reference() -> None:
+    """The variant cases exercise what they claim: without the fix-pair gate the 4 m
+    neighbours share one track; ``none`` tracks nothing; ``continuous_motion`` moves."""
+    from tests.wildlife_scenario_scripts import SCENARIO_BUILDERS
+
+    steps = SCENARIO_BUILDERS["neighbours_four_metres"](0)
+    gated = run_pipeline_case(steps)["tracks"]
+    ungated = run_pipeline_case(steps, {"association_fix_pair_gate_enabled": False})["tracks"]
+    assert len(gated) == 2 and len(ungated) == 1
+    countersinging = SCENARIO_BUILDERS["countersinging_pair"](0)
+    assert run_pipeline_case(countersinging, {"tracking_mode_by_category": {"wildlife": "none", "default": "continuous_motion"}})["tracks"] == []
+    moving = run_pipeline_case(countersinging, {"tracking_mode_by_category": {"wildlife": "continuous_motion", "default": "continuous_motion"}})
+    assert any(any(abs(v) > 0.0 for v in track["velocity_mps"]) for track in moving["tracks"])

@@ -25,7 +25,8 @@ drop, cross-reporter merge).
   start a track, ambiguous between tracks, unknown id) is updated by its
   classification through the label-aware ``update``: still one update.
 - Hold rule: a fix whose one gating track is a labelled stationary_hold track is
-  held for its classification (not an event-only Rust solve, which has none). An
+  held for its classification (an event-only Rust solve for its covering render's:
+  ``position_observation_event_solve_hold.py``). An
   informative label applies it to that track unless the label gates reject it,
   then through the label-aware ``update``; an abstention, a classification that
   finds nothing trackable, or an untracked label category drops it; one that
@@ -45,6 +46,11 @@ from typing import TYPE_CHECKING, Any
 from minimappr.core.localization_overhaul_config import POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
 from minimappr.core.position_observation import PositionObservation, position_observation_from_localized_product
 from minimappr.core.position_observation_config import PositionObservationConfig
+from minimappr.core.position_observation_event_solve_hold import (
+    HeldEventSolvesAwaitingRender,
+    fix_may_wait_for_label,
+    settle_held_event_solves,
+)
 from minimappr.core.source_trajectory import (
     NOOP_REASON_DISABLED,
     NoOpSourceTrajectoryRecorder,
@@ -55,7 +61,6 @@ from minimappr.core.position_observation_solve_ledger import (
     _POSITION_REACHED_TRACKER_STATES,
     _STATES_WITH_OBSERVED_TRACK,
     SolveLedgerState,
-    _solve_brings_its_classification,
     _SolveLedgerEntry,
 )
 from minimappr.core.tracking_position_observation_methods import (
@@ -100,6 +105,7 @@ class PositionObservationPipeline:
         # gone with the entry, so the track-start denial is remembered alongside.
         self._evicted_solves_denied_track_start: set[str] = set()
         self._drain_task: asyncio.Task | None = None
+        self._held_event_solves = HeldEventSolvesAwaitingRender()
 
     # -- sink --------------------------------------------------------------------
 
@@ -123,6 +129,9 @@ class PositionObservationPipeline:
         if not self._tracker_has_two_step_api():
             # An injected tracker without the two-step API keeps per-detection updates.
             return
+        await settle_held_event_solves(
+            self._held_event_solves, observation, drop_held_entry=self._drop_held_entry, queue_held_release=self._queue_held_release
+        )
         if self.knows_solve(observation.solve_id):
             metrics.position_observations_duplicate_solve += 1
             return
@@ -208,7 +217,8 @@ class PositionObservationPipeline:
         outcome = await self._apply_position_or_record_failure(
             entry,
             may_start_track=self._may_start_track(observation),
-            hold_for_label=not entry.classification_abandoned and _solve_brings_its_classification(observation),
+            hold_for_label=not entry.classification_abandoned
+            and fix_may_wait_for_label(observation, event_solve_hold_enabled=self._config.event_solve_hold_enabled),
         )
         if outcome is not None:
             self._record_position_outcome(entry, outcome)
@@ -230,6 +240,7 @@ class PositionObservationPipeline:
             entry.state = SolveLedgerState.HELD_FOR_LABEL
             entry.track_id = outcome.track_id
             metrics.position_observations_held_for_label += 1
+            self._held_event_solves.note_held(entry)
             entry.held_deadline = asyncio.get_running_loop().call_later(
                 self._config.held_fix_max_wait_seconds, self._queue_held_release, entry
             )

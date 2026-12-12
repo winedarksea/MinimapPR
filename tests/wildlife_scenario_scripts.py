@@ -174,6 +174,17 @@ def random_mix(seed: int) -> list[dict]:
     return script.steps
 
 
+def neighbours_four_metres(seed: int) -> list[dict]:
+    """Two same-species birds 4 m apart singing in turn inside the fix-pair gate's
+    2 s window: only the per-category fix-pair gate keeps them on two tracks."""
+    script = _Script(seed)
+    perches = ([8.0, 6.0, 4.0], [12.0, 6.0, 4.0])
+    for bout in range(8):
+        script.bout(1.0 + 0.7 * bout, perches[bout % 2], CARDINAL, float(script.rng.uniform(0.6, 0.9)))
+    script.maintain(8.0)
+    return script.steps
+
+
 SCENARIO_BUILDERS = {
     "countersinging_pair": countersinging_pair,
     "rotating_flock": rotating_flock,
@@ -183,4 +194,16 @@ SCENARIO_BUILDERS = {
     "far_bird_on_bearing": far_bird_on_bearing,
     "expiry_and_step_back": expiry_and_step_back,
     "random_mix": random_mix,
+    "neighbours_four_metres": neighbours_four_metres,
 }
+
+# Pipeline scenes re-run under non-default per-category Settings (tracking mode,
+# fix-pair gate); the Rust oracle resolves the same Settings for wildlife.
+PIPELINE_SETTING_VARIANTS: tuple[tuple[str, dict], ...] = (
+    ("countersinging_pair", {"tracking_mode_by_category": {"wildlife": "continuous_motion", "default": "continuous_motion"}}),
+    ("hop_then_ghost_revert", {"tracking_mode_by_category": {"wildlife": "continuous_motion", "default": "continuous_motion"}}),
+    ("random_mix", {"tracking_mode_by_category": {"wildlife": "continuous_motion", "default": "continuous_motion"}}),
+    ("countersinging_pair", {"tracking_mode_by_category": {"wildlife": "none", "default": "continuous_motion"}}),
+    ("neighbours_four_metres", {"association_fix_pair_gate_enabled": False}),
+    ("neighbours_four_metres", {"association_fix_pair_gate_by_category": {}}),
+)

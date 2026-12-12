@@ -200,18 +200,21 @@ classification (`position_observations_held_for_label`):
   it is applied geometry-only too. A released fix never moves `last_seen_ns` backwards.
 
 Continuous-motion and hidden tracks still update at once, so the drone update-gap gate is
-unaffected. Event-only Rust solves are never held, because they carry no classification and only
-one per render interval is ever covered by a render. Holding them would only delay them by the
-deadline, and the gates that run again at attach still catch a covering render's contradicting
-label.
+unaffected.
 
-**Limit on the production Rust path.** The rule protects perched tracks fully only on the
-Python-ingest path and for Rust classifier renders. An event-only Rust solve is applied at once,
-and it usually reaches the tracker before the render that covers it
-(`LocalizedRenderHandoff.observe_event_solve`). The render then repeats the solve id and only
-attaches its label. So with the Rust sidecar, an overlapping neighbour's poorly conditioned fix
-still lands on the perched filter immediately, as it did before milestone 3. Holding event solves
-while a covering render is still possible is an open TODO item.
+**Event-only Rust solves** (`core/position_observation_event_solve_hold.py`,
+`position_observation_event_solve_hold_enabled`, default on). An event-only solve carries no
+classification; its label comes from the render that covers it, which repeats its solve id and
+usually reaches the tracker after it (`LocalizedRenderHandoff.observe_event_solve`). Under the rule
+above such a fix is now held too. A render covers only the newest event solve in its span, so a
+later render from the same reporter in the same cluster settles every older held event solve it
+did not repeat: one with the same solve window and a new solve id (a fuller re-solve, which reaches
+the tracker itself) is dropped, and an older one is applied geometry-only at once. The
+`position_observation_held_fix_max_wait_seconds` deadline bounds the wait when no later render
+arrives. Measured on a perched robin with a Hermit Thrush event fix 3 m away whose covering render
+says thrush: with the hold off the robin's filter moved 1.27 m and took the fix as its third
+update; with it on the robin stays put and the thrush starts its own track
+(`tests/test_position_observation_event_solve_hold.py`).
 
 **What the rule costs.** A held fix whose classification abstains is dropped, not applied.
 Abstentions include faint long-range calls that the classifier cannot name (label `unknown` or

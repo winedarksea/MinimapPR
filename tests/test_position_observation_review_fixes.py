@@ -152,8 +152,9 @@ async def test_queue_eviction_releases_a_held_fix_geometry_only() -> None:
 
 
 async def test_moving_hidden_and_event_only_fixes_are_never_held() -> None:
+    # Event-only holds are switched off here; tests/test_position_observation_event_solve_hold.py covers them on.
     tracker, metrics = TrackManager(Settings()), FusionMetrics()
-    pipeline = _pipeline(tracker, metrics)
+    pipeline = _pipeline(tracker, metrics, position_observation_event_solve_hold_enabled=False)
     drone = await _visible_track(tracker, (50.0, 0.0, 10.0))
     await _observe_python(pipeline, "evt-drone", (50.5, 0.0, 10.0))
     await _observe_python(pipeline, "evt-hidden-start", (-50.0, 0.0, 3.0))

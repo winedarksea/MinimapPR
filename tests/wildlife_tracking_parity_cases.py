@@ -35,9 +35,10 @@ from minimappr.core.track_perched_concurrency import ConcurrentPerchGuardConfig,
 from minimappr.core.track_species_association_gate import species_claims_contradict
 from minimappr.core.track_species_belief import SpeciesBeliefConfig, SpeciesLogOddsBelief
 from minimappr.core.tracking_mode_config import TrackingModeConfig
+from minimappr.interfaces import AssociationContext
 from minimappr.models import TrackState
 from tests.wildlife_pipeline_reference import entity_config, run_pipeline_case
-from tests.wildlife_scenario_scripts import SCENARIO_BUILDERS
+from tests.wildlife_scenario_scripts import PIPELINE_SETTING_VARIANTS, SCENARIO_BUILDERS
 
 GOLDEN_PATH = Path(__file__).resolve().parent / "fixtures" / "wildlife_tracking_parity_goldens.npz"
 SPECIES = ("american robin", "scarlet tanager", "rose-breasted grosbeak", "black-capped chickadee", "unknown")
@@ -143,6 +144,35 @@ def perched_filter_gate_restart_case(seed: int) -> tuple[dict, dict]:
             "predicted_covariance_m2": predicted.position_covariance_m2,
         })
     return {"kind": "perched_filter", "initial_position_m": initial_position_m, "steps": steps}, {"steps": outputs}
+
+
+def gated_association_case(seed: int) -> tuple[dict, dict]:
+    """A wildlife fix against recently and long-silent tracks a few metres away:
+    the per-category fix-pair gate decides (M9)."""
+    rng = np.random.default_rng(seed)
+    associator = NearestNeighborAssociator(8.0, max_gate_m=32.0, chi2_gate=9.0, fingerprint_weight=0.0)
+    now_ns = T0_NS + 60 * SECOND_NS
+    position = rng.uniform(-5, 5, size=3).tolist()
+    tracks = []
+    for index in range(int(rng.integers(1, 5))):
+        # Horizontal neighbours 1-6 m off: the band where the gate floor (1.5 m) and 2R test decide.
+        heading = rng.uniform(0.0, 2.0 * np.pi)
+        offset = np.array([np.cos(heading), np.sin(heading), 0.0]) * rng.uniform(1.0, 6.0) + [0.0, 0.0, rng.normal(scale=0.5)]
+        tracks.append({
+            "track_id": index + 1, "position_m": (np.asarray(position) + offset).tolist(),
+            "covariance_m2": _random_covariance(rng, float(rng.uniform(0.3, 2.0))),
+            "last_seen_ns": int(now_ns - rng.uniform(0.0, 4.0) * SECOND_NS),
+        })
+    measurement_covariance = _random_covariance(rng, float(rng.uniform(0.1, 1.0))) if rng.uniform() < 0.85 else None
+    # The Rust tracker sees wildlife only (no category gate), so only wildlife and the wildcard are compared.
+    label_category = str(rng.choice(["wildlife", "Wildlife ", "unknown", ""]))
+    states = [_track_state(f"trk-{t['track_id']:05d}", t["position_m"], t["covariance_m2"], t["last_seen_ns"]) for t in tracks]
+    matched = associator.associate(
+        now_ns, tuple(position), states, measurement_covariance, AssociationContext(label="x", label_category=label_category)
+    )
+    case = {"kind": "association", "position_m": position, "covariance_m2": measurement_covariance, "tracks": tracks,
+            "timestamp_ns": now_ns, "label_category": label_category}
+    return case, {"matched_track_id": int(matched.split("-")[1]) if matched else None}
 
 
 def association_case(seed: int) -> tuple[dict, dict]:
@@ -306,6 +336,11 @@ def all_cases() -> list[tuple[dict, dict]]:
         for seed in range(3):
             case = {"kind": "pipeline", "name": name, "seed": seed, "steps": builder(seed)}
             cases.append((case, run_pipeline_case(case["steps"])))
+    cases.extend(gated_association_case(700 + seed) for seed in range(24))
+    for name, settings in PIPELINE_SETTING_VARIANTS:
+        for seed in range(2):
+            case = {"kind": "pipeline", "name": name, "seed": seed, "steps": SCENARIO_BUILDERS[name](seed), "settings": settings}
+            cases.append((case, run_pipeline_case(case["steps"], settings)))
     return cases
 
 

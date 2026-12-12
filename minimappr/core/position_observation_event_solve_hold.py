@@ -24,6 +24,7 @@ held event solve it did not repeat:
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from minimappr.core.localized_render_handoff_hooks import (
@@ -31,7 +32,11 @@ from minimappr.core.localized_render_handoff_hooks import (
     SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION,
 )
 from minimappr.core.position_observation import PositionObservation
-from minimappr.core.position_observation_solve_ledger import SolveLedgerState, _SolveLedgerEntry
+from minimappr.core.position_observation_solve_ledger import (
+    SolveLedgerState,
+    _solve_brings_its_classification,
+    _SolveLedgerEntry,
+)
 
 # (cluster id, reporting node id): one render stream.
 _RenderStreamKey = tuple[str | None, str]
@@ -96,3 +101,27 @@ class HeldEventSolvesAwaitingRender:
     def _forget_resolved(held: OrderedDict[str, _SolveLedgerEntry]) -> None:
         for solve_id in [solve_id for solve_id, entry in held.items() if entry.state is not SolveLedgerState.HELD_FOR_LABEL]:
             del held[solve_id]
+
+
+def fix_may_wait_for_label(observation: PositionObservation, *, event_solve_hold_enabled: bool) -> bool:
+    """Whether the hold rule may hold this solve's fix for a classification."""
+    return _solve_brings_its_classification(observation) or (
+        event_solve_hold_enabled and is_event_only_rust_solve(observation)
+    )
+
+
+async def settle_held_event_solves(
+    holds: HeldEventSolvesAwaitingRender,
+    render: PositionObservation,
+    *,
+    drop_held_entry: Callable[[_SolveLedgerEntry], None],
+    queue_held_release: Callable[[_SolveLedgerEntry], None],
+) -> None:
+    """Drop superseded held event fixes; release (geometry-only) ones no render can cover."""
+    settled = holds.settled_by_render(render)
+    for entry in settled.superseded:
+        async with entry.lock:
+            if entry.state is SolveLedgerState.HELD_FOR_LABEL:
+                drop_held_entry(entry)
+    for entry in settled.no_longer_coverable:
+        queue_held_release(entry)

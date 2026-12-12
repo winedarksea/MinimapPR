@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 use super::constant_velocity_filter::ConstantVelocityFilter;
 use super::nearest_neighbor_association::{associate_nearest_neighbor, AssociationCandidate, FixPairGateCheck};
-use super::perched_concurrency::{concurrently_active_perch_conflicts, fix_lands_on_another_perch, PerchGuardTrack};
+use super::perched_concurrency::{concurrently_active_perch_conflicts, weak_claim_sits_on_track_perch, PerchGuardTrack};
 use super::perched_filter::PerchedRandomWalkFilter;
 use super::perched_relocation::{PerchedRelocationGate, RelocationCandidate, RelocationRevert};
 use super::species_association_gate::species_compatible_track_ids;
@@ -233,7 +233,7 @@ impl PerchedWildlifeTracker {
             |track_id| self.belief_probabilities(track_id),
             |track_id| {
                 let track = by_id[&track_id];
-                !fix_lands_on_another_perch(
+                weak_claim_sits_on_track_perch(
                     &fix.position_m,
                     fix.covariance_m2.as_ref(),
                     &track.position_m,

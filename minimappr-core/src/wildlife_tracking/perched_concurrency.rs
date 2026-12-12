@@ -50,6 +50,23 @@ pub struct PerchGuardTrack {
 }
 
 /// Would the perched filter read this fix as a new perch for the track?
+/// May a weak contradicting species claim join this track as one confused bout
+/// of that bird? Only when the fix sits within the snap distance of the track
+/// (the server's `weak_claim_sits_on_track_perch`): statistical consistency is
+/// not enough, since a wide covariance is "consistent" with every perch.
+pub fn weak_claim_sits_on_track_perch(
+    position_m: &Position3,
+    measurement_covariance_m2: Option<&Covariance3>,
+    track_position_m: &Position3,
+    track_covariance_m2: Option<&Covariance3>,
+    snap_distance_m: f64,
+) -> bool {
+    if snap_distance_m <= 0.0 {
+        return !fix_lands_on_another_perch(position_m, measurement_covariance_m2, track_position_m, track_covariance_m2, snap_distance_m);
+    }
+    (vector_from_position(position_m) - vector_from_position(track_position_m)).norm() <= snap_distance_m
+}
+
 pub fn fix_lands_on_another_perch(
     position_m: &Position3,
     measurement_covariance_m2: Option<&Covariance3>,
