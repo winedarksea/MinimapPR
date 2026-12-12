@@ -483,6 +483,12 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "position_fix_stationary_std_floor_m": float,
     "position_fix_kde_admission_max_sigma_m": float,
     # --- end use-case Wave 4 ---
+    # B3: per-category fix-pair association gate (core/track_association_gate_floor.py)
+    # and the event-only Rust solve hold (core/position_observation_event_solve_hold.py).
+    # The mapping is validated whole in api/config_patch_field_rules.py.
+    "association_fix_pair_gate_enabled": bool,
+    "association_fix_pair_gate_by_category": dict,
+    "position_observation_event_solve_hold_enabled": bool,
 }
 # Recording objects + speech contract keys (core/recording_objects_settings_registry.py).
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)

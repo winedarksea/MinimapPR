@@ -49,7 +49,12 @@ from minimappr.core.recording_objects_settings_registry import (
     recording_objects_settings_from_env,
 )
 from minimappr.core.report_window_sibling_cluster_policy import DEFAULT_MAX_REPORTED_SIBLINGS_PER_ANALYSIS_WINDOW
+from minimappr.core.track_association_gate_floor import (
+    DEFAULT_ASSOCIATION_FIX_PAIR_GATE_ENABLED,
+    default_association_fix_pair_gate_by_category,
+)
 from minimappr.core.position_observation_config import (
+    DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED,
     DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS,
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
     DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES,
@@ -516,6 +521,9 @@ class TrackingConfig:
     # and defaults: core/tracking_mode_config.py. The tracking_perched_* keys
     # below tune the stationary_hold mode.
     tracking_mode_by_category: dict = field(default_factory=overhaul_defaults.default_tracking_mode_by_category)
+    # Per-category fix-pair association gate (core/track_association_gate_floor.py, M9).
+    association_fix_pair_gate_enabled: bool = DEFAULT_ASSOCIATION_FIX_PAIR_GATE_ENABLED
+    association_fix_pair_gate_by_category: dict = field(default_factory=default_association_fix_pair_gate_by_category)
     tracking_perched_position_diffusion_m2_per_second: float = 0.05
     # A fix this far from the perch restarts the filter there instead of
     # averaging two perches. Relocation gate: a same-species hop up to
@@ -2009,6 +2017,10 @@ class Settings:
     position_observation_solve_ledger_max_entries: int = DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES
     position_observation_solve_id_memory_max_entries: int = DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES
     position_observation_held_fix_max_wait_seconds: float = DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS
+    position_observation_event_solve_hold_enabled: bool = DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED
+    # Per-category fix-pair association gate (core/track_association_gate_floor.py, M9).
+    association_fix_pair_gate_enabled: bool = DEFAULT_ASSOCIATION_FIX_PAIR_GATE_ENABLED
+    association_fix_pair_gate_by_category: dict = field(default_factory=default_association_fix_pair_gate_by_category)
     point_network_clip_classification_enabled: bool = (
         overhaul_defaults.DEFAULT_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED
     )
@@ -4030,6 +4042,18 @@ class Settings:
                 "MINIMAPPR_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS",
                 DEFAULT_POSITION_OBSERVATION_HELD_FIX_MAX_WAIT_SECONDS,
             ),
+            position_observation_event_solve_hold_enabled=_env_bool(
+                "MINIMAPPR_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED",
+                DEFAULT_POSITION_OBSERVATION_EVENT_SOLVE_HOLD_ENABLED,
+            ),
+            association_fix_pair_gate_enabled=_env_bool(
+                "MINIMAPPR_ASSOCIATION_FIX_PAIR_GATE_ENABLED",
+                DEFAULT_ASSOCIATION_FIX_PAIR_GATE_ENABLED,
+            ),
+            association_fix_pair_gate_by_category=_env_json_dict(
+                "MINIMAPPR_ASSOCIATION_FIX_PAIR_GATE_BY_CATEGORY",
+                default_association_fix_pair_gate_by_category(),
+            ),
             point_network_clip_classification_enabled=_env_bool(
                 "MINIMAPPR_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED",
                 overhaul_defaults.DEFAULT_POINT_NETWORK_CLIP_CLASSIFICATION_ENABLED,
@@ -4359,6 +4383,10 @@ class Settings:
             dormant_max_records=self.dormant_max_records,
             # --- Field Mode W2-tracker ---
             tracking_mode_by_category=dict(self.tracking_mode_by_category),
+            association_fix_pair_gate_enabled=self.association_fix_pair_gate_enabled,
+            association_fix_pair_gate_by_category={
+                category: dict(fields) for category, fields in self.association_fix_pair_gate_by_category.items()
+            },
             tracking_perched_position_diffusion_m2_per_second=self.tracking_perched_position_diffusion_m2_per_second,
             tracking_perched_relocation_snap_distance_m=self.tracking_perched_relocation_snap_distance_m,
             tracking_perched_relocation_gate_max_m=self.tracking_perched_relocation_gate_max_m,

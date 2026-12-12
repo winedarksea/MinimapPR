@@ -25,7 +25,8 @@ drop, cross-reporter merge).
   start a track, ambiguous between tracks, unknown id) is updated by its
   classification through the label-aware ``update``: still one update.
 - Hold rule: a fix whose one gating track is a labelled stationary_hold track is
-  held for its classification (not an event-only Rust solve, which has none). An
+  held for its classification (an event-only Rust solve for its covering render's:
+  ``position_observation_event_solve_hold.py``). An
   informative label applies it to that track unless the label gates reject it,
   then through the label-aware ``update``; an abstention, a classification that
   finds nothing trackable, or an untracked label category drops it; one that
@@ -44,7 +45,13 @@ from typing import TYPE_CHECKING, Any
 
 from minimappr.core.localization_overhaul_config import POSITION_OBSERVATION_POLICY_START_HIDDEN_TENTATIVE
 from minimappr.core.position_observation import PositionObservation, position_observation_from_localized_product
+from minimappr.core.position_observation_classified_resolution import ClassifiedSolveResolutionMixin
 from minimappr.core.position_observation_config import PositionObservationConfig
+from minimappr.core.position_observation_event_solve_hold import (
+    HeldEventSolvesAwaitingRender,
+    fix_may_wait_for_label,
+    settle_held_event_solves,
+)
 from minimappr.core.source_trajectory import (
     NOOP_REASON_DISABLED,
     NoOpSourceTrajectoryRecorder,
@@ -55,7 +62,6 @@ from minimappr.core.position_observation_solve_ledger import (
     _POSITION_REACHED_TRACKER_STATES,
     _STATES_WITH_OBSERVED_TRACK,
     SolveLedgerState,
-    _solve_brings_its_classification,
     _SolveLedgerEntry,
 )
 from minimappr.core.tracking_position_observation_methods import (
@@ -71,7 +77,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class PositionObservationPipeline:
+class PositionObservationPipeline(ClassifiedSolveResolutionMixin):
     """``PositionObservationSink`` implementation plus the classified-solve resolver."""
 
     def __init__(
@@ -100,6 +106,7 @@ class PositionObservationPipeline:
         # gone with the entry, so the track-start denial is remembered alongside.
         self._evicted_solves_denied_track_start: set[str] = set()
         self._drain_task: asyncio.Task | None = None
+        self._held_event_solves = HeldEventSolvesAwaitingRender()
 
     # -- sink --------------------------------------------------------------------
 
@@ -123,6 +130,7 @@ class PositionObservationPipeline:
         if not self._tracker_has_two_step_api():
             # An injected tracker without the two-step API keeps per-detection updates.
             return
+        await settle_held_event_solves(self._held_event_solves, observation, drop_held_entry=self._drop_held_entry)
         if self.knows_solve(observation.solve_id):
             metrics.position_observations_duplicate_solve += 1
             return
@@ -208,7 +216,8 @@ class PositionObservationPipeline:
         outcome = await self._apply_position_or_record_failure(
             entry,
             may_start_track=self._may_start_track(observation),
-            hold_for_label=not entry.classification_abandoned and _solve_brings_its_classification(observation),
+            hold_for_label=not entry.classification_abandoned
+            and fix_may_wait_for_label(observation, event_solve_hold_enabled=self._config.event_solve_hold_enabled),
         )
         if outcome is not None:
             self._record_position_outcome(entry, outcome)
@@ -230,6 +239,7 @@ class PositionObservationPipeline:
             entry.state = SolveLedgerState.HELD_FOR_LABEL
             entry.track_id = outcome.track_id
             metrics.position_observations_held_for_label += 1
+            self._held_event_solves.note_held(entry)
             entry.held_deadline = asyncio.get_running_loop().call_later(
                 self._config.held_fix_max_wait_seconds, self._queue_held_release, entry
             )
@@ -419,85 +429,6 @@ class PositionObservationPipeline:
                 entry.state = SolveLedgerState.APPLIED
                 entry.track_id = track.id
             return track
-
-    async def _resolve_classified_entry(
-        self, tracker: Any, entry: _SolveLedgerEntry, classified_update_kwargs: dict[str, Any], abstention: bool
-    ) -> "TrackState | None":
-        """Caller holds ``entry.lock``."""
-        metrics = self._metrics_provider()
-        sensor_count = int(classified_update_kwargs.get("sensor_count", 1))
-        if entry.state is SolveLedgerState.HELD_FOR_LABEL:
-            if abstention:
-                self._drop_held_entry(entry)
-                return None
-            entry.cancel_held_deadline()
-            track = await tracker.apply_held_position_with_label(
-                entry.observation, gating_track_id=entry.track_id, classified_update_kwargs=classified_update_kwargs
-            )
-            if track is None:
-                # Resolved without a track (an untracked label category): no later
-                # release may apply the fix geometry-only onto the perched track.
-                self._drop_held_entry(entry)
-                return None
-            metrics.position_observations_held_applied_with_label += 1
-            self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=track.id)
-            return track
-        if entry.state is SolveLedgerState.APPLIED:
-            if not abstention:
-                metrics.position_observation_labels_attached += 1
-                return await tracker.attach_classification_to_observed_track(
-                    observed_track_id=entry.track_id, classified_update_kwargs=classified_update_kwargs
-                )
-            if entry.started_track and await self._retract_untouched_provisional_track(tracker, entry.track_id):
-                return None
-            return await tracker.refresh_observed_track_recency(
-                observed_track_id=entry.track_id, sensor_count=sensor_count
-            )
-        if entry.state is SolveLedgerState.HELD_DROPPED:
-            return None
-        if abstention:
-            # The position never reached the tracker and the label says nothing:
-            # the geometry-only step (hold rule included), never a new track.
-            outcome = await self._apply_position_or_record_failure(entry, may_start_track=False, hold_for_label=True)
-            if outcome is None:
-                return None
-            self._record_position_outcome(entry, outcome)
-            if entry.state is SolveLedgerState.HELD_FOR_LABEL:
-                self._drop_held_entry(entry)
-                return None
-            return tracker.observed_track(entry.track_id) if entry.state is SolveLedgerState.APPLIED else None
-        if not self._classification_may_start_track(entry.observation):
-            return None
-        metrics.position_observation_classified_updates += 1
-        track = await tracker.update_with_classification(**classified_update_kwargs)
-        if track is not None:  # the label-aware update put this solve's position on the track
-            self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=track.id)
-        return track
-
-    async def _classify_evicted_solve(
-        self, tracker: Any, solve_id: str, classified_update_kwargs: dict[str, Any], abstention: bool
-    ) -> "TrackState | None":
-        """The solve's ledger entry is gone; its memory still says where its position went."""
-        metrics = self._metrics_provider()
-        observed_track_id = self._evicted_solve_tracks[solve_id]
-        if observed_track_id is None:
-            if abstention or solve_id in self._evicted_solves_denied_track_start:
-                # Same rule as a live entry: a denied family's label never starts a track.
-                return None
-            metrics.position_observation_classified_updates += 1
-            track = await tracker.update_with_classification(**classified_update_kwargs)
-        elif abstention:
-            return await tracker.refresh_observed_track_recency(
-                observed_track_id=observed_track_id, sensor_count=int(classified_update_kwargs.get("sensor_count", 1))
-            )
-        else:
-            metrics.position_observation_labels_attached += 1
-            track = await tracker.attach_classification_to_observed_track(
-                observed_track_id=observed_track_id, classified_update_kwargs=classified_update_kwargs
-            )
-        if track is not None and solve_id in self._evicted_solve_tracks:
-            self._evicted_solve_tracks[solve_id] = track.id
-        return track
 
 
 def classified_solve_resolver(position_observation_sink: object) -> PositionObservationPipeline | None:

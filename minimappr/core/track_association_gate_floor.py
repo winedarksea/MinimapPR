@@ -38,8 +38,12 @@ wildlife parity scene ``random_mix/1`` holds a 5.1 m robin hop after 3.75 s on
 its track, mirrored by the Rust tracker). Unlisted categories (vehicles,
 drones, people, BLE, unlabelled) are untouched.
 
-Settings exposure is pending (hot-file request in the M9 report); until then
-these frozen defaults are the configuration.
+Settings: ``association_fix_pair_gate_enabled`` and
+``association_fix_pair_gate_by_category`` (category -> the three gate fields;
+``category_gate_floor_config_from_settings``). Rust mirror:
+``minimappr-core/src/wildlife_tracking/fix_pair_gate.rs`` (the wildlife
+tracker resolves wildlife's entry); parity: ``association`` cases with a
+category in ``tests/wildlife_tracking_parity_cases.py``.
 """
 
 from __future__ import annotations
@@ -83,6 +87,23 @@ WILDLIFE_CONSISTENCY_EXEMPT_RADIUS_M = 1.5
 # Still rejects a 4 m neighbour up to ~0.9 m horizontal fix noise
 # (16 / (2 * 0.9^2) = 9.9).
 WILDLIFE_HORIZONTAL_CHI2_GATE = 9.21
+
+
+_GATE_FIELD_NAMES = ("concurrent_activity_window_seconds", "consistency_exempt_radius_m", "horizontal_chi2_gate")
+
+DEFAULT_ASSOCIATION_FIX_PAIR_GATE_ENABLED = True
+ASSOCIATION_FIX_PAIR_GATE_SETTING_KEYS: tuple[str, ...] = (
+    "association_fix_pair_gate_enabled",
+    "association_fix_pair_gate_by_category",
+)
+
+
+def default_association_fix_pair_gate_by_category() -> dict[str, dict[str, float]]:
+    """The Settings form of the shipped gates (a fresh dict per call)."""
+    return {
+        category: {name: getattr(gate, name) for name in _GATE_FIELD_NAMES}
+        for category, gate in _default_gates_by_category().items()
+    }
 
 
 def _default_gates_by_category() -> Mapping[str, CategoryFixPairGate]:
@@ -152,3 +173,44 @@ def fix_pair_gate_rejects(
 
 def _normalised_category(category: str | None) -> str:
     return (category or "").strip().lower()
+
+
+def category_gate_floor_config_from_mapping(
+    *, enabled: bool, gates_by_category: Mapping[str, Mapping[str, float]]
+) -> CategoryAssociationGateFloorConfig:
+    """Build from the Settings form; raises ``ValueError`` on any bad entry."""
+    if not isinstance(gates_by_category, Mapping):
+        raise ValueError("association_fix_pair_gate_by_category must be a mapping of category -> gate fields")
+    gates: dict[str, CategoryFixPairGate] = {}
+    for category, fields in gates_by_category.items():
+        if not isinstance(category, str) or not isinstance(fields, Mapping):
+            raise ValueError(f"association_fix_pair_gate_by_category[{category!r}] must map gate field -> number")
+        if set(fields) != set(_GATE_FIELD_NAMES):
+            raise ValueError(
+                f"association_fix_pair_gate_by_category[{category!r}] needs exactly {list(_GATE_FIELD_NAMES)}"
+            )
+        values = {name: fields[name] for name in _GATE_FIELD_NAMES}
+        if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values.values()):
+            raise ValueError(f"association_fix_pair_gate_by_category[{category!r}] values must be numbers")
+        gates[category] = CategoryFixPairGate(**{name: float(value) for name, value in values.items()})
+    return CategoryAssociationGateFloorConfig(enabled=bool(enabled), gates_by_category=gates)
+
+
+def category_gate_floor_config_from_settings(cfg) -> CategoryAssociationGateFloorConfig:
+    """The associator's gate config from Settings / TrackingConfig (defaults when absent)."""
+    # An empty mapping is a real setting (no category gated); only a missing key defaults.
+    gates_by_category = getattr(cfg, "association_fix_pair_gate_by_category", None)
+    return category_gate_floor_config_from_mapping(
+        enabled=getattr(cfg, "association_fix_pair_gate_enabled", DEFAULT_ASSOCIATION_FIX_PAIR_GATE_ENABLED),
+        gates_by_category=(
+            default_association_fix_pair_gate_by_category() if gates_by_category is None else gates_by_category
+        ),
+    )
+
+
+def association_fix_pair_gate_setting_errors(settings) -> list[str]:
+    try:
+        category_gate_floor_config_from_settings(settings)
+    except ValueError as exc:
+        return [str(exc)]
+    return []

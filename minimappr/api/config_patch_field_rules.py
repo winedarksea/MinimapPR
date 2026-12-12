@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 
 from minimappr.core.hass.topics import is_valid_topic_level
+from minimappr.core.track_association_gate_floor import category_gate_floor_config_from_mapping
 
 LOCALIZATION_ALGORITHMS = {"gcc_phat", "srp_phat", "music", "esprit"}
 LOCALIZATION_STRATEGIES = {"fixed", "geometry_aware", "cascade"}
@@ -254,6 +255,13 @@ def config_patch_field_error(key: str, value: object) -> tuple[str | None, objec
         return "hass_track_slot_count: must be in [0, 64]", value
     elif key == "hass_zone_spl_window_seconds" and value <= 0.0:  # type: ignore[operator]
         return "hass_zone_spl_window_seconds: must be > 0", value
+    elif key == "association_fix_pair_gate_by_category":
+        # Same parse the associator applies at startup: exact field set, numbers,
+        # positive values, no unknown/empty category. ``{}`` is valid (nothing gated).
+        try:
+            category_gate_floor_config_from_mapping(enabled=True, gates_by_category=value)  # type: ignore[arg-type]
+        except ValueError as exc:
+            return str(exc), value
     elif key in HASS_TOPIC_LEVEL_KEYS and not is_valid_topic_level(str(value)):
         return f"{key}: must be a single non-empty topic level (no +, #, or /)", value
     return None, value

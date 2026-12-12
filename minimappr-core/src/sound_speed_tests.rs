@@ -52,6 +52,17 @@ fn default_environment_and_legacy_constants_match_fixture() {
 }
 
 #[test]
+fn shipped_flag_default_matches_fixture() {
+    let fixture = fixture();
+    assert_eq!(
+        fixture["default_shared_sound_speed_enabled"].as_bool().unwrap(),
+        DEFAULT_SHARED_SOUND_SPEED_ENABLED
+    );
+    let expected = number(&fixture, "shipped_no_environment_sound_speed_mps");
+    assert!((shipped_no_environment_sound_speed_mps() - expected).abs() < 1e-9);
+}
+
+#[test]
 fn f32_front_end_rounds_the_f64_model_once() {
     let actual = speed_of_sound_mps_f32(20.0, 0.5);
     assert_eq!(actual, 344.04_f64 as f32);
