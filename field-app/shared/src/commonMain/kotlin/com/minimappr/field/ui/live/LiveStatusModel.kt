@@ -47,30 +47,45 @@ internal fun liveHeaderTitle(session: FieldSessionStatus?, solo: Boolean): Strin
     return if (transport == null) role else role + LiveUserFacingText.TRANSPORT_SEPARATOR + transport
 }
 
-/** This phone first, then the others by node id; synced = placed in the scene's frame (solo counts as synced). */
+/**
+ * This phone first, then the others by node id. Synced = placed in the
+ * scene's frame and in its island's current clock model (solo counts as
+ * synced): a phone drawn from an old layout or bearing with a dropped clock
+ * is not synced.
+ */
 internal fun liveHeaderPhones(picture: FieldSessionPicture?, scene: LiveSceneModel, solo: Boolean): List<LiveHeaderPhone> {
     if (picture == null) return listOf(LiveHeaderPhone(0u, LiveUserFacingText.THIS_PHONE, isSelf = true, isSynced = solo))
     val placedNodeIds = scene.phones.map { it.nodeId }.toSet()
-    val selfSynced = solo || scene.syncedPhoneCount >= 2
+    val selfPlaced = solo || scene.syncedPhoneCount >= 2
     return picture.nodes
         .sortedWith(compareBy({ it.nodeId != picture.ownNodeId }, { it.nodeId }))
         .map { node ->
             val isSelf = node.nodeId == picture.ownNodeId
-            LiveHeaderPhone(node.nodeId, picture.phoneName(node.nodeId), isSelf, if (isSelf) selfSynced else node.nodeId in placedNodeIds)
+            val placed = if (isSelf) selfPlaced else node.nodeId in placedNodeIds
+            LiveHeaderPhone(node.nodeId, picture.phoneName(node.nodeId), isSelf, placed && (solo || node.clockSynced))
         }
 }
 
 /**
- * The one plain status line, following the synced phone count:
- * 1 "Listening" (plus what it is waiting for in a session), 2 directions,
- * 3+ pinpointing.
+ * The one plain headline, by placed phone count: 1 "Listening" (plus what
+ * it is waiting for), 2 directions, 3+ "ready to locate" only while every
+ * clock is synced and the layout is fresh and not in a line. The reasons
+ * are in [liveStatusDetails], never inferred from the phone count alone.
  */
-internal fun liveStatusLine(session: FieldSessionStatus?, scene: LiveSceneModel, solo: Boolean): String {
+internal fun liveStatusLine(
+    session: FieldSessionStatus?,
+    scene: LiveSceneModel,
+    solo: Boolean,
+    statusConfiguration: LiveStatusConfiguration = LiveStatusConfiguration(),
+): String {
     if (solo) return LiveUserFacingText.LISTENING
     val picture = session?.picture ?: return LiveUserFacingText.STARTING_SESSION
-    val synced = scene.syncedPhoneCount
-    if (synced >= 3) return LiveUserFacingText.phonesSyncedPinpointing(synced)
-    if (synced == 2) return LiveUserFacingText.TWO_PHONES_SYNCED
+    val placed = scene.syncedPhoneCount
+    if (placed >= 3) {
+        val ready = picture.clockHealth().allSynced && picture.geometryState(statusConfiguration) is LiveGeometryState.Usable
+        return if (ready) LiveUserFacingText.phonesReadyToLocate(placed) else LiveUserFacingText.phonesPlacedNotReadyToLocate(placed)
+    }
+    if (placed == 2) return LiveUserFacingText.TWO_PHONES_PLACED
     val otherPhoneCount = picture.nodes.count { it.nodeId != picture.ownNodeId }
     return when {
         otherPhoneCount > 0 -> LiveUserFacingText.syncingWithOtherPhones(otherPhoneCount)
