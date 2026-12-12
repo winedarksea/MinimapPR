@@ -11,6 +11,7 @@ import com.minimappr.field.classify.FieldClassifierChainStage
 import com.minimappr.field.classify.FieldClassifierChainStageFactory
 import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesClassifier
+import com.minimappr.field.classify.FieldSpeciesRowAdmission
 import com.minimappr.field.classify.FieldWindowClassificationReport
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldClassificationWindow
@@ -37,6 +38,8 @@ class FieldSessionClassifierBridge(
     configuration: FieldClassifierConfiguration,
     chainConfiguration: FieldClassifierChainConfiguration = FieldClassifierChainConfiguration(),
     eventLog: FieldRunEventLog = DiscardingFieldRunEventLog,
+    /** The session's regional list for BirdNET (`FieldRegionalPicture.birdnetRowAdmission`). */
+    birdnetRowAdmission: () -> FieldSpeciesRowAdmission = { FieldSpeciesRowAdmission.ALL },
     private val reportDetections: (FieldClassificationWindow, List<ScoredSpecies>) -> Unit,
 ) : FieldClassificationWindowSink {
     /** BirdNET alone, gated at `configuration.reportScoreThreshold` (the pre-chain bridge). */
@@ -51,7 +54,7 @@ class FieldSessionClassifierBridge(
         configuration,
         FieldClassifierChainConfiguration(),
         eventLog,
-        reportDetections,
+        reportDetections = reportDetections,
     )
 
     // The worker admits one window at a time, so one slot recovers the full
@@ -61,7 +64,10 @@ class FieldSessionClassifierBridge(
     @Volatile
     private var windowInFlight: FieldClassificationWindow? = null
 
-    private val worker = FieldClassificationWorker(planSource, stageFactory, configuration, chainConfiguration, eventLog, onWindowClassified = ::onWindowClassified)
+    private val worker = FieldClassificationWorker(
+        planSource, stageFactory, configuration, chainConfiguration, eventLog,
+        onWindowClassified = ::onWindowClassified, birdnetRowAdmission = birdnetRowAdmission,
+    )
 
     val status: StateFlow<FieldClassifierStatus> get() = worker.status
 

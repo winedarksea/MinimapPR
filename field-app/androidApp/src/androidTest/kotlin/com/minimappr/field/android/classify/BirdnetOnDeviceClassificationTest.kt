@@ -11,6 +11,7 @@ import com.minimappr.field.classify.BirdnetV3OnnxClassifier
 import com.minimappr.field.classify.FieldClassificationWindowKey
 import com.minimappr.field.classify.FieldClassificationWorker
 import com.minimappr.field.classify.FieldClassifierAvailability
+import com.minimappr.field.classify.FieldSpeciesRowAdmission
 import com.minimappr.field.classify.FieldWindowClassificationReport
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.models.AndroidFieldModelStoreFactory
@@ -88,7 +89,7 @@ class BirdnetOnDeviceClassificationTest {
         var ranked = emptyList<ScoredSpecies>()
         repeat(WARM_UP_RUN_COUNT + TIMED_RUN_COUNT) { run ->
             val started = SystemClock.elapsedRealtimeNanos()
-            ranked = classifier.classifyWindow(window, configuration.rankedSpeciesCount)
+            ranked = classifier.classifyWindow(window, configuration.rankedSpeciesCount, FieldSpeciesRowAdmission.ALL)
             val elapsed = (SystemClock.elapsedRealtimeNanos() - started) / NANOSECONDS_PER_MILLISECOND
             if (run >= WARM_UP_RUN_COUNT) latenciesMilliseconds += elapsed else Log.i(LOG_TAG, "first inference ${"%.0f".format(elapsed)} ms")
         }

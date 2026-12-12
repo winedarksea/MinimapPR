@@ -1,14 +1,15 @@
 package com.minimappr.field.classify
 
 import com.minimappr.field.FieldRegionalLikelihoodConfiguration
+import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.location.FieldStoredLocationFix
-import kotlin.math.asin
-import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
 
-/** Whether a species is plausible at this phone's location and week. UI-only: nothing here reaches the mesh. */
+/**
+ * Whether a species is plausible in the session's region and week. Each phone
+ * also uses it to hold back unlikely BirdNET labels before reporting
+ * ([FieldRegionalPicture.birdnetRowAdmission]).
+ */
 enum class FieldRegionalLikelihood(val wireName: String) {
     LIKELY("likely"),
     UNLIKELY("unlikely"),
@@ -45,27 +46,45 @@ fun interface FieldGeomodelOccurrenceSource {
 }
 
 /**
- * One computed regional picture. [likelihoodFor] takes session label ids
- * (`(space << 24) | row`): only BirdNET rows can be anything but UNKNOWN.
+ * One computed regional picture for the session's region. [likelihoodFor]
+ * takes session label ids (`(space << 24) | row`): only BirdNET rows can be
+ * anything but UNKNOWN.
  */
 class FieldRegionalPicture internal constructor(
     val state: FieldRegionalCheckState,
     val week: Int?,
     val occurrenceThreshold: Float,
-    val fix: FieldStoredLocationFix?,
+    /** The host's coarse region the geomodel ran for (null unless published). */
+    val region: FieldSessionRegion?,
     /** Per audio row; NaN for no geo entry or an exempt class. Null unless [state] is ACTIVE. */
     private val occurrenceByAudioRow: FloatArray?,
     private val birdnetRowOf: (UInt) -> Int?,
 ) {
     fun occurrenceFor(sessionLabelId: UInt?): Float? {
-        val occurrences = occurrenceByAudioRow ?: return null
         val row = sessionLabelId?.let(birdnetRowOf) ?: return null
-        return occurrences.getOrNull(row)?.takeUnless { it.isNaN() }
+        return occurrenceForBirdnetRow(row)
     }
+
+    private fun occurrenceForBirdnetRow(row: Int): Float? = occurrenceByAudioRow?.getOrNull(row)?.takeUnless { it.isNaN() }
 
     fun likelihoodFor(sessionLabelId: UInt?): FieldRegionalLikelihood {
         val occurrence = occurrenceFor(sessionLabelId) ?: return FieldRegionalLikelihood.UNKNOWN
         return if (occurrence < occurrenceThreshold) FieldRegionalLikelihood.UNLIKELY else FieldRegionalLikelihood.LIKELY
+    }
+
+    /**
+     * BirdNET rows this phone may report, applied before the report
+     * threshold and the top-N cut: a species below the occurrence floor
+     * reports only at [unusualSpeciesReportScore] or above (and the list then
+     * shows it as unusual). Exempt classes, rows without a geo entry and an
+     * inactive check admit everything.
+     */
+    fun birdnetRowAdmission(unusualSpeciesReportScore: Float): FieldSpeciesRowAdmission {
+        if (occurrenceByAudioRow == null) return FieldSpeciesRowAdmission.ALL
+        return FieldSpeciesRowAdmission { row, score ->
+            val occurrence = occurrenceForBirdnetRow(row)
+            occurrence == null || occurrence >= occurrenceThreshold || score >= unusualSpeciesReportScore
+        }
     }
 
     companion object {
@@ -75,10 +94,11 @@ class FieldRegionalPicture internal constructor(
 }
 
 /**
- * Builds [FieldRegionalPicture]s and runs the geomodel only when the week
- * changes or the fix moves more than `recomputeDistanceMeters` (the model
- * varies over tens of km; an approximate fix wanders by ~2 km). Exempt
- * classes are blanked once per computation, so lookups are an array read.
+ * Builds [FieldRegionalPicture]s for the session region every phone reads
+ * from the host's settings, so all phones share one list (a joiner without
+ * a fix of its own included). The geomodel runs only when that region
+ * changes (the host already rounds it and moves it rarely). Exempt classes
+ * are blanked once per computation, so lookups are an array read.
  * Not thread-safe: one caller (the run's regional coroutine).
  */
 class FieldRegionalLikelihoodEstimator(
@@ -92,20 +112,20 @@ class FieldRegionalLikelihoodEstimator(
 ) {
     private var cached: FieldRegionalPicture? = null
 
-    fun update(fix: FieldStoredLocationFix?, week: Int, enabled: Boolean): FieldRegionalPicture {
+    /**
+     * [sessionRegion]: the host's published region (null: none yet, or the
+     * host does not flag unusual species). [enabled]: false only when this
+     * phone itself turned flagging off as the host.
+     */
+    fun update(sessionRegion: FieldSessionRegion?, enabled: Boolean): FieldRegionalPicture {
         val threshold = configuration.unlikelyOccurrenceThreshold
-        fun inactive(state: FieldRegionalCheckState) = FieldRegionalPicture(state, week, threshold, fix, null, birdnetRowOf)
+        fun inactive(state: FieldRegionalCheckState) = FieldRegionalPicture(state, sessionRegion?.birdnetWeek?.toInt(), threshold, sessionRegion, null, birdnetRowOf)
         if (!enabled) return inactive(FieldRegionalCheckState.DISABLED)
         if (occurrenceSource == null || birdnetLabels == null) return inactive(FieldRegionalCheckState.NO_MODEL)
-        if (fix == null) return inactive(FieldRegionalCheckState.NO_LOCATION)
-        val previous = cached
-        val previousFix = previous?.fix
-        if (previous != null && previousFix != null && previous.week == week &&
-            greatCircleDistanceMeters(previousFix, fix) <= configuration.recomputeDistanceMeters
-        ) {
-            return previous
-        }
-        val occurrences = occurrenceSource.occurrencesByAudioRow(fix.latitudeDegrees, fix.longitudeDegrees, week)
+        if (sessionRegion == null) return inactive(FieldRegionalCheckState.NO_LOCATION)
+        cached?.takeIf { it.region == sessionRegion }?.let { return it }
+        val week = sessionRegion.birdnetWeek.toInt()
+        val occurrences = occurrenceSource.occurrencesByAudioRow(sessionRegion.latitudeDegrees, sessionRegion.longitudeDegrees, week)
         require(occurrences.size == birdnetLabels.size) { "geomodel mapped ${occurrences.size} rows for ${birdnetLabels.size} labels" }
         for (row in occurrences.indices) {
             val label = birdnetLabels[row]
@@ -113,22 +133,18 @@ class FieldRegionalLikelihoodEstimator(
                 occurrences[row] = Float.NaN
             }
         }
-        return FieldRegionalPicture(FieldRegionalCheckState.ACTIVE, week, threshold, fix, occurrences, birdnetRowOf).also { cached = it }
+        return FieldRegionalPicture(FieldRegionalCheckState.ACTIVE, week, threshold, sessionRegion, occurrences, birdnetRowOf).also { cached = it }
     }
 }
 
-private const val EARTH_MEAN_RADIUS_METERS = 6_371_008.8
-private const val DEGREES_TO_RADIANS = kotlin.math.PI / 180.0
-
-/** Haversine distance; ample for a recompute gate. */
-internal fun greatCircleDistanceMeters(from: FieldStoredLocationFix, to: FieldStoredLocationFix): Double {
-    val fromLatitude = from.latitudeDegrees * DEGREES_TO_RADIANS
-    val toLatitude = to.latitudeDegrees * DEGREES_TO_RADIANS
-    val halfLatitudeDelta = (toLatitude - fromLatitude) / 2
-    val halfLongitudeDelta = (to.longitudeDegrees - from.longitudeDegrees) * DEGREES_TO_RADIANS / 2
-    val haversine = sin(halfLatitudeDelta) * sin(halfLatitudeDelta) +
-        cos(fromLatitude) * cos(toLatitude) * sin(halfLongitudeDelta) * sin(halfLongitudeDelta)
-    return 2 * EARTH_MEAN_RADIUS_METERS * asin(sqrt(haversine.coerceIn(0.0, 1.0)))
+/**
+ * The host's own fix as `FieldMeshDevice.publishSessionRegion` takes it
+ * (the device rounds it): null withdraws the session region, when the host
+ * has no fix or its "Flag birds unusual here" switch is off.
+ */
+fun hostSessionRegionFix(fix: FieldStoredLocationFix?, week: Int, flaggingEnabled: Boolean): FieldSessionRegion? {
+    if (!flaggingEnabled || fix == null) return null
+    return FieldSessionRegion(fix.latitudeDegrees, fix.longitudeDegrees, week.toUByte())
 }
 
 /** Session label id → BirdNET row through the FFI's label-space decoding. */

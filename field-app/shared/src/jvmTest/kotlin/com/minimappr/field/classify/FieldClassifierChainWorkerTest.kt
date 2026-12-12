@@ -104,6 +104,31 @@ class FieldClassifierChainWorkerTest {
         assertIs<FieldClassifierAvailability.Ready>(status.availability)
     }
 
+    /** The session's regional list reaches BirdNET before its ranked cut and threshold; YAMNet ignores it. */
+    @Test
+    fun theRegionalListHoldsBackBirdnetRowsBeforeRankingAndLeavesYamnetAlone() {
+        val vagrant = ScoredSpecies(4_242, "Tawny Owl", "Strix aluco", 0.9f)
+        val wren = ScoredSpecies(9_001, "Carolina Wren", "Thryothorus ludovicianus", 0.3f)
+        val regionalBirdnet = FakeFieldSpeciesClassifier(windowSampleCount = birdnetWindow, scoreWindow = { listOf(vagrant, robin, wren) })
+        val regionalStages = stages + (FieldModelMemberIds.BIRDNET to FieldClassifierChainStage.Species(regionalBirdnet))
+        val narrowConfiguration = configuration.copy(rankedSpeciesCount = 2)
+        val worker = FieldClassificationWorker(
+            FieldClassifierChainPlanSource.fixed(FieldClassifierChainPlan(listOf(birdnetPlan, yamnetPlan))),
+            { member -> regionalStages.getValue(member.memberId) }, narrowConfiguration, chainConfiguration,
+            onWindowClassified = { reports.put(it) },
+            birdnetRowAdmission = { FieldSpeciesRowAdmission { row, _ -> row != vagrant.labelId && row != 1 } },
+        ).also {
+            this.worker = it
+            it.start()
+        }
+        assertTrue(worker.offerWindow(windowKey(0), pcmProvider()))
+        val byMember = List(2) { assertNotNull(reports.poll(awaitSeconds, TimeUnit.SECONDS)) }.associateBy { it.memberId }
+        val birdnetReport = byMember.getValue(FieldModelMemberIds.BIRDNET)
+        assertEquals(listOf(robin, wren), birdnetReport.rankedSpecies, "the held-back owl frees a ranked place")
+        assertEquals(listOf(robin, wren), birdnetReport.reportedSpecies)
+        assertEquals(listOf("Bird", "Engine"), byMember.getValue(FieldModelMemberIds.YAMNET).rankedSpecies.map { it.commonName }, "row 1 of YAMNet is not a BirdNET row")
+    }
+
     @Test
     fun theMemberThresholdGatesYamnetAndAnAmbientClipReportsNoDrone() {
         droneRows = floatArrayOf(0.9f, 0.05f, 0.05f)

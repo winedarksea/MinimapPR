@@ -9,6 +9,9 @@ import com.minimappr.field.classify.FieldRegionalLikelihoodEstimator
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.birdnetRowOfSessionLabelId
 import com.minimappr.field.classify.birdnetWeekOfYear
+import com.minimappr.field.classify.hostSessionRegionFix
+import com.minimappr.field.ffi.FieldFfiException
+import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.location.AndroidFieldLocationSource
 import com.minimappr.field.location.FieldLocationFix
 import com.minimappr.field.location.FieldLocationPermission
@@ -21,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +37,7 @@ import java.time.LocalDate
 /**
  * Device-preference inputs the service hands the runner (the runner itself
  * never reads the settings store, so a scripted run stays reproducible;
- * these only affect location and the UI-only regional flag).
+ * these only affect location and the regional check).
  */
 class FieldSessionLocationInputs(
     val storedFix: FieldStoredLocationFix?,
@@ -46,11 +50,24 @@ class FieldSessionLocationInputs(
 }
 
 /**
+ * How a run's regional check meets the session: the host (and solo) shares
+ * its own fix as the session region ([publishSessionRegion], rounded by the
+ * device); every phone evaluates the geomodel for the region it reads back
+ * from the session settings ([sessionRegions]).
+ */
+class FieldSessionRegionLink(
+    val publishesRegion: Boolean,
+    /** May suspend until the run's device exists. */
+    val publishSessionRegion: suspend (FieldSessionRegion?) -> Unit,
+    val sessionRegions: Flow<FieldSessionRegion?>,
+)
+
+/**
  * One run's location and regional likelihood: the platform location source,
  * the mesh gate ([FieldSessionLocationTracker]), and the geomodel-backed
- * [FieldRegionalPicture]. Denied permission is not an error: the run goes
- * on, nothing reaches the mesh, and the regional check uses the stored fix
- * (or reports NO_LOCATION).
+ * [FieldRegionalPicture] for the session region. Denied permission is not an
+ * error: the run goes on, nothing reaches the mesh, and a host shares the
+ * stored fix as the region (or none, and every phone reports NO_LOCATION).
  */
 class AndroidSessionLocationAndRegion(
     private val context: Context,
@@ -65,7 +82,7 @@ class AndroidSessionLocationAndRegion(
     val locationStatus: StateFlow<FieldLocationStatus> get() = tracker.status
     private var source: AndroidFieldLocationSource? = null
     private var evaluator: BirdnetGeomodelOnnxEvaluator? = null
-    private var regionalJob: Job? = null
+    private var regionalJobs: List<Job> = emptyList()
     private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
     val regional: StateFlow<FieldRegionalPicture> = mutableRegional.asStateFlow()
 
@@ -78,8 +95,12 @@ class AndroidSessionLocationAndRegion(
         source = AndroidFieldLocationSource(context, configuration.location, tracker::onFix).takeIf { it.start() }
     }
 
-    /** Off the main thread, once the BirdNET labels are parsed (null labels: NO_MODEL). */
-    fun startRegional(scope: CoroutineScope, modelStore: FieldModelStore, birdnetLabels: BirdnetV3LabelTable?) {
+    /**
+     * Off the main thread, once the BirdNET labels are parsed (null labels:
+     * NO_MODEL). The host's "Flag birds unusual here" switch decides for the
+     * session: off, it shares no region, so no phone filters or flags.
+     */
+    fun startRegional(scope: CoroutineScope, modelStore: FieldModelStore, birdnetLabels: BirdnetV3LabelTable?, sessionLink: FieldSessionRegionLink) {
         val loaded = birdnetLabels?.let { BirdnetGeomodelOnnxEvaluator.loadOrNull(modelStore, it) }
         evaluator = loaded
         val estimator = FieldRegionalLikelihoodEstimator(configuration.regional, loaded, birdnetLabels, ::birdnetRowOfSessionLabelId)
@@ -90,18 +111,37 @@ class AndroidSessionLocationAndRegion(
                 delay(configuration.regional.weekRecheckIntervalMilliseconds)
             }
         }.distinctUntilChanged()
-        regionalJob = scope.launch(Dispatchers.Default) {
-            combine(tracker.status, inputs.flagRegionallyUnusualSpecies, weeks) { status, enabled, week ->
-                estimator.update(status.latestFix, week, enabled)
+        val publishJob = if (sessionLink.publishesRegion) {
+            scope.launch(Dispatchers.Default) {
+                combine(tracker.status, inputs.flagRegionallyUnusualSpecies, weeks) { status, enabled, week ->
+                    hostSessionRegionFix(status.latestFix, week, enabled)
+                }.distinctUntilChanged().collect { hostFix ->
+                    try {
+                        sessionLink.publishSessionRegion(hostFix)
+                    } catch (refused: FieldFfiException) {
+                        // Only an invalid fix is refused; the session keeps its last region.
+                        Log.w(LOG_TAG, "session region not published: ${refused.message}")
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        // A joiner's own switch does not apply: the host's region rules the session.
+        val enabledHere = if (sessionLink.publishesRegion) inputs.flagRegionallyUnusualSpecies else MutableStateFlow(true)
+        val estimateJob = scope.launch(Dispatchers.Default) {
+            combine(sessionLink.sessionRegions.distinctUntilChanged(), enabledHere) { region, enabled ->
+                estimator.update(region, enabled)
             }.collect { mutableRegional.value = it }
         }
+        regionalJobs = listOfNotNull(publishJob, estimateJob)
     }
 
     fun stop() {
         source?.stop()
         source = null
-        regionalJob?.cancel()
-        regionalJob = null
+        regionalJobs.forEach { it.cancel() }
+        regionalJobs = emptyList()
         evaluator?.close()
         evaluator = null
     }
