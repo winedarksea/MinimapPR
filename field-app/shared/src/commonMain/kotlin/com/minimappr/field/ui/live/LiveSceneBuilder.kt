@@ -38,7 +38,7 @@ fun FieldSessionPicture.liveSceneModel(inputs: LiveSceneInputs): LiveSceneModel 
     val fans = entityDirections(islandEntities.filter { it.birdEntityId !in positionedEntityIds }, frame, inputs)
     val entityIdsWithOwnShape = positionedEntityIds + fans.mapNotNull { (it.shapeId as? LiveShapeId.BirdEntity)?.birdEntityId }
     val pairs = pairDirections(frame, entityIdsWithOwnShape, inputs)
-    val heardNearby = heardNearbyRings(frame, entityIdsWithOwnShape + pairs.mapNotNull { it.second }, pairs.map { it.first.shapeId }.toSet(), inputs)
+    val heardNearby = heardNearbyRings(frame, entityIdsWithOwnShape + pairs.flatMap { it.second }, pairs.map { it.first.shapeId }.toSet(), inputs)
     val fit = fitLiveSceneView(frame.phones, positions, inputs.liveViewConfiguration, inputs.screenConfiguration)
     return LiveSceneModel(
         frame.kind, frame.phones, positions, fans + pairs.map { it.first }, heardNearby, fit.center, fit.halfExtentMeters, fit.scaleBarMeters,
@@ -108,20 +108,26 @@ private fun FieldSessionPicture.entityDirections(entities: List<FieldPictureEnti
 
 /**
  * The newest few couple bearings between two placed phones, as two rays
- * mirrored about their line, each paired with the bird it fed (if any). The
- * host emits at most one per call, so there is no client-side merging. A
- * bearing whose bird already has its own position or fan is skipped.
+ * mirrored about their line, each paired with the birds its call currently
+ * fed. The host emits at most one per call, so there is no client-side
+ * merging. A bearing is skipped when any of those birds already has its own
+ * position or fan.
  */
 private fun FieldSessionPicture.pairDirections(
     frame: LiveSceneFrame,
     entityIdsWithOwnShape: Set<ULong>,
     inputs: LiveSceneInputs,
-): List<Pair<LiveSceneDirection, ULong?>> =
-    coupleBearings
-        .filter { frame.phone(it.nodeA) != null && frame.phone(it.nodeB) != null && it.birdEntityId?.let(entityIdsWithOwnShape::contains) != true }
+): List<Pair<LiveSceneDirection, List<ULong>>> {
+    val currentBirdsByBearingCallId = calls.mapNotNull { call -> call.coupleBearingCallId?.let { it to call.birdEntityIds } }.toMap()
+    // The bearing's own bird id is logged once; a perched-hop revert later re-attributes the call's birds
+    // without re-logging the bearing, so the call's current list wins when the picture still holds the call.
+    fun currentBirds(bearing: FieldPictureCoupleBearing): List<ULong> = currentBirdsByBearingCallId[bearing.callId] ?: listOfNotNull(bearing.birdEntityId)
+    return coupleBearings
+        .filter { frame.phone(it.nodeA) != null && frame.phone(it.nodeB) != null && currentBirds(it).none(entityIdsWithOwnShape::contains) }
         .takeLast(inputs.liveViewConfiguration.plotMaximumCoupleBearingCount)
         .asReversed()
-        .mapIndexedNotNull { rank, bearing -> mirroredPairDirection(bearing, frame, rank, inputs)?.let { it to bearing.birdEntityId } }
+        .mapIndexedNotNull { rank, bearing -> mirroredPairDirection(bearing, frame, rank, inputs)?.let { it to currentBirds(bearing) } }
+}
 
 private fun FieldSessionPicture.mirroredPairDirection(bearing: FieldPictureCoupleBearing, frame: LiveSceneFrame, rank: Int, inputs: LiveSceneInputs): LiveSceneDirection? {
     val phoneA = frame.phone(bearing.nodeA)?.position ?: return null
@@ -156,9 +162,11 @@ private fun FieldSessionPicture.mirroredPairDirection(bearing: FieldPictureCoupl
 }
 
 /**
- * Newest calls with nothing better drawn for them or their bird: a ring
- * around each placed phone that heard them. One ring set per undrawn bird
- * (its newest call); every call with no bird gets its own.
+ * Newest calls with nothing better drawn for them or their birds: a ring
+ * around each placed phone that heard them. A bird is ringed at most once
+ * (its newest call; a call that fed several birds claims them all); every
+ * call with no bird gets its own. Calls no placed phone heard cannot be
+ * drawn, so they do not use up the cap.
  */
 private fun FieldSessionPicture.heardNearbyRings(
     frame: LiveSceneFrame,
@@ -167,12 +175,15 @@ private fun FieldSessionPicture.heardNearbyRings(
     inputs: LiveSceneInputs,
 ): List<LiveSceneHeardNearby> {
     val callTimesNs = callSessionTimesNs()
+    val ringedEntityIds = mutableSetOf<ULong>()
     return calls.asReversed()
         .filter { call -> call.birdEntityIds.none { it in drawnEntityIds } && call.coupleBearingCallId?.let { LiveShapeId.Call(it) in drawnShapeIds } != true }
-        .distinctBy { call -> call.birdEntityIds.firstOrNull()?.let { LiveShapeId.BirdEntity(it) } ?: LiveShapeId.Call(call.callId) }
+        .map { call -> call to call.heardByNodeIds.distinct().sorted().filter { frame.phone(it) != null } }
+        .filter { (_, placedNodeIds) -> placedNodeIds.isNotEmpty() }
+        .filter { (call, _) -> call.birdEntityIds.none { it in ringedEntityIds }.also { if (it) ringedEntityIds += call.birdEntityIds } }
         .take(inputs.screenConfiguration.sceneMaximumHeardNearbyCount)
-        .flatMapIndexed { rank, call ->
-            call.heardByNodeIds.distinct().sorted().filter { frame.phone(it) != null }.map { nodeId ->
+        .flatMapIndexed { rank, (call, placedNodeIds) ->
+            placedNodeIds.map { nodeId ->
                 LiveSceneHeardNearby(LiveShapeId.Call(call.callId), LiveSoundKey(call.labelId), nodeId, ageSecondsOf(callTimesNs[call.callId]), rank)
             }
         }

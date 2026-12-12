@@ -1,9 +1,11 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.ffi.FieldPictureCall
+import com.minimappr.field.ffi.FieldPictureCoupleBearing
 import com.minimappr.field.ffi.FieldPictureEntity
 import com.minimappr.field.ffi.FieldPictureIsland
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
+import com.minimappr.field.ui.live.LiveTestPictures.bearing
 import com.minimappr.field.ui.live.LiveTestPictures.call
 import com.minimappr.field.ui.live.LiveTestPictures.cardsOf
 import com.minimappr.field.ui.live.LiveTestPictures.entity
@@ -22,9 +24,17 @@ import kotlin.test.assertTrue
 
 /** Shapes keyed by bird entity and call (never by species), the relative-1σ position gate, and the mirror hint. */
 class LiveSceneIdentityTest {
-    private fun triangle(entities: List<FieldPictureEntity>, calls: List<FieldPictureCall> = emptyList(), islands: List<FieldPictureIsland> = listOf(island())) =
+    /** A session member the layout has not placed: its calls cannot be drawn as rings. */
+    private val unplacedId = 40u
+
+    private fun triangle(
+        entities: List<FieldPictureEntity>,
+        calls: List<FieldPictureCall> = emptyList(),
+        islands: List<FieldPictureIsland> = listOf(island()),
+        bearings: List<FieldPictureCoupleBearing> = emptyList(),
+    ) =
         picture(
-            emptyList(), emptyList(), calls,
+            bearings, emptyList(), calls,
             nodes = listOf(node(selfId, true, 1.0, 1.0), node(partnerId, false, 1.0, 3.0), node(thirdId, false, 2.0, 2.0)),
             entities = entities,
             islands = islands,
@@ -96,5 +106,52 @@ class LiveSceneIdentityTest {
         assertFalse(LAYOUT_MAY_BE_MIRRORED_HINT in liveSceneHints(resolved))
         assertFalse(sceneOf(triangle(emptyList(), islands = listOf(island(mirrorResolved = false, chiralityLocked = true)))).layoutMayBeMirrored)
         assertTrue(sceneOf(triangle(emptyList(), islands = emptyList())).layoutMayBeMirrored, "an island the picture does not describe is not known to be settled")
+    }
+
+    @Test
+    fun aBirdFedBySeveralCallsIsRingedOnceEvenWhenNotItsFirstBird() {
+        // C1 (newest) fed birds 5 and 6, C2 (older) fed bird 6 only; neither bird is drawn.
+        val calls = listOf(
+            call(2u, 90 * SECOND_NS, 0.6f, listOf(thirdId), birdEntityIds = listOf(6u)),
+            call(1u, 95 * SECOND_NS, 0.7f, listOf(partnerId), birdEntityIds = listOf(5u, 6u)),
+        )
+        val p = triangle(emptyList(), calls)
+        val scene = sceneOf(p)
+        assertEquals(listOf(LiveShapeId.Call(1u)), scene.heardNearby.map { it.shapeId }.distinct())
+        assertEquals(listOf<LiveShapeId?>(LiveShapeId.Call(1u)), cardsOf(p, scene).single().locations.map { it.shapeId })
+    }
+
+    @Test
+    fun aPairBearingFollowsItsCallsCurrentBirdsNotTheBirdLoggedWithIt() {
+        // Bearing logged with bird 7; a perched-hop revert later moved its call to bird 9, which has its own fan.
+        val fanned = entity(9u, east = null, north = null, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = 0.1)
+        val reattributed = listOf(call(4u, 95 * SECOND_NS, 0.7f, listOf(selfId, partnerId), bearingCallId = 4u, birdEntityIds = listOf(9u)))
+        val scene = sceneOf(triangle(listOf(fanned), reattributed, bearings = listOf(bearing(0.5, partnerId, 95 * SECOND_NS, callId = 4u, birdEntityId = 7u))))
+        assertEquals(listOf<LiveShapeId>(LiveShapeId.BirdEntity(9u)), scene.directions.map { it.shapeId }, "bird 9's fan stands for the call; no second shape")
+        assertTrue(scene.heardNearby.isEmpty())
+
+        // The reverse: logged with drawn bird 9, now fed undrawn bird 7 only: the pair is drawn.
+        val movedAway = listOf(call(4u, 95 * SECOND_NS, 0.7f, listOf(selfId, partnerId), bearingCallId = 4u, birdEntityIds = listOf(7u)))
+        val pairScene = sceneOf(triangle(listOf(fanned), movedAway, bearings = listOf(bearing(0.5, partnerId, 95 * SECOND_NS, callId = 4u, birdEntityId = 9u))))
+        assertEquals(listOf(LiveShapeId.BirdEntity(9u), LiveShapeId.Call(4u)), pairScene.directions.map { it.shapeId })
+    }
+
+    @Test
+    fun callsOnlyUnplacedPhonesHeardDoNotUseUpTheRingCap() {
+        val cap = LiveTestPictures.screenConfiguration.sceneMaximumHeardNearbyCount
+        val unplacedCalls = (1..cap).map { index -> call((10 + index).toULong(), (90L + index) * SECOND_NS, 0.6f, listOf(unplacedId)) }
+        val calls = listOf(call(1u, 80 * SECOND_NS, 0.6f, listOf(thirdId))) + unplacedCalls
+        val p = triangle(emptyList(), calls).let { it.copy(nodes = it.nodes + node(unplacedId, false, null)) }
+        assertEquals(listOf(LiveShapeId.Call(1u)), sceneOf(p).heardNearby.map { it.shapeId })
+    }
+
+    @Test
+    fun theUndrawnFallbackLineClaimsNoShapeAndNamesOnlyPlacedPhones() {
+        val p = triangle(emptyList(), listOf(call(1u, 95 * SECOND_NS, 0.6f, listOf(unplacedId)))).let { it.copy(nodes = it.nodes + node(unplacedId, false, null)) }
+        val scene = sceneOf(p)
+        assertTrue(scene.heardNearby.isEmpty())
+        val fallback = cardsOf(p, scene).single().locations.single()
+        assertEquals(null, fallback.shapeId)
+        assertEquals("heard nearby · 5 s ago", fallback.text())
     }
 }

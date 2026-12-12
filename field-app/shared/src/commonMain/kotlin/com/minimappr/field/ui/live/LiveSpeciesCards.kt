@@ -26,7 +26,8 @@ sealed interface LiveSoundWhere {
 
 /** One drawn shape of a species, worded, with its own last-heard time. */
 data class LiveSoundLocation(
-    val shapeId: LiveShapeId,
+    /** The scene shape this line describes; null for the undrawn fallback line (no shape to highlight). */
+    val shapeId: LiveShapeId?,
     val where: LiveSoundWhere,
     /** This bird's or call's age, not the species'. */
     val lastHeardAgeSeconds: Double?,
@@ -53,7 +54,8 @@ data class LiveSpeciesCard(
  * Cards in the rows' order (newest first). The species only groups: each
  * card lists every shape the scene drew with its key (positions, fans,
  * pair bearings, heard-nearby calls), each worded and aged on its own.
- * When the scene drew none (scene caps), the newest call's phones stand in.
+ * When the scene drew none (scene caps, or no placed phone heard it), one
+ * line names the placed phones that heard the newest call, claiming no shape.
  */
 fun FieldSessionPicture.liveSpeciesCards(rows: List<SpeciesRow>, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): List<LiveSpeciesCard> =
     rows.map { row ->
@@ -67,7 +69,9 @@ fun FieldSessionPicture.liveSpeciesCards(rows: List<SpeciesRow>, scene: LiveScen
             callCount = row.callCount,
             lastHeardAgeSeconds = row.ageSeconds,
             locations = drawn.ifEmpty {
-                listOf(LiveSoundLocation(LiveShapeId.Call(row.newestCallId), LiveSoundWhere.HeardNearby(row.newestCallHeardByNodeIds.map(::phoneName)), row.ageSeconds))
+                val placedNodeIds = scene.phones.map { it.nodeId }.toSet()
+                val heardBy = row.newestCallHeardByNodeIds.filter { it in placedNodeIds }.map(::phoneName)
+                listOf(LiveSoundLocation(shapeId = null, LiveSoundWhere.HeardNearby(heardBy), row.ageSeconds))
             },
             category = row.category,
             unlikelyHere = row.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY,

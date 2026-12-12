@@ -15,8 +15,6 @@ private const val NANOSECONDS_PER_SECOND = 1e9
 /** One species heard in the session (the species cards and the notification's newest line build on it). */
 data class SpeciesRow(
     val labelId: UInt?,
-    /** The newest call's id: what the card falls back to when the scene drew nothing for this species. */
-    val newestCallId: ULong,
     val commonName: String,
     /**
      * Best window score of the newest call only: a faint newest call can read
@@ -101,7 +99,6 @@ fun FieldSessionPicture.speciesRows(
             val heardByNodeIds = indexedCalls.flatMap { it.value.heardByNodeIds }.distinct().sorted()
             newestIndexed.index to SpeciesRow(
                 labelId = labelId,
-                newestCallId = newest.callId,
                 commonName = names.commonNameOrId(labelId),
                 latestScore = newest.bestScore,
                 bestScore = indexedCalls.mapNotNull { it.value.bestScore }.maxOrNull(),
