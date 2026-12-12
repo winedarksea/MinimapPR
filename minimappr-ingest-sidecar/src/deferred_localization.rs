@@ -340,6 +340,12 @@ fn finalize_pending_payload(
         &payload.node_clock_assessments,
         &payload.config.localization_solve,
     );
+    payload.pair_admission.exclude_low_joint_coverage_pairs(
+        &payload.sensor_layout,
+        &payload.channel_states,
+        &payload.config.localization_solve,
+        payload.sr,
+    );
     if let Some(render) = classifier_render {
         attach_classifier_render_windows(&mut payload, parked_buffers, render);
     }

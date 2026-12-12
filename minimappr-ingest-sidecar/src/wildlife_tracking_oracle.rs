@@ -17,8 +17,12 @@ use minimappr_core::bird_entity::model::{
     bearing_estimate_toward, horizontal_major_sigma_m, uncertainty_ellipse, BearingFanLimits,
     EntityFixSample,
 };
+use minimappr_core::wildlife_tracking::fix_pair_gate::{
+    CategoryFixPairGate, WILDLIFE_FIX_PAIR_GATE_CATEGORY,
+};
 use minimappr_core::wildlife_tracking::nearest_neighbor_association::{
-    associate_nearest_neighbor, AssociationCandidate, NearestNeighborAssociationConfig,
+    associate_nearest_neighbor, AssociationCandidate, FixPairGateCheck,
+    NearestNeighborAssociationConfig,
 };
 use minimappr_core::wildlife_tracking::perched_concurrency::{
     concurrently_active_perch_conflicts, ConcurrentPerchGuardConfig, PerchGuardTrack,
@@ -140,13 +144,25 @@ fn run_association_case(case: &Value) -> Result<Value, serde_json::Error> {
             track_id: track.track_id,
             position_m: track.position_m,
             covariance_m2: track.covariance_m2,
+            last_seen_ns: track.last_seen_ns,
         })
         .collect();
+    // The server's shipped gates cover wildlife only; an absent or other
+    // category (unknown is a wildcard) runs the legacy gate alone.
+    let fix_pair_gate = case["label_category"]
+        .as_str()
+        .map(|category| category.trim().to_lowercase())
+        .filter(|category| category == WILDLIFE_FIX_PAIR_GATE_CATEGORY)
+        .map(|_| FixPairGateCheck {
+            timestamp_ns: case["timestamp_ns"].as_i64().unwrap_or(T0_NS),
+            gate: CategoryFixPairGate::wildlife_default(),
+        });
     let matched = associate_nearest_neighbor(
         &position,
         covariance.as_ref(),
         &candidates,
         &NearestNeighborAssociationConfig::default(),
+        fix_pair_gate.as_ref(),
     );
     Ok(json!({ "matched_track_id": matched }))
 }

@@ -42,6 +42,7 @@ fn exact_measurements(source_m: [f32; 3], mics: &[[f32; 3]]) -> Vec<ReferenceMea
                 SOUND_SPEED_MPS,
             ),
             peak_value: 1.0,
+            weight: 1.0,
         })
         .collect()
 }

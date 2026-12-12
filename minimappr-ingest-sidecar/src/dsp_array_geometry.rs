@@ -5,7 +5,7 @@ use super::*;
 /// A partial reading fills the gap from the forwarded Settings defaults. With no
 /// reading at all the worker's configured speed stands: main.rs sets it from
 /// `minimappr_core::sound_speed::no_environment_sound_speed_mps`, i.e. the model
-/// at the forwarded defaults when `shared_sound_speed_enabled`, else legacy 343.2.
+/// at the forwarded defaults when `shared_sound_speed_enabled` (default on), else legacy 343.2.
 ///
 /// `temperature_override_c` (the pushed per-node override for this solve's
 /// layout) replaces the temperature; humidity still comes from the reading or
@@ -96,7 +96,9 @@ pub(super) fn resolve_buffer_end_time_ns(
 #[cfg(test)]
 mod effective_sound_speed_tests {
     use super::*;
-    use minimappr_core::sound_speed::{no_environment_sound_speed_mps, LEGACY_FIXED_SOUND_SPEED_MPS};
+    use minimappr_core::sound_speed::{
+        no_environment_sound_speed_mps, DEFAULT_SHARED_SOUND_SPEED_ENABLED, LEGACY_FIXED_SOUND_SPEED_MPS,
+    };
 
     fn config_with_flag(shared_sound_speed_enabled: bool) -> DspWorkerConfig {
         let mut config = DspWorkerConfig::default();
@@ -109,10 +111,16 @@ mod effective_sound_speed_tests {
     }
 
     #[test]
-    fn default_config_keeps_the_legacy_no_environment_constant() {
+    fn default_config_uses_the_shipped_no_environment_speed() {
         let config = DspWorkerConfig::default();
+        assert_eq!(config.sound_speed_mps, config_with_flag(DEFAULT_SHARED_SOUND_SPEED_ENABLED).sound_speed_mps);
+        assert!((resolve_effective_sound_speed_mps(&config, None, None, None) - 344.04).abs() < 1e-4);
+    }
+
+    #[test]
+    fn flag_off_keeps_the_legacy_no_environment_constant() {
+        let config = config_with_flag(false);
         assert_eq!(config.sound_speed_mps, LEGACY_FIXED_SOUND_SPEED_MPS as f32);
-        assert_eq!(config.sound_speed_mps, config_with_flag(false).sound_speed_mps);
         assert_eq!(resolve_effective_sound_speed_mps(&config, None, None, None), 343.2_f32);
     }
 

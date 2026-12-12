@@ -6,12 +6,16 @@
 //! is expressed in the same χ² units as the covariance-gated path (calibrated
 //! so `distance == association_distance_m` sits on the χ² gate), so a close
 //! plain match and a farther covariance-gated match compare fairly.
+//!
+//! A gated category's fix additionally passes the fix-pair gate
+//! ([`super::fix_pair_gate`]) against each track, before any scoring.
 
 use nalgebra::Matrix3;
 
 use super::covariance_math::{
     eigenvalue_floored, finite_symmetrized, largest_eigenvalue, mahalanobis_squared, vector_from_position,
 };
+use super::fix_pair_gate::{fix_pair_gate_rejects, CategoryFixPairGate};
 use super::{Covariance3, Position3, TrackId};
 
 /// Eigenvalue floor (m²) keeping combined covariances positive definite.
@@ -52,6 +56,15 @@ pub struct AssociationCandidate {
     pub track_id: TrackId,
     pub position_m: Position3,
     pub covariance_m2: Option<Covariance3>,
+    /// Time of the track's last fix (the fix-pair gate's silence).
+    pub last_seen_ns: i64,
+}
+
+/// The fix-pair gate of the fix's category, when that category has one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FixPairGateCheck {
+    pub timestamp_ns: i64,
+    pub gate: CategoryFixPairGate,
 }
 
 fn positive_definite(covariance_m2: Option<&Covariance3>) -> Option<Matrix3<f64>> {
@@ -64,6 +77,7 @@ pub fn associate_nearest_neighbor(
     measurement_covariance_m2: Option<&Covariance3>,
     candidates: &[AssociationCandidate],
     config: &NearestNeighborAssociationConfig,
+    fix_pair_gate: Option<&FixPairGateCheck>,
 ) -> Option<TrackId> {
     let chi2_gate = if config.chi2_gate > 0.0 { config.chi2_gate } else { 9.0 };
     let fallback_variance = config.association_distance_m.powi(2) / chi2_gate;
@@ -74,6 +88,11 @@ pub fn associate_nearest_neighbor(
     for candidate in candidates {
         let residual = measurement - vector_from_position(&candidate.position_m);
         let distance_m = residual.norm();
+        if fix_pair_gate.is_some_and(|check| {
+            fix_pair_gate_rejects(&check.gate, check.timestamp_ns, candidate.last_seen_ns, &residual, measurement_covariance.as_ref())
+        }) {
+            continue;
+        }
         let score = if distance_m < config.association_distance_m {
             distance_m * distance_m / fallback_variance
         } else {
@@ -112,16 +131,26 @@ mod tests {
     fn candidate(track_id: TrackId, x: f64, variance: f64) -> AssociationCandidate {
         let mut covariance = [[0.0; 3]; 3];
         (0..3).for_each(|axis| covariance[axis][axis] = variance);
-        AssociationCandidate { track_id, position_m: [x, 0.0, 0.0], covariance_m2: Some(covariance) }
+        AssociationCandidate { track_id, position_m: [x, 0.0, 0.0], covariance_m2: Some(covariance), last_seen_ns: 0 }
     }
 
     #[test]
     fn nearest_inside_the_plain_gate_wins_and_far_tight_tracks_are_refused() {
         let config = NearestNeighborAssociationConfig::default();
         let candidates = [candidate(1, 5.0, 1.0), candidate(2, 2.0, 1.0)];
-        assert_eq!(associate_nearest_neighbor(&[0.0; 3], None, &candidates, &config), Some(2));
-        assert_eq!(associate_nearest_neighbor(&[0.0; 3], None, &[candidate(3, 12.0, 1.0)], &config), None);
+        assert_eq!(associate_nearest_neighbor(&[0.0; 3], None, &candidates, &config, None), Some(2));
+        assert_eq!(associate_nearest_neighbor(&[0.0; 3], None, &[candidate(3, 12.0, 1.0)], &config, None), None);
         // A loose track admits the same 12 m fix through the covariance gate.
-        assert_eq!(associate_nearest_neighbor(&[0.0; 3], None, &[candidate(4, 12.0, 30.0)], &config), Some(4));
+        assert_eq!(associate_nearest_neighbor(&[0.0; 3], None, &[candidate(4, 12.0, 30.0)], &config, None), Some(4));
+    }
+
+    #[test]
+    fn the_fix_pair_gate_keeps_a_concurrent_neighbour_off_the_track() {
+        let config = NearestNeighborAssociationConfig::default();
+        let fix_covariance = [[0.25, 0.0, 0.0], [0.0, 0.25, 0.0], [0.0, 0.0, 0.25]];
+        let candidates = [candidate(1, 4.0, 4.0)];
+        let check = FixPairGateCheck { timestamp_ns: 500_000_000, gate: CategoryFixPairGate::wildlife_default() };
+        assert_eq!(associate_nearest_neighbor(&[0.0; 3], Some(&fix_covariance), &candidates, &config, None), Some(1));
+        assert_eq!(associate_nearest_neighbor(&[0.0; 3], Some(&fix_covariance), &candidates, &config, Some(&check)), None);
     }
 }

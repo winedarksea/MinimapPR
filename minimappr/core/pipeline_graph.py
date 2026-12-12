@@ -263,6 +263,10 @@ def build_pipeline_graph(
                         suffix=" x mean excess",
                     )
                 )
+                if settings.trigger_noise_floor_median_channel_level_enabled:
+                    gate_params.append(
+                        _param("Relative level", "median channel", "trigger_noise_floor_median_channel_level_enabled")
+                    )
                 if settings.trigger_short_block_excess_enabled:
                     gate_params.append(
                         _param(
@@ -836,11 +840,14 @@ _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
 )
 _LOCALIZATION_OVERHAUL_TRACKING_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Tracking mode by category", "tracking_mode_by_category", ""),
+    ("Fix-pair gate", "association_fix_pair_gate_enabled", ""),
+    ("Fix-pair gate by category", "association_fix_pair_gate_by_category", ""),
     ("Observation queue max", "position_observation_queue_max_items", ""),
     ("Unclassified track policy", "position_observation_unclassified_track_policy", ""),
     ("Observation solve ledger max", "position_observation_solve_ledger_max_entries", ""),
     ("Observation solve id memory max", "position_observation_solve_id_memory_max_entries", ""),
     ("Held fix max wait", "position_observation_held_fix_max_wait_seconds", " s"),
+    ("Hold event solves for covering render", "position_observation_event_solve_hold_enabled", ""),
 )
 _LOCALIZATION_OVERHAUL_CLASSIFICATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Point-network clip", "point_network_clip_classification_enabled", ""),

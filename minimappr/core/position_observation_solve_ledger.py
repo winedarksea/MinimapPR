@@ -39,10 +39,11 @@ _STATES_WITH_OBSERVED_TRACK = frozenset({SolveLedgerState.APPLIED, SolveLedgerSt
 
 
 def _solve_brings_its_classification(observation: PositionObservation) -> bool:
-    """An event-only Rust solve carries no audio and only one per classifier
-    render interval is ever covered by a render, so holding it would only
-    delay it by the deadline; it applies at once, and the attach-time gates
-    still catch a covering render's contradicting label."""
+    """Whether the solve's own classification will follow it. An event-only
+    Rust solve carries no audio: its label can come only from a covering
+    render, so the hold rule holds it only under
+    ``position_observation_event_solve_hold_enabled``
+    (``position_observation_event_solve_hold.fix_may_wait_for_label``)."""
     return observation.solve_origin != SOLVE_ORIGIN_RUST_EVENT_LOCALIZATION
 
 

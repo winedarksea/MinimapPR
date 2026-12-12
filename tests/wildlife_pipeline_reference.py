@@ -35,8 +35,8 @@ PIPELINE_SETTINGS = dict(
 MODE_TO_MODALITY = {"localized": "localized", "bearing_only": "localized", "node_only": "omni"}
 
 
-def pipeline_settings() -> Settings:
-    return Settings(**PIPELINE_SETTINGS)
+def pipeline_settings(overrides: dict | None = None) -> Settings:
+    return Settings(**PIPELINE_SETTINGS, **(overrides or {}))
 
 
 def entity_config():
@@ -76,8 +76,8 @@ def _entity_summary(entity) -> dict[str, Any]:
     }
 
 
-async def _run(steps: list[dict]) -> dict[str, Any]:
-    settings = pipeline_settings()
+async def _run(steps: list[dict], settings_overrides: dict | None) -> dict[str, Any]:
+    settings = pipeline_settings(settings_overrides)
     counter = itertools.count(1)
     registry = BirdEntityRegistry(settings.entity_reporting_config(), entity_id_factory=lambda: f"ent-{next(counter)}")
     store = _CanonicalRowStore()
@@ -107,7 +107,8 @@ async def _run(steps: list[dict]) -> dict[str, Any]:
         "entities": [_entity_summary(entity) for entity in entities],
         "tracks": [
             {"track_id": _numeric_id(track.id), "status": track.status, "position_m": list(track.position_m),
-             "label": track.label, "confidence": float(track.confidence), "update_count": track.update_count}
+             "label": track.label, "confidence": float(track.confidence), "update_count": track.update_count,
+             "velocity_mps": list(track.velocity_mps)}
             for track in tracks
         ],
     }
@@ -139,7 +140,8 @@ async def _process_detection(step, registry, policy, store, tracker, reverts, re
             measurement_covariance_m2=step.get("covariance_m2"),
             species_evidence={label: probability for label, probability in step["species_evidence"]},
         )
-        result.update(track_id=_numeric_id(track.id), track_created=track.id not in tracks_before)
+        if track is not None:  # None: wildlife's tracking mode is ``none``
+            result.update(track_id=_numeric_id(track.id), track_created=track.id not in tracks_before)
         if len(reverts) > reverts_before:
             result.update(revert=reverts[-1], released=released[-1])
     if step["label"] == "unknown" and step["confidence"] == 0.0:
@@ -162,5 +164,5 @@ async def _process_detection(step, registry, policy, store, tracker, reverts, re
     return result
 
 
-def run_pipeline_case(steps: list[dict]) -> dict[str, Any]:
-    return asyncio.run(_run(steps))
+def run_pipeline_case(steps: list[dict], settings_overrides: dict | None = None) -> dict[str, Any]:
+    return asyncio.run(_run(steps, settings_overrides))

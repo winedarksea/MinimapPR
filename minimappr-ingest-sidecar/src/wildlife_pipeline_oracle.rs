@@ -9,7 +9,13 @@ use minimappr_core::bird_entity::entity_pipeline::{
 use minimappr_core::bird_entity::model::{BirdEntityRecord, SpatialDisplayMode};
 use minimappr_core::bird_entity::registry::BirdEntityChangeKind;
 use minimappr_core::bird_entity::reporting_decision::EntityReportingAction;
+use std::collections::BTreeMap;
+
+use minimappr_core::wildlife_tracking::fix_pair_gate::{
+    CategoryFixPairGate, WILDLIFE_FIX_PAIR_GATE_CATEGORY,
+};
 use minimappr_core::wildlife_tracking::tracker_config::PerchedTrackerConfig;
+use minimappr_core::wildlife_tracking::tracking_mode::TrackingModeConfig;
 use minimappr_core::wildlife_tracking::wildlife_track::WildlifeTrackStatus;
 use minimappr_core::wildlife_tracking::{Covariance3, Position3};
 use serde_json::{json, Value};
@@ -94,9 +100,47 @@ fn entity_summary(entity: &BirdEntityRecord) -> Value {
     })
 }
 
+/// The tracker config for a case's optional per-category Settings overrides
+/// (`tracking_mode_by_category`, `association_fix_pair_gate_enabled`,
+/// `association_fix_pair_gate_by_category`), resolved for wildlife.
+fn tracker_config_for(
+    settings: &Value,
+) -> Result<PerchedTrackerConfig, Box<dyn std::error::Error + Send + Sync>> {
+    let modes = match settings["tracking_mode_by_category"].as_object() {
+        None => TrackingModeConfig::default(),
+        Some(mapping) => TrackingModeConfig::from_category_modes(
+            mapping
+                .iter()
+                .map(|(category, mode)| Ok((category.as_str(), mode.as_str().ok_or("mode")?)))
+                .collect::<Result<Vec<_>, &str>>()?,
+        )?,
+    };
+    let mut gates = BTreeMap::new();
+    match settings["association_fix_pair_gate_by_category"].as_object() {
+        None => {
+            gates.insert(WILDLIFE_FIX_PAIR_GATE_CATEGORY.to_string(), CategoryFixPairGate::wildlife_default());
+        }
+        Some(mapping) => {
+            for (category, fields) in mapping {
+                let field = |name: &str| fields[name].as_f64().ok_or_else(|| format!("{category}.{name}"));
+                let gate = CategoryFixPairGate {
+                    concurrent_activity_window_seconds: field("concurrent_activity_window_seconds")?,
+                    consistency_exempt_radius_m: field("consistency_exempt_radius_m")?,
+                    horizontal_chi2_gate: field("horizontal_chi2_gate")?,
+                }
+                .validated()?;
+                gates.insert(category.trim().to_lowercase(), gate);
+            }
+        }
+    }
+    let gate_enabled = settings["association_fix_pair_gate_enabled"].as_bool().unwrap_or(true);
+    Ok(PerchedTrackerConfig::default()
+        .with_wildlife_category_settings(&modes, gate_enabled.then_some(&gates)))
+}
+
 pub fn run_pipeline_case(case: &Value) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     let mut pipeline =
-        WildlifeEntityPipeline::new(PerchedTrackerConfig::default(), BirdEntityConfig::default());
+        WildlifeEntityPipeline::new(tracker_config_for(&case["settings"])?, BirdEntityConfig::default());
     let mut outputs = Vec::new();
     for step in case["steps"].as_array().ok_or("steps")? {
         if step["type"].as_str() == Some("maintain") {
@@ -143,6 +187,7 @@ pub fn run_pipeline_case(case: &Value) -> Result<Value, Box<dyn std::error::Erro
                 "label": track.label,
                 "confidence": track.confidence,
                 "update_count": track.update_count,
+                "velocity_mps": track.velocity_mps,
             })
         })
         .collect();

@@ -20,6 +20,8 @@ pub struct WildlifeTrack {
     pub position_m: Position3,
     /// Filtered posterior after the last update (the fix covariance at creation).
     pub position_covariance_m2: Covariance3,
+    /// Zero while perched; the Kalman velocity in `continuous_motion`.
+    pub velocity_mps: Position3,
     pub label: String,
     pub confidence: f64,
     pub update_count: u32,

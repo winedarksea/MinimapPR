@@ -51,8 +51,10 @@ from minimappr.core.front_end_fidelity_settings import (
 )
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.localization_overhaul_config import RUST_FORWARDED_LOCALIZATION_SETTING_KEYS
+from minimappr.core.position_observation_config import position_observation_config_from_settings
 from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_SETTING_KEYS
 from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
+from minimappr.core.localization_pair_coverage import SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS
 from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
 
 SETTINGS_FIELD_NAMES = frozenset(field.name for field in dataclass_fields(Settings))
@@ -86,6 +88,13 @@ PYTHON_INGEST_STARTUP_BUILT_CONFIG_BUILDERS: tuple[str, ...] = (
     "onset_srp_clustering_config",
     "onset_cluster_attribution_config",
     "relative_trigger_config",
+)
+
+# Free-function builders snapshotted at startup in both backends: FusionNode's
+# seam factory builds the position-observation pipeline once, and sidecar
+# renders reach the tracker through that same pipeline.
+ALWAYS_STARTUP_BUILT_FREE_CONFIG_BUILDERS: tuple[Callable[[Any], Any], ...] = (
+    position_observation_config_from_settings,
 )
 
 # Python components built once at startup that read keys outside any builder:
@@ -208,6 +217,13 @@ def _settings_builder_reads(builder_names: Iterable[str]) -> set[str]:
     return read_field_names
 
 
+def _always_startup_built_reads() -> set[str]:
+    read_field_names = _settings_builder_reads(ALWAYS_STARTUP_BUILT_CONFIG_BUILDERS)
+    for builder in ALWAYS_STARTUP_BUILT_FREE_CONFIG_BUILDERS:
+        read_field_names |= settings_fields_read_by(builder)
+    return read_field_names
+
+
 def cleanup_pass_live_setting_keys() -> frozenset[str]:
     """Keys the cleanup pass re-reads on every run (``load_cleanup_policy``)."""
     return frozenset(
@@ -240,7 +256,7 @@ def _domain_owned_python_ingest_restart_keys() -> set[str]:
 @functools.cache
 def python_ingest_restart_required_keys() -> frozenset[str]:
     """Keys the combined/python-ingest process cannot pick up without a restart."""
-    keys = _settings_builder_reads(ALWAYS_STARTUP_BUILT_CONFIG_BUILDERS + PYTHON_INGEST_STARTUP_BUILT_CONFIG_BUILDERS)
+    keys = _always_startup_built_reads() | _settings_builder_reads(PYTHON_INGEST_STARTUP_BUILT_CONFIG_BUILDERS)
     # FusionNode.__init__ snapshots the retention knobs for the snippet expiry it
     # stamps, but the cleanup pass re-reads them each run and governs deletion,
     # so those stay hot.
@@ -277,6 +293,7 @@ def _sidecar_spawn_forwarded_keys() -> set[str]:
         "localization_coverage_total_cap_seconds",
     }
     keys.update(RUST_FORWARDED_LOCALIZATION_SETTING_KEYS)
+    keys.update(SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS)
     keys.update(DETECTOR_FAMILY_SETTING_KEYS)
     keys.update(SIDECAR_FORWARDED_FAINT_CONTINUOUS_DETECTION_SETTING_KEYS)
     keys.update(CONTINUOUS_CLASSIFIER_CLIP_SETTING_KEYS)
@@ -296,7 +313,7 @@ def _sidecar_spawn_forwarded_keys() -> set[str]:
 def rust_ingest_restart_required_keys() -> frozenset[str]:
     """Keys a combined process with ``ingest_backend=rust`` needs a restart for:
     sidecar spawn-env keys plus the Python components built in both backends."""
-    keys = _sidecar_spawn_forwarded_keys() | _settings_builder_reads(ALWAYS_STARTUP_BUILT_CONFIG_BUILDERS)
+    keys = _sidecar_spawn_forwarded_keys() | _always_startup_built_reads()
     return frozenset(_allowlisted(keys))
 
 

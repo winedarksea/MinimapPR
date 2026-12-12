@@ -67,6 +67,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "trigger_noise_floor_warmup_seconds",
             "trigger_noise_floor_minimum_rms",
             "trigger_noise_floor_fluctuation_multiplier",
+            "trigger_noise_floor_median_channel_level_enabled",
             "trigger_short_block_excess_enabled",
             "trigger_short_block_seconds",
             # --- end Field Mode W3-attribution ---
@@ -434,11 +435,14 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             # --- end Field Mode W3-birdnet-cutover ---
             # --- localization overhaul --- one position observation per solve
             "tracking_mode_by_category",
+            "association_fix_pair_gate_enabled",
+            "association_fix_pair_gate_by_category",
             "position_observation_queue_max_items",
             "position_observation_unclassified_track_policy",
             "position_observation_solve_ledger_max_entries",
             "position_observation_solve_id_memory_max_entries",
             "position_observation_held_fix_max_wait_seconds",
+            "position_observation_event_solve_hold_enabled",
             # --- use-case plan 0B --- fast-target tracking + live track
             # publishing (core/fast_target_tracking_settings.py)
             "tracking_two_point_velocity_initialization_enabled",

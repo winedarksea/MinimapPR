@@ -27,7 +27,7 @@ fn sensor(node_id: &str, channel: usize, position_m: [f64; 3], rate_hz: u32) -> 
 
 /// tetra-a ch0..1 (0, 1), point-b (2), point-c 1 cm from point-b (3),
 /// point-d at 48 kHz (4).
-fn layout(reporting_node_id: &str) -> SolveSensorLayout {
+pub(super) fn layout(reporting_node_id: &str) -> SolveSensorLayout {
     SolveSensorLayout::from_parts(SolveSensorLayoutParts {
         sensors: vec![
             sensor("tetra-a", 0, [0.0, 0.05, 0.0], RATE_HZ),
@@ -55,7 +55,7 @@ fn layout(reporting_node_id: &str) -> SolveSensorLayout {
     })
 }
 
-const ALL_RATE_MATCHED: [usize; 4] = [0, 1, 2, 3];
+pub(super) const ALL_RATE_MATCHED: [usize; 4] = [0, 1, 2, 3];
 
 fn assessment(
     node_id: &str,
@@ -84,7 +84,7 @@ fn clocks(entries: &[NodeClockAssessment]) -> NodeClockAssessments {
         .collect()
 }
 
-fn gps_locked_clocks() -> NodeClockAssessments {
+pub(super) fn gps_locked_clocks() -> NodeClockAssessments {
     clocks(&[
         assessment("tetra-a", NodeTimeQuality::GpsLocked, 1e-6, false),
         assessment("point-b", NodeTimeQuality::GpsLocked, 1e-6, false),
@@ -93,7 +93,7 @@ fn gps_locked_clocks() -> NodeClockAssessments {
     ])
 }
 
-fn exclusions(admission: &SolvePairAdmission) -> Vec<(usize, usize, SolveExclusionReason)> {
+pub(super) fn exclusions(admission: &SolvePairAdmission) -> Vec<(usize, usize, SolveExclusionReason)> {
     admission
         .excluded_pairs()
         .iter()
@@ -505,6 +505,7 @@ fn srp_on_the_reporter_component_solves_around_the_reporter_not_the_node_midpoin
             channel_clock_offsets: Some(admission.channel_clock_offsets()),
             channel_node_position_std: Some(admission.channel_node_position_std()),
             array_index_by_channel: Some(admission.sensor_node_indices()),
+            pair_weight: None,
         },
     );
     assert!(

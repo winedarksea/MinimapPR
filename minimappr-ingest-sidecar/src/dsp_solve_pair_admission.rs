@@ -11,7 +11,9 @@
 //!
 //! Policy (owner decision): a weak clock class never excludes a pair, it only
 //! widens `timing_uncertainty_seconds`. A pair is dropped only when it cannot
-//! be measured (missing coverage), cannot carry information (baseline under
+//! be measured (missing coverage of either channel, or too little audio both
+//! channels hold at once: `exclude_low_joint_coverage_pairs`, run once the
+//! solve's windows exist), cannot carry information (baseline under
 //! the minimum), a node's measured timeline is known to be wrong (residual
 //! over the hard limit), or a node's clock has no common timebase with other
 //! nodes (`cross_node_clock_untrusted`: audio off packet time, or FREE_RUNNING
@@ -22,6 +24,7 @@
 
 use std::collections::BTreeSet;
 
+use minimappr_core::localization_pair_coverage::SensorPairCoverage;
 use minimappr_core::localization_sensor_entry::{ExcludedSensorPair, SolveExclusionReason};
 
 use crate::{
@@ -49,6 +52,13 @@ pub(crate) struct SolvePairAdmission {
     /// Active sensors connected to the reporting node through admitted pairs,
     /// ascending: the channel set SRP solves on.
     solve_sensor_indices: Vec<usize>,
+    /// Active sensors the layout did not exclude (before connectivity).
+    admitted_active_sensor_indices: Vec<usize>,
+    /// The solve windows' joint coverage; `None` until
+    /// `exclude_low_joint_coverage_pairs` sees a gap (every pair weight 1.0).
+    pair_coverage: Option<SensorPairCoverage>,
+    /// Pairs the joint-coverage rule excluded (rules 1-4 admitted them).
+    coverage_excluded_pair_count: usize,
 }
 
 impl SolvePairAdmission {
@@ -181,6 +191,9 @@ impl SolvePairAdmission {
             cross_node_rejected_node_ids,
             reporting_node_id: layout.reporting_node_id.clone(),
             solve_sensor_indices,
+            admitted_active_sensor_indices,
+            pair_coverage: None,
+            coverage_excluded_pair_count: 0,
         }
     }
 
@@ -344,6 +357,9 @@ fn sensor_separation_m(
         .sum::<f64>()
         .sqrt()
 }
+
+#[path = "dsp_solve_pair_coverage.rs"]
+mod dsp_solve_pair_coverage;
 
 #[cfg(test)]
 #[path = "dsp_solve_pair_admission_tests.rs"]

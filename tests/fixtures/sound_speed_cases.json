@@ -1,6 +1,8 @@
 {
   "description": "Shared sound-speed model c = 331.3 + 0.606*T + 0.0124*RH_percent (humidity fraction clamped to 0..1). Read by minimappr-core/src/sound_speed_tests.rs and tests/test_sound_speed.py.",
   "tolerance_mps": 1e-9,
+  "default_shared_sound_speed_enabled": true,
+  "shipped_no_environment_sound_speed_mps": 344.04,
   "default_environment": {
     "temperature_c": 20.0,
     "humidity_fraction": 0.5,

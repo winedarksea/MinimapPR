@@ -245,6 +245,10 @@ every pair of sensors **not** already in `excluded_sensors` for
 sensor exclusion is the record), first match wins:
 
 1. either sensor is not in `active_sensor_indices` -> `coverage_below_threshold`;
+   1b. (once the solve's windows are cut; see below) the fraction of the
+   window where *both* sensors hold received audio, after each gap is
+   extended `localization_pair_coverage_gap_dilation_seconds` past its end,
+   is under `localization_pair_min_covered_fraction` -> `coverage_below_threshold`;
 2. sensor separation under `localization_min_pair_baseline_m` -> `pair_baseline_below_minimum` (same-node pairs included);
 3. cross-node pair and either node's measured timeline residual is over
    `localization_cross_node_max_timeline_residual_seconds` -> `timeline_residual_over_limit`
@@ -252,6 +256,34 @@ sensor exclusion is the record), first match wins:
 4. cross-node pair and either node is `cross_node_clock_untrusted` -> `cross_node_clock_untrusted`
    (that node's intra-node pairs stay admitted);
 5. otherwise admitted.
+
+**Rule 1b (joint coverage).** The whole-channel gate (`min_coverage_ratio`,
+0.85, env `MINIMAPPR_DSP_MIN_COVERAGE_RATIO`) judges each channel alone, so
+two channels can each pass it with disjoint gaps and still share too little
+real audio. Rule 1b is the Python rule (`core/localization_pair_coverage.py`,
+Rust `minimappr-core/src/localization_pair_coverage.rs`): the joint fraction
+of the two windows' coverage masks (dilation rounds `seconds * rate` half to
+even, as Python's `round`). It runs where a solve's windows meet its
+admission (`SolvePairAdmission::exclude_low_joint_coverage_pairs`: the
+dispatched solve, a released parked solve, a fuller covering-render re-solve)
+on pairs rules 1-4 admitted, and appends its exclusions after theirs. A
+solve whose windows have no gap is unchanged. At the defaults (0.85, no
+dilation) a channel failing alone already fails rule 1, so 1b only adds
+disjoint-gap pairs. Not yet applied to onset-cluster windows.
+
+**Pair weights.** Every admitted pair carries an SRP weight: its joint
+covered fraction when below 1, else exactly 1.0 (Python scales its
+inverse-variance pair weight the same way). The weight multiplies the pair's
+correlation in the SRP grid sum and its row in the reference-TDOA
+Gauss-Newton fit, its residual RMS, the far-field ray residual and every
+covariance term (`J^T W J`, the clock-offset and node-position sandwiches).
+Weights multiply in last and weighted means divide by the summed weights, so
+a gapless solve (all weights 1.0) is bit-identical to the unweighted solve.
+
+When any solve window had a gap, the `localization` block also carries
+`pairs_coverage_excluded` (pairs rule 1b dropped) and
+`pairs_coverage_downweighted` (admitted solve pairs with weight < 1), the
+names Python's `LocalizationResult` uses; both are omitted otherwise.
 
 Pairs are listed with `sensor_index_a < sensor_index_b`. An excluded pair is
 never correlated, so it is absent from `pair_tdoas` and contributes nothing to
@@ -707,6 +739,8 @@ must equal the Python `Settings` defaults.
 |---|---|---|
 | `MINIMAPPR_LOCALIZATION_MAX_SOLVE_SENSORS` | integer | `16` |
 | `MINIMAPPR_LOCALIZATION_MIN_PAIR_BASELINE_M` | float | `0.02` |
+| `MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION` | float | `0.85` |
+| `MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS` | float | `0.0` |
 | `MINIMAPPR_LOCALIZATION_CROSS_NODE_MAX_TIMELINE_RESIDUAL_SECONDS` | float | `0.010` |
 | `MINIMAPPR_LOCALIZATION_CLOCK_CLASS_UNCERTAINTY_SECONDS` | JSON object `{time_quality: seconds}` | `{"gps_locked":1e-6,"gps_holdover":1e-4,"ntp_disciplined":0.002,"free_running":0.05}` |
 | `MINIMAPPR_LOCALIZATION_CLOCK_UNKNOWN_UNCERTAINTY_SECONDS` | float | `0.005` |

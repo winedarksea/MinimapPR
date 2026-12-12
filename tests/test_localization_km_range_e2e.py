@@ -127,8 +127,8 @@ def test_kilometre_point_network_solves_with_every_cross_node_pair(point_network
     assert len(pairs) == expected_pair_count and all(pair["is_cross_node"] for pair in pairs)
     truth_m = np.asarray(realized.scene.source_position_enu_m, dtype=np.float64)
     sensor_ids = [entry["sensor_id"] for entry in provenance["sensors"]]
-    # Lags are measured in the scene's air (20 C, 344.04 m/s); the sidecar's
-    # stated sound speed is its fixed 343.2 m/s (TODO, far-source limiters).
+    # Lags are measured in the scene's air (20 C, 344.04 m/s), which the sidecar's
+    # no-environment speed now matches (`shared_sound_speed_enabled`, default on).
     scene_sound_speed_mps = realized.scene.sound_speed_mps
     for pair in pairs:
         position_a, position_b = positions[sensor_ids[pair["ch_a"]]], positions[sensor_ids[pair["ch_b"]]]
@@ -148,9 +148,8 @@ def test_kilometre_point_network_solves_with_every_cross_node_pair(point_network
     reason=(
         "open after loc/km-range: the 1.5 km point network's cross-node pairs are exact and the fix is right "
         "horizontally (<1 m), but the near-coplanar layout (25 m of relief over 1.5 km) solves 74 m low in z "
-        "with a stated z std of 0.4 m (Mahalanobis^2 ~3e4). Its pair lags are 0.25 % off against the sidecar's "
-        "fixed 343.2 m/s (the scene's 20 C air is 344.04 m/s; TODO 'Far-source limiters'), which the near-coplanar "
-        "geometry absorbs in z; "
+        "with a stated z std of 0.4 m (Mahalanobis^2 ~3e4). With the shared 344.04 m/s sound speed (default on) "
+        "it still solves ~55 m low in z, so the near-coplanar geometry, not the speed, dominates; "
         "in 1 of 2 runs on the debug-build sidecar no stored render covered the event at all (the ~9 s solves' "
         "4x-interpolated GCC-PHAT saturate the compute pool)"
     ),

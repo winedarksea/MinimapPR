@@ -89,6 +89,32 @@ def test_gap_dilation_extends_each_gap_forward_only() -> None:
     assert coverage is not None and coverage.sensor_covered_fraction("a") == pytest.approx(31 / 40)
 
 
+def test_a_pair_sharing_no_audio_is_refused_even_at_a_zero_floor() -> None:
+    policy = PairCoveragePolicy(minimum_pair_covered_fraction=0.0)
+    first_half = np.arange(WINDOW_SAMPLES) < WINDOW_SAMPLES // 2
+    coverage = SensorPairCoverage.from_coverage_masks(policy, {"a": first_half, "b": ~first_half}, SAMPLE_RATE_HZ)
+    assert coverage is not None
+    assert coverage.pair_covered_fraction("a", "b") == 0.0
+    assert not coverage.admits_pair("a", "b")
+    assert coverage.admits_pair("a", "unmasked")
+
+
+def test_a_sensor_left_without_any_admitted_pair_leaves_the_solve() -> None:
+    """Each passes alone (90 %), but ch0's gap is disjoint from the shared gap
+    of the others: all of ch0's pairs keep 80 %, so ch0 leaves (and the
+    own-coverage-only mode keeps it)."""
+    sensor_ids = sorted(TETRA_POSITIONS)
+    masks = {sensor_id: _mask(900, 128) for sensor_id in sensor_ids}
+    masks[sensor_ids[0]] = _mask(100, 128)
+    assert coverage_admitted_sensor_ids(object(), masks, sensor_ids, SAMPLE_RATE_HZ) == sensor_ids[1:]
+    assert (
+        coverage_admitted_sensor_ids(object(), masks, sensor_ids, SAMPLE_RATE_HZ, require_admitted_pair=False)
+        == sensor_ids
+    )
+    # Two sensors with disjoint gaps: neither keeps a pair.
+    assert coverage_admitted_sensor_ids(object(), {"a": _mask(0, 128), "b": _mask(640, 128)}, ["a", "b"], SAMPLE_RATE_HZ) == []
+
+
 def test_policy_reads_config_keys() -> None:
     class _Config:
         localization_pair_min_covered_fraction = 0.7
@@ -96,6 +122,49 @@ def test_policy_reads_config_keys() -> None:
 
     assert PairCoveragePolicy.from_config(_Config()) == PairCoveragePolicy(0.7, 0.002)
     assert PairCoveragePolicy.from_config(object()) == PairCoveragePolicy()
+
+
+def test_policy_is_forwarded_to_the_sidecar_with_matching_clap_defaults() -> None:
+    """The sidecar's joint-coverage pair rule reads the same two Settings keys
+    (env, separate from its whole-channel ``min_coverage_ratio``), and its clap
+    defaults equal the Settings defaults."""
+    import re
+
+    from minimappr.ingest_sidecar_runtime import sidecar_pair_coverage_environment
+
+    import dataclasses
+
+    settings = dataclasses.replace(
+        Settings(), localization_pair_min_covered_fraction=0.7, localization_pair_coverage_gap_dilation_seconds=0.002
+    )
+    assert sidecar_pair_coverage_environment(settings) == {
+        "MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION": "0.7",
+        "MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS": "0.002",
+    }
+    clap_source = (
+        Path(__file__).resolve().parents[1] / "minimappr-ingest-sidecar" / "src" / "localization_solve_config.rs"
+    ).read_text()
+    defaults = Settings()
+    for env_name, default in (
+        ("MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION", defaults.localization_pair_min_covered_fraction),
+        ("MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS", defaults.localization_pair_coverage_gap_dilation_seconds),
+    ):
+        literal = re.search(rf'env = "{env_name}",\s*default_value_t = ([0-9.eE+-]+)', clap_source)
+        assert literal is not None and float(literal.group(1)) == default
+
+
+def test_pair_coverage_keys_restart_a_rust_ingest_sidecar() -> None:
+    """The sidecar reads both keys once, from its spawn env."""
+    from minimappr.api import config_patch_restart_keys as restart_keys
+    from minimappr.core.localization_pair_coverage import SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS
+    from minimappr.ingest_sidecar_runtime import sidecar_pair_coverage_environment
+    from minimappr.core.localization_overhaul_config import sidecar_environment_variable_name
+
+    assert set(sidecar_pair_coverage_environment(Settings())) == {
+        sidecar_environment_variable_name(key) for key in SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS
+    }
+    for key in SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS:
+        assert key in restart_keys.rust_ingest_restart_required_keys(), key
 
 
 def test_a_sensor_below_the_floor_leaves_the_solve() -> None:

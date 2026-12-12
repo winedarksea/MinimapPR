@@ -284,6 +284,8 @@ pub struct ScoringConfig {
     pub coverage_confidence_level: f64,
     /// chi-square(2 dof) quantile at `coverage_confidence_level`.
     pub coverage_chi_square_threshold: f64,
+    /// Heard / directed / bounded range / height criteria (reported only).
+    pub claims: crate::bakeoff_claim_config::ClaimScoringConfig,
 }
 
 impl Default for ScoringConfig {
@@ -293,6 +295,7 @@ impl Default for ScoringConfig {
             recall_gate_aperture_fraction: 0.1,
             coverage_confidence_level: 0.95,
             coverage_chi_square_threshold: 5.991_464_547_107_979,
+            claims: crate::bakeoff_claim_config::ClaimScoringConfig::default(),
         }
     }
 }

@@ -8,10 +8,13 @@
 //! (c * u)^2 per axis understates it by orders of magnitude at range, so the
 //! offset is propagated through the solve's Jacobian instead.
 //!
-//! The Gauss-Newton refinement is unweighted, so the propagated covariance
-//! is the least-squares sandwich `G R G^T` with `G = (J^T J)^-1 J^T` and
-//! `R` the per-clock correlated timing noise, evaluated at the solved
-//! position (the same linearisation the Python re-solve uses).
+//! The Gauss-Newton refinement weights each reference TDOA by its pair
+//! weight `w` (1.0 unless coverage or another per-pair weight lowers it), so
+//! the propagated covariance is the weighted least-squares sandwich
+//! `G R G^T` with `G = (J^T W J)^-1 J^T W` and `R` the per-clock correlated
+//! timing noise, evaluated at the solved position (the same linearisation
+//! the Python re-solve uses). Weights multiply in last, so unit weights keep
+//! the unweighted ops bit for bit.
 
 use super::{magnitude, sub, ReferenceMeasurement, EPSILON};
 use crate::tdoa_node_position_covariance::{invert_symmetric_3x3, multiply_3x3_vector};
@@ -64,11 +67,15 @@ pub(super) fn clock_offset_position_covariance_m2(
         mic_positions_m,
         sound_speed_mps,
     );
+    let row_weights: Vec<f64> = measurements
+        .iter()
+        .map(|measurement| f64::from(measurement.weight))
+        .collect();
     let mut normal_matrix = [[0.0_f64; 3]; 3];
-    for row in &jacobian_rows {
+    for (row, weight) in jacobian_rows.iter().zip(&row_weights) {
         for out_axis in 0..3 {
             for in_axis in 0..3 {
-                normal_matrix[out_axis][in_axis] += row[out_axis] * row[in_axis];
+                normal_matrix[out_axis][in_axis] += row[out_axis] * row[in_axis] * *weight;
             }
         }
     }
@@ -89,14 +96,16 @@ pub(super) fn clock_offset_position_covariance_m2(
         let reference_on_clock = f64::from(u8::from(reference_clock == clock_index));
         let mut projected = [0.0_f64; 3];
         let mut clock_moves_any_measurement = false;
-        for (row, &measurement_clock) in jacobian_rows.iter().zip(&measurement_clocks) {
+        for ((row, &measurement_clock), weight) in
+            jacobian_rows.iter().zip(&measurement_clocks).zip(&row_weights)
+        {
             let shift = f64::from(u8::from(measurement_clock == clock_index)) - reference_on_clock;
             if shift == 0.0 {
                 continue;
             }
             clock_moves_any_measurement = true;
             for axis in 0..3 {
-                projected[axis] += row[axis] * shift;
+                projected[axis] += row[axis] * shift * *weight;
             }
         }
         if !clock_moves_any_measurement {

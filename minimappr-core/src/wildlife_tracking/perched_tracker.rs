@@ -1,8 +1,16 @@
-//! The perched wildlife tracker: the server's `TrackManager.update` for a
-//! category in the `stationary_hold` tracking mode (wildlife by default, see
-//! [`super::tracking_mode`]) with species log-odds on (perched filter,
-//! relocation gate + ghost revert, concurrent-perch guard, capped species
-//! log-odds and the species association gate).
+//! The wildlife tracker: the server's `TrackManager.update` for wildlife
+//! fixes with species log-odds on, honouring wildlife's entry of
+//! `tracking_mode_by_category` ([`super::tracking_mode`], resolved into
+//! `PerchedTrackerConfig::tracking_mode`):
+//!
+//! - `stationary_hold` (the default): perched filter, relocation gate + ghost
+//!   revert and concurrent-perch guard;
+//! - `continuous_motion`: the constant-velocity Kalman
+//!   ([`super::constant_velocity_filter`]) and none of the perched machinery;
+//! - `none`: fixes never start or feed a track (`update` returns None).
+//!
+//! Capped species log-odds, the species association gate and the per-category
+//! fix-pair gate ([`super::fix_pair_gate`]) apply in every tracked mode.
 //!
 //! Per fix: age tracks → undo a hop if the fix lands back on a ghost perch →
 //! predict → drop species-incompatible and concurrently-sung perches → nearest
@@ -13,13 +21,15 @@
 
 use std::collections::BTreeMap;
 
-use super::nearest_neighbor_association::{associate_nearest_neighbor, AssociationCandidate};
-use super::perched_concurrency::{concurrently_active_perch_conflicts, fix_lands_on_another_perch, PerchGuardTrack};
+use super::constant_velocity_filter::ConstantVelocityFilter;
+use super::nearest_neighbor_association::{associate_nearest_neighbor, AssociationCandidate, FixPairGateCheck};
+use super::perched_concurrency::{concurrently_active_perch_conflicts, weak_claim_sits_on_track_perch, PerchGuardTrack};
 use super::perched_filter::PerchedRandomWalkFilter;
 use super::perched_relocation::{PerchedRelocationGate, RelocationCandidate, RelocationRevert};
 use super::species_association_gate::species_compatible_track_ids;
 use super::species_log_odds::{first_maximum, normalised_label, LabelScores, SpeciesLogOddsBelief, UNKNOWN_LABEL};
 use super::tracker_config::PerchedTrackerConfig;
+use super::tracking_mode::TrackingMode;
 use super::wildlife_track::{WildlifeTrack, WildlifeTrackStatus};
 use super::{seconds_to_nanoseconds, Covariance3, Position3, TrackId, NANOSECONDS_PER_SECOND};
 
@@ -53,6 +63,7 @@ pub struct PerchedWildlifeTracker {
     tracks: BTreeMap<TrackId, WildlifeTrack>,
     beliefs: BTreeMap<TrackId, SpeciesLogOddsBelief>,
     filter: PerchedRandomWalkFilter,
+    constant_velocity_filter: ConstantVelocityFilter,
     pub relocation_gate: PerchedRelocationGate,
     last_track_id: TrackId,
 }
@@ -64,6 +75,7 @@ impl PerchedWildlifeTracker {
             tracks: BTreeMap::new(),
             beliefs: BTreeMap::new(),
             filter: PerchedRandomWalkFilter::new(config.perched_filter),
+            constant_velocity_filter: ConstantVelocityFilter::new(config.constant_velocity_filter),
             relocation_gate: PerchedRelocationGate::new(config.relocation),
             last_track_id: 0,
         }
@@ -82,10 +94,19 @@ impl PerchedWildlifeTracker {
         self.tracks.get(&track_id)
     }
 
-    pub fn update(&mut self, fix: &WildlifeFix) -> TrackUpdateOutcome {
+    fn holds_station(&self) -> bool {
+        self.config.tracking_mode == TrackingMode::StationaryHold
+    }
+
+    /// Associate one fix; None when wildlife's tracking mode is `none`.
+    pub fn update(&mut self, fix: &WildlifeFix) -> Option<TrackUpdateOutcome> {
         self.age_tracks(fix.timestamp_ns);
+        if self.config.tracking_mode == TrackingMode::None {
+            return None;
+        }
+        let holds_station = self.holds_station();
         let detection_species = first_maximum(&fix.species_evidence).map(|(label, _)| label.to_string());
-        let relocation_revert = detection_species.as_deref().and_then(|species| {
+        let relocation_revert = detection_species.as_deref().filter(|_| holds_station).and_then(|species| {
             let ghost = self.relocation_gate.find_ghost_hit(fix.timestamp_ns, &fix.position_m, species)?;
             self.revert_relocation(&ghost, fix.timestamp_ns)
         });
@@ -97,12 +118,19 @@ impl PerchedWildlifeTracker {
                 track_id: track.id,
                 position_m: track.position_m,
                 covariance_m2: Some(track.position_covariance_m2),
+                last_seen_ns: track.last_seen_ns,
             })
             .collect();
-        let mut matched =
-            associate_nearest_neighbor(&fix.position_m, fix.covariance_m2.as_ref(), &association_candidates, &self.config.association);
+        let fix_pair_gate = self.config.fix_pair_gate.map(|gate| FixPairGateCheck { timestamp_ns: fix.timestamp_ns, gate });
+        let mut matched = associate_nearest_neighbor(
+            &fix.position_m,
+            fix.covariance_m2.as_ref(),
+            &association_candidates,
+            &self.config.association,
+            fix_pair_gate.as_ref(),
+        );
         let mut relocated = false;
-        if matched.is_none() {
+        if matched.is_none() && holds_station {
             if let Some(species) = detection_species.as_deref() {
                 let relocation_candidates: Vec<RelocationCandidate> = candidates
                     .iter()
@@ -129,7 +157,7 @@ impl PerchedWildlifeTracker {
             }
             None => (self.create_track(fix), true),
         };
-        TrackUpdateOutcome { track_id, created, relocated, relocation_revert }
+        Some(TrackUpdateOutcome { track_id, created, relocated, relocation_revert })
     }
 
     /// Coast, drop and reap tracks by silence (the reference's `_age_tracks`).
@@ -149,6 +177,7 @@ impl PerchedWildlifeTracker {
             if gap_ns > drop_ns {
                 track.status = WildlifeTrackStatus::Dropped;
                 self.filter.remove_track(track.id);
+                self.constant_velocity_filter.remove_track(track.id);
             } else if gap_ns > stale_ns
                 && matches!(track.status, WildlifeTrackStatus::Tentative | WildlifeTrackStatus::Confirmed)
             {
@@ -158,6 +187,7 @@ impl PerchedWildlifeTracker {
         for track_id in reaped {
             self.tracks.remove(&track_id);
             self.filter.remove_track(track_id);
+            self.constant_velocity_filter.remove_track(track_id);
             self.beliefs.remove(&track_id);
             self.relocation_gate.forget(track_id);
         }
@@ -175,9 +205,16 @@ impl PerchedWildlifeTracker {
             .map(|track| {
                 let dt_s = ((timestamp_ns - track.last_seen_ns) as f64 / NANOSECONDS_PER_SECOND as f64).max(0.0);
                 let mut predicted = track.clone();
-                if let Some(estimate) = self.filter.predict(track.id, dt_s) {
-                    predicted.position_m = estimate.position_m;
-                    predicted.position_covariance_m2 = estimate.covariance_m2;
+                let estimate = match self.filter.predict(track.id, dt_s) {
+                    Some(perched) => Some((perched.position_m, perched.covariance_m2)),
+                    None => self
+                        .constant_velocity_filter
+                        .predict(track.id, dt_s)
+                        .map(|moving| (moving.position_m, moving.covariance_m2)),
+                };
+                if let Some((position_m, covariance_m2)) = estimate {
+                    predicted.position_m = position_m;
+                    predicted.position_covariance_m2 = covariance_m2;
                 }
                 predicted
             })
@@ -196,7 +233,7 @@ impl PerchedWildlifeTracker {
             |track_id| self.belief_probabilities(track_id),
             |track_id| {
                 let track = by_id[&track_id];
-                !fix_lands_on_another_perch(
+                weak_claim_sits_on_track_perch(
                     &fix.position_m,
                     fix.covariance_m2.as_ref(),
                     &track.position_m,
@@ -220,6 +257,10 @@ impl PerchedWildlifeTracker {
                 }
             })
             .collect();
+        if !self.holds_station() {
+            // The concurrent-perch guard is a stationary_hold rule.
+            return compatible.into_iter().map(|track_id| by_id[&track_id].clone()).collect();
+        }
         let conflicts = concurrently_active_perch_conflicts(
             fix.timestamp_ns,
             &fix.position_m,
@@ -281,6 +322,7 @@ impl PerchedWildlifeTracker {
                 position_covariance_m2: fix.covariance_m2.unwrap_or(isotropic),
                 label: fix.label.clone(),
                 confidence: fix.confidence,
+                velocity_mps: [0.0; 3],
                 update_count: 1,
                 status: WildlifeTrackStatus::Tentative,
                 species_belief: Vec::new(),
@@ -288,7 +330,11 @@ impl PerchedWildlifeTracker {
                 species_top_probability: None,
             },
         );
-        self.filter.initialize_track(track_id, &fix.position_m);
+        if self.holds_station() {
+            self.filter.initialize_track(track_id, &fix.position_m);
+        } else {
+            self.constant_velocity_filter.initialize_track(track_id, &fix.position_m);
+        }
         self.apply_belief(track_id, &fix.species_evidence);
         track_id
     }
@@ -297,12 +343,25 @@ impl PerchedWildlifeTracker {
         let track = self.tracks.get(&track_id).expect("matched a live track");
         let dt_s = ((fix.timestamp_ns - track.last_seen_ns) as f64 / NANOSECONDS_PER_SECOND as f64).max(MINIMUM_UPDATE_DT_SECONDS);
         let fallback_position_m = track.position_m;
-        let estimate = self.filter.update(track_id, &fallback_position_m, &fix.position_m, dt_s, fix.covariance_m2.as_ref());
+        let (position_m, velocity_mps, covariance_m2) = if self.holds_station() {
+            let perched = self.filter.update(track_id, &fallback_position_m, &fix.position_m, dt_s, fix.covariance_m2.as_ref());
+            (perched.position_m, [0.0; 3], perched.covariance_m2)
+        } else {
+            let moving = self.constant_velocity_filter.update(
+                track_id,
+                &fallback_position_m,
+                &fix.position_m,
+                dt_s,
+                fix.covariance_m2.as_ref(),
+            );
+            (moving.position_m, moving.velocity_mps, moving.covariance_m2)
+        };
         let confirm_threshold = self.config.confirm_threshold;
         let track = self.tracks.get_mut(&track_id).expect("matched a live track");
         track.last_seen_ns = fix.timestamp_ns;
-        track.position_m = estimate.position_m;
-        track.position_covariance_m2 = estimate.covariance_m2;
+        track.position_m = position_m;
+        track.velocity_mps = velocity_mps;
+        track.position_covariance_m2 = covariance_m2;
         track.label = fix.label.clone();
         track.update_count += 1;
         track.status = match track.status {

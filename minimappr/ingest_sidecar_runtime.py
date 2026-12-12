@@ -31,6 +31,7 @@ from minimappr.core.localization_band_policy import (
     INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
 )
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
+from minimappr.core.localization_pair_coverage import PairCoveragePolicy
 from minimappr.core.localization_overhaul_config import (
     DEFAULT_MIN_LOCALIZATION_CONFIDENCE,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -162,6 +163,18 @@ def sidecar_coverage_wait_environment(settings) -> dict[str, str]:
     }
 
 
+def sidecar_pair_coverage_environment(settings) -> dict[str, str]:
+    """Env handoff for the sidecar's joint-coverage pair rule and coverage
+    pair weights (Rust `dsp_solve_pair_coverage.rs`), the same policy as
+    ``core/localization_pair_coverage.py``. Kept apart from the sidecar's
+    whole-channel ``min_coverage_ratio``."""
+    policy = PairCoveragePolicy.from_config(settings)
+    return {
+        "MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION": str(float(policy.minimum_pair_covered_fraction)),
+        "MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS": str(float(policy.gap_dilation_seconds)),
+    }
+
+
 def _settings_dataclass_default(setting_key: str) -> object:
     settings_field = Settings.__dataclass_fields__[setting_key]
     if settings_field.default_factory is not dataclasses.MISSING:
@@ -265,6 +278,7 @@ def build_ingest_sidecar_environment(
         # stall-budget / total-cap meaning as sensor_span_coverage_wait.py.
         **sidecar_coverage_wait_environment(settings),
         **sidecar_localization_solve_environment(settings),
+        **sidecar_pair_coverage_environment(settings),
         # Use-case plan 0A: detector-family policies / enables, event clips,
         # score pooling, and the onset_* Settings as one JSON variable.
         **sidecar_detector_family_environment(settings),

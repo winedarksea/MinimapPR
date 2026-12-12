@@ -39,6 +39,7 @@ from minimappr.core.track_field_mode_extensions import FieldModeTrackExtensions
 from minimappr.core.track_filters import KalmanTrackFilter, LinearTrackFilter
 from minimappr.core.track_speed_aware_gate import FastTargetAssociationGatePolicy
 from minimappr.core.tracking_field_mode_methods import TrackManagerFieldModeMethods
+from minimappr.core.track_association_gate_floor import category_gate_floor_config_from_settings
 from minimappr.core.tracking_mode_methods import TrackManagerTrackingModeMethods
 from minimappr.core.tracking_position_observation_methods import TrackManagerPositionObservationMethods
 from minimappr.interfaces import AssociationContext, TrackAssociator, TrackFilter
@@ -157,6 +158,7 @@ class TrackManager(
                     cfg, "association_category_gate_enabled", True
                 ),
                 fingerprint_weight=getattr(cfg, "association_fingerprint_weight", 3.0),
+                category_gate_floor=category_gate_floor_config_from_settings(cfg),
             )
 
         # Build default filter if not injected.

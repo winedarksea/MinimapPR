@@ -254,6 +254,9 @@ fn cluster_localization_payload(
         half_space_applied: false,
         pair_tdoas: Vec::new(),
         solve_provenance: Some(solve_provenance),
+        // Onset-cluster windows do not apply the joint-coverage rule yet.
+        pairs_coverage_excluded: None,
+        pairs_coverage_downweighted: None,
     }
 }
 

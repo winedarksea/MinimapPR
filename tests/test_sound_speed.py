@@ -51,6 +51,19 @@ def test_constants_match_fixture_and_settings_defaults() -> None:
     assert settings_field_defaults["default_humidity"].default == DEFAULT_HUMIDITY_FRACTION
 
 
+def test_shipped_shared_flag_default_matches_fixture() -> None:
+    # Rust sound_speed_tests.rs asserts the same keys against its constant.
+    assert Settings.__dataclass_fields__["shared_sound_speed_enabled"].default is _FIXTURE[
+        "default_shared_sound_speed_enabled"
+    ]
+    shipped = no_environment_sound_speed_mps(
+        shared_sound_speed_enabled=_FIXTURE["default_shared_sound_speed_enabled"],
+        default_temperature_c=DEFAULT_AIR_TEMPERATURE_C,
+        default_humidity_fraction=DEFAULT_HUMIDITY_FRACTION,
+    )
+    assert shipped == pytest.approx(_FIXTURE["shipped_no_environment_sound_speed_mps"], abs=_TOLERANCE_MPS)
+
+
 def test_environment_providers_use_the_shared_model() -> None:
     static = StaticEnvironmentProvider(temperature_c=35.0, humidity_fraction=0.9)
     assert static.get_speed_of_sound() == speed_of_sound_mps(35.0, 0.9)
