@@ -1592,10 +1592,14 @@ class Settings:
     # Raise the relative bar by this x the slow mean excess of non-triggering frames over the
     # floor, so gusty wind/rain peaks do not trigger every cooldown (0 = bare snr_db bar).
     trigger_noise_floor_fluctuation_multiplier: float = 1.5
-    # The relative trigger (floor and decision) follows the median channel's frame RMS
-    # instead of the strongest channel's: independent per-microphone transients (raindrop
-    # clicks) lift one channel, a real source lifts them all. The absolute trigger_rms gate
-    # keeps the strongest channel. Rain replay: 73/h -> 20/h (docs/faint_call_admission_results.md).
+    # The relative trigger (floor and decision) follows the median channel's frame RMS (lower
+    # middle for an even count) instead of the strongest channel's: independent per-microphone
+    # transients (raindrop clicks) lift one channel, a real source lifts them all. The absolute
+    # trigger_rms gate keeps the strongest channel. Rain replay: 73/h -> 20/h
+    # (docs/faint_call_admission_results.md). Also moves the floor the impulse family's
+    # short-block test is judged against whenever that family is on, even with the relative
+    # trigger off. Python direct ingest only, read at startup (restart required); the Rust
+    # sidecar's relative trigger ignores this key and keeps the strongest channel.
     trigger_noise_floor_median_channel_level_enabled: bool = False
     # Relative trigger also judges each frame's loudest short block (OR), so a call
     # shorter than a frame is not diluted by the frame's quiet remainder.

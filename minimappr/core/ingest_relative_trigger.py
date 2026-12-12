@@ -43,8 +43,8 @@ clicks, so the strongest channel's frame RMS has a heavy upper tail (1 h
 replay: 99.99th percentile 12 dB over the 30th) that the mean-excess
 allowance underestimates, and the trigger fired 73/h against 20/h for the
 absolute gate alone. A real source reaches every microphone of a node, a
-click usually one, so the median channel keeps calls and drops clicks (tail
-7 dB; quiet floors are identical). With it on, the floor and frame decision
+click usually one, so the median channel (lower middle for an even count)
+keeps calls and drops clicks (quiet floors are identical). With it on, the floor and frame decision
 follow ``frame_level_rms`` (the median channel) while the caller's absolute
 gate keeps the strongest channel; short blocks stay any-channel and learn
 their own allowance against that floor. Floor-only changes (slower fall,
@@ -137,13 +137,18 @@ def peak_short_block_rms(channels_first: np.ndarray, sample_rate_hz: float, bloc
 
 
 def median_channel_rms(channels_first: np.ndarray) -> float:
-    """RMS of the median channel (mean of the two middle mean squares for an
-    even count): one channel's transient cannot move it."""
+    """RMS of the median channel, the lower middle one for an even count (2
+    channels: the weaker; 4: the second weakest), so one channel's transient
+    cannot move it. Averaging the two middle mean squares would let a +20 dB
+    click on one of two mics lift the level 17 dB."""
     if channels_first.ndim != 2:
         raise ValueError("Expected channels-first array")
-    if channels_first.shape[0] == 0 or channels_first.shape[1] == 0:
+    channel_count = channels_first.shape[0]
+    if channel_count == 0 or channels_first.shape[1] == 0:
         return 0.0
-    return float(math.sqrt(float(np.median(np.mean(np.square(channels_first, dtype=np.float64), axis=1)))))
+    mean_squares = np.mean(np.square(channels_first, dtype=np.float64), axis=1)
+    lower_middle_index = (channel_count - 1) // 2
+    return float(math.sqrt(float(np.partition(mean_squares, lower_middle_index)[lower_middle_index])))
 
 
 class NoiseFloorRelativeTrigger:

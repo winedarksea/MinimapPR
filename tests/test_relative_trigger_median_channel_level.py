@@ -5,7 +5,6 @@ microphone still does. Off by default: strongest-channel behaviour unchanged."""
 
 from __future__ import annotations
 
-import math
 from dataclasses import replace
 
 import numpy as np
@@ -42,12 +41,32 @@ def _noise_frame(rng: np.random.Generator) -> np.ndarray:
     return FLOOR_RMS * rng.standard_normal((CHANNEL_COUNT, FRAME_SAMPLES))
 
 
-def test_median_channel_rms_is_the_middle_mean_square() -> None:
-    levels = np.array([1.0, 2.0, 3.0, 10.0])
-    frame = levels[:, None] * np.ones((CHANNEL_COUNT, FRAME_SAMPLES))
-    # Even count: mean of the two middle mean squares (4 and 9).
-    assert median_channel_rms(frame) == pytest.approx(math.sqrt(6.5))
-    assert median_channel_rms(frame[:3]) == pytest.approx(2.0)
+def _constant_frame(levels: list[float]) -> np.ndarray:
+    return np.asarray(levels)[:, None] * np.ones((len(levels), FRAME_SAMPLES))
+
+
+@pytest.mark.parametrize(
+    ("levels", "expected_rms"),
+    [
+        ([3.0], 3.0),  # one channel: itself
+        ([1.0, 10.0], 1.0),  # two: the weaker, so a click on one mic cannot lift it
+        ([1.0, 10.0, 2.0], 2.0),  # three: the true median
+        ([1.0, 10.0, 3.0, 2.0], 2.0),  # four: the lower middle (second weakest)
+    ],
+)
+def test_median_channel_rms_takes_the_lower_middle_channel(levels: list[float], expected_rms: float) -> None:
+    assert median_channel_rms(_constant_frame(levels)) == pytest.approx(expected_rms)
+
+
+def test_one_channel_transient_cannot_move_the_level_on_two_or_three_channels() -> None:
+    for channel_count in (2, 3):
+        quiet = _constant_frame([1.0] * channel_count)
+        clicked = quiet.copy()
+        clicked[0] *= 10.0  # +20 dB on one microphone
+        assert median_channel_rms(clicked) == pytest.approx(median_channel_rms(quiet))
+
+
+def test_median_channel_rms_edge_cases() -> None:
     assert median_channel_rms(np.zeros((0, 10))) == 0.0
     with pytest.raises(ValueError):
         median_channel_rms(np.ones(10))
