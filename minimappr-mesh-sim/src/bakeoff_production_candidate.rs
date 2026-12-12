@@ -264,6 +264,7 @@ pub fn run_production_candidate(
             channel_clock_offsets: Some(ChannelClockOffsets { clock_index_by_channel: &active_channels, clock_offset_std_seconds: &clock_std_s }),
             channel_node_position_std: Some(SensorNodePositionStd { node_index_by_sensor: &active_channels, node_position_std_m: &stated_position_std_m }),
             array_index_by_channel: Some(&active_channels),
+            pair_weight: None,
         },
     );
     let sidecar_wall_time_s = started.elapsed().as_secs_f64();
