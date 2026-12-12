@@ -67,6 +67,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "trigger_noise_floor_warmup_seconds",
             "trigger_noise_floor_minimum_rms",
             "trigger_noise_floor_fluctuation_multiplier",
+            "trigger_noise_floor_median_channel_level_enabled",
             "trigger_short_block_excess_enabled",
             "trigger_short_block_seconds",
             # --- end Field Mode W3-attribution ---

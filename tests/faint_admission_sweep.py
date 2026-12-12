@@ -88,6 +88,9 @@ class AdmissionCandidate:
     environment: dict[str, str] = field(default_factory=dict)
     relative_trigger_enabled: bool = False
     short_block_enabled: bool = False
+    # The relative trigger follows the median channel (C9 rain-robust level); the offline
+    # noise replay needs it explicitly because it builds its trigger from Settings().
+    median_channel_level: bool = False
 
 
 ADMISSION_CANDIDATES = (
@@ -113,6 +116,16 @@ ADMISSION_CANDIDATES = (
         {"MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED": "true", "MINIMAPPR_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED": "true"},
         relative_trigger_enabled=True,
         short_block_enabled=True,
+    ),
+    AdmissionCandidate(
+        "direct_relative_median_channel",
+        INGEST_BACKEND_PYTHON_DIRECT,
+        {
+            "MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED": "true",
+            "MINIMAPPR_TRIGGER_NOISE_FLOOR_MEDIAN_CHANNEL_LEVEL_ENABLED": "true",
+        },
+        relative_trigger_enabled=True,
+        median_channel_level=True,
     ),
 )
 
