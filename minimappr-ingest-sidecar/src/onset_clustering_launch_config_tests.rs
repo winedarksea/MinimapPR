@@ -19,6 +19,7 @@ struct Fixture {
     cases: Vec<ForwardingCase>,
     invalid_cases: Vec<FieldCase>,
     valid_boundary_cases: Vec<FieldCase>,
+    disabled_accepted_cases: Vec<FieldCase>,
 }
 
 #[derive(Deserialize)]
@@ -143,7 +144,9 @@ fn every_config_field_has_exactly_one_rule() {
     }
 }
 
-fn defaults_with(field: &str, value: &Value) -> Map<String, Value> {
+/// The default forwarded dict with clustering `enabled` and one field
+/// replaced (values are only validated while clustering is enabled).
+fn defaults_with_enabled(enabled: bool, field: &str, value: &Value) -> Map<String, Value> {
     let fixture = fixture();
     let mut object = fixture
         .cases
@@ -151,8 +154,33 @@ fn defaults_with(field: &str, value: &Value) -> Map<String, Value> {
         .find(|case| case.name == "defaults")
         .unwrap()
         .forwarded;
+    object.insert("enabled".to_string(), Value::Bool(enabled));
     object.insert(field.to_string(), value.clone());
     object
+}
+
+fn defaults_with(field: &str, value: &Value) -> Map<String, Value> {
+    defaults_with_enabled(true, field, value)
+}
+
+#[test]
+fn shared_disabled_cases_are_accepted_only_while_clustering_is_off() {
+    for case in fixture().disabled_accepted_cases {
+        let disabled = parse(&defaults_with_enabled(false, &case.field, &case.value));
+        assert!(disabled.is_ok(), "{} = {}: {disabled:?}", case.field, case.value);
+        assert!(
+            parse(&defaults_with(&case.field, &case.value)).is_err(),
+            "{} = {} was accepted with clustering on",
+            case.field,
+            case.value
+        );
+    }
+}
+
+#[test]
+fn unknown_keys_and_the_enabled_flag_are_checked_while_clustering_is_off() {
+    assert!(parse(&defaults_with_enabled(false, "unknown_key", &serde_json::json!(1.0))).is_err());
+    assert!(parse_onset_clustering_launch_config_json(r#"{"enabled": 1}"#).is_err());
 }
 
 #[test]
@@ -198,7 +226,9 @@ fn rust_only_correlation_ceiling_is_validated() {
 #[test]
 fn ordering_is_checked_against_defaults_for_missing_keys() {
     // band_min alone above the default band_max.
-    let error =
-        parse_onset_clustering_launch_config_json(r#"{"band_min_hz": 13000.0}"#).unwrap_err();
+    let error = parse_onset_clustering_launch_config_json(
+        r#"{"enabled": true, "band_min_hz": 13000.0}"#,
+    )
+    .unwrap_err();
     assert!(error.contains("band_max_hz"), "{error}");
 }

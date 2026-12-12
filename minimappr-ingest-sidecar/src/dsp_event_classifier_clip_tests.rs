@@ -45,6 +45,13 @@ fn event_clip_config(enabled: bool) -> DspWorkerConfig {
 /// Delivers a two-node cluster run and returns every payload dispatched to
 /// compute, in order (the production `prepare_dispatch`, compute skipped).
 async fn dispatched_payloads(config: DspWorkerConfig) -> (Vec<ComputePayload>, DspWorker) {
+    dispatched_payloads_with_diagnostics(config, None).await
+}
+
+async fn dispatched_payloads_with_diagnostics(
+    config: DspWorkerConfig,
+    diagnostics: Option<Arc<crate::diagnostics::IngestDiagnostics>>,
+) -> (Vec<ComputePayload>, DspWorker) {
     let storage = tempfile::tempdir().unwrap();
     let manifest_store = ManifestStore::new(storage.path());
     manifest_store.ensure_initialized().await.unwrap();
@@ -58,6 +65,9 @@ async fn dispatched_payloads(config: DspWorkerConfig) -> (Vec<ComputePayload>, D
     derived_cache.ensure_initialized().await.unwrap();
     let state: SharedDspState = Arc::new(RwLock::new(Default::default()));
     let mut worker = DspWorker::new(manifest_store, derived_cache, config, state);
+    if let Some(diagnostics) = diagnostics {
+        worker = worker.with_diagnostics(diagnostics);
+    }
     let planar = FixtureNode::planar("planar-a", [0.0, 0.0, 1.5], 30.0);
     let point = FixtureNode::point("point-b", [3.0, 1.0, 1.8]);
     let source = CoherentPointSource::new([1.0, 6.0, 2.5], FRAMES_PER_RUN);
@@ -188,6 +198,44 @@ async fn the_rate_limit_skips_events_closer_than_the_minimum_interval() {
         clip_count >= 1 && clip_count < trigger_count,
         "{clip_count} of {trigger_count}"
     );
+}
+
+#[tokio::test]
+async fn every_event_solve_is_clipped_counted_as_rate_limited_or_still_pending() {
+    let mut config = event_clip_config(true);
+    config
+        .detector_families
+        .classifier_event_clip
+        .min_interval_seconds = 1.0;
+    let diagnostics = Arc::new(crate::diagnostics::IngestDiagnostics::default());
+    let (dispatched, worker) =
+        dispatched_payloads_with_diagnostics(config, Some(diagnostics.clone())).await;
+    let trigger_count = dispatched
+        .iter()
+        .filter(|payload| is_trigger_solve(payload))
+        .count() as u64;
+    let clip_count = event_clips(&dispatched).len() as u64;
+    let drops = diagnostics.detection_funnel().snapshot().classifier_clip_drops_by_reason;
+    let rate_limited = drops.get("rate_limited").copied().unwrap_or(0);
+    assert!(rate_limited >= 1, "{drops:?}");
+    assert_eq!(
+        clip_count + rate_limited + worker.event_classifier_clips.pending_clip_count() as u64,
+        trigger_count,
+        "{drops:?}"
+    );
+}
+
+#[test]
+fn the_rate_limit_anchors_on_emitted_clips_only() {
+    let mut gate = GateEventClips::default();
+    assert!(!gate.emission_rate_limited(0, 10));
+    assert!(!gate.onset_already_covered(0));
+    gate.last_emitted_onset_ns = Some(100);
+    assert!(gate.emission_rate_limited(105, 10));
+    assert!(gate.emission_rate_limited(100, 0), "an onset must advance");
+    assert!(!gate.emission_rate_limited(110, 10));
+    assert!(gate.onset_already_covered(100));
+    assert!(!gate.onset_already_covered(101));
 }
 
 #[tokio::test]

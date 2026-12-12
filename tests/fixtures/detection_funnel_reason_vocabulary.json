@@ -30,5 +30,13 @@
     "queue_full": ["rust"],
     "backlog_shed": ["rust"],
     "classifier_channel_closed": ["rust"]
+  },
+  "sidecar_classifier_clip_drop_reasons": {
+    "pending_over_ledger_capacity": ["rust"],
+    "solve_left_ledger": ["rust"],
+    "channels_reordered": ["rust"],
+    "no_channel_coverage": ["rust"],
+    "buffer_forgotten": ["rust"],
+    "rate_limited": ["rust"]
   }
 }

@@ -293,6 +293,40 @@ pub(crate) async fn consume_manifest_standalone(
     }
 }
 
+/// Drops a payload the full DSP pool queue refused (`ComputeQueueBound`):
+/// counted, warned at powers of two (overload would otherwise flood the log),
+/// and its persisted source manifest still consumed so disk-backed ingest
+/// does not re-read audio already appended to the buffers.
+pub(crate) fn drop_payload_for_full_compute_queue(
+    payload: ComputePayload,
+    handle: &tokio::runtime::Handle,
+    diagnostics: Option<&IngestDiagnostics>,
+    queued_payload_count: usize,
+) {
+    let total_drops = diagnostics.map(IngestDiagnostics::record_compute_queue_full_drop);
+    if total_drops.is_none_or(u64::is_power_of_two) {
+        warn!(
+            stream_key = %payload.stream_key,
+            queued_payload_count,
+            total_drops,
+            "DSP compute queue full: payload dropped"
+        );
+    }
+    if !source_manifest_was_persisted(&payload.manifest) {
+        return;
+    }
+    handle.spawn(async move {
+        consume_manifest_standalone(
+            &payload.manifest,
+            &payload.manifest_store,
+            &payload.consumed_since_prune,
+            payload.config.consumed_manifest_prune_interval.max(1),
+            payload.config.consumed_manifest_retention_max_files,
+        )
+        .await;
+    });
+}
+
 pub(crate) fn source_manifest_was_persisted(manifest: &DspManifest) -> bool {
     // Manifests read from disk never include raw_payload because the field is
     // serde-skipped. Channel-delivered manifests include raw_payload and do not

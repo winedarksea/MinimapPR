@@ -62,8 +62,12 @@ def test_settings_double_without_onset_config_forwards_nothing() -> None:
     assert onset_clustering_sidecar_environment(object()) == {}
 
 
-def _with_field(field: str, value: object) -> dict:
+def _with_field(field: str, value: object, *, enabled: bool = True) -> dict:
+    """The default forwarded dict with one field replaced. Values are only
+    validated while clustering is enabled, so the invalid / boundary cases
+    run with it on."""
     config = copy.deepcopy(CASES[0]["forwarded"])
+    config["enabled"] = enabled
     config[field] = value
     return config
 
@@ -85,6 +89,35 @@ def test_boundary_values_are_accepted(case: dict) -> None:
     assert onset_clustering_forwarded_config_errors(_with_field(case["field"], case["value"])) == []
 
 
+@pytest.mark.parametrize(
+    "case",
+    FIXTURE["disabled_accepted_cases"],
+    ids=[f"{c['field']}={c['value']!r}" for c in FIXTURE["disabled_accepted_cases"]],
+)
+def test_values_are_not_checked_while_clustering_is_off(case: dict) -> None:
+    disabled = _with_field(case["field"], case["value"], enabled=False)
+    assert onset_clustering_forwarded_config_errors(disabled) == []
+    assert onset_clustering_forwarded_config_errors(_with_field(case["field"], case["value"])) != []
+
+
+def test_settings_accepted_value_fails_launch_only_with_clustering_on() -> None:
+    # Settings leaves the margin unchecked; the forwarding table needs >= 0.
+    disabled = Settings(onset_level_consistency_margin_db=-1.0, localization_onset_clustering_enabled=False)
+    assert onset_clustering_sidecar_config(disabled)["level_consistency_margin_db"] == -1.0
+    enabled = Settings(onset_level_consistency_margin_db=-1.0, localization_onset_clustering_enabled=True)
+    with pytest.raises(ValueError, match="level_consistency_margin_db"):
+        onset_clustering_sidecar_config(enabled)
+
+
+def test_key_drift_and_enabled_type_are_checked_while_clustering_is_off() -> None:
+    config = copy.deepcopy(CASES[0]["forwarded"])
+    del config["frame_seconds"]
+    config["unknown_key"] = 1.0
+    errors = onset_clustering_forwarded_config_errors(config)
+    assert any("missing" in error for error in errors) and any("unknown" in error for error in errors)
+    assert onset_clustering_forwarded_config_errors(_with_field("enabled", 1, enabled=False)) != []
+
+
 def test_invalid_cases_cover_every_field() -> None:
     covered = {case["field"] for case in FIXTURE["invalid_cases"]}
     assert set(ONSET_CLUSTERING_FORWARDED_FIELD_RULES) <= covered
@@ -98,7 +131,7 @@ def test_non_finite_numbers_are_rejected(value: float) -> None:
 
 
 def test_missing_key_is_rejected() -> None:
-    config = copy.deepcopy(CASES[0]["forwarded"])
+    config = _with_field("enabled", True)
     del config["frame_seconds"]
     with pytest.raises(ValueError, match="missing"):
         validate_onset_clustering_forwarded_config(config)

@@ -159,6 +159,47 @@ impl ClassificationDropReason {
     }
 }
 
+/// Why a registered event / continuous classifier clip never reached the
+/// classifier (each was only a `debug!` log before).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClassifierClipDropReason {
+    /// More clips pending on a gate than the event-solve ledger holds.
+    PendingOverLedgerCapacity,
+    /// The clip's solve left the recent event-solve ledger before its audio arrived.
+    SolveLeftLedger,
+    /// A registry reorder moved the buffer channels under the solve's layout.
+    ChannelsReordered,
+    /// No channel covered the clip span.
+    NoChannelCoverage,
+    /// The clip's buffer (or its channel ids) was forgotten before the cut.
+    BufferForgotten,
+    /// An earlier clip of the gate was emitted within
+    /// `classifier_event_clip_min_interval_seconds` of this onset.
+    RateLimited,
+}
+
+impl ClassifierClipDropReason {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::PendingOverLedgerCapacity,
+        Self::SolveLeftLedger,
+        Self::ChannelsReordered,
+        Self::NoChannelCoverage,
+        Self::BufferForgotten,
+        Self::RateLimited,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::PendingOverLedgerCapacity => "pending_over_ledger_capacity",
+            Self::SolveLeftLedger => "solve_left_ledger",
+            Self::ChannelsReordered => "channels_reordered",
+            Self::NoChannelCoverage => "no_channel_coverage",
+            Self::BufferForgotten => "buffer_forgotten",
+            Self::RateLimited => "rate_limited",
+        }
+    }
+}
+
 /// Attempt kinds a trigger can open (onset clusters and scheduled renders are
 /// not triggers: they are counted by their own stages).
 pub(crate) const TRIGGER_OPENED_KINDS: [SolveAttemptKind; 5] = [
@@ -199,6 +240,7 @@ pub struct DspDetectionFunnelCounters {
     localization_solves_usable: AtomicU64,
     localization_drops_by_reason: [AtomicU64; LocalizationDropReason::ALL.len()],
     classification_drops_by_reason: [AtomicU64; ClassificationDropReason::ALL.len()],
+    classifier_clip_drops_by_reason: [AtomicU64; ClassifierClipDropReason::ALL.len()],
     localization_cross_node_pairs_untrusted_clock_excluded: AtomicU64,
 }
 
@@ -212,6 +254,8 @@ pub struct DspDetectionFunnelSnapshot {
     pub localization_solves_usable: u64,
     pub localization_drops_by_reason: BTreeMap<String, u64>,
     pub classification_drops_by_reason: BTreeMap<String, u64>,
+    /// Event / continuous classifier clips registered but never rendered.
+    pub classifier_clip_drops_by_reason: BTreeMap<String, u64>,
     /// Cross-node pairs refused for an untrusted clock (`CrossNodeClockUntrusted`);
     /// Python's FusionMetrics `localization_cross_node_pairs_untrusted_clock_excluded_count`.
     pub localization_cross_node_pairs_untrusted_clock_excluded: u64,
@@ -280,6 +324,10 @@ impl DspDetectionFunnelCounters {
         bump(&self.classification_drops_by_reason[reason as usize]);
     }
 
+    pub(crate) fn record_classifier_clip_drop(&self, reason: ClassifierClipDropReason) {
+        bump(&self.classifier_clip_drops_by_reason[reason as usize]);
+    }
+
     pub fn snapshot(&self) -> DspDetectionFunnelSnapshot {
         DspDetectionFunnelSnapshot {
             triggers_opened_by_kind: non_zero_counts(
@@ -305,6 +353,11 @@ impl DspDetectionFunnelCounters {
                 &ClassificationDropReason::ALL,
                 &self.classification_drops_by_reason,
                 ClassificationDropReason::as_str,
+            ),
+            classifier_clip_drops_by_reason: non_zero_counts(
+                &ClassifierClipDropReason::ALL,
+                &self.classifier_clip_drops_by_reason,
+                ClassifierClipDropReason::as_str,
             ),
             localization_cross_node_pairs_untrusted_clock_excluded: self
                 .localization_cross_node_pairs_untrusted_clock_excluded

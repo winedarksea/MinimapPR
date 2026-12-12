@@ -16,6 +16,7 @@ use crate::{
     },
     derived_cache::DerivedCache,
     diagnostics::IngestDiagnostics,
+    dsp_compute_queue_bound::ComputeQueueBound,
     dsp::{coverage_stats, AudioCoverageStats, SensorStreamBuffer},
     dsp_events::DspEventPublisher,
     ingest_backend::QueuedRawManifest,
@@ -240,6 +241,8 @@ pub struct DspWorker {
     /// Lock-free queue-wait/processing-latency + overload counters, mirrored
     /// against the Python `FusionMetrics` equivalents. See `diagnostics.rs`.
     diagnostics: Option<Arc<IngestDiagnostics>>,
+    /// Count bound on payloads queued for the DSP rayon pool.
+    compute_queue_bound: ComputeQueueBound,
     /// Localizations held until every streaming cluster member covers the
     /// window (coverage race fix). At most one pending per buffer key.
     deferred_localizations: DeferredLocalizationScheduler,
@@ -293,6 +296,7 @@ impl DspWorker {
         let sensor_registry = ClusterSensorRegistry::new(&config.localization_solve);
         let localization_trigger = LocalizationEventTrigger::new(&config);
         let node_clock_quality = NodeClockQualityTracker::new(&config.localization_solve);
+        let compute_queue_bound = ComputeQueueBound::new(config.max_queued_compute_payloads);
         Self {
             manifest_store,
             derived_cache,
@@ -318,6 +322,7 @@ impl DspWorker {
             env_cache: None,
             dsp_event_publisher: None,
             diagnostics: None,
+            compute_queue_bound,
             deferred_localizations,
             recent_event_trigger_solves: RecentEventTriggerSolves::default(),
             onset_cluster_windows: OnsetClusterWindowState::default(),
@@ -490,9 +495,22 @@ impl DspWorker {
         // runs CPU math on the Rayon thread, then calls handle.spawn(run_io(...))
         // which queues async I/O onto Tokio and returns immediately. The Rayon
         // thread is free for the next frame without waiting on disk or DB.
+        let compute_queue_bound = self.compute_queue_bound.clone();
+        let diagnostics = self.diagnostics.clone();
         let mut dispatch_to_dsp_pool = |payload: ComputePayload| {
+            let Some(queue_slot) = compute_queue_bound.try_acquire() else {
+                drop_payload_for_full_compute_queue(
+                    payload,
+                    &handle,
+                    diagnostics.as_deref(),
+                    compute_queue_bound.queued_payload_count(),
+                );
+                return;
+            };
             let h = handle.clone();
             crate::runtime::dsp_pool().spawn_fifo(move || {
+                // Freed once the sync compute phase returns (I/O is on Tokio).
+                let _queue_slot = queue_slot;
                 crate::actors::dsp_compute::run_compute(payload, h);
             });
         };

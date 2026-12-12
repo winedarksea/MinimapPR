@@ -27,7 +27,7 @@ use tracing::{debug, warn};
 
 use crate::{
     dsp_worker::{
-        source_manifest_was_persisted, ComputePayload, NodeClockAssessments,
+        ComputePayload, NodeClockAssessments,
         OnsetClusterAnalysisWindow, SolveSensorLayout,
     },
     manifests::DspManifest,
@@ -213,7 +213,9 @@ pub(crate) async fn publish_onset_cluster_manifests(
         reported_cluster_count = output.manifests.len(),
         "onset cluster window localized"
     );
-    if source_manifest_was_persisted(&payload.manifest) {
+    // Not `source_manifest_was_persisted`: the window template carries the
+    // memory-path marker even on disk-backed ingest.
+    if payload.persist_results_to_disk {
         for manifest in &output.manifests {
             if let Err(error) = payload.manifest_store.publish(manifest.clone()).await {
                 warn!(

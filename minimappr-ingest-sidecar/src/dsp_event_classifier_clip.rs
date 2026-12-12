@@ -20,8 +20,12 @@
 //! payload of its dispatch gate (the heartbeat cadence guarantees one).
 //!
 //! Rate limit, per dispatch gate: one clip per
-//! `classifier_event_clip_min_interval_seconds` of onset time; onsets must
-//! advance, so a render that repeats an event never clips it twice.
+//! `classifier_event_clip_min_interval_seconds` of onset time, spent when a
+//! clip is emitted (not at registration, so a clip later dropped for lost
+//! coverage or ledger eviction does not block the next event). Onsets must
+//! advance past every emitted and pending clip, so a render that repeats an
+//! event never clips it twice. Every drop is counted in the detection
+//! funnel's `classifier_clip_drops_by_reason`.
 //!
 //! Impulse family (plan 2A): an impulse solve always gets its clip while the
 //! family is enabled, even with `classifier_event_clip_enabled` off. A single
@@ -41,6 +45,7 @@ use crate::{
     dsp_render_output::ClassifierRenderClipFields,
 };
 use crate::detector_family_config::DetectorFamilyLaunchConfig;
+use crate::dsp_detection_funnel_counters::{record_detection_funnel, ClassifierClipDropReason};
 use minimappr_core::detector_families::{ClassifierScorePooling, DetectorFamilyPolicy};
 
 #[path = "dsp_continuous_classifier_clip.rs"]
@@ -105,6 +110,8 @@ struct PendingEventClip {
     /// Render-only copy of the trigger payload; the solve is re-read from
     /// the ledger when the clip is cut (a fuller re-solve may have replaced it).
     template: ComputePayload,
+    /// The event's onset: the rate limit is checked and spent on it at emission.
+    onset_ns: i128,
     event_window_center_time_ns: i128,
     clip_end_ns: i128,
     clip_seconds: f64,
@@ -114,8 +121,29 @@ struct PendingEventClip {
 
 #[derive(Default)]
 struct GateEventClips {
-    last_clipped_onset_ns: Option<i128>,
+    /// Onset of the last clip actually emitted (the rate limit's anchor).
+    last_emitted_onset_ns: Option<i128>,
+    /// Pending onsets strictly increase (see `register_event_classifier_clip`).
     pending_oldest_first: VecDeque<PendingEventClip>,
+}
+
+impl GateEventClips {
+    /// Whether a clip at `onset_ns` falls inside the minimum interval after
+    /// the last emitted clip (or does not advance past it).
+    fn emission_rate_limited(&self, onset_ns: i128, min_interval_ns: i128) -> bool {
+        self.last_emitted_onset_ns
+            .is_some_and(|last_ns| onset_ns <= last_ns || onset_ns - last_ns < min_interval_ns)
+    }
+
+    /// A repeat of an already emitted or pending event, or an onset that
+    /// moved backwards: never registered twice.
+    fn onset_already_covered(&self, onset_ns: i128) -> bool {
+        let newest_pending_ns = self.pending_oldest_first.back().map(|pending| pending.onset_ns);
+        self.last_emitted_onset_ns
+            .into_iter()
+            .chain(newest_pending_ns)
+            .any(|covered_ns| onset_ns <= covered_ns)
+    }
 }
 
 /// Per dispatch gate: the rate limit and the clips waiting for audio.
@@ -261,6 +289,7 @@ impl DspWorker {
             onset_ns,
         );
         let min_interval_ns = seconds_to_ns(clip_config.min_interval_seconds);
+        let diagnostics = self.diagnostics.clone();
         let max_pending_clips = self
             .config
             .detector_families
@@ -270,17 +299,23 @@ impl DspWorker {
             .gates_by_key
             .entry(gate_key.to_string())
             .or_default();
-        let rate_limited = gate
-            .last_clipped_onset_ns
-            .is_some_and(|last_ns| onset_ns <= last_ns || onset_ns - last_ns < min_interval_ns);
-        if rate_limited {
+        if gate.onset_already_covered(onset_ns) {
             return;
         }
-        gate.last_clipped_onset_ns = Some(onset_ns);
+        // Already inside the interval of an emitted clip: it can never be
+        // emitted, so it is not held (a pending earlier clip may still drop,
+        // so pending ones do not block registration).
+        if gate.emission_rate_limited(onset_ns, min_interval_ns) {
+            record_detection_funnel(diagnostics.as_ref(), |funnel| {
+                funnel.record_classifier_clip_drop(ClassifierClipDropReason::RateLimited)
+            });
+            return;
+        }
         let mut template = localization_only_template(payload, payload.attempt_kind);
         template.classifier_clip_kind = ClassifierClipKind::Event;
         gate.pending_oldest_first.push_back(PendingEventClip {
             template,
+            onset_ns,
             event_window_center_time_ns: payload.localization_window_center_time_ns,
             clip_end_ns: bounds.clip_end_ns,
             clip_seconds: bounds.clip_seconds,
@@ -294,11 +329,18 @@ impl DspWorker {
                     solve_id = %dropped.template.solve_id,
                     "event classifier clip dropped: more pending than the event-solve ledger holds"
                 );
+                record_detection_funnel(diagnostics.as_ref(), |funnel| {
+                    funnel.record_classifier_clip_drop(
+                        ClassifierClipDropReason::PendingOverLedgerCapacity,
+                    )
+                });
             }
         }
     }
 
     fn take_ready_event_classifier_clip(&mut self, gate_key: &str) -> Option<ComputePayload> {
+        let min_interval_ns =
+            seconds_to_ns(self.config.detector_families.classifier_event_clip.min_interval_seconds);
         loop {
             let pending = {
                 let buffers = self
@@ -311,12 +353,28 @@ impl DspWorker {
                 if !event_clip_audio_complete(oldest, buffers, stall_budget_ns) {
                     return None;
                 }
-                gate.pending_oldest_first.pop_front()?
+                let pending = gate.pending_oldest_first.pop_front()?;
+                if gate.emission_rate_limited(pending.onset_ns, min_interval_ns) {
+                    self.record_classifier_clip_drop(ClassifierClipDropReason::RateLimited);
+                    continue;
+                }
+                pending
             };
+            let onset_ns = pending.onset_ns;
             if let Some(clip) = self.cut_event_classifier_clip(gate_key, pending) {
+                // Spent only now: a clip dropped above leaves the interval open.
+                if let Some(gate) = self.event_classifier_clips.gates_by_key.get_mut(gate_key) {
+                    gate.last_emitted_onset_ns = Some(onset_ns);
+                }
                 return Some(clip);
             }
         }
+    }
+
+    pub(super) fn record_classifier_clip_drop(&self, reason: ClassifierClipDropReason) {
+        record_detection_funnel(self.diagnostics.as_ref(), |funnel| {
+            funnel.record_classifier_clip_drop(reason)
+        });
     }
 
     /// The render-only clip payload, or `None` (logged) when it can no
@@ -342,6 +400,7 @@ impl DspWorker {
                 gate_key,
                 "event classifier clip dropped: its solve left the ledger"
             );
+            self.record_classifier_clip_drop(ClassifierClipDropReason::SolveLeftLedger);
             return None;
         }
         if !self.fill_classifier_clip_render(gate_key, &mut template, clip_end_ns, clip_seconds) {
@@ -362,12 +421,13 @@ impl DspWorker {
         clip_end_ns: i128,
         clip_seconds: f64,
     ) -> bool {
-        let Some(buffers) = self.buffers.get(&template.stream_key) else {
-            return false;
-        };
-        // The render beamforms with the solve's positions, so the snapshot
-        // must still index the buffer's channels (a registry reorder moves them).
-        let Some(current_sensor_ids) = self.buffer_channel_sensor_ids.get(&template.stream_key) else {
+        let (Some(buffers), Some(current_sensor_ids)) = (
+            self.buffers.get(&template.stream_key),
+            // The render beamforms with the solve's positions, so the snapshot
+            // must still index the buffer's channels (a registry reorder moves them).
+            self.buffer_channel_sensor_ids.get(&template.stream_key),
+        ) else {
+            self.record_classifier_clip_drop(ClassifierClipDropReason::BufferForgotten);
             return false;
         };
         let layout = template.sensor_layout.clone();
@@ -382,6 +442,7 @@ impl DspWorker {
                 gate_key,
                 "classifier clip dropped: buffer channels were reordered"
             );
+            self.record_classifier_clip_drop(ClassifierClipDropReason::ChannelsReordered);
             return false;
         }
         let layout_buffers = &buffers[..layout.sensor_count().min(buffers.len())];
@@ -408,6 +469,7 @@ impl DspWorker {
             classifier_render_bounds_from_windows(clip_end_ns, &windows, template.sr);
         if render_start_ns.is_none() {
             debug!(gate_key, "classifier clip dropped: no channel covers it");
+            self.record_classifier_clip_drop(ClassifierClipDropReason::NoChannelCoverage);
             return false;
         }
         template.classification_windows = windows;

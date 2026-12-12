@@ -2061,6 +2061,47 @@ fn resolve_buffer_start_time_uses_now_as_fallback() {
 }
 
 #[test]
+fn resolve_buffer_start_time_treats_zero_toa_and_tor_as_missing() {
+    let decoded = DecodedAudioPayload {
+        channels: vec![vec![0.0; 16]; 4],
+        sample_rate_hz: 16_000,
+        start_time_ns: None,
+        start_sample_index: Some(32_000),
+        end_sample_index: Some(32_016),
+        temperature_c: None,
+        humidity_fraction: None,
+        environment_source: None,
+        frame_timing: Vec::new(),
+        audio_sample_format: None,
+        reported_position_fix: None,
+    };
+    let mut handle = JournalPayloadHandle {
+        journal_epoch: 1,
+        segment_id: "seg-test".to_string(),
+        stream_key: "sirith-test__audio_main__abcd".to_string(),
+        payload_offset_bytes: 0,
+        payload_length_bytes: 0,
+        toa_ns: Some(0),
+        tor_ns: Some(4_900_000_000),
+        received_ns: None,
+        sample_index_start: Some(32_000),
+        sample_count: Some(16),
+        integrity_hash: String::new(),
+        segment_path: std::path::PathBuf::new(),
+    };
+    // toa 0 is not the epoch: the tor anchor stands (same as toa None).
+    assert_eq!(
+        resolve_buffer_start_time_ns(&decoded, &handle, 16_000, 5_000_000_000),
+        2_900_000_000
+    );
+    handle.tor_ns = Some(0);
+    assert_eq!(
+        resolve_buffer_start_time_ns(&decoded, &handle, 16_000, 5_000_000_000),
+        3_000_000_000
+    );
+}
+
+#[test]
 fn receipt_time_alignment_never_overrides_firmware_timestamps_for_tdoa() {
     // Even with extreme skew, firmware/node timing must remain authoritative
     // when available so TDOA continues to use packet timestamps.

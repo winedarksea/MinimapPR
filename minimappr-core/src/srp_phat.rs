@@ -1468,7 +1468,22 @@ fn solve_normal_equations(rows: &[[f32; 3]], targets: &[f32]) -> Option<[f32; 3]
     solve_3x3(ata, atb)
 }
 
+/// Pivot tolerance relative to the matrix's largest absolute entry. Equal
+/// to the old absolute `EPSILON` at unit scale (so well-scaled solves are
+/// unchanged), but near-field normal matrices have entries of 1e-5 to 1e-10
+/// (squared 1/c Jacobians), where an absolute 1e-9 rejected well-conditioned
+/// systems or skipped real elimination steps (non-symmetric inverses).
+const RELATIVE_PIVOT_TOLERANCE: f32 = 1e-9;
+
 fn solve_3x3(mut matrix: [[f32; 3]; 3], mut rhs: [f32; 3]) -> Option<[f32; 3]> {
+    let matrix_scale = matrix
+        .iter()
+        .flatten()
+        .fold(0.0_f32, |largest, entry| largest.max(entry.abs()));
+    if !(matrix_scale.is_finite() && matrix_scale > 0.0) {
+        return None;
+    }
+    let pivot_tolerance = RELATIVE_PIVOT_TOLERANCE * matrix_scale;
     for pivot in 0..3 {
         let mut best_row = pivot;
         let mut best_value = matrix[pivot][pivot].abs();
@@ -1479,7 +1494,7 @@ fn solve_3x3(mut matrix: [[f32; 3]; 3], mut rhs: [f32; 3]) -> Option<[f32; 3]> {
                 best_row = row;
             }
         }
-        if best_value <= EPSILON {
+        if best_value <= pivot_tolerance {
             return None;
         }
         if best_row != pivot {
@@ -1496,7 +1511,7 @@ fn solve_3x3(mut matrix: [[f32; 3]; 3], mut rhs: [f32; 3]) -> Option<[f32; 3]> {
                 continue;
             }
             let factor = matrix[row][pivot];
-            if factor.abs() <= EPSILON {
+            if factor.abs() <= pivot_tolerance {
                 continue;
             }
             for col in pivot..3 {
@@ -1803,6 +1818,10 @@ mod srp_phat_reference_floor_tests;
 #[cfg(test)]
 #[path = "srp_phat_energy_floor_dilution_tests.rs"]
 mod srp_phat_energy_floor_dilution_tests;
+
+#[cfg(test)]
+#[path = "srp_phat_linear_solve_tests.rs"]
+mod srp_phat_linear_solve_tests;
 
 #[cfg(test)]
 mod tests {

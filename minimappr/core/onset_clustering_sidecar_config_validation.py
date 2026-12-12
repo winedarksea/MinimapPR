@@ -139,14 +139,29 @@ def _field_error(name: str, value: object, rule: OnsetConfigFieldRule) -> str | 
     return None
 
 
+ONSET_CLUSTERING_ENABLED_KEY = "enabled"
+
+
 def onset_clustering_forwarded_config_errors(config: dict[str, object]) -> list[str]:
     """Every problem with a forwarded config dict (empty = valid). The key set
     must be exactly the rule table's: a key the sidecar does not know, or a
-    missing one, means the two sides drifted."""
+    missing one, means the two sides drifted.
+
+    Values are only checked while clustering is enabled: with it off they are
+    never used, and some values ``Settings`` accepts (e.g.
+    ``frame_max_intra_node_weight_share = 0``) must not fail sidecar launch.
+    The sidecar applies the same rule (``raw_field_errors``)."""
     errors = [f"unknown onset clustering config key: {key}" for key in sorted(set(config) - set(ONSET_CLUSTERING_FORWARDED_FIELD_RULES))]
     errors += [f"missing onset clustering config key: {key}" for key in sorted(set(ONSET_CLUSTERING_FORWARDED_FIELD_RULES) - set(config))]
+    enabled_rule = ONSET_CLUSTERING_FORWARDED_FIELD_RULES[ONSET_CLUSTERING_ENABLED_KEY]
+    if ONSET_CLUSTERING_ENABLED_KEY in config and (
+        error := _field_error(ONSET_CLUSTERING_ENABLED_KEY, config[ONSET_CLUSTERING_ENABLED_KEY], enabled_rule)
+    ):
+        errors.append(error)
+    if errors or config.get(ONSET_CLUSTERING_ENABLED_KEY) is not True:
+        return errors
     for name, rule in ONSET_CLUSTERING_FORWARDED_FIELD_RULES.items():
-        if name in config and (error := _field_error(name, config[name], rule)) is not None:
+        if (error := _field_error(name, config[name], rule)) is not None:
             errors.append(error)
     if errors:
         return errors
