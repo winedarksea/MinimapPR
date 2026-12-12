@@ -10,6 +10,8 @@ use minimappr_core::protocol::detection_messages::{ClipOnset, WindowContaminatio
 use minimappr_core::stage1::{NoteOnset, Stage1DetectionMode, Stage1DetectorBank, Stage1DetectorBankConfiguration, Stage1Event};
 
 use crate::clip_codec::encode_clip_from_rolling_buffer_slice;
+use minimappr_core::mesh::device_motion::{DeviceMotionConfig, SensorFrameRing};
+use minimappr_core::protocol::detection_messages::SensorFrameSample;
 
 /// Compaction slack as a fraction of the retained span: the front is drained
 /// only once this much extra audio piles up, so the memmove cost is paid
@@ -22,6 +24,8 @@ pub struct NodeRollingAudioBuffer {
     first_buffered_device_sample_index: u64,
     capture_gap_count: u64,
     stage1_detectors: Stage1DetectorBank,
+    /// Motion frames on the same device timeline, attached to clips.
+    sensor_frames: SensorFrameRing,
 }
 
 impl NodeRollingAudioBuffer {
@@ -34,7 +38,13 @@ impl NodeRollingAudioBuffer {
             first_buffered_device_sample_index: 0,
             capture_gap_count: 0,
             stage1_detectors: Stage1DetectorBank::for_modes(stage1_detection_modes, Stage1DetectorBankConfiguration::default()),
+            sensor_frames: SensorFrameRing::new(&DeviceMotionConfig::default()),
         }
+    }
+
+    /// A motion frame already mapped to the device timeline (`report_motion`).
+    pub fn record_sensor_frame(&mut self, frame: SensorFrameSample) {
+        self.sensor_frames.push(frame);
     }
 
     /// Runs `detection_modes` from now on (the session's categories changed
@@ -161,8 +171,7 @@ impl NodeAudioWindowSource for NodeRollingAudioBuffer {
         Some(EncodedLocalClip {
             clip_container,
             onsets,
-            // Sensor frames on the audio timeline land with the sensor stream.
-            sensor_frames: Vec::new(),
+            sensor_frames: self.sensor_frames.frames_for_clip(window_first_device_sample_index, window_end_exclusive),
         })
     }
 }
@@ -300,5 +309,23 @@ mod tests {
             .encode_clip(9_600, 9_600, DecimationFilterId::BirdBandWithRumbleCut.wire_byte())
             .expect("clip");
         assert!(!clip.clip_container.is_empty());
+    }
+
+    #[test]
+    fn a_clip_carries_the_sensor_frames_of_its_span_only() {
+        let mut buffer = filled_buffer(50);
+        for device_sample_index in (0..48_000).step_by(12_000) {
+            buffer.record_sensor_frame(SensorFrameSample {
+                device_sample_index,
+                orientation_quaternion: [1.0, 0.0, 0.0, 0.0],
+                linear_acceleration_m_per_s2: [device_sample_index as f32 / 12_000.0, 0.0, 0.0],
+                pressure_hectopascal: None,
+            });
+        }
+        let clip = buffer
+            .encode_clip(10_000, 20_000, DecimationFilterId::BirdBandWithRumbleCut.wire_byte())
+            .expect("clip");
+        let carried: Vec<u64> = clip.sensor_frames.iter().map(|frame| frame.device_sample_index).collect();
+        assert_eq!(carried, vec![12_000, 24_000], "frames inside [10 000, 30 000) only");
     }
 }

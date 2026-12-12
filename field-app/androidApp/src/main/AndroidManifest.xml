@@ -11,6 +11,8 @@
          regional species check (approximate is enough). Never required. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Step detector: Walking vs Handling in the mesh motion state. Optional. -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Screen-locked chirp lab / session runs. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
