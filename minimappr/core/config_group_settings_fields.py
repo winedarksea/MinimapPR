@@ -138,6 +138,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "node_audio_overrides",
     ),
     "localization": (
+        "localization_skip_window_highpass_when_ingest_highpassed",
         "localization_far_field_default_range_m",
         "localization_far_field_max_range_m",
         "localization_max_range_m",
