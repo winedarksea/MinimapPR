@@ -97,6 +97,8 @@ struct CartesianCaseInput {
     curvature_evidence_timing_floor_seconds: f64,
     #[serde(default = "default_minimum_near_field_range_apertures")]
     minimum_near_field_range_apertures: f64,
+    #[serde(default)]
+    sensor_node_ids: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -179,6 +181,7 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
             curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
         },
+        sensor_node_ids: input.sensor_node_ids,
     };
     match solve_cartesian_tdoa(&request) {
         Ok(solve) => json!({

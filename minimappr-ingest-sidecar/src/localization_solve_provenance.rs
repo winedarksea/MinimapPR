@@ -216,6 +216,8 @@ pub(crate) fn localization_manifest_payload(
         )),
         pairs_coverage_excluded: pair_coverage_counts.map(|(excluded, _)| excluded as u32),
         pairs_coverage_downweighted: pair_coverage_counts.map(|(_, downweighted)| downweighted as u32),
+        // Only onset-cluster solves judge a range interval.
+        range_lower_bound_m: None,
         height_constraint: None,
     }
 }

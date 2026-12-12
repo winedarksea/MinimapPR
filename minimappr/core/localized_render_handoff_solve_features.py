@@ -18,7 +18,7 @@ from minimappr.core.localized_render_localization import (
     HandoffGatingOutcome,
     HandoffLocalizationEstimate,
 )
-from minimappr.models import NodeSpec
+from minimappr.models import RANGE_LOWER_BOUND_FEATURE_KEY, NodeSpec
 
 if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
@@ -49,6 +49,8 @@ def rust_render_features(
         rust_extra_features["rust_render_end_ns"] = int(payload.render_end_ns)
     if payload.fallback_reason is not None:
         rust_extra_features["rust_fallback_reason"] = payload.fallback_reason
+    if payload.localization_range_lower_bound_m is not None:
+        rust_extra_features[RANGE_LOWER_BOUND_FEATURE_KEY] = float(payload.localization_range_lower_bound_m)
     if geometry.rejected_reason is not None:
         rust_extra_features["localization_rejected_reason"] = geometry.rejected_reason
     elif gating.rejected_out_of_range:

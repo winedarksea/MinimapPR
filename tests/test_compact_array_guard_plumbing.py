@@ -100,6 +100,7 @@ def test_onset_cluster_refinement_passes_its_guard_to_the_solver(monkeypatch) ->
             interpolation_factor=4,
             far_field_default_range_m=50.0,
             compact_array_guard=CUSTOM_GUARD,
+            sensor_node_ids={"a": "n", "b": "n"},
         )
     assert captured["curvature_evidence_timing_floor_seconds"] == CUSTOM_GUARD.curvature_evidence_timing_floor_seconds
     assert captured["minimum_near_field_range_apertures"] == CUSTOM_GUARD.minimum_near_field_range_apertures

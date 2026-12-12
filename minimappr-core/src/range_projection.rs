@@ -58,6 +58,47 @@ pub fn confidence_cap_for_mode(mode: Option<&str>) -> Option<f32> {
     }
 }
 
+/// Mode for a well-observed bearing whose range is unobservable (mirror of
+/// Python `far_field_bearing_cone.far_field_bearing_mode`). One array's 3D
+/// far-field fix stays RANGE_ASYMPTOTIC, i.e. bearing_only like the 2D tier
+/// (owner decision 2026-12-11): promoted, it displayed as localized and fed
+/// the tracker a point 50 m along the ray. Several arrays still promote.
+pub fn far_field_bearing_mode(single_array: bool) -> &'static str {
+    if single_array {
+        RANGE_ASYMPTOTIC
+    } else {
+        RANGE_BEARING_PROJECTED
+    }
+}
+
+/// Cone radial std: at least this multiple of the solved (placeholder) range…
+pub const CONE_RADIAL_STD_RANGE_MULTIPLIER: f64 = 4.0;
+/// …and at least this many metres.
+pub const CONE_RADIAL_STD_FLOOR_M: f64 = 200.0;
+
+/// Loosest of 4x the placeholder range, the range prior's std and 200 m
+/// (mirror of Python `far_field_bearing_cone.bearing_cone_radial_std_m`).
+pub fn bearing_cone_radial_std_m(solved_range_m: f64, prior_radial_std_m: f64) -> f64 {
+    (solved_range_m * CONE_RADIAL_STD_RANGE_MULTIPLIER)
+        .max(prior_radial_std_m)
+        .max(CONE_RADIAL_STD_FLOOR_M)
+}
+
+/// True when every channel sits on one array: `None` (no membership) is one
+/// array, as in the band policy and `SolveChannelConstraints`.
+pub fn channels_span_single_array(channels: &[usize], array_index_by_channel: Option<&[usize]>) -> bool {
+    let Some(array_index_by_channel) = array_index_by_channel else {
+        return true;
+    };
+    let mut arrays = channels
+        .iter()
+        .map(|channel| array_index_by_channel.get(*channel).copied().unwrap_or(usize::MAX - *channel));
+    match arrays.next() {
+        Some(first) => arrays.all(|array| array == first),
+        None => true,
+    }
+}
+
 /// Amplitude/SNR-informed range prior (Phase 1c). Derives a projection distance
 /// from the received level via inverse-square spreading:
 ///
@@ -97,6 +138,24 @@ pub fn range_observability_cap_for_mode(mode: Option<&str>) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_array_far_field_bearing_is_asymptotic_and_networks_promote() {
+        assert_eq!(far_field_bearing_mode(true), RANGE_ASYMPTOTIC);
+        assert_eq!(far_field_bearing_mode(false), RANGE_BEARING_PROJECTED);
+        assert!(channels_span_single_array(&[0, 1, 2, 3], None));
+        assert!(channels_span_single_array(&[0, 1, 2, 3], Some(&[2, 2, 2, 2])));
+        assert!(!channels_span_single_array(&[0, 1, 4], Some(&[0, 0, 0, 0, 1])));
+        // A channel with no array entry is its own array.
+        assert!(!channels_span_single_array(&[0, 7], Some(&[0, 0])));
+    }
+
+    #[test]
+    fn cone_radial_std_takes_the_loosest_term() {
+        assert_eq!(bearing_cone_radial_std_m(10.0, 50.0), 200.0);
+        assert_eq!(bearing_cone_radial_std_m(100.0, 50.0), 400.0);
+        assert_eq!(bearing_cone_radial_std_m(10.0, 900.0), 900.0);
+    }
 
     #[test]
     fn amplitude_prior_inverse_square_table() {

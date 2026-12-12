@@ -419,6 +419,7 @@ class LocalizationEngine:
                 node_position_uncertainty=_node_position_uncertainty(
                     sensor_ids, sensor_node_ids, node_position_std_m
                 ),
+                sensor_node_ids=sensor_node_ids,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc

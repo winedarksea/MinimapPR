@@ -200,8 +200,8 @@ def test_subspace_compact_far_field_preserves_distant_estimate(localizer) -> Non
     assert estimated_range_m > 20.0
     assert result.range_observability is not None
     assert result.range_observability < 0.10
-    # Bearing well-determined → bearing_projected instead of plain asymptotic
-    assert result.range_projection_mode == "range_bearing_projected"
+    # One array's far-field bearing stays range_asymptotic (bearing_only).
+    assert result.range_projection_mode == "range_asymptotic"
 
 
 @pytest.mark.parametrize("algorithm_name", ["music", "esprit"])
@@ -238,4 +238,4 @@ def test_subspace_far_field_bearing_on_shipped_front_end(algorithm_name: str) ->
     offset_m = np.asarray(result.position_m) - centroid_m
     assert float(np.dot(offset_m / np.linalg.norm(offset_m), source_direction)) > 0.99
     assert 20.0 < float(np.linalg.norm(offset_m)) <= settings.localization_far_field_max_range_m * 1.001
-    assert result.range_projection_mode == "range_bearing_projected"
+    assert result.range_projection_mode == "range_asymptotic"

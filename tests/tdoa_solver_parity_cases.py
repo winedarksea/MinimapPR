@@ -92,6 +92,10 @@ def _cartesian_case(
         "reference_sensor": reference,
         "reference_tdoa_s": reference_tdoa_s,
     }
+    if len(set(_node_ids(sensor_positions).values())) > 1:
+        # Multi-node layouts state their membership; single-array cases leave it
+        # out (None = one array), pinning both forms of the argument.
+        case["sensor_node_ids"] = _node_ids(sensor_positions)
     case.update(extra)
     return case
 
@@ -125,6 +129,11 @@ def _scaled_tetra(node: str, origin: tuple[float, float, float], scale: float) -
         f"{node}:ch{index}": [origin[axis] + scale * offset[axis] for axis in range(3)]
         for index, offset in enumerate(SIRITH_TETRA_OFFSETS_M)
     }
+
+
+def _node_ids(sensor_positions: dict[str, list[float]]) -> dict[str, str]:
+    """``node:chN`` sensors share their node; a bare id is its own node."""
+    return {sensor_id: sensor_id.split(":")[0] for sensor_id in sensor_positions}
 
 
 def build_cases() -> list[dict]:
@@ -328,6 +337,7 @@ def run_python_case(case: dict) -> dict:
             "minimum_near_field_range_apertures", DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
         ),
         bearing_observed_obs_floor=case.get("bearing_observed_obs_floor", BEARING_OBSERVED_OBS_FACTOR_FLOOR),
+        sensor_node_ids=case.get("sensor_node_ids"),
     )
     return {
         "position_m": np.asarray(solve.position_m).tolist(),

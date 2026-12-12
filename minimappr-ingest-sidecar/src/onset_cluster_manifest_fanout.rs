@@ -257,6 +257,7 @@ fn cluster_localization_payload(
         // Onset-cluster windows do not apply the joint-coverage rule yet.
         pairs_coverage_excluded: None,
         pairs_coverage_downweighted: None,
+        range_lower_bound_m: cluster.range_lower_bound_m.and_then(finite_f32),
         height_constraint: None,
     }
 }

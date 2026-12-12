@@ -83,7 +83,8 @@ def test_single_tetra_gives_a_bearing_with_unobservable_range() -> None:
     direction = np.asarray(primary.position_m) / np.linalg.norm(primary.position_m)
     truth = np.asarray(scenario.calls[0].position_m) / np.linalg.norm(scenario.calls[0].position_m)
     assert np.degrees(np.arccos(np.clip(direction @ truth, -1, 1))) < 10.0
-    assert primary.range_projection_mode == "range_bearing_projected"
+    # One array's far-field bearing is range_asymptotic (bearing_only) since C7.
+    assert primary.range_projection_mode == "range_asymptotic"
 
 
 def test_overlapping_species_give_two_clusters_at_their_own_positions() -> None:

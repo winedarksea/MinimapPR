@@ -174,6 +174,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "association_distance_m": float,
     "association_max_gate_m": float,
     "association_chi2_gate": float,
+    "association_gate_scales_with_covariance_enabled": bool,
     "kalman_process_noise": float,
     "kalman_measurement_noise": float,
     "track_stale_seconds": float,
@@ -279,6 +280,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     # The enable flag itself was oddly absent while every tuning knob below was
     # PATCHable; a 2-node site could tune bearing fusion but never turn it on.
     "multi_node_bearing_fusion_enabled": bool,
+    "localization_bearing_cone_far_field_envelope_enabled": bool,
     "multi_node_bearing_window_seconds": float,
     "multi_node_bearing_min_separation_deg": float,
     "multi_node_bearing_ttl_seconds": float,

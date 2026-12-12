@@ -145,6 +145,7 @@ from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistr
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
 from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
+from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
     LEGACY_PRIOR_PROJECTED,
     RANGE_ASYMPTOTIC,
@@ -2647,6 +2648,13 @@ class FusionNode:
             if pos.size == 3 and cen.size == 3 and np.all(np.isfinite(pos)) and np.all(np.isfinite(cen)):
                 range_m = float(np.linalg.norm(pos - cen))
         if normalize_range_mode(range_projection_mode) in UNOBSERVABLE_RANGE_MODES:
+            if cfg.localization_bearing_cone_far_field_envelope_enabled and range_m > 0.0:
+                covariance_m2 = covariance_with_radial_std_at_least(
+                    covariance_m2,
+                    position_m=position_m,
+                    centroid_m=contributing_centroid_m,
+                    radial_std_m=float(cfg.localization_far_field_max_range_m),
+                )
             range_m = max(range_m, float(cfg.localization_far_field_max_range_m))
         capped, range_capped = clamp_covariance_eigenvalues_range_proportional(
             covariance_m2,
@@ -2690,8 +2698,9 @@ class FusionNode:
             and branch.localization_range_observability < 0.10
         )
         # Only unobservable-range single-node cones benefit; a refined range is left
-        # alone unless its observability is low (marginal range).
-        if not (mode == RANGE_BEARING_PROJECTED or (mode == RANGE_REFINED and obs_low)):
+        # alone unless its observability is low (marginal range). One array's
+        # far-field bearing is range_asymptotic since the bearing_only demotion.
+        if not (mode in {RANGE_BEARING_PROJECTED, RANGE_ASYMPTOTIC} or (mode == RANGE_REFINED and obs_low)):
             return branch
 
         position = np.asarray(branch.localization_position_m, dtype=np.float64)
@@ -2801,9 +2810,10 @@ class FusionNode:
             localization_position_covariance_m2=fused_cov,
             localization_range_observability=observability,
             localization_range_projection_mode=RANGE_REFINED,
-            localization_confidence=min(
-                0.95, max(float(branch.localization_confidence), result.confidence)
-            ),
+            # The fused confidence already weighs every cone's confidence
+            # (noisy-OR) by how well the rays agree; max() with this cone hid a
+            # disagreement-lowered value from everything downstream.
+            localization_confidence=min(0.95, float(result.confidence)),
             localization_method="multi_node_bearing_triangulation",
         )
 

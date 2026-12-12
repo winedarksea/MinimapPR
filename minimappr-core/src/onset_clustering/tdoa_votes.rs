@@ -25,6 +25,9 @@ pub const EMPTY_FRAME_WEIGHT: f64 = 1.0;
 pub struct ClusterGeometry<'window> {
     pub frames: &'window BTreeMap<usize, OnsetFrame>,
     pub sensor_positions: &'window BTreeMap<String, Point3>,
+    /// Sensor id -> node id for every sensor in the window; decides single
+    /// array (bearing_only) vs network (bearing_projected) far-field fixes.
+    pub sensor_node_ids: &'window BTreeMap<String, String>,
     pub sound_speed_mps: f64,
 }
 

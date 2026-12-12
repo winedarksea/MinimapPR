@@ -8,7 +8,8 @@ use crate::{
     },
     localization_band_policy::{ChannelPairFrontEnds, LocalizationBandPolicy, PairFrontEnd},
     range_projection::{
-        confidence_cap_for_mode, range_observability_cap_for_mode, RANGE_ASYMPTOTIC,
+        bearing_cone_radial_std_m, channels_span_single_array, confidence_cap_for_mode,
+        far_field_bearing_mode, range_observability_cap_for_mode, RANGE_ASYMPTOTIC,
         RANGE_BEARING_PROJECTED, RANGE_BOUNDARY, RANGE_REFINED,
     },
 };
@@ -226,6 +227,10 @@ struct LocalizationCandidate {
     position_covariance_m2: [[f32; 3]; 3],
     range_observability: Option<f32>,
     range_projection_mode: Option<&'static str>,
+    /// Far-field cone covariance (tight laterally, wide radially) around a
+    /// well-observed bearing: its tiny range observability must not scale
+    /// the bearing's confidence down (Python `bearing_cone_applied`).
+    bearing_cone_covariance: bool,
     is_boundary_clamped: bool,
     timing_resolution_seconds: f32,
     residual_rms_seconds: f32,
@@ -441,6 +446,7 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
         sample_rate_hz,
         sound_speed_mps,
         config,
+        channels_span_single_array(&ordered_channels, constraints.array_index_by_channel),
     );
     let near_field_candidate = match (initial_near_field_candidate, far_field_candidate) {
         (Some(near), Some(far))
@@ -554,7 +560,7 @@ fn candidate_confidence_and_observability(
     // bearing-projected result has an intentionally huge radial eigenvalue, so its
     // range_observability is artificially tiny and must NOT penalise the
     // well-observed bearing. Every other mode still attenuates by observability.
-    let mut confidence = if mode == Some(RANGE_BEARING_PROJECTED) {
+    let mut confidence = if candidate.bearing_cone_covariance {
         base_confidence
     } else {
         base_confidence
@@ -1023,6 +1029,7 @@ fn near_field_candidate(
         } else {
             RANGE_REFINED
         }),
+        bearing_cone_covariance: false,
         is_boundary_clamped: boundary_clamped,
         timing_resolution_seconds,
         residual_rms_seconds,
@@ -1031,6 +1038,9 @@ fn near_field_candidate(
     })
 }
 
+/// `single_array`: every active channel is on one array, whose far-field
+/// bearing stays RANGE_ASYMPTOTIC (`range_projection::far_field_bearing_mode`).
+#[allow(clippy::too_many_arguments)]
 fn far_field_candidate(
     active_channels: &[usize],
     reference_channel: usize,
@@ -1039,6 +1049,7 @@ fn far_field_candidate(
     sample_rate_hz: u32,
     sound_speed_mps: f32,
     config: SrpPhatConfig,
+    single_array: bool,
 ) -> Option<LocalizationCandidate> {
     let (direction, direction_fit_residual) = pairwise_far_field_direction(
         active_channels,
@@ -1065,27 +1076,27 @@ fn far_field_candidate(
     let radial_std_m = range_estimate.radial_std_m.max(lateral_std_m);
     // Replace the hard aperture gate (aperture <= 0.35 → RANGE_ASYMPTOTIC) with a
     // bearing-quality check. When the range axis is unobservable but the direction
-    // fit is tight (residual < 0.5), emit RANGE_BEARING_PROJECTED so the Python
-    // fusion node can keep high confidence for the bearing while honestly marking
-    // range as uncertain. Cone radial (range) std = loosest of 4× solved range, the
+    // fit is tight (residual < 0.5), give it the bearing cone covariance and,
+    // for a multi-array solve, RANGE_BEARING_PROJECTED (one array stays
+    // RANGE_ASYMPTOTIC, i.e. bearing_only). Cone radial (range) std = loosest of 4× solved range, the
     // amplitude-prior radial std (std_factor × prior_range, when supplied), and a
     // 200 m floor. Mirrors cartesian_tdoa.py's cone construction (Phase 1c).
+    // Without an amplitude prior the projection distance stands in, as in
+    // Python (`far_field_prior_radial_std_m` falls back to the initial range).
     let prior_radial_std_m = config
         .range_prior_std_m
-        .unwrap_or(config.range_prior_m.unwrap_or(0.0));
-    let (range_projection_mode, cone_radial_std_m) =
-        if range_estimate.range_projection_mode == RANGE_ASYMPTOTIC {
-            if direction_fit_residual < 0.5 {
-                let r = (range_estimate.radius_m * 4.0)
-                    .max(prior_radial_std_m)
-                    .max(200.0);
-                (RANGE_BEARING_PROJECTED, r)
-            } else {
-                (RANGE_ASYMPTOTIC, radial_std_m)
-            }
-        } else {
-            (range_estimate.range_projection_mode, radial_std_m)
-        };
+        .unwrap_or(config.range_prior_m.unwrap_or(config.far_field_default_range_m));
+    let bearing_cone_covariance =
+        range_estimate.range_projection_mode == RANGE_ASYMPTOTIC && direction_fit_residual < 0.5;
+    let (range_projection_mode, cone_radial_std_m) = if bearing_cone_covariance {
+        // One array's far-field bearing stays asymptotic (bearing_only).
+        let r = bearing_cone_radial_std_m(f64::from(range_estimate.radius_m), f64::from(prior_radial_std_m));
+        (far_field_bearing_mode(single_array), r as f32)
+    } else if range_estimate.range_projection_mode == RANGE_ASYMPTOTIC {
+        (RANGE_ASYMPTOTIC, radial_std_m)
+    } else {
+        (range_estimate.range_projection_mode, radial_std_m)
+    };
     let timing_resolution_seconds =
         1.0 / (sample_rate_hz.max(1) as f32 * config.interp_factor.max(1) as f32);
     Some(LocalizationCandidate {
@@ -1094,6 +1105,7 @@ fn far_field_candidate(
         position_covariance_m2: directional_covariance(direction, lateral_std_m, cone_radial_std_m),
         range_observability: Some(range_estimate.range_observability),
         range_projection_mode: Some(range_projection_mode),
+        bearing_cone_covariance,
         is_boundary_clamped: false,
         timing_resolution_seconds,
         residual_rms_seconds: range_estimate.residual_rms_seconds,
@@ -2031,6 +2043,7 @@ mod tests {
             48_000,
             343.2,
             config,
+            true,
         );
         let recovered_position_m = evaluation
             .localization
@@ -2049,9 +2062,10 @@ mod tests {
         assert!(dot(normalize_or_zero(recovered_offset_m), expected_direction) > 0.8);
         assert!(evaluation.localization.position_covariance_m2.is_some());
         assert!(evaluation.localization.range_observability.is_some());
+        // One array: the far-field bearing stays range_asymptotic (bearing_only).
         assert_eq!(
             evaluation.localization.range_projection_mode.as_deref(),
-            Some("range_bearing_projected")
+            Some("range_asymptotic")
         );
     }
 
@@ -2132,6 +2146,7 @@ mod tests {
             48_000,
             343.2,
             config,
+            true,
         );
 
         let recovered_position_m = evaluation
@@ -2157,7 +2172,7 @@ mod tests {
     }
 
     #[test]
-    fn tetrahedral_solver_far_edge_source_reports_bearing_projected() {
+    fn tetrahedral_solver_far_edge_source_reports_bearing_only() {
         let mics = [
             [0.0, 0.0, 0.0],
             [0.05, 0.0, 0.0],
@@ -2227,6 +2242,7 @@ mod tests {
             48_000,
             343.2,
             config,
+            true,
         );
 
         let recovered_position_m = evaluation
@@ -2240,14 +2256,13 @@ mod tests {
         // The bearing must stay accurate even though the range is unobservable.
         assert!(dot(recovered_direction, expected_direction) > 0.95);
         // At ~4.6 m a 5 cm array cannot resolve range — wavefront curvature across
-        // the aperture is sub-sample. The honest, high-quality result is therefore
-        // a bearing projected along the ray with explicit range uncertainty
-        // (range_bearing_projected), never range_asymptotic and never a falsely
-        // precise near-field range.
+        // the aperture is sub-sample. One array's honest result is a bearing with
+        // the range declared unobservable (range_asymptotic, bearing_only; owner
+        // decision 2026-12-11), never a falsely precise near-field range.
         assert_eq!(
             evaluation.localization.range_projection_mode.as_deref(),
-            Some("range_bearing_projected"),
-            "expected range_bearing_projected, got mode={:?} recovered={:?} near={:?} far={:?}",
+            Some("range_asymptotic"),
+            "expected range_asymptotic, got mode={:?} recovered={:?} near={:?} far={:?}",
             evaluation.localization.range_projection_mode,
             recovered_position_m,
             near_candidate,
@@ -2258,22 +2273,30 @@ mod tests {
             "expected low range observability, got {:?}",
             evaluation.localization.range_observability,
         );
-        // Confidence-parity contract: a bearing-projected result must NOT be
-        // penalised by the ×range_observability.clamp(0.35, 1.0) multiplier (that
-        // would floor it near 0.35 despite a well-observed bearing). Instead it is
-        // capped at BEARING_PROJECTED_CONFIDENCE_CAP (0.85), mirroring the Python
-        // `obs_factor = 1.0` branch. With a tight bearing the confidence should
-        // comfortably exceed the 0.35 floor the old multiplier would have imposed.
+        // The bearing cone keeps its tiny range observability from scaling the
+        // bearing's confidence (no ×clamp(0.35, 1.0) multiplier), so a tight
+        // bearing rides the 2D tier's 0.20 cap rather than falling below it.
         assert!(
-            evaluation.localization.confidence > 0.35,
-            "bearing-projected confidence should not be floored by observability, got {}",
+            (evaluation.localization.confidence - 0.20).abs() < 1e-6,
+            "single-array bearing confidence should sit at the 0.20 cap, got {}",
             evaluation.localization.confidence,
         );
-        assert!(
-            evaluation.localization.confidence <= 0.85 + 1e-6,
-            "bearing-projected confidence must be capped at 0.85, got {}",
-            evaluation.localization.confidence,
-        );
+        // The same channels as a multi-array solve still promote, with the same cone.
+        let single_array_far = far_candidate.expect("far-field candidate");
+        assert!(single_array_far.bearing_cone_covariance);
+        let network_far = far_field_candidate(
+            &[0, 1, 2, 3],
+            reference_channel,
+            &measured_tdoa,
+            &mics,
+            48_000,
+            343.2,
+            config,
+            false,
+        )
+        .expect("far-field candidate");
+        assert_eq!(network_far.range_projection_mode, Some(RANGE_BEARING_PROJECTED));
+        assert_eq!(network_far.position_covariance_m2, single_array_far.position_covariance_m2);
     }
 
     #[test]
@@ -2286,6 +2309,7 @@ mod tests {
             position_covariance_m2: [[9.0, 0.0, 0.0], [0.0, 9.0, 0.0], [0.0, 0.0, 9.0]],
             range_observability: Some(0.9),
             range_projection_mode: Some("range_refined"),
+            bearing_cone_covariance: false,
             is_boundary_clamped: false,
             timing_resolution_seconds: 1.0e-5,
             residual_rms_seconds: 0.0,
@@ -2314,6 +2338,7 @@ mod tests {
         // multiplier is skipped, so confidence rides the 0.85 cap, NOT ~0.35.
         let bearing = LocalizationCandidate {
             range_projection_mode: Some("range_bearing_projected"),
+            bearing_cone_covariance: true,
             range_observability: Some(0.05),
             ..base
         };
@@ -2347,6 +2372,7 @@ mod tests {
             position_covariance_m2: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             range_observability: Some(0.25),
             range_projection_mode: Some("range_boundary"),
+            bearing_cone_covariance: false,
             is_boundary_clamped: true,
             timing_resolution_seconds: 1.0e-5,
             residual_rms_seconds: 1.0,
@@ -2363,6 +2389,7 @@ mod tests {
             position_covariance_m2: [[4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0]],
             range_observability: Some(0.05),
             range_projection_mode: Some("range_asymptotic"),
+            bearing_cone_covariance: false,
             is_boundary_clamped: false,
             timing_resolution_seconds: 1.0e-5,
             residual_rms_seconds: 0.4,
