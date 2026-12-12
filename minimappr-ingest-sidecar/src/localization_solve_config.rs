@@ -45,6 +45,11 @@ pub struct LocalizationSolveConfig {
     pub localization_clock_unknown_uncertainty_seconds: f64,
     pub localization_timestamp_step_threshold_seconds: f64,
     pub localization_timestamp_step_recovery_holdoff_seconds: f64,
+    /// C3: weight cross-node SRP pairs by their clocks' inverse variance
+    /// (`dsp_solve_clock_pair_weights.rs`), and keep a node whose timeline
+    /// residual is over the hard limit in the solve at that weight instead of
+    /// dropping its cross-node pairs. Off = equal weights and the drop.
+    pub localization_clock_pair_weighting_enabled: bool,
     /// Re-anchor a node's buffer timeline on a confirmed timestamp step
     /// (`minimappr_core::timeline_discipline`); off keeps the pre-2026-11-25
     /// behaviour (residual stays, the hard-limit gate drops the node's pairs).
@@ -123,6 +128,7 @@ impl Default for LocalizationSolveConfig {
             localization_clock_unknown_uncertainty_seconds: 0.005,
             localization_timestamp_step_threshold_seconds: 0.002,
             localization_timestamp_step_recovery_holdoff_seconds: 30.0,
+            localization_clock_pair_weighting_enabled: false,
             localization_timeline_step_reanchor_enabled: true,
             localization_timestamp_step_confirm_frames: 3,
             localization_late_frame_reanchor_stale_seconds:
@@ -238,6 +244,14 @@ pub struct LocalizationSolveArgs {
         default_value_t = 30.0
     )]
     localization_timestamp_step_recovery_holdoff_seconds: f64,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    localization_clock_pair_weighting_enabled: bool,
 
     #[arg(
         long,
@@ -412,6 +426,8 @@ impl LocalizationSolveArgs {
                 .localization_timestamp_step_threshold_seconds,
             localization_timestamp_step_recovery_holdoff_seconds: self
                 .localization_timestamp_step_recovery_holdoff_seconds,
+            localization_clock_pair_weighting_enabled: self
+                .localization_clock_pair_weighting_enabled,
             localization_timeline_step_reanchor_enabled: self
                 .localization_timeline_step_reanchor_enabled,
             localization_timestamp_step_confirm_frames: self

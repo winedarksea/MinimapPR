@@ -1985,6 +1985,9 @@ class Settings:
     localization_timestamp_step_recovery_holdoff_seconds: float = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS
     )
+    localization_clock_pair_weighting_enabled: bool = (
+        overhaul_defaults.DEFAULT_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED
+    )
     localization_timeline_step_reanchor_enabled: bool = (
         overhaul_defaults.DEFAULT_LOCALIZATION_TIMELINE_STEP_REANCHOR_ENABLED
     )
@@ -3990,6 +3993,10 @@ class Settings:
             localization_timestamp_step_recovery_holdoff_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS",
                 overhaul_defaults.DEFAULT_LOCALIZATION_TIMESTAMP_STEP_RECOVERY_HOLDOFF_SECONDS,
+            ),
+            localization_clock_pair_weighting_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED",
+                overhaul_defaults.DEFAULT_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED,
             ),
             localization_timeline_step_reanchor_enabled=_env_bool(
                 "MINIMAPPR_LOCALIZATION_TIMELINE_STEP_REANCHOR_ENABLED",

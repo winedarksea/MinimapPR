@@ -34,8 +34,9 @@ earlier packets already carried.
 ``BufferTimelineDiscipline`` adds what the sidecar's node clock tracker does
 around the decision (step detection between consecutive frames, the windowed
 residual, the rate fitter) for one Python ``SensorStreamBuffer``, in the
-sidecar's order (``dsp_node_timeline_rate.rs``). Python has no step penalty or
-residual gate; the windowed residual feeds the node's timing uncertainty
+sidecar's order (``dsp_node_timeline_rate.rs``), and feeds the buffer's
+step penalty and residual gate (``core/node_clock_trust.py``, C3). The windowed
+residual and the penalty feed the node's timing uncertainty
 (``pair_timing_uncertainty.py``).
 """
 
@@ -48,6 +49,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from minimappr.core.node_clock_trust import BufferClockTrust, ClockTrustPolicy, ClockTrustState
 from minimappr.core.sample_timeline_mapping import SampleTimelineMapping, elapsed_ns_for_sample_delta
 from minimappr.core.timeline_rate_fit import TimelineRateFitOutcomeKind, TimelineRateFitPolicy, TimelineRateFitter
 
@@ -73,6 +75,8 @@ class TimelineDisciplinePolicy:
     residual_percentile: float
     # ``None``: no rate fit, the timeline keeps the nominal rate (plan 4F).
     rate_fit: TimelineRateFitPolicy | None = None
+    # ``None``: no step penalty or residual gate (bare discipline tests).
+    clock_trust: ClockTrustPolicy | None = None
 
     @classmethod
     def from_settings(cls, settings: Any) -> "TimelineDisciplinePolicy":
@@ -80,6 +84,7 @@ class TimelineDisciplinePolicy:
         rate_fit_enabled = bool(settings.localization_timeline_rate_fit_enabled)
         return cls(
             rate_fit=TimelineRateFitPolicy() if rate_fit_enabled else None,
+            clock_trust=ClockTrustPolicy.from_settings(settings),
             step_reanchor_enabled=bool(settings.localization_timeline_step_reanchor_enabled),
             step_threshold_ns=_seconds_to_ns(settings.localization_timestamp_step_threshold_seconds),
             step_confirm_frames=max(1, int(settings.localization_timestamp_step_confirm_frames)),
@@ -207,29 +212,50 @@ class BufferTimelineDiscipline:
     _rate_fitter: TimelineRateFitter | None = field(init=False)
     _previous_point: tuple[int, int] | None = None
     _recent_residuals_ns: deque[int] = field(init=False)
+    _clock_trust: ClockTrustState | None = field(init=False)
+    # Off packet time (receipt-time placement), a held step penalty is not
+    # reported, as the sidecar's assessment ignores it for such a node.
+    _on_packet_time: bool = True
 
     def __post_init__(self) -> None:
         self._discipline = TimelineDiscipline(self.policy)
+        self._clock_trust = (
+            ClockTrustState(self.policy.clock_trust, self.sample_rate_hz) if self.policy.clock_trust is not None else None
+        )
         self._rate_fitter = (
             TimelineRateFitter(self.policy.rate_fit, self.sample_rate_hz) if self.policy.rate_fit is not None else None
         )
         self._recent_residuals_ns = deque(maxlen=self.policy.residual_window_frames)
 
-    def reset(self) -> None:
+    def reset(self, *, on_packet_time: bool = True) -> None:
         """Nothing measured so far applies (fresh anchor, or receipt-time audio).
-        A rate already applied to the buffer stays: it is the crystal's."""
+        A rate already applied to the buffer stays: it is the crystal's, as
+        is a step penalty: the clock it covers has not been shown good yet.
+        ``on_packet_time=False`` (receipt-time audio) keeps the last packet-time
+        frame, so a step across the receipt-time gap is still detected when
+        packet time returns: the sidecar's step detector outlives such a gap."""
+        self._on_packet_time = on_packet_time
         self._discipline.cancel_pending_step()
-        self._previous_point = None
+        if on_packet_time:
+            self._previous_point = None
         self._recent_residuals_ns.clear()
+        if self._clock_trust is not None:
+            self._clock_trust.forget_residual()
         self._reset_rate_fitter()
 
-    def restart(self, *, anchor_sample_index: int | None, anchor_time_ns: int) -> None:
+    def restart(self, *, anchor_sample_index: int | None, anchor_time_ns: int, on_packet_time: bool = True) -> None:
         """A fresh anchor: reset, then record the anchor frame itself (residual
         0) so a step on the very next frame is seen, as the sidecar's detector
-        sees every frame. ``None``: the anchor has no sample index or is off
-        packet time."""
-        self.reset()
-        if anchor_sample_index is not None:
+        sees every frame. Nothing is recorded when the anchor has no sample index
+        or is off packet time (``on_packet_time=False``). A previous frame's step against the new anchor raises the
+        step penalty first, as the sidecar's detector (which outlives a buffer
+        re-anchor) sees it."""
+        if on_packet_time and anchor_sample_index is not None and self._clock_trust is not None:
+            detected_step_ns = self._step_from_previous_frame_ns(anchor_sample_index, anchor_time_ns)
+            if detected_step_ns is not None:
+                self._clock_trust.raise_step_penalty(detected_step_ns)
+        self.reset(on_packet_time=on_packet_time)
+        if on_packet_time and anchor_sample_index is not None:
             self.observe_frame(
                 timeline=SampleTimelineMapping(anchor_time_ns, anchor_sample_index, self.sample_rate_hz),
                 start_sample_index=anchor_sample_index,
@@ -265,19 +291,39 @@ class BufferTimelineDiscipline:
     def windowed_residual_ns(self) -> int | None:
         return residual_at_percentile(self._recent_residuals_ns, self.policy.residual_percentile)
 
+    @property
+    def clock_trust(self) -> BufferClockTrust:
+        """The windowed residual, step penalty and residual gate (no penalty
+        and an open gate without a clock trust policy)."""
+        trust = self._clock_trust
+        windowed_residual_ns = self.windowed_residual_ns
+        return BufferClockTrust(
+            step_penalty_seconds=None if trust is None or not self._on_packet_time else trust.step_penalty_seconds,
+            timeline_residual_over_hard_limit=trust is not None and trust.residual_over_hard_limit,
+            windowed_timeline_residual_seconds=(
+                None if windowed_residual_ns is None else windowed_residual_ns / NANOSECONDS_PER_SECOND
+            ),
+        )
+
+    def _step_from_previous_frame_ns(self, start_sample_index: int, packet_timestamp_ns: int) -> int | None:
+        if self._previous_point is None:
+            return None
+        previous_sample_index, previous_timestamp_ns = self._previous_point
+        step_ns = (packet_timestamp_ns - previous_timestamp_ns) - nominal_elapsed_ns(
+            start_sample_index - previous_sample_index, self.sample_rate_hz
+        )
+        return step_ns if abs(step_ns) > self.policy.step_threshold_ns else None
+
     def observe_frame(
         self, *, timeline: SampleTimelineMapping, start_sample_index: int, packet_timestamp_ns: int
     ) -> BufferTimelineUpdate:
         """One frame against the buffer's current ``timeline``."""
-        detected_step_ns: int | None = None
-        if self._previous_point is not None:
-            previous_sample_index, previous_timestamp_ns = self._previous_point
-            step_ns = (packet_timestamp_ns - previous_timestamp_ns) - nominal_elapsed_ns(
-                start_sample_index - previous_sample_index, self.sample_rate_hz
-            )
-            if abs(step_ns) > self.policy.step_threshold_ns:
-                detected_step_ns = step_ns
+        self._on_packet_time = True
+        detected_step_ns = self._step_from_previous_frame_ns(start_sample_index, packet_timestamp_ns)
         self._previous_point = (start_sample_index, packet_timestamp_ns)
+        trust = self._clock_trust
+        if trust is not None and detected_step_ns is not None:
+            trust.raise_step_penalty(detected_step_ns)
         if detected_step_ns is not None and not self.policy.step_reanchor_enabled:
             # Nothing will confirm or size this step: no fitted span may straddle it.
             self._reset_rate_fitter()
@@ -290,10 +336,13 @@ class BufferTimelineDiscipline:
             # Residuals recorded before the step were on the old clock, and no
             # fitted span may straddle the jump.
             self._recent_residuals_ns.clear()
+            if trust is not None:
+                trust.forget_residual()
             self._reset_rate_fitter()
             timeline = replace(timeline, origin_time_ns=timeline.origin_time_ns + step_correction.origin_shift_ns)
             corrections.append(step_correction)
         self._recent_residuals_ns.append(packet_timestamp_ns - timeline.time_at_sample_index_ns(start_sample_index))
+        self._reevaluate_residual_gate()
 
         rate_fitted = False
         outcome = self._rate_fitter.observe_frame(start_sample_index, packet_timestamp_ns) if self._rate_fitter else None
@@ -315,12 +364,21 @@ class BufferTimelineDiscipline:
             self._shift_recorded_residuals(slew_correction.origin_shift_ns)
             timeline = replace(timeline, origin_time_ns=timeline.origin_time_ns + slew_correction.origin_shift_ns)
             corrections.append(slew_correction)
+        if trust is not None:
+            trust.advance_step_recovery(
+                packet_timestamp_ns - timeline.time_at_sample_index_ns(start_sample_index), start_sample_index
+            )
         return BufferTimelineUpdate(timeline=timeline, corrections=tuple(corrections), rate_fitted=rate_fitted)
 
     def _shift_recorded_residuals(self, origin_shift_ns: int) -> None:
         shifted = [recorded - origin_shift_ns for recorded in self._recent_residuals_ns]
         self._recent_residuals_ns.clear()
         self._recent_residuals_ns.extend(shifted)
+        self._reevaluate_residual_gate()
+
+    def _reevaluate_residual_gate(self) -> None:
+        if self._clock_trust is not None:
+            self._clock_trust.reevaluate_residual(self.windowed_residual_ns)
 
     def _reset_rate_fitter(self) -> None:
         if self._rate_fitter is not None:

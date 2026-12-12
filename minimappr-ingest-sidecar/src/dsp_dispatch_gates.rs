@@ -661,6 +661,7 @@ impl DspWorker {
                 span,
                 template,
                 deferred_classifier_render,
+                &self.node_clock_quality,
             );
         }
         Some(payload)
