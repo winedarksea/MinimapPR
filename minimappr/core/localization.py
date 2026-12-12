@@ -205,9 +205,14 @@ def gcc_phat(
     if positive_peak_only and lobe_probe is not None:
         window = np.concatenate((circular_correlation[-max_shift:], circular_correlation[: max_shift + 1]))
         most_positive = float(np.max(window))
-        lobe_probe.negative_to_positive_peak_ratio = (
-            max(float(-np.min(window)), 0.0) / most_positive if most_positive > 0.0 else math.inf
-        )
+        most_negative = float(np.min(window))
+        if most_positive > 0.0:
+            lobe_probe.negative_to_positive_peak_ratio = max(-most_negative, 0.0) / most_positive
+        elif most_negative < 0.0:
+            lobe_probe.negative_to_positive_peak_ratio = math.inf
+        else:
+            # An all-zero window (a dead or silent channel) has no lobes: not decisive.
+            lobe_probe.negative_to_positive_peak_ratio = math.nan
     peak_index = int(np.argmax(magnitudes))
     fractional_peak_offset = 0.0
     if 0 < peak_index < magnitudes.size - 1:

@@ -51,12 +51,12 @@ class StubPinnedBuffer:
     def unpin(self, session_id: str) -> None:
         self.unpinned.append(session_id)
 
-    async def extract_range(self, sensor_ids, start_ns, end_ns):
+    async def extract_range_with_coverage(self, sensor_ids, start_ns, end_ns):
         self.extract_calls.append((tuple(sensor_ids), start_ns, end_ns))
         sample_count = int((end_ns - start_ns) * SAMPLE_RATE_HZ // NS_PER_SECOND)
         tone = np.sin(2.0 * np.pi * 440.0 * np.arange(sample_count) / SAMPLE_RATE_HZ).astype(np.float32)
         channels = np.stack([tone * self.amplitude_by_sensor.get(sensor_id, 0.1) for sensor_id in sensor_ids])
-        return channels.astype(np.float32), SAMPLE_RATE_HZ, {}
+        return channels.astype(np.float32), SAMPLE_RATE_HZ, {}, np.ones(channels.shape, dtype=np.bool_)
 
 
 class StubSpeechToTextEngine:

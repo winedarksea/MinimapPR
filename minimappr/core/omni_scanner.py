@@ -28,6 +28,7 @@ from minimappr.core.classifier_high_band_reference import (
     UnsteeredBandSplitRenderConfig,
     render_unsteered_band_split,
 )
+from minimappr.core.listener_gap_concealment import conceal_listener_gaps
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGate, OmniScanNoiseFloorGateConfig
 from minimappr.models import ClassificationResult, NodeSpec
@@ -46,6 +47,10 @@ class OmniScanResult:
     end_time_ns: int
     classification: ClassificationResult
     rms: float
+    # ``audio`` with lost packets concealed like the sidecar's listenable
+    # windows, for playback and snippets. ``audio`` itself (what was classified)
+    # keeps the zero fill. The same array as ``audio`` when the window had no gap.
+    listening_audio: np.ndarray | None = None
 
 
 ScanSink = Callable[[OmniScanResult], Awaitable[None]]
@@ -136,6 +141,7 @@ class ContinuousOmniScanner:
         self._high_band_reference_skipped_no_geometry = 0
         self._scans_admitted_noise_floor_relative = 0
         self._last_noise_floor_peak_excess_db: float | None = None
+        self._scans_listening_concealed = 0
 
     # ------------------------------------------------------------------ #
     # Lifecycle
@@ -221,13 +227,13 @@ class ContinuousOmniScanner:
             # Counted: an unplaced node (e.g. GPS dropout) is otherwise invisible here.
             self._scans_skipped_node_position_missing += 1
             return
-        window = await self._buffer.get_recent_window_for_sensors(
+        window = await self._buffer.get_recent_window_with_coverage_for_sensors(
             sensor_ids, self._window_seconds
         )
         if window is None:
             self._scans_skipped_no_audio += 1
             return
-        aligned, sample_rate_hz, end_time_ns = window
+        aligned, coverage, sample_rate_hz, end_time_ns = window
         # A ~15 s multi-channel window: per-channel RMS, stack, mean and RMS all
         # run in worker threads. ``aligned`` holds buffer copies the loop never
         # touches again, so handing them to a thread is race-free.
@@ -254,6 +260,9 @@ class ContinuousOmniScanner:
         classification = await asyncio.to_thread(
             self._classifier.classify, audio, sample_rate_hz
         )
+        listening_audio = await self._listening_audio(
+            aligned, coverage, sensor_id, common_sample_count, sample_rate_hz, audio
+        )
         self._scans_completed += 1
         self._last_scan_monotonic = self._clock()
         await self._sink(
@@ -265,7 +274,38 @@ class ContinuousOmniScanner:
                 end_time_ns=end_time_ns,
                 classification=classification,
                 rms=rms,
+                listening_audio=listening_audio,
             )
+        )
+
+    async def _listening_audio(
+        self,
+        aligned: dict[str, np.ndarray],
+        coverage: dict[str, np.ndarray],
+        sensor_id: str,
+        common_sample_count: int,
+        sample_rate_hz: int,
+        classified_audio: np.ndarray,
+    ) -> np.ndarray:
+        """``classified_audio`` re-rendered from per-channel concealed copies.
+
+        Concealment runs per channel before the mix, as in the sidecar: a gap on
+        one channel only dents the mix, so concealing the mix would overwrite
+        the other channels' real audio. Gap-free windows reuse the classified array.
+        """
+        if all(bool(np.all(mask)) for mask in coverage.values()):
+            return classified_audio
+        concealed_aligned: dict[str, np.ndarray] = {}
+        for channel_sensor_id, samples in aligned.items():
+            concealed_aligned[channel_sensor_id], _ = await asyncio.to_thread(
+                conceal_listener_gaps, samples, coverage[channel_sensor_id], int(sample_rate_hz)
+            )
+        self._scans_listening_concealed += 1
+        if self._clearest_channel_gate_enabled:
+            return concealed_aligned[sensor_id]
+        # The listening re-render is not a second scan render: telemetry counts once.
+        return await self._unsteered_audio(
+            concealed_aligned, common_sample_count, sample_rate_hz, count_render_telemetry=False
         )
 
     async def _stands_over_noise_floor(self, node_id: str, audio: np.ndarray, sample_rate_hz: int) -> bool:
@@ -281,7 +321,12 @@ class ContinuousOmniScanner:
         return decision.passed
 
     async def _unsteered_audio(
-        self, aligned: dict[str, np.ndarray], common_sample_count: int, sample_rate_hz: int
+        self,
+        aligned: dict[str, np.ndarray],
+        common_sample_count: int,
+        sample_rate_hz: int,
+        *,
+        count_render_telemetry: bool = True,
     ) -> np.ndarray:
         """Normalized channel sum, with the band above half the alias cutoff
         taken from one reference mic (contract §2a).
@@ -297,7 +342,7 @@ class ContinuousOmniScanner:
             positions = await self._registry.sensor_positions()
             if all(sid in positions for sid in sensor_ids):
                 sensor_positions_m = np.vstack([positions[sid] for sid in sensor_ids])
-            else:
+            elif count_render_telemetry:
                 self._high_band_reference_skipped_no_geometry += 1
         audio = await asyncio.to_thread(
             _render_unsteered_window,
@@ -308,7 +353,7 @@ class ContinuousOmniScanner:
             sensor_positions_m,
             self._unsteered_render_config,
         )
-        if sensor_positions_m is not None:
+        if sensor_positions_m is not None and count_render_telemetry:
             self._high_band_reference_renders += 1
         return audio
 
@@ -333,6 +378,7 @@ class ContinuousOmniScanner:
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
             "scans_skipped_node_position_missing": self._scans_skipped_node_position_missing,
+            "scans_listening_concealed": self._scans_listening_concealed,
             "overruns": self._overruns,
             "errors": self._errors,
             "high_band_reference_mic_enabled": self._high_band_reference_mic_enabled,

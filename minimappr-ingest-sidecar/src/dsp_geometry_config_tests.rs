@@ -50,6 +50,8 @@ fn push_with_placements(
                         placement_source: *placement_source,
                         body_to_world_quaternion_wxyz: None,
                         operator_orientation_override: false,
+                        sensor_offsets_m: None,
+                        sensor_polarity: None,
                     },
                 )
             })
@@ -313,6 +315,8 @@ fn orientation_only_placement_keeps_gps_position_and_pins_the_rotation() {
             placement_source: NodePlacementSource::OperatorOverride,
             body_to_world_quaternion_wxyz: Some(PINNED_YAW_QUATERNION_WXYZ),
             operator_orientation_override: false,
+            sensor_offsets_m: None,
+            sensor_polarity: None,
         },
     );
     let mut state = SiteGeometryState::from_push(push).unwrap();

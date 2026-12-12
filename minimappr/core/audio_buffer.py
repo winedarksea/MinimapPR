@@ -827,11 +827,24 @@ class MultiSensorBuffer:
         start_ns: int,
         end_ns: int,
     ) -> tuple[np.ndarray, int, dict]:
+        """``extract_range_with_coverage`` without the coverage mask."""
+        channels, sample_rate_hz, sync_diag, _coverage = await self.extract_range_with_coverage(
+            sensor_ids, start_ns, end_ns
+        )
+        return channels, sample_rate_hz, sync_diag
+
+    async def extract_range_with_coverage(
+        self,
+        sensor_ids: list[str],
+        start_ns: int,
+        end_ns: int,
+    ) -> tuple[np.ndarray, int, dict, np.ndarray]:
         """Assemble a (N_channels, N_samples) float32 array from pinned buffers.
 
-        Returns (channels, sample_rate_hz, sync_diagnostics) with the same
-        contract as IamfPipeline._extract_audio so the pipeline step is
-        a transparent drop-in replacement for the Rust journal path.
+        Returns (channels, sample_rate_hz, sync_diagnostics, coverage): the
+        first three keep IamfPipeline._extract_audio's contract; ``coverage``
+        is a (N_channels, N_samples) bool mask of really received samples
+        (False where ``channels`` is zero fill or padding).
 
         The lock is held only briefly to snapshot array references and index
         metadata. The actual numpy slicing happens outside the lock so that
@@ -881,14 +894,15 @@ class MultiSensorBuffer:
         if sample_rate_hz == 0:
             raise RuntimeError("no audio data found in Python buffer for time range")
 
-        def _snap_get_range(snap: tuple) -> np.ndarray:
+        def _snap_get_range(snap: tuple) -> tuple[np.ndarray, np.ndarray]:
             samples_ref, coverage_ref, buf_start_idx, timeline = snap
             start_idx = timeline.sample_index_at_time_ns(start_ns)
             end_idx = timeline.sample_index_at_time_ns(end_ns)
             n_out = max(0, end_idx - start_idx)
             if n_out == 0:
-                return np.zeros(0, dtype=np.float32)
+                return np.zeros(0, dtype=np.float32), np.zeros(0, dtype=np.bool_)
             out = np.zeros(n_out, dtype=np.float32)
+            out_coverage = np.zeros(n_out, dtype=np.bool_)
             overlap_start = max(start_idx, buf_start_idx)
             overlap_end = min(end_idx, buf_start_idx + samples_ref.size)
             if overlap_start < overlap_end:
@@ -899,18 +913,22 @@ class MultiSensorBuffer:
                 cov_chunk = coverage_ref[buf_off : buf_off + length]
                 out[out_off : out_off + length] = chunk
                 out[out_off : out_off + length][~cov_chunk] = 0.0
-            return out
+                out_coverage[out_off : out_off + length] = cov_chunk
+            return out, out_coverage
 
         channels_list: list[np.ndarray] = []
+        coverage_list: list[np.ndarray] = []
         # Track per-channel coverage ratio for diagnostic warnings.
         channel_coverage_ratios: list[float] = []
         for i, snap in enumerate(snapshots):
             if snap is None:
                 channels_list.append(np.zeros(0, dtype=np.float32))
+                coverage_list.append(np.zeros(0, dtype=np.bool_))
                 channel_coverage_ratios.append(0.0)
             else:
-                ch_data = _snap_get_range(snap)
+                ch_data, ch_coverage = _snap_get_range(snap)
                 channels_list.append(ch_data)
+                coverage_list.append(ch_coverage)
                 # Compute coverage ratio from the snapshot's coverage array.
                 samples_ref, coverage_ref, buf_start_idx, timeline = snap
                 start_idx = timeline.sample_index_at_time_ns(start_ns)
@@ -937,15 +955,21 @@ class MultiSensorBuffer:
             raise RuntimeError("no audio data after range extraction")
 
         aligned: list[np.ndarray] = []
-        for ch in channels_list:
+        aligned_coverage: list[np.ndarray] = []
+        for ch, ch_coverage in zip(channels_list, coverage_list, strict=True):
             if ch.size < n_samples:
                 padded = np.zeros(n_samples, dtype=np.float32)
                 padded[: ch.size] = ch
                 aligned.append(padded)
+                padded_coverage = np.zeros(n_samples, dtype=np.bool_)
+                padded_coverage[: ch_coverage.size] = ch_coverage
+                aligned_coverage.append(padded_coverage)
             else:
                 aligned.append(ch[:n_samples])
+                aligned_coverage.append(ch_coverage[:n_samples])
 
         channels = np.vstack(aligned)  # (N_ch, N_samples)
+        coverage = np.vstack(aligned_coverage)
 
         # Build warnings for channels with poor coverage (<50%).
         coverage_warnings: list[str] = []
@@ -968,7 +992,7 @@ class MultiSensorBuffer:
             "channel_coverage_ratios": channel_coverage_ratios,
             "coverage_warnings": coverage_warnings,
         }
-        return channels, sample_rate_hz, sync_diag
+        return channels, sample_rate_hz, sync_diag, coverage
 
     async def append(
         self,
@@ -1240,6 +1264,19 @@ class MultiSensorBuffer:
         sensor_ids: list[str],
         window_seconds: float,
     ) -> tuple[dict[str, np.ndarray], int, int] | None:
+        recent = await self.get_recent_window_with_coverage_for_sensors(sensor_ids, window_seconds)
+        if recent is None:
+            return None
+        windows, _coverage, sample_rate_hz, latest_end_ns = recent
+        return windows, sample_rate_hz, latest_end_ns
+
+    async def get_recent_window_with_coverage_for_sensors(
+        self,
+        sensor_ids: list[str],
+        window_seconds: float,
+    ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], int, int] | None:
+        """Each sensor's buffer tail and its coverage mask (same snapshot),
+        trimmed to a common length: ``(windows, coverage, sample_rate_hz, latest_end_ns)``."""
         async with self._lock:
             available: list[tuple[str, SensorStreamBuffer, _BufferState]] = []
             sample_rate_counts: dict[int, int] = {}
@@ -1266,6 +1303,7 @@ class MultiSensorBuffer:
             window_samples = max(1, int(round(window_seconds * dominant_sample_rate_hz)))
             latest_end_ns = 0
             recent: dict[str, np.ndarray] = {}
+            recent_coverage: dict[str, np.ndarray] = {}
             for sensor_id, buffer, buffer_state in available:
                 if self._buffer_for_synchronized_read(sensor_id, dominant_sample_rate_hz) is None:
                     continue
@@ -1273,6 +1311,7 @@ class MultiSensorBuffer:
                 if tail.size == 0:
                     continue
                 recent[sensor_id] = tail
+                recent_coverage[sensor_id] = buffer_state.coverage[-window_samples:].copy()
                 end_ns = buffer._state_end_time_ns(buffer_state)
                 if end_ns is None:
                     continue
@@ -1285,7 +1324,8 @@ class MultiSensorBuffer:
             if common_samples <= 0:
                 return None
             aligned = {sensor_id: window[-common_samples:] for sensor_id, window in recent.items()}
-            return aligned, dominant_sample_rate_hz, latest_end_ns
+            aligned_coverage = {sensor_id: mask[-common_samples:] for sensor_id, mask in recent_coverage.items()}
+            return aligned, aligned_coverage, dominant_sample_rate_hz, latest_end_ns
 
     async def sensor_timeline_residual_seconds(self, sensor_id: str) -> float | None:
         """The sensor buffer's measured packet-vs-timeline residual (windowed,

@@ -60,6 +60,8 @@ from minimappr.core.report_window_sibling_cluster_policy import (
     sibling_report_window_for_event_clip,
 )
 from minimappr.core.sensor_span_coverage_wait import await_sensor_span_coverage
+from minimappr.core.audio_buffer import coverage_stats_for_mask
+from minimappr.core.onset_frame_coverage import received_clip_samples
 from minimappr.models import LocalizationResult
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard
@@ -68,6 +70,8 @@ if TYPE_CHECKING:  # pragma: no cover - import cycle guard
 NANOSECONDS_PER_SECOND = 1_000_000_000
 BUFFER_POLL_INTERVAL_SECONDS = 0.01
 LOCALIZATION_METHOD_NAME = "onset_srp"
+# Detection audio-quality provenance: coverage of the cluster's classifier clip.
+ONSET_CLUSTER_CLIP_AUDIO_QUALITY_SOURCE = "onset_cluster_clip"
 MIN_SENSORS_FOR_FULL_3D_TIER = 4
 # The span wait may use at most this share of the localization stage timeout,
 # leaving the rest for clustering before asyncio.wait_for cancels the stage.
@@ -158,7 +162,9 @@ class OnsetSrpLocalizationStage:
             fusion._record_silent_drop(stage="localization", reason="onset_span_uncovered", candidate_id=candidate.id)
             return []
         window_seconds = (end_ns - start_ns) / NANOSECONDS_PER_SECOND
-        windows = await fusion.buffer.get_synchronized_window(
+        # Coverage from the same snapshot as the samples: zero-filled (lost packet)
+        # spans gate and weight each onset frame's pairs (core/onset_frame_coverage.py).
+        windows, window_coverage_masks = await fusion.buffer.get_synchronized_window_with_coverage(
             sensor_ids=covered,
             center_time_ns=(start_ns + end_ns) // 2,
             window_seconds=window_seconds,
@@ -171,6 +177,7 @@ class OnsetSrpLocalizationStage:
             return []
         length = min(window.size for window in windows.values())
         signals = {sid: np.asarray(window[:length], dtype=np.float64) for sid, window in windows.items()}
+        coverage_masks = {sid: window_coverage_masks[sid][:length] for sid in signals if sid in window_coverage_masks}
         all_untrusted_sensor_ids = await fusion.registry.cross_node_untrusted_sensor_ids()
         cross_node_untrusted_sensor_ids = all_untrusted_sensor_ids.intersection(signals)
         result = await asyncio.to_thread(
@@ -188,9 +195,15 @@ class OnsetSrpLocalizationStage:
                 self.attribution_config.audible_snr_db if self.attribution_config is not None else None
             ),
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+            sensor_coverage_masks=coverage_masks,
+            pair_coverage_config=fusion.localization_config,
         )
         self._remember(result, start_ns, candidate.sample_rate_hz, candidate.event_time_ns)
         metrics = fusion._metrics
+        metrics.localization_pairs_coverage_excluded_count += result.coverage_counts.pairs_coverage_excluded
+        metrics.localization_sensors_coverage_excluded_count += result.coverage_counts.sensors_coverage_excluded
+        metrics.onset_clustering_frames_coverage_excluded_count += result.coverage_counts.frames_coverage_excluded
+        metrics.onset_clustering_pairs_coverage_downweighted_count += result.coverage_counts.pairs_coverage_downweighted
         metrics.onset_clustering_window_count += 1
         metrics.localization_cross_node_pairs_untrusted_clock_excluded_count += (
             result.cross_node_pairs_untrusted_clock_excluded
@@ -401,12 +414,14 @@ class OnsetSrpLocalizationStage:
         onset_ns = self._cluster_onset_ns(cluster, span_start_ns, sample_rate_hz)
         node_sensors = sorted(sid for sid, node in node_ids.items() if node == cluster.loudest_node_id)
         clip_start_ns, clip_end_ns = clip_plan.window_bounds_ns(onset_ns, span_end_ns)
-        windows = await fusion.buffer.get_synchronized_window_ending_at(
+        windows_with_coverage = await fusion.buffer.get_synchronized_window_ending_at_with_coverage(
             sensor_ids=node_sensors,
             end_time_ns=clip_end_ns,
             window_seconds=clip_plan.clip_seconds,
             sample_rate_hz=sample_rate_hz,
         )
+        windows = {sid: samples for sid, (samples, _coverage) in windows_with_coverage.items()}
+        clip_coverage = {sid: coverage for sid, (_samples, coverage) in windows_with_coverage.items()}
         if not windows:
             fusion._record_silent_drop(
                 stage="localization", reason="onset_classification_window_missing", candidate_id=candidate.id
@@ -417,7 +432,12 @@ class OnsetSrpLocalizationStage:
         cluster_candidate = dataclasses.replace(
             candidate, id=f"{candidate.id}:onset{cluster_index}", event_time_ns=onset_ns
         )
-        energies = {sid: float(np.sqrt(np.mean(np.square(windows[sid])))) for sid in selected_ids}
+        # Level from received samples only: zero fill would bias a gapped channel's RMS low
+        # and steer the reference-sensor choice away from it for the wrong reason.
+        energies = {
+            sid: float(np.sqrt(np.mean(np.square(received_clip_samples(windows[sid], clip_coverage.get(sid))))))
+            for sid in selected_ids
+        }
         product = fusion._build_reference_sensor_candidate(
             candidate=cluster_candidate,
             energies=energies,
@@ -461,6 +481,11 @@ class OnsetSrpLocalizationStage:
             return None
         branch.localization_method = LOCALIZATION_METHOD_NAME
         product.localization_branch = branch
+        # The clip's real coverage; without it the detection's audio quality reads as fully missing.
+        product.classification_audio_quality = {
+            sid: coverage_stats_for_mask(clip_coverage[sid], sample_rate_hz) for sid in selected_ids if sid in clip_coverage
+        }
+        product.classification_audio_quality_source = ONSET_CLUSTER_CLIP_AUDIO_QUALITY_SOURCE
         product.extra_classification_features = {
             "onset_cluster_status": cluster.status,
             "onset_cluster_band_hz": [cluster.band_min_hz, cluster.band_max_hz],

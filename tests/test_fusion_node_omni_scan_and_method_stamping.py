@@ -33,12 +33,14 @@ MOVED_SITE_ORIGIN = GeoPoint(lat=51.5, lon=-0.1, alt_m=10.0)
 
 async def _fusion(tmp_path: Path, **setting_overrides) -> tuple[FusionNode, Storage, NodeRegistry]:
     settings = Settings(
-        db_path=tmp_path / "fusion.db",
-        snippet_dir=tmp_path / "snippets",
-        snippet_retention_seconds=0,
-        fusion_worker_count=1,
-        stt_enabled=False,
-        **setting_overrides,
+        **{
+            "db_path": tmp_path / "fusion.db",
+            "snippet_dir": tmp_path / "snippets",
+            "snippet_retention_seconds": 0,
+            "fusion_worker_count": 1,
+            "stt_enabled": False,
+            **setting_overrides,
+        }
     )
     settings.snippet_dir.mkdir(parents=True, exist_ok=True)
     storage = Storage(settings.db_path)
@@ -248,3 +250,34 @@ def test_partially_built_omni_classifier_releases_its_own_members(monkeypatch) -
         )
     assert [member.name for member in built_members] == ["birdnet"]
     assert built_members[0].closed
+
+
+async def test_omni_scan_snippet_stores_the_listening_copy_not_the_zero_filled_audio(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from minimappr.core import assembly as assembly_module
+
+    fusion, storage, registry = await _fusion(tmp_path, snippet_retention_seconds=3600)
+    node = NodeSpec(
+        id="omni-node", node_type=NodeType.POINT, position_m=(3.0, 1.0, 2.0),
+        sensor_offsets_m=[(0.0, 0.0, 0.0)], capabilities=["audio"],
+    )
+    await registry.upsert(node, T0_NS)
+    await storage.upsert_node(spec=node, last_seen_ns=T0_NS, position_geo=SITE_ORIGIN)
+    written: list[np.ndarray] = []
+    monkeypatch.setattr(
+        assembly_module, "write_wav_mono", lambda _path, samples, _rate: written.append(np.array(samples))
+    )
+    raw = np.full(16_000, 0.2, dtype=np.float32)
+    raw[8_000:8_400] = 0.0
+    listening = raw.copy()
+    listening[8_000:8_400] = 0.1
+    scan = _scan(node)
+    scan.audio = raw
+    scan.listening_audio = listening
+
+    await fusion.ingest_continuous_scan_result(scan)
+
+    assert len(written) == 1
+    np.testing.assert_array_equal(written[0], listening)
+    await storage.close()

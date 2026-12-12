@@ -46,6 +46,7 @@ from minimappr.core.sensor_level_tracker import (
     SensorLevelTracker,
     measure_frame_channel_levels,
 )
+from minimappr.core.node_override_application import sensor_polarity_signs_for_frame
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.node_position_estimator import StationaryKdeState, compute_stationary_kde
 from minimappr.core.pair_timing_uncertainty import node_clock_evidence_from_frame
@@ -510,6 +511,14 @@ class IngestProcessor:
             raise ValueError("Decoded channel count does not match frame.channels")
         if frame.samples_per_channel is not None and audio.shape[1] != frame.samples_per_channel:
             raise ValueError("Decoded sample count does not match frame.samples_per_channel")
+        # Operator polarity override: flip inverted mics before any stage sees
+        # them, so preprocessing, buffers and every solve get same-polarity audio
+        # (the sidecar flips at the same point; see dsp_manifest_buffering.rs).
+        polarity_signs = sensor_polarity_signs_for_frame(
+            normalized_node.id, self._registry.operator_overrides_for(normalized_node.id), audio.shape[0]
+        )
+        if polarity_signs is not None:
+            audio = audio * polarity_signs[:, np.newaxis]
 
         # -- preprocess --------------------------------------------------------
         preprocessor: AudioPreprocessor = self._preprocessor_factory.for_node(normalized_node)

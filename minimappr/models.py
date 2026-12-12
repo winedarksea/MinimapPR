@@ -216,6 +216,11 @@ class NodeOverrides(BaseModel):
     # geometry, so a measured channel order or mic position takes effect without
     # a reflash. Applied only when the count matches the reported channel count.
     sensor_offsets_m: list[Vec3] | None = Field(default=None, min_length=1)
+    # Per-channel polarity in channel order: -1 flips that channel's samples at
+    # ingest (Python ingest and the sidecar alike), for a mic wired inverted
+    # (core/sensor_polarity.py flags one). Applied only when the count matches
+    # the reported channel count.
+    sensor_polarity: list[int] | None = Field(default=None, min_length=1)
     mobility: Literal["stationary", "mobile"] | None = None
     # Absent means the server derives the filter from mobility: KDE for fixed
     # installations and Kalman for mobile nodes.
@@ -227,6 +232,20 @@ class NodeOverrides(BaseModel):
         default=None, ge=NODE_OVERRIDE_TEMPERATURE_MIN_C, le=NODE_OVERRIDE_TEMPERATURE_MAX_C
     )
     updated_ns: int | None = Field(default=None, ge=0)
+
+    @field_validator("sensor_polarity", mode="before")
+    @classmethod
+    def _sensor_polarity_signs_are_unit(cls, value: Any) -> Any:
+        # Strict: a bool or 1.0 would pass lax int coercion, and any other
+        # number would scale the audio rather than flip it.
+        if value is None:
+            return value
+        if not isinstance(value, list):
+            raise ValueError("sensor_polarity must be a list of +1 / -1")
+        for sign in value:
+            if isinstance(sign, bool) or not isinstance(sign, int) or sign not in (1, -1):
+                raise ValueError(f"sensor_polarity entries must be 1 or -1 (got {sign!r})")
+        return value
 
 
 class NodeSpec(BaseModel):

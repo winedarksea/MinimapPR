@@ -391,6 +391,10 @@ class FusionMetrics:
     onset_clustering_accepted_cluster_count: int = 0
     onset_clustering_tentative_cluster_count: int = 0
     onset_clustering_echo_cluster_count: int = 0
+    # Lost-packet coverage per onset frame (core/onset_frame_coverage.py): frames with
+    # no admissible reference sensor, and pair curves weighted by joint coverage.
+    onset_clustering_frames_coverage_excluded_count: int = 0
+    onset_clustering_pairs_coverage_downweighted_count: int = 0
     # --- end Field Mode W2-onset-srp ---
     # --- Field Mode W3-attribution ---
     onset_attribution_window_count: int = 0
@@ -1187,6 +1191,8 @@ class FusionNode:
             classification_path="omni_continuous",
         )
         classified.classification.features["omni_continuous_scan"] = True
+        # Classification stays on the zero-filled scan audio; the snippet gets the concealed copy.
+        classified.listening_signal = scan.listening_audio
         await self._maybe_trigger_speech_capture(
             node_id=node.id,
             sensor_id=reference_sensor,
@@ -3148,6 +3154,7 @@ class FusionNode:
                 ),
                 beamforming_error=classified.beamforming_error,
                 classification_signal=classified.classification_signal,
+                listening_signal=classified.listening_signal,
                 label_category=classified.label_category,
                 iff_category=classified.iff_category,
                 label_id=classified.label_id,
@@ -3587,7 +3594,11 @@ class FusionNode:
         polarity_checks = getattr(localization, "intra_array_polarity_checks", None)
         if polarity_checks:
             monitor = self._sensor_polarity_monitor
-            monitor.record(polarity_checks)
+            registry = getattr(self, "registry", None)
+            monitor.record(
+                polarity_checks,
+                operator_flipped=registry.sensor_flipped_by_operator if registry is not None else None,
+            )
             self._metrics.localization_polarity_decisive_pair_count = monitor.decisive_pair_count
             self._metrics.localization_polarity_inverted_pair_count = monitor.inverted_pair_count
             self._metrics.sensors_suspected_inverted_polarity = monitor.suspected_inverted_sensors()

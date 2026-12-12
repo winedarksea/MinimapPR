@@ -18,6 +18,7 @@ Pure and synchronous: callers run it off the event loop (asyncio.to_thread).
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import Mapping
 
 import numpy as np
 
@@ -42,6 +43,8 @@ from minimappr.core.onset_near_node_level_check import (
     near_node_fix_led_only_by_that_node,
     near_node_level_gradient_holds,
 )
+from minimappr.core.onset_frame_coverage import OnsetCoverageCounts, OnsetWindowCoverage
+from minimappr.core.onset_frame_peak_clustering import classification_node_for_cluster, cluster_frame_peaks
 from minimappr.core.onset_detection import SubbandHistory, build_subband_history, detect_onsets
 from minimappr.core.onset_frame_correlation import (
     SensorNoiseSpectrum,
@@ -51,10 +54,8 @@ from minimappr.core.onset_frame_correlation import (
 from minimappr.core.onset_srp_grid import (
     CandidateGrid,
     LagCache,
-    angular_separation_deg,
     build_direction_grid,
     pick_frame_peaks,
-    spatial_cluster_radius_m,
     steered_response_power,
 )
 from minimappr.core.range_projection import range_mode_is_unobservable
@@ -98,13 +99,22 @@ def _build_frame(
     sound_speed_mps: float,
     config: OnsetSrpClusteringConfig,
     interpolation_factor: int,
+    window_coverage: OnsetWindowCoverage | None = None,
 ) -> OnsetFrame | None:
     frame_samples = int(round(config.frame_seconds * sample_rate_hz))
     start = onset.sample_index - int(round(config.frame_pre_roll_seconds * sample_rate_hz))
     total = next(iter(signals.values())).size
     if start < 0 or start + frame_samples > total:
         return None
-    reference_sensor = max(node_sensors, key=lambda sid: float(np.sum(signals[sid][start : start + frame_samples] ** 2)))
+    reference_candidates = (
+        node_sensors if window_coverage is None
+        else window_coverage.admitted_reference_sensors(node_sensors, start, frame_samples)
+    )
+    if not reference_candidates:
+        return None
+    reference_sensor = max(
+        reference_candidates, key=lambda sid: float(np.sum(signals[sid][start : start + frame_samples] ** 2))
+    )
     template = signals[reference_sensor][start : start + frame_samples]
     curves = []
     for sensor_id in sorted(signals):
@@ -113,6 +123,12 @@ def _build_frame(
         baseline_m = float(np.linalg.norm(sensor_positions[sensor_id] - sensor_positions[reference_sensor]))
         max_lag = int(np.ceil(baseline_m / sound_speed_mps * sample_rate_hz)) + SEARCH_LAG_MARGIN_SAMPLES
         if start - max_lag < 0 or start + frame_samples + max_lag > total:
+            continue
+        admitted, pair_coverage = (
+            (True, None) if window_coverage is None
+            else window_coverage.admitted_pair(reference_sensor, sensor_id, start, frame_samples, max_lag)
+        )
+        if not admitted:
             continue
         curve = correlate_template_against_search(
             sensor_a=reference_sensor,
@@ -130,7 +146,7 @@ def _build_frame(
             allow_envelope=baseline_m > COMPACT_ARRAY_MAX_APERTURE_M,
         )
         if curve is not None:
-            curves.append(curve)
+            curves.append(curve if window_coverage is None else window_coverage.weighted_curve(curve, pair_coverage))
     if not curves:
         return None
     return OnsetFrame(
@@ -149,34 +165,6 @@ def _is_consumed(sample: int, consumed: tuple[int, ...], tolerance_samples: int)
     return any(abs(sample - other) <= tolerance_samples for other in consumed)
 
 
-def _peak_belongs(peak: FramePeak, cluster: OnsetCluster, grid: CandidateGrid, config) -> bool:
-    if grid.is_direction_grid or peak.range_m >= grid.ranges_m.max():
-        return angular_separation_deg(peak.direction, cluster.weighted_direction()) <= config.cluster_angle_deg
-    centroid = cluster.weighted_position_m()
-    radius = spatial_cluster_radius_m(
-        min(peak.range_m, float(np.linalg.norm(centroid - grid.centroid_m))),
-        config.cluster_radius_m,
-        config.cluster_range_fraction,
-    )
-    return float(np.linalg.norm(peak.position_m - centroid)) <= radius
-
-
-def cluster_frame_peaks(peaks: list[FramePeak], grid: CandidateGrid, config) -> list[OnsetCluster]:
-    """Greedy weighted clustering, heaviest peak first; strongest cluster first."""
-    clusters: list[OnsetCluster] = []
-    for peak in sorted(peaks, key=lambda item: -item.weight):
-        home = next((cluster for cluster in clusters if _peak_belongs(peak, cluster, grid, config)), None)
-        if home is None:
-            clusters.append(OnsetCluster(peaks=[peak]))
-        else:
-            home.peaks.append(peak)
-    clusters.sort(key=lambda cluster: -cluster.weight)
-    if not clusters:
-        return []
-    floor = config.cluster_min_weight_fraction * clusters[0].weight
-    return [cluster for cluster in clusters if cluster.weight >= floor][: config.cluster_max_count]
-
-
 def localize_onset_clusters(
     *,
     sensor_signals: dict[str, np.ndarray],
@@ -191,23 +179,39 @@ def localize_onset_clusters(
     attribution_audible_snr_db: float | None = None,
     cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
+    sensor_coverage_masks: Mapping[str, np.ndarray] | None = None,
+    pair_coverage_config: object = None,
 ) -> OnsetClusteringResult:
     """`attribution_audible_snr_db` set (W3-attribution on) attaches per-node level evidence to every cluster.
     `cross_node_untrusted_sensor_ids` join no cross-node curve (core/cross_node_timing_trust.py).
-    `compact_array_guard`: Settings' compact-array collapse guard for single-array refinement."""
+    `compact_array_guard`: Settings' compact-array collapse guard for single-array refinement.
+    `sensor_coverage_masks` (aligned with the signals) gate and weight each frame's pairs under
+    `pair_coverage_config`'s pair policy (core/onset_frame_coverage.py)."""
+    frame_samples = int(round(config.frame_seconds * sample_rate_hz))
+    window_coverage = OnsetWindowCoverage.for_window(
+        sensor_coverage_masks, pair_coverage_config, sample_rate_hz, sorted(sensor_signals)
+    )
+    coverage_counts = OnsetCoverageCounts() if window_coverage is None else window_coverage.counts
     sensor_ids = sorted(sensor_signals)
+    if window_coverage is not None:
+        sensor_ids = window_coverage.sensors_with_a_frame_of_audio(sensor_signals, sensor_ids, frame_samples)
+        if not sensor_ids:
+            return OnsetClusteringResult((), 0, 0, {}, 0, coverage_counts)
     signals = {sid: np.asarray(sensor_signals[sid], dtype=np.float64) for sid in sensor_ids}
     positions = {sid: np.asarray(sensor_positions[sid], dtype=np.float64) for sid in sensor_ids}
     nodes = _group_sensors_by_node(sensor_node_ids, sensor_ids)
     untrusted = cross_node_untrusted_sensor_ids
     consumed = consumed_onset_samples_by_node or {}
-    frame_samples = int(round(config.frame_seconds * sample_rate_hz))
     tolerance = int(round(config.min_separation_seconds * sample_rate_hz))
 
     histories: dict[str, SubbandHistory] = {}
     frames: dict[int, OnsetFrame] = {}
     noise_spectra = {
-        sid: estimate_noise_spectrum(signals[sid], sample_rate_hz=sample_rate_hz, segment_samples=frame_samples)
+        sid: estimate_noise_spectrum(
+            signals[sid] if window_coverage is None else window_coverage.received_samples(sid, signals[sid]),
+            sample_rate_hz=sample_rate_hz,
+            segment_samples=frame_samples,
+        )
         for sid in sensor_ids
     }
     onset_count = 0
@@ -246,6 +250,7 @@ def localize_onset_clusters(
                 sound_speed_mps=sound_speed_mps,
                 config=config,
                 interpolation_factor=interpolation_factor,
+                window_coverage=window_coverage,
             )
             if frame is not None:
                 frames[frame.frame_index] = frame
@@ -257,7 +262,7 @@ def localize_onset_clusters(
     frame_references = [frame.reference_sensor for frame in frames.values()]
     untrusted_clock_excluded = len(refused_cross_node_pairs(frame_references, sensor_ids, sensor_node_ids, untrusted))
     if not frames:
-        return OnsetClusteringResult((), onset_count, 0, consumed_now, untrusted_clock_excluded)
+        return OnsetClusteringResult((), onset_count, 0, consumed_now, untrusted_clock_excluded, coverage_counts)
 
     node_centroids = {node: np.mean(np.vstack([positions[s] for s in members]), axis=0) for node, members in nodes.items()}
     layout_centroid = np.mean(np.vstack(list(node_centroids.values())), axis=0)
@@ -341,7 +346,9 @@ def localize_onset_clusters(
     ]
     localized = apply_window_level_holds(localized, grid=grid, node_centroids=node_centroids,
                                          sound_speed_mps=sound_speed_mps, config=config)
-    return OnsetClusteringResult(tuple(localized), onset_count, len(frames), consumed_now, untrusted_clock_excluded)
+    return OnsetClusteringResult(
+        tuple(localized), onset_count, len(frames), consumed_now, untrusted_clock_excluded, coverage_counts
+    )
 
 
 def _finalize_cluster(
@@ -438,7 +445,7 @@ def _finalize_cluster(
         if not is_window_strongest:
             cluster.status = CLUSTER_STATUS_TENTATIVE
     contributing = sorted({frame.template_node_id for frame in led_frames})
-    loudest = _classification_node_for_cluster(led_frames, node_centroids, geometry.position_m, range_unobservable)
+    loudest = classification_node_for_cluster(led_frames, node_centroids, geometry.position_m, range_unobservable)
     attribution_evidence = (
         None
         if attribution_audible_snr_db is None
@@ -482,17 +489,6 @@ def _finalize_cluster(
         range_interval_m=geometry.range_interval_m,
         range_lower_bound_m=geometry.range_lower_bound_m,
     )
-
-
-def _classification_node_for_cluster(led_frames, node_centroids, position_m, bearing_only) -> str:
-    """Node to classify from: nearest the fix when range is known, else the most
-    frequent template node (the one whose onsets led the cluster)."""
-    if not bearing_only and len(node_centroids) > 1:
-        return min(node_centroids, key=lambda node: float(np.linalg.norm(node_centroids[node] - position_m)))
-    counts: dict[str, int] = defaultdict(int)
-    for frame in led_frames:
-        counts[frame.template_node_id] += 1
-    return max(counts, key=counts.get)
 
 
 __all__ = [

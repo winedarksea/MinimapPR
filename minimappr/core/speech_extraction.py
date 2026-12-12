@@ -8,12 +8,15 @@ module ships the reference-microphone extractor registered under
 method, so the method stored on every transcript row is the one that ran.
 
 Clip audio comes from the live ``MultiSensorBuffer`` window the scanner pinned at
-onset (``extract_range`` snapshots under a short lock and slices outside it, so
-the ingest path is not blocked).
+onset (``extract_range_with_coverage`` snapshots under a short lock and slices
+outside it, so the ingest path is not blocked). A clip is listening audio (it
+goes to speech-to-text and playback), so lost packets are concealed on the clip
+copy like the sidecar's listenable windows (``core/listener_gap_concealment``).
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Callable, Protocol
@@ -21,6 +24,7 @@ from typing import Any, Callable, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from minimappr.core.listener_gap_concealment import conceal_listener_gaps
 from minimappr.core.speech_contracts import (
     ExtractedSpeechAudio,
     SpeechExtractionMethod,
@@ -46,6 +50,8 @@ class SpeechClipAudio:
     sample_rate_hz: int
     start_ns: int
     sensor_ids: tuple[str, ...]
+    # Samples across all channels that were lost packets, concealed for listening.
+    concealed_sample_count: int = 0
 
 
 class SpeechClipAudioFetcher(Protocol):
@@ -63,19 +69,24 @@ class PinnedBufferClipAudioFetcher:
         if not utterance.sensor_ids:
             raise SpeechClipAudioUnavailableError(f"utterance {utterance.utterance_id} names no sensors")
         try:
-            channels, sample_rate_hz, _sync_diagnostics = await self._buffer.extract_range(
+            channels, sample_rate_hz, _sync_diagnostics, coverage = await self._buffer.extract_range_with_coverage(
                 list(utterance.sensor_ids), utterance.clip_start_ns, utterance.clip_end_ns
             )
-        except RuntimeError as exc:  # extract_range raises RuntimeError when the window is empty
+        except RuntimeError as exc:  # the read raises RuntimeError when the window is empty
             raise SpeechClipAudioUnavailableError(f"utterance {utterance.utterance_id}: {exc}") from exc
         channels = np.atleast_2d(np.asarray(channels, dtype=np.float32))
         if channels.shape[1] == 0:
             raise SpeechClipAudioUnavailableError(f"utterance {utterance.utterance_id}: empty clip window")
+        # Concealment works on a copy: the buffer stays zero-filled for localization and classifiers.
+        listening_channels, concealed_sample_count = await asyncio.to_thread(
+            conceal_listener_gaps, channels, np.atleast_2d(coverage), int(sample_rate_hz)
+        )
         return SpeechClipAudio(
-            channels=channels,
+            channels=listening_channels,
             sample_rate_hz=int(sample_rate_hz),
             start_ns=utterance.clip_start_ns,
             sensor_ids=tuple(utterance.sensor_ids),
+            concealed_sample_count=concealed_sample_count,
         )
 
 

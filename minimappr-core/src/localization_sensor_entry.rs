@@ -395,6 +395,14 @@ pub struct NodePlacement {
     /// twice (plan 4I; acted on only with `reported_position_fix_enabled`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator_orientation_override: bool,
+    /// Operator body-frame mic offsets in channel order (`overrides.sensor_offsets_m`);
+    /// they replace the packet's offsets. Absent = the packet's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_offsets_m: Option<Vec<[f64; 3]>>,
+    /// Per-channel +1 / -1 (`overrides.sensor_polarity`); a -1 channel's
+    /// samples are negated at ingest. Absent = no channel flipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_polarity: Option<Vec<i8>>,
 }
 
 /// `POST /api/v1/dsp/geometry` body and `MINIMAPPR_SITE_GEOMETRY_JSON` value.

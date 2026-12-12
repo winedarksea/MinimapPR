@@ -334,6 +334,16 @@ def build_ingest_sidecar_environment(
                 _settings_dataclass_default("localization_compact_array_minimum_near_field_range_apertures"),
             )
         ),
+        # Inverted-mic check thresholds (core/sensor_polarity.py; sidecar
+        # dsp_sensor_polarity_monitor.rs), so both paths flag the same mic.
+        **{
+            f"MINIMAPPR_{key.upper()}": str(getattr(settings, key, _settings_dataclass_default(key)))
+            for key in (
+                "localization_polarity_check_decisive_lobe_ratio",
+                "localization_polarity_check_min_decisive_pairs",
+                "localization_polarity_check_inverted_fraction",
+            )
+        },
         "MINIMAPPR_DEFAULT_TEMPERATURE_C": str(getattr(settings, "default_temperature_c", 20.0)),
         "MINIMAPPR_DEFAULT_HUMIDITY": str(getattr(settings, "default_humidity", 0.5)),
         "MINIMAPPR_SITE_ORIGIN_LAT": str(getattr(settings, "site_origin_lat", 0.0)),

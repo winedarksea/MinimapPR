@@ -4,7 +4,7 @@
 use minimappr_core::localization_sensor_entry::SiteGeometryPush;
 use minimappr_core::node_temperature_override::is_valid_node_temperature_override_c;
 
-use super::{is_valid_geodetic_point, SiteGeometryError};
+use super::{array_overrides, is_valid_geodetic_point, SiteGeometryError};
 
 /// A quaternion this short has no defined rotation axis.
 const MINIMUM_QUATERNION_NORM: f64 = 1e-9;
@@ -50,9 +50,12 @@ pub fn validate_site_geometry_push(push: &SiteGeometryPush) -> Result<(), SiteGe
                     "position_std_m without position_m has nothing to describe".to_string(),
                 ));
             }
-            None if placement.body_to_world_quaternion_wxyz.is_none() => {
+            None if placement.body_to_world_quaternion_wxyz.is_none()
+                && !array_overrides::has_array_overrides(placement) =>
+            {
                 return Err(invalid(
-                    "a placement needs position_m, body_to_world_quaternion_wxyz or both"
+                    "a placement needs position_m, body_to_world_quaternion_wxyz, \
+                     sensor_offsets_m or sensor_polarity"
                         .to_string(),
                 ));
             }
@@ -65,6 +68,7 @@ pub fn validate_site_geometry_push(push: &SiteGeometryPush) -> Result<(), SiteGe
                 )));
             }
         }
+        array_overrides::validate_array_overrides(placement).map_err(invalid)?;
         if let Some(quaternion) = placement.body_to_world_quaternion_wxyz {
             let norm = quaternion.iter().map(|c| c * c).sum::<f64>().sqrt();
             if !norm.is_finite() || norm < MINIMUM_QUATERNION_NORM {
