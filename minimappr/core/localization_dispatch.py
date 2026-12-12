@@ -741,7 +741,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
         amplitude_ratio_strength=cfg.localization_amplitude_ratio_strength,
         far_field_default_range_m=cfg.localization_far_field_default_range_m,
         far_field_max_range_m=cfg.localization_far_field_max_range_m,
-        cross_node_search=CrossNodeClockSearchMargin.from_settings(cfg) if cross_node_enabled else None,
+        cross_node_tdoa_enabled=cross_node_enabled,
+        cross_node_clock_search_margin=CrossNodeClockSearchMargin.from_settings(cfg),
         bearing_observed_obs_floor=getattr(
             cfg, "localization_obs_factor_bearing_floor", 1.0
         ),
