@@ -238,6 +238,10 @@ pub struct BirdEntityUpdate {
     /// sang, plus calls re-pointed here after a perched-hop revert); a
     /// later update naming the same source moves it.
     pub attributed_call_sources: Vec<EntityCallSource>,
+    /// Sources a perched-hop revert took off their entity, now attributed
+    /// to none (until a later update attributes them). Applied before
+    /// `attributed_call_sources`.
+    pub detached_call_sources: Vec<EntityCallSource>,
 }
 
 /// One localized source of a call: `cluster_index` 0 for an unlocalized call.

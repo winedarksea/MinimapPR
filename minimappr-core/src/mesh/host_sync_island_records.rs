@@ -15,11 +15,13 @@ use super::local_tangent_plane::LocalTangentPlane;
 use super::MeshMilliseconds;
 
 impl HostSyncPipeline {
-    /// Members' current GNSS fixes in the session's local plane. Stale
-    /// fixes are already gone: `SessionMembership::apply_heartbeat` expires them.
-    pub fn gps_fixes(&mut self, membership: &SessionMembership) -> BTreeMap<NodeId, GpsFix> {
+    /// GNSS fixes of the `present` members in the session's local plane. A
+    /// present member's walked-off fix is already gone
+    /// (`SessionMembership::apply_heartbeat`); an absent member sends no
+    /// heartbeats to expire it, so it is left out here instead.
+    pub fn gps_fixes(&mut self, membership: &SessionMembership, present: &[NodeId]) -> BTreeMap<NodeId, GpsFix> {
         let mut fixes = BTreeMap::new();
-        for member in membership.members.values() {
+        for member in present.iter().filter_map(|node| membership.members.get(node)) {
             let Some(fix) = &member.latest_gnss_fix else { continue };
             let plane = *self.local_plane.get_or_insert_with(|| LocalTangentPlane::new(fix.latitude_deg, fix.longitude_deg));
             let [east_m, north_m] = plane.east_north_from_geodetic(fix.latitude_deg, fix.longitude_deg);
@@ -69,5 +71,30 @@ impl HostSyncPipeline {
             }));
         }
         records
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::host_membership::tests::test_phone_descriptor;
+    use crate::protocol::session_messages::GnssFix;
+
+    #[test]
+    fn an_absent_member_s_fix_does_not_steer_the_anchor() {
+        let (present_node, gone_node) = (NodeId(1), NodeId(2));
+        let mut membership = SessionMembership::default();
+        for (index, node) in [present_node, gone_node].into_iter().enumerate() {
+            membership.admit(node, test_phone_descriptor(), None, Vec::new(), 0.02);
+            membership.members.get_mut(&node).expect("admitted").latest_gnss_fix = Some(GnssFix {
+                latitude_deg: 45.0,
+                longitude_deg: -93.0 + index as f64 * 1e-4,
+                altitude_m: 250.0,
+                horizontal_accuracy_m: 5.0,
+                fix_device_sample_index: 0,
+            });
+        }
+        let fixes = HostSyncPipeline::default().gps_fixes(&membership, &[present_node]);
+        assert_eq!(fixes.keys().copied().collect::<Vec<_>>(), vec![present_node]);
     }
 }

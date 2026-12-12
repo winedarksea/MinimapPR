@@ -76,6 +76,7 @@ mod tests {
             last_heard_reference_sample_index: 0,
             relative_horizontal_sigma_m: None,
             attributed_call_sources: Vec::new(),
+            detached_call_sources: Vec::new(),
         }
     }
 

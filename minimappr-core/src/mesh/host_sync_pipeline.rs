@@ -229,7 +229,7 @@ impl HostSyncPipeline {
             .map(|member| member.node_id)
             .collect();
         self.engine.recompute_islands(present, now_ms, sync);
-        let fixes = self.gps_fixes(membership);
+        let fixes = self.gps_fixes(membership, present);
         let self_paths = membership.self_path_lengths();
         let island_ids: Vec<u32> = self.engine.islands.keys().copied().collect();
         let mut round_diagnostics = Vec::new();

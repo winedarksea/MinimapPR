@@ -148,6 +148,11 @@ fn call_memberships_fold_into_calls_and_tag_their_detections() {
 }
 
 fn entity_update(bird_entity_id: u64, sources: &[(u64, u16)]) -> FieldMessage {
+    entity_update_detaching(bird_entity_id, sources, &[])
+}
+
+fn entity_update_detaching(bird_entity_id: u64, sources: &[(u64, u16)], detached: &[(u64, u16)]) -> FieldMessage {
+    let call_sources = |pairs: &[(u64, u16)]| pairs.iter().map(|&(call_id, cluster_index)| EntityCallSource { call_id, cluster_index }).collect();
     FieldMessage::BirdEntityUpdate(BirdEntityUpdate {
         bird_entity_id,
         event_log_sequence: 0,
@@ -160,7 +165,8 @@ fn entity_update(bird_entity_id: u64, sources: &[(u64, u16)]) -> FieldMessage {
         just_sang: true,
         last_heard_reference_sample_index: 0,
         relative_horizontal_sigma_m: Some(0.4),
-        attributed_call_sources: sources.iter().map(|&(call_id, cluster_index)| EntityCallSource { call_id, cluster_index }).collect(),
+        attributed_call_sources: call_sources(sources),
+        detached_call_sources: call_sources(detached),
     })
 }
 
@@ -220,4 +226,19 @@ fn the_mirror_is_resolved_by_a_lock_or_a_confident_anchor() {
     assert!(mirror_resolved(false, Some(0.95), 0.9));
     assert!(!mirror_resolved(false, Some(0.6), 0.9));
     assert!(!mirror_resolved(false, None, 0.9), "unanchored and unlocked: may be flipped");
+}
+
+/// A revert detaches a source without attributing it anywhere: the call
+/// must stop naming the reverted bird even if no update re-attributes it.
+#[test]
+fn a_detached_source_leaves_its_entity() {
+    let records = [
+        detection(REFERENCE, 1, 811, 0.8),
+        membership(5, REFERENCE, 1, 20_000_000_000, 811, true),
+        entity_update(100, &[(5, 0)]),
+        entity_update_detaching(100, &[], &[(5, 0)]),
+    ];
+    let builder = builder_from(&records);
+    assert_eq!(builder.calls[0].sole_bird_entity_id(), None);
+    assert!(builder.calls[0].bird_entity_ids().is_empty());
 }
