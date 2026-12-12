@@ -47,6 +47,9 @@ fn host_with_clump(joiner_models: &[(NodeId, Vec<u16>)]) -> FieldHostStateMachin
     for (node, models) in joiner_models {
         host.membership.admit(*node, phone(), None, models.clone(), 0.0);
     }
+    for node in std::iter::once(HOST).chain(joiner_models.iter().map(|(node, _)| *node)) {
+        host.membership.note_heard(node, 0);
+    }
     let members: BTreeSet<NodeId> = std::iter::once(HOST).chain(joiner_models.iter().map(|(node, _)| *node)).collect();
     let local_positions_m: BTreeMap<NodeId, [f64; 3]> =
         members.iter().enumerate().map(|(index, node)| (*node, [index as f64 * 0.8, 0.0, 1.4])).collect();
@@ -75,7 +78,17 @@ fn host_with_clump(joiner_models: &[(NodeId, Vec<u16>)]) -> FieldHostStateMachin
     host
 }
 
+/// A heartbeat at `now_ms` re-sending the member's current model list.
+fn heartbeat_at(host: &mut FieldHostStateMachine, node_id: NodeId, thermal_headroom_fraction: f32, now_ms: u64) {
+    let models = host.membership.members[&node_id].available_classifier_model_ids.clone();
+    heartbeat_with_models(host, node_id, thermal_headroom_fraction, models, now_ms);
+}
+
 fn heartbeat(host: &mut FieldHostStateMachine, node_id: NodeId, thermal_headroom_fraction: f32) {
+    heartbeat_at(host, node_id, thermal_headroom_fraction, 0);
+}
+
+fn heartbeat_with_models(host: &mut FieldHostStateMachine, node_id: NodeId, thermal_headroom_fraction: f32, models: Vec<u16>, now_ms: u64) {
     let message = FieldMessage::Heartbeat(Heartbeat {
         node_id,
         local_sequence: 0,
@@ -87,8 +100,9 @@ fn heartbeat(host: &mut FieldHostStateMachine, node_id: NodeId, thermal_headroom
         mic_only_mode: false,
         capture_overrun_count: 0,
         gnss_fix: None,
+        available_classifier_model_ids: models,
     });
-    host.on_message(node_id, message, 0);
+    host.on_message(node_id, message, now_ms);
 }
 
 fn logged_rotas(host: &FieldHostStateMachine) -> Vec<ClassificationRota> {
@@ -108,7 +122,7 @@ fn no_rota_is_published_while_every_phone_is_cool() {
     for node in [HOST, FULL_PHONE, BIRDNET_ONLY_PHONE] {
         heartbeat(&mut host, node, COOL_HEADROOM);
     }
-    host.refresh_rotas();
+    host.refresh_rotas(0);
     assert!(logged_rotas(&host).is_empty());
     assert!(host.rota.published_rota(ISLAND_ID).is_none());
 }
@@ -171,4 +185,87 @@ fn every_selected_model_runs_on_every_window_when_one_phone_lacks_a_model() {
         }
         assert_eq!(models_run, ALL_MODELS.into_iter().collect(), "window at {window_start_s:.2} s");
     }
+}
+
+fn warm_headroom() -> f32 {
+    MeshConfig::default().rota.deal_below_thermal_headroom - 0.05
+}
+
+#[test]
+fn a_runtime_load_failure_reaches_the_host_by_heartbeat_and_re_deals_that_model() {
+    let mut host = host_with_clump(&[(FULL_PHONE, ALL_MODELS.to_vec()), (BIRDNET_ONLY_PHONE, vec![BIRDNET])]);
+    heartbeat(&mut host, HOST, warm_headroom());
+    let yamnet_members = |host: &FieldHostStateMachine| {
+        let rota = host.rota.published_rota(ISLAND_ID).unwrap();
+        rota.clumps.iter().find(|clump| clump.classifier_model_id == YAMNET).map(|clump| clump.member_node_ids.clone())
+    };
+    assert_eq!(yamnet_members(&host), Some(vec![HOST, FULL_PHONE]));
+    // FULL_PHONE's YAMNet failed to load: its heartbeat now lists BirdNET and the drone head only.
+    heartbeat_with_models(&mut host, FULL_PHONE, COOL_HEADROOM, vec![BIRDNET, DRONE_HEAD], 0);
+    assert_eq!(yamnet_members(&host), None, "the host alone runs YAMNet again, on every window");
+    let birdnet = host.rota.published_rota(ISLAND_ID).unwrap().clumps.iter().find(|clump| clump.classifier_model_id == BIRDNET).cloned();
+    assert_eq!(birdnet.unwrap().member_node_ids, vec![HOST, FULL_PHONE, BIRDNET_ONLY_PHONE]);
+}
+
+#[test]
+fn a_silent_member_loses_its_slots_and_a_silent_warm_member_withdraws_the_rota() {
+    let timeout_ms = MeshConfig::default().liveness.node_presence_timeout_ms;
+    let mut host = host_with_clump(&[(FULL_PHONE, ALL_MODELS.to_vec()), (BIRDNET_ONLY_PHONE, vec![BIRDNET])]);
+    heartbeat(&mut host, HOST, warm_headroom());
+    let later_ms = timeout_ms + 1;
+    // BIRDNET_ONLY_PHONE went silent; the other two keep talking.
+    heartbeat_at(&mut host, FULL_PHONE, COOL_HEADROOM, later_ms);
+    heartbeat_at(&mut host, HOST, warm_headroom(), later_ms);
+    let birdnet = host.rota.published_rota(ISLAND_ID).unwrap().clumps[0].clone();
+    assert_eq!(birdnet.member_node_ids, vec![HOST, FULL_PHONE], "the silent phone's slots pass to its partners");
+    // Now the warm host itself is the one heard last; FULL_PHONE alone is present.
+    let much_later_ms = later_ms + timeout_ms + 1;
+    host.membership.note_heard(FULL_PHONE, much_later_ms);
+    host.refresh_rotas(much_later_ms);
+    assert!(host.rota.warm_node_ids().is_empty(), "a gone member's warm flag is dropped");
+    assert!(host.rota.published_rota(ISLAND_ID).unwrap().clumps.is_empty());
+}
+
+#[test]
+fn a_rota_for_an_island_that_vanished_is_withdrawn() {
+    const MERGED_ISLAND_ID: u32 = 7;
+    let mut host = host_with_clump(&[(FULL_PHONE, ALL_MODELS.to_vec()), (BIRDNET_ONLY_PHONE, vec![BIRDNET])]);
+    heartbeat(&mut host, HOST, warm_headroom());
+    assert!(!host.rota.published_rota(ISLAND_ID).unwrap().clumps.is_empty());
+    let mut island = host.sync.engine.islands.remove(&ISLAND_ID).unwrap();
+    island.island_id = MERGED_ISLAND_ID;
+    host.sync.engine.islands.insert(MERGED_ISLAND_ID, island);
+    host.refresh_rotas(0);
+    let rotas = logged_rotas(&host);
+    let withdrawal = rotas.iter().find(|rota| rota.island_id == ISLAND_ID && rota.clumps.is_empty());
+    assert!(withdrawal.is_some(), "the vanished island's rota is withdrawn");
+    assert!(host.rota.published_rota(ISLAND_ID).is_none());
+    assert!(!host.rota.published_rota(MERGED_ISLAND_ID).unwrap().clumps.is_empty());
+    // Logged once: a later refresh does not withdraw it again.
+    host.refresh_rotas(0);
+    assert_eq!(logged_rotas(&host).len(), rotas.len());
+}
+
+#[test]
+fn a_member_with_unknown_headroom_is_not_warm() {
+    const UNKNOWN_HEADROOM: f32 = -1.0;
+    let mut host = host_with_clump(&[(FULL_PHONE, ALL_MODELS.to_vec())]);
+    heartbeat(&mut host, FULL_PHONE, UNKNOWN_HEADROOM);
+    assert!(host.rota.warm_node_ids().is_empty());
+    assert!(host.rota.published_rota(ISLAND_ID).is_none());
+}
+
+#[test]
+fn a_mic_only_latch_drops_the_member_from_its_clumps_at_once() {
+    let mut host = host_with_clump(&[(FULL_PHONE, ALL_MODELS.to_vec()), (BIRDNET_ONLY_PHONE, vec![BIRDNET])]);
+    heartbeat(&mut host, HOST, warm_headroom());
+    let message = FieldMessage::NodeStatusChange(crate::protocol::mesh_messages::NodeStatusChange {
+        node_id: BIRDNET_ONLY_PHONE,
+        local_sequence: 1,
+        change: crate::protocol::wire_codes::NodeStatusChangeCode::ThermalMicOnly,
+        device_sample_index: 0,
+    });
+    host.on_message(BIRDNET_ONLY_PHONE, message, 0);
+    let birdnet = host.rota.published_rota(ISLAND_ID).unwrap().clumps[0].clone();
+    assert_eq!(birdnet.member_node_ids, vec![HOST, FULL_PHONE]);
 }

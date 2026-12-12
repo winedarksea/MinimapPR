@@ -207,6 +207,7 @@ class AndroidFieldSessionRunner(
                 configuration = configuration.classifier,
                 eventLog = eventLog,
                 birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission(configuration.regional.unusualSpeciesReportScore) },
+                reportClassifierModelLoadFailed = sessionController::reportClassifierModelLoadFailed,
             ) { window, species -> sessionController.reportClassification(window, species) }
         } else {
             fixedModelMissingClassifierStatus = MutableStateFlow(modelMissingClassifierStatus(parameters.role, chainJson, modelStore.members.value)).asStateFlow()

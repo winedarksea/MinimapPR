@@ -222,7 +222,6 @@ impl FieldHostStateMachine {
     }
 
     fn log_sync_records(&mut self, records: Vec<SyncRecord>) {
-        let mut layouts_changed = false;
         for record in records {
             let message = match record {
                 SyncRecord::Islands(islands) => {
@@ -231,10 +230,7 @@ impl FieldHostStateMachine {
                     }
                     continue;
                 }
-                SyncRecord::Layout(layout) => {
-                    layouts_changed = true;
-                    FieldMessage::LayoutModel(layout)
-                }
+                SyncRecord::Layout(layout) => FieldMessage::LayoutModel(layout),
                 SyncRecord::Clock(clock) => FieldMessage::ClockModel(clock),
                 SyncRecord::NodeMuted(node) => {
                     if let Some(member) = self.membership.members.get_mut(&node) {
@@ -249,9 +245,6 @@ impl FieldHostStateMachine {
                 }
             };
             self.append(&message);
-        }
-        if layouts_changed {
-            self.refresh_rotas();
         }
     }
 
@@ -400,6 +393,9 @@ impl FieldHostStateMachine {
         let (messages, records) = self.sync.tick(&present, &self.membership, now_ms, &self.config);
         actions.extend(messages.into_iter().map(HostAction::Send));
         self.log_sync_records(records);
+        // Every tick, not only on layout change: presence lapses (a phone
+        // went silent) and islands split or merge between layouts.
+        self.refresh_rotas(now_ms);
         let ctx_present = present.clone();
         let mut calls = std::mem::take(&mut self.calls);
         let messages = calls.tick_with_solver(&self.call_context(&ctx_present), execution, now_ms);

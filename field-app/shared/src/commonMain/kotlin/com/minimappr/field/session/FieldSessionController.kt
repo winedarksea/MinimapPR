@@ -230,6 +230,15 @@ class FieldSessionController(
         dispatch(actions)
     }
 
+    /**
+     * A declared model failed to load (the worker never retries it): the
+     * node drops it from its runnable models and the next heartbeat tells
+     * the host, which re-deals that model's rota duty. Classifier thread.
+     */
+    fun reportClassifierModelLoadFailed(classifierModelId: UShort) {
+        if (!closed.value) device.reportClassifierModelLoadFailed(classifierModelId)
+    }
+
     /** AudioRecord.getTimestamp on the device-sample-index timeline. */
     fun onCaptureTimestamp(framePosition: Long, monotonicNs: Long) {
         if (!closed.value) device.reportCaptureTimestamp(framePosition.toULong(), monotonicNs)

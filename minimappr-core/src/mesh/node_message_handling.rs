@@ -30,7 +30,7 @@ impl FieldNodeStateMachine {
         }
     }
 
-    fn apply_logged_record(&mut self, record: FieldMessage) {
+    fn apply_logged_record(&mut self, record: FieldMessage, device_sample_index_now: u64) {
         match record {
             FieldMessage::DetectionEvent(detection) if detection.node_id == self.node_id => {
                 self.outbox.acknowledge((detection.node_id, detection.local_sequence));
@@ -45,13 +45,8 @@ impl FieldNodeStateMachine {
                     }
                 }
             }
-            FieldMessage::ClassificationRota(rota) => {
-                let mine = rota.clumps.iter().any(|clump| clump.member_node_ids.contains(&self.node_id));
-                let replaces_mine = self.rota.as_ref().is_some_and(|current| current.island_id == rota.island_id);
-                if mine || replaces_mine {
-                    self.rota = Some(rota);
-                }
-            }
+            FieldMessage::ClassificationRota(rota) => self.apply_logged_rota(rota, device_sample_index_now),
+            FieldMessage::IslandMembership(island) => self.apply_logged_island_membership(&island, device_sample_index_now),
             // A record this build cannot apply (unknown code) is not
             // adopted, so the device shell keeps refusing to range on it.
             FieldMessage::SessionSettings(settings) if supersedes(&settings, self.session_settings.as_ref()) => {
@@ -91,6 +86,7 @@ impl FieldNodeStateMachine {
         from: NodeId,
         message: FieldMessage,
         now_ms: MeshMilliseconds,
+        device_sample_index_now: u64,
         audio: &dyn NodeAudioWindowSource,
     ) -> Vec<NodeAction> {
         self.link.note_message_from(from, now_ms);
@@ -148,7 +144,7 @@ impl FieldNodeStateMachine {
                 let outcome = self.mirror.apply(&append);
                 self.requeue_discarded(&outcome.discarded_entries);
                 for record in outcome.applied_records {
-                    self.apply_logged_record(record);
+                    self.apply_logged_record(record, device_sample_index_now);
                 }
                 match outcome.catch_up_since {
                     Some(_) => {

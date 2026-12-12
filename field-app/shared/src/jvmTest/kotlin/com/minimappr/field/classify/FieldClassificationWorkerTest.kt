@@ -124,6 +124,28 @@ class FieldClassificationWorkerTest {
     }
 
     @Test
+    fun failedLoadIsReportedOnceSoTheHostReDealsTheModelsDuty() {
+        val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, loadFailureReason = "truncated model")
+        val loadFailures = Collections.synchronizedList(mutableListOf<UShort>())
+        val worker = FieldClassificationWorker(
+            FieldClassifierChainPlanSource.fixed(FieldClassifierChainPlan.birdnetOnly(configuration.reportScoreThreshold.toDouble())),
+            { FieldClassifierChainStage.Species(classifier) },
+            configuration,
+            eventLog = events,
+            onClassifierModelLoadFailed = { loadFailures += it },
+        ).also {
+            worker = it
+            it.start()
+        }
+        repeat(2) { index ->
+            assertTrue(awaitCondition { !worker.status.value.windowInFlight })
+            assertTrue(worker.offerWindow(windowKey(48_000L * index)) { FloatArray(16) })
+        }
+        assertTrue(awaitCondition { worker.status.value.skippedUnavailableWindowCount == 2L })
+        assertEquals(listOf(FieldClassifierModelIds.BIRDNET), loadFailures.toList(), "reported once, not per window")
+    }
+
+    @Test
     fun inferenceFailureIsCountedAndTheWorkerKeepsGoing() {
         val classifier = FakeFieldSpeciesClassifier(windowSampleCount = 16, scoreWindow = { listOf(robin) })
         val worker = startWorker(classifier)

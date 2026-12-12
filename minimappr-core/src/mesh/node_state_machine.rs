@@ -5,7 +5,7 @@
 //! classification rota. Inbound messages: [`super::node_message_handling`].
 
 use crate::protocol::detection_messages::{ClipOnset, DetectionEvent, SensorFrameSample};
-use crate::protocol::mesh_messages::{ClassificationRota, NodeStatusChange};
+use crate::protocol::mesh_messages::NodeStatusChange;
 use crate::protocol::session_messages::{ChirpArrival, ChirpArrivalReport, DeviceAttitude, GnssFix, Heartbeat, JoinRequest, NodeDescriptor};
 use crate::protocol::wire_codes::{
     FrequencyBandHz, MotionState, NodeStatusChangeCode, PhonePlacement, SessionChangeReasonCode, SessionId, SessionRole,
@@ -13,9 +13,9 @@ use crate::protocol::wire_codes::{
 };
 use crate::protocol::{FieldMessage, NodeId};
 
-use super::classification_rota;
+use super::node_classification_duty::NodeRotaState;
 use super::clock_mapping::NodeClockMapping;
-use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
+use super::config::MeshConfig;
 use super::detection_outbox::DetectionOutbox;
 use super::event_log::MirroredEventLog;
 use super::node_host_link::{HostLink, HostLinkEvent};
@@ -186,7 +186,7 @@ pub struct FieldNodeStateMachine {
     pub(super) own_clock: Option<NodeClockMapping>,
     /// Device sample of the last local invalidation; older models are void.
     pub(super) invalidated_after_sample: Option<u64>,
-    pub(super) rota: Option<ClassificationRota>,
+    pub(super) rota: NodeRotaState,
     /// Host-eligible members in join order (from the mirror).
     pub(super) succession: Vec<NodeId>,
 }
@@ -223,7 +223,7 @@ impl FieldNodeStateMachine {
             latest_attitude: None,
             own_clock: None,
             invalidated_after_sample: None,
-            rota: None,
+            rota: NodeRotaState::default(),
             succession: Vec::new(),
         }
     }
@@ -232,17 +232,10 @@ impl FieldNodeStateMachine {
         NodeAction::Send(OutboundMessage::control(MessageRecipient::Node(self.link.host_node_id), message))
     }
 
-    /// Which models run on the window starting at this device sample.
-    pub fn classification_duty(&self, window_first_device_sample_index: u64) -> classification_rota::ClassificationDuty {
-        let window_start_s = window_first_device_sample_index as f64 / DEVICE_SAMPLE_RATE_HZ;
-        let off_duty = classification_rota::off_duty_classifier_model_ids(self.rota.as_ref(), self.node_id, self.own_clock.as_ref(), window_start_s);
-        let runnable = classification_rota::runnable_duty_model_ids(self.session_settings.as_ref(), &self.available_classifier_model_ids);
-        classification_rota::classification_duty(self.mic_only, &runnable, off_duty)
-    }
-
-    /// Whether any model runs on the window starting at this device sample.
-    pub fn has_classification_duty(&self, window_first_device_sample_index: u64) -> bool {
-        self.classification_duty(window_first_device_sample_index).on_duty
+    /// A changed fact the host deals around (available models) goes out on
+    /// the next tick instead of waiting a full heartbeat interval.
+    pub(super) fn force_heartbeat_on_next_tick(&mut self) {
+        self.last_heartbeat_ms = None;
     }
 
     /// In sync once a published model postdates the last local invalidation.
@@ -434,6 +427,7 @@ impl FieldNodeStateMachine {
                 mic_only_mode: self.mic_only,
                 capture_overrun_count: self.overrun_count,
                 gnss_fix: self.latest_fix.clone(),
+                available_classifier_model_ids: self.available_classifier_model_ids.clone(),
             })));
         }
         let log_config = &self.config.event_log;
@@ -474,7 +468,7 @@ impl FieldNodeStateMachine {
     ) -> Vec<NodeAction> {
         match input {
             NodeInput::Tick => self.on_tick(now_ms, device_sample_index_now),
-            NodeInput::MessageReceived { from, message } => self.on_message(from, message, now_ms, audio),
+            NodeInput::MessageReceived { from, message } => self.on_message(from, message, now_ms, device_sample_index_now, audio),
             NodeInput::TransportLinkChanged { link_up } => {
                 self.link.set_link_up(link_up, now_ms);
                 Vec::new()

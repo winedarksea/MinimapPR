@@ -74,7 +74,8 @@ pub use error::FieldFfiError;
 ///    detections (+ `FieldPictureCall.bird_entity_ids`), entity
 ///    `relative_horizontal_sigma_m` (1σ, no anchor term), node clock
 ///    health, `FieldSessionPicture.islands` (layout age, chirality, clock
-///    model age). Later additions of this review round stay within 8.
+///    model age), `report_classifier_model_load_failed`. Later additions of
+///    this review round stay within 8.
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 8;
 
 /// Lets the shell verify the native library loaded and matches its bindings.

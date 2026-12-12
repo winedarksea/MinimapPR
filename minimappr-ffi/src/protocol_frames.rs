@@ -90,6 +90,7 @@ mod tests {
             mic_only_mode: false,
             capture_overrun_count: 0,
             gnss_fix: None,
+            available_classifier_model_ids: vec![3],
         })
         .encode_frame()
         .expect("encode heartbeat")
