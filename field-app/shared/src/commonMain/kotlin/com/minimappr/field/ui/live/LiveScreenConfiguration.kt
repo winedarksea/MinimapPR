@@ -7,14 +7,15 @@ package com.minimappr.field.ui.live
  */
 data class LiveScreenConfiguration(
     /**
-     * A located sound is drawn as a position only when its horizontal
-     * uncertainty (1σ radius) is at most this. Above it, or when the picture
-     * carries no uncertainty, the sound falls back to its direction or to
-     * "heard nearby". The triangle bench drew confident dots 3-4 m out on the
-     * wrong side because nothing gated them; a dot whose σ is as large as the
-     * array-to-bird distance says nothing about "where".
+     * A tracked bird is drawn as a position only when its relative 1σ
+     * horizontal radius (`FieldPictureEntity.relativeHorizontalSigmaM`, island
+     * frame, no GNSS anchor error) is at most this many metres. Same units as
+     * the compared quantity: 1σ radius, metres. Above it, or with no relative
+     * σ, the bird falls back to its direction or to "heard nearby". The
+     * triangle bench drew confident dots 3-4 m out on the wrong side because
+     * nothing gated them.
      */
-    val positionMaximumHorizontalUncertaintyMeters: Double = 3.0,
+    val positionMaximumRelativeHorizontalOneSigmaRadiusMeters: Double = 3.0,
     /** Located sounds (bird entities) drawn at once, newest first. */
     val sceneMaximumEntityCount: Int = 8,
     /** "Heard nearby" rings drawn at once (newest sounds that have no direction or position). */

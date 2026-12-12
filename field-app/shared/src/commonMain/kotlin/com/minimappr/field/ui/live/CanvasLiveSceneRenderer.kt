@@ -221,7 +221,7 @@ private class ScenePainter(
     private fun DrawScope.drawPosition(located: LiveScenePosition) {
         val alpha = emphasisAlpha(located.soundKey, located.ageRank)
         val center = offset(located.position)
-        val radiusPx = projection.metersToPixels(located.horizontalUncertaintyMeters)
+        val radiusPx = projection.metersToPixels(located.relativeHorizontalSigmaMeters)
         drawCircle(colors.secondary.copy(alpha = UNCERTAINTY_FILL_ALPHA * alpha), radiusPx, center)
         drawCircle(colors.secondary.copy(alpha = alpha), radiusPx, center, style = Stroke(UNCERTAINTY_STROKE.toPx() * strokeFactor(located.soundKey)))
         drawCircle(colors.secondary.copy(alpha = alpha), POSITION_DOT_RADIUS.toPx() * strokeFactor(located.soundKey), center)
