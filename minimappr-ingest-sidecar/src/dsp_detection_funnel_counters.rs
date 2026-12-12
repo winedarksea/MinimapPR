@@ -80,12 +80,18 @@ pub(crate) enum LocalizationDropReason {
     /// A real SRP fix under `min_localization_confidence` (the render's
     /// `fallback_reason` of the same name).
     LowLocalizationConfidence,
+    /// Three point nodes whose height-constrained solve bounded neither a
+    /// position nor a bearing (`height_constrained_tdoa_heard`).
+    HeightConstrainedTdoaHeard,
 }
 
 const RESOLVED_ALGORITHM_SRP_PHAT: &str = "srp_phat";
+/// A three-point-node fix (horizontal position or bearing) is as usable as an SRP one.
+const RESOLVED_ALGORITHM_HEIGHT_CONSTRAINED: &str =
+    minimappr_core::height_constrained::localization::HEIGHT_CONSTRAINED_ALGORITHM;
 
 impl LocalizationDropReason {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::NoWindow,
         Self::InsufficientChannels,
         Self::SrpPhatDegradedPartialArray,
@@ -95,6 +101,7 @@ impl LocalizationDropReason {
         Self::SrpPhatDegradedNoSrpPeak,
         Self::UnmappedSolveOutcome,
         Self::LowLocalizationConfidence,
+        Self::HeightConstrainedTdoaHeard,
     ];
 
     pub(crate) fn as_str(self) -> &'static str {
@@ -108,6 +115,9 @@ impl LocalizationDropReason {
             Self::SrpPhatDegradedNoSrpPeak => "srp_phat_degraded_no_srp_peak",
             Self::UnmappedSolveOutcome => "unmapped_solve_outcome",
             Self::LowLocalizationConfidence => "low_localization_confidence",
+            Self::HeightConstrainedTdoaHeard => {
+                minimappr_core::height_constrained::localization::HEIGHT_CONSTRAINED_HEARD_ALGORITHM
+            }
         }
     }
 
@@ -119,7 +129,9 @@ impl LocalizationDropReason {
         confidence: f32,
         min_localization_confidence: f32,
     ) -> Option<Self> {
-        if resolved_algorithm == RESOLVED_ALGORITHM_SRP_PHAT {
+        if resolved_algorithm == RESOLVED_ALGORITHM_SRP_PHAT
+            || resolved_algorithm == RESOLVED_ALGORITHM_HEIGHT_CONSTRAINED
+        {
             return (confidence < min_localization_confidence)
                 .then_some(Self::LowLocalizationConfidence);
         }

@@ -17,6 +17,8 @@
 //!    stated clock offsets adding their cross-pair correlation.
 //!    No re-solve (fewer than 4 sensors or 3 pairs, or a solver error) falls
 //!    back to the sidecar estimate, as `localized_handoff_solution.py` does.
+//!    With `height_constrained.enabled` (default off), exactly three point
+//!    nodes first try the height-constrained horizontal solve.
 //!
 //! The server's reportability gates (range envelope, unobservable range,
 //! covariance ceiling) are applied by the harness to every candidate alike.
@@ -39,6 +41,7 @@ use minimappr_core::tdoa_solver::nalgebra::{DMatrix, DVector, Vector3};
 
 use crate::bakeoff_candidate_fix::{matrix3_to_array, CandidateFix, CandidateSolveOutcome};
 use crate::bakeoff_config::ProductionCandidateConfig;
+use crate::bakeoff_height_constrained::height_constrained_fix;
 use crate::bakeoff_scenes::BakeoffScene;
 use crate::bakeoff_windows::{cut_window, BakeoffTrigger};
 
@@ -277,7 +280,8 @@ pub fn run_production_candidate(
     let cue = (trigger.node, trigger.stream_time_s);
     let sidecar = sidecar_fix(&evaluation, cue);
     let resolve_started = Instant::now();
-    let resolved = python_cartesian_resolve(&ResolveInputs { scene, evaluation: &evaluation, config });
+    let resolved = python_cartesian_resolve(&ResolveInputs { scene, evaluation: &evaluation, config })
+        .or_else(|| height_constrained_fix(scene, &evaluation, config, &config.height_constrained));
     let deployed_wall_time_s = sidecar_wall_time_s + resolve_started.elapsed().as_secs_f64();
     let deployed_fix = match resolved {
         Some(fix) => Some(CandidateFix { attribution_cues: vec![cue], ..fix }),

@@ -11,25 +11,37 @@ code they replaced, including when tests monkeypatch those helpers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from minimappr.api.rust_dsp_manifests import LocalizedClassifierRenderRequest
 from minimappr.core.ambi_atob import alias_cutoff_from_positions
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.amplitude_range import amplitude_range_prior_m
 from minimappr.core.localization_uncertainty import (
     apply_frequency_covariance_scaling,
     covariance_to_nested_list,
 )
 from minimappr.core.range_projection import apply_unobservable_range_haircut, normalize_range_mode
-from minimappr.core.rust_tdoa_solve import solve_localization_from_rust_tdoas
+from minimappr.core.height_constrained_localization import (
+    HEIGHT_CONSTRAINED_FEATURE_KEY,
+    HeightConstrainedSolveRequest,
+    height_constrained_feature_record,
+    three_distinct_point_nodes,
+)
+from minimappr.core.height_constrained_horizontal_solve import HorizontalOutcomeKind
+from minimappr.core.height_constrained_localization_settings import height_constrained_solver_config_from_settings
+from minimappr.models import LocalizationHeightAssumption
+from minimappr.core.rust_tdoa_solve import (
+    solve_height_constrained_from_rust_tdoas,
+    solve_localization_from_rust_tdoas,
+)
 
 if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
     from minimappr.core.localized_render_handoff_hooks import HandoffSolveGeometry
-    from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
     from minimappr.core.node_position_covariance import NodePositionUncertainty
 
 LOCALIZATION_METHOD_PYTHON_CARTESIAN_RUST_TDOA = "python_cartesian_rust_tdoa"
@@ -52,9 +64,32 @@ class HandoffLocalizationEstimate:
     residual_rms_seconds: float | None
     range_projection_mode: str | None
     method: str
+    # Extra ``feature_summary`` entries this estimate puts on the stored
+    # detection (the height-constrained record).
+    stored_features: dict[str, Any] = field(default_factory=dict)
+    # Three point nodes: the assumed height band behind ``position_m[2]``, the
+    # claim ("horizontal_position" | "bearing" | "heard") and the surviving
+    # alternatives. A heard outcome is gated omni.
+    height_assumption: LocalizationHeightAssumption | None = None
+    horizontal_outcome: str | None = None
+    alternative_positions_m: list[tuple[float, float, float]] = field(default_factory=list)
+
+    def attach_height_constraint(self, record: dict[str, Any]) -> None:
+        """Carry a height-constrained record (Python's or the sidecar's)."""
+        self.stored_features[HEIGHT_CONSTRAINED_FEATURE_KEY] = record
+        self.height_assumption = LocalizationHeightAssumption.model_validate(record["height_assumption"])
+        self.horizontal_outcome = str(record["outcome"])
+        self.alternative_positions_m = [tuple(position) for position in record["alternative_positions_m"]]
 
     @classmethod
     def from_render_payload(cls, payload: LocalizedClassifierRenderRequest) -> "HandoffLocalizationEstimate":
+        estimate = cls._from_render_payload_fields(payload)
+        if payload.localization_height_constraint is not None:
+            estimate.attach_height_constraint(payload.localization_height_constraint)
+        return estimate
+
+    @classmethod
+    def _from_render_payload_fields(cls, payload: LocalizedClassifierRenderRequest) -> "HandoffLocalizationEstimate":
         return cls(
             position_m=payload.localization_position_m,
             confidence=payload.localization_confidence,
@@ -151,13 +186,38 @@ def python_cartesian_estimate_from_rust_tdoas(
     pair_tdoas: list[dict],
     steering_direction: tuple[float, float, float] | None,
     node_position_uncertainty: "NodePositionUncertainty | None" = None,
-    clock_offset_uncertainty: "SensorClockOffsetUncertainty | None" = None,
+    sensor_node_ids: dict[str, str] | None = None,
+    sensor_position_std_m: dict[str, float | None] | None = None,
+    sensor_clock_offset_std_s: dict[str, float | None] | None = None,
 ) -> HandoffLocalizationEstimate | None:
     """Python Cartesian solve of the sidecar's pair TDOAs; ``None`` when unsolvable.
 
     ``ordered_sensor_ids`` must be the complete list the pair indices index,
-    with a site position for every entry.
+    with a site position for every entry. Three sensors on three distinct
+    nodes (``sensor_node_ids``) take the height-constrained solve when
+    ``localization_height_constrained_enabled``.
     """
+    if (
+        host.settings.localization_height_constrained_enabled
+        and sensor_node_ids is not None
+        and three_distinct_point_nodes(ordered_sensor_ids, sensor_node_ids)
+    ):
+        return height_constrained_estimate_from_rust_tdoas(
+            host,
+            payload,
+            ordered_sensor_ids=ordered_sensor_ids,
+            sensor_positions=sensor_positions,
+            pair_tdoas=pair_tdoas,
+            request=HeightConstrainedSolveRequest(
+                config=height_constrained_solver_config_from_settings(host.settings),
+                sensor_node_ids=sensor_node_ids,
+                # No statement at all = every node unstated: the adapter raises.
+                sensor_position_std_m=(
+                    sensor_position_std_m if sensor_position_std_m is not None else dict.fromkeys(ordered_sensor_ids)
+                ),
+                sensor_clock_offset_std_s=sensor_clock_offset_std_s,
+            ),
+        )
     # Amplitude/SNR-informed range prior: only affects unobservable-range
     # projection; a range_refined solve ignores far_field_initial_range_m.
     far_field_range_m = host.settings.localization_far_field_default_range_m
@@ -190,7 +250,14 @@ def python_cartesian_estimate_from_rust_tdoas(
         bearing_strength=cfg.localization_node_bearing_strength,
         bearing_observed_obs_floor=getattr(cfg, "localization_obs_factor_bearing_floor", None),
         node_position_uncertainty=node_position_uncertainty,
-        clock_offset_uncertainty=clock_offset_uncertainty,
+        clock_offset_uncertainty=(
+            SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
+                sensor_node_ids=sensor_node_ids,
+                sensor_clock_offset_std_s=sensor_clock_offset_std_s,
+            )
+            if sensor_node_ids is not None and sensor_clock_offset_std_s is not None
+            else None
+        ),
         curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
         minimum_near_field_range_apertures=cfg.localization_compact_array_minimum_near_field_range_apertures,
     )
@@ -208,6 +275,55 @@ def python_cartesian_estimate_from_rust_tdoas(
         range_projection_mode=solved.range_projection_mode,
         method=LOCALIZATION_METHOD_PYTHON_CARTESIAN_RUST_TDOA,
     )
+
+
+def height_constrained_estimate_from_rust_tdoas(
+    host: "FusionNode",
+    payload: LocalizedClassifierRenderRequest,
+    *,
+    ordered_sensor_ids: list[str],
+    sensor_positions: dict[str, Any],
+    pair_tdoas: list[dict],
+    request: HeightConstrainedSolveRequest,
+) -> HandoffLocalizationEstimate | None:
+    """Three point nodes on the published height band.
+
+    A heard outcome keeps the sidecar's numbers but carries the record, which
+    the gate turns omni (the detection stays at its node, saying why).
+    Unusable input (a missing error statement, inconsistent clocks) returns
+    ``None`` so the sidecar's own estimate stands, and is counted.
+    """
+    try:
+        solved, outcome = solve_height_constrained_from_rust_tdoas(
+            sensor_positions=sensor_positions,
+            ordered_sensor_ids=ordered_sensor_ids,
+            pair_tdoas=pair_tdoas,
+            request=request,
+            sound_speed_mps=payload.localization_sound_speed_mps,
+            sample_rate_hz=solve_timing_sample_rate_hz(payload),
+            interpolation_factor=host.settings.gcc_phat_interp_factor,
+        )
+    except ValueError:
+        host._metrics.localization_height_constrained_input_rejected_count += 1
+        return None
+    if solved is None:
+        host._metrics.localization_height_constrained_heard_count += 1
+        estimate = HandoffLocalizationEstimate.from_render_payload(payload)
+        estimate.attach_height_constraint(height_constrained_feature_record(outcome))
+        return estimate
+    host._metrics.localization_height_constrained_solved_count += 1
+    estimate = HandoffLocalizationEstimate(
+        position_m=solved.position_m,
+        confidence=solved.confidence,
+        gdop=solved.gdop,
+        position_covariance_m2=solved.position_covariance_m2,
+        range_observability=solved.range_observability,
+        residual_rms_seconds=solved.residual_rms_seconds,
+        range_projection_mode=solved.range_projection_mode,
+        method=solved.resolved_algorithm or "",
+    )
+    estimate.attach_height_constraint(height_constrained_feature_record(outcome, gdop=solved.gdop))
+    return estimate
 
 
 def gate_handoff_localization(
@@ -237,6 +353,9 @@ def gate_handoff_localization(
         if selected_positions
         else None
     )
+    if reporting_modality == "localized" and estimate.horizontal_outcome == HorizontalOutcomeKind.HEARD:
+        # Three point nodes that bound neither a position nor a bearing.
+        reporting_modality = "omni"
     rejected_out_of_range = reporting_modality == "localized" and not host._localization_position_is_reportable(
         estimate.position_m,
         contributing_centroid_m,

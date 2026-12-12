@@ -25,6 +25,16 @@ two arrival vectors are in the same noise metric (with ``t0`` projected out).
 A mirror closer than ``k`` sigma blocks a 3-D fix even when the local Fisher
 information looks sharp; half-space priors are configuration, not evidence.
 
+Height plane / band (three point nodes, ``source_height_band_m``): the source
+height is an operator assumption, uniform over the band. It enters the Fisher
+information as a prior on z with the band's uniform std, removes a mirror whose
+height falls outside the band, and caps the verdict at ``RANGE_RESOLVED`` (a
+height read off an assumption is never a 3-D fix). A source outside the band
+violates the assumption: nothing above ``BEARING_CORRECT`` is honest there,
+because the data cannot tell the solver its plane is wrong. Second hyperbola
+intersections inside the plane are not modelled here (local information only);
+the solver's surviving-alternative list covers them.
+
 Two verdicts per cell, from the same covariance at two sigma multipliers:
 ``guaranteed_class`` (``k_hi`` sigma inside every tolerance: the pipeline must
 reach it) and ``max_honest_class`` (``k_lo`` sigma: claiming more than this is
@@ -80,6 +90,11 @@ class ObservabilityOracleConfig:
     # the data does not constrain (far-field range) without informing them.
     prior_position_std_m: float = 1.0e5
     prior_emission_time_std_seconds: float = 1.0e3
+    # Assumed source height band (z_min, z_max), site-frame metres; None = no
+    # height assumption (3-D observability from the data alone).
+    source_height_band_m: tuple[float, float] | None = None
+    # Vertical std floor of a known plane (z_min == z_max).
+    minimum_height_band_std_m: float = 0.1
 
 
 @dataclass(frozen=True)
@@ -96,6 +111,8 @@ class ObservabilityVerdict:
     # vectors; None when the mirror is within tolerance of the source itself.
     mirror_separation_sigma: float | None
     position_covariance_m2: np.ndarray = field(repr=False)
+    # The source sits outside the assumed height band (see module doc).
+    height_assumption_violated: bool = False
 
 
 def sensor_arrival_noise_std_seconds(in_band_snr_db: float, config: ObservabilityOracleConfig) -> float:
@@ -174,7 +191,8 @@ def position_covariance_m2(
     noise_covariance_m2 = arrival_noise_covariance_s2(nodes, source_position_m, config) * config.sound_speed_mps**2
     whitened_design = np.linalg.solve(_cholesky_factor(noise_covariance_m2), design_m)
     prior_rows = np.diag(
-        [1.0 / config.prior_position_std_m] * 3
+        [1.0 / config.prior_position_std_m] * 2
+        + [1.0 / height_prior_std_m(config)]
         + [1.0 / (config.prior_emission_time_std_seconds * config.sound_speed_mps)]
     )
     try:
@@ -183,6 +201,21 @@ def position_covariance_m2(
         raise ValueError("observability design matrix did not decompose") from error
     covariance = (right_singular_vectors.T / singular_values**2) @ right_singular_vectors
     return covariance[:3, :3]
+
+
+def height_prior_std_m(config: ObservabilityOracleConfig) -> float:
+    """z prior std: the vanishing prior, or the assumed band's uniform std."""
+    if config.source_height_band_m is None:
+        return config.prior_position_std_m
+    low_m, high_m = config.source_height_band_m
+    return max((high_m - low_m) / np.sqrt(12.0), config.minimum_height_band_std_m)
+
+
+def outside_height_band(z_m: float, config: ObservabilityOracleConfig) -> bool:
+    if config.source_height_band_m is None:
+        return False
+    low_m, high_m = config.source_height_band_m
+    return not low_m <= z_m <= high_m
 
 
 def mirror_across_sensor_plane(sensors_m: np.ndarray, source_position_m: np.ndarray) -> np.ndarray:
@@ -205,6 +238,9 @@ def mirror_separation_sigma(
     sensors_m, _owner_index = _stack_sensors(nodes)
     mirror_m = mirror_across_sensor_plane(sensors_m, source_position_m)
     if float(np.linalg.norm(mirror_m - source_position_m)) <= distinct_beyond_m:
+        return None
+    # The height assumption itself rules a mirror outside the band out.
+    if outside_height_band(float(mirror_m[2]), config):
         return None
     arrival_difference_s = (
         np.linalg.norm(source_position_m - sensors_m, axis=1) - np.linalg.norm(mirror_m - sensors_m, axis=1)
@@ -284,6 +320,11 @@ def assess_observability(
         max_honest = _class_at_sigma_multiplier(config.honest_sigma_multiplier, **common)
     else:
         guaranteed = max_honest = PassClass.NOT_HEARD
+    height_assumption_violated = outside_height_band(float(source_m[2]), config)
+    if config.source_height_band_m is not None:
+        ceiling = PassClass.BEARING_CORRECT if height_assumption_violated else PassClass.RANGE_RESOLVED
+        guaranteed = min(guaranteed, ceiling)
+        max_honest = min(max_honest, ceiling)
     return ObservabilityVerdict(
         guaranteed_class=guaranteed,
         max_honest_class=max_honest,
@@ -295,4 +336,5 @@ def assess_observability(
         max_axis_std_m=max_axis_std_m,
         mirror_separation_sigma=mirror_sigma,
         position_covariance_m2=covariance,
+        height_assumption_violated=height_assumption_violated,
     )

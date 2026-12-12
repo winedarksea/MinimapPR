@@ -209,6 +209,25 @@ pub struct ProductionCandidateConfig {
     /// window, and a GCC-PHAT band reaching the bird-call range.
     pub diagnostic_window_taper_fraction: f64,
     pub diagnostic_band_hz: [f32; 2],
+    /// `localization_height_constrained_*`: the three-point-node fallback.
+    pub height_constrained: HeightConstrainedCandidateSettings,
+}
+
+/// The C2 height-constrained solve (`bakeoff_height_constrained.rs`). The
+/// app ships it off; the band defaults to the scenes' bird height band, the
+/// height an operator would publish for birds at these sites.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeightConstrainedCandidateSettings {
+    pub enabled: bool,
+    pub source_z_band_m: [f64; 2],
+    pub max_radial_std_fraction: f64,
+    pub max_bearing_std_deg: f64,
+}
+
+impl Default for HeightConstrainedCandidateSettings {
+    fn default() -> Self {
+        Self { enabled: false, source_z_band_m: [2.0, 15.0], max_radial_std_fraction: 0.25, max_bearing_std_deg: 10.0 }
+    }
 }
 
 impl Default for ProductionCandidateConfig {
@@ -232,6 +251,7 @@ impl Default for ProductionCandidateConfig {
             minimum_pair_measurement_quality: 0.01,
             diagnostic_window_taper_fraction: 0.2,
             diagnostic_band_hz: [50.0, 11_000.0],
+            height_constrained: HeightConstrainedCandidateSettings::default(),
         }
     }
 }

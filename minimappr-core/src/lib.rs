@@ -41,6 +41,8 @@ pub mod sensor_stream_buffer;
 pub mod sirith_array_geometry;
 pub mod srp_layout;
 pub mod srp_phat;
+// C2: three point nodes, height-constrained horizontal outcome.
+pub mod height_constrained;
 // Owner decision: a stated node position accuracy widens the solve error.
 pub mod tdoa_clock_correlation_covariance;
 pub mod tdoa_node_position_covariance;

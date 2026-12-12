@@ -32,6 +32,11 @@ from minimappr.core.far_field_model_selection import (
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
 )
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
+from minimappr.core.height_constrained_horizontal_solve import HeightConstrainedHorizontalOutcome
+from minimappr.core.height_constrained_localization import (
+    HeightConstrainedSolveRequest,
+    solve_height_constrained_localization,
+)
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.subspace_bearing import BearingPrior
 from minimappr.core.pair_timing_uncertainty import (
@@ -48,6 +53,10 @@ from minimappr.models import LocalizationResult
 
 
 MIN_PAIR_MEASUREMENTS = 3
+# Below this the 3-D Cartesian solve is not attempted; three point nodes go to
+# ``solve_height_constrained_from_rust_tdoas`` instead (an explicit height
+# band, not a lowered threshold).
+MIN_CARTESIAN_SENSOR_COUNT = 4
 
 
 def _bearing_prior_from_direction(
@@ -189,7 +198,7 @@ def solve_localization_from_rust_tdoas(
     )
     if sample_rate_hz <= 0 or sound_speed_mps <= 0.0:
         return None
-    if sensor_count < 4:
+    if sensor_count < MIN_CARTESIAN_SENSOR_COUNT:
         return None
 
     measurements, confidence_by_sensor = pair_measurements_from_rust_tdoas(
@@ -247,4 +256,37 @@ def solve_localization_from_rust_tdoas(
         solve=solve,
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
+    )
+
+
+def solve_height_constrained_from_rust_tdoas(
+    *,
+    sensor_positions: dict[str, np.ndarray],
+    ordered_sensor_ids: list[str],
+    pair_tdoas: list[dict],
+    request: HeightConstrainedSolveRequest,
+    sound_speed_mps: float,
+    sample_rate_hz: int,
+    interpolation_factor: int,
+) -> tuple[LocalizationResult | None, HeightConstrainedHorizontalOutcome]:
+    """Three point nodes' horizontal outcome on the published height band.
+
+    The result is ``None`` for a ``heard`` outcome. Raises ``ValueError`` when
+    the solve is not three connected sensors on three distinct nodes, or the
+    sensor map is incomplete.
+    """
+    _require_complete_sensor_map(
+        sensor_positions=sensor_positions,
+        ordered_sensor_ids=ordered_sensor_ids,
+        pair_tdoas=pair_tdoas,
+    )
+    if sample_rate_hz <= 0 or sound_speed_mps <= 0.0:
+        raise ValueError("height-constrained solve needs a positive sample rate and sound speed")
+    return solve_height_constrained_localization(
+        ordered_sensor_ids=ordered_sensor_ids,
+        sensor_positions=sensor_positions,
+        pair_tdoas=pair_tdoas,
+        request=request,
+        sound_speed_mps=sound_speed_mps,
+        reference_time_std_s=solver_reference_time_std_seconds(sample_rate_hz, interpolation_factor),
     )
