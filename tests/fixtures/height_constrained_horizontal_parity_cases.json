@@ -1,0 +1,1222 @@
+{
+ "cases": [
+  {
+   "name": "speaker_on_known_plane",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 1.2,
+    "source_z_max_m": 1.2,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      0.209380553059488,
+      -0.2602388491901694,
+      1.4135747775355996
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      100.18801790159394,
+      0.5829554008610971,
+      0.5843915085681048
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.655213718580846,
+      85.1094896720518,
+      1.6266668019088695
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": -0.025021122789434757,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.0033745482106376256,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.02163759850185761,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "horizontal_position",
+    "reason": "bounded",
+    "plane_z_m": 1.2,
+    "centroid_xy_m": [
+     46.68420405774476,
+     28.47740207457424
+    ],
+    "position_m": [
+     44.937966530328836,
+     30.12964197441987,
+     1.2
+    ],
+    "horizontal_covariance_m2": [
+     [
+      0.06130541712847216,
+      0.0018728689774824166
+     ],
+     [
+      0.001872868977457329,
+      0.05897042208599063
+     ]
+    ],
+    "range_m": 2.4040054469151197,
+    "radial_std_m": 0.24152111216416106,
+    "azimuth_rad": 2.3838461874555077,
+    "azimuth_std_rad": 0.1035290056870154,
+    "closure_chi2": 0.594026180621213,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "bird_inside_band",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 10.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      -0.33647189083504964,
+      0.07389370256727555,
+      1.412048496755891
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      99.91920624391888,
+      0.217554670653878,
+      1.1954123494418405
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      40.313798744273385,
+      84.88619983331712,
+      1.8887290081909314
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.023604133412374852,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.03790172806817601,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.014295333715073102,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "horizontal_position",
+    "reason": "bounded",
+    "plane_z_m": 5.0,
+    "centroid_xy_m": [
+     46.632177699119076,
+     28.392549402179426
+    ],
+    "position_m": [
+     54.686287505519005,
+     34.824717640066176,
+     5.0
+    ],
+    "horizontal_covariance_m2": [
+     [
+      0.06876151288325699,
+      0.013773051250322533
+     ],
+     [
+      0.01377305125028657,
+      0.06043186597732284
+     ]
+    ],
+    "range_m": 10.307350436170617,
+    "radial_std_m": 0.2809800238186499,
+    "azimuth_rad": 0.6738985380050877,
+    "azimuth_std_rad": 0.021746699578911774,
+    "closure_chi2": 0.03768866961975732,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "bird_above_speaker_plane",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 1.2,
+    "source_z_max_m": 1.2,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      0.035422750907689,
+      -0.014548074898389083,
+      1.3597618111854541
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      99.67207146760491,
+      -0.19092389709403165,
+      0.3771252204195934
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.85402257952054,
+      84.32078299434973,
+      1.8319559670028127
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": -0.024396011289116608,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.0027680166856904566,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.021620610231746523,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "horizontal_position",
+    "reason": "bounded",
+    "plane_z_m": 1.2,
+    "centroid_xy_m": [
+     46.520505599344375,
+     28.038437007452433
+    ],
+    "position_m": [
+     45.03047832770574,
+     29.69827090097484,
+     1.2
+    ],
+    "horizontal_covariance_m2": [
+     [
+      0.06117936545235811,
+      0.002233034441508028
+     ],
+     [
+      0.002233034441524347,
+      0.059150602520039584
+     ]
+    ],
+    "range_m": 2.230522320962657,
+    "radial_std_m": 0.24049082957632023,
+    "azimuth_rad": 2.3023373829901472,
+    "azimuth_std_rad": 0.11207610661368146,
+    "closure_chi2": 0.40203100645354173,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "bird_above_plane_outside",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 3.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      0.07915920686463396,
+      -0.5673688896164105,
+      1.1602396768339953
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      99.9420574212036,
+      -0.037793212419730805,
+      0.91961422935804
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      40.21814348054887,
+      84.74576115994198,
+      2.3815050526572867
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.20817651619411792,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.2084367519144791,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.0002506428413468405,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "horizontal_position",
+    "reason": "bounded",
+    "plane_z_m": 1.5,
+    "centroid_xy_m": [
+     46.74645336953903,
+     28.046866352635277
+    ],
+    "position_m": [
+     169.79237790376484,
+     112.7328859562067,
+     1.5
+    ],
+    "horizontal_covariance_m2": [
+     [
+      14.48093743865286,
+      10.104024898984635
+     ],
+     [
+      10.104024898973682,
+      7.490481741306111
+     ]
+    ],
+    "range_m": 149.37209063536227,
+    "radial_std_m": 4.65528381990741,
+    "azimuth_rad": 0.6027945878988946,
+    "azimuth_std_rad": 0.003665315758403492,
+    "closure_chi2": 0.6784695910818581,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "collinear_nodes",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 5.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      -0.02366934032256396,
+      -0.1271844555770911,
+      1.9712877681673753
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      59.67797573394652,
+      0.625657458669822,
+      1.273754709687232
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      129.7577600668283,
+      -0.29164690691571604,
+      1.8269683591593362
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.08218805842072832,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.050231472809819294,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.13240619658961356,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "heard",
+    "reason": "distinct_alternatives",
+    "plane_z_m": 2.5,
+    "centroid_xy_m": [
+     63.13735548681742,
+     0.06894203205900495
+    ],
+    "position_m": null,
+    "horizontal_covariance_m2": null,
+    "range_m": null,
+    "radial_std_m": null,
+    "azimuth_rad": null,
+    "azimuth_std_rad": null,
+    "closure_chi2": 1.310977097363061,
+    "alternative_positions_m": [
+     [
+      54.757195720782846,
+      40.04699834385907,
+      2.5
+     ]
+    ]
+   }
+  },
+  {
+   "name": "biased_clock_declared",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 5.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      0.3815514537918745,
+      -0.3756718389244991,
+      1.6266267272307402
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-06
+    },
+    {
+     "position_m": [
+      99.51148218836094,
+      -0.07165986380082918,
+      0.9403098339350514
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-06
+    },
+    {
+     "position_m": [
+      40.19595786802527,
+      84.80423936679651,
+      2.202499763526724
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-06
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": -0.025549799188123386,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.007025693293783754,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.0185578973737673,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "heard",
+    "reason": "inconsistent_closure",
+    "plane_z_m": 2.5,
+    "centroid_xy_m": [
+     46.696330503392694,
+     28.118969221357062
+    ],
+    "position_m": null,
+    "horizontal_covariance_m2": null,
+    "range_m": null,
+    "radial_std_m": null,
+    "azimuth_rad": null,
+    "azimuth_std_rad": null,
+    "closure_chi2": 8.418735503011419,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "biased_clock_undeclared",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 5.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      0.07559458912340897,
+      -0.08059760501765299,
+      1.6980248844839005
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      99.81273902073531,
+      0.1807750569289979,
+      1.0796210471210854
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.71505219066042,
+      84.71224476832265,
+      2.205952153022375
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": -0.024971369911043984,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.007387058043126821,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.01759390243648382,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "horizontal_position",
+    "reason": "bounded",
+    "plane_z_m": 2.5,
+    "centroid_xy_m": [
+     46.53446193350638,
+     28.270807406744666
+    ],
+    "position_m": [
+     44.91734703388473,
+     28.9810350464696,
+     2.5
+    ],
+    "horizontal_covariance_m2": [
+     [
+      0.06031710252283584,
+      0.0018191430183832626
+     ],
+     [
+      0.00181914301844045,
+      0.060143738690294976
+     ]
+    ],
+    "range_m": 1.7662060748416595,
+    "radial_std_m": 0.2427952617843495,
+    "azimuth_rad": 2.7277609996419345,
+    "azimuth_std_rad": 0.1404223012294808,
+    "closure_chi2": 0.6781428112451183,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "outside_triangle_near",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 10.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      -0.10833084704531468,
+      0.47590781123533915,
+      1.9303768116967719
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      100.71484446254324,
+      -0.05942906170221143,
+      1.554816314660446
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.78116576202647,
+      84.7455278933329,
+      2.185614973916285
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.22801451524773056,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.20836749621161488,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.01964103156897904,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "horizontal_position",
+    "reason": "bounded",
+    "plane_z_m": 5.0,
+    "centroid_xy_m": [
+     46.79589312584147,
+     28.387335547622012
+    ],
+    "position_m": [
+     231.66891908203078,
+     142.64535266768056,
+     5.0
+    ],
+    "horizontal_covariance_m2": [
+     [
+      77.98505147561963,
+      48.74147552222791
+     ],
+     [
+      48.74147552228365,
+      31.361954786708846
+     ]
+    ],
+    "range_m": 217.3313833812444,
+    "radial_std_m": 10.425662905947938,
+    "azimuth_rad": 0.5535751553172376,
+    "azimuth_std_rad": 0.0037169569001725983,
+    "closure_chi2": 0.26431313052288863,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "outside_triangle_far",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 10.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      0.4052333215788435,
+      -0.3515707561055423,
+      1.759938327351793
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      100.17089921311803,
+      0.2949029887860621,
+      0.9060840829388885
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.78672204505359,
+      84.77085287912642,
+      1.959384924545052
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.24248225477559102,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.2297864950556702,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.012709741925539064,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "bearing",
+    "reason": "radial_unbounded",
+    "plane_z_m": 5.0,
+    "centroid_xy_m": [
+     46.787618193250154,
+     28.238061703935646
+    ],
+    "position_m": [
+     1663.3749426758354,
+     1083.248145820569,
+     5.0
+    ],
+    "horizontal_covariance_m2": [
+     [
+      2613372.790777508,
+      1705488.0213314018
+     ],
+     [
+      1705488.0213314018,
+      1113089.0406683062
+     ]
+    ],
+    "range_m": 1930.3887834489583,
+    "radial_std_m": 1930.3887834489583,
+    "azimuth_rad": 0.5782117483520525,
+    "azimuth_std_rad": 0.0040451564429430705,
+    "closure_chi2": 1.4413976908172965,
+    "alternative_positions_m": []
+   }
+  },
+  {
+   "name": "beyond_ceiling_with_near_intersection",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 10.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      -0.01632901656335297,
+      -0.31808988362126933,
+      1.6785896018029296
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      100.15761083737837,
+      0.026791660623613142,
+      0.6525703977561348
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.80538048935082,
+      84.82892925915527,
+      1.9776541739156273
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.26061352615409367,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.007127818932308645,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.2677249967428748,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "bearing",
+    "reason": "distinct_alternatives",
+    "plane_z_m": 5.0,
+    "centroid_xy_m": [
+     46.64888743672194,
+     28.179210345385872
+    ],
+    "position_m": [
+     96.19542718972224,
+     3.7601362616245377,
+     5.0
+    ],
+    "horizontal_covariance_m2": [
+     [
+      2454.8975626536694,
+      -1209.8036012622292
+     ],
+     [
+      -1209.8036012622292,
+      596.4474606641828
+     ]
+    ],
+    "range_m": 55.237222781416726,
+    "radial_std_m": 55.237222781416726,
+    "azimuth_rad": -0.45791227205158075,
+    "azimuth_std_rad": 0.007978854284429092,
+    "closure_chi2": 1.970515988330166,
+    "alternative_positions_m": [
+     [
+      4519.264399740246,
+      -2206.9293953160686,
+      5.0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "beyond_ceiling_plane_wave",
+   "sound_speed_mps": 343.0,
+   "config": {
+    "source_z_min_m": 0.0,
+    "source_z_max_m": 10.0,
+    "max_radial_std_fraction": 0.25,
+    "max_bearing_std_rad": 0.17453292519943295,
+    "max_range_m": 5000.0,
+    "bearing_projection_range_m": 50.0,
+    "minimum_vertical_std_m": 0.1,
+    "seed_ring_aperture_multiples": [
+     0.5,
+     1.5,
+     4.0,
+     12.0,
+     40.0
+    ],
+    "seed_directions_per_ring": 8,
+    "levenberg_marquardt_max_iterations": 200,
+    "levenberg_marquardt_initial_damping": 0.001,
+    "levenberg_marquardt_max_damping": 1000000000000.0,
+    "levenberg_marquardt_damping_factor": 10.0,
+    "convergence_step_m": 1e-05,
+    "duplicate_minimum_distance_m": 0.5,
+    "duplicate_minimum_range_fraction": 0.01,
+    "closure_chi2_gate": 6.635,
+    "equal_cost_tolerance": 1e-06,
+    "distinct_alternative_chi2": 5.991,
+    "radial_interval_sigma_multiplier": 2.0,
+    "far_alternative_search_range_multiple": 1000.0
+   },
+   "sensors": [
+    {
+     "position_m": [
+      -0.01632901656335297,
+      -0.31808988362126933,
+      1.6785896018029296
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      100.15761083737837,
+      0.026791660623613142,
+      0.6525703977561348
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    },
+    {
+     "position_m": [
+      39.80538048935082,
+      84.82892925915527,
+      1.9776541739156273
+     ],
+     "position_std_m": 0.3,
+     "clock_offset_variance_s2": 4e-10
+    }
+   ],
+   "pairs": [
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 1,
+     "arrival_difference_s": 0.2738703921269641,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 0,
+     "sensor_index_b": 2,
+     "arrival_difference_s": 0.19405185283651835,
+     "measurement_std_s": 6.723929420498987e-06
+    },
+    {
+     "sensor_index_a": 1,
+     "sensor_index_b": 2,
+     "arrival_difference_s": -0.07980219094691829,
+     "measurement_std_s": 6.723929420498987e-06
+    }
+   ],
+   "expected": {
+    "kind": "bearing",
+    "reason": "no_near_field_solution",
+    "plane_z_m": 5.0,
+    "centroid_xy_m": [
+     46.64888743672194,
+     28.179210345385872
+    ],
+    "position_m": [
+     93.58745941636403,
+     45.40623738175982,
+     5.0
+    ],
+    "horizontal_covariance_m2": [
+     [
+      2203.234749308795,
+      808.5978533158254
+     ],
+     [
+      808.5978533158254,
+      296.80913832025703
+     ]
+    ],
+    "range_m": 50.0,
+    "radial_std_m": 50.0,
+    "azimuth_rad": 0.3517493149830721,
+    "azimuth_std_rad": 0.004189874893212792,
+    "closure_chi2": null,
+    "alternative_positions_m": []
+   }
+  }
+ ]
+}

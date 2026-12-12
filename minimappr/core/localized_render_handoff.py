@@ -248,7 +248,7 @@ class LocalizedRenderHandoff:
             estimate=estimate,
             gating=gating,
             reporting_modality=gating.reporting_modality,
-            rust_extra_features=rust_render_features(payload, gating, geometry),
+            rust_extra_features={**rust_render_features(payload, gating, geometry), **estimate.stored_features},
         )
 
     def _first_processing_of_solve(self, payload: LocalizedClassifierRenderRequest) -> bool:

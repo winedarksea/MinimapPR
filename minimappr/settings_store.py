@@ -27,6 +27,7 @@ import yaml
 
 from minimappr.core.recording_objects_settings_registry import RECORDING_OBJECTS_PATCH_ALLOWLIST
 from minimappr.core.sensor_participation_settings import SENSOR_PARTICIPATION_PATCH_ALLOWLIST
+from minimappr.core.height_constrained_localization_settings import HEIGHT_CONSTRAINED_PATCH_ALLOWLIST
 
 logger = logging.getLogger(__name__)
 
@@ -494,6 +495,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
 CONFIG_PATCH_ALLOWLIST.update(RECORDING_OBJECTS_PATCH_ALLOWLIST)
 # Per-channel solve participation gate (core/sensor_participation_settings.py).
 CONFIG_PATCH_ALLOWLIST.update(SENSOR_PARTICIPATION_PATCH_ALLOWLIST)
+# Three-point-node height-constrained solve (core/height_constrained_localization_settings.py).
+CONFIG_PATCH_ALLOWLIST.update(HEIGHT_CONSTRAINED_PATCH_ALLOWLIST)
 # Per-node audio chains ride the same persisted file, but only
 # PATCH /api/v1/pipeline/nodes/{id}/audio writes them (it validates each chain);
 # PATCH /api/v1/config rejects the key (api/config_patch_validation.py).

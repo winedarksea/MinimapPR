@@ -580,6 +580,19 @@ class PairPolarityCheck(BaseModel):
     negative_to_positive_peak_ratio: float
 
 
+class LocalizationHeightAssumption(BaseModel):
+    """Source height a solve *assumed* (three point nodes cannot observe it).
+
+    Published with the result so a consumer never reads the plane height as a
+    measured altitude; ``reference`` names the frame of the band.
+    """
+
+    reference: Literal["site_frame_z"] = "site_frame_z"
+    source_z_min_m: float
+    source_z_max_m: float
+    plane_z_m: float
+
+
 class LocalizationResult(BaseModel):
     position_m: Vec3
     confidence: float = Field(ge=0.0, le=1.0)
@@ -611,6 +624,12 @@ class LocalizationResult(BaseModel):
     # window (core/localization_pair_coverage.py); None = no coverage was given.
     pairs_coverage_excluded: int | None = Field(default=None, ge=0)
     pairs_coverage_downweighted: int | None = Field(default=None, ge=0)
+    # Height-constrained (three point node) solves only: the assumed height
+    # band, the claim made ("horizontal_position" | "bearing") and every
+    # surviving distinct alternative position (mirror / second intersection).
+    height_assumption: LocalizationHeightAssumption | None = None
+    horizontal_outcome: str | None = None
+    alternative_positions_m: list[Vec3] = Field(default_factory=list)
 
 
 class ContributorSummary(BaseModel):

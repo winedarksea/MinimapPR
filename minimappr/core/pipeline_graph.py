@@ -486,6 +486,7 @@ def build_pipeline_graph(
             *_settings_params(settings, _WAVE2_LOCALIZATION_PARAM_SPECS),
             *_settings_params(settings, _FRONT_END_FIDELITY_SOLVE_PARAM_SPECS),
             *_settings_params(settings, _SENSOR_PARTICIPATION_SOLVE_PARAM_SPECS),
+            *_settings_params(settings, _HEIGHT_CONSTRAINED_SOLVE_PARAM_SPECS),
         ],
         status=_solve_status_with_detection_funnel(
             _solve_status(metrics, fusion_available),
@@ -797,6 +798,17 @@ _SENSOR_PARTICIPATION_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Channel digital-silence RMS", "localization_sensor_noise_floor_minimum_rms", ""),
     ("Clipping level (of full scale)", "localization_sensor_clipping_full_scale_fraction", ""),
     ("Clipped-sample fraction", "localization_sensor_clipping_sample_fraction", ""),
+)
+
+
+# Three point nodes (core/height_constrained_horizontal_solve.py): the published
+# source height band and the bounds a horizontal or bearing claim must meet.
+_HEIGHT_CONSTRAINED_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("3-node height-constrained solve", "localization_height_constrained_enabled", ""),
+    ("Assumed source height min", "localization_height_constrained_source_z_min_m", " m"),
+    ("Assumed source height max", "localization_height_constrained_source_z_max_m", " m"),
+    ("Max radial sigma (of range)", "localization_height_constrained_max_radial_std_fraction", ""),
+    ("Max bearing sigma", "localization_height_constrained_max_bearing_std_deg", " deg"),
 )
 
 

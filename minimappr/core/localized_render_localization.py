@@ -11,7 +11,7 @@ code they replaced, including when tests monkeypatch those helpers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -24,7 +24,17 @@ from minimappr.core.localization_uncertainty import (
     covariance_to_nested_list,
 )
 from minimappr.core.range_projection import apply_unobservable_range_haircut, normalize_range_mode
-from minimappr.core.rust_tdoa_solve import solve_localization_from_rust_tdoas
+from minimappr.core.height_constrained_localization import (
+    HEIGHT_CONSTRAINED_FEATURE_KEY,
+    HeightConstrainedSolveRequest,
+    height_constrained_feature_record,
+    three_distinct_point_nodes,
+)
+from minimappr.core.height_constrained_localization_settings import height_constrained_solver_config_from_settings
+from minimappr.core.rust_tdoa_solve import (
+    solve_height_constrained_from_rust_tdoas,
+    solve_localization_from_rust_tdoas,
+)
 
 if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
@@ -51,6 +61,9 @@ class HandoffLocalizationEstimate:
     residual_rms_seconds: float | None
     range_projection_mode: str | None
     method: str
+    # Extra ``feature_summary`` entries this estimate puts on the stored
+    # detection (the height-constrained record).
+    stored_features: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_render_payload(cls, payload: LocalizedClassifierRenderRequest) -> "HandoffLocalizationEstimate":
@@ -150,12 +163,35 @@ def python_cartesian_estimate_from_rust_tdoas(
     pair_tdoas: list[dict],
     steering_direction: tuple[float, float, float] | None,
     node_position_uncertainty: "NodePositionUncertainty | None" = None,
+    sensor_node_ids: dict[str, str] | None = None,
+    sensor_position_std_m: dict[str, float | None] | None = None,
+    sensor_clock_offset_std_s: dict[str, float | None] | None = None,
 ) -> HandoffLocalizationEstimate | None:
     """Python Cartesian solve of the sidecar's pair TDOAs; ``None`` when unsolvable.
 
     ``ordered_sensor_ids`` must be the complete list the pair indices index,
-    with a site position for every entry.
+    with a site position for every entry. Three sensors on three distinct
+    nodes (``sensor_node_ids``) take the height-constrained solve when
+    ``localization_height_constrained_enabled``.
     """
+    if (
+        host.settings.localization_height_constrained_enabled
+        and sensor_node_ids is not None
+        and three_distinct_point_nodes(ordered_sensor_ids, sensor_node_ids)
+    ):
+        return height_constrained_estimate_from_rust_tdoas(
+            host,
+            payload,
+            ordered_sensor_ids=ordered_sensor_ids,
+            sensor_positions=sensor_positions,
+            pair_tdoas=pair_tdoas,
+            request=HeightConstrainedSolveRequest(
+                config=height_constrained_solver_config_from_settings(host.settings),
+                sensor_node_ids=sensor_node_ids,
+                sensor_position_std_m=sensor_position_std_m or {},
+                sensor_clock_offset_std_s=sensor_clock_offset_std_s,
+            ),
+        )
     # Amplitude/SNR-informed range prior: only affects unobservable-range
     # projection; a range_refined solve ignores far_field_initial_range_m.
     far_field_range_m = host.settings.localization_far_field_default_range_m
@@ -204,6 +240,47 @@ def python_cartesian_estimate_from_rust_tdoas(
         residual_rms_seconds=solved.residual_rms_seconds,
         range_projection_mode=solved.range_projection_mode,
         method=LOCALIZATION_METHOD_PYTHON_CARTESIAN_RUST_TDOA,
+    )
+
+
+def height_constrained_estimate_from_rust_tdoas(
+    host: "FusionNode",
+    payload: LocalizedClassifierRenderRequest,
+    *,
+    ordered_sensor_ids: list[str],
+    sensor_positions: dict[str, Any],
+    pair_tdoas: list[dict],
+    request: HeightConstrainedSolveRequest,
+) -> HandoffLocalizationEstimate | None:
+    """Three point nodes on the published height band; ``None`` (the sidecar's
+    own estimate stands) for a heard outcome or unusable input, counted as a
+    Python re-solve fallback."""
+    try:
+        solved, outcome = solve_height_constrained_from_rust_tdoas(
+            sensor_positions=sensor_positions,
+            ordered_sensor_ids=ordered_sensor_ids,
+            pair_tdoas=pair_tdoas,
+            request=request,
+            sound_speed_mps=payload.localization_sound_speed_mps,
+            sample_rate_hz=solve_timing_sample_rate_hz(payload),
+            interpolation_factor=host.settings.gcc_phat_interp_factor,
+        )
+    except ValueError:
+        solved = None
+    if solved is None:
+        host._metrics.localization_single_node_python_fallback_count += 1
+        return None
+    host._metrics.localization_single_node_python_solved_count += 1
+    return HandoffLocalizationEstimate(
+        position_m=solved.position_m,
+        confidence=solved.confidence,
+        gdop=solved.gdop,
+        position_covariance_m2=solved.position_covariance_m2,
+        range_observability=solved.range_observability,
+        residual_rms_seconds=solved.residual_rms_seconds,
+        range_projection_mode=solved.range_projection_mode,
+        method=solved.resolved_algorithm or "",
+        stored_features={HEIGHT_CONSTRAINED_FEATURE_KEY: height_constrained_feature_record(outcome)},
     )
 
 

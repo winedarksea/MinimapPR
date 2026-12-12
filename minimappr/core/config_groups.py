@@ -135,6 +135,12 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "localization_sensor_noise_floor_minimum_rms",
             "localization_sensor_clipping_full_scale_fraction",
             "localization_sensor_clipping_sample_fraction",
+            # three-point-node height-constrained solve (core/height_constrained_localization_settings.py)
+            "localization_height_constrained_enabled",
+            "localization_height_constrained_source_z_min_m",
+            "localization_height_constrained_source_z_max_m",
+            "localization_height_constrained_max_radial_std_fraction",
+            "localization_height_constrained_max_bearing_std_deg",
             "min_localization_confidence",
             "omni_audio_bearing_min_localization_confidence",  # localization overhaul
             "skip_localization_for_classification",
