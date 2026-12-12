@@ -65,10 +65,7 @@ impl DspWorker {
             manifest: owned.manifest,
             stream_key: owned.buffer_key,
             channel_states: (0..owned.buffer_channel_count)
-                .map(|_| LocalizationChannelState {
-                    coverage: None,
-                    window: Vec::new(),
-                })
+                .map(|_| LocalizationChannelState::default())
                 .collect(),
             active_channels: Vec::new(),
             classification_windows: (0..owned.buffer_channel_count)
@@ -575,11 +572,19 @@ impl DspWorker {
         let node_clock_assessments = self
             .node_clock_quality
             .snapshot_for_layout(&owned.sensor_layout);
-        let pair_admission = SolvePairAdmission::compute(
+        let mut pair_admission = SolvePairAdmission::compute(
             &owned.sensor_layout,
             &active_channels,
             &node_clock_assessments,
             &self.config.localization_solve,
+        );
+        // The windows placed by the broadband, onset-event and sustained
+        // narrowband paths (`buffered.channel_states`) all solve here.
+        pair_admission.exclude_low_joint_coverage_pairs(
+            &owned.sensor_layout,
+            &buffered.channel_states,
+            &self.config.localization_solve,
+            owned.sr,
         );
         let payload = ComputePayload {
             persist_results_to_disk: source_manifest_was_persisted(&owned.manifest),

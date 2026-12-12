@@ -23,6 +23,12 @@ pub struct ClockClassUncertaintySeconds(pub BTreeMap<String, f64>);
 pub struct LocalizationSolveConfig {
     pub localization_max_solve_sensors: usize,
     pub localization_min_pair_baseline_m: f32,
+    /// Joint-coverage pair rule (`dsp_solve_pair_coverage.rs`): a pair whose
+    /// two windows hold real audio together for less than this fraction is
+    /// excluded. Separate from the whole-channel `min_coverage_ratio`.
+    pub localization_pair_min_covered_fraction: f64,
+    /// Each gap is extended this long past its end before the joint fraction.
+    pub localization_pair_coverage_gap_dilation_seconds: f64,
     pub localization_cross_node_max_timeline_residual_seconds: f64,
     /// Frames of per-frame timeline residual the node clock tracker keeps;
     /// the reported residual is a percentile over them, so one jittery frame
@@ -95,6 +101,10 @@ impl Default for LocalizationSolveConfig {
         Self {
             localization_max_solve_sensors: 16,
             localization_min_pair_baseline_m: 0.02,
+            localization_pair_min_covered_fraction:
+                minimappr_core::localization_pair_coverage::DEFAULT_MINIMUM_PAIR_COVERED_FRACTION,
+            localization_pair_coverage_gap_dilation_seconds:
+                minimappr_core::localization_pair_coverage::DEFAULT_GAP_DILATION_SECONDS,
             localization_cross_node_max_timeline_residual_seconds: 0.010,
             localization_timeline_residual_window_frames: 16,
             localization_timeline_residual_percentile: 50.0,
@@ -145,6 +155,20 @@ pub struct LocalizationSolveArgs {
         default_value_t = 0.02
     )]
     localization_min_pair_baseline_m: f32,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION",
+        default_value_t = 0.85
+    )]
+    localization_pair_min_covered_fraction: f64,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS",
+        default_value_t = 0.0
+    )]
+    localization_pair_coverage_gap_dilation_seconds: f64,
 
     #[arg(
         long,
@@ -340,6 +364,9 @@ impl LocalizationSolveArgs {
         LocalizationSolveConfig {
             localization_max_solve_sensors: self.localization_max_solve_sensors,
             localization_min_pair_baseline_m: self.localization_min_pair_baseline_m,
+            localization_pair_min_covered_fraction: self.localization_pair_min_covered_fraction,
+            localization_pair_coverage_gap_dilation_seconds: self
+                .localization_pair_coverage_gap_dilation_seconds,
             localization_cross_node_max_timeline_residual_seconds: self
                 .localization_cross_node_max_timeline_residual_seconds,
             localization_timeline_residual_window_frames: self

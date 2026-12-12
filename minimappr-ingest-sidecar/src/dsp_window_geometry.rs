@@ -12,6 +12,7 @@ pub(super) fn localization_channel_states(
         .iter()
         .map(|buf| LocalizationChannelState {
             coverage: buf.coverage_ending_at(end_ns, window_seconds),
+            coverage_mask: Vec::new(),
             window: buf
                 .window_ending_at(end_ns, window_seconds)
                 .unwrap_or_default(),
@@ -31,6 +32,9 @@ pub(crate) fn localization_channel_states_centered(
         .iter()
         .map(|buf| LocalizationChannelState {
             coverage: buf.coverage_centered_at(center_time_ns, window_seconds),
+            coverage_mask: buf
+                .coverage_mask_centered_at(center_time_ns, window_seconds)
+                .unwrap_or_default(),
             window: buf
                 .window_centered_at(center_time_ns, window_seconds)
                 .unwrap_or_default(),

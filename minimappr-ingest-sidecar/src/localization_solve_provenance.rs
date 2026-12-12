@@ -173,6 +173,7 @@ pub(crate) fn localization_manifest_payload(
             window_taper_fraction: pair.window_taper_fraction,
         })
         .collect();
+    let pair_coverage_counts = payload.pair_admission.pair_coverage_counts();
     let steering_magnitude = localization
         .steering_direction
         .iter()
@@ -213,6 +214,8 @@ pub(crate) fn localization_manifest_payload(
                 node_clock_assessments: &payload.node_clock_assessments,
             },
         )),
+        pairs_coverage_excluded: pair_coverage_counts.map(|(excluded, _)| excluded as u32),
+        pairs_coverage_downweighted: pair_coverage_counts.map(|(_, downweighted)| downweighted as u32),
     }
 }
 

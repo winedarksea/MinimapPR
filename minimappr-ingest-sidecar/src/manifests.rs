@@ -75,6 +75,12 @@ pub struct LocalizationManifestPayload {
     /// emitted from milestone 1 (R6), omitted until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solve_provenance: Option<minimappr_core::localization_sensor_entry::SolveProvenance>,
+    /// Pairs the joint-coverage rule dropped / down-weighted (Python
+    /// `LocalizationResult.pairs_coverage_*`); omitted when no window had a gap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairs_coverage_excluded: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairs_coverage_downweighted: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

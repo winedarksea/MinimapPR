@@ -507,6 +507,16 @@ struct Args {
     )]
     dsp_localization_rms_gate: f32,
 
+    /// Whole-channel coverage gate (localization channels, classifier clip
+    /// channels, the coverage wait). Not Settings-backed yet: the per-pair
+    /// rule has its own `localization_pair_min_covered_fraction`.
+    #[arg(
+        long,
+        env = "MINIMAPPR_DSP_MIN_COVERAGE_RATIO",
+        default_value_t = 0.85
+    )]
+    dsp_min_coverage_ratio: f64,
+
     #[arg(
         long,
         env = "MINIMAPPR_TRIGGER_COOLDOWN_SECONDS",
@@ -693,6 +703,42 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         band_policy.intra_array_phat_beta = field("intra_array_phat_beta", band_policy.intra_array_phat_beta);
         band_policy.cross_node_phat_beta = field("cross_node_phat_beta", band_policy.cross_node_phat_beta);
     }
+    // Optional: per-channel coverage masks and the pair-coverage policy
+    // (parity of the joint-coverage pair rule and pair weights). Absent =
+    // every pair admitted at weight 1.0.
+    let coverage_masks: Option<Vec<Vec<bool>>> = value
+        .get("coverage_masks")
+        .and_then(|masks| serde_json::from_value(masks.clone()).ok());
+    let pair_coverage_policy = {
+        use minimappr_core::localization_pair_coverage::PairCoveragePolicy;
+        let defaults = PairCoveragePolicy::default();
+        PairCoveragePolicy {
+            minimum_pair_covered_fraction: value["pair_min_covered_fraction"]
+                .as_f64()
+                .unwrap_or(defaults.minimum_pair_covered_fraction),
+            gap_dilation_seconds: value["pair_coverage_gap_dilation_seconds"]
+                .as_f64()
+                .unwrap_or(defaults.gap_dilation_seconds),
+        }
+    };
+    let pair_coverage = coverage_masks.as_ref().and_then(|masks| {
+        let mask_slices: Vec<&[bool]> = masks.iter().map(Vec::as_slice).collect();
+        minimappr_core::localization_pair_coverage::SensorPairCoverage::from_coverage_masks(
+            pair_coverage_policy,
+            &mask_slices,
+            sample_rate_hz,
+        )
+    });
+    let admits_pair = |ch_a: usize, ch_b: usize| {
+        pair_coverage
+            .as_ref()
+            .is_none_or(|coverage| coverage.admits_pair(ch_a, ch_b))
+    };
+    let pair_weight = |ch_a: usize, ch_b: usize| {
+        pair_coverage
+            .as_ref()
+            .map_or(1.0, |coverage| coverage.pair_weight(ch_a, ch_b) as f32)
+    };
     let evaluation = srp_phat::estimate_tetrahedral_steering_with_solve_constraints(
         &windows,
         &active_channels,
@@ -705,9 +751,26 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         },
         srp_phat::SolveChannelConstraints {
             array_index_by_channel: array_index_by_channel.as_deref(),
+            admitted_pair_filter: pair_coverage.as_ref().map(|_| &admits_pair as _),
+            pair_weight: pair_coverage.as_ref().map(|_| &pair_weight as _),
             ..srp_phat::SolveChannelConstraints::default()
         },
     );
+    let pair_coverage_report: Option<Vec<serde_json::Value>> = pair_coverage.as_ref().map(|coverage| {
+        active_channels
+            .iter()
+            .flat_map(|&ch_a| active_channels.iter().filter(move |&&ch_b| ch_b > ch_a).map(move |&ch_b| (ch_a, ch_b)))
+            .map(|(ch_a, ch_b)| {
+                serde_json::json!({
+                    "ch_a": ch_a,
+                    "ch_b": ch_b,
+                    "covered_fraction": coverage.pair_covered_fraction(ch_a, ch_b),
+                    "admitted": coverage.admits_pair(ch_a, ch_b),
+                    "weight": coverage.pair_weight(ch_a, ch_b),
+                })
+            })
+            .collect()
+    });
 
     let pair_tdoas: Vec<serde_json::Value> = evaluation
         .pair_tdoas
@@ -730,7 +793,10 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "range_observability": evaluation.localization.range_observability,
         "range_projection_mode": evaluation.localization.range_projection_mode,
         "confidence": evaluation.localization.confidence,
+        "position_covariance_m2": evaluation.localization.position_covariance_m2,
+        "residual_rms_seconds": evaluation.localization.residual_rms_seconds,
         "pair_tdoas": pair_tdoas,
+        "pair_coverage": pair_coverage_report,
     });
     println!("{}", serde_json::to_string(&output)?);
     Ok(())
@@ -1183,6 +1249,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 classifier_command_json: args.classifier_command_json.clone(),
                 localization_cadence_ms: args.dsp_localization_cadence_ms,
                 localization_rms_gate: args.dsp_localization_rms_gate,
+                min_coverage_ratio: args.dsp_min_coverage_ratio,
                 trigger_cooldown_seconds,
                 localization_coverage_wait_all_streaming_nodes_enabled: args
                     .localization_coverage_wait_all_streaming_nodes_enabled,

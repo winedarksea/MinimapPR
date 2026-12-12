@@ -109,8 +109,14 @@ class OnsetWindowCoverage:
             for sensor_id in node_sensor_ids
             if sensor_id in self.coverage_masks
         }
+        # A node's template sensors pair with other nodes' sensors, so only
+        # the own-coverage rule applies here (a point node has one sensor).
         admitted = coverage_admitted_sensor_ids(
-            self.pair_coverage_config, template_masks, node_sensor_ids, self.sample_rate_hz
+            self.pair_coverage_config,
+            template_masks,
+            node_sensor_ids,
+            self.sample_rate_hz,
+            require_admitted_pair=False,
         )
         if not admitted:
             self.counts.frames_coverage_excluded += 1

@@ -163,6 +163,7 @@ fn a_channel_without_a_reference_pair_does_not_void_the_far_field_direction() {
         &pair_front_ends,
         config().interp_factor,
         Some(&admits_pair),
+        None,
     );
     let measurements = build_reference_measurements(0, &observations);
     assert!(measurements.iter().all(|m| m.channel_index != 5));

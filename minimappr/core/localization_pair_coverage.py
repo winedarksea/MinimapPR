@@ -42,6 +42,11 @@ import numpy as np
 
 DEFAULT_MINIMUM_PAIR_COVERED_FRACTION = 0.85
 DEFAULT_GAP_DILATION_SECONDS = 0.0
+# The Settings keys the Rust sidecar reads (spawn env) for the same rule.
+SIDECAR_FORWARDED_PAIR_COVERAGE_SETTING_KEYS: tuple[str, ...] = (
+    "localization_pair_min_covered_fraction",
+    "localization_pair_coverage_gap_dilation_seconds",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +131,10 @@ class SensorPairCoverage:
         return float(np.count_nonzero(jointly_covered)) / float(common_length)
 
     def admits_pair(self, sensor_a: str, sensor_b: str) -> bool:
-        return self.pair_covered_fraction(sensor_a, sensor_b) >= self._policy.minimum_pair_covered_fraction
+        """A pair sharing no real audio is never admitted, even under a 0.0
+        floor (its weight would be 0; the Rust sidecar applies the same rule)."""
+        covered_fraction = self.pair_covered_fraction(sensor_a, sensor_b)
+        return covered_fraction > 0.0 and covered_fraction >= self._policy.minimum_pair_covered_fraction
 
     def reference_candidate_pairs(self, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """The admitted ``pairs`` this coverage also admits: a reference is
@@ -180,21 +188,42 @@ def coverage_admitted_sensor_ids(
     window_coverage_masks: Mapping[str, np.ndarray],
     sensor_ids: list[str],
     sample_rate_hz: int,
+    *,
+    require_admitted_pair: bool = True,
 ) -> list[str]:
-    """``sensor_ids`` (order kept) whose own window coverage reaches the pair floor.
+    """``sensor_ids`` (order kept) whose own window coverage reaches the pair
+    floor and that still share an admitted pair with another kept sensor.
 
     A pair's joint fraction is at most either sensor's own, so a sensor below
     the floor can join no pair: it leaves the solve and its tier count (a
     tetra with one dead channel solves on the 2D tier rather than as an
     ambiguous coplanar 3D trio), as the sidecar's whole-channel gate drops it.
+    A sensor that passes alone but whose every pair fails the joint rule
+    (disjoint gaps) leaves too, repeatedly until every kept sensor has a pair
+    (the sidecar's `exclude_low_joint_coverage_pairs` does the same).
+    ``require_admitted_pair=False`` keeps the own-coverage rule only, for a
+    caller whose sensors pair with partners outside ``sensor_ids``.
     """
     pair_coverage = sensor_pair_coverage_for_solve(config, window_coverage_masks, sensor_ids, sample_rate_hz)
     if pair_coverage is None:
         return list(sensor_ids)
     minimum_fraction = PairCoveragePolicy.from_config(config).minimum_pair_covered_fraction
-    return [
-        sensor_id for sensor_id in sensor_ids if pair_coverage.sensor_covered_fraction(sensor_id) >= minimum_fraction
+    kept = [
+        sensor_id
+        for sensor_id in sensor_ids
+        if pair_coverage.sensor_covered_fraction(sensor_id) >= minimum_fraction
     ]
+    if not require_admitted_pair:
+        return kept
+    while True:
+        paired = [
+            sensor_id
+            for sensor_id in kept
+            if any(pair_coverage.admits_pair(sensor_id, partner) for partner in kept if partner != sensor_id)
+        ]
+        if len(paired) == len(kept):
+            return kept
+        kept = paired
 
 
 def sensor_pair_coverage_for_solve(

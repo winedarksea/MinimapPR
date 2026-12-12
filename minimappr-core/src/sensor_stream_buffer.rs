@@ -397,6 +397,18 @@ impl SensorStreamBuffer {
         center_time_ns: i128,
         window_seconds: f64,
     ) -> Option<AudioCoverageStats> {
+        let window_coverage = self.coverage_mask_centered_at(center_time_ns, window_seconds)?;
+        Some(coverage_stats(&window_coverage, self.sample_rate_hz))
+    }
+
+    /// Per-sample coverage (true = received audio, false = zero fill) of the
+    /// window `window_centered_at` returns, sample for sample. The solve's
+    /// joint-coverage pair rule needs where the gaps are, not only how many.
+    pub fn coverage_mask_centered_at(
+        &self,
+        center_time_ns: i128,
+        window_seconds: f64,
+    ) -> Option<Vec<bool>> {
         let window_samples = (window_seconds * f64::from(self.sample_rate_hz))
             .round()
             .max(1.0) as i64;
@@ -408,9 +420,7 @@ impl SensorStreamBuffer {
         if start_offset < 0 || end_offset > self.coverage.len() as i64 {
             return None;
         }
-        let window_coverage =
-            self.collect_coverage_range(start_offset as usize, end_offset as usize);
-        Some(coverage_stats(&window_coverage, self.sample_rate_hz))
+        Some(self.collect_coverage_range(start_offset as usize, end_offset as usize))
     }
 
     pub fn coverage_ending_at(

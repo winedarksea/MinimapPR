@@ -14,6 +14,10 @@ pub(crate) fn new_solve_id() -> String {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LocalizationChannelState {
     pub(crate) coverage: Option<AudioCoverageStats>,
+    /// Per sample of `window`: received audio (true) or zero fill (false);
+    /// empty when the buffer holds no window there. Feeds the joint-coverage
+    /// pair rule and pair weights (`SolvePairAdmission`).
+    pub(crate) coverage_mask: Vec<bool>,
     pub(crate) window: Vec<f32>,
 }
 

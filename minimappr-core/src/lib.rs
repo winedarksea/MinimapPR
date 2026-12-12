@@ -14,6 +14,7 @@ pub mod gcc_phat;
 mod gcc_phat_quality;
 // Localization overhaul R0: Rust <-> Python solve-provenance + geometry-push wire types.
 pub mod localization_band_policy;
+pub mod localization_pair_coverage;
 pub mod localization_sensor_entry;
 // Localization overhaul R5: per-frame clock evidence and timestamp-step detection.
 pub mod packet_frame_timing;
