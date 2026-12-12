@@ -54,6 +54,7 @@ pub mod island_sync_engine;
 pub mod layout_frames;
 pub mod local_tangent_plane;
 pub mod message_routing;
+pub mod node_classification_duty;
 pub mod node_host_link;
 pub mod node_message_handling;
 pub mod node_state_machine;

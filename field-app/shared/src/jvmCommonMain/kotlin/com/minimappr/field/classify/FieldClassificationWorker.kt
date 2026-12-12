@@ -41,6 +41,12 @@ class FieldClassificationWorker(
     private val monotonicNanoTime: () -> Long = System::nanoTime,
     /** The session's regional list for BirdNET members, read once per window. */
     birdnetRowAdmission: () -> FieldSpeciesRowAdmission = { FieldSpeciesRowAdmission.ALL },
+    /**
+     * Called on the worker thread once per model whose load failed (never
+     * retried), so the session drops it from this phone's runnable models
+     * and the host re-deals its rota duty. Throws are logged, not fatal.
+     */
+    private val onClassifierModelLoadFailed: (UShort) -> Unit = {},
 ) {
     /** BirdNET alone, gated at [FieldClassifierConfiguration.reportScoreThreshold]: the pre-chain worker. */
     constructor(
@@ -77,6 +83,7 @@ class FieldClassificationWorker(
 
     // Touched by start() before the thread exists, then only by the worker thread.
     private val stagesByMemberId = LinkedHashMap<String, FieldClassifierChainStage>()
+    private val loadFailureReportedModelIds = HashSet<UShort>()
     private var lastPlan = FieldClassifierChainPlan.EMPTY
 
     @Volatile
@@ -208,8 +215,22 @@ class FieldClassificationWorker(
             else -> stage.model.ensureLoaded()
         }
         recorder.publishMemberAvailability(member, availability)
+        if (availability is FieldClassifierAvailability.LoadFailed) reportLoadFailureOnce(member)
         if (availability !is FieldClassifierAvailability.Ready) return FieldChainMemberWindowOutcome.Skipped(availability.wireName)
         return memberRunner.run(member, stage, window)
+    }
+
+    private fun reportLoadFailureOnce(member: FieldClassifierChainMemberPlan) {
+        if (!loadFailureReportedModelIds.add(member.classifierModelId)) return
+        try {
+            onClassifierModelLoadFailed(member.classifierModelId)
+        } catch (callbackFailure: Exception) {
+            // e.g. a destroyed FFI object racing close: the session is ending anyway.
+            eventLog.append(FieldRunEventTypes.CLASSIFIER_STATE) {
+                put("member_id", member.memberId)
+                put("load_failure_report_failed", callbackFailure.toString())
+            }
+        }
     }
 
     /** A chain stage whose parent is not in this phone's plan can never run. */

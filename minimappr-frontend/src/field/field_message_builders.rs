@@ -24,6 +24,8 @@ pub fn build_heartbeat(node_id: u32, local_sequence: u64, device_sample_index_no
         mic_only_mode: false,
         capture_overrun_count: u32::try_from(capture_gap_count).unwrap_or(u32::MAX),
         gnss_fix: None,
+        // The PWA runs BirdNET only.
+        available_classifier_model_ids: vec![BIRDNET_V3_CLASSIFIER_MODEL_ID],
     })
 }
 

@@ -40,6 +40,8 @@ class FieldSessionClassifierBridge(
     eventLog: FieldRunEventLog = DiscardingFieldRunEventLog,
     /** The session's regional list for BirdNET (`FieldRegionalPicture.birdnetRowAdmission`). */
     birdnetRowAdmission: () -> FieldSpeciesRowAdmission = { FieldSpeciesRowAdmission.ALL },
+    /** A declared model failed to load (`FieldSessionController.reportClassifierModelLoadFailed`). */
+    reportClassifierModelLoadFailed: (UShort) -> Unit = {},
     private val reportDetections: (FieldClassificationWindow, List<ScoredSpecies>) -> Unit,
 ) : FieldClassificationWindowSink {
     /** BirdNET alone, gated at `configuration.reportScoreThreshold` (the pre-chain bridge). */
@@ -67,6 +69,7 @@ class FieldSessionClassifierBridge(
     private val worker = FieldClassificationWorker(
         planSource, stageFactory, configuration, chainConfiguration, eventLog,
         onWindowClassified = ::onWindowClassified, birdnetRowAdmission = birdnetRowAdmission,
+        onClassifierModelLoadFailed = reportClassifierModelLoadFailed,
     )
 
     val status: StateFlow<FieldClassifierStatus> get() = worker.status

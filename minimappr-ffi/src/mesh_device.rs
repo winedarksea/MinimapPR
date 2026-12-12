@@ -146,7 +146,9 @@ impl DeviceState {
         };
         let mut node = FieldNodeStateMachine::new(self.node_id, self.descriptor.clone(), SessionId(session_id), host, self.config.clone(), session_ms);
         node.display_name = self.display_name.clone();
-        node.available_classifier_model_ids = self.session_settings.available_classifier_model_ids.clone();
+        let load_failed = &self.classification.load_failed_classifier_model_ids;
+        node.available_classifier_model_ids =
+            self.session_settings.available_classifier_model_ids.iter().copied().filter(|model| !load_failed.contains(model)).collect();
         node.link.set_link_up(self.link_up, session_ms);
         self.node = Some(node);
         actions.push(FieldDeviceAction::UserNotice { notice: FieldDeviceNotice::SessionClockLocked });
