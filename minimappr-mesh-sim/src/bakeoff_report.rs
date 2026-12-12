@@ -1,12 +1,14 @@
 //! Markdown rendering of a bake-off report: the effective solver and gate
 //! settings it ran, the headline held-out table,
-//! slices by site and event, the decision with each criterion, and the
-//! commonest reasons a solve published nothing.
+//! slices by site and event, the decision with each criterion, the claim
+//! axes and per-axis coverage (`bakeoff_claim_summary`), and the commonest
+//! reasons a solve published nothing.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::bakeoff_candidate_fix::BakeoffCandidate;
+use crate::bakeoff_claim_summary::{axis_coverage_markdown, claim_axes_markdown};
 use crate::bakeoff_decision::BakeoffDecision;
 use crate::bakeoff_localizers::PointBakeoffReport;
 use crate::bakeoff_scenes::BakeoffEventKind;
@@ -66,6 +68,17 @@ fn slice_keys(class: &SceneClass) -> Vec<String> {
         format!("clocks {}", class.clock_regime.label()),
         if class.has_hand_measured_node { "has hand-measured node".to_string() } else { "all surveyed".to_string() },
         node_band(class).to_string(),
+    ]
+}
+
+/// Claim-axis and per-axis-coverage slices: layout shape first (the
+/// covariance question is about coplanar and collinear layouts), then size.
+fn claim_slice_keys(score: &SceneScore) -> Vec<String> {
+    vec![
+        format!("layout {}", score.class.layout_shape.label()),
+        format!("event {}", score.class.event_kind.label()),
+        node_band(&score.class).to_string(),
+        spread_band(&score.class).to_string(),
     ]
 }
 
@@ -143,6 +156,12 @@ pub fn render_markdown(report: &PointBakeoffReport) -> String {
     }
     let _ = writeln!(text, "\n### Decision (held-out seeds only)\n\n{}", decision_section(&report.decision));
     let _ = writeln!(text, "### Held-out slices\n\n{}", slice_table(&report.held_out_scores));
+    let _ = writeln!(text, "### Claim axes: heard, directed, bounded range, height (held-out)\n\n{}", claim_axes_markdown(&report.held_out_scores, &claim_slice_keys));
+    let _ = writeln!(
+        text,
+        "### Per-axis 95 % coverage of the published fix (held-out)\n\n{}",
+        axis_coverage_markdown(&report.held_out_scores, &claim_slice_keys, report.config.scoring.coverage_confidence_level)
+    );
     let _ = writeln!(text, "### Why solves published nothing (held-out)\n\n{}", failure_reasons(&report.held_out_scores));
     for (seed, message) in &report.failed_seeds {
         let _ = writeln!(text, "- seed {seed} failed: {message}");

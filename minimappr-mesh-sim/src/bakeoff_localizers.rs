@@ -21,6 +21,8 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::bakeoff_candidate_fix::{apply_reportability_gates, BakeoffCandidate, CandidateSolveOutcome};
+use crate::bakeoff_claim_config::measured_layout_centroid_m;
+use crate::bakeoff_claim_scoring::{score_candidate_claims, score_heard, ClaimScoringInputs};
 use crate::bakeoff_config::{OnsetCandidateConfig, PointBakeoffConfig, SeedSplit, ONSET_GRID_RANGE_MULTIPLES_TRIED};
 use crate::bakeoff_decision::{decide, BakeoffDecision};
 use crate::bakeoff_onset_candidate::run_onset_candidate;
@@ -73,13 +75,6 @@ fn onset_window_triggers(scene: &BakeoffScene, triggers: &[BakeoffTrigger], conf
     opened
 }
 
-/// Every node contributes to every solve here, so the contributing centroid
-/// is the layout's (measured positions, as the server knows them).
-fn layout_centroid_m(scene: &BakeoffScene) -> [f64; 3] {
-    let positions = scene.measured_positions_m();
-    std::array::from_fn(|axis| positions.iter().map(|position| position[axis]).sum::<f64>() / positions.len() as f64)
-}
-
 fn quietest_node_floor_rms(scene: &BakeoffScene, frame_seconds: f64) -> f64 {
     (0..scene.nodes.len()).map(|node| node_noise_floor_rms(scene, node, frame_seconds)).fold(f64::INFINITY, f64::min)
 }
@@ -122,7 +117,17 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
             (*multiple, outcomes)
         })
         .collect();
-    let centroid = layout_centroid_m(&scene);
+    // Every node contributes to every solve here, so the contributing centroid
+    // is the layout's (measured positions, as the server knows them).
+    let centroid = measured_layout_centroid_m(&scene);
+    // Claim scoring needs the fixes the gates drop (an unobservable-range fix is still a bearing).
+    let pre_gate: Vec<(BakeoffCandidate, Vec<CandidateSolveOutcome>)> = vec![
+        (BakeoffCandidate::ProductionGccPhatLsq, deployed.clone()),
+        (BakeoffCandidate::ProductionSidecarSrp, sidecar.clone()),
+        (BakeoffCandidate::ProductionUncappedWindow, uncapped.clone()),
+        (BakeoffCandidate::ProductionRepairedFrontEnd, repaired.clone()),
+        (BakeoffCandidate::OnsetClusteringShadow, onset_variant_outcomes.first().map(|(_, outcomes)| outcomes.clone()).unwrap_or_default()),
+    ];
     for outcome in deployed.iter_mut().chain(sidecar.iter_mut()).chain(uncapped.iter_mut()).chain(repaired.iter_mut()) {
         apply_reportability_gates(outcome, &centroid, &config.reportability);
     }
@@ -143,7 +148,15 @@ pub fn run_bakeoff_scene(seed: u64, config: &PointBakeoffConfig, onset_grid_mult
     if let Some((_, onset_score)) = onset_variant_scores.first() {
         by_candidate.insert(BakeoffCandidate::OnsetClusteringShadow, onset_score.clone());
     }
-    Ok(SceneRun { score: SceneScore { class: scene_class(&scene), call_count: scene.calls.len(), by_candidate }, onset_variant_scores })
+    let heard = score_heard(&scene, &triggers, &scoring.claims);
+    let claim_inputs = ClaimScoringInputs { scene: &scene, heard: &heard, scoring, reportability: &config.reportability, gate_centroid_m: &centroid };
+    for (candidate, outcomes) in &pre_gate {
+        if let Some(score) = by_candidate.get_mut(candidate) {
+            score.claims = score_candidate_claims(&claim_inputs, outcomes);
+        }
+    }
+    let score = SceneScore { class: scene_class(&scene, scoring), call_count: scene.calls.len(), by_candidate, heard };
+    Ok(SceneRun { score, onset_variant_scores })
 }
 
 /// Run `seeds` on `thread_count` threads; results come back in seed order.
