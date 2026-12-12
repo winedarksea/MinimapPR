@@ -93,6 +93,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
     "ingest": (
         "ingest_max_concurrent",
         "ingest_request_timeout_seconds",
+        "ingest_retransmit_in_flight_wait_seconds",
         "ingest_storage_mode",
         "ingest_consumer_name",
         "direct_ingest_enabled",
