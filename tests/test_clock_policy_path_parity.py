@@ -167,7 +167,7 @@ async def test_same_pair_set_gets_the_same_weights_on_both_paths(cluster_declare
         sensor_timing_uncertainty_seconds=await _registry_sensor_uncertainty(cluster_declared_sync_grade),
         gcc_phat_function=exact_gcc_phat,
         sensor_node_ids=node_ids,
-        cross_node_max_tau_s=0.35,
+        cross_node_tdoa_enabled=True,
     )
     rust_handoff, _ = pair_measurements_from_rust_tdoas(
         ordered_sensor_ids=ordered_sensor_ids,

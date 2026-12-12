@@ -29,6 +29,7 @@ from minimappr.core import faint_continuous_detection_settings as faint_continuo
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
 from minimappr.core import front_end_fidelity_settings as front_end_fidelity_defaults
+from minimappr.core import pair_search_window as pair_search_window_defaults
 from minimappr.core import sensor_participation_settings as sensor_participation_defaults
 from minimappr.core import height_constrained_localization_settings as height_constrained_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
@@ -306,7 +307,12 @@ class LocalizationConfig:
     # fallbacks silently returned None — the tau lift never reached the live
     # engine, so a 7.9 m baseline was clipped by the 0.02 s (~6.9 m) cap.
     localization_cross_node_tdoa_enabled: bool = True
-    localization_cross_node_max_tau_seconds: float = 0.35
+    # Cross-node lag search past baseline / c (core/pair_search_window.py):
+    # sigma x the pair's combined clock 1-sigma, capped.
+    localization_cross_node_clock_margin_sigma: float = pair_search_window_defaults.DEFAULT_CROSS_NODE_CLOCK_MARGIN_SIGMA
+    localization_cross_node_clock_margin_max_seconds: float = (
+        pair_search_window_defaults.DEFAULT_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS
+    )
     # Cross-node sensor admission (default off = today's behavior). Selection
     # historically pinned to the top-3 RMS sensors — always one node's mics —
     # so a cross-node pair could never exist. When enabled and the
@@ -826,6 +832,9 @@ class RelativeTriggerConfig:
     warmup_seconds: float
     minimum_rms: float
     fluctuation_multiplier: float
+    # Track the median channel's frame level instead of the strongest channel's
+    # (rain-robust; see NoiseFloorRelativeTrigger.frame_level_rms).
+    median_channel_level: bool = False
 # --- end Field Mode W3-attribution ---
 
 
@@ -1193,7 +1202,12 @@ class Settings:
     # contains sensors from two or more nodes.  A single-node window has no
     # cross-node pairs, so it retains the normal per-node behavior.
     localization_cross_node_tdoa_enabled: bool = True
-    localization_cross_node_max_tau_seconds: float = 0.35
+    # Cross-node lag search past baseline / c (core/pair_search_window.py):
+    # sigma x the pair's combined clock 1-sigma, capped.
+    localization_cross_node_clock_margin_sigma: float = pair_search_window_defaults.DEFAULT_CROSS_NODE_CLOCK_MARGIN_SIGMA
+    localization_cross_node_clock_margin_max_seconds: float = (
+        pair_search_window_defaults.DEFAULT_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS
+    )
     localization_cross_node_admission_enabled: bool = False
     localization_cross_node_relative_energy_floor: float = 0.25
     localization_cross_node_max_extra_sensors: int = 4
@@ -1598,6 +1612,15 @@ class Settings:
     # Raise the relative bar by this x the slow mean excess of non-triggering frames over the
     # floor, so gusty wind/rain peaks do not trigger every cooldown (0 = bare snr_db bar).
     trigger_noise_floor_fluctuation_multiplier: float = 1.5
+    # The relative trigger (floor and decision) follows the median channel's frame RMS (lower
+    # middle for an even count) instead of the strongest channel's: independent per-microphone
+    # transients (raindrop clicks) lift one channel, a real source lifts them all. The absolute
+    # trigger_rms gate keeps the strongest channel. Rain replay: 73/h -> 20/h
+    # (docs/faint_call_admission_results.md). Also moves the floor the impulse family's
+    # short-block test is judged against whenever that family is on, even with the relative
+    # trigger off. Python direct ingest only, read at startup (restart required); the Rust
+    # sidecar's relative trigger ignores this key and keeps the strongest channel.
+    trigger_noise_floor_median_channel_level_enabled: bool = False
     # Relative trigger also judges each frame's loudest short block (OR), so a call
     # shorter than a frame is not diluted by the frame's quiet remainder.
     trigger_short_block_excess_enabled: bool = False
@@ -3281,9 +3304,13 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_CROSS_NODE_TDOA_ENABLED",
                 True,
             ),
-            localization_cross_node_max_tau_seconds=_env_float(
-                "MINIMAPPR_LOCALIZATION_CROSS_NODE_MAX_TAU_SECONDS",
-                0.35,
+            localization_cross_node_clock_margin_sigma=_env_float(
+                "MINIMAPPR_LOCALIZATION_CROSS_NODE_CLOCK_MARGIN_SIGMA",
+                pair_search_window_defaults.DEFAULT_CROSS_NODE_CLOCK_MARGIN_SIGMA,
+            ),
+            localization_cross_node_clock_margin_max_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS",
+                pair_search_window_defaults.DEFAULT_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS,
             ),
             localization_cross_node_admission_enabled=_env_bool(
                 "MINIMAPPR_LOCALIZATION_CROSS_NODE_ADMISSION_ENABLED",
@@ -3648,6 +3675,9 @@ class Settings:
             trigger_noise_floor_minimum_rms=_env_float("MINIMAPPR_TRIGGER_NOISE_FLOOR_MINIMUM_RMS", 1e-5),
             trigger_noise_floor_fluctuation_multiplier=_env_float(
                 "MINIMAPPR_TRIGGER_NOISE_FLOOR_FLUCTUATION_MULTIPLIER", 1.5
+            ),
+            trigger_noise_floor_median_channel_level_enabled=_env_bool(
+                "MINIMAPPR_TRIGGER_NOISE_FLOOR_MEDIAN_CHANNEL_LEVEL_ENABLED", False
             ),
             trigger_short_block_excess_enabled=_env_bool("MINIMAPPR_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED", False),
             trigger_short_block_seconds=_env_float(
@@ -4333,7 +4363,8 @@ class Settings:
                 self.localization_compact_array_minimum_near_field_range_apertures
             ),
             localization_cross_node_tdoa_enabled=self.localization_cross_node_tdoa_enabled,
-            localization_cross_node_max_tau_seconds=self.localization_cross_node_max_tau_seconds,
+            localization_cross_node_clock_margin_sigma=self.localization_cross_node_clock_margin_sigma,
+            localization_cross_node_clock_margin_max_seconds=self.localization_cross_node_clock_margin_max_seconds,
             localization_cross_node_admission_enabled=self.localization_cross_node_admission_enabled,
             localization_cross_node_relative_energy_floor=self.localization_cross_node_relative_energy_floor,
             localization_cross_node_max_extra_sensors=self.localization_cross_node_max_extra_sensors,
@@ -4607,6 +4638,7 @@ class Settings:
             warmup_seconds=self.trigger_noise_floor_warmup_seconds,
             minimum_rms=self.trigger_noise_floor_minimum_rms,
             fluctuation_multiplier=self.trigger_noise_floor_fluctuation_multiplier,
+            median_channel_level=self.trigger_noise_floor_median_channel_level_enabled,
         )
     # --- end Field Mode W3-attribution ---
 

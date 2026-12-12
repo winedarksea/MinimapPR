@@ -470,15 +470,20 @@ pub(crate) fn dominant_frequency_hz(window: &[f32], sample_rate_hz: u32) -> f32 
     (weighted_sum / total_power) as f32
 }
 
+/// A pair's lag search half-width: `baseline / c + 1 sample` plus the pair's
+/// clock margin (`pair_search_window`; 0 for one clock), never under one
+/// sample. Python: `pair_search_window.pair_search_max_tau_seconds`.
 pub(crate) fn pair_max_tau_s(
     position_a_m: [f32; 3],
     position_b_m: [f32; 3],
     sample_rate_hz: u32,
     sound_speed_mps: f32,
+    clock_margin_seconds: f32,
 ) -> f32 {
     let distance_m = euclidean_distance(position_a_m, position_b_m);
-    ((distance_m / sound_speed_mps.max(1.0)) + (1.0 / sample_rate_hz.max(1) as f32))
-        .max(1.0 / sample_rate_hz.max(1) as f32)
+    let one_sample_seconds = 1.0 / sample_rate_hz.max(1) as f32;
+    ((distance_m / sound_speed_mps.max(1.0)) + one_sample_seconds + clock_margin_seconds.max(0.0))
+        .max(one_sample_seconds)
 }
 
 /// All 6 pairwise TDOA results for a 4-microphone tetrahedral array.

@@ -731,7 +731,7 @@ class IngestProcessor:
         # Concurrent-ingest audit measured this at ~1 ms on a 32-channel frame —
         # not catastrophic, but worth keeping off the event loop alongside the
         # other to_thread'd hot-path numpy work.
-        frame_energy, frame_peak_short_block_rms, frame_channel_levels = await asyncio.to_thread(
+        frame_energy, relative_trigger_level, frame_peak_short_block_rms, frame_channel_levels = await asyncio.to_thread(
             self._frame_trigger_levels, audio, processed, frame.sample_rate_hz, decoded_full_scale
         )
         await self._publish_audio_summary_if_due(
@@ -805,7 +805,7 @@ class IngestProcessor:
             if self._relative_trigger is None
             else self._relative_trigger.observe_with_decision(
                 normalized_node.id,
-                frame_energy,
+                relative_trigger_level,
                 processed.shape[1] / frame.sample_rate_hz,
                 frame_peak_short_block_rms,
             )
@@ -917,10 +917,15 @@ class IngestProcessor:
 
     def _frame_trigger_levels(
         self, raw_audio: np.ndarray, processed: np.ndarray, sample_rate_hz: int, decoded_full_scale: float
-    ) -> tuple[float, float | None, FrameChannelLevels | None]:
-        """Strongest-channel frame RMS, the loudest short block when that
-        candidate is on, and per-channel levels when the sensor level tracker is."""
+    ) -> tuple[float, float, float | None, FrameChannelLevels | None]:
+        """Strongest-channel frame RMS, the level the relative trigger follows
+        (that RMS unless it tracks the median channel), the loudest short block
+        when that candidate is on, and per-channel levels when the sensor level
+        tracker is."""
         frame_energy = trigger_rms(processed)
+        relative_trigger_level = (
+            frame_energy if self._relative_trigger is None else self._relative_trigger.frame_level_rms(processed, frame_energy)
+        )
         channel_levels = (
             None
             if self._sensor_level_tracker is None
@@ -933,9 +938,10 @@ class IngestProcessor:
             )
         )
         if self._relative_trigger_short_block_seconds is None:
-            return frame_energy, None, channel_levels
+            return frame_energy, relative_trigger_level, None, channel_levels
         return (
             frame_energy,
+            relative_trigger_level,
             peak_short_block_rms(processed, sample_rate_hz, self._relative_trigger_short_block_seconds),
             channel_levels,
         )

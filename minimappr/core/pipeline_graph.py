@@ -263,6 +263,10 @@ def build_pipeline_graph(
                         suffix=" x mean excess",
                     )
                 )
+                if settings.trigger_noise_floor_median_channel_level_enabled:
+                    gate_params.append(
+                        _param("Relative level", "median channel", "trigger_noise_floor_median_channel_level_enabled")
+                    )
                 if settings.trigger_short_block_excess_enabled:
                     gate_params.append(
                         _param(
@@ -374,7 +378,8 @@ def build_pipeline_graph(
             modality="audio",
             enabled=True,
             params=[
-                _param("Max τ", float(settings.localization_cross_node_max_tau_seconds), "localization_cross_node_max_tau_seconds", suffix=" s"),
+                _param("Clock margin", float(settings.localization_cross_node_clock_margin_sigma), "localization_cross_node_clock_margin_sigma", suffix=" sigma"),
+                _param("Clock margin cap", float(settings.localization_cross_node_clock_margin_max_seconds), "localization_cross_node_clock_margin_max_seconds", suffix=" s"),
                 _param("Band max (0 = Nyquist)", float(settings.localization_cross_node_band_max_hz), "localization_cross_node_band_max_hz", suffix=" Hz"),
                 _param("Window taper", float(settings.localization_cross_node_window_taper_fraction), "localization_cross_node_window_taper_fraction"),
                 _param("PHAT beta (1 = plain)", float(settings.localization_cross_node_phat_beta), "localization_cross_node_phat_beta"),
