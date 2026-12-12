@@ -27,6 +27,12 @@ Never blocks the caller: ``publish_track`` builds the payload (the tracker
 mutates ``TrackState`` in place, so it must be captured now) and appends it to
 a bounded drop-oldest buffer; one background task awaits the hub broadcast,
 whose per-client send timeout would otherwise stall the drain.
+
+Removals are kept apart from that buffer, one per track id, until a broadcast
+of them succeeds: the publisher forgets a track when it removes it, so a
+removal lost to the drop-oldest buffer or a failed broadcast would otherwise
+leave a ghost on every map. Updates flush before removals, so a removal never
+overtakes the track's own last update.
 """
 
 from __future__ import annotations
@@ -107,6 +113,10 @@ class LiveTrackPublisherCounters:
     track_removals_published: int = 0
     broadcasts_dropped_queue_full: int = 0
     broadcasts_failed: int = 0
+    # Removals retried after a failed broadcast, and removals discarded because
+    # more tracks awaited removal than ``publish_queue_max_items``.
+    track_removals_retried: int = 0
+    track_removals_dropped_queue_full: int = 0
 
 
 class LiveTrackPublisher:
@@ -132,6 +142,9 @@ class LiveTrackPublisher:
         self._monotonic_clock = monotonic_clock
         self._published_tracks: dict[str, _PublishedTrackRecord] = {}
         self._pending_broadcasts: deque[dict[str, Any]] = deque()
+        # track id -> its track_removed payload, until a broadcast of it succeeds.
+        self._pending_removals: dict[str, dict[str, Any]] = {}
+        self._failed_removal_track_ids: set[str] = set()
         self._pending_broadcast_signal: asyncio.Event | None = None
         self._sender_task: asyncio.Task | None = None
         self.counters = LiveTrackPublisherCounters()
@@ -175,6 +188,8 @@ class LiveTrackPublisher:
         now_s = self._monotonic_clock()
         signature = (provisional, str(track.label), str(track.status))
         record = self._published_tracks.get(track_id)
+        # A fresh state supersedes a removal not yet delivered for this id.
+        self._pending_removals.pop(track_id, None)
         if record is not None:
             record.last_touched_monotonic_s = now_s
             record.last_update_ns = int(track.last_seen_ns)
@@ -199,10 +214,17 @@ class LiveTrackPublisher:
         if record is None:
             # Never sent: the map has nothing to delete.
             return
-        self._enqueue_broadcast(
-            build_track_removed_event(track_id, reason=reason, last_update_ns=record.last_update_ns)
+        self._pending_removals.pop(track_id, None)
+        if len(self._pending_removals) >= self._config.publish_queue_max_items:
+            oldest_track_id = next(iter(self._pending_removals))
+            del self._pending_removals[oldest_track_id]
+            self._failed_removal_track_ids.discard(oldest_track_id)
+            self.counters.track_removals_dropped_queue_full += 1
+        self._pending_removals[track_id] = build_track_removed_event(
+            track_id, reason=reason, last_update_ns=record.last_update_ns
         )
         self.counters.track_removals_published += 1
+        self._signal_sender()
 
     def sweep_published_tracks(self) -> None:
         """Remove published tracks the tracker dropped/reaped or no solve touched
@@ -230,6 +252,9 @@ class LiveTrackPublisher:
             self._pending_broadcasts.popleft()
             self.counters.broadcasts_dropped_queue_full += 1
         self._pending_broadcasts.append(payload)
+        self._signal_sender()
+
+    def _signal_sender(self) -> None:
         self._ensure_sender_running()
         assert self._pending_broadcast_signal is not None
         self._pending_broadcast_signal.set()
@@ -260,7 +285,7 @@ class LiveTrackPublisher:
                     logger.exception("live track removal sweep failed")
                 next_sweep_s = self._monotonic_clock() + self._config.removal_sweep_interval_seconds
             await self._flush_pending_broadcasts()
-            if not self._published_tracks and not self._pending_broadcasts:
+            if not self._published_tracks and not self._pending_broadcasts and not self._pending_removals:
                 # Nothing left to sweep: stop; the next publish restarts the task.
                 return
 
@@ -272,6 +297,24 @@ class LiveTrackPublisher:
             except Exception:  # noqa: BLE001 - one failed broadcast must not end delivery
                 self.counters.broadcasts_failed += 1
                 logger.warning("live track broadcast failed", exc_info=True)
+        await self._flush_pending_removals()
+
+    async def _flush_pending_removals(self) -> None:
+        """One attempt per pending removal; a failed one stays for the next flush."""
+        for track_id, payload in list(self._pending_removals.items()):
+            if track_id in self._failed_removal_track_ids:
+                self.counters.track_removals_retried += 1
+            try:
+                await self._broadcast(payload)
+            except Exception:  # noqa: BLE001 - retried on the next flush or sweep
+                self.counters.broadcasts_failed += 1
+                self._failed_removal_track_ids.add(track_id)
+                logger.warning("live track removal broadcast failed; will retry", exc_info=True)
+                continue
+            self._failed_removal_track_ids.discard(track_id)
+            # Identity check: a newer removal of this id queued during the await stays.
+            if self._pending_removals.get(track_id) is payload:
+                del self._pending_removals[track_id]
 
     async def flush(self) -> None:
         """Deliver everything pending now (tests, shutdown)."""
@@ -281,3 +324,5 @@ class LiveTrackPublisher:
         if self._sender_task is not None and not self._sender_task.done():
             self._sender_task.cancel()
         self._pending_broadcasts.clear()
+        self._pending_removals.clear()
+        self._failed_removal_track_ids.clear()

@@ -21,6 +21,11 @@ from minimappr.core.timeline_discipline import BufferTimelineDiscipline, Timelin
 
 logger = logging.getLogger(__name__)
 
+# Time-placed frames (no sample indices) this many in a row older than the
+# whole buffer are a backward wall-clock step, not stragglers: re-anchor then.
+# One late straggler is dropped instead, keeping the buffered audio.
+_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR = 8
+
 
 @dataclass(frozen=True, slots=True)
 class AudioCoverageStats:
@@ -163,6 +168,8 @@ class SensorStreamBuffer:
         "max_duration_seconds",
         "max_samples",
         "reanchor_count",
+        "late_frames_dropped_count",
+        "_consecutive_stale_time_placed_frames",
         "_timeline_discipline",
         "_state",
     )
@@ -183,6 +190,9 @@ class SensorStreamBuffer:
         # 2026-05 silent-window-drop incident — see the corresponding counter on
         # MultiSensorBuffer for wipes, which survive buffer replacement.
         self.reanchor_count = 0
+        # Frames older than the whole buffer span, dropped instead of wiping it.
+        self.late_frames_dropped_count = 0
+        self._consecutive_stale_time_placed_frames = 0
         # Step re-anchor / drift slew (core/timeline_discipline.py): origin
         # shifts that keep every buffered sample, unlike ``reanchor_count``.
         # ``None`` policy = no discipline (timeline only moves on a full reset).
@@ -300,13 +310,36 @@ class SensorStreamBuffer:
                 )
                 return
 
+        # A frame older than the whole buffer span is a late straggler (e.g. a
+        # store-forward replay): drop it, never the live audio. Index-placed
+        # frames reach here only with a timestamp that agrees with their index
+        # (a clock correction re-anchored above), so they are always late.
+        # Time-placed ones may instead be a backward wall-clock step, which
+        # shows as every following frame being stale: re-anchor after a run.
+        frame_is_older_than_buffer = (
+            incoming_start_sample_index < current_start_sample_index - self.max_samples
+        )
+        if frame_is_older_than_buffer:
+            if explicit_sample_coverage:
+                self.late_frames_dropped_count += 1
+                return
+            self._consecutive_stale_time_placed_frames += 1
+            if (
+                self._consecutive_stale_time_placed_frames
+                < _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR
+            ):
+                self.late_frames_dropped_count += 1
+                return
+        self._consecutive_stale_time_placed_frames = 0
+
         # If the incoming frame is more than max_samples away from the current buffer
-        # (either far ahead or far behind), reset the timeline rather than allocating
-        # a huge zeros array. The common cause is an NTP sync that corrects a stale
-        # build-timestamp epoch by hours, which would otherwise produce a multi-minute
-        # silence gap and a potentially enormous intermediate allocation.
+        # (far ahead, or a sustained backward clock step), reset the timeline rather
+        # than allocating a huge zeros array. The common cause is an NTP sync that
+        # corrects a stale build-timestamp epoch by hours, which would otherwise
+        # produce a multi-minute silence gap and a potentially enormous intermediate
+        # allocation.
         if (incoming_start_sample_index > current_end_sample_index + self.max_samples
-                or incoming_start_sample_index < current_start_sample_index - self.max_samples):
+                or frame_is_older_than_buffer):
             self.reanchor_count += 1
             logger.warning(
                 "SensorStreamBuffer re-anchor (out-of-bounds frame)",
@@ -1095,6 +1128,7 @@ class MultiSensorBuffer:
                         "start_time_ns": buffer_state.start_time_ns,
                         "end_time_ns": end_time_ns,
                         "reanchor_count": int(buffer.reanchor_count),
+                        "late_frames_dropped_count": int(buffer.late_frames_dropped_count),
                         "timeline_step_reanchor_count": int(buffer.timeline_step_reanchor_count),
                         "timeline_drift_slew_count": int(buffer.timeline_drift_slew_count),
                         "rate_mismatch_wipes": int(self._rate_mismatch_wipes.get(sensor_id, 0)),

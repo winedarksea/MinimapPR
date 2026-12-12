@@ -61,6 +61,10 @@ class LiveEventRelayClient:
         self.last_error: str | None = None
         # One warning per streak of 404s, re-armed by a successful handshake.
         self._warned_relay_not_served = False
+        # Set by ``_handle_hello`` so a connection that handshook and then
+        # errored mid-stream still counts as a successful session (the return
+        # value of ``_connect_and_consume`` is lost when it raises).
+        self._handshake_completed_this_attempt = False
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -87,9 +91,9 @@ class LiveEventRelayClient:
     async def _run_forever(self) -> None:
         reconnect_backoff_seconds = self._config.client_initial_reconnect_backoff_seconds
         while True:
-            hello_received = False
+            self._handshake_completed_this_attempt = False
             try:
-                hello_received = await self._connect_and_consume()
+                await self._connect_and_consume()
                 self.last_error = "ingest closed the live event stream"
             except asyncio.CancelledError:
                 raise
@@ -111,6 +115,7 @@ class LiveEventRelayClient:
                 self.last_error = f"{type(exc).__name__}: {exc}"
             finally:
                 self.connected = False
+            hello_received = self._handshake_completed_this_attempt
             if hello_received:
                 self._warned_relay_not_served = False
                 reconnect_backoff_seconds = self._config.client_initial_reconnect_backoff_seconds
@@ -163,6 +168,7 @@ class LiveEventRelayClient:
         self._cursor_sequence = int(hello["cursor_sequence"])
         self.connected = True
         self.successful_connection_count += 1
+        self._handshake_completed_this_attempt = True
 
     async def _handle_frame(self, server_sent_event: ServerSentEvent) -> None:
         if server_sent_event.event_name == RELAY_GAP_SSE_EVENT:

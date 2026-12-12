@@ -5,7 +5,12 @@ import asyncio
 import numpy as np
 import pytest
 
-from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer, SensorStreamBuffer
+from minimappr.core.audio_buffer import (
+    _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR,
+    AudioCoverageStats,
+    MultiSensorBuffer,
+    SensorStreamBuffer,
+)
 
 
 @pytest.mark.asyncio
@@ -329,7 +334,8 @@ def test_sensor_stream_buffer_resets_on_large_forward_jump() -> None:
 
 
 def test_sensor_stream_buffer_resets_on_large_backward_jump() -> None:
-    """Large backward jump (severe clock regression) also resets cleanly."""
+    """A sustained large backward jump (severe clock regression) resets cleanly
+    once the run of stale frames shows it is a clock step, not a straggler."""
     sample_rate_hz = 16_000
     samples_per_chunk = 1024
     buf = SensorStreamBuffer(sample_rate_hz=sample_rate_hz, max_duration_seconds=30.0)
@@ -337,14 +343,18 @@ def test_sensor_stream_buffer_resets_on_large_backward_jump() -> None:
     t0 = 1_000_000_000_000_000_000
     buf.append(start_time_ns=t0, samples=np.ones(samples_per_chunk, dtype=np.float32))
 
-    # Clock jumps backward by 10 minutes.
+    # Clock jumps backward by 10 minutes and stays there.
     t_before = t0 - 10 * 60 * 1_000_000_000
+    frame_ns = samples_per_chunk * 1_000_000_000 // sample_rate_hz
     new_audio = np.full(samples_per_chunk, 3.0, dtype=np.float32)
-    buf.append(start_time_ns=t_before, samples=new_audio)
+    last_frame_start_ns = t_before
+    for frame in range(_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR):
+        last_frame_start_ns = t_before + frame * frame_ns
+        buf.append(start_time_ns=last_frame_start_ns, samples=new_audio)
 
     assert buf.samples.size <= samples_per_chunk
     assert np.all(buf.samples == 3.0)
-    assert buf.start_time_ns == t_before
+    assert buf.start_time_ns == last_frame_start_ns
 
 
 def test_sensor_stream_buffer_snaps_subframe_jitter_to_contiguous_audio() -> None:
@@ -534,12 +544,55 @@ def test_sensor_stream_buffer_increments_reanchor_count_on_ntp_correction() -> N
     )
     assert buf.reanchor_count == 1
 
-    # Another big jump backwards from the post-reset anchor — second reset.
-    buf.append(
-        start_time_ns=t0,
-        samples=np.full(samples_per_chunk, 3.0, dtype=np.float32),
-    )
+    # A sustained jump backwards from the post-reset anchor (a backward clock
+    # step: every frame stale) is a second reset; a lone straggler is not.
+    frame_ns = samples_per_chunk * 1_000_000_000 // sample_rate_hz
+    for frame in range(_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR):
+        buf.append(
+            start_time_ns=t0 + frame * frame_ns,
+            samples=np.full(samples_per_chunk, 3.0, dtype=np.float32),
+        )
     assert buf.reanchor_count == 2
+
+
+def test_late_frame_older_than_buffer_is_dropped_not_reanchored() -> None:
+    """Parity with Rust ``late_frame_older_than_buffer_is_dropped_not_reanchored``."""
+    sample_rate_hz = 16_000
+    frame_samples = 1_024
+    t0 = 1_000_000_000_000_000_000
+    frame_ns = frame_samples * 1_000_000_000 // sample_rate_hz
+    late_start_index = -3 * sample_rate_hz
+
+    buf = SensorStreamBuffer(sample_rate_hz=sample_rate_hz, max_duration_seconds=1.0)
+    buf.append(start_time_ns=t0, samples=np.ones(frame_samples, dtype=np.float32), start_sample_index=0)
+    # Index-placed straggler from 3 s earlier: dropped, buffer kept.
+    buf.append(
+        start_time_ns=t0 - 3_000_000_000,
+        samples=np.full(frame_samples, 9.0, dtype=np.float32),
+        start_sample_index=late_start_index,
+    )
+    assert buf.reanchor_count == 0
+    assert buf.late_frames_dropped_count == 1
+    assert buf._state.samples.size == frame_samples
+    assert float(buf._state.samples.max()) == 1.0
+
+    # Time-placed: stale frames short of the run length are dropped; the run's
+    # last frame is a clock step and re-anchors.
+    time_placed = SensorStreamBuffer(sample_rate_hz=sample_rate_hz, max_duration_seconds=1.0)
+    time_placed.append(start_time_ns=t0, samples=np.ones(frame_samples, dtype=np.float32))
+    stepped_back_t0 = t0 - 3_600 * 1_000_000_000
+    for frame in range(_CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR - 1):
+        time_placed.append(
+            start_time_ns=stepped_back_t0 + frame * frame_ns,
+            samples=np.full(frame_samples, 2.0, dtype=np.float32),
+        )
+    assert time_placed.reanchor_count == 0
+    assert time_placed.late_frames_dropped_count == _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR - 1
+    time_placed.append(
+        start_time_ns=stepped_back_t0 + _CONSECUTIVE_STALE_TIME_PLACED_FRAMES_BEFORE_REANCHOR * frame_ns,
+        samples=np.full(frame_samples, 3.0, dtype=np.float32),
+    )
+    assert time_placed.reanchor_count == 1
 
 
 @pytest.mark.asyncio

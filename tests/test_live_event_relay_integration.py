@@ -205,3 +205,46 @@ async def test_client_warns_once_when_ingest_does_not_serve_the_relay(caplog) ->
             await client.stop()
     warnings = [record for record in caplog.records if "not served by ingest" in record.getMessage()]
     assert len(warnings) == 1
+
+
+async def test_backoff_resets_after_handshake_then_mid_stream_error(monkeypatch) -> None:
+    # A session that handshook and then failed mid-stream was a success: the next
+    # reconnect must wait the initial backoff, not keep doubling.
+    import json
+    import types
+
+    from minimappr.api import live_event_relay_client as relay_client_module
+    from minimappr.api.live_event_relay_stream import RELAY_HELLO_SSE_EVENT, ServerSentEvent
+
+    client = LiveEventRelayClient(
+        ingest_base_url="http://127.0.0.1:9", republish=LiveEventHub().broadcast, config=FAST_RELAY_CONFIG
+    )
+    hello_event = ServerSentEvent(
+        event_name=RELAY_HELLO_SSE_EVENT,
+        data=json.dumps({"instance_id": "ingest-a", "cursor_sequence": 0}),
+        event_id=None,
+    )
+
+    async def handshake_then_drop() -> bool:
+        client._handle_hello(hello_event)
+        raise ConnectionResetError("stream dropped after hello")
+
+    recorded_sleeps: list[float] = []
+
+    async def record_sleep(seconds: float) -> None:
+        recorded_sleeps.append(seconds)
+        if len(recorded_sleeps) >= 4:
+            raise asyncio.CancelledError
+
+    client._connect_and_consume = handshake_then_drop  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        relay_client_module,
+        "asyncio",
+        types.SimpleNamespace(sleep=record_sleep, CancelledError=asyncio.CancelledError),
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await client._run_forever()
+    initial = FAST_RELAY_CONFIG.client_initial_reconnect_backoff_seconds
+    assert recorded_sleeps == [initial] * 4
+    assert client.failed_connection_attempt_count == 0
+    assert client.successful_connection_count == 4

@@ -365,3 +365,28 @@ async def test_session_stopped_at_its_cap_keeps_frames_that_land_just_past_it(tm
         _append_frame(capture_buffer, frame_index, _pcm16_exact_frame(rng))
     assert capture_buffer.in_memory_completeness().complete
     await manager.stop(record.session_id)
+
+
+def test_frame_earlier_than_the_mirror_start_marks_it_incomplete() -> None:
+    from minimappr.core.capture_audio_buffer import ChunkedCaptureSessionBuffer
+
+    sample_rate_hz = 48_000
+    frame_samples = 960
+    start_ns = 1_764_000_000_000_000_000
+    buffer = ChunkedCaptureSessionBuffer(["node-a:mic0"], max_duration_seconds=10.0)
+    frame = np.full(frame_samples, 0.1, dtype=np.float32)
+    # The second frame arrives first; the reordered first frame lands before the mirror start.
+    buffer.append(
+        sensor_id="node-a:mic0", sample_rate_hz=sample_rate_hz, start_time_ns=start_ns + 20_000_000,
+        samples=frame, start_sample_index=frame_samples,
+    )
+    assert buffer.in_memory_completeness().complete
+    buffer.append(
+        sensor_id="node-a:mic0", sample_rate_hz=sample_rate_hz, start_time_ns=start_ns,
+        samples=frame, start_sample_index=0,
+    )
+    completeness = buffer.in_memory_completeness()
+    assert completeness.samples_before_start == frame_samples
+    assert not completeness.complete
+    with pytest.raises(IncompleteInMemoryCaptureError):
+        buffer.extract_range(["node-a:mic0"], start_ns, start_ns + 40_000_000)

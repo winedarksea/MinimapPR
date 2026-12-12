@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from minimappr.api.rust_localization_solve_contract import SolveAttemptKind
 from minimappr.config import Settings
 from minimappr.core.assembly_track_resolution import resolve_detection_track
 from minimappr.core.fusion_node import EventCandidate, FusionMetrics
@@ -355,6 +356,44 @@ async def test_non_event_triggered_solve_cannot_start_a_track() -> None:
     await pipeline.drain()
     [track] = await tracker.snapshot()
     assert track.id == existing.id and track.update_count == 2
+
+
+async def test_evicted_denied_solve_classification_cannot_start_a_track() -> None:
+    # Continuous-source cadence: its family policy denies track starts by default.
+    tracker, metrics = TrackManager(Settings()), FusionMetrics()
+    pipeline = _pipeline(
+        tracker, metrics, position_observation_queue_max_items=1, position_observation_solve_ledger_max_entries=1
+    )
+    await _observe(
+        pipeline,
+        _localized_product(
+            candidate_id="rust-scheduled",
+            position_m=(5.0, 5.0, 1.0),
+            solve_id="solve-scheduled",
+            attempt_kind=SolveAttemptKind.CONTINUOUS_SOURCE_CADENCE.value,
+        ),
+        SOLVE_ORIGIN_RUST_CLASSIFIER_RENDER,
+    )
+    await pipeline.drain()
+    await _observe(
+        pipeline,
+        _localized_product(
+            candidate_id="rust-scheduled-other",
+            position_m=(-80.0, 0.0, 1.0),
+            solve_id="solve-other",
+            attempt_kind=SolveAttemptKind.CONTINUOUS_SOURCE_CADENCE.value,
+        ),
+        SOLVE_ORIGIN_RUST_CLASSIFIER_RENDER,
+    )
+    await pipeline.drain()
+    assert "solve-scheduled" not in pipeline._ledger and pipeline.knows_solve("solve-scheduled")
+
+    track = await pipeline.track_for_classified_solve(
+        solve_id="solve-scheduled", classified_update_kwargs=_classified_kwargs((5.0, 5.0, 1.0))
+    )
+
+    assert track is None
+    assert await tracker.snapshot(include_hidden=True) == []
 
 
 async def test_require_classification_policy_never_starts_an_unclassified_track() -> None:

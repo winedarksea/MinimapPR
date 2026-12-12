@@ -529,6 +529,9 @@ class IngestProcessor:
             start_time_ns=frame.start_time_ns,
             frame_sequence=frame.sequence,
         )
+        # False only once the original committed: a retransmit racing an
+        # in-flight original waits for it (FrameRetransmitInFlightError -> 503
+        # past the wait) rather than being acked for audio that may never land.
         if not await self._live_ingest_state.reserve_frame(frame_identity):
             return IngestResult(
                 response=IngestFrameResponse(

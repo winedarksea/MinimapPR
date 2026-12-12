@@ -96,6 +96,9 @@ class PositionObservationPipeline:
         self._ledger: OrderedDict[str, _SolveLedgerEntry] = OrderedDict()
         # solve id -> the track its position reached (None: it never did), after ledger eviction.
         self._evicted_solve_tracks: OrderedDict[str, str | None] = OrderedDict()
+        # Evicted solves whose fix family may not start a track: the observation is
+        # gone with the entry, so the track-start denial is remembered alongside.
+        self._evicted_solves_denied_track_start: set[str] = set()
         self._drain_task: asyncio.Task | None = None
 
     # -- sink --------------------------------------------------------------------
@@ -147,8 +150,11 @@ class PositionObservationPipeline:
 
     def _remember_evicted_solve(self, solve_id: str, entry: _SolveLedgerEntry) -> None:
         self._evicted_solve_tracks[solve_id] = entry.track_id if entry.state in _STATES_WITH_OBSERVED_TRACK else None
+        if not self._classification_may_start_track(entry.observation):
+            self._evicted_solves_denied_track_start.add(solve_id)
         while len(self._evicted_solve_tracks) > self._config.solve_id_memory_max_entries:
-            self._evicted_solve_tracks.popitem(last=False)
+            forgotten_solve_id, _ = self._evicted_solve_tracks.popitem(last=False)
+            self._evicted_solves_denied_track_start.discard(forgotten_solve_id)
         if entry.state is SolveLedgerState.HELD_FOR_LABEL:
             # Its classification can no longer find it; the memory points the label at its gating track.
             self._queue_held_release(entry)
@@ -475,7 +481,8 @@ class PositionObservationPipeline:
         metrics = self._metrics_provider()
         observed_track_id = self._evicted_solve_tracks[solve_id]
         if observed_track_id is None:
-            if abstention:
+            if abstention or solve_id in self._evicted_solves_denied_track_start:
+                # Same rule as a live entry: a denied family's label never starts a track.
                 return None
             metrics.position_observation_classified_updates += 1
             track = await tracker.update_with_classification(**classified_update_kwargs)

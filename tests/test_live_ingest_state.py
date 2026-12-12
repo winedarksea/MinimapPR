@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
+from minimappr.core.live_ingest_state import FrameIdentity, FrameRetransmitInFlightError, LiveIngestState
 from minimappr.models import NodeSpec, NodeType
 
 
@@ -49,16 +49,40 @@ async def test_live_frame_claim_is_atomic_and_process_local() -> None:
 
 @pytest.mark.asyncio
 async def test_reserved_frame_is_retryable_until_buffer_insertion_commits() -> None:
-    state = LiveIngestState()
+    state = LiveIngestState(retransmit_in_flight_wait_seconds=0.05)
     identity = _identity()
 
     assert await state.reserve_frame(identity)
-    assert not await state.reserve_frame(identity)
+    # In flight: never acked as a duplicate while the original may still fail.
+    with pytest.raises(FrameRetransmitInFlightError):
+        await state.reserve_frame(identity)
 
     await state.release_reserved_frame(identity)
     assert await state.reserve_frame(identity)
     await state.commit_reserved_frame(identity)
     assert not await state.reserve_frame(identity)
+
+
+@pytest.mark.asyncio
+async def test_retransmit_waits_for_in_flight_original_then_follows_its_outcome() -> None:
+    state = LiveIngestState(retransmit_in_flight_wait_seconds=5.0)
+    identity = _identity()
+    assert await state.reserve_frame(identity)
+
+    # The original fails: the waiting retransmit takes over the insertion.
+    retransmit = asyncio.create_task(state.reserve_frame(identity))
+    await asyncio.sleep(0)
+    assert not retransmit.done()
+    await state.release_reserved_frame(identity)
+    assert await retransmit is True
+
+    # The original (now the retransmit) commits: a second retransmit is a duplicate.
+    second_retransmit = asyncio.create_task(state.reserve_frame(identity))
+    await asyncio.sleep(0)
+    assert not second_retransmit.done()
+    await state.commit_reserved_frame(identity)
+    assert await second_retransmit is False
+    assert state.retransmits_waited_on_in_flight_original == 2
 
 
 @pytest.mark.asyncio

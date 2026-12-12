@@ -401,3 +401,55 @@ async def test_status_response_model_serializes_to_json() -> None:
         assert dumped["metrics"]["rates"]["auth_rejections_per_s"] > 0.0
     finally:
         await coordinator.stop()
+
+
+@pytest.mark.asyncio
+async def test_loop_survives_iteration_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One raising iteration is counted and logged; the loop keeps running."""
+    import asyncio
+    import types
+
+    from minimappr.core import federation as federation_module
+
+    async def _supplier(_: int) -> list[TrackState]:
+        return []
+
+    coordinator = FederationCoordinator(settings=_settings(), track_supplier=_supplier)
+    heartbeat_calls = 0
+    snapshot_calls = 0
+    sleeps = 0
+    enough_iterations = asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def _failing_heartbeats(*, now_ns: int) -> None:
+        nonlocal heartbeat_calls
+        heartbeat_calls += 1
+        raise RuntimeError("peer exploded")
+
+    async def _counting_snapshots(*, now_ns: int) -> None:
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+
+    async def _fast_sleep(_seconds: float) -> None:
+        nonlocal sleeps
+        sleeps += 1
+        if sleeps >= 3:
+            enough_iterations.set()
+        await real_sleep(0)
+
+    monkeypatch.setattr(coordinator, "_send_heartbeats", _failing_heartbeats)
+    monkeypatch.setattr(coordinator, "_send_snapshots", _counting_snapshots)
+    monkeypatch.setattr(federation_module, "asyncio", types.SimpleNamespace(sleep=_fast_sleep))
+
+    task = asyncio.create_task(coordinator._loop())
+    await asyncio.wait_for(enough_iterations.wait(), timeout=5.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert heartbeat_calls == 1
+    assert coordinator._metrics.loop_iteration_failures == 1
+    # The iteration after the failure still published.
+    assert snapshot_calls >= 1
+    status = await coordinator.status()
+    assert status["metrics"]["loop_iteration_failures"] == 1

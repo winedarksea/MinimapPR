@@ -286,6 +286,10 @@ class FusionMetrics:
     # node because the solve confidence was below
     # omni_audio_bearing_min_localization_confidence; counted per render.
     omni_audio_render_bearing_below_confidence_floor_count: int = 0
+    # Continuous omni-scan results discarded before reporting: the node lost its
+    # position (e.g. GPS dropout) or has no registered sensors any more.
+    omni_scan_dropped_node_position_missing_count: int = 0
+    omni_scan_dropped_no_sensors_count: int = 0
     # 2D-tier solves whose falsely-tight vertical variance had to be widened.
     localization_vertical_variance_floored_count: int = 0
     localization_stage_total_time_ms: float = 0.0
@@ -752,6 +756,7 @@ class FusionNode:
         # Continuous omni scanner (Phase 4) — constructed lazily in start() so the
         # omni_continuous classifier (models) is only built when enabled.
         self._omni_scanner: Any = None
+        self._omni_scanner_rebind_task: asyncio.Task | None = None
         # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
         self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
@@ -804,11 +809,16 @@ class FusionNode:
         if not self.settings.omni_scan_enabled or self._omni_scanner is not None:
             return
         try:
-            from minimappr.classifiers.factory import create_context_classifier
-            from minimappr.classifiers.routing import CONTEXT_OMNI_CONTINUOUS
+            from minimappr.core.omni_scan_classifier_binding import build_omni_scan_classifier
             from minimappr.core.omni_scanner import ContinuousOmniScanner
 
-            classifier = create_context_classifier(self.settings, CONTEXT_OMNI_CONTINUOUS)
+            # Shares members with the runtime classifier and reads the site
+            # origin from the live frame, so a re-anchor rebuild is current.
+            classifier = build_omni_scan_classifier(
+                self.settings,
+                runtime_classifier=self.classifier,
+                site_origin=getattr(self.coordinate_frame, "origin", None),
+            )
             self._omni_scanner = ContinuousOmniScanner(
                 settings=self.settings,
                 classifier=classifier,
@@ -839,6 +849,19 @@ class FusionNode:
         self._ingest_processor.replace_coordinate_frame(coordinate_frame)
         self._classification_orchestrator.replace_classifier(classifier)
         self._detection_assembler.replace_coordinate_frame(coordinate_frame)
+        if self._omni_scanner is not None and not self._stopping:
+            # The scanner's BirdNET geo filter and borrowed members follow the
+            # new origin/classifier; restart it rather than leave both stale.
+            self._omni_scanner_rebind_task = asyncio.create_task(
+                self._restart_omni_scanner(), name="omni-scanner-rebind"
+            )
+
+    async def _restart_omni_scanner(self) -> None:
+        scanner, self._omni_scanner = self._omni_scanner, None
+        if scanner is not None:
+            await scanner.stop()
+        if not self._stopping:
+            await self._start_omni_scanner()
 
     def set_site_origin_anchor(self, anchor) -> None:
         """Arm/disarm GPS-based site-origin anchoring on the ingest path."""
@@ -1048,10 +1071,12 @@ class FusionNode:
             return
         node = scan.node
         if node.position_m is None:
+            self._metrics.omni_scan_dropped_node_position_missing_count += 1
             return
 
         sensor_descriptors = await self.registry.sensors_for_node(node.id)
         if not sensor_descriptors:
+            self._metrics.omni_scan_dropped_no_sensors_count += 1
             return
         selected_positions = {
             descriptor.sensor_id: descriptor.position_m for descriptor in sensor_descriptors
@@ -2761,8 +2786,12 @@ class FusionNode:
             return None
 
         reference_signal = selected_windows[localization.reference_sensor]
-        localization_method = self._current_localizer_name()
-        self._metrics.last_localization_algorithm = localization.resolved_algorithm or localization_method
+        # Stamp from this result, never the dispatcher's shared last-algorithm:
+        # concurrent solves would otherwise label each other's detections.
+        # Only non-dispatching localizers leave resolved_algorithm unset, and for
+        # those the class name is the algorithm that actually ran.
+        localization_method = localization.resolved_algorithm or type(self.localizer).__name__
+        self._metrics.last_localization_algorithm = localization_method
         self._metrics.last_attempted_algorithm = localization.attempted_algorithm or localization_method
         if localization.position_covariance_m2 is None:
             self._metrics.localization_covariance_missing_count += 1
