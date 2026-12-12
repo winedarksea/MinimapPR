@@ -100,8 +100,13 @@ data class FieldChirpLabConfiguration(
     val attitudeSampleIntervalMilliseconds: Long = 1_000,
     /** Linear-acceleration frames kept for the mesh motion state and clip sensor frames (the simulator's 0.25 s). */
     val motionFrameIntervalMilliseconds: Long = 250,
-    /** Motion frames and step events go to the session device in one batch this often. */
-    val motionReportIntervalMilliseconds: Long = 1_000,
+    /** A frame up to this much early still counts as due (sensor delivery jitters around the requested period). */
+    val motionFrameEarlyToleranceMilliseconds: Long = 25,
+    /**
+     * Motion frames and step events go to the session device in one batch this often, empty or not
+     * (liveness). Clips cut inside the newest batch hold its last frame (core `device_motion`).
+     */
+    val motionReportIntervalMilliseconds: Long = 500,
     val thermalPollIntervalMilliseconds: Long = 10_000,
     /** Instrumented loopback acceptance: weakest-part self SNR. */
     val minimumAcceptableSelfSnrDb: Double = 15.0,

@@ -2,8 +2,16 @@
 //! motion wired (heartbeat state + clip sensor frames), the host knows that
 //! phone moved: it widens its position σ, down-weights it, and no fix is
 //! confidently wrong. Replaying the app before the wiring
-//! (`DeviceSpec.reports_motion = false`) shows confident wrong fixes on the
-//! same seeds.
+//! (`DeviceSpec.reports_motion = false`) leaves the walker at a still
+//! phone's σ.
+//!
+//! What runs for real: synthetic acceleration frames and step events
+//! (`simulated_motion_sensors`) go through the shipped core classifier and
+//! sensor-frame ring (`minimappr_core::mesh::device_motion`), so the
+//! verdict and the clip frames come from the phone's code. Limit: the FFI
+//! entry (`report_motion`) and the Android listeners are not in the loop;
+//! `minimappr-ffi` tests cover the former, the latter is untested off a
+//! phone.
 //!
 //! Scoring differs from `ScenarioOutcome::scored_fixes` on purpose: the
 //! host's layout is aligned to truth weighting each phone by the inverse

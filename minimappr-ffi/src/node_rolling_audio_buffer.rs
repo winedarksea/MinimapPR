@@ -9,7 +9,7 @@ use minimappr_core::protocol::detection_messages::{ClipOnset, WindowContaminatio
 use minimappr_core::stage1::{NoteOnset, Stage1Configuration, Stage1DetectionMode, Stage1Detector, Stage1Event};
 
 use crate::clip_codec::encode_clip_from_rolling_buffer_slice;
-use crate::mesh_device_motion::{DeviceMotionConfig, SensorFrameRing};
+use minimappr_core::mesh::device_motion::{DeviceMotionConfig, SensorFrameRing};
 use minimappr_core::protocol::detection_messages::SensorFrameSample;
 
 /// Compaction slack as a fraction of the retained span: the front is drained
@@ -37,7 +37,7 @@ impl NodeRollingAudioBuffer {
             first_buffered_device_sample_index: 0,
             capture_gap_count: 0,
             stage1_detector: Stage1Detector::new(Stage1Configuration::for_mode(stage1_mode)),
-            sensor_frames: SensorFrameRing::new(DeviceMotionConfig::default().sensor_frame_ring_length),
+            sensor_frames: SensorFrameRing::new(&DeviceMotionConfig::default()),
         }
     }
 
@@ -164,7 +164,7 @@ impl NodeAudioWindowSource for NodeRollingAudioBuffer {
         Some(EncodedLocalClip {
             clip_container,
             onsets,
-            sensor_frames: self.sensor_frames.frames_in_device_range(window_first_device_sample_index, window_end_exclusive),
+            sensor_frames: self.sensor_frames.frames_for_clip(window_first_device_sample_index, window_end_exclusive),
         })
     }
 }

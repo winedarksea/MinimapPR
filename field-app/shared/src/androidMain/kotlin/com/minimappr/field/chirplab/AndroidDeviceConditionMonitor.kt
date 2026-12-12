@@ -81,7 +81,15 @@ class AndroidDeviceConditionMonitor(
     private val pendingMotionSamples = mutableListOf<FieldMotionSample>()
     private val pendingStepMonotonicNanoseconds = mutableListOf<Long>()
     private var lastMotionFrameBootNs = Long.MIN_VALUE / 2
-    private var lastMotionReportBootNs = Long.MIN_VALUE / 2
+    /** Flushes on a fixed cadence, also when empty: the device treats a silent shell as stale motion. */
+    private val motionFlush = object : Runnable {
+        override fun run() {
+            onMotion(pendingMotionSamples.toList(), pendingStepMonotonicNanoseconds.toList())
+            pendingMotionSamples.clear()
+            pendingStepMonotonicNanoseconds.clear()
+            mainHandler.postDelayed(this, configuration.motionReportIntervalMilliseconds)
+        }
+    }
 
     private val attitudeListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -107,20 +115,17 @@ class AndroidDeviceConditionMonitor(
             when (event.sensor.type) {
                 Sensor.TYPE_STEP_DETECTOR -> pendingStepMonotonicNanoseconds += monotonicNanoseconds(event.timestamp)
                 Sensor.TYPE_LINEAR_ACCELERATION -> {
-                    if (event.timestamp - lastMotionFrameBootNs < configuration.motionFrameIntervalMilliseconds * NANOSECONDS_PER_MILLISECOND) return
+                    // Events jitter around the requested period; a strict
+                    // cut would skip every early one and halve the rate.
+                    val minimumGapNs = (configuration.motionFrameIntervalMilliseconds - configuration.motionFrameEarlyToleranceMilliseconds) *
+                        NANOSECONDS_PER_MILLISECOND
+                    if (event.timestamp - lastMotionFrameBootNs < minimumGapNs) return
+                    val acceleration = event.values.take(LINEAR_ACCELERATION_COMPONENTS)
+                    if (!acceleration.all { it.isFinite() }) return
                     lastMotionFrameBootNs = event.timestamp
-                    pendingMotionSamples += FieldMotionSample(
-                        monotonicNanoseconds(event.timestamp),
-                        event.values.take(LINEAR_ACCELERATION_COMPONENTS),
-                        latestOrientationWxyz,
-                    )
+                    pendingMotionSamples += FieldMotionSample(monotonicNanoseconds(event.timestamp), acceleration, latestOrientationWxyz)
                 }
             }
-            if (event.timestamp - lastMotionReportBootNs < configuration.motionReportIntervalMilliseconds * NANOSECONDS_PER_MILLISECOND) return
-            lastMotionReportBootNs = event.timestamp
-            onMotion(pendingMotionSamples.toList(), pendingStepMonotonicNanoseconds.toList())
-            pendingMotionSamples.clear()
-            pendingStepMonotonicNanoseconds.clear()
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -152,8 +157,9 @@ class AndroidDeviceConditionMonitor(
             val periodMicroseconds = (configuration.attitudeSampleIntervalMilliseconds * MICROSECONDS_PER_MILLISECOND).toInt()
             sensorManager.registerListener(attitudeListener, sensor, periodMicroseconds, mainHandler)
         }
-        // Either may be missing (no step detector, or ACTIVITY_RECOGNITION
-        // denied): the device then reads a walking phone as Handling.
+        // Either may be missing. No step detector (or ACTIVITY_RECOGNITION
+        // denied): a walking phone reads as Handling. No linear
+        // acceleration: steps alone decide Walking, else Still.
         sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let { sensor ->
             val periodMicroseconds = (configuration.motionFrameIntervalMilliseconds * MICROSECONDS_PER_MILLISECOND).toInt()
             sensorManager.registerListener(motionListener, sensor, periodMicroseconds, mainHandler)
@@ -161,6 +167,7 @@ class AndroidDeviceConditionMonitor(
         sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)?.let { sensor ->
             sensorManager.registerListener(motionListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
         }
+        mainHandler.postDelayed(motionFlush, configuration.motionReportIntervalMilliseconds)
         val screenFilter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -214,6 +221,7 @@ class AndroidDeviceConditionMonitor(
         jobs.clear()
         sensorManager.unregisterListener(attitudeListener)
         sensorManager.unregisterListener(motionListener)
+        mainHandler.removeCallbacks(motionFlush)
         runCatching { context.unregisterReceiver(screenReceiver) }
         audioManager.unregisterAudioDeviceCallback(routeCallback)
         powerManager.removeThermalStatusListener(thermalListener)

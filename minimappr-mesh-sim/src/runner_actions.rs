@@ -10,7 +10,7 @@ use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, LocalClassifi
 use minimappr_core::mesh::{MessageRecipient, OutboundMessage, TrafficClass};
 use minimappr_core::protocol::mesh_messages::ChirpDirectionReport;
 use minimappr_core::protocol::session_messages::GnssFix;
-use minimappr_core::protocol::wire_codes::{FrequencyBandHz, MotionState, SessionTransportCode, SpeciesScore};
+use minimappr_core::protocol::wire_codes::{FrequencyBandHz, SessionTransportCode, SpeciesScore};
 use minimappr_core::protocol::{FieldMessage, NodeId};
 
 use crate::acoustic_world::DEVICE_SAMPLE_RATE_HZ;
@@ -61,8 +61,9 @@ impl ScenarioRun {
         }
         let now_ms = self.now_ms();
         let sample_now = self.world.devices[device].sample_index_at(self.now_s).max(0.0) as u64;
-        let view = DeviceAudioView { world: &self.world, device, now_s: self.now_s };
-        let actions = self.devices[device].node.handle(now_ms, sample_now, input, &view);
+        let simulated = &mut self.devices[device];
+        let view = DeviceAudioView { world: &self.world, device, now_s: self.now_s, sensor_frames: &simulated.motion_sensors.ring };
+        let actions = simulated.node.handle(now_ms, sample_now, input, &view);
         self.apply_node_actions(device, actions);
     }
 
@@ -170,11 +171,12 @@ impl ScenarioRun {
             self.devices[device].reported_link_up = Some(link_up);
             self.deliver_node_input(device, NodeInput::TransportLinkChanged { link_up });
         }
-        let walking = self.world.devices[device].spec.reports_motion && self.world.is_walking(device, self.now_s);
-        let motion = if walking { MotionState::Walking } else { MotionState::Still };
-        if self.devices[device].reported_motion != Some(motion) {
-            self.devices[device].reported_motion = Some(motion);
-            self.deliver_node_status(device, DeviceStatusChange::Motion(motion));
+        if self.world.devices[device].spec.reports_motion {
+            let motion = self.devices[device].motion_sensors.advance(&self.world, device, self.now_s);
+            if self.devices[device].motion_sensors.reported != Some(motion) {
+                self.devices[device].motion_sensors.reported = Some(motion);
+                self.deliver_node_status(device, DeviceStatusChange::Motion(motion));
+            }
         }
         if let Some(ramp) = self.world.devices[device].spec.thermal_ramp {
             let headroom = ramp.headroom_at(self.now_s);

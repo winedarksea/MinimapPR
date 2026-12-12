@@ -33,6 +33,7 @@ pub mod config;
 pub mod couple_bearing;
 pub mod couple_tdoa_picks;
 pub mod detection_outbox;
+pub mod device_motion;
 pub mod event_log;
 pub mod event_matcher;
 pub mod fix_contour;

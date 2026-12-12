@@ -11,24 +11,24 @@ use minimappr_core::mesh::host_state_machine::FieldHostStateMachine;
 use minimappr_core::mesh::node_state_machine::{
     EncodedLocalClip, FieldNodeStateMachine, LocalAudioReadiness, LocalReadinessWindow, NodeAudioWindowSource,
 };
-use minimappr_core::protocol::detection_messages::{SensorFrameSample, WindowContaminationCheck};
+use minimappr_core::mesh::device_motion::SensorFrameRing;
+use minimappr_core::protocol::detection_messages::WindowContaminationCheck;
 use minimappr_core::protocol::session_messages::ChirpArrival;
-use minimappr_core::protocol::wire_codes::MotionState;
 
 use crate::acoustic_world::{AcousticWorld, NoiseKind, DEVICE_SAMPLE_RATE_HZ};
 use crate::seeded_random::hashed_gaussian;
+use crate::simulated_motion_sensors::SimulatedMotionSensors;
 use crate::synthetic_clip::{encode_synthetic_clip, SyntheticArrival};
 
 /// In-band level reported for a window with no call in it (dB over floor).
 const EMPTY_WINDOW_LEVEL_DB: f32 = -10.0;
-const IDENTITY_QUATERNION_WXYZ: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
 
 pub struct SimulatedDevice {
     pub index: usize,
     pub node: FieldNodeStateMachine,
     pub host: Option<FieldHostStateMachine>,
     pub reported_link_up: Option<bool>,
-    pub reported_motion: Option<MotionState>,
+    pub motion_sensors: SimulatedMotionSensors,
     pub reported_headroom: Option<f64>,
     pub reported_stall_count: usize,
     pub last_gnss_fix_s: Option<f64>,
@@ -49,7 +49,7 @@ impl SimulatedDevice {
             node,
             host: None,
             reported_link_up: None,
-            reported_motion: None,
+            motion_sensors: SimulatedMotionSensors::default(),
             reported_headroom: None,
             reported_stall_count: 0,
             last_gnss_fix_s: None,
@@ -68,6 +68,8 @@ pub struct DeviceAudioView<'world> {
     pub world: &'world AcousticWorld,
     pub device: usize,
     pub now_s: f64,
+    /// The device's motion frames (empty when it reports no motion).
+    pub sensor_frames: &'world SensorFrameRing,
 }
 
 impl DeviceAudioView<'_> {
@@ -158,28 +160,10 @@ impl NodeAudioWindowSource for DeviceAudioView<'_> {
             Some(audio) => self.audio_clip(&audio.device_streams[self.device], window_first_device_sample_index, window_sample_count, decimation_filter_id)?,
             None => self.synthetic_clip(start_s, end_s, window_sample_count),
         };
-        let truth = &self.world.devices[self.device];
-        let config = &self.world.config;
-        let mut sensor_frames = Vec::new();
-        let mut frame_time = start_s;
-        while truth.spec.reports_motion && frame_time <= end_s {
-            let acceleration = if self.world.is_walking(self.device, frame_time) {
-                config.walking_linear_acceleration_m_per_s2
-            } else {
-                config.still_linear_acceleration_m_per_s2
-            };
-            sensor_frames.push(SensorFrameSample {
-                device_sample_index: truth.sample_index_at(frame_time).max(0.0) as u64,
-                orientation_quaternion: IDENTITY_QUATERNION_WXYZ,
-                linear_acceleration_m_per_s2: [acceleration, 0.0, 0.0],
-                pressure_hectopascal: None,
-            });
-            frame_time += config.sensor_frame_interval_s;
-        }
         Some(EncodedLocalClip {
             clip_container,
             onsets: Vec::new(),
-            sensor_frames,
+            sensor_frames: self.sensor_frames.frames_for_clip(window_first_device_sample_index, window_first_device_sample_index + u64::from(window_sample_count)),
         })
     }
 }

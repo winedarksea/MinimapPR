@@ -1,8 +1,10 @@
-//! Motion classifier verdicts, and `report_motion` end to end: the state
-//! reaches the host's membership through heartbeats and the frames reach
-//! clips.
+//! `report_motion` end to end: the verdict reaches the host's membership
+//! through heartbeats, stale reports withdraw it, bad samples are dropped
+//! singly, and the frames reach clips (classifier rules: core
+//! `device_motion` tests).
 
 use minimappr_core::clip_codec::DecimationFilterId;
+use minimappr_core::mesh::config::ClipFetchConfig;
 use minimappr_core::mesh::node_state_machine::NodeAudioWindowSource;
 use minimappr_core::protocol::NodeId;
 
@@ -15,72 +17,27 @@ use crate::sync_status::FieldDeviceRole;
 const HOST_NODE_ID: u32 = 7;
 const SECOND_NS: i64 = 1_000_000_000;
 const CAPTURE_SAMPLE_RATE_HZ: i64 = 48_000;
+const CAPTURE_BLOCK_SAMPLES: u64 = 4_800;
 const FRAME_INTERVAL_NS: i64 = 250_000_000;
-const STILL_ACCELERATION_M_PER_S2: f32 = 0.05;
-const HANDLING_ACCELERATION_M_PER_S2: f32 = 2.0;
 const WALKING_ACCELERATION_M_PER_S2: f32 = 1.5;
 /// ~1.8 steps/s.
 const STEP_INTERVAL_NS: i64 = 550_000_000;
-
-fn frames_from(start_ns: i64, end_ns: i64, magnitude: f32) -> Vec<(i64, f32)> {
-    (start_ns..end_ns).step_by(FRAME_INTERVAL_NS as usize).map(|at_ns| (at_ns, magnitude)).collect()
-}
+/// Long enough for several heartbeats (5 s interval).
+const SETTLE_SECONDS: i64 = 12;
 
 fn steps_from(start_ns: i64, end_ns: i64) -> Vec<i64> {
     (start_ns..end_ns).step_by(STEP_INTERVAL_NS as usize).collect()
 }
 
-#[test]
-fn a_phone_on_a_table_is_still() {
-    let mut classifier = MotionClassifier::new(MotionClassifierConfig::default());
-    let verdict = classifier.observe(4 * SECOND_NS, &frames_from(0, 4 * SECOND_NS, STILL_ACCELERATION_M_PER_S2), &[]);
-    assert_eq!(verdict, Some(MotionState::Still));
-}
-
-#[test]
-fn steps_read_as_walking_and_stop_reading_so_after_the_window() {
-    let mut classifier = MotionClassifier::new(MotionClassifierConfig::default());
-    let walking = classifier.observe(
-        4 * SECOND_NS,
-        &frames_from(0, 4 * SECOND_NS, WALKING_ACCELERATION_M_PER_S2),
-        &steps_from(0, 4 * SECOND_NS),
-    );
-    assert_eq!(walking, Some(MotionState::Walking));
-    let stopped = classifier.observe(9 * SECOND_NS, &frames_from(4 * SECOND_NS, 9 * SECOND_NS, STILL_ACCELERATION_M_PER_S2), &[]);
-    assert_eq!(stopped, Some(MotionState::Still), "old steps and shaking leave the window");
-}
-
-#[test]
-fn shaking_without_steps_is_handling_and_gentle_holding_is_not() {
-    let config = MotionClassifierConfig::default();
-    let shaking = vec![HANDLING_ACCELERATION_M_PER_S2; 16];
-    assert_eq!(classify_motion(&shaking, 0, &config), Some(MotionState::Handling));
-    let holding = vec![config.handling_minimum_rms_linear_acceleration_m_per_s2 * 0.5; 16];
-    assert_eq!(classify_motion(&holding, 0, &config), Some(MotionState::Still));
-    assert_eq!(classify_motion(&shaking, config.walking_minimum_steps_in_window, &config), Some(MotionState::Walking));
-}
-
-#[test]
-fn too_few_frames_give_no_verdict() {
-    let config = MotionClassifierConfig::default();
-    let few = vec![HANDLING_ACCELERATION_M_PER_S2; config.minimum_frames_for_verdict - 1];
-    assert_eq!(classify_motion(&few, 10, &config), None);
-}
-
-#[test]
-fn the_ring_keeps_its_length_and_slices_by_device_index() {
-    let mut ring = SensorFrameRing::new(3);
-    for device_sample_index in [0, 10, 20, 30] {
-        ring.push(SensorFrameSample {
-            device_sample_index,
-            orientation_quaternion: UNKNOWN_ORIENTATION_IDENTITY_WXYZ,
-            linear_acceleration_m_per_s2: [0.0; 3],
-            pressure_hectopascal: None,
-        });
-    }
-    let kept: Vec<u64> = ring.frames_in_device_range(0, u64::MAX).iter().map(|frame| frame.device_sample_index).collect();
-    assert_eq!(kept, vec![10, 20, 30]);
-    assert_eq!(ring.frames_in_device_range(15, 30).len(), 1);
+fn walking_samples(start_ns: i64, end_ns: i64) -> Vec<FieldMotionSample> {
+    (start_ns..end_ns)
+        .step_by(FRAME_INTERVAL_NS as usize)
+        .map(|at_ns| FieldMotionSample {
+            sample_local_ns: at_ns,
+            linear_acceleration_m_per_s2: vec![WALKING_ACCELERATION_M_PER_S2, 0.0, 0.0],
+            orientation_wxyz: None,
+        })
+        .collect()
 }
 
 fn host_device() -> FieldMeshDevice {
@@ -106,66 +63,104 @@ fn host_view_of_own_motion(device: &FieldMeshDevice) -> Option<MotionState> {
     state.host.as_ref()?.membership.members.get(&NodeId(HOST_NODE_ID)).map(|member| member.motion_state)
 }
 
-/// Walking samples and steps over `[start_ns, end_ns)`, one report per second.
-fn report_walking(device: &FieldMeshDevice, start_ns: i64, end_ns: i64) {
+/// One report per second over `[start_ns, end_ns)`; frames and/or steps.
+fn report_seconds(device: &FieldMeshDevice, start_ns: i64, end_ns: i64, with_frames: bool, with_steps: bool) {
     for second_start_ns in (start_ns..end_ns).step_by(SECOND_NS as usize) {
         let second_end_ns = second_start_ns + SECOND_NS;
-        let samples = (second_start_ns..second_end_ns)
-            .step_by(FRAME_INTERVAL_NS as usize)
-            .map(|at_ns| FieldMotionSample {
-                sample_local_ns: at_ns,
-                linear_acceleration_m_per_s2: vec![WALKING_ACCELERATION_M_PER_S2, 0.0, 0.0],
-                orientation_wxyz: None,
-            })
-            .collect();
-        device.report_motion(second_end_ns, samples, steps_from(second_start_ns, second_end_ns)).expect("valid motion");
+        let samples = if with_frames { walking_samples(second_start_ns, second_end_ns) } else { Vec::new() };
+        let steps = if with_steps { steps_from(second_start_ns, second_end_ns) } else { Vec::new() };
+        device.report_motion(second_end_ns, samples, steps).expect("valid motion");
         device.tick(second_end_ns);
     }
+}
+
+fn tick_seconds(device: &FieldMeshDevice, start_ns: i64, seconds: i64) -> i64 {
+    let mut now_ns = start_ns;
+    for _ in 0..seconds {
+        now_ns += SECOND_NS;
+        device.tick(now_ns);
+    }
+    now_ns
 }
 
 #[test]
 fn reported_walking_reaches_the_host_through_heartbeats() {
     let device = host_device();
-    let mut now_ns = SECOND_NS;
-    for _ in 0..12 {
-        now_ns += SECOND_NS;
-        device.tick(now_ns);
-    }
+    let now_ns = tick_seconds(&device, SECOND_NS, SETTLE_SECONDS);
     assert_eq!(host_view_of_own_motion(&device), Some(MotionState::Still), "a silent phone stays Still");
-    report_walking(&device, now_ns, now_ns + 12 * SECOND_NS);
+    report_seconds(&device, now_ns, now_ns + SETTLE_SECONDS * SECOND_NS, true, true);
     assert_eq!(host_view_of_own_motion(&device), Some(MotionState::Walking));
 }
 
 #[test]
-fn reported_frames_ride_on_the_clip_of_their_span() {
+fn a_phone_with_only_a_step_detector_still_reports_walking() {
     let device = host_device();
-    // Capture started at local 1 s: device sample = (local − 1 s) × 48 kHz.
-    device.report_capture_timestamp(0, SECOND_NS);
-    device.report_capture_timestamp(10 * CAPTURE_SAMPLE_RATE_HZ as u64, 11 * SECOND_NS);
-    let block = vec![0u8; 2 * 4_800];
-    for block_index in 0..100u64 {
-        device.push_capture_block(block_index * 4_800, block.clone()).expect("block");
-    }
-    report_walking(&device, SECOND_NS, 9 * SECOND_NS);
-    let clip_first_sample = (2 * CAPTURE_SAMPLE_RATE_HZ) as u64;
-    let clip_sample_count = (2 * CAPTURE_SAMPLE_RATE_HZ) as u32;
-    let clip = device
-        .lock()
-        .buffer
-        .encode_clip(clip_first_sample, clip_sample_count, DecimationFilterId::BirdBandWithRumbleCut.wire_byte())
-        .expect("clip");
-    let expected_frames = (2 * SECOND_NS / FRAME_INTERVAL_NS) as usize;
-    assert_eq!(clip.sensor_frames.len(), expected_frames, "4 frames/s over a 2 s clip");
-    let clip_span = clip_first_sample..clip_first_sample + u64::from(clip_sample_count);
-    assert!(clip.sensor_frames.iter().all(|frame| clip_span.contains(&frame.device_sample_index)));
-    assert!(clip.sensor_frames.iter().all(|frame| frame.linear_acceleration_m_per_s2[0] == WALKING_ACCELERATION_M_PER_S2));
+    let now_ns = tick_seconds(&device, SECOND_NS, 1);
+    report_seconds(&device, now_ns, now_ns + SETTLE_SECONDS * SECOND_NS, false, true);
+    assert_eq!(host_view_of_own_motion(&device), Some(MotionState::Walking));
 }
 
 #[test]
-fn malformed_samples_are_refused() {
+fn a_verdict_whose_reports_stop_is_withdrawn_to_unknown() {
     let device = host_device();
+    let start_ns = tick_seconds(&device, SECOND_NS, 1);
+    let walked_until_ns = start_ns + SETTLE_SECONDS * SECOND_NS;
+    report_seconds(&device, start_ns, walked_until_ns, true, true);
+    assert_eq!(host_view_of_own_motion(&device), Some(MotionState::Walking));
+    tick_seconds(&device, walked_until_ns, SETTLE_SECONDS);
+    assert_eq!(host_view_of_own_motion(&device), Some(MotionState::Unknown), "no reports: not kept as Walking");
+}
+
+#[test]
+fn non_finite_samples_are_dropped_singly_and_counted() {
+    let device = host_device();
+    let mut samples = walking_samples(0, SECOND_NS);
+    samples[1].linear_acceleration_m_per_s2[0] = f32::NAN;
+    samples[2].orientation_wxyz = Some(vec![f32::INFINITY, 0.0, 0.0, 0.0]);
+    assert!(device.report_motion(SECOND_NS, samples, Vec::new()).is_ok(), "the batch is kept");
+    assert_eq!(device.lock().motion.dropped_non_finite_samples, 2);
     let short = FieldMotionSample { sample_local_ns: 0, linear_acceleration_m_per_s2: vec![0.0; 2], orientation_wxyz: None };
-    assert!(device.report_motion(SECOND_NS, vec![short], Vec::new()).is_err());
-    let not_finite = FieldMotionSample { sample_local_ns: 0, linear_acceleration_m_per_s2: vec![f32::NAN, 0.0, 0.0], orientation_wxyz: None };
-    assert!(device.report_motion(SECOND_NS, vec![not_finite], Vec::new()).is_err());
+    assert!(device.report_motion(SECOND_NS, vec![short], Vec::new()).is_err(), "a malformed sample is a shell bug");
+}
+
+/// Capture anchored at local 1 s: device sample = (local − 1 s) × 48 kHz.
+fn anchored_capturing_device(capture_seconds: u64) -> FieldMeshDevice {
+    let device = host_device();
+    device.report_capture_timestamp(0, SECOND_NS);
+    device.report_capture_timestamp(10 * CAPTURE_SAMPLE_RATE_HZ as u64, 11 * SECOND_NS);
+    let block = vec![0u8; 2 * CAPTURE_BLOCK_SAMPLES as usize];
+    for block_index in 0..capture_seconds * CAPTURE_SAMPLE_RATE_HZ as u64 / CAPTURE_BLOCK_SAMPLES {
+        device.push_capture_block(block_index * CAPTURE_BLOCK_SAMPLES, block.clone()).expect("block");
+    }
+    device
+}
+
+fn clip_frames(device: &FieldMeshDevice, first_second: i64, seconds: i64) -> Vec<SensorFrameSample> {
+    let first = (first_second * CAPTURE_SAMPLE_RATE_HZ) as u64;
+    let count = (seconds * CAPTURE_SAMPLE_RATE_HZ) as u32;
+    let clip = device.lock().buffer.encode_clip(first, count, DecimationFilterId::BirdBandWithRumbleCut.wire_byte()).expect("clip");
+    let span = first..first + u64::from(count);
+    assert!(clip.sensor_frames.iter().all(|frame| span.contains(&frame.device_sample_index)));
+    clip.sensor_frames
+}
+
+#[test]
+fn reported_frames_ride_on_the_clip_of_their_span() {
+    let device = anchored_capturing_device(10);
+    report_seconds(&device, SECOND_NS, 9 * SECOND_NS, true, true);
+    let frames = clip_frames(&device, 2, 2);
+    assert_eq!(frames.len(), (2 * SECOND_NS / FRAME_INTERVAL_NS) as usize, "4 frames/s over a 2 s clip");
+    assert!(frames.iter().all(|frame| frame.linear_acceleration_m_per_s2[0] == WALKING_ACCELERATION_M_PER_S2));
+}
+
+#[test]
+fn a_clip_cut_before_its_last_frames_arrive_still_reads_as_walked() {
+    // Frames up to device second 7; the clip runs to second 8 (the next
+    // batch has not arrived yet).
+    let device = anchored_capturing_device(10);
+    report_seconds(&device, SECOND_NS, 8 * SECOND_NS, true, true);
+    let frames = clip_frames(&device, 6, 2);
+    assert_eq!(frames.len(), (2 * SECOND_NS / FRAME_INTERVAL_NS) as usize, "the uncovered second is held, not lost");
+    let mean_square = frames.iter().map(|frame| frame.linear_acceleration_m_per_s2[0].powi(2)).sum::<f32>() / frames.len() as f32;
+    assert!(mean_square.sqrt() > ClipFetchConfig::default().walking_linear_acceleration_threshold_m_per_s2);
 }

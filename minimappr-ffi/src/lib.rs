@@ -19,8 +19,8 @@
 //! - [`mesh_device_session_settings`] / [`classifier_chain_ffi`] /
 //!   [`mesh_tuning_limits`]: host-chosen session settings on the wire, the
 //!   phone classifier chain and tuning validation (v6).
-//! - [`mesh_device_motion`]: motion state (Still/Walking/Handling) and the
-//!   sensor frames each clip carries (v8).
+//! - [`mesh_device_motion`]: motion reports into the core's
+//!   `device_motion` classifier and clip sensor-frame ring (v8).
 //!
 //! Field messages cross the boundary only as encoded frames (`Vec<u8>`), so
 //! the message enum never has to be mirrored in UniFFI types.

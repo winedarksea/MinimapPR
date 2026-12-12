@@ -119,7 +119,7 @@ pub(crate) struct DeviceState {
     pub picture: crate::session_picture::SessionPictureBuilder,
     /// Readiness windows copied under the lock, measured after it is released.
     pub pending_readiness_measurements: Vec<minimappr_core::mesh::node_state_machine::PendingReadinessMeasurement>,
-    pub motion_classifier: crate::mesh_device_motion::MotionClassifier,
+    pub motion: crate::mesh_device_motion::DeviceMotion,
 }
 
 impl DeviceState {
@@ -342,7 +342,7 @@ impl FieldMeshDevice {
             classification: crate::mesh_device_classification::DeviceClassification::new(PHONE_CAPTURE_SAMPLE_RATE_HZ),
             picture: crate::session_picture::SessionPictureBuilder::default(),
             pending_readiness_measurements: Vec::new(),
-            motion_classifier: crate::mesh_device_motion::MotionClassifier::new(crate::mesh_device_motion::DeviceMotionConfig::default().classifier),
+            motion: crate::mesh_device_motion::DeviceMotion::new(minimappr_core::mesh::device_motion::DeviceMotionConfig::default()),
             config: runtime.config,
         };
         // The host's opening announcements reach only its own node now;
@@ -363,7 +363,8 @@ impl FieldMeshDevice {
     }
 
     pub fn tick(&self, local_now_ns: i64) -> Vec<FieldDeviceAction> {
-        let actions = self.lock().tick_locked(local_now_ns);
+        let mut actions = self.lock().tick_locked(local_now_ns);
+        actions.extend(self.expire_stale_motion(local_now_ns));
         self.finish_ready_rounds(local_now_ns, actions)
     }
 
