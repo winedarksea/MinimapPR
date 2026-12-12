@@ -261,7 +261,13 @@ fn every_reported_cluster_gets_its_own_solve_and_onset_provenance() {
         .iter()
         .find(|case| case.name == "promotion_mix")
         .unwrap();
-    let result = clustering_result(case.clusters.iter().map(localized_cluster).collect());
+    let mut clusters: Vec<LocalizedOnsetCluster> = case.clusters.iter().map(localized_cluster).collect();
+    // One cluster carries an open-far-edge range interval; its near edge rides the wire.
+    for cluster in clusters.iter_mut() {
+        cluster.range_lower_bound_m = None;
+    }
+    clusters[0].range_lower_bound_m = Some(1234.5);
+    let result = clustering_result(clusters);
     let layout = tetra_layout();
     let span = OnsetClusterAnalysisSpan {
         analysis_window_id: "onset-window-test".to_string(),
@@ -328,6 +334,17 @@ fn every_reported_cluster_gets_its_own_solve_and_onset_provenance() {
             wire["localization"]["solve_provenance"]["attempt_kind"],
             "onset_cluster"
         );
+    }
+    let lower_bounds: Vec<Option<f32>> = manifests
+        .iter()
+        .map(|manifest| manifest.localization.as_ref().unwrap().range_lower_bound_m)
+        .collect();
+    assert_eq!(lower_bounds.iter().filter(|bound| **bound == Some(1234.5)).count(), 1);
+    assert_eq!(lower_bounds.iter().filter(|bound| bound.is_none()).count(), 2);
+    for manifest in &manifests {
+        let wire = serde_json::to_value(manifest).unwrap();
+        let bound = manifest.localization.as_ref().unwrap().range_lower_bound_m;
+        assert_eq!(wire["localization"].get("range_lower_bound_m").is_some(), bound.is_some());
     }
     let first = manifests[0].localization.as_ref().unwrap();
     assert_eq!(first.received_level_dbfs, Some(-31.5), "loudest node-b's level");

@@ -19,7 +19,9 @@ use super::srp_grid::Point3;
 use super::tdoa_votes::{solve_reference_tdoas, vote_pair_tdoas, ClusterGeometry};
 use super::types::OnsetCluster;
 use super::uncertainty::{covariance_from_jacobian, range_observability_from_covariance};
-use crate::range_projection::{is_unobservable, RANGE_BEARING_PROJECTED, RANGE_REFINED};
+use crate::range_projection::{
+    far_field_bearing_mode, is_unobservable, RANGE_ASYMPTOTIC, RANGE_REFINED,
+};
 use crate::tdoa_solver::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveRequest};
 use crate::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings;
 use crate::tdoa_solver::levenberg_marquardt_driver::PositionResidualModel;
@@ -39,6 +41,9 @@ pub const BOUNDED_SEED_MARGIN_M: f64 = 1.0e-3;
 /// Python's float `BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP` (the core
 /// constant is f32; 0.05f32 as f64 is not 0.05).
 pub const BEARING_PROJECTED_RANGE_OBSERVABILITY: f64 = 0.05;
+/// Python's float `UNOBSERVABLE_RANGE_OBSERVABILITY_CAP` / `UNOBSERVABLE_CONFIDENCE_CAP`.
+pub const UNOBSERVABLE_RANGE_OBSERVABILITY: f64 = 0.05;
+pub const UNOBSERVABLE_CONFIDENCE: f64 = 0.20;
 
 /// SciPy `least_squares` defaults (trf): ftol = xtol = gtol = 1e-8, max_nfev = 100 n.
 const SCIPY_DEFAULT_TOLERANCE: f64 = 1e-8;
@@ -68,6 +73,7 @@ fn seed_only_result(
     seed_m: &Point3,
     cluster: &OnsetCluster,
     is_bearing_only: bool,
+    spans_single_array: bool,
     reference_sensor: &str,
     minimum_std_m: f64,
 ) -> RefinedClusterPosition {
@@ -96,18 +102,26 @@ fn seed_only_result(
         covariance += spread;
     }
     let mean_value = cluster.peaks.iter().map(|peak| peak.value).sum::<f64>() / count as f64;
+    let mut confidence = mean_value.clamp(0.0, 1.0);
+    let mode = if is_bearing_only {
+        far_field_bearing_mode(spans_single_array)
+    } else {
+        RANGE_REFINED
+    };
+    let range_observability = if mode == RANGE_ASYMPTOTIC {
+        // Same bearing-only contract as the Cartesian solve's single-array tier.
+        confidence = confidence.min(UNOBSERVABLE_CONFIDENCE);
+        Some(UNOBSERVABLE_RANGE_OBSERVABILITY)
+    } else {
+        is_bearing_only.then_some(BEARING_PROJECTED_RANGE_OBSERVABILITY)
+    };
     RefinedClusterPosition {
         position_m: *seed_m,
         covariance_m2: Some(super::uncertainty::rows_from_matrix(&covariance)),
-        confidence: mean_value.clamp(0.0, 1.0),
+        confidence,
         gdop: f64::NAN,
-        range_projection_mode: if is_bearing_only {
-            RANGE_BEARING_PROJECTED
-        } else {
-            RANGE_REFINED
-        }
-        .to_string(),
-        range_observability: is_bearing_only.then_some(BEARING_PROJECTED_RANGE_OBSERVABILITY),
+        range_projection_mode: mode.to_string(),
+        range_observability,
         residual_rms_seconds: None,
         reference_sensor: reference_sensor.to_string(),
         tdoa_s: BTreeMap::new(),
@@ -120,6 +134,8 @@ fn seed_only_result(
 pub struct RefinementSettings {
     pub centroid_m: Point3,
     pub seed_is_bearing_only: bool,
+    /// Every sensor sits on one node (Python `seed_spans_single_array`).
+    pub seed_spans_single_array: bool,
     pub sample_rate_hz: u32,
     pub interpolation_factor: usize,
     pub far_field_default_range_m: f64,
@@ -174,6 +190,7 @@ pub fn refine_cluster_position(
         seed_m,
         cluster,
         settings.seed_is_bearing_only,
+        settings.seed_spans_single_array,
         &reference_sensor,
         settings.minimum_position_std_m,
     );
@@ -242,6 +259,11 @@ fn refine_bearing_with_cartesian_solver(
     );
     request.far_field_initial_range_m = settings.far_field_default_range_m;
     request.compact_array_guard = settings.compact_array_guard;
+    // The solver only asks whether the sensors span one node, so several
+    // co-located nodes are passed as one node per sensor.
+    if !settings.seed_spans_single_array {
+        request.sensor_node_ids = Some(involved.iter().map(|id| (id.clone(), id.clone())).collect());
+    }
     let solve = solve_cartesian_tdoa(&request).ok()?;
     let centroid = Vector3::new(
         settings.centroid_m[0],
@@ -423,4 +445,42 @@ fn refine_position_from_seed(
         tdoa_s: reference_tdoa_s.clone(),
         refined_by_least_squares: true,
     })
+}
+
+#[cfg(test)]
+mod seed_fallback_tests {
+    use super::*;
+    use crate::range_projection::RANGE_BEARING_PROJECTED;
+    use crate::onset_clustering::types::FramePeak;
+
+    fn one_peak_cluster() -> OnsetCluster {
+        OnsetCluster::with_peak(FramePeak {
+            frame_index: 0,
+            position_m: [30.0, 40.0, 0.0],
+            direction: [0.6, 0.8, 0.0],
+            range_m: 50.0,
+            value: 0.9,
+            weight: 1.0,
+            is_frame_primary: true,
+        })
+    }
+
+    #[test]
+    fn single_array_seed_fallback_is_bearing_only() {
+        let result = seed_only_result(&[30.0, 40.0, 0.0], &one_peak_cluster(), true, true, "a:ch0", 0.01);
+        assert_eq!(result.range_projection_mode, RANGE_ASYMPTOTIC);
+        assert_eq!(result.confidence, UNOBSERVABLE_CONFIDENCE);
+        assert_eq!(result.range_observability, Some(UNOBSERVABLE_RANGE_OBSERVABILITY));
+    }
+
+    #[test]
+    fn network_seed_fallback_still_projects() {
+        let result = seed_only_result(&[30.0, 40.0, 0.0], &one_peak_cluster(), true, false, "a:ch0", 0.01);
+        assert_eq!(result.range_projection_mode, RANGE_BEARING_PROJECTED);
+        assert!((result.confidence - 0.9).abs() < 1e-12);
+        assert_eq!(result.range_observability, Some(BEARING_PROJECTED_RANGE_OBSERVABILITY));
+        let refined = seed_only_result(&[30.0, 40.0, 0.0], &one_peak_cluster(), false, true, "a:ch0", 0.01);
+        assert_eq!(refined.range_projection_mode, RANGE_REFINED);
+        assert_eq!(refined.range_observability, None);
+    }
 }

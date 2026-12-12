@@ -279,3 +279,51 @@ async def test_envelope_flag_widens_unobservable_fix_at_the_covariance_seam(tmp_
         await storage.close()
     assert radial_stds[False] == pytest.approx(200.0, rel=1e-6)
     assert radial_stds[True] == pytest.approx(2000.0, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("spans_single_array", "expected_mode", "expected_confidence"),
+    [(True, RANGE_ASYMPTOTIC, UNOBSERVABLE_CONFIDENCE_CAP), (False, RANGE_BEARING_PROJECTED, 0.9)],
+)
+def test_onset_seed_fallback_follows_far_field_bearing_mode(spans_single_array, expected_mode, expected_confidence):
+    """The onset refinement's seed-only fallback obeys the single-array demotion."""
+    from minimappr.core.onset_cluster_refinement import _seed_only_result
+    from minimappr.core.onset_srp_types import FramePeak, OnsetCluster
+
+    direction = np.array([0.6, 0.8, 0.0])
+    peak = FramePeak(
+        frame_index=0, position_m=direction * 50.0, direction=direction, range_m=50.0,
+        value=0.9, weight=1.0, is_frame_primary=True,
+    )
+    result = _seed_only_result(
+        direction * 50.0, OnsetCluster(peaks=[peak]), np.zeros(3), True, spans_single_array, "a:ch0", 0.01
+    )
+    assert result.range_projection_mode == expected_mode
+    assert result.confidence == pytest.approx(expected_confidence)
+    assert result.range_observability == pytest.approx(0.05)
+    refined = _seed_only_result(direction * 50.0, OnsetCluster(peaks=[peak]), np.zeros(3), False, True, "a:ch0", 0.01)
+    assert refined.range_projection_mode == "range_refined"
+    assert refined.range_observability is None
+
+
+@pytest.mark.parametrize(("wire_value", "expected"), [(1234.5, 1234.5), (None, None), (-3.0, None)])
+def test_sidecar_range_lower_bound_reaches_detection_features(wire_value, expected):
+    """Sidecar onset-cluster manifest -> render request -> stored feature."""
+    from types import SimpleNamespace
+
+    from minimappr.api.rust_dsp_manifests import sidecar_localization_request_fields
+    from minimappr.core.localized_render_handoff_solve_features import rust_render_features
+    from minimappr.models import RANGE_LOWER_BOUND_FEATURE_KEY
+
+    payload = {"position_m": [1.0, 2.0, 3.0], "confidence": 0.5, "resolved_algorithm": "onset_cluster"}
+    if wire_value is not None:
+        payload["range_lower_bound_m"] = wire_value
+    fields = sidecar_localization_request_fields(payload)
+    assert fields["localization_range_lower_bound_m"] == expected
+    request = SimpleNamespace(
+        manifest_id="m-1", render_kind=None, render_start_ns=None, render_end_ns=None, fallback_reason=None,
+        localization_range_lower_bound_m=fields["localization_range_lower_bound_m"],
+    )
+    gating = SimpleNamespace(rejected_out_of_range=False, rejected_low_quality_reason=None)
+    features = rust_render_features(request, gating, SimpleNamespace(rejected_reason=None))
+    assert features.get(RANGE_LOWER_BOUND_FEATURE_KEY) == expected

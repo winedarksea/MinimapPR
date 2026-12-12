@@ -66,6 +66,9 @@ class LocalizedClassifierRenderRequest:
     # the amplitude/SNR-informed range prior on the single-node path (Phase 1c).
     # Absent on un-rebuilt sidecars → None (falls back to the config default range).
     localization_received_level_dbfs: float | None = None
+    # Onset-cluster range interval's near edge (m) when the far edge is open;
+    # stored as feature ``localization_range_lower_bound_m``. Absent → None.
+    localization_range_lower_bound_m: float | None = None
     localization_method: str = "rust_dsp_worker"
     source_type: str = "raw_sensor"
     reporting_modality: Literal["localized", "omni"] = "localized"
@@ -284,6 +287,7 @@ def sidecar_localization_request_fields(localization_payload: dict[str, Any]) ->
             localization_payload.get("dominant_frequency_hz")
         ),
         "localization_received_level_dbfs": optional_finite_float(localization_payload.get("received_level_dbfs")),
+        "localization_range_lower_bound_m": optional_nonnegative_float(localization_payload.get("range_lower_bound_m")),
     }
 
 
