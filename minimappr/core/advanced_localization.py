@@ -30,6 +30,7 @@ from minimappr.core.subspace_bearing import (
 )
 from minimappr.core.tdoa_measurements import (
     PairMeasurementStats,
+    cross_node_refusal_result_update,
     measure_pair_tdoas,
     polarity_check_update,
     reference_tdoas,
@@ -221,7 +222,7 @@ def _localize_cartesian(
         return result.model_copy(update=coverage_update) if coverage_update else result
     return result.model_copy(
         update={
-            "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
+            **cross_node_refusal_result_update(pair_stats),
             **coverage_update,
         }
     )

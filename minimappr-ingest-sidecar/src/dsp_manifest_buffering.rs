@@ -499,7 +499,11 @@ impl DspWorker {
             } => {
                 if let Some(buffers) = self.buffers.get(&owned.buffer_key) {
                     self.deferred_localizations
-                        .release_pending_and_forget(&owned.buffer_key, buffers);
+                        .release_pending_and_forget(
+                            &owned.buffer_key,
+                            buffers,
+                            &self.node_clock_quality,
+                        );
                 }
                 let mut previous: Vec<Option<SensorStreamBuffer>> = self
                     .buffers

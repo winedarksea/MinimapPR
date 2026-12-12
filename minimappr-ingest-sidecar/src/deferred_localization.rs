@@ -8,6 +8,11 @@
 //! can trigger while the first still waits seconds for the far node's audio;
 //! superseding it would solve it without that node. Ready payloads go to a
 //! small outbox the worker drains after every manifest and poll tick.
+//!
+//! A released solve re-reads its clock evidence (`NodeClockQualityTracker`)
+//! instead of keeping the trigger-time snapshot: a step re-anchor during the
+//! wait retimes the parked window's audio, so its penalty must apply, and a
+//! recovery that cleared during the wait must not keep the stale penalty.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -17,7 +22,7 @@ use crate::{
         channel_coverage_ending_at, channel_windows_ending_at,
         channel_windows_ending_at_with_gap_concealment, classifier_render_bounds_from_windows,
         eligible_localization_channels, localization_channel_states_centered, new_solve_id,
-        ComputePayload, SolvePairAdmission,
+        ComputePayload, NodeClockQualityTracker, SolvePairAdmission,
     },
     localization_coverage_wait::{
         evaluate_window_coverage, ChannelStreamActivityTracker, CoverageWaitClock,
@@ -139,6 +144,7 @@ impl DeferredLocalizationScheduler {
     pub(crate) fn service_all(
         &mut self,
         buffers_by_key: &HashMap<String, Vec<SensorStreamBuffer>>,
+        clock_evidence: &NodeClockQualityTracker,
     ) {
         if !self.config.enabled {
             return;
@@ -156,6 +162,7 @@ impl DeferredLocalizationScheduler {
             Self::service_state(
                 state,
                 buffers,
+                clock_evidence,
                 self.config,
                 now_ns,
                 &mut self.ready_payloads,
@@ -196,6 +203,7 @@ impl DeferredLocalizationScheduler {
         span: LocalizationWindowSpan,
         payload_template: ComputePayload,
         classifier_render: Option<DeferredClassifierRender>,
+        clock_evidence: &NodeClockQualityTracker,
     ) {
         let now_ns = self.clock.now_ns();
         let state = self
@@ -208,7 +216,7 @@ impl DeferredLocalizationScheduler {
             };
             let waited_ns = now_ns.saturating_sub(superseded.first_deferred_ns);
             self.ready_payloads
-                .push(finalize_pending_payload(superseded, buffers));
+                .push(finalize_pending_payload(superseded, buffers, clock_evidence));
             self.outcomes.push(CoverageWaitOutcome {
                 stop_reason: STOP_REASON_SUPERSEDED,
                 waited_ns,
@@ -243,6 +251,7 @@ impl DeferredLocalizationScheduler {
         &mut self,
         buffer_key: &str,
         buffers: &[SensorStreamBuffer],
+        clock_evidence: &NodeClockQualityTracker,
     ) {
         let Some(state) = self.states_by_buffer_key.remove(buffer_key) else {
             return;
@@ -253,7 +262,7 @@ impl DeferredLocalizationScheduler {
                 .now_ns()
                 .saturating_sub(pending.first_deferred_ns);
             self.ready_payloads
-                .push(finalize_pending_payload(pending, buffers));
+                .push(finalize_pending_payload(pending, buffers, clock_evidence));
             self.outcomes.push(CoverageWaitOutcome {
                 stop_reason: STOP_REASON_LAYOUT_REORDERED,
                 waited_ns,
@@ -269,6 +278,7 @@ impl DeferredLocalizationScheduler {
     fn service_state(
         state: &mut BufferCoverageWaitState,
         buffers: &[SensorStreamBuffer],
+        clock_evidence: &NodeClockQualityTracker,
         config: LocalizationCoverageWaitConfig,
         now_ns: u128,
         ready_payloads: &mut Vec<ComputePayload>,
@@ -288,7 +298,7 @@ impl DeferredLocalizationScheduler {
             );
             match decision {
                 CoverageWaitDecision::Ready { stop_reason } => {
-                    ready_payloads.push(finalize_pending_payload(pending, buffers));
+                    ready_payloads.push(finalize_pending_payload(pending, buffers, clock_evidence));
                     outcomes.push(CoverageWaitOutcome {
                         stop_reason,
                         waited_ns,
@@ -308,10 +318,12 @@ impl DeferredLocalizationScheduler {
 /// is parked a cluster buffer only grows (a reorder releases it first), and a
 /// channel index past the parked `sensor_layout` would panic SRP on the rayon
 /// pool (process abort). The parked layout's exclusions (rate, cap) and the
-/// pair admission (recomputed for the released coverage) still apply.
+/// pair admission (recomputed for the released coverage and the release-time
+/// clock evidence) still apply.
 fn finalize_pending_payload(
     pending: PendingLocalization,
     buffers: &[SensorStreamBuffer],
+    clock_evidence: &NodeClockQualityTracker,
 ) -> ComputePayload {
     let PendingLocalization {
         span,
@@ -332,6 +344,10 @@ fn finalize_pending_payload(
     payload.localization_window_center_time_ns = span.center_time_ns;
     payload.active_channels =
         eligible_localization_channels(&payload.channel_states, span.min_coverage_ratio);
+    // Clock evidence may have changed while parked (a step, its re-anchor, a
+    // cleared holdoff): admission, pair weights, covariance and provenance all
+    // read this refreshed snapshot.
+    payload.node_clock_assessments = clock_evidence.snapshot_for_layout(&payload.sensor_layout);
     // Coverage changed while parked, so admission is recomputed for the
     // released sensor set; baseline and timeline rejections still apply.
     payload.pair_admission = SolvePairAdmission::compute(

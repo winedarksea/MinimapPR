@@ -829,6 +829,7 @@ _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Unknown clock uncertainty", "localization_clock_unknown_uncertainty_seconds", " s"),
     ("Timestamp step threshold", "localization_timestamp_step_threshold_seconds", " s"),
     ("Step recovery holdoff", "localization_timestamp_step_recovery_holdoff_seconds", " s"),
+    ("Clock pair weighting", "localization_clock_pair_weighting_enabled", ""),
     ("Step re-anchor", "localization_timeline_step_reanchor_enabled", ""),
     ("Step confirm frames", "localization_timestamp_step_confirm_frames", " frames"),
     ("Late-frame re-anchor after stale", "localization_late_frame_reanchor_stale_seconds", " s"),
@@ -1486,6 +1487,10 @@ def _tdoa_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:
             _param(
                 "Untrusted-clock pairs excluded",
                 int(metrics.get("localization_cross_node_pairs_untrusted_clock_excluded_count") or 0),
+            ),
+            _param(
+                "Residual-gated pairs excluded",
+                int(metrics.get("localization_cross_node_pairs_residual_gated_excluded_count") or 0),
             ),
         ],
     )

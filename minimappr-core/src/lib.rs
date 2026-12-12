@@ -9,6 +9,8 @@ pub mod audio_payload;
 // Use-case plan 4A: MMB3 0x0040 sample-format / 0x0080 position-fix sections (Python twin api/binary_ingest_sections.py).
 pub mod binary_frame_sections;
 pub mod butterworth_biquad;
+// C3: inverse-variance clock weight of a cross-node pair (Python mirror core/pair_timing_uncertainty.py).
+pub mod clock_pair_weight;
 pub mod dsp_math;
 pub mod gcc_phat;
 mod gcc_phat_quality;

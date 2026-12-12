@@ -80,3 +80,34 @@ impl NodeTimelineCorrections {
         self.step_reanchors == 0 && self.drift_slews == 0 && self.rate_fits == 0
     }
 }
+
+/// A clock class's configured 1-sigma. Unknown class, or a class the
+/// configured map leaves out, takes the conservative unknown default:
+/// widened, never excluded.
+pub(crate) fn class_default_uncertainty_seconds(
+    clock_class_uncertainty_seconds: &BTreeMap<String, f64>,
+    unknown_uncertainty_seconds: f64,
+    time_quality: NodeTimeQuality,
+) -> f64 {
+    if time_quality == NodeTimeQuality::Unknown {
+        return unknown_uncertainty_seconds;
+    }
+    // The map is keyed by the same spellings the enum serializes to.
+    serde_json::to_value(time_quality)
+        .ok()
+        .and_then(|class| clock_class_uncertainty_seconds.get(class.as_str()?).copied())
+        .unwrap_or(unknown_uncertainty_seconds)
+}
+
+/// `time_quality`'s class default under `config`: a node's nominal clock
+/// sigma before any holdover, residual or step evidence widens it.
+pub(crate) fn clock_class_default_uncertainty_seconds(
+    config: &crate::localization_solve_config::LocalizationSolveConfig,
+    time_quality: NodeTimeQuality,
+) -> f64 {
+    class_default_uncertainty_seconds(
+        &config.localization_clock_class_uncertainty_seconds.0,
+        config.localization_clock_unknown_uncertainty_seconds,
+        time_quality,
+    )
+}

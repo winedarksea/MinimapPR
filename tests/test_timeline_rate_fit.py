@@ -118,6 +118,9 @@ def test_policy_from_settings_follows_the_rate_fit_flag() -> None:
         "localization_timeline_drift_slew_fraction",
         "localization_timeline_residual_window_frames",
         "localization_timeline_residual_percentile",
+        # C3 step penalty and residual gate (core/node_clock_trust.py).
+        "localization_timestamp_step_recovery_holdoff_seconds",
+        "localization_timeline_residual_over_limit_clear_ratio",
     )
     enabled = SimpleNamespace(
         **{key: getattr(settings, key) for key in timeline_keys}, localization_timeline_rate_fit_enabled=True

@@ -7,8 +7,8 @@ use minimappr_core::localization_sensor_entry::{
     SolveCoordinateFrame, SolveSensorEntry,
 };
 
-const RATE_HZ: u32 = 16_000;
-const SOUND_SPEED_MPS: f32 = 343.0;
+pub(super) const RATE_HZ: u32 = 16_000;
+pub(super) const SOUND_SPEED_MPS: f32 = 343.0;
 
 fn sensor(node_id: &str, channel: usize, position_m: [f64; 3], rate_hz: u32) -> SolveSensorEntry {
     SolveSensorEntry {
@@ -57,7 +57,7 @@ pub(super) fn layout(reporting_node_id: &str) -> SolveSensorLayout {
 
 pub(super) const ALL_RATE_MATCHED: [usize; 4] = [0, 1, 2, 3];
 
-fn assessment(
+pub(super) fn assessment(
     node_id: &str,
     time_quality: NodeTimeQuality,
     timing_uncertainty_seconds: f64,
@@ -77,7 +77,7 @@ fn assessment(
     }
 }
 
-fn clocks(entries: &[NodeClockAssessment]) -> NodeClockAssessments {
+pub(super) fn clocks(entries: &[NodeClockAssessment]) -> NodeClockAssessments {
     entries
         .iter()
         .map(|entry| (entry.node_id.clone(), entry.clone()))
@@ -331,6 +331,11 @@ const TETRA_OFFSETS_M: [[f64; 3]; 4] = [
 
 /// Reporter tetra-a at the origin (channels 0-3), tetra-b 100 m east (4-7).
 fn far_two_tetra_layout(reporting_node_id: &str) -> SolveSensorLayout {
+    two_tetra_layout(reporting_node_id, FAR_NODE_SPREAD_M)
+}
+
+/// Tetra-a at the origin (channels 0-3), tetra-b `spread_m` east (4-7).
+pub(super) fn two_tetra_layout(reporting_node_id: &str, spread_m: f64) -> SolveSensorLayout {
     let tetra = |node_id: &str, origin_x_m: f64| {
         TETRA_OFFSETS_M
             .iter()
@@ -346,7 +351,7 @@ fn far_two_tetra_layout(reporting_node_id: &str) -> SolveSensorLayout {
             .collect::<Vec<_>>()
     };
     let mut sensors = tetra("tetra-a", 0.0);
-    sensors.extend(tetra("tetra-b", FAR_NODE_SPREAD_M));
+    sensors.extend(tetra("tetra-b", spread_m));
     SolveSensorLayout::from_parts(SolveSensorLayoutParts {
         sensors,
         layout_revision: 1,
@@ -368,7 +373,7 @@ fn far_two_tetra_layout(reporting_node_id: &str) -> SolveSensorLayout {
     })
 }
 
-const BOTH_TETRAS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+pub(super) const BOTH_TETRAS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
 fn far_tetra_b_over_the_limit() -> NodeClockAssessments {
     clocks(&[
@@ -424,15 +429,26 @@ fn a_reporter_without_coverage_solves_on_the_largest_connected_group() {
 
 /// White noise from `source_m`, delayed to every channel of `positions_m`.
 fn point_source_windows(source_m: [f32; 3], positions_m: &[[f32; 3]]) -> Vec<Vec<f32>> {
+    point_source_windows_with_clock_offsets(source_m, positions_m, &vec![0.0; positions_m.len()])
+}
+
+/// As `point_source_windows`, with channel `i` stamped `clock_offsets_s[i]`
+/// late (a node clock offset: its audio lands that much later on the timeline).
+pub(super) fn point_source_windows_with_clock_offsets(
+    source_m: [f32; 3],
+    positions_m: &[[f32; 3]],
+    clock_offsets_s: &[f32],
+) -> Vec<Vec<f32>> {
     const WINDOW_SAMPLES: usize = 4_096;
     let delays: Vec<f32> = positions_m
         .iter()
-        .map(|position| {
+        .zip(clock_offsets_s)
+        .map(|(position, clock_offset_s)| {
             let distance_m = (0..3)
                 .map(|axis| (source_m[axis] - position[axis]).powi(2))
                 .sum::<f32>()
                 .sqrt();
-            distance_m / SOUND_SPEED_MPS * RATE_HZ as f32
+            (distance_m / SOUND_SPEED_MPS + clock_offset_s) * RATE_HZ as f32
         })
         .collect();
     let earliest = delays.iter().copied().fold(f32::INFINITY, f32::min);

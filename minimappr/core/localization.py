@@ -45,7 +45,12 @@ from minimappr.core.pair_timing_uncertainty import (
     solver_reference_time_std_seconds,
 )
 from minimappr.core.sound_speed import speed_of_sound_mps
-from minimappr.core.tdoa_measurements import PairMeasurementStats, polarity_check_update
+from minimappr.core.tdoa_measurements import (
+    PairMeasurementStats,
+    cross_node_refusal_result_update,
+    polarity_check_update,
+    record_refused_cross_node_pair,
+)
 from minimappr.models import LocalizationResult, PairPolarityCheck
 from minimappr.utils.audio import rms
 
@@ -452,7 +457,7 @@ class LocalizationEngine:
             result = result.model_copy(
                 update={
                     "cross_node_pairs_measured": pair_stats.cross_node_pairs_measured,
-                    "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
+                    **cross_node_refusal_result_update(pair_stats),
                 }
             )
         coverage_update = pair_coverage_result_update(sensor_pair_coverage, pair_stats)
@@ -514,7 +519,7 @@ class LocalizationEngine:
                 sensor_node_ids=sensor_node_ids,
                 cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             ):
-                pair_stats.cross_node_pairs_untrusted_clock_excluded += 1
+                record_refused_cross_node_pair(pair_stats, sensor_id, reference_sensor, cross_node_untrusted_sensor_ids)
                 continue
             if sensor_pair_coverage is not None and not sensor_pair_coverage.admits_pair(sensor_id, reference_sensor):
                 pair_stats.pairs_coverage_excluded += 1
@@ -615,7 +620,7 @@ class LocalizationEngine:
             result = result.model_copy(
                 update={
                     "cross_node_pairs_measured": pair_stats.cross_node_pairs_measured,
-                    "cross_node_pairs_untrusted_clock_excluded": pair_stats.cross_node_pairs_untrusted_clock_excluded,
+                    **cross_node_refusal_result_update(pair_stats),
                 }
             )
         coverage_update = pair_coverage_result_update(sensor_pair_coverage, pair_stats)
