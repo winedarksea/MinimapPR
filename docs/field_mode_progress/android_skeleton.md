@@ -89,7 +89,7 @@ Emulator: `sdkmanager` installed `emulator` 37.3.10 (1.3 GB) and `system-images;
 
 ## Open issues
 
-1. **Readiness has no voice detector.** In-band level over the window's floor and handling noise are measured from the buffered audio (`mesh/clip_readiness_measurement.rs`). Speech is answered `NotMeasured`, which keeps the clip: the host excludes only a verified `Detected`.
+1. **Readiness has no voice detector.** In-band level over the window's floor and handling noise are measured from a copy of the buffered window after the device lock is released (`mesh/clip_readiness_measurement.rs`, `minimappr-ffi/src/mesh_device_readiness.rs`). Speech is answered `NotMeasured`, which keeps the clip: the host excludes only a verified `Detected`.
 2. **Overrun detection is coarse.** Only failed or zero reads flag a gap. Missing pieces:
    - comparing `AudioRecord.getTimestamp` frame positions against the sample count;
    - AAudio's `getXRunCount` (Phase 1 picks AudioRecord or AAudio).

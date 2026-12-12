@@ -4,7 +4,7 @@
 //! fallback and rejoin, takeover, Mic-only on low thermal headroom and the
 //! classification rota. Inbound messages: [`super::node_message_handling`].
 
-use crate::protocol::detection_messages::{ClipOnset, DetectionEvent, SensorFrameSample, WindowContaminationCheck};
+use crate::protocol::detection_messages::DetectionEvent;
 use crate::protocol::mesh_messages::{ClassificationRota, NodeStatusChange};
 use crate::protocol::session_messages::{ChirpArrival, ChirpArrivalReport, DeviceAttitude, GnssFix, Heartbeat, JoinRequest, NodeDescriptor};
 use crate::protocol::wire_codes::{
@@ -15,7 +15,10 @@ use crate::protocol::{FieldMessage, NodeId};
 
 use super::classification_rota;
 use super::clock_mapping::NodeClockMapping;
-use super::config::{ClipReadinessMeasurementConfig, MeshConfig, DEVICE_SAMPLE_RATE_HZ};
+use super::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
+pub use super::node_audio_window::{
+    EncodedLocalClip, LocalAudioReadiness, LocalReadinessWindow, NodeAudioWindowSource, PendingReadinessMeasurement,
+};
 use super::detection_outbox::DetectionOutbox;
 use super::event_log::MirroredEventLog;
 use super::node_host_link::{HostLink, HostLinkEvent};
@@ -75,34 +78,6 @@ pub enum NodeInput {
     DeviceStatus(DeviceStatusChange),
 }
 
-/// What the rolling buffer says about a window (shell-provided).
-#[derive(Debug, Clone, PartialEq)]
-pub struct LocalAudioReadiness {
-    pub audio_still_buffered: bool,
-    pub speech: WindowContaminationCheck,
-    pub handling_noise: WindowContaminationCheck,
-    pub in_band_level_over_floor_db: Option<f32>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct EncodedLocalClip {
-    pub clip_container: Vec<u8>,
-    pub onsets: Vec<ClipOnset>,
-    pub sensor_frames: Vec<SensorFrameSample>,
-}
-
-/// The node's rolling buffer, Stage-1 history and clip encoder.
-pub trait NodeAudioWindowSource {
-    fn readiness(
-        &self,
-        centre_device_sample_index: u64,
-        half_window_samples: u32,
-        band: FrequencyBandHz,
-        measurement: &ClipReadinessMeasurementConfig,
-    ) -> LocalAudioReadiness;
-    fn encode_clip(&self, window_first_device_sample_index: u64, window_sample_count: u32, decimation_filter_id: u8) -> Option<EncodedLocalClip>;
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeUserNotice {
     MediaVolumeMuted,
@@ -141,6 +116,9 @@ pub enum NodeAction {
     },
     BecomeHost { host_term: u32, reason: SessionChangeReasonCode },
     UserNotice(NodeUserNotice),
+    /// Measure this window and send the answer it returns, off the device
+    /// lock (`node_audio_window`).
+    MeasureReadinessWindow(Box<PendingReadinessMeasurement>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

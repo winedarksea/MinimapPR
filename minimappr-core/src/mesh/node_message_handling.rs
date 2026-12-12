@@ -13,7 +13,10 @@ use super::config::DEVICE_SAMPLE_RATE_HZ;
 use super::event_log::decode_entry;
 use super::host_membership::descriptor_is_host_eligible;
 use super::session_settings_application::{apply_session_chirp_settings, latest_session_settings_in_log, supersedes};
-use super::node_state_machine::{FieldNodeStateMachine, NodeAction, NodeAudioWindowSource, NodeUserNotice, ScheduledChirpSlot};
+use super::node_state_machine::{
+    FieldNodeStateMachine, LocalAudioReadiness, LocalReadinessWindow, NodeAction, NodeAudioWindowSource, NodeUserNotice,
+    PendingReadinessMeasurement, ScheduledChirpSlot,
+};
 use super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 
 const SAMPLES_PER_MILLISECOND: u64 = (DEVICE_SAMPLE_RATE_HZ as u64) / 1_000;
@@ -191,22 +194,31 @@ impl FieldNodeStateMachine {
                 actions
             }
             FieldMessage::ReadinessQuery(query) => {
-                let local = audio.readiness(
-                    query.centre_device_sample_index,
-                    query.half_window_samples,
-                    query.band,
-                    &self.config.clip_fetch.readiness_measurement,
-                );
                 self.counters.readiness_answers_sent += 1;
-                vec![self.to_host(FieldMessage::ReadinessAnswer(ReadinessAnswer {
+                let unmeasured_answer = |readiness: LocalAudioReadiness| ReadinessAnswer {
                     query_id: query.query_id,
                     node_id: self.node_id,
                     clock_in_sync: self.clock_in_sync(),
-                    audio_still_buffered: local.audio_still_buffered,
-                    speech: local.speech,
-                    handling_noise: local.handling_noise,
-                    in_band_level_over_floor_db: local.in_band_level_over_floor_db,
-                }))]
+                    audio_still_buffered: readiness.audio_still_buffered,
+                    speech: readiness.speech,
+                    handling_noise: readiness.handling_noise,
+                    in_band_level_over_floor_db: readiness.in_band_level_over_floor_db,
+                };
+                match audio.readiness_window(query.centre_device_sample_index, query.half_window_samples) {
+                    LocalReadinessWindow::Answered(readiness) => {
+                        vec![self.to_host(FieldMessage::ReadinessAnswer(unmeasured_answer(readiness)))]
+                    }
+                    LocalReadinessWindow::CopiedForMeasurement { window_pcm16, speech } => {
+                        let buffered = LocalAudioReadiness { audio_still_buffered: true, speech, ..LocalAudioReadiness::not_buffered() };
+                        vec![NodeAction::MeasureReadinessWindow(Box::new(PendingReadinessMeasurement {
+                            unmeasured_answer: unmeasured_answer(buffered),
+                            host_node_id: self.link.host_node_id,
+                            window_pcm16,
+                            band: query.band,
+                            measurement_config: self.config.clip_fetch.readiness_measurement.clone(),
+                        }))]
+                    }
+                }
             }
             FieldMessage::ClipRequest(request) => {
                 let Some(clip) = audio.encode_clip(

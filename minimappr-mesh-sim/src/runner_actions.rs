@@ -107,6 +107,8 @@ impl ScenarioRun {
                     self.apply_host_actions(device, host_actions);
                 }
                 NodeAction::UserNotice(notice) => self.metrics.notices.push((self.now_s, device, notice)),
+                // The simulator has no device lock: measure inline.
+                NodeAction::MeasureReadinessWindow(pending) => self.send_message(device, pending.measure_into_answer()),
             }
         }
     }
