@@ -245,6 +245,12 @@ impl RecentEventTriggerSolves {
                 &payload.node_clock_assessments,
                 &payload.config.localization_solve,
             );
+            payload.pair_admission.exclude_low_joint_coverage_pairs(
+                &payload.sensor_layout,
+                &payload.channel_states,
+                &payload.config.localization_solve,
+                payload.sr,
+            );
             self.remember(payload);
             return;
         }

@@ -98,6 +98,35 @@ def test_policy_reads_config_keys() -> None:
     assert PairCoveragePolicy.from_config(object()) == PairCoveragePolicy()
 
 
+def test_policy_is_forwarded_to_the_sidecar_with_matching_clap_defaults() -> None:
+    """The sidecar's joint-coverage pair rule reads the same two Settings keys
+    (env, separate from its whole-channel ``min_coverage_ratio``), and its clap
+    defaults equal the Settings defaults."""
+    import re
+
+    from minimappr.ingest_sidecar_runtime import sidecar_pair_coverage_environment
+
+    import dataclasses
+
+    settings = dataclasses.replace(
+        Settings(), localization_pair_min_covered_fraction=0.7, localization_pair_coverage_gap_dilation_seconds=0.002
+    )
+    assert sidecar_pair_coverage_environment(settings) == {
+        "MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION": "0.7",
+        "MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS": "0.002",
+    }
+    clap_source = (
+        Path(__file__).resolve().parents[1] / "minimappr-ingest-sidecar" / "src" / "localization_solve_config.rs"
+    ).read_text()
+    defaults = Settings()
+    for env_name, default in (
+        ("MINIMAPPR_LOCALIZATION_PAIR_MIN_COVERED_FRACTION", defaults.localization_pair_min_covered_fraction),
+        ("MINIMAPPR_LOCALIZATION_PAIR_COVERAGE_GAP_DILATION_SECONDS", defaults.localization_pair_coverage_gap_dilation_seconds),
+    ):
+        literal = re.search(rf'env = "{env_name}",\s*default_value_t = ([0-9.eE+-]+)', clap_source)
+        assert literal is not None and float(literal.group(1)) == default
+
+
 def test_a_sensor_below_the_floor_leaves_the_solve() -> None:
     masks = {GAPPED_SENSOR: _mask(500, 320)}  # 20 ms of 80 ms: 75 % covered
     solve_ids = coverage_admitted_sensor_ids(object(), masks, sorted(TETRA_POSITIONS), SAMPLE_RATE_HZ)

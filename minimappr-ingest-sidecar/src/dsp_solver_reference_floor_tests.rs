@@ -9,8 +9,8 @@ fn states_with_rms(per_channel_rms: &[f32]) -> Vec<LocalizationChannelState> {
     per_channel_rms
         .iter()
         .map(|rms| LocalizationChannelState {
-            coverage: None,
             window: vec![*rms; 64],
+            ..LocalizationChannelState::default()
         })
         .collect()
 }

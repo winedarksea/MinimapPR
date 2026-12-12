@@ -75,6 +75,8 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
         ..SrpPhatConfig::default()
     };
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);
+    // Joint window coverage (1.0 for a gapless solve, which keeps it bit-identical).
+    let pair_weight = |ch_a: usize, ch_b: usize| payload.pair_admission.pair_weight(ch_a, ch_b);
     estimate_tetrahedral_steering_with_solve_constraints(
         windows.as_slice(),
         solve_channels,
@@ -87,6 +89,7 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
             channel_clock_offsets: Some(payload.pair_admission.channel_clock_offsets()),
             channel_node_position_std: Some(payload.pair_admission.channel_node_position_std()),
             array_index_by_channel: Some(payload.pair_admission.sensor_node_indices()),
+            pair_weight: Some(&pair_weight),
         },
     )
 }

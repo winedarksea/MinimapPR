@@ -17,11 +17,15 @@ use crate::{
 mod srp_phat_clock_covariance;
 #[path = "srp_phat_pair_spectra.rs"]
 mod srp_phat_pair_spectra;
+#[path = "srp_phat_pair_weights.rs"]
+mod srp_phat_pair_weights;
 pub use crate::tdoa_node_position_covariance::SensorNodePositionStd;
 use crate::tdoa_node_position_covariance::{node_position_error_covariance_m2, WeightedTdoaRow};
 use srp_phat_clock_covariance::clock_offset_position_covariance_m2;
 pub use srp_phat_clock_covariance::ChannelClockOffsets;
 use srp_phat_pair_spectra::{pair_phat_correlation, FullWindowSpectra};
+pub use srp_phat_pair_weights::ChannelPairWeight;
+use srp_phat_pair_weights::{resolved_pair_weight, WeightedMeanSquare};
 
 const EPSILON: f32 = 1e-9;
 const FAR_FIELD_RANGE_CONVERGENCE_TOLERANCE_M: f32 = 0.05;
@@ -205,6 +209,9 @@ struct PairObservation {
     ch_b: usize,
     correlation: GccPhatCorrelation,
     front_end: PairFrontEnd,
+    /// Multiplicative least-squares / SRP weight (`ChannelPairWeight`); 1.0
+    /// leaves every float op of the unweighted solve unchanged.
+    weight: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -250,6 +257,10 @@ pub struct SolveChannelConstraints<'a> {
     /// cross-node pairs get their own band and taper. `None` puts every
     /// channel on one array.
     pub array_index_by_channel: Option<&'a [usize]>,
+    /// Per-pair weight (window coverage today, clock uncertainty later) on
+    /// the SRP grid sum, the reference-TDOA fit and the covariance rows.
+    /// `None` weights every pair 1.0.
+    pub pair_weight: Option<ChannelPairWeight<'a>>,
 }
 
 /// Every pair among `active_channels` (see
@@ -332,6 +343,7 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
         &pair_front_ends,
         config.interp_factor,
         admitted_pair_filter,
+        constraints.pair_weight,
     );
     let pair_tdoas = pair_observations
         .iter()
@@ -558,7 +570,7 @@ fn candidate_confidence_and_observability(
 }
 
 /// The node-position term over the solve's reference TDOAs: the Gauss-Newton
-/// refinement is an unweighted fit of `arrival(ch) - arrival(reference)`.
+/// refinement fits `arrival(ch) - arrival(reference)` with each pair's weight.
 fn reference_tdoa_node_position_covariance_m2(
     position_m: [f32; 3],
     reference_channel: usize,
@@ -572,7 +584,7 @@ fn reference_tdoa_node_position_covariance_m2(
         .map(|measurement| WeightedTdoaRow {
             sensor_a: measurement.channel_index,
             sensor_b: reference_channel,
-            weight: 1.0,
+            weight: f64::from(measurement.weight),
         })
         .collect();
     let sensor_positions_m: Vec<[f64; 3]> = mic_positions_m
@@ -603,6 +615,8 @@ struct ReferenceMeasurement {
     channel_index: usize,
     tdoa_seconds: f32,
     peak_value: f32,
+    /// The pair's `PairObservation::weight`.
+    weight: f32,
 }
 
 fn degraded_localization(resolved_algorithm: &str, sound_speed_mps: f32) -> SrpPhatLocalization {
@@ -647,6 +661,7 @@ fn build_pair_observations(
         &pair_front_ends,
         interp_factor,
         None,
+        None,
     )
 }
 
@@ -659,6 +674,7 @@ fn build_admitted_pair_observations(
     pair_front_ends: &ChannelPairFrontEnds,
     interp_factor: usize,
     admitted_pair_filter: Option<AdmittedChannelPairFilter<'_>>,
+    pair_weight: Option<ChannelPairWeight<'_>>,
 ) -> Vec<PairObservation> {
     let mut pairs = Vec::new();
     let mut full_window_spectra = FullWindowSpectra::new(windows.len());
@@ -692,6 +708,7 @@ fn build_admitted_pair_observations(
                 ch_b,
                 correlation,
                 front_end,
+                weight: resolved_pair_weight(pair_weight, ch_a, ch_b),
             });
         }
     }
@@ -709,12 +726,14 @@ fn build_reference_measurements(
                 channel_index: pair.ch_b,
                 tdoa_seconds: -pair.correlation.tdoa.lag_seconds,
                 peak_value: pair.correlation.tdoa.peak_value,
+                weight: pair.weight,
             });
         } else if pair.ch_b == reference_channel {
             measurements.push(ReferenceMeasurement {
                 channel_index: pair.ch_a,
                 tdoa_seconds: pair.correlation.tdoa.lag_seconds,
                 peak_value: pair.correlation.tdoa.peak_value,
+                weight: pair.weight,
             });
         }
     }
@@ -732,7 +751,7 @@ fn residual_rms(
     if measurements.is_empty() {
         return f32::INFINITY;
     }
-    let mut squared_error = 0.0_f32;
+    let mut mean_square = WeightedMeanSquare::default();
     for measurement in measurements {
         let predicted_tdoa_s = predicted_reference_tau_s(
             position_m,
@@ -740,10 +759,9 @@ fn residual_rms(
             mic_positions_m[reference_channel],
             sound_speed_mps,
         );
-        let error_seconds = predicted_tdoa_s - measurement.tdoa_seconds;
-        squared_error += error_seconds * error_seconds;
+        mean_square.add(predicted_tdoa_s - measurement.tdoa_seconds, measurement.weight);
     }
-    (squared_error / measurements.len() as f32).sqrt()
+    mean_square.value().sqrt()
 }
 
 fn refine_reference_position(
@@ -771,6 +789,7 @@ fn refine_reference_position(
         let reference_jacobian_scale = reciprocal_sound_speed / reference_distance_m;
         let mut jacobian_rows = Vec::with_capacity(measurements.len());
         let mut residuals = Vec::with_capacity(measurements.len());
+        let mut row_weights = Vec::with_capacity(measurements.len());
         for measurement in measurements {
             let sensor_position_m = mic_positions_m[measurement.channel_index];
             let sensor_offset_m = sub(position_m, sensor_position_m);
@@ -779,6 +798,7 @@ fn refine_reference_position(
             let predicted_tdoa_s =
                 (sensor_distance_m - reference_distance_m) * reciprocal_sound_speed;
             residuals.push(predicted_tdoa_s - measurement.tdoa_seconds);
+            row_weights.push(measurement.weight);
             jacobian_rows.push([
                 (sensor_offset_m[0] * sensor_jacobian_scale)
                     - (reference_offset_m[0] * reference_jacobian_scale),
@@ -791,11 +811,13 @@ fn refine_reference_position(
 
         let mut normal_matrix = [[0.0_f32; 3]; 3];
         let mut normal_rhs = [0.0_f32; 3];
-        for (row, residual) in jacobian_rows.iter().zip(residuals.iter()) {
+        // Weighted normal equations J^T W J, J^T W r; the weight multiplies
+        // last so a 1.0 weight leaves every product bit-identical.
+        for ((row, residual), weight) in jacobian_rows.iter().zip(&residuals).zip(&row_weights) {
             for out_axis in 0..3 {
-                normal_rhs[out_axis] -= row[out_axis] * *residual;
+                normal_rhs[out_axis] -= row[out_axis] * *residual * *weight;
                 for in_axis in 0..3 {
-                    normal_matrix[out_axis][in_axis] += row[out_axis] * row[in_axis];
+                    normal_matrix[out_axis][in_axis] += row[out_axis] * row[in_axis] * *weight;
                 }
             }
         }
@@ -874,7 +896,8 @@ fn near_field_candidate(
                 mic_positions_m[pair.ch_b],
                 sound_speed_mps,
             );
-            scores[point_index] += sample_pair_correlation(&pair.correlation, predicted_tau_s);
+            scores[point_index] +=
+                pair.weight * sample_pair_correlation(&pair.correlation, predicted_tau_s);
         }
     }
 
@@ -1341,7 +1364,9 @@ fn ray_mean_squared_error(
         return f32::INFINITY;
     }
     let position_m = add(centroid_m, scale(direction, radius_m.max(0.05)));
-    let mut squared_error = 0.0_f32;
+    // Weighted like the near-field residual, so `select_candidate` compares
+    // the two models on one scale.
+    let mut mean_square = WeightedMeanSquare::default();
     for measurement in measurements {
         let predicted_tdoa_s = predicted_reference_tau_s(
             position_m,
@@ -1349,10 +1374,9 @@ fn ray_mean_squared_error(
             mic_positions_m[reference_channel],
             sound_speed_mps,
         );
-        let error_seconds = predicted_tdoa_s - measurement.tdoa_seconds;
-        squared_error += error_seconds * error_seconds;
+        mean_square.add(predicted_tdoa_s - measurement.tdoa_seconds, measurement.weight);
     }
-    squared_error / measurements.len() as f32
+    mean_square.value()
 }
 
 fn padded_bounds(
@@ -1601,7 +1625,8 @@ fn position_covariance_and_observability(
         ];
         for out_axis in 0..3 {
             for in_axis in 0..3 {
-                normal_matrix[out_axis][in_axis] += jacobian_row[out_axis] * jacobian_row[in_axis];
+                normal_matrix[out_axis][in_axis] +=
+                    jacobian_row[out_axis] * jacobian_row[in_axis] * measurement.weight;
             }
         }
     }
@@ -2545,6 +2570,7 @@ mod tests {
                     343.2,
                 ),
                 peak_value: 1.0,
+                weight: 1.0,
             })
             .collect();
 
@@ -2615,6 +2641,7 @@ mod tests {
                     343.2,
                 ),
                 peak_value: 1.0,
+                weight: 1.0,
             })
             .collect();
         let range_estimate = fit_far_field_range(
@@ -2666,6 +2693,7 @@ mod tests {
                     343.2,
                 ),
                 peak_value: 1.0,
+                weight: 1.0,
             })
             .collect();
         let config = SrpPhatConfig {
