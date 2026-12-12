@@ -126,26 +126,6 @@ pub struct ClockOffsetUncertainty {
     pub clock_offset_std_s: BTreeMap<String, f64>,
 }
 
-impl ClockOffsetUncertainty {
-    /// Each sensor's clock 1-sigma; unstated sensors are absent.
-    pub fn sensor_offset_std_s(&self) -> BTreeMap<String, f64> {
-        self.sensor_clock_ids
-            .iter()
-            .filter_map(|(sensor_id, clock_id)| Some((sensor_id.clone(), *self.clock_offset_std_s.get(clock_id)?)))
-            .collect()
-    }
-}
-
-impl NodePositionUncertainty {
-    /// Each sensor's stated per-axis 1-sigma (its node's); unstated sensors are absent.
-    pub fn sensor_position_std_m(&self) -> BTreeMap<String, f64> {
-        self.sensor_node_ids
-            .iter()
-            .filter_map(|(sensor_id, node_id)| Some((sensor_id.clone(), *self.node_position_std_m.get(node_id)?)))
-            .collect()
-    }
-}
-
 impl CartesianTdoaSolveRequest {
     /// A request with the Python defaults for every optional argument.
     pub fn with_defaults(

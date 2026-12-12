@@ -17,6 +17,13 @@
 //! so a caller whose weights omit the clock gets the full `G K G^T` and the
 //! total stays positive semi-definite either way.
 //!
+//! Fit scale: the base covariance is `sigma_eff^2 (J^T W J)^-1` with
+//! `sigma_eff = max(weighted residual rms, sigma_ref)`, the whole stated error
+//! model inflated by `(sigma_eff / sigma_ref)^2` when the fit is worse than
+//! stated. The term is in that same unit (multiplied by the same factor), so
+//! the clock part it subtracts is exactly the part the base holds and the
+//! correlation it adds is inflated alike.
+//!
 //! Line-for-line mirror of Python `minimappr/core/clock_correlation_covariance.py`;
 //! `tests/fixtures/clock_correlation_covariance_parity_cases.json` pins the two.
 
@@ -39,7 +46,8 @@ pub struct SensorClockOffsetStd<'a> {
 /// Covariance (m^2) the shared clocks add beyond independent pairs, or `None`
 /// when no row spans two clocks with a stated offset or the geometry cannot
 /// be inverted. `reference_time_std_s` is the timing unit the weights are
-/// relative to; `additional_normal_matrix` is `J^T J` of the non-TDOA rows.
+/// relative to, `measurement_time_std_s` the fit-scaled std the base
+/// covariance uses; `additional_normal_matrix` is `J^T J` of the non-TDOA rows.
 pub fn clock_correlation_covariance_m2(
     position_m: [f64; 3],
     sensor_positions_m: &[[f64; 3]],
@@ -47,9 +55,10 @@ pub fn clock_correlation_covariance_m2(
     additional_normal_matrix: [[f64; 3]; 3],
     sound_speed_mps: f64,
     reference_time_std_s: f64,
+    measurement_time_std_s: f64,
     clocks: SensorClockOffsetStd<'_>,
 ) -> Option<[[f64; 3]; 3]> {
-    if !(sound_speed_mps > 0.0) || !(reference_time_std_s > 0.0) {
+    if !(sound_speed_mps > 0.0) || !(reference_time_std_s > 0.0) || !(measurement_time_std_s > 0.0) {
         return None;
     }
     let clock_count = clocks.clock_offset_std_s.len();
@@ -145,6 +154,12 @@ pub fn clock_correlation_covariance_m2(
             for out_column in 0..3 {
                 covariance_m2[out_row][out_column] -= counted_variance * row_sensitivity[out_row] * row_sensitivity[out_column];
             }
+        }
+    }
+    let fit_scale = (measurement_time_std_s / reference_time_std_s).powi(2);
+    for out_row in 0..3 {
+        for out_column in 0..3 {
+            covariance_m2[out_row][out_column] *= fit_scale;
         }
     }
     for out_row in 0..3 {

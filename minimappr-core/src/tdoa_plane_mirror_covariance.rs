@@ -9,35 +9,77 @@
 //!
 //! The term weighs the published point `p` against its mirror `m` (through the
 //! sensors' best-fit plane) by their likelihood ratio on the per-sensor arrival
-//! times the solve used (reference TDOAs, one shared emission time profiled
-//! out), with each arrival's stated noise: the solve's timing std, the node's
-//! clock offset and its position accuracy. It adds the two-point mixture's
-//! spread about `p`: `w (m - p)(m - p)^T`, `w` the mirror's posterior weight
-//! (0.5 when the data cannot tell them apart, more when they prefer the
-//! mirror). A volumetric layout sees the mirror's misfit, `w` falls to ~0 and
-//! nothing is added, so no layout-shape threshold is used.
+//! times the solve used (reference TDOAs). The emission time is a flat
+//! nuisance; each node's clock offset and its position accuracy over `c` are
+//! Gaussian nuisances shared by that node's arrivals (a rigid node shift moves
+//! all its sensors' arrivals alike, exactly so in the far field), on top of
+//! the solve's independent timing std. It adds the two-point mixture's spread
+//! about `p`: `w (m - p)(m - p)^T`, `w` the mirror's posterior weight (0.5
+//! when the data cannot tell them apart). A volumetric layout sees the
+//! mirror's misfit, `w` falls to ~0 and nothing is added, so no planarity
+//! threshold is used. `(m - p)` lies along the plane normal: height for a
+//! level layout, tilted with a tilted one.
+//!
+//! Layout shape is judged in metres against the length the timing itself
+//! resolves, `c` times the independent timing std. All three axes no wider
+//! (coincident or duplicate sensors): `None`. Only the widest axis wider: a
+//! line, whose ambiguity is the whole ring of points at `p`'s distance from
+//! the line, all hearing the same TDOAs; the term is the ring's second moment
+//! about `p`, `rho^2 (3/2 r r^T + 1/2 t t^T)`.
 //!
 //! Only TDOAs are evidence: a bearing prior here comes from the same pairs,
-//! so it carries no independent sight of the mirror. For a collinear layout
-//! (no unique plane) the mirror is the half turn about the sensors' line.
+//! so it carries no independent sight of the mirror.
 //!
 //! Line-for-line mirror of Python `minimappr/core/plane_mirror_covariance.py`;
-//! `tests/fixtures/plane_mirror_covariance_parity_cases.json` pins the two.
+//! `tests/fixtures/supplementary_covariance_parity_cases.json` pins the two.
 
-use nalgebra::{Matrix3, Vector3};
+use nalgebra::{DMatrix, DVector, Matrix3, Vector3};
 
-/// Second-smallest over largest scatter eigenvalue at or below which the
-/// layout is a line (no unique plane): roundoff of an exactly collinear layout.
-pub const COLLINEAR_SCATTER_EIGENVALUE_RATIO: f64 = 1.0e-12;
 /// Caps the log-likelihood ratio so `exp` cannot overflow (the weight is 0 long before).
 const MAXIMUM_LOG_LIKELIHOOD_RATIO: f64 = 700.0;
+/// Ring point at angle `a` from `p`: `rho ((cos a - 1) r + sin a t)`, `a`
+/// uniform: `E[(cos a - 1)^2] = 3/2`, `E[sin^2 a] = 1/2`, the cross term 0.
+const RING_RADIAL_SECOND_MOMENT: f64 = 1.5;
+const RING_TANGENTIAL_SECOND_MOMENT: f64 = 0.5;
 
-/// Reflection of `position_m` through the sensors' best-fit plane (or line).
-pub fn mirror_position_m(position_m: Vector3<f64>, sensor_positions_m: &[Vector3<f64>]) -> Option<Vector3<f64>> {
-    if sensor_positions_m.len() < 2 {
-        return None;
+/// One error shared by a group of arrivals (a node's clock, or its position over `c`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommonArrivalOffset {
+    pub sensor_indices: Vec<usize>,
+    pub std_s: f64,
+}
+
+/// One offset per stated group (ascending group key), std times `std_scale`.
+/// `group_of(i)` is sensor `i`'s group and its std, `None` when unstated.
+pub fn common_arrival_offsets<K: Ord>(
+    sensor_count: usize,
+    group_of: impl Fn(usize) -> Option<(K, f64)>,
+    std_scale: f64,
+) -> Vec<CommonArrivalOffset> {
+    let mut members: std::collections::BTreeMap<K, (Vec<usize>, f64)> = std::collections::BTreeMap::new();
+    for sensor in 0..sensor_count {
+        if let Some((group, std_s)) = group_of(sensor) {
+            if std_s > 0.0 {
+                members.entry(group).or_insert_with(|| (Vec::new(), std_s)).0.push(sensor);
+            }
+        }
     }
-    let centroid_m = sensor_positions_m.iter().fold(Vector3::zeros(), |sum, sensor| sum + sensor) / sensor_positions_m.len() as f64;
+    members
+        .into_values()
+        .map(|(sensor_indices, std_s)| CommonArrivalOffset { sensor_indices, std_s: std_s * std_scale })
+        .collect()
+}
+
+/// The sensors' principal axes, narrowest first, and the RMS spread (m) along each.
+struct LayoutAxes {
+    centroid_m: Vector3<f64>,
+    rms_spread_m: [f64; 3],
+    axes: [Vector3<f64>; 3],
+}
+
+fn layout_axes(sensor_positions_m: &[Vector3<f64>]) -> LayoutAxes {
+    let count = sensor_positions_m.len() as f64;
+    let centroid_m = sensor_positions_m.iter().fold(Vector3::zeros(), |sum, sensor| sum + sensor) / count;
     let scatter = sensor_positions_m.iter().fold(Matrix3::zeros(), |sum, sensor| {
         let centered = sensor - centroid_m;
         sum + centered * centered.transpose()
@@ -45,66 +87,96 @@ pub fn mirror_position_m(position_m: Vector3<f64>, sensor_positions_m: &[Vector3
     let eigen = scatter.symmetric_eigen();
     let mut order = [0_usize, 1, 2];
     order.sort_by(|a, b| eigen.eigenvalues[*a].total_cmp(&eigen.eigenvalues[*b]));
-    let [smallest, middle, largest] = order;
-    if !(eigen.eigenvalues[largest] > 0.0) {
-        return None;
+    LayoutAxes {
+        centroid_m,
+        rms_spread_m: order.map(|index| (eigen.eigenvalues[index].max(0.0) / count).sqrt()),
+        axes: order.map(|index| eigen.eigenvectors.column(index).into_owned()),
     }
-    let offset_m = position_m - centroid_m;
-    if eigen.eigenvalues[middle] <= COLLINEAR_SCATTER_EIGENVALUE_RATIO * eigen.eigenvalues[largest] {
-        let line_direction = eigen.eigenvectors.column(largest).into_owned();
-        return Some(centroid_m + line_direction * (2.0 * offset_m.dot(&line_direction)) - offset_m);
-    }
-    let normal = eigen.eigenvectors.column(smallest).into_owned();
-    Some(position_m - normal * (2.0 * offset_m.dot(&normal)))
 }
 
-/// `min_t0 sum_i (y_i - |x - s_i| / c - t0)^2 / var_i`: the emission time is a nuisance.
+/// Second moment about `p` of the ring of points sharing `p`'s TDOAs about a line layout.
+fn collinear_ring_covariance_m2(position_m: Vector3<f64>, layout: &LayoutAxes) -> Matrix3<f64> {
+    let line_direction = layout.axes[2];
+    let offset_m = position_m - layout.centroid_m;
+    let radial_m = offset_m - line_direction * offset_m.dot(&line_direction);
+    let ring_radius_m = radial_m.norm();
+    if ring_radius_m == 0.0 {
+        return Matrix3::zeros();
+    }
+    let radial = radial_m / ring_radius_m;
+    let tangent = line_direction.cross(&radial);
+    (radial * radial.transpose() * RING_RADIAL_SECOND_MOMENT + tangent * tangent.transpose() * RING_TANGENTIAL_SECOND_MOMENT)
+        * (ring_radius_m * ring_radius_m)
+}
+
+/// `r^T S^-1 r` minimised over the emission time, `S = sigma^2 I + sum_g sigma_g^2 1_g 1_g^T`:
+/// least squares over the emission time (flat) and one offset per group
+/// (prior `sigma_g`) in units of `sigma`, `(r^T r - b^T M^-1 b) / sigma^2`.
 fn arrival_misfit(
     position_m: &Vector3<f64>,
     sensor_positions_m: &[Vector3<f64>],
     relative_arrival_s: &[f64],
-    arrival_variance_s2: &[f64],
+    measurement_time_std_s: f64,
+    common_offsets: &[CommonArrivalOffset],
     sound_speed_mps: f64,
-) -> f64 {
-    let residuals_s: Vec<f64> = sensor_positions_m
-        .iter()
-        .zip(relative_arrival_s)
-        .map(|(sensor, arrival_s)| arrival_s - (position_m - sensor).norm() / sound_speed_mps)
-        .collect();
-    let inverse_variance_sum: f64 = arrival_variance_s2.iter().map(|variance| 1.0 / variance).sum();
-    let emission_offset_s =
-        residuals_s.iter().zip(arrival_variance_s2).map(|(residual, variance)| residual / variance).sum::<f64>() / inverse_variance_sum;
-    residuals_s
-        .iter()
-        .zip(arrival_variance_s2)
-        .map(|(residual, variance)| (residual - emission_offset_s).powi(2) / variance)
-        .sum()
+) -> Option<f64> {
+    let residual_s = DVector::from_iterator(
+        sensor_positions_m.len(),
+        sensor_positions_m
+            .iter()
+            .zip(relative_arrival_s)
+            .map(|(sensor, arrival_s)| arrival_s - (position_m - sensor).norm() / sound_speed_mps),
+    );
+    let mut design = DMatrix::<f64>::zeros(sensor_positions_m.len(), 1 + common_offsets.len());
+    let mut normal_matrix = DMatrix::<f64>::zeros(1 + common_offsets.len(), 1 + common_offsets.len());
+    design.column_mut(0).fill(1.0);
+    for (offset_index, offset) in common_offsets.iter().enumerate() {
+        for sensor in &offset.sensor_indices {
+            *design.get_mut((*sensor, offset_index + 1))? = 1.0;
+        }
+        normal_matrix[(offset_index + 1, offset_index + 1)] = (measurement_time_std_s / offset.std_s).powi(2);
+    }
+    normal_matrix += design.transpose() * &design;
+    let projection = design.transpose() * &residual_s;
+    let solved = normal_matrix.lu().solve(&projection)?;
+    Some((residual_s.dot(&residual_s) - projection.dot(&solved)) / (measurement_time_std_s * measurement_time_std_s))
 }
 
-/// The mirror term (m^2), or `None` when fewer than two sensors, no plane,
-/// mismatched lengths or a non-positive std. `relative_arrival_s[i]` is
-/// sensor `i`'s arrival relative to any common time (a reference TDOA, 0 for
-/// the reference); `arrival_std_s[i]` its 1-sigma noise.
+/// The term (m^2), or `None` when fewer than two sensors, coincident sensors
+/// (see the module note), mismatched lengths or a non-positive std.
+/// `relative_arrival_s[i]` is sensor `i`'s arrival relative to any common time
+/// (a reference TDOA, 0 for the reference).
 pub fn plane_mirror_covariance_m2(
     position_m: Vector3<f64>,
     sensor_positions_m: &[Vector3<f64>],
     relative_arrival_s: &[f64],
-    arrival_std_s: &[f64],
+    measurement_time_std_s: f64,
+    common_offsets: &[CommonArrivalOffset],
     sound_speed_mps: f64,
 ) -> Option<Matrix3<f64>> {
     let sensor_count = sensor_positions_m.len();
     if sensor_count < 2
         || relative_arrival_s.len() != sensor_count
-        || arrival_std_s.len() != sensor_count
         || !(sound_speed_mps > 0.0)
-        || !arrival_std_s.iter().all(|std_s| *std_s > 0.0)
+        || !(measurement_time_std_s > 0.0)
+        || !common_offsets.iter().all(|offset| offset.std_s > 0.0)
     {
         return None;
     }
-    let mirror_m = mirror_position_m(position_m, sensor_positions_m)?;
-    let variances_s2: Vec<f64> = arrival_std_s.iter().map(|std_s| std_s * std_s).collect();
-    let misfit_difference = arrival_misfit(&mirror_m, sensor_positions_m, relative_arrival_s, &variances_s2, sound_speed_mps)
-        - arrival_misfit(&position_m, sensor_positions_m, relative_arrival_s, &variances_s2, sound_speed_mps);
+    let layout = layout_axes(sensor_positions_m);
+    let resolvable_spread_m = sound_speed_mps * measurement_time_std_s;
+    if layout.rms_spread_m[2] <= resolvable_spread_m {
+        return None;
+    }
+    if layout.rms_spread_m[1] <= resolvable_spread_m {
+        return Some(collinear_ring_covariance_m2(position_m, &layout));
+    }
+    let normal = layout.axes[0];
+    let mirror_m = position_m - normal * (2.0 * (position_m - layout.centroid_m).dot(&normal));
+    let misfit = |point: &Vector3<f64>| {
+        arrival_misfit(point, sensor_positions_m, relative_arrival_s, measurement_time_std_s, common_offsets, sound_speed_mps)
+    };
+    let misfit_difference = misfit(&mirror_m)? - misfit(&position_m)?;
     let log_likelihood_ratio = (0.5 * misfit_difference).min(MAXIMUM_LOG_LIKELIHOOD_RATIO);
     let mirror_weight = 1.0 / (1.0 + log_likelihood_ratio.exp());
     let separation_m = mirror_m - position_m;

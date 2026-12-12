@@ -520,17 +520,25 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
     {
         add_covariance_term(&mut position_covariance_m2, node_position_covariance_m2);
     }
-    // After observability, like the terms above: the mirror widens height only.
-    if let Some(mirror_covariance_m2) = srp_plane_mirror_covariance_m2(&SrpMirrorInputs {
-        position_m: candidate.position_m,
-        reference_channel,
-        measurements: &measured_tdoa,
-        mic_positions_m,
-        sound_speed_mps,
-        measurement_time_std_s: f64::from(candidate.residual_rms_seconds.max(1.0 / sample_rate_hz.max(1) as f32)),
-        clocks: constraints.channel_clock_offsets,
-        nodes: constraints.channel_node_position_std,
-    }) {
+    // After observability, like the terms above. The mirror widens the error
+    // along the reflection (the plane normal: height for a level layout, tilted
+    // with the plane). A half-space constraint (D7) already picks the side, so
+    // the twin it rules out is not added back.
+    let mirror_covariance_m2 = if config.half_space == HalfSpace::None {
+        srp_plane_mirror_covariance_m2(&SrpMirrorInputs {
+            position_m: candidate.position_m,
+            reference_channel,
+            measurements: &measured_tdoa,
+            mic_positions_m,
+            sound_speed_mps,
+            measurement_time_std_s: f64::from(candidate.residual_rms_seconds.max(1.0 / sample_rate_hz.max(1) as f32)),
+            clocks: constraints.channel_clock_offsets,
+            nodes: constraints.channel_node_position_std,
+        })
+    } else {
+        None
+    };
+    if let Some(mirror_covariance_m2) = mirror_covariance_m2 {
         add_covariance_term(&mut position_covariance_m2, mirror_covariance_m2);
     }
 

@@ -11,14 +11,14 @@
 //!
 //! Mirror of Python `minimappr/core/cartesian_supplementary_covariance.py`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use nalgebra::Matrix3;
 
 use super::cartesian_solve_quality::CartesianFinalizationInputs;
 use crate::tdoa_clock_correlation_covariance::{clock_correlation_covariance_m2, SensorClockOffsetStd};
 use crate::tdoa_node_position_covariance::WeightedTdoaRow;
-use crate::tdoa_plane_mirror_covariance::plane_mirror_covariance_m2;
+use crate::tdoa_plane_mirror_covariance::{common_arrival_offsets, plane_mirror_covariance_m2};
 
 fn constraint_normal_matrix(inputs: &CartesianFinalizationInputs<'_>) -> [[f64; 3]; 3] {
     let mut normal_matrix = [[0.0_f64; 3]; 3];
@@ -75,34 +75,59 @@ fn clock_correlation_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option
         constraint_normal_matrix(inputs),
         request.sound_speed_mps,
         inputs.sample_time_std_s,
+        inputs.effective_time_std_s,
         SensorClockOffsetStd { clock_index_by_sensor: &clock_index_by_sensor, clock_offset_std_s: &clock_offset_std_s },
     )
     .map(|covariance| Matrix3::from_fn(|row, column| covariance[row][column]))
 }
 
 /// Python `solve_plane_mirror_covariance_m2`: over the sensors the pairs use,
-/// each arrival's std the measurement std, clock offset and position accuracy
-/// over `c` in quadrature.
+/// each node's clock and position (over `c`) an offset shared by its sensors' arrivals.
 fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {
     let request = inputs.request;
-    let used_sensor_ids: BTreeSet<&String> =
-        request.measurements.iter().flat_map(|measurement| [&measurement.sensor_a, &measurement.sensor_b]).collect();
-    let clock_std_s: BTreeMap<String, f64> =
-        request.clock_offset_uncertainty.as_ref().map(|uncertainty| uncertainty.sensor_offset_std_s()).unwrap_or_default();
-    let position_std_m: BTreeMap<String, f64> =
-        request.node_position_uncertainty.as_ref().map(|uncertainty| uncertainty.sensor_position_std_m()).unwrap_or_default();
+    let used_sensor_ids: Vec<&String> = request
+        .measurements
+        .iter()
+        .flat_map(|measurement| [&measurement.sensor_a, &measurement.sensor_b])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let mut sensor_positions_m = Vec::with_capacity(used_sensor_ids.len());
     let mut relative_arrival_s = Vec::with_capacity(used_sensor_ids.len());
-    let mut arrival_std_s = Vec::with_capacity(used_sensor_ids.len());
-    for sensor_id in used_sensor_ids {
-        let arrival_s = if *sensor_id == request.reference_sensor { 0.0 } else { *request.reference_tdoa_s.get(sensor_id)? };
-        sensor_positions_m.push(*request.sensor_positions.get(sensor_id)?);
+    for sensor_id in &used_sensor_ids {
+        let arrival_s = if **sensor_id == request.reference_sensor { 0.0 } else { *request.reference_tdoa_s.get(*sensor_id)? };
+        sensor_positions_m.push(*request.sensor_positions.get(*sensor_id)?);
         relative_arrival_s.push(arrival_s);
-        let clock_s = clock_std_s.get(sensor_id).copied().unwrap_or(0.0);
-        let position_s = position_std_m.get(sensor_id).copied().unwrap_or(0.0) / request.sound_speed_mps;
-        arrival_std_s.push((inputs.effective_time_std_s.powi(2) + clock_s.powi(2) + position_s.powi(2)).sqrt());
     }
-    plane_mirror_covariance_m2(inputs.best_position_m, &sensor_positions_m, &relative_arrival_s, &arrival_std_s, request.sound_speed_mps)
+    let mut common_offsets = Vec::new();
+    if let Some(uncertainty) = request.clock_offset_uncertainty.as_ref() {
+        common_offsets.extend(common_arrival_offsets(
+            used_sensor_ids.len(),
+            |sensor| {
+                let clock_id = uncertainty.sensor_clock_ids.get(used_sensor_ids[sensor])?;
+                Some((clock_id.clone(), *uncertainty.clock_offset_std_s.get(clock_id)?))
+            },
+            1.0,
+        ));
+    }
+    if let Some(uncertainty) = request.node_position_uncertainty.as_ref() {
+        common_offsets.extend(common_arrival_offsets(
+            used_sensor_ids.len(),
+            |sensor| {
+                let node_id = uncertainty.sensor_node_ids.get(used_sensor_ids[sensor])?;
+                Some((node_id.clone(), *uncertainty.node_position_std_m.get(node_id)?))
+            },
+            1.0 / request.sound_speed_mps,
+        ));
+    }
+    plane_mirror_covariance_m2(
+        inputs.best_position_m,
+        &sensor_positions_m,
+        &relative_arrival_s,
+        inputs.effective_time_std_s,
+        &common_offsets,
+        request.sound_speed_mps,
+    )
 }
 
 /// Sum of the enabled terms (m^2), or `None` when none applies.

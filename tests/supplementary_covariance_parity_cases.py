@@ -19,7 +19,7 @@ import numpy as np
 
 from minimappr.core.clock_correlation_covariance import clock_correlation_covariance_m2
 from minimappr.core.node_position_covariance import WeightedTdoaRow
-from minimappr.core.plane_mirror_covariance import plane_mirror_covariance_m2
+from minimappr.core.plane_mirror_covariance import CommonArrivalOffset, plane_mirror_covariance_m2
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "supplementary_covariance_parity_cases.json"
 SOUND_SPEED_MPS = 343.0
@@ -60,6 +60,7 @@ def _clock_cases() -> list[dict]:
             "additional_normal_matrix": [[0.0] * 3 for _ in range(3)],
             "clock_index_by_sensor": list(range(6)),
             "clock_offset_std_s": ntp_stds,
+            "measurement_time_std_s": REFERENCE_TIME_STD_S,
         },
         {
             "name": "tilted_mixed_clocks_weights_embed_clock",
@@ -69,6 +70,8 @@ def _clock_cases() -> list[dict]:
             "additional_normal_matrix": [[0.0] * 3 for _ in range(3)],
             "clock_index_by_sensor": list(range(5)),
             "clock_offset_std_s": mixed_stds,
+            # A fit three times worse than stated: the term scales with the base.
+            "measurement_time_std_s": 3.0 * REFERENCE_TIME_STD_S,
         },
         {
             "name": "volumetric_weights_omit_clock_with_constraint_rows",
@@ -78,6 +81,7 @@ def _clock_cases() -> list[dict]:
             "additional_normal_matrix": [[4.0e-9, 1.0e-9, 0.0], [1.0e-9, 2.0e-9, 0.0], [0.0, 0.0, 1.0e-10]],
             "clock_index_by_sensor": list(range(5)),
             "clock_offset_std_s": mixed_stds,
+            "measurement_time_std_s": REFERENCE_TIME_STD_S,
         },
         {
             "name": "two_sensors_share_a_clock_one_unstated",
@@ -87,6 +91,7 @@ def _clock_cases() -> list[dict]:
             "additional_normal_matrix": [[0.0] * 3 for _ in range(3)],
             "clock_index_by_sensor": [0, 0, 5, 1, 2],
             "clock_offset_std_s": [NTP_OFFSET_STD_S, GPS_OFFSET_STD_S, NTP_OFFSET_STD_S],
+            "measurement_time_std_s": REFERENCE_TIME_STD_S,
         },
     ]
 
@@ -98,26 +103,59 @@ def _arrivals(position_m: list[float], sensors: list[list[float]], rng: np.rando
     return [float(value) for value in arrivals]
 
 
+def _per_sensor_offsets(std_s: float, sensor_count: int) -> list[dict]:
+    """Point nodes: one sensor per node, so each node's clock is its own group."""
+    return [{"sensor_indices": [index], "std_s": std_s} for index in range(sensor_count)]
+
+
 def _mirror_cases() -> list[dict]:
     rng = np.random.default_rng(20261213)
+    compact_planar_array = [[0.0, 0.0, 0.0], [0.05, 0.0, 0.0], [0.0, 0.05, 0.0], [0.05, 0.05, 0.0]]
     cases = []
-    for name, sensors, position, std_s in (
-        ("level_network_bird_above", LEVEL_POINT_NODES, [35.0, 20.0, 9.0], 3.0e-4),
-        ("level_network_fix_on_mirror", LEVEL_POINT_NODES, [35.0, 20.0, -6.0], 3.0e-4),
-        ("tilted_km_network_gps", TILTED_POINT_NODES, [150.0, 260.0, 40.0], 1.0e-5),
-        ("volumetric_layout_sees_the_mirror", VOLUMETRIC_NODES, [8.0, 14.0, 9.0], 1.0e-5),
-        ("collinear_layout_half_turn", COLLINEAR_NODES, [50.0, 25.0, 4.0], 1.0e-4),
+    for name, sensors, position, truth, std_s, common_offsets in (
+        ("level_network_bird_above", LEVEL_POINT_NODES, [35.0, 20.0, 9.0], None, 3.0e-4, []),
+        ("level_network_fix_on_mirror", LEVEL_POINT_NODES, [35.0, 20.0, -6.0], [35.0, 20.0, 9.0], 3.0e-4, []),
+        (
+            "level_network_ntp_clocks_per_node",
+            LEVEL_POINT_NODES, [35.0, 20.0, 9.0], None, 1.0e-5, _per_sensor_offsets(NTP_OFFSET_STD_S, len(LEVEL_POINT_NODES)),
+        ),
+        (
+            "tilted_km_network_gps",
+            TILTED_POINT_NODES, [150.0, 260.0, 40.0], None, 1.0e-5, _per_sensor_offsets(GPS_OFFSET_STD_S, len(TILTED_POINT_NODES)),
+        ),
+        ("volumetric_layout_sees_the_mirror", VOLUMETRIC_NODES, [8.0, 14.0, 9.0], None, 1.0e-5, []),
+        # One node: its clock and GPS position move every arrival alike, so
+        # they leave the array's own geometry (and its mirror) as it was.
+        (
+            "compact_planar_array_one_node_offset",
+            compact_planar_array, [3.0, 4.0, 2.0], None, 5.0e-6,
+            [{"sensor_indices": [0, 1, 2, 3], "std_s": NTP_OFFSET_STD_S}, {"sensor_indices": [0, 1, 2, 3], "std_s": 3.0 / SOUND_SPEED_MPS}],
+        ),
+        # A tetrahedron under the same shared offsets still rules its mirror out
+        # (independent per-sensor stds of 2 ms would not).
+        (
+            "compact_tetrahedron_one_node_offset",
+            [[0.0, 0.0, 0.0], [0.06, 0.0, 0.0], [0.03, 0.052, 0.0], [0.03, 0.017, 0.049]], [3.0, 4.0, 2.0], None, 5.0e-6,
+            [{"sensor_indices": [0, 1, 2, 3], "std_s": NTP_OFFSET_STD_S}, {"sensor_indices": [0, 1, 2, 3], "std_s": 3.0 / SOUND_SPEED_MPS}],
+        ),
+        ("collinear_layout_ring", COLLINEAR_NODES, [50.0, 25.0, 4.0], None, 1.0e-4, []),
+        ("two_sensors_ring", COLLINEAR_NODES[:2], [10.0, -5.0, 6.0], None, 1.0e-4, []),
+        # 2 mm across a 120 m line, under c * 1e-4 s = 34 mm: still a line.
+        (
+            "near_collinear_within_timing_is_a_ring",
+            [[0.0, 0.0, 1.5], [30.0, 0.002, 1.5], [70.0, -0.002, 1.501], [120.0, 0.0, 1.5]],
+            [50.0, 25.0, 4.0], None, 1.0e-4, [],
+        ),
+        ("coincident_sensors_have_no_geometry", [[5.0, 5.0, 1.5]] * 3 + [[5.0, 5.001, 1.5]], [20.0, 10.0, 3.0], None, 1.0e-4, []),
     ):
-        truth = list(position)
-        if name == "level_network_fix_on_mirror":
-            truth = [35.0, 20.0, 9.0]
         cases.append(
             {
                 "name": name,
                 "position_m": position,
                 "sensor_positions_m": sensors,
-                "relative_arrival_s": _arrivals(truth, sensors, rng, std_s * 0.5),
-                "arrival_std_s": [std_s] * len(sensors),
+                "relative_arrival_s": _arrivals(truth or position, sensors, rng, std_s * 0.5),
+                "measurement_time_std_s": std_s,
+                "common_offsets": common_offsets,
             }
         )
     return cases
@@ -137,6 +175,7 @@ def build_fixture() -> dict:
             additional_normal_matrix=np.asarray(case["additional_normal_matrix"]),
             sound_speed_mps=SOUND_SPEED_MPS,
             reference_time_std_s=REFERENCE_TIME_STD_S,
+            measurement_time_std_s=case["measurement_time_std_s"],
             clock_index_by_sensor=case["clock_index_by_sensor"],
             clock_offset_std_s=case["clock_offset_std_s"],
         )
@@ -154,7 +193,13 @@ def build_fixture() -> dict:
 
 
 def case_inputs(case: dict) -> dict:
-    return {key: case[key] for key in ("position_m", "sensor_positions_m", "relative_arrival_s", "arrival_std_s")}
+    return {
+        **{key: case[key] for key in ("position_m", "sensor_positions_m", "relative_arrival_s", "measurement_time_std_s")},
+        "common_offsets": [
+            CommonArrivalOffset(sensor_indices=tuple(offset["sensor_indices"]), std_s=offset["std_s"])
+            for offset in case["common_offsets"]
+        ],
+    }
 
 
 if __name__ == "__main__":

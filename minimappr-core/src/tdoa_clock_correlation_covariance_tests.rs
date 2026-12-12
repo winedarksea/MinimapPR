@@ -51,6 +51,7 @@ fn clock_correlation_term_matches_the_python_parity_fixture() {
             [additional[0], additional[1], additional[2]],
             sound_speed_mps,
             reference_time_std_s,
+            case["measurement_time_std_s"].as_f64().expect("measurement std"),
             SensorClockOffsetStd { clock_index_by_sensor: &clock_index_by_sensor, clock_offset_std_s: &clock_offset_std_s },
         )
         .unwrap_or_else(|| panic!("{name}: Rust returned no term"));
@@ -89,6 +90,7 @@ fn equal_clocks_restore_the_per_node_sandwich() {
         &rows,
         [[0.0; 3]; 3],
         343.0,
+        reference_time_std_s,
         reference_time_std_s,
         SensorClockOffsetStd { clock_index_by_sensor: &clock_index_by_sensor, clock_offset_std_s: &clock_offset_std_s },
     )
@@ -138,6 +140,7 @@ fn one_shared_clock_adds_nothing() {
         &rows,
         [[0.0; 3]; 3],
         343.0,
+        5.0e-6,
         5.0e-6,
         SensorClockOffsetStd { clock_index_by_sensor: &[0, 0, 0, 0], clock_offset_std_s: &[1.0e-3] },
     );

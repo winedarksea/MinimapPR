@@ -20,7 +20,7 @@ from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
 from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty, clock_correlation_covariance_m2
 from minimappr.core.node_position_covariance import WeightedTdoaRow
 from minimappr.core.pair_timing_uncertainty import inverse_variance_pair_weight
-from minimappr.core.plane_mirror_covariance import plane_mirror_covariance_m2
+from minimappr.core.plane_mirror_covariance import CommonArrivalOffset, plane_mirror_covariance_m2
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement
 from tests.supplementary_covariance_parity_cases import FIXTURE_PATH, build_fixture
 
@@ -49,6 +49,9 @@ def test_python_matches_the_committed_parity_fixture() -> None:
     for section in ("clock_correlation_cases", "plane_mirror_cases"):
         for expected, actual in zip(committed[section], rebuilt[section], strict=True):
             assert expected["name"] == actual["name"]
+            if expected["covariance_m2"] is None:
+                assert actual["covariance_m2"] is None, expected["name"]
+                continue
             np.testing.assert_allclose(actual["covariance_m2"], expected["covariance_m2"], rtol=1e-9, atol=1e-15)
 
 
@@ -129,6 +132,7 @@ def test_clock_term_with_weights_omitting_the_clock_adds_the_full_sandwich() -> 
         additional_normal_matrix=None,
         sound_speed_mps=SOUND_SPEED_MPS,
         reference_time_std_s=REFERENCE_TIME_STD_S,
+        measurement_time_std_s=REFERENCE_TIME_STD_S,
         clock_index_by_sensor=list(range(6)),
         clock_offset_std_s=[NTP_OFFSET_STD_S] * 6,
     )
@@ -148,13 +152,13 @@ def test_level_layout_states_height_wide_enough_for_the_mirror() -> None:
     plane_height_m = float(np.mean([position[2] for position in sensors]))
     arrivals = [float(np.linalg.norm(source_m - position)) / SOUND_SPEED_MPS for position in sensors]
     mirror_fix_m = np.array([20.0, 25.0, 2.0 * plane_height_m - 11.0])
-    # Surveyed heights (0.1 m) make the 0.6 m relief too weak to pick a side.
-    arrival_std_s = [float(np.hypot(REFERENCE_TIME_STD_S, 0.1 / SOUND_SPEED_MPS))] * len(sensors)
+    # Surveyed heights (0.1 m per node) make the 0.6 m relief too weak to pick a side.
     term = plane_mirror_covariance_m2(
         position_m=mirror_fix_m,
         sensor_positions_m=sensors,
         relative_arrival_s=arrivals,
-        arrival_std_s=arrival_std_s,
+        measurement_time_std_s=REFERENCE_TIME_STD_S,
+        common_offsets=[CommonArrivalOffset((index,), 0.1 / SOUND_SPEED_MPS) for index in range(len(sensors))],
         sound_speed_mps=SOUND_SPEED_MPS,
     )
     assert term is not None
@@ -169,8 +173,149 @@ def test_volumetric_layout_adds_no_mirror_term() -> None:
         position_m=source_m,
         sensor_positions_m=sensors,
         relative_arrival_s=arrivals,
-        arrival_std_s=[1.0e-5] * len(sensors),
+        measurement_time_std_s=1.0e-5,
+        common_offsets=[],
         sound_speed_mps=SOUND_SPEED_MPS,
     )
     assert term is not None
     assert np.max(np.abs(term)) < 1e-12
+
+
+def test_clock_term_scales_with_the_fit_like_the_base_covariance() -> None:
+    """The base is ``sigma_eff^2 (J^T W J)^-1``; the term is in the same unit."""
+    sensors = [position for _, position in sorted(LEVEL_NODES.items())]
+    rows = [
+        WeightedTdoaRow(sensor_a=a, sensor_b=b, weight=inverse_variance_pair_weight(
+            measurement_quality=1.0, timing_uncertainty_seconds=float(np.hypot(NTP_OFFSET_STD_S, NTP_OFFSET_STD_S)),
+            reference_time_std_seconds=REFERENCE_TIME_STD_S,
+        ))
+        for a, b in itertools.combinations(range(6), 2)
+    ]
+
+    def term(measurement_time_std_s: float) -> np.ndarray:
+        result = clock_correlation_covariance_m2(
+            position_m=[30.0, 20.0, 5.0], sensor_positions_m=sensors, tdoa_rows=rows, additional_normal_matrix=None,
+            sound_speed_mps=SOUND_SPEED_MPS, reference_time_std_s=REFERENCE_TIME_STD_S,
+            measurement_time_std_s=measurement_time_std_s,
+            clock_index_by_sensor=list(range(6)), clock_offset_std_s=[NTP_OFFSET_STD_S] * 6,
+        )
+        assert result is not None
+        return result
+
+    np.testing.assert_allclose(term(3.0 * REFERENCE_TIME_STD_S), 9.0 * term(REFERENCE_TIME_STD_S), rtol=1e-12)
+
+
+LAYOUTS_FOR_PSD = {
+    "level_ntp": LEVEL_NODES,
+    "tilted": {f"t{i}": np.array(p) for i, p in enumerate([[0.0, 0.0, 0.0], [400.0, 0.0, 10.0], [0.0, 400.0, 15.0], [400.0, 400.0, 25.0], [200.0, 150.0, 8.0]])},
+    "volumetric": {f"v{i}": np.array(p) for i, p in enumerate([[0.0, 0.0, 1.0], [20.0, 0.0, 12.0], [0.0, 20.0, 6.0], [20.0, 20.0, 1.5], [10.0, 10.0, 18.0]])},
+    "collinear": {f"l{i}": np.array(p) for i, p in enumerate([[0.0, 0.0, 1.5], [30.0, 0.0, 1.5], [70.0, 0.0, 1.5], [120.0, 0.0, 1.5]])},
+    "duplicate_node": {**{f"d{i}": np.array(p) for i, p in enumerate([[0.0, 0.0, 1.5], [60.0, 0.0, 1.2], [0.0, 60.0, 1.8]])}, "d3": np.array([0.0, 0.0, 1.5])},
+}
+
+
+@pytest.mark.parametrize("layout_name", sorted(LAYOUTS_FOR_PSD))
+def test_total_covariance_with_both_terms_is_positive_semidefinite(layout_name: str) -> None:
+    layout = LAYOUTS_FOR_PSD[layout_name]
+    rng = np.random.default_rng(20261212)
+    source_m = np.mean(list(layout.values()), axis=0) + np.array([12.0, 17.0, 9.0])
+    clock_offset_s = {sensor_id: float(rng.normal(0.0, NTP_OFFSET_STD_S)) for sensor_id in layout}
+    arrival_s = {sensor_id: float(np.linalg.norm(source_m - position)) / SOUND_SPEED_MPS + clock_offset_s[sensor_id] for sensor_id, position in layout.items()}
+    sensor_ids = sorted(layout)
+    weight = inverse_variance_pair_weight(
+        measurement_quality=1.0, timing_uncertainty_seconds=float(np.hypot(NTP_OFFSET_STD_S, NTP_OFFSET_STD_S)),
+        reference_time_std_seconds=REFERENCE_TIME_STD_S,
+    )
+    measurements = [
+        PairTdoaMeasurement(sensor_a=a, sensor_b=b, tdoa_seconds=arrival_s[a] - arrival_s[b], correlation_peak=1.0, weight=weight)
+        for a, b in itertools.combinations(sensor_ids, 2)
+    ]
+    reference_tdoa_s = {sensor_id: arrival_s[sensor_id] - arrival_s[sensor_ids[0]] for sensor_id in sensor_ids[1:]}
+    solve = solve_cartesian_tdoa(
+        sensor_positions=layout, measurements=measurements, sound_speed_mps=SOUND_SPEED_MPS,
+        sample_rate_hz=SAMPLE_RATE_HZ, interpolation_factor=INTERPOLATION_FACTOR,
+        reference_sensor=sensor_ids[0], reference_tdoa_s=reference_tdoa_s,
+        clock_offset_uncertainty=SensorClockOffsetUncertainty(
+            sensor_clock_ids={sensor_id: sensor_id for sensor_id in sensor_ids},
+            clock_offset_std_s=dict.fromkeys(sensor_ids, NTP_OFFSET_STD_S),
+        ),
+    )
+    eigenvalues = np.linalg.eigvalsh(solve.covariance_m2)
+    assert eigenvalues.min() >= -1e-9 * eigenvalues.max(), eigenvalues
+
+
+def test_onset_single_array_path_leaves_the_twin_to_height_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    """onset_height_resolution owns the node-plane twin there; the solver must not add it too."""
+    from minimappr.core import onset_cluster_refinement
+    from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
+
+    seen: dict = {}
+
+    def spy(**kwargs):
+        seen.update(kwargs)
+        raise ValueError("spy stops here")
+
+    monkeypatch.setattr(onset_cluster_refinement, "solve_cartesian_tdoa", spy)
+    result = onset_cluster_refinement._refine_bearing_with_cartesian_solver(
+        measurements=[], involved=["a"], sensor_positions={"a": np.zeros(3)}, centroid_m=np.zeros(3),
+        reference_sensor="a", reference_tdoa_s={}, sound_speed_mps=SOUND_SPEED_MPS, sample_rate_hz=SAMPLE_RATE_HZ,
+        interpolation_factor=INTERPOLATION_FACTOR, far_field_default_range_m=50.0,
+        compact_array_guard=CompactArrayGuardSettings(),
+    )
+    assert result is None
+    assert seen["plane_mirror_covariance_enabled"] is False
+
+
+@pytest.mark.parametrize(("half_space", "mirror_enabled"), [("upper", False), ("lower", False), (None, True)])
+def test_half_space_constraint_owns_a_planar_arrays_twin(
+    monkeypatch: pytest.MonkeyPatch, half_space: str | None, mirror_enabled: bool
+) -> None:
+    """A half-space-constrained planar node (D7) already picks the side; the solver adds no mirror then."""
+    from minimappr.core import cartesian_tdoa
+    from minimappr.core.localization import LocalizationEngine
+    from tests.helpers import synthesize_delayed_array_channels
+
+    offsets_m = ((0.018, 0.018, 0.0), (-0.018, 0.018, 0.0), (-0.018, -0.018, 0.0), (0.018, -0.018, 0.0), (0.0, 0.0, 0.0))
+    channels = synthesize_delayed_array_channels(
+        np.random.default_rng(7).standard_normal(4096), SAMPLE_RATE_HZ, source_position_m=(0.5, 0.3, 1.5), sensor_offsets_m=offsets_m
+    )
+    seen: list[bool] = []
+    real_solve = cartesian_tdoa.solve_cartesian_tdoa
+
+    def spy(**kwargs):
+        seen.append(kwargs["plane_mirror_covariance_enabled"])
+        return real_solve(**kwargs)
+
+    monkeypatch.setattr(cartesian_tdoa, "solve_cartesian_tdoa", spy)
+    LocalizationEngine(max_tau_s=0.02, interp_factor=4).localize(
+        sensor_positions={f"mic{i}": np.asarray(offset) for i, offset in enumerate(offsets_m)},
+        sensor_windows={f"mic{i}": channels[i] for i in range(len(offsets_m))},
+        sample_rate_hz=SAMPLE_RATE_HZ, temperature_c=20.0, humidity_fraction=0.5, half_space=half_space,
+    )
+    assert seen == [mirror_enabled]
+
+
+def test_single_node_cone_gets_no_term_from_a_volumetric_array_or_its_one_clock() -> None:
+    """Bearing fusion (default off) reads a single-node cone's lateral std from
+    the stored covariance; for one volumetric array both terms add nothing, so
+    its cone is as before. (A planar node with ``half_space: none`` is the one
+    case that states a wider cone: its elevation sign is open.)"""
+    tetra_m = [[0.0, 0.0, 0.0], [0.06, 0.0, 0.0], [0.03, 0.052, 0.0], [0.03, 0.017, 0.049]]
+    rows = [WeightedTdoaRow(sensor_a=a, sensor_b=b, weight=1.0) for a, b in itertools.combinations(range(4), 2)]
+    clock_term = clock_correlation_covariance_m2(
+        position_m=[30.0, 40.0, 10.0], sensor_positions_m=tetra_m, tdoa_rows=rows, additional_normal_matrix=None,
+        sound_speed_mps=SOUND_SPEED_MPS, reference_time_std_s=REFERENCE_TIME_STD_S,
+        measurement_time_std_s=REFERENCE_TIME_STD_S, clock_index_by_sensor=[0, 0, 0, 0], clock_offset_std_s=[NTP_OFFSET_STD_S],
+    )
+    assert clock_term is None
+    source_m = np.array([30.0, 40.0, 10.0])
+    mirror_term = plane_mirror_covariance_m2(
+        position_m=source_m,
+        sensor_positions_m=tetra_m,
+        relative_arrival_s=[float(np.linalg.norm(source_m - np.asarray(p))) / SOUND_SPEED_MPS for p in tetra_m],
+        measurement_time_std_s=REFERENCE_TIME_STD_S,
+        common_offsets=[CommonArrivalOffset((0, 1, 2, 3), NTP_OFFSET_STD_S), CommonArrivalOffset((0, 1, 2, 3), 3.0 / SOUND_SPEED_MPS)],
+        sound_speed_mps=SOUND_SPEED_MPS,
+    )
+    assert mirror_term is not None
+    assert np.max(np.abs(mirror_term)) < 1e-9

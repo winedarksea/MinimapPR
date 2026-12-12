@@ -419,6 +419,9 @@ class LocalizationEngine:
                 node_position_uncertainty=_node_position_uncertainty(
                     sensor_ids, sensor_node_ids, node_position_std_m
                 ),
+                # A half-space constraint (D7, below) picks the side: the twin it
+                # rules out must not widen the covariance as well.
+                plane_mirror_covariance_enabled=half_space not in ("upper", "lower"),
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc

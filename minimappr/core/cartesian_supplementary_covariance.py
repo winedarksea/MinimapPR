@@ -53,6 +53,7 @@ def cartesian_supplementary_covariance_m2(
             additional_normal_matrix=constraint_jacobian.T @ constraint_jacobian if len(constraint_jacobian) else None,
             sound_speed_mps=sound_speed_mps,
             reference_time_std_s=sample_time_std_s,
+            measurement_time_std_s=effective_time_std_s,
             uncertainty=clock_offset_uncertainty,
         )
         if clock_term_m2 is not None:
@@ -66,12 +67,8 @@ def cartesian_supplementary_covariance_m2(
             reference_tdoa_s=reference_tdoa_s,
             sound_speed_mps=sound_speed_mps,
             measurement_time_std_s=effective_time_std_s,
-            sensor_clock_offset_std_s=(
-                clock_offset_uncertainty.sensor_offset_std_s() if clock_offset_uncertainty is not None else {}
-            ),
-            sensor_position_std_m=(
-                node_position_uncertainty.sensor_position_std_m() if node_position_uncertainty is not None else {}
-            ),
+            clock_offset_uncertainty=clock_offset_uncertainty,
+            node_position_uncertainty=node_position_uncertainty,
         )
         if mirror_term_m2 is not None:
             total_m2 = mirror_term_m2 if total_m2 is None else total_m2 + mirror_term_m2

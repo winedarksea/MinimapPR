@@ -293,6 +293,9 @@ def _refine_bearing_with_cartesian_solver(
             far_field_initial_range_m=far_field_default_range_m,
             curvature_evidence_timing_floor_seconds=compact_array_guard.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
+            # The node-plane twin is owned by onset_height_resolution (SRP-scored,
+            # prior-gated, (sep/2)^2 when ambiguous); adding it here too would count it twice.
+            plane_mirror_covariance_enabled=False,
         )
     except (ValueError, np.linalg.LinAlgError):
         return None

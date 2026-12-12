@@ -22,6 +22,13 @@ variance the weight states (``sigma_ref^2 / w_r``), so a caller whose weights
 omit the clock gets the full ``G K G^T`` and the total stays positive
 semi-definite either way.
 
+Fit scale: the base covariance is ``sigma_eff^2 (J^T W J)^-1`` with
+``sigma_eff = max(weighted residual rms, sigma_ref)``, i.e. the whole stated
+error model inflated by ``(sigma_eff / sigma_ref)^2`` when the fit is worse
+than stated. The term is in that same unit (multiplied by the same factor),
+so the clock part it subtracts is exactly the part the base holds and the
+correlation it adds is inflated alike.
+
 Line-for-line mirror of Rust ``minimappr-core/src/tdoa_clock_correlation_covariance.rs``;
 ``tests/fixtures/clock_correlation_covariance_parity_cases.json`` pins the two.
 """
@@ -71,14 +78,6 @@ class SensorClockOffsetUncertainty:
             return None
         return cls(sensor_clock_ids=dict(sensor_node_ids), clock_offset_std_s=clock_offset_std_s)
 
-    def sensor_offset_std_s(self) -> dict[str, float]:
-        """Each sensor's clock 1-sigma (its clock's); unstated sensors are absent."""
-        return {
-            sensor_id: float(self.clock_offset_std_s[clock_id])
-            for sensor_id, clock_id in self.sensor_clock_ids.items()
-            if clock_id in self.clock_offset_std_s
-        }
-
 
 def clock_correlation_covariance_m2(
     *,
@@ -88,6 +87,7 @@ def clock_correlation_covariance_m2(
     additional_normal_matrix: np.ndarray | None,
     sound_speed_mps: float,
     reference_time_std_s: float,
+    measurement_time_std_s: float,
     clock_index_by_sensor: Sequence[int],
     clock_offset_std_s: Sequence[float],
 ) -> np.ndarray | None:
@@ -95,10 +95,12 @@ def clock_correlation_covariance_m2(
 
     ``None`` when no row spans two clocks with a stated offset, or the geometry
     cannot be inverted. ``reference_time_std_s`` is the solver's timing unit
-    the weights are relative to (one interpolated sample).
+    the weights are relative to (one interpolated sample);
+    ``measurement_time_std_s`` the fit-scaled std the base covariance uses
+    (``effective_time_std_s``).
     ``additional_normal_matrix`` is ``J^T J`` of the solve's non-TDOA rows.
     """
-    if not sound_speed_mps > 0.0 or not reference_time_std_s > 0.0:
+    if not sound_speed_mps > 0.0 or not reference_time_std_s > 0.0 or not measurement_time_std_s > 0.0:
         return None
     clock_count = len(clock_offset_std_s)
     stds = np.asarray(clock_offset_std_s, dtype=np.float64)
@@ -146,7 +148,8 @@ def clock_correlation_covariance_m2(
     # Weighted variance the independent reading already counts for row r.
     counted_variance = weights * np.minimum(pair_clock_variance_s2, reference_time_std_s**2 / np.maximum(weights, np.finfo(float).tiny))
     counted_term = (row_sensitivity * counted_variance[:, None]).T @ row_sensitivity
-    covariance_m2 = full_term - counted_term
+    fit_scale = (measurement_time_std_s / reference_time_std_s) ** 2
+    covariance_m2 = fit_scale * (full_term - counted_term)
     covariance_m2 = 0.5 * (covariance_m2 + covariance_m2.T)
     return covariance_m2 if np.all(np.isfinite(covariance_m2)) else None
 
@@ -159,6 +162,7 @@ def pair_measurement_clock_correlation_covariance_m2(
     additional_normal_matrix: np.ndarray | None,
     sound_speed_mps: float,
     reference_time_std_s: float,
+    measurement_time_std_s: float,
     uncertainty: SensorClockOffsetUncertainty,
 ) -> np.ndarray | None:
     """The term for a solve over ``PairTdoaMeasurement`` rows (``core/cartesian_tdoa.py``)."""
@@ -186,6 +190,7 @@ def pair_measurement_clock_correlation_covariance_m2(
         additional_normal_matrix=additional_normal_matrix,
         sound_speed_mps=sound_speed_mps,
         reference_time_std_s=reference_time_std_s,
+        measurement_time_std_s=measurement_time_std_s,
         clock_index_by_sensor=clock_index_by_sensor,
         clock_offset_std_s=[float(uncertainty.clock_offset_std_s[clock_id]) for clock_id in clock_ids],
     )
