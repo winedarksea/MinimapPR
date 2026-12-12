@@ -52,6 +52,8 @@ def make_onset_stage_fake_fusion(
             localization_cross_node_pairs_untrusted_clock_excluded_count=0,
             localization_pairs_coverage_excluded_count=0,
             localization_sensors_coverage_excluded_count=0,
+            onset_clustering_frames_coverage_excluded_count=0,
+            onset_clustering_pairs_coverage_downweighted_count=0,
         ),
         _record_silent_drop=lambda **kwargs: recorded_drops.append(kwargs["reason"]),
         **extra_attributes,

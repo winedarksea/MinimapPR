@@ -157,7 +157,10 @@ async def test_stage_reads_coverage_with_the_window_and_counts_what_it_removed(m
 
     def record_solve(**kwargs):
         received.update(kwargs)
-        counts = OnsetCoverageCounts(pairs_coverage_excluded=3, sensors_coverage_excluded=1)
+        counts = OnsetCoverageCounts(
+            pairs_coverage_excluded=3, sensors_coverage_excluded=1, frames_coverage_excluded=2,
+            pairs_coverage_downweighted=4,
+        )
         return OnsetClusteringResult((), 0, 0, {}, 0, counts)
 
     monkeypatch.setattr(stage_module, "localize_onset_clusters", record_solve)
@@ -180,3 +183,5 @@ async def test_stage_reads_coverage_with_the_window_and_counts_what_it_removed(m
     assert received["pair_coverage_config"] is fusion.localization_config
     assert fusion._metrics.localization_pairs_coverage_excluded_count == 3
     assert fusion._metrics.localization_sensors_coverage_excluded_count == 1
+    assert fusion._metrics.onset_clustering_frames_coverage_excluded_count == 2
+    assert fusion._metrics.onset_clustering_pairs_coverage_downweighted_count == 4

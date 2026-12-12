@@ -202,6 +202,8 @@ class OnsetSrpLocalizationStage:
         metrics = fusion._metrics
         metrics.localization_pairs_coverage_excluded_count += result.coverage_counts.pairs_coverage_excluded
         metrics.localization_sensors_coverage_excluded_count += result.coverage_counts.sensors_coverage_excluded
+        metrics.onset_clustering_frames_coverage_excluded_count += result.coverage_counts.frames_coverage_excluded
+        metrics.onset_clustering_pairs_coverage_downweighted_count += result.coverage_counts.pairs_coverage_downweighted
         metrics.onset_clustering_window_count += 1
         metrics.localization_cross_node_pairs_untrusted_clock_excluded_count += (
             result.cross_node_pairs_untrusted_clock_excluded

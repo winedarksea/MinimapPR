@@ -298,6 +298,8 @@ class DetectionAssembler:
         source_observation_ids: list[str],
         sample_rate_hz: int,
         audio_quality: dict[str, Any] | None = None,
+        # Gap-concealed copy of ``classification_signal`` for the snippet (None: store it as classified).
+        listening_signal=None,
         existing_detection: dict[str, Any] | None = None,
         persist_mode: str = "insert",
         # Field Mode S-fixes tracking: entity rows carry the track's fused position.
@@ -513,7 +515,7 @@ class DetectionAssembler:
             or classifier_audio_retention_seconds > 0
         )
         if keeps_audio and retention_tier not in {"ephemeral", "experiment"}:
-            snippet_signal = classification_signal
+            snippet_signal = classification_signal if listening_signal is None else listening_signal
             if isinstance(audio_quality, dict):
                 missing_ratio = float(audio_quality.get("missing_ratio") or 0.0)
                 if missing_ratio > 0.05:
