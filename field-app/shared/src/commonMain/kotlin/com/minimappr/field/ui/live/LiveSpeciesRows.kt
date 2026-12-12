@@ -15,6 +15,8 @@ private const val NANOSECONDS_PER_SECOND = 1e9
 /** One species heard in the session (the species cards and the notification's newest line build on it). */
 data class SpeciesRow(
     val labelId: UInt?,
+    /** The newest call's id: what the card falls back to when the scene drew nothing for this species. */
+    val newestCallId: ULong,
     val commonName: String,
     /**
      * Best window score of the newest call only: a faint newest call can read
@@ -53,6 +55,21 @@ data class SpeciesRow(
 private fun FieldPictureCall.sessionTimeNs(earliestWindowStartNsByCallId: Map<ULong, Long>): Long? =
     onsetSessionTimeNs ?: earliestWindowStartNsByCallId[callId]
 
+private fun FieldSessionPicture.earliestWindowStartNsByCallId(): Map<ULong, Long> = recentDetections
+    .mapNotNull { detection -> detection.callId?.let { callId -> detection.sessionTimeNs?.let { callId to it } } }
+    .groupBy({ it.first }, { it.second })
+    .mapValues { (_, windowStartsNs) -> windowStartsNs.min() }
+
+/** Every call's session time (see [sessionTimeNs]), by call id; absent when unknown. */
+internal fun FieldSessionPicture.callSessionTimesNs(): Map<ULong, Long> {
+    val earliestWindowStartNsByCallId = earliestWindowStartNsByCallId()
+    return calls.mapNotNull { call -> call.sessionTimeNs(earliestWindowStartNsByCallId)?.let { call.callId to it } }.toMap()
+}
+
+/** Picture time minus [eventSessionTimeNs], seconds; null when either is unknown. */
+internal fun FieldSessionPicture.ageSecondsOf(eventSessionTimeNs: Long?): Double? =
+    sessionTimeNs?.let { now -> eventSessionTimeNs?.let { (now - it) / NANOSECONDS_PER_SECOND } }
+
 /**
  * Species rows (birds and other sounds alike), newest first, built from the
  * host's calls: a call counts once however many overlapping windows or
@@ -69,10 +86,7 @@ fun FieldSessionPicture.speciesRows(
 ): List<SpeciesRow> {
     val matchWindowNs = (configuration.bearingToDetectionMatchWindowSeconds * NANOSECONDS_PER_SECOND).toLong()
     val bearingsByCallId = coupleBearings.associateBy { it.callId }
-    val earliestWindowStartNsByCallId = recentDetections
-        .mapNotNull { detection -> detection.callId?.let { callId -> detection.sessionTimeNs?.let { callId to it } } }
-        .groupBy({ it.first }, { it.second })
-        .mapValues { (_, windowStartsNs) -> windowStartsNs.min() }
+    val earliestWindowStartNsByCallId = earliestWindowStartNsByCallId()
     return calls.withIndex()
         .groupBy { it.value.labelId }
         .map { (labelId, indexedCalls) ->
@@ -87,6 +101,7 @@ fun FieldSessionPicture.speciesRows(
             val heardByNodeIds = indexedCalls.flatMap { it.value.heardByNodeIds }.distinct().sorted()
             newestIndexed.index to SpeciesRow(
                 labelId = labelId,
+                newestCallId = newest.callId,
                 commonName = names.commonNameOrId(labelId),
                 latestScore = newest.bestScore,
                 bestScore = indexedCalls.mapNotNull { it.value.bestScore }.maxOrNull(),
@@ -94,7 +109,7 @@ fun FieldSessionPicture.speciesRows(
                 heardByNodeIds = heardByNodeIds,
                 heardBy = heardByNodeIds.map(::phoneName),
                 newestCallHeardByNodeIds = newest.heardByNodeIds.distinct().sorted(),
-                ageSeconds = sessionTimeNs?.let { now -> newestNs?.let { (now - it) / NANOSECONDS_PER_SECOND } },
+                ageSeconds = ageSecondsOf(newestNs),
                 bearingText = bearing?.let { coupleBearingText(it, configuration) },
                 shortBearingText = bearing?.let { shortCoupleBearingText(it, configuration) },
                 newestCallSessionTimeNs = newestNs,

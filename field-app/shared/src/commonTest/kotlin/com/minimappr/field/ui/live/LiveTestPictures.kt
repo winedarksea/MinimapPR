@@ -80,10 +80,11 @@ internal object LiveTestPictures {
         callId: ULong = 1u,
         nodeA: UInt = selfId,
         nodeB: UInt = partnerId,
+        birdEntityId: ULong? = 7u,
     ) = FieldPictureCoupleBearing(
         callId = callId, islandId = 1u, nodeA = nodeA, nodeB = nodeB, tdoaS = 0.003, tdoaSigmaS = 0.0001, baselineM = 1.5,
         baselineSigmaM = 0.02, coneAngleRad = thetaRad, coneSigmaRad = sigmaRad, nearerNode = nearer, labelId = label, score = 0.8f,
-        birdEntityId = 7u, contributingOnsetFrames = 4u, centreReferenceS = 1.0, centreSessionTimeNs = centreNs,
+        birdEntityId = birdEntityId, contributingOnsetFrames = 4u, centreReferenceS = 1.0, centreSessionTimeNs = centreNs,
         callOnsetSessionTimeNs = centreNs, firstDetectedOnsetOffsetS = 0.26,
         hyperbolaPoints = listOf(FieldCouplePoint(1.0, 1.0), FieldCouplePoint(3.0, 4.0)), eventLogSequence = 3u,
     )
@@ -124,10 +125,11 @@ internal object LiveTestPictures {
         bearingSigmaRad: Double? = null,
         relativeSigmaM: Double? = null,
         contourRadiusM: Double? = null,
+        lastHeardSessionNs: Long? = null,
     ) = FieldPictureEntity(
         birdEntityId = id, state = if (east != null) FieldEntityState.PINPOINTED else FieldEntityState.DIRECTION_KNOWN, islandId = 1u,
         eastM = east, northM = north, upM = null, bearingFromNodeId = bearingFrom, bearingAzimuthRad = azimuthRad, bearingSigmaRad = bearingSigmaRad,
-        species = listOf(FieldSpeciesScore(label, 0.7f)), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = null, eventLogSequence = 4u,
+        species = listOf(FieldSpeciesScore(label, 0.7f)), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = lastHeardSessionNs, eventLogSequence = 4u,
         horizontalPositionUncertaintyM = contourRadiusM, relativeHorizontalSigmaM = relativeSigmaM,
     )
 
@@ -172,6 +174,9 @@ internal object LiveTestPictures {
         sync: FieldSyncStatus? = null,
         uncertainty: LiveEntityPositionUncertaintyReader = LiveEntityPositionUncertaintyReader.FROM_PICTURE,
     ): LiveSceneModel = picture.liveSceneModel(
-        LiveSceneInputs(sync, names, liveViewConfiguration, screenConfiguration, uncertainty, picture.speciesRows(names, liveViewConfiguration)),
+        LiveSceneInputs(sync, names, liveViewConfiguration, screenConfiguration, uncertainty),
     )
+
+    fun cardsOf(picture: FieldSessionPicture, scene: LiveSceneModel): List<LiveSpeciesCard> =
+        picture.liveSpeciesCards(picture.speciesRows(names, liveViewConfiguration), scene, liveViewConfiguration)
 }

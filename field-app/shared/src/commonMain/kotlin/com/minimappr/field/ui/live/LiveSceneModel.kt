@@ -21,8 +21,23 @@ enum class LiveSceneFrameKind {
     SOLVED_LAYOUT,
 }
 
-/** One species / sound across the list and the scene; a null label is an unnamed sound. */
+/**
+ * One species / sound: groups the list and drives tap-to-highlight. Never a
+ * shape's identity: two robins are two shapes with the same key.
+ */
 data class LiveSoundKey(val labelId: UInt?)
+
+/**
+ * What one drawn shape stands for: a tracked bird (host entity id), or a
+ * single call no tracked bird is drawn for. Shapes are joined to the list by
+ * this, never by species label, so a second robin cannot borrow the first
+ * robin's position.
+ */
+sealed interface LiveShapeId {
+    data class BirdEntity(val birdEntityId: ULong) : LiveShapeId
+
+    data class Call(val callId: ULong) : LiveShapeId
+}
 
 data class LiveScenePhone(
     val nodeId: UInt,
@@ -33,12 +48,16 @@ data class LiveScenePhone(
     val horizontalUncertaintyMeters: Double?,
 )
 
-/** A located sound that passed the uncertainty gate. */
+/** A tracked bird whose relative 1σ passed the position gate. */
 data class LiveScenePosition(
+    val shapeId: LiveShapeId.BirdEntity,
     val soundKey: LiveSoundKey,
     val label: String,
     val position: LiveScenePoint,
-    val horizontalUncertaintyMeters: Double,
+    /** Relative 1σ radius in the island frame (no GNSS anchor error): the gated quantity and the drawn circle. */
+    val relativeHorizontalSigmaMeters: Double,
+    /** Picture time minus this bird's last call; null without session times. */
+    val lastHeardAgeSeconds: Double?,
     /** 0 = most recently heard. */
     val ageRank: Int,
 )
@@ -50,6 +69,8 @@ data class LiveScenePosition(
  * pair-specific path: mirroring is just a second ray.
  */
 data class LiveSceneDirection(
+    /** A bird's one-phone fan, or one call's pair bearing. */
+    val shapeId: LiveShapeId,
     val soundKey: LiveSoundKey,
     /** Species label beside the rays; only the newest direction carries one. */
     val label: String?,
@@ -61,14 +82,25 @@ data class LiveSceneDirection(
     val sigmaRad: Double?,
     /** σ too large (or unknown) to mean a sector: drawn as a thin dashed ray, no wedge. */
     val isUnclear: Boolean,
+    /** Picture time minus the bird's last call (fan) or this call (pair); null without session times. */
+    val lastHeardAgeSeconds: Double?,
     /** 0 = newest; older ones fade. */
     val ageRank: Int,
     /** Near-field curves (hyperbola branches), one per ray, in scene metres; empty when far field. */
     val nearFieldCurves: List<List<LiveScenePoint>>,
 )
 
-/** A sound heard by a phone with no direction or position: a soft ring around that phone. */
-data class LiveSceneHeardNearby(val soundKey: LiveSoundKey, val nodeId: UInt, val ageRank: Int)
+/**
+ * A recent call with no direction or position drawn for it or its bird: a
+ * soft ring around one phone that heard it (one entry per phone, same [shapeId]).
+ */
+data class LiveSceneHeardNearby(
+    val shapeId: LiveShapeId.Call,
+    val soundKey: LiveSoundKey,
+    val nodeId: UInt,
+    val lastHeardAgeSeconds: Double?,
+    val ageRank: Int,
+)
 
 /**
  * Everything the scene shows, in metres, independent of how it is drawn
@@ -86,6 +118,13 @@ data class LiveSceneModel(
     val viewHalfExtentMeters: Double,
     /** A 1/2/5 × 10^k length for the scale bar. */
     val scaleBarMeters: Double,
+    /**
+     * A solved layout whose handedness is not settled (island not
+     * `mirrorResolved`): the whole scene may be the mirror image of the real
+     * one. Surfaced as a scene hint rather than drawing both candidates,
+     * which would double every shape.
+     */
+    val layoutMayBeMirrored: Boolean,
 ) {
     /** Phones synced into one frame with this phone (1 = alone). */
     val syncedPhoneCount: Int get() = phones.size

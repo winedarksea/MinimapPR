@@ -1,0 +1,100 @@
+package com.minimappr.field.ui.live
+
+import com.minimappr.field.ffi.FieldPictureCall
+import com.minimappr.field.ffi.FieldPictureEntity
+import com.minimappr.field.ffi.FieldPictureIsland
+import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
+import com.minimappr.field.ui.live.LiveTestPictures.call
+import com.minimappr.field.ui.live.LiveTestPictures.cardsOf
+import com.minimappr.field.ui.live.LiveTestPictures.entity
+import com.minimappr.field.ui.live.LiveTestPictures.island
+import com.minimappr.field.ui.live.LiveTestPictures.node
+import com.minimappr.field.ui.live.LiveTestPictures.partnerId
+import com.minimappr.field.ui.live.LiveTestPictures.picture
+import com.minimappr.field.ui.live.LiveTestPictures.robinId
+import com.minimappr.field.ui.live.LiveTestPictures.sceneOf
+import com.minimappr.field.ui.live.LiveTestPictures.selfId
+import com.minimappr.field.ui.live.LiveTestPictures.thirdId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Shapes keyed by bird entity and call (never by species), the relative-1σ position gate, and the mirror hint. */
+class LiveSceneIdentityTest {
+    private fun triangle(entities: List<FieldPictureEntity>, calls: List<FieldPictureCall> = emptyList(), islands: List<FieldPictureIsland> = listOf(island())) =
+        picture(
+            emptyList(), emptyList(), calls,
+            nodes = listOf(node(selfId, true, 1.0, 1.0), node(partnerId, false, 1.0, 3.0), node(thirdId, false, 2.0, 2.0)),
+            entities = entities,
+            islands = islands,
+        )
+
+    /**
+     * The reviewer's case: robin 1 pinned, robin 2 with only a bearing fan,
+     * and a third recent robin call no bird was tracked for. Three shapes,
+     * one species card listing all three, each with its own time.
+     */
+    @Test
+    fun threeRobinsAreThreeShapesAndOneCardListsThemAll() {
+        val pinned = entity(1u, east = 2.0, north = 3.0, lastHeardS = 3.0, relativeSigmaM = 0.8, lastHeardSessionNs = 90 * SECOND_NS)
+        val bearingOnly = entity(
+            2u, east = null, north = null, lastHeardS = 2.0, bearingFrom = selfId, azimuthRad = 0.0, bearingSigmaRad = 0.1,
+            lastHeardSessionNs = 80 * SECOND_NS,
+        )
+        val calls = listOf(
+            call(1u, 80 * SECOND_NS, 0.7f, listOf(selfId), birdEntityIds = listOf(2u)),
+            call(2u, 90 * SECOND_NS, 0.8f, listOf(selfId, partnerId), birdEntityIds = listOf(1u)),
+            call(3u, 97 * SECOND_NS, 0.6f, listOf(thirdId)),
+        )
+        val p = triangle(listOf(pinned, bearingOnly), calls)
+        val scene = sceneOf(p)
+
+        assertEquals(listOf<LiveShapeId>(LiveShapeId.BirdEntity(1u)), scene.positions.map { it.shapeId })
+        assertEquals(listOf<LiveShapeId>(LiveShapeId.BirdEntity(2u)), scene.directions.map { it.shapeId })
+        assertEquals(listOf(LiveShapeId.Call(3u)), scene.heardNearby.map { it.shapeId }.distinct())
+        assertEquals(listOf(thirdId), scene.heardNearby.map { it.nodeId }, "the unlocated call rings the phone that heard it, not the pinned robin's phones")
+        val robinKey = LiveSoundKey(robinId)
+        assertTrue((scene.positions.map { it.soundKey } + scene.directions.map { it.soundKey } + scene.heardNearby.map { it.soundKey }).all { it == robinKey })
+
+        val robinCard = cardsOf(p, scene).single()
+        assertEquals(robinKey, robinCard.soundKey, "tapping the card highlights every robin shape")
+        assertEquals(3, robinCard.callCount)
+        assertEquals(
+            listOf(LiveShapeId.Call(3u), LiveShapeId.BirdEntity(1u), LiveShapeId.BirdEntity(2u)),
+            robinCard.locations.map { it.shapeId },
+            "newest first",
+        )
+        assertEquals(listOf(3.0, 10.0, 20.0), robinCard.locations.map { it.lastHeardAgeSeconds })
+        val (unlocated, pinnedLine, fanLine) = robinCard.locations.map { it.text() }
+        assertEquals("heard near Pixel 3a · 3 s ago", unlocated)
+        assertTrue(pinnedLine.startsWith("about ") && pinnedLine.contains("(±0.8 m)") && pinnedLine.endsWith("· 10 s ago"), pinnedLine)
+        assertEquals("direction from this phone (±6°) · 20 s ago", fanLine)
+    }
+
+    @Test
+    fun aContourRadiusAloneDoesNotPinAPosition() {
+        // 2.465σ contour radius (with anchor error) well under the 1σ limit, but no relative σ: not pinned.
+        val limitM = LiveTestPictures.screenConfiguration.positionMaximumRelativeHorizontalOneSigmaRadiusMeters
+        val contourOnly = entity(1u, east = 2.0, north = 3.0, contourRadiusM = limitM / 4)
+        assertTrue(sceneOf(triangle(listOf(contourOnly))).positions.isEmpty())
+        // A large contour (GNSS anchor error) does not hide a tight relative fix.
+        val tightRelative = entity(1u, east = 2.0, north = 3.0, contourRadiusM = limitM * 10, relativeSigmaM = limitM / 2)
+        assertEquals(limitM / 2, sceneOf(triangle(listOf(tightRelative))).positions.single().relativeHorizontalSigmaMeters)
+        val looseRelative = entity(1u, east = 2.0, north = 3.0, relativeSigmaM = limitM * 1.5)
+        assertTrue(sceneOf(triangle(listOf(looseRelative))).positions.isEmpty())
+    }
+
+    @Test
+    fun anUnresolvedMirrorIsSurfacedOnASolvedLayout() {
+        val unresolved = sceneOf(triangle(emptyList(), islands = listOf(island(mirrorResolved = false))))
+        assertTrue(unresolved.layoutMayBeMirrored)
+        assertTrue(LAYOUT_MAY_BE_MIRRORED_HINT in liveSceneHints(unresolved))
+
+        val resolved = sceneOf(triangle(emptyList()))
+        assertFalse(resolved.layoutMayBeMirrored)
+        assertFalse(LAYOUT_MAY_BE_MIRRORED_HINT in liveSceneHints(resolved))
+        assertFalse(sceneOf(triangle(emptyList(), islands = listOf(island(mirrorResolved = false, chiralityLocked = true)))).layoutMayBeMirrored)
+        assertTrue(sceneOf(triangle(emptyList(), islands = emptyList())).layoutMayBeMirrored, "an island the picture does not describe is not known to be settled")
+    }
+}

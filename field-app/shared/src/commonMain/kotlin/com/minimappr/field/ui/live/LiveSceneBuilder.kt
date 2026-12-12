@@ -17,17 +17,15 @@ data class LiveSceneInputs(
     val liveViewConfiguration: FieldLiveViewConfiguration,
     val screenConfiguration: LiveScreenConfiguration,
     val entityPositionUncertainty: LiveEntityPositionUncertaintyReader,
-    /** [speciesRows] of the same picture (newest first): what "heard nearby" rings are drawn for. */
-    val speciesRows: List<SpeciesRow>,
 )
 
 /**
  * The picture as a metres-only scene. Adapts to how many phones are synced
  * into one frame (1: heard nearby, 2: mirrored directions, 3+: positions)
- * with no mode to choose: each sound is drawn as the best thing the
- * picture supports. A located entity becomes a position only under the
- * uncertainty limit; otherwise its bearing fan, otherwise the pair
- * directions of its calls, otherwise a "heard nearby" ring.
+ * with no mode to choose. Every shape is one tracked bird or one call
+ * (never a species): a bird is a position when its relative 1σ passes the
+ * gate, else its bearing fan; a call whose bird is not drawn is its pair
+ * bearing, else a "heard nearby" ring.
  */
 fun FieldSessionPicture.liveSceneModel(inputs: LiveSceneInputs): LiveSceneModel {
     val frame = resolveLiveSceneFrame(inputs.sync)
@@ -36,19 +34,26 @@ fun FieldSessionPicture.liveSceneModel(inputs: LiveSceneInputs): LiveSceneModel 
         .sortedByDescending { it.lastHeardReferenceS }
         .take(inputs.screenConfiguration.sceneMaximumEntityCount)
     val positions = gatedPositions(islandEntities, frame, inputs)
-    val positionedKeys = positions.map { it.soundKey }.toSet()
-    val directions = entityDirections(islandEntities.filter { it.soundKey() !in positionedKeys }, frame, inputs) +
-        pairDirections(frame, positionedKeys, inputs)
-    val heardNearby = heardNearbyRings(frame, positionedKeys + directions.map { it.soundKey }, inputs)
+    val positionedEntityIds = positions.map { it.shapeId.birdEntityId }.toSet()
+    val fans = entityDirections(islandEntities.filter { it.birdEntityId !in positionedEntityIds }, frame, inputs)
+    val entityIdsWithOwnShape = positionedEntityIds + fans.mapNotNull { (it.shapeId as? LiveShapeId.BirdEntity)?.birdEntityId }
+    val pairs = pairDirections(frame, entityIdsWithOwnShape, inputs)
+    val heardNearby = heardNearbyRings(frame, entityIdsWithOwnShape + pairs.mapNotNull { it.second }, pairs.map { it.first.shapeId }.toSet(), inputs)
     val fit = fitLiveSceneView(frame.phones, positions, inputs.liveViewConfiguration, inputs.screenConfiguration)
-    return LiveSceneModel(frame.kind, frame.phones, positions, directions, heardNearby, fit.center, fit.halfExtentMeters, fit.scaleBarMeters)
+    return LiveSceneModel(
+        frame.kind, frame.phones, positions, fans + pairs.map { it.first }, heardNearby, fit.center, fit.halfExtentMeters, fit.scaleBarMeters,
+        layoutMayBeMirrored = frame.kind == LiveSceneFrameKind.SOLVED_LAYOUT && layoutMayBeMirrored(frame.layoutIslandId),
+    )
 }
 
 /** Before the first picture: this phone alone (its node id is not known yet). */
 fun thisPhoneOnlyLiveScene(liveViewConfiguration: FieldLiveViewConfiguration, screenConfiguration: LiveScreenConfiguration): LiveSceneModel {
     val phones = listOf(LiveScenePhone(nodeId = 0u, displayName = "this phone", isSelf = true, LiveScenePoint(0.0, 0.0), horizontalUncertaintyMeters = null))
     val fit = fitLiveSceneView(phones, emptyList(), liveViewConfiguration, screenConfiguration)
-    return LiveSceneModel(LiveSceneFrameKind.SINGLE_PHONE, phones, emptyList(), emptyList(), emptyList(), fit.center, fit.halfExtentMeters, fit.scaleBarMeters)
+    return LiveSceneModel(
+        LiveSceneFrameKind.SINGLE_PHONE, phones, emptyList(), emptyList(), emptyList(), fit.center, fit.halfExtentMeters, fit.scaleBarMeters,
+        layoutMayBeMirrored = false,
+    )
 }
 
 private fun FieldPictureEntity.soundKey(): LiveSoundKey = LiveSoundKey(species.firstOrNull()?.labelId)
@@ -56,26 +61,35 @@ private fun FieldPictureEntity.soundKey(): LiveSoundKey = LiveSoundKey(species.f
 private fun LiveSceneInputs.shortLabel(labelId: UInt?): String =
     names.commonNameOrId(labelId).truncatedWithEllipsis(liveViewConfiguration.plotNewestBearingLabelMaximumCharacters)
 
-/** The gate: a known uncertainty at or under the limit. Unknown fails closed. */
-private fun gatedPositions(islandEntities: List<FieldPictureEntity>, frame: LiveSceneFrame, inputs: LiveSceneInputs): List<LiveScenePosition> {
+/** The gate: a known relative 1σ at or under the 1σ limit. Unknown fails closed. */
+private fun FieldSessionPicture.gatedPositions(islandEntities: List<FieldPictureEntity>, frame: LiveSceneFrame, inputs: LiveSceneInputs): List<LiveScenePosition> {
     val transform = frame.enuToScene ?: return emptyList()
-    val limitM = inputs.screenConfiguration.positionMaximumHorizontalUncertaintyMeters
+    val limitM = inputs.screenConfiguration.positionMaximumRelativeHorizontalOneSigmaRadiusMeters
     return islandEntities.mapNotNull { entity ->
         val east = entity.eastM ?: return@mapNotNull null
         val north = entity.northM ?: return@mapNotNull null
-        val uncertaintyM = inputs.entityPositionUncertainty.horizontalPositionUncertaintyMeters(entity) ?: return@mapNotNull null
-        if (uncertaintyM > limitM) return@mapNotNull null
-        LiveScenePosition(entity.soundKey(), inputs.shortLabel(entity.species.firstOrNull()?.labelId), transform.point(east, north), uncertaintyM, ageRank = 0)
+        val sigmaM = inputs.entityPositionUncertainty.relativeHorizontalSigmaMeters(entity) ?: return@mapNotNull null
+        if (sigmaM > limitM) return@mapNotNull null
+        LiveScenePosition(
+            shapeId = LiveShapeId.BirdEntity(entity.birdEntityId),
+            soundKey = entity.soundKey(),
+            label = inputs.shortLabel(entity.species.firstOrNull()?.labelId),
+            position = transform.point(east, north),
+            relativeHorizontalSigmaMeters = sigmaM,
+            lastHeardAgeSeconds = ageSecondsOf(entity.lastHeardSessionTimeNs),
+            ageRank = 0,
+        )
     }.mapIndexed { rank, position -> position.copy(ageRank = rank) }
 }
 
 /** One-ray fans from the phone that measured them (solved layouts only). */
-private fun entityDirections(entities: List<FieldPictureEntity>, frame: LiveSceneFrame, inputs: LiveSceneInputs): List<LiveSceneDirection> {
+private fun FieldSessionPicture.entityDirections(entities: List<FieldPictureEntity>, frame: LiveSceneFrame, inputs: LiveSceneInputs): List<LiveSceneDirection> {
     val transform = frame.enuToScene ?: return emptyList()
     return entities.mapNotNull { entity ->
         val fromPhone = entity.bearingFromNodeId?.let(frame::phone) ?: return@mapNotNull null
         val azimuth = entity.bearingAzimuthRad ?: return@mapNotNull null
         LiveSceneDirection(
+            shapeId = LiveShapeId.BirdEntity(entity.birdEntityId),
             soundKey = entity.soundKey(),
             label = null,
             apex = fromPhone.position,
@@ -83,6 +97,7 @@ private fun entityDirections(entities: List<FieldPictureEntity>, frame: LiveScen
             rayAnglesRad = listOf(transform.sceneAngleOfAzimuth(azimuth)),
             sigmaRad = entity.bearingSigmaRad,
             isUnclear = isDirectionSigmaUnclear(entity.bearingSigmaRad, inputs.liveViewConfiguration),
+            lastHeardAgeSeconds = ageSecondsOf(entity.lastHeardSessionTimeNs),
             ageRank = 0,
             nearFieldCurves = emptyList(),
         )
@@ -93,17 +108,22 @@ private fun entityDirections(entities: List<FieldPictureEntity>, frame: LiveScen
 
 /**
  * The newest few couple bearings between two placed phones, as two rays
- * mirrored about their line. The host emits at most one per call, so there
- * is no client-side merging. Sounds already drawn as positions are skipped.
+ * mirrored about their line, each paired with the bird it fed (if any). The
+ * host emits at most one per call, so there is no client-side merging. A
+ * bearing whose bird already has its own position or fan is skipped.
  */
-private fun FieldSessionPicture.pairDirections(frame: LiveSceneFrame, positionedKeys: Set<LiveSoundKey>, inputs: LiveSceneInputs): List<LiveSceneDirection> =
+private fun FieldSessionPicture.pairDirections(
+    frame: LiveSceneFrame,
+    entityIdsWithOwnShape: Set<ULong>,
+    inputs: LiveSceneInputs,
+): List<Pair<LiveSceneDirection, ULong?>> =
     coupleBearings
-        .filter { frame.phone(it.nodeA) != null && frame.phone(it.nodeB) != null && LiveSoundKey(it.labelId) !in positionedKeys }
+        .filter { frame.phone(it.nodeA) != null && frame.phone(it.nodeB) != null && it.birdEntityId?.let(entityIdsWithOwnShape::contains) != true }
         .takeLast(inputs.liveViewConfiguration.plotMaximumCoupleBearingCount)
         .asReversed()
-        .mapIndexedNotNull { rank, bearing -> mirroredPairDirection(bearing, frame, rank, inputs) }
+        .mapIndexedNotNull { rank, bearing -> mirroredPairDirection(bearing, frame, rank, inputs)?.let { it to bearing.birdEntityId } }
 
-private fun mirroredPairDirection(bearing: FieldPictureCoupleBearing, frame: LiveSceneFrame, rank: Int, inputs: LiveSceneInputs): LiveSceneDirection? {
+private fun FieldSessionPicture.mirroredPairDirection(bearing: FieldPictureCoupleBearing, frame: LiveSceneFrame, rank: Int, inputs: LiveSceneInputs): LiveSceneDirection? {
     val phoneA = frame.phone(bearing.nodeA)?.position ?: return null
     val phoneB = frame.phone(bearing.nodeB)?.position ?: return null
     val lengthM = hypot(phoneB.xM - phoneA.xM, phoneB.yM - phoneA.yM)
@@ -121,6 +141,7 @@ private fun mirroredPairDirection(bearing: FieldPictureCoupleBearing, frame: Liv
         listOf(1.0, -1.0).map { ySign -> bearing.hyperbolaPoints.map { coupleToScene(it.xM, ySign * it.yM) } }
     }
     return LiveSceneDirection(
+        shapeId = LiveShapeId.Call(bearing.callId),
         soundKey = LiveSoundKey(bearing.labelId),
         label = if (rank == 0 && bearing.labelId != null) inputs.shortLabel(bearing.labelId) else null,
         apex = apex,
@@ -128,19 +149,34 @@ private fun mirroredPairDirection(bearing: FieldPictureCoupleBearing, frame: Liv
         rayAnglesRad = listOf(axisAngle + bearing.coneAngleRad, axisAngle - bearing.coneAngleRad),
         sigmaRad = bearing.coneSigmaRad,
         isUnclear = isUnclear,
+        lastHeardAgeSeconds = ageSecondsOf(bearing.callOnsetSessionTimeNs ?: bearing.centreSessionTimeNs),
         ageRank = rank,
         nearFieldCurves = curves,
     )
 }
 
-/** Newest sounds with nothing better to show: a ring around each placed phone that heard their newest call. */
-private fun heardNearbyRings(frame: LiveSceneFrame, drawnKeys: Set<LiveSoundKey>, inputs: LiveSceneInputs): List<LiveSceneHeardNearby> =
-    inputs.speciesRows
-        .filter { LiveSoundKey(it.labelId) !in drawnKeys }
+/**
+ * Newest calls with nothing better drawn for them or their bird: a ring
+ * around each placed phone that heard them. One ring set per undrawn bird
+ * (its newest call); every call with no bird gets its own.
+ */
+private fun FieldSessionPicture.heardNearbyRings(
+    frame: LiveSceneFrame,
+    drawnEntityIds: Set<ULong>,
+    drawnShapeIds: Set<LiveShapeId>,
+    inputs: LiveSceneInputs,
+): List<LiveSceneHeardNearby> {
+    val callTimesNs = callSessionTimesNs()
+    return calls.asReversed()
+        .filter { call -> call.birdEntityIds.none { it in drawnEntityIds } && call.coupleBearingCallId?.let { LiveShapeId.Call(it) in drawnShapeIds } != true }
+        .distinctBy { call -> call.birdEntityIds.firstOrNull()?.let { LiveShapeId.BirdEntity(it) } ?: LiveShapeId.Call(call.callId) }
         .take(inputs.screenConfiguration.sceneMaximumHeardNearbyCount)
-        .flatMapIndexed { rank, row ->
-            row.newestCallHeardByNodeIds.filter { frame.phone(it) != null }.map { nodeId -> LiveSceneHeardNearby(LiveSoundKey(row.labelId), nodeId, rank) }
+        .flatMapIndexed { rank, call ->
+            call.heardByNodeIds.distinct().sorted().filter { frame.phone(it) != null }.map { nodeId ->
+                LiveSceneHeardNearby(LiveShapeId.Call(call.callId), LiveSoundKey(call.labelId), nodeId, ageSecondsOf(callTimesNs[call.callId]), rank)
+            }
         }
+}
 
 private const val ELLIPSIS = "…"
 
