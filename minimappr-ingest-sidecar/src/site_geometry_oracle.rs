@@ -11,7 +11,11 @@
 //! - `sensor_world_position`: `{node_position_m, body_offsets_m, orientation?:
 //!   {yaw_deg, pitch_deg, roll_deg}}` -> `{body_to_world_quaternion_wxyz, world_positions_m}`
 //! - `resolve_placements`: `{push?: SiteGeometryPush, nodes: [{node_id, fix?:
-//!   {lat, lon, alt_m, position_source}}]}` -> `{coordinate_frame, resolutions}`
+//!   {lat, lon, alt_m, position_source}, channel_count?}]}` -> `{coordinate_frame,
+//!   resolutions}`; with `channel_count`, a resolution also carries the pushed
+//!   `sensor_offsets_m` / `sensor_polarity` the sidecar applies at that count.
+//! - `solve_temperature_override`: `{push: SiteGeometryPush, solves: [[node_id]]}`
+//!   -> `{temperature_overrides_c: [number | null]}` (one per solve's sensor nodes)
 
 use std::io::Read;
 
@@ -62,6 +66,13 @@ struct OracleFix {
 struct OracleNode {
     node_id: String,
     fix: Option<OracleFix>,
+    channel_count: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct SolveTemperatureOverrideCase {
+    push: SiteGeometryPush,
+    solves: Vec<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +104,9 @@ fn run_case(case: &Value) -> OracleResult<Value> {
         }
         Some("resolve_placements") => {
             run_resolve_placements_case(serde_json::from_value(case.clone())?)
+        }
+        Some("solve_temperature_override") => {
+            run_solve_temperature_override_case(serde_json::from_value(case.clone())?)
         }
         other => Err(format!("unknown site-geometry oracle case kind {other:?}").into()),
     }
@@ -127,6 +141,16 @@ fn run_sensor_world_position_case(case: SensorWorldPositionCase) -> OracleResult
     }))
 }
 
+fn run_solve_temperature_override_case(case: SolveTemperatureOverrideCase) -> OracleResult<Value> {
+    let state = SiteGeometryState::from_push(case.push)?;
+    let temperature_overrides_c: Vec<Option<f64>> = case
+        .solves
+        .iter()
+        .map(|node_ids| state.solve_temperature_override_c(node_ids.iter().map(String::as_str)))
+        .collect();
+    Ok(json!({ "temperature_overrides_c": temperature_overrides_c }))
+}
+
 fn run_resolve_placements_case(case: ResolvePlacementsCase) -> OracleResult<Value> {
     let mut state = match case.push {
         Some(push) => SiteGeometryState::from_push(push)?,
@@ -145,7 +169,17 @@ fn run_resolve_placements_case(case: ResolvePlacementsCase) -> OracleResult<Valu
                 reported_body_to_world_quaternion_wxyz: None,
                 position_fix_section: None,
             });
-            match state.resolve_node_placement(&node.node_id, fix.as_ref()) {
+            let array_overrides = node.channel_count.map(|channel_count| {
+                json!({
+                    "sensor_offsets_m": state.operator_sensor_offsets_m(&node.node_id, channel_count),
+                    "sensor_polarity": state.sensor_polarity_signs(&node.node_id, channel_count),
+                })
+            });
+            let mut resolution = match state.resolve_node_placement_for_channels(
+                &node.node_id,
+                fix.as_ref(),
+                node.channel_count,
+            ) {
                 NodePlacementResolution::Placed {
                     position_m,
                     position_source,
@@ -162,7 +196,11 @@ fn run_resolve_placements_case(case: ResolvePlacementsCase) -> OracleResult<Valu
                 NodePlacementResolution::Untrusted { reason } => {
                     json!({"untrusted_reason": reason})
                 }
+            };
+            if let Some(array_overrides) = array_overrides {
+                resolution["array_overrides"] = array_overrides;
             }
+            resolution
         })
         .collect();
     Ok(json!({

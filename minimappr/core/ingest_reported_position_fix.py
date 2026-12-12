@@ -50,13 +50,6 @@ class IngestReportedPositionFixStage:
             return spec, None
         return apply_reported_position_fix_to_node_spec(spec, section, self._policy), section
 
-    def baked_heading_deg(self, spec: NodeSpec) -> float | None:
-        """Heading the firmware baked into ``spec``'s offsets, for ``NodeRegistry.upsert``."""
-        if not self._policy.enabled:
-            return None
-        section = reported_position_fix_from_node_metadata(spec.metadata)
-        return section.baked_heading_deg if section is not None else None
-
     async def resolve_placement(
         self,
         normalized: NodeSpec,

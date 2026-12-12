@@ -86,6 +86,21 @@ impl SolveSensorLayout {
         self.sensor_count() - self.excluded_sensors.len()
     }
 
+    /// Node of each sensor this solve may use, in buffer order: the set the
+    /// per-node temperature override rule runs over (`node_temperature_override`).
+    pub(crate) fn solve_eligible_node_ids(&self) -> impl Iterator<Item = &str> + '_ {
+        self.sensors
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                !self
+                    .excluded_sensors
+                    .iter()
+                    .any(|excluded| excluded.sensor_index == *index)
+            })
+            .map(|(_, sensor)| sensor.node_id.as_str())
+    }
+
     /// Key of the dispatch gates this layout's solves share (`dsp_dispatch_gate_key`).
     pub(crate) fn dispatch_gate_key(&self, buffer_key: &str) -> String {
         super::dsp_dispatch_gate_key::dispatch_gate_key(buffer_key, self.solve_sample_rate_hz)

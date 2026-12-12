@@ -24,6 +24,7 @@ mod dsp_events;
 mod dsp_geometry_config;
 mod dsp_geometry_config_api;
 mod dsp_render_output;
+mod dsp_sensor_polarity_monitor;
 mod dsp_worker;
 mod env_payload;
 mod envelope;
@@ -46,6 +47,7 @@ mod onset_clustering_launch_config;
 mod onset_clustering_oracle;
 mod render_mvdr;
 mod runtime;
+mod sensor_polarity_oracle;
 mod site_geometry_oracle;
 mod spatial_audio;
 mod sequence_gap_tracker;
@@ -433,6 +435,28 @@ struct Args {
         default_value_t = minimappr_core::tdoa_solver::far_field_model_selection::DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
     )]
     localization_compact_array_minimum_near_field_range_apertures: f64,
+
+    /// Inverted-mic check thresholds (Python `core/sensor_polarity.py`).
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_POLARITY_CHECK_DECISIVE_LOBE_RATIO",
+        default_value_t = 2.0
+    )]
+    localization_polarity_check_decisive_lobe_ratio: f64,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_POLARITY_CHECK_MIN_DECISIVE_PAIRS",
+        default_value_t = 30
+    )]
+    localization_polarity_check_min_decisive_pairs: u64,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_POLARITY_CHECK_INVERTED_FRACTION",
+        default_value_t = 0.8
+    )]
+    localization_polarity_check_inverted_fraction: f64,
 
     #[arg(
         long,
@@ -980,6 +1004,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if raw_args.get(1).map(String::as_str) == Some("wildlife-tracking-oracle") {
         return wildlife_tracking_oracle::run_wildlife_tracking_oracle();
     }
+    if raw_args.get(1).map(String::as_str) == Some("sensor-polarity-oracle") {
+        return sensor_polarity_oracle::run_sensor_polarity_oracle();
+    }
     if raw_args.get(1).map(String::as_str) == Some("site-geometry-oracle") {
         return site_geometry_oracle::run_site_geometry_oracle();
     }
@@ -1033,7 +1060,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // were already in flight.  Only after that wait may the DSP worker decide
     // its manifest queue is fully drained.
     let dsp_shutdown_requested = Arc::new(AtomicBool::new(false));
-    let diagnostics = Arc::new(IngestDiagnostics::default());
+    let sensor_polarity_check = dsp_sensor_polarity_monitor::SensorPolarityCheckConfig {
+        decisive_lobe_ratio: args.localization_polarity_check_decisive_lobe_ratio,
+        min_decisive_pairs: args.localization_polarity_check_min_decisive_pairs,
+        inverted_fraction: args.localization_polarity_check_inverted_fraction,
+    }
+    .validated()?;
+    let diagnostics = Arc::new(IngestDiagnostics::with_sensor_polarity_check(
+        sensor_polarity_check,
+    ));
     let process_start = std::time::Instant::now();
     let journal_runtime_config = JournalRuntimeConfig {
         total_journal_budget_bytes: args.total_journal_budget_bytes,
@@ -1703,6 +1738,8 @@ struct DspStatusResponse {
     /// Per-reason trigger/solve/classification funnel (plan 5B); reason
     /// strings shared with Python (`detection_funnel_reason_vocabulary.json`).
     detection_funnel: dsp_detection_funnel_counters::DspDetectionFunnelSnapshot,
+    /// Inverted-mic check (same field names as Python `FusionMetrics`).
+    sensor_polarity: dsp_sensor_polarity_monitor::SensorPolaritySnapshot,
     dsp_worker_running: bool,
 }
 
@@ -1737,6 +1774,7 @@ async fn dsp_status(State(state): State<AppState>) -> Response {
         localization_coverage_wait_stop_reasons: st.localization_coverage_wait_stop_reasons.clone(),
         localization_coverage_wait_max_ms: st.localization_coverage_wait_max_ms,
         detection_funnel: state.diagnostics.detection_funnel().snapshot(),
+        sensor_polarity: state.diagnostics.sensor_polarity().snapshot(),
         dsp_worker_running: st.worker_running,
     })
     .into_response()

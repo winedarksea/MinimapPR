@@ -17,7 +17,7 @@ from typing import Any
 import aiosqlite
 from pydantic import ValidationError
 
-from minimappr.storage import node_artifact_queries
+from minimappr.storage import node_artifact_queries, node_registry_sync_queries
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
 from minimappr.storage.detection_owned_files import unlink_file_paths
@@ -193,7 +193,8 @@ class Storage(
                 permissions_json TEXT NOT NULL DEFAULT '{}',
                 overrides_json TEXT NOT NULL DEFAULT '{}',
                 origin TEXT NOT NULL DEFAULT 'ingest',
-                last_seen_ns INTEGER NOT NULL
+                last_seen_ns INTEGER NOT NULL,
+                position_estimator_reset_epoch INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS node_position_estimator_states (
@@ -575,6 +576,9 @@ class Storage(
                 "permissions_json": "TEXT NOT NULL DEFAULT '{}'",
                 "overrides_json": "TEXT NOT NULL DEFAULT '{}'",
                 "origin": "TEXT NOT NULL DEFAULT 'ingest'",
+                node_registry_sync_queries.POSITION_ESTIMATOR_RESET_EPOCH_COLUMN: (
+                    node_registry_sync_queries.POSITION_ESTIMATOR_RESET_EPOCH_COLUMN_DEFINITION
+                ),
             },
         )
         await self._ensure_columns(
@@ -1864,10 +1868,15 @@ class Storage(
             await self._commit_if_needed(db)
 
     async def delete_node_position_estimator_state(self, node_id: str) -> None:
-        db = self._require_db()
-        async with self._write_guard():
-            await db.execute("DELETE FROM node_position_estimator_states WHERE node_id = ?", (node_id,))
-            await self._commit_if_needed(db)
+        """Operator reset (API): also bumps the epoch a split ingest process polls."""
+        await node_registry_sync_queries.reset_node_position_estimator_state(self, node_id)
+
+    async def discard_node_position_estimator_checkpoint(self, node_id: str) -> None:
+        """The ingest process's own checkpoint drop; never echoes back as a reset."""
+        await node_registry_sync_queries.discard_node_position_estimator_checkpoint(self, node_id)
+
+    async def list_node_registry_sync_rows(self) -> dict[str, node_registry_sync_queries.NodeRegistrySyncRow]:
+        return await node_registry_sync_queries.list_node_registry_sync_rows(self)
 
     async def get_site_origin(self) -> dict[str, Any] | None:
         db = self._require_db()

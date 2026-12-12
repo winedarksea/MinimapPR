@@ -17,6 +17,13 @@ pub struct TdoaResult {
     /// Absolute GCC-PHAT peak magnitude used in SRP confidence scoring.
     #[serde(default)]
     pub peak_value: f32,
+    /// Positive-lobe searches only: |most negative| / most positive
+    /// correlation inside the lag window (`inf` when nothing is positive,
+    /// `NaN` for an all-zero window: a dead channel has no lobes),
+    /// the polarity check's input (`sensor_polarity_check`). An in-process
+    /// diagnostic, never on the wire.
+    #[serde(skip)]
+    pub negative_to_positive_peak_ratio: Option<f32>,
 }
 
 /// Per-pair TDOA result with mic pair indices.
@@ -100,6 +107,7 @@ pub(crate) fn empty_phat_correlation() -> GccPhatCorrelation {
             lag_seconds: 0.0,
             confidence: 0.0,
             peak_value: 0.0,
+            negative_to_positive_peak_ratio: None,
         },
     }
 }
@@ -262,6 +270,9 @@ pub(crate) fn phat_correlation_from_spectra(
         }
     }
 
+    let negative_to_positive_peak_ratio = positive_peak_only
+        .then(|| lag_window_negative_to_positive_peak_ratio(&cross_correlation, lag, scale));
+
     let circular_magnitudes: Vec<f32> = cross_correlation
         .iter()
         .map(|value| (value.re * scale).abs())
@@ -281,7 +292,36 @@ pub(crate) fn phat_correlation_from_spectra(
             lag_seconds: delay_samples / sample_rate_hz as f32,
             confidence,
             peak_value,
+            negative_to_positive_peak_ratio,
         },
+    }
+}
+
+/// |most negative| / most positive real correlation over lags `-lag..=lag`
+/// of a circular correlation; `inf` when no lag is positive but some is
+/// negative, `NaN` when every lag is zero (not decisive). Mirrors the
+/// Python `GccPhatLobeProbe` (`core/sensor_polarity.py`): an inverted mic
+/// makes its pairs' true peak negative, far above 1 on broadband audio.
+fn lag_window_negative_to_positive_peak_ratio(
+    cross_correlation: &[Complex32],
+    lag: usize,
+    scale: f32,
+) -> f32 {
+    let length = cross_correlation.len();
+    let window = (1..=lag)
+        .map(|delay| length - delay)
+        .chain(0..=lag)
+        .map(|index| cross_correlation[index].re * scale);
+    let (most_negative, most_positive) = window.fold(
+        (f32::INFINITY, f32::NEG_INFINITY),
+        |(low, high), value| (low.min(value), high.max(value)),
+    );
+    if most_positive > 0.0 {
+        (-most_negative).max(0.0) / most_positive
+    } else if most_negative < 0.0 {
+        f32::INFINITY
+    } else {
+        f32::NAN
     }
 }
 

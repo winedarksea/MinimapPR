@@ -45,12 +45,26 @@ pub(crate) fn validate_node_array_geometry(
     node: Option<&serde_json::Value>,
     channel_count: usize,
 ) -> NodeArrayGeometryVerdict {
+    validate_node_array_geometry_with_offsets(node, channel_count, None)
+}
+
+/// As [`validate_node_array_geometry`], with `operator_offsets_m` (pushed
+/// `sensor_offsets_m`, already count-checked) standing in for the packet's
+/// offsets, so the gate judges the array the solve will use.
+pub(crate) fn validate_node_array_geometry_with_offsets(
+    node: Option<&serde_json::Value>,
+    channel_count: usize,
+    operator_offsets_m: Option<&[[f64; 3]]>,
+) -> NodeArrayGeometryVerdict {
     if channel_count > MAX_SPATIAL_CHANNELS {
         return NodeArrayGeometryVerdict::LargeArrayOmniFallback {
             reason: LARGE_ARRAY_REASON_EXCEEDS_MAX_CHANNELS,
         };
     }
-    let body_offsets_m = node_body_offsets_for_channel_count(node, channel_count);
+    let body_offsets_m = match operator_offsets_m {
+        Some(offsets_m) => offsets_m.iter().map(|offset| offset.map(|axis| axis as f32)).collect(),
+        None => node_body_offsets_for_channel_count(node, channel_count),
+    };
     let usable = body_offsets_m.len() == channel_count
         && (channel_count <= TETRA_CHANNEL_COUNT
             || crate::dsp_math::array_spans_at_least_2d(

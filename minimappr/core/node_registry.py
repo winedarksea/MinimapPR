@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.node_override_application import (
     DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M,
+    applicable_sensor_polarity_override,
     effective_node_spec,
     operator_override_position_m,
     operator_override_position_std_m,
@@ -21,7 +22,7 @@ from minimappr.core.pair_timing_uncertainty import (
     NodeClockEvidence,
     node_timing_uncertainty_seconds,
 )
-from minimappr.core.reported_position_fix import solve_sensor_positions_excluding_unplaced
+from minimappr.core.node_registry_solve_snapshot import SolveGeometrySnapshot, build_solve_geometry_snapshot
 from minimappr.core.sensor_world_position import sensor_world_position_m
 from minimappr.models import NodeOverrides, NodeSpec, SyncGrade
 
@@ -258,6 +259,21 @@ class NodeRegistry:
         override = self._overrides.get(node_id)
         return override is not None and (override.position_m is not None or override.position_geo is not None)
 
+    def operator_overrides_for(self, node_id: str) -> NodeOverrides | None:
+        """The node's current operator overrides (no I/O; swapped whole, so a read is consistent)."""
+        return self._overrides.get(node_id)
+
+    def sensor_flipped_by_operator(self, sensor_id: str) -> bool:
+        """Whether ingest negates this sensor (an applicable ``sensor_polarity`` -1; no I/O)."""
+        descriptor = self._sensors.get(sensor_id)
+        runtime = self._nodes.get(descriptor.node_id) if descriptor is not None else None
+        if runtime is None or runtime.reported_spec is None:
+            return False
+        signs = applicable_sensor_polarity_override(
+            self._overrides.get(runtime.spec.id), len(runtime.reported_spec.sensor_offsets_m)
+        )
+        return signs is not None and signs[descriptor.channel_index] == -1
+
     async def set_node_unplaced(self, node_id: str, unplaced: bool) -> None:
         async with self._lock:
             if unplaced:
@@ -267,27 +283,38 @@ class NodeRegistry:
 
     async def solve_sensor_positions(self, source_node_id: str) -> dict[str, np.ndarray]:
         """``sensor_positions`` without unplaced nodes' placeholders (an unplaced source keeps its own array)."""
+        return (await self.solve_geometry_snapshot(source_node_id)).sensor_positions
+
+    async def solve_geometry_snapshot(self, source_node_id: str) -> SolveGeometrySnapshot:
+        """Solve positions, position 1σ and temperature overrides from one lock hold."""
         async with self._lock:
-            positions = {sensor_id: descriptor.position_m.copy() for sensor_id, descriptor in self._sensors.items()}
-            if not self._unplaced_node_ids:
-                return positions
-            return solve_sensor_positions_excluding_unplaced(
-                positions,
-                {sensor_id: descriptor.node_id for sensor_id, descriptor in self._sensors.items()},
-                frozenset(self._unplaced_node_ids),
-                source_node_id,
+            return build_solve_geometry_snapshot(
+                sensor_positions_m={sensor_id: descriptor.position_m for sensor_id, descriptor in self._sensors.items()},
+                sensor_node_ids={sensor_id: descriptor.node_id for sensor_id, descriptor in self._sensors.items()},
+                unplaced_node_ids=frozenset(self._unplaced_node_ids),
+                node_position_std_m=self._node_position_std_m_locked(),
+                node_temperature_override_c={
+                    node_id: override.temperature_c
+                    for node_id, override in self._overrides.items()
+                    if override.temperature_c is not None
+                },
+                source_node_id=source_node_id,
             )
 
     async def delete_node(self, node_id: str) -> None:
         """Drop a node and its sensors from the in-memory registry.
 
-        Used after a node is deleted from storage so a stale entry cannot be
-        re-served. A live node simply re-registers on its next ingest frame.
+        Used after a node is deleted from storage (API delete; in split mode the
+        ingest process via core/node_override_storage_sync.py) so a stale entry
+        cannot be re-served. A live node simply re-registers on its next frame.
         """
         async with self._lock:
             self._nodes.pop(node_id, None)
             self._node_clock_evidence.pop(node_id, None)
+            self._node_position_std_m.pop(node_id, None)
             self._unplaced_node_ids.discard(node_id)
+            # The overrides lived on the deleted row; a returning node starts unpinned.
+            self._overrides = {other_id: override for other_id, override in self._overrides.items() if other_id != node_id}
             stale_sensor_ids = [
                 sensor_id
                 for sensor_id, descriptor in self._sensors.items()
@@ -311,13 +338,9 @@ class NodeRegistry:
             self._node_position_std_m[node_id] = max(float(position_std_m), 0.0)
 
     async def sensor_position_std_m(self) -> dict[str, float]:
-        """Per-sensor position 1σ (m), inherited from the sensor's node.
-
-        Same precedence as the sidecar geometry push: an operator-pinned
-        position's accuracy, else the stationary estimate's spread. A node with
-        neither is absent (states no accuracy), so it adds nothing to the solve
-        covariance (``core/node_position_covariance.py``).
-        """
+        """Per-sensor position 1σ (m) from the sensor's node: the pinned position's
+        accuracy, else the stationary estimate's spread (as the sidecar geometry push).
+        A node with neither is absent and adds nothing to the solve covariance."""
         async with self._lock:
             node_position_std_m = self._node_position_std_m_locked()
             return {

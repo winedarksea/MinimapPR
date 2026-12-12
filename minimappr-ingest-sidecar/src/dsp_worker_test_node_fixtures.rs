@@ -156,6 +156,8 @@ impl FixtureNode {
             placement_source: NodePlacementSource::OperatorOverride,
             body_to_world_quaternion_wxyz: Some(self.body_to_world_quaternion_wxyz()),
             operator_orientation_override: false,
+            sensor_offsets_m: None,
+            sensor_polarity: None,
         }
     }
 }
@@ -168,6 +170,7 @@ pub(super) fn fixture_site_geometry_push(
 ) -> SiteGeometryPush {
     const OPERATOR_PLACEMENT_STD_M: f64 = 0.05;
     SiteGeometryPush {
+        node_temperature_overrides_c: Default::default(),
         site_frame_id: site_frame_id.to_string(),
         geometry_push_revision,
         site_origin: FIXTURE_SITE_ORIGIN,

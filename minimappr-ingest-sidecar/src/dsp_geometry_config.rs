@@ -18,11 +18,20 @@ use minimappr_core::localization_sensor_entry::{
     SensorPositionSource,
     SiteGeometryPush, SiteGeometryPushAcknowledgement, SolveCoordinateFrame, SolveExclusionReason,
 };
+use minimappr_core::node_temperature_override::{
+    solve_temperature_override_c, NODE_OVERRIDE_TEMPERATURE_MAX_C, NODE_OVERRIDE_TEMPERATURE_MIN_C,
+};
 use minimappr_core::sensor_world_position::body_to_world_quaternion_wxyz_from_yaw_pitch_roll_deg;
 use minimappr_core::site_frame_projection::LocalEnuProjector;
 
 #[path = "reported_position_fix.rs"]
 pub mod reported_position_fix;
+#[path = "dsp_geometry_push_validation.rs"]
+mod push_validation;
+pub use push_validation::validate_site_geometry_push;
+
+#[path = "dsp_geometry_config_array_overrides.rs"]
+pub mod array_overrides;
 
 use reported_position_fix::{
     baked_heading_derotation_quaternion_wxyz, compose_body_to_world_quaternions_wxyz,
@@ -35,8 +44,6 @@ use reported_position_fix::{
 /// config pseudo-positions that cannot form a cross-node baseline.
 const UNTRUSTED_REPORTED_POSITION_SOURCES: [&str; 3] =
     ["gps_fallback", "static", "fallback_static"];
-/// A quaternion this short has no defined rotation axis.
-const MINIMUM_QUATERNION_NORM: f64 = 1e-9;
 
 /// A node's own position report from its packet's `node_context.node`.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +86,10 @@ pub enum SiteGeometryError {
         node_id: String,
         detail: String,
     },
+    InvalidNodeTemperatureOverride {
+        node_id: String,
+        temperature_c: f64,
+    },
     StaleGeometryPushRevision {
         pushed_revision: u64,
         applied_revision: u64,
@@ -93,6 +104,11 @@ impl std::fmt::Display for SiteGeometryError {
             Self::InvalidNodePlacement { node_id, detail } => {
                 write!(formatter, "node_placements[{node_id:?}]: {detail}")
             }
+            Self::InvalidNodeTemperatureOverride { node_id, temperature_c } => write!(
+                formatter,
+                "node_temperature_overrides_c[{node_id:?}] must be finite within \
+                 [{NODE_OVERRIDE_TEMPERATURE_MIN_C}, {NODE_OVERRIDE_TEMPERATURE_MAX_C}] (got {temperature_c})"
+            ),
             Self::StaleGeometryPushRevision {
                 pushed_revision,
                 applied_revision,
@@ -217,6 +233,19 @@ impl SiteGeometryState {
         }
     }
 
+    /// The pushed per-node air temperature override for a solve over these
+    /// sensors' nodes (`minimappr_core::node_temperature_override`); `None`
+    /// before any push, or when the rule keeps the environment's reading.
+    pub fn solve_temperature_override_c<'a>(
+        &self,
+        sensor_node_ids: impl IntoIterator<Item = &'a str>,
+    ) -> Option<f64> {
+        let SiteGeometryFrame::Pushed { push, .. } = &self.frame else {
+            return None;
+        };
+        solve_temperature_override_c(sensor_node_ids.into_iter().map(Some), &push.node_temperature_overrides_c)
+    }
+
     pub fn geometry_push_revision(&self) -> Option<u64> {
         match &self.frame {
             SiteGeometryFrame::Automatic { .. } => None,
@@ -224,19 +253,39 @@ impl SiteGeometryState {
         }
     }
 
-    /// `&mut` because automatic mode adopts the first trusted GPS fix as origin.
+    /// [`Self::resolve_node_placement_for_channels`] for a node whose
+    /// channel count is unknown: no operator offsets apply to it.
+    #[cfg(test)]
     pub fn resolve_node_placement(
         &mut self,
         node_id: &str,
         reported_fix: Option<&ReportedNodeFix>,
     ) -> NodePlacementResolution {
+        self.resolve_node_placement_for_channels(node_id, reported_fix, None)
+    }
+
+    /// `&mut` because automatic mode adopts the first trusted GPS fix as origin.
+    /// `channel_count` (the packet's) decides, per solve, whether pushed
+    /// operator offsets apply, and so whether a baked heading is undone.
+    pub fn resolve_node_placement_for_channels(
+        &mut self,
+        node_id: &str,
+        reported_fix: Option<&ReportedNodeFix>,
+        channel_count: Option<usize>,
+    ) -> NodePlacementResolution {
         let policy = self.reported_position_fix_policy;
+        // Same count rule as the offsets themselves: offsets that do not
+        // apply leave the firmware's baked ones, which must be derotated.
+        let operator_offsets_apply = channel_count.is_some_and(|channel_count| {
+            self.operator_sensor_offsets_m(node_id, channel_count).is_some()
+        });
         let mut pushed_orientation_only = None;
         if let SiteGeometryFrame::Pushed { push, .. } = &self.frame {
             if let Some(placement) = push.node_placements.get(node_id) {
                 let orientation = pushed_orientation_without_baked_heading(
                     placement.body_to_world_quaternion_wxyz,
                     placement.operator_orientation_override,
+                    operator_offsets_apply,
                     reported_fix,
                     &policy,
                 );
@@ -338,10 +387,13 @@ pub fn effective_reported_fix(
 
 /// A pushed operator orientation applied to offsets the firmware already
 /// rotated by its baked heading would turn the array twice; composing the
-/// inverse heading first leaves `R_override x body offset`.
+/// inverse heading first leaves `R_override x body offset`. Operator offsets
+/// replace the baked ones, so with them nothing is undone (Python
+/// `effective_node_spec`).
 fn pushed_orientation_without_baked_heading(
     pushed_orientation: Option<[f64; 4]>,
     operator_orientation_override: bool,
+    operator_sensor_offsets: bool,
     reported_fix: Option<&ReportedNodeFix>,
     policy: &ReportedPositionFixPolicy,
 ) -> Option<[f64; 4]> {
@@ -350,7 +402,7 @@ fn pushed_orientation_without_baked_heading(
         .and_then(|section| section.baked_heading_deg);
     match (pushed_orientation, baked_heading_deg) {
         (Some(orientation), Some(heading_deg))
-            if policy.enabled && operator_orientation_override =>
+            if policy.enabled && operator_orientation_override && !operator_sensor_offsets =>
         {
             Some(compose_body_to_world_quaternions_wxyz(
                 orientation,
@@ -361,72 +413,12 @@ fn pushed_orientation_without_baked_heading(
     }
 }
 
-fn is_valid_geodetic_point(lat_deg: f64, lon_deg: f64, alt_m: f64) -> bool {
+pub(crate) fn is_valid_geodetic_point(lat_deg: f64, lon_deg: f64, alt_m: f64) -> bool {
     lat_deg.is_finite()
         && lon_deg.is_finite()
         && alt_m.is_finite()
         && (-90.0..=90.0).contains(&lat_deg)
         && (-180.0..=180.0).contains(&lon_deg)
-}
-
-/// Shape checks a push must pass before it can replace the solve geometry.
-pub fn validate_site_geometry_push(push: &SiteGeometryPush) -> Result<(), SiteGeometryError> {
-    if push.site_frame_id.trim().is_empty() {
-        return Err(SiteGeometryError::EmptySiteFrameId);
-    }
-    let origin = push.site_origin;
-    if !is_valid_geodetic_point(origin.lat, origin.lon, origin.alt_m) {
-        return Err(SiteGeometryError::InvalidSiteOrigin {
-            detail: format!(
-                "lat/lon must be finite within [-90, 90]/[-180, 180] and alt_m finite (got {}, {}, {})",
-                origin.lat, origin.lon, origin.alt_m
-            ),
-        });
-    }
-    for (node_id, placement) in &push.node_placements {
-        let invalid = |detail: String| SiteGeometryError::InvalidNodePlacement {
-            node_id: node_id.clone(),
-            detail,
-        };
-        if node_id.trim().is_empty() {
-            return Err(invalid("node_id must not be empty".to_string()));
-        }
-        match placement.position_m {
-            Some(position_m) if !position_m.iter().all(|axis| axis.is_finite()) => {
-                return Err(invalid(format!(
-                    "position_m must be finite (got {position_m:?})"
-                )));
-            }
-            None if placement.position_std_m.is_some() => {
-                return Err(invalid(
-                    "position_std_m without position_m has nothing to describe".to_string(),
-                ));
-            }
-            None if placement.body_to_world_quaternion_wxyz.is_none() => {
-                return Err(invalid(
-                    "a placement needs position_m, body_to_world_quaternion_wxyz or both"
-                        .to_string(),
-                ));
-            }
-            _ => {}
-        }
-        if let Some(position_std_m) = placement.position_std_m {
-            if !position_std_m.is_finite() || position_std_m < 0.0 {
-                return Err(invalid(format!(
-                    "position_std_m must be finite and >= 0 (got {position_std_m})"
-                )));
-            }
-        }
-        if let Some(quaternion) = placement.body_to_world_quaternion_wxyz {
-            let norm = quaternion.iter().map(|c| c * c).sum::<f64>().sqrt();
-            if !norm.is_finite() || norm < MINIMUM_QUATERNION_NORM {
-                return Err(invalid(format!(
-                    "body_to_world_quaternion_wxyz must be finite and non-zero (got {quaternion:?})"
-                )));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// `node_context.node` as the ingest backend embeds it (`position_geo`,

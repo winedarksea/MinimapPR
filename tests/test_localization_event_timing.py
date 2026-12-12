@@ -146,27 +146,27 @@ def test_weak_clock_widens_the_same_event_window() -> None:
 
 
 def test_python_ingest_span_follows_the_registry_geometry() -> None:
-    import asyncio
     from types import SimpleNamespace
 
+    from minimappr.core.node_registry_solve_snapshot import SolveGeometrySnapshot
     from minimappr.core.python_ingest_event_span import python_ingest_event_timing, required_coverage_deadline_seconds
-
-    class _Registry:
-        async def sensor_node_ids(self, sensor_ids):
-            return {sensor_id: sensor_id.split(":")[0] for sensor_id in sensor_ids}
 
     environment = SimpleNamespace(
         get_conditions=lambda location_m: SimpleNamespace(temperature_c=20.0, humidity_fraction=0.5)
     )
     positions = {"a:0": np.zeros(3), "a:1": np.array([0.05, 0.0, 0.0]), "b:0": np.array([1_500.0, 0.0, 0.0])}
-    timing = asyncio.run(
-        python_ingest_event_timing(
-            settings=Settings(),
-            registry=_Registry(),
-            environment_provider=environment,
-            sensor_positions=positions,
-            node_local_window_seconds=0.08,
-        )
+    solve_geometry = SolveGeometrySnapshot(
+        sensor_positions=positions,
+        sensor_node_ids={sensor_id: sensor_id.split(":")[0] for sensor_id in positions},
+        sensor_position_std_m={},
+        node_position_std_m={},
+    )
+    timing = python_ingest_event_timing(
+        settings=Settings(),
+        solve_geometry=solve_geometry,
+        environment_provider=environment,
+        sensor_positions=positions,
+        node_local_window_seconds=0.08,
     )
     assert timing.event_span_seconds > 8.0
     assert timing.coverage_total_cap_seconds > timing.cross_node_lag_seconds

@@ -351,3 +351,63 @@ def test_stationary_std_floor_applies_only_with_the_policy_on() -> None:
     assert floored_stationary_position_std_m(0.01, ENABLED) == ENABLED.stationary_position_std_floor_m
     assert floored_stationary_position_std_m(2.0, ENABLED) == 2.0
     assert floored_stationary_position_std_m(0.01, ReportedPositionFixPolicy()) == 0.01
+
+
+async def _heartbeat_node(processor: IngestProcessor, registry: NodeRegistry, spec: NodeSpec) -> NodeSpec:
+    """``FusionNode.refresh_live_node`` on a stand-in host: the real method, no full pipeline."""
+    from minimappr.core.fusion_node import FusionNode
+
+    async def _no_persist(*_args, **_kwargs) -> None:
+        return None
+
+    host = SimpleNamespace(
+        _ingest_processor=processor, registry=registry, _persist_node_registration_if_changed=_no_persist
+    )
+    return await FusionNode.refresh_live_node(host, spec, last_seen_ns=1)
+
+
+async def test_heartbeat_applies_the_same_position_fix_rewrite_as_the_frame_path() -> None:
+    """A JSON heartbeat carrying the 0x0080 section is placed exactly like a frame."""
+    raw_filter = {"position_filter": "raw"}
+    header_geo = GeoPoint(lat=47.62051, lon=-122.34931, alt_m=50.0)
+    spec = _node("n1", geo=header_geo, position_source="gps_nmea_uart", section=SECTION_WITH_FIX)
+
+    frame_registry = NodeRegistry()
+    await frame_registry.set_overrides("n1", raw_filter)
+    from_frame = await _ingest_node(_processor(frame_registry, ENABLED), frame_registry, spec)
+    heartbeat_registry = NodeRegistry()
+    await heartbeat_registry.set_overrides("n1", raw_filter)
+    from_heartbeat = await _heartbeat_node(_processor(heartbeat_registry, ENABLED), heartbeat_registry, spec)
+
+    assert from_heartbeat.position_geo == from_frame.position_geo
+    assert from_heartbeat.position_m == from_frame.position_m
+    assert from_heartbeat.metadata == from_frame.metadata
+    assert await heartbeat_registry.node_position_std_m("n1") == pytest.approx(4.375)
+
+
+async def test_a_no_fix_heartbeat_is_unplaced_and_kept_out_of_cross_node_solves() -> None:
+    registry = NodeRegistry()
+    await registry.set_overrides("lost", {"position_filter": "raw"})
+    processor = _processor(registry, ENABLED)
+    await _ingest_node(
+        processor,
+        registry,
+        _node("placed", geo=GeoPoint(lat=47.62, lon=-122.35), position_source="gps_nmea_uart", section=SECTION_WITH_FIX),
+    )
+
+    heartbeat = await _heartbeat_node(
+        processor, registry, _node("lost", geo=FALLBACK_GEO, position_source="gps_nmea_uart", section=SECTION_NO_FIX)
+    )
+
+    assert node_spec_is_unplaced(heartbeat)
+    assert set(await registry.solve_sensor_positions("placed")) == {"placed:ch0"}
+
+
+async def test_heartbeat_honours_the_operator_mobility_override() -> None:
+    registry = NodeRegistry()
+    await registry.set_overrides("n1", {"mobility": "mobile", "position_filter": "raw"})
+    spec = _node("n1", geo=GeoPoint(lat=47.62, lon=-122.35), position_source="gps_nmea_uart", section=None)
+
+    heartbeat = await _heartbeat_node(_processor(registry, ENABLED), registry, spec)
+
+    assert heartbeat.mobility == "mobile"

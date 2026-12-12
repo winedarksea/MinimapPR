@@ -10,7 +10,17 @@ section 10. The snapshot is the solve geometry Rust uses ahead of raw packet GPS
   geometry;
 - an orientation-only entry (no ``position_m``) for a node whose operator
   pinned only its mount orientation: Rust keeps its raw GPS position and
-  applies this rotation, which the packet itself never carries.
+  applies this rotation, which the packet itself never carries;
+- the operator's array overrides on whichever entry the node gets (or on an
+  entry of their own): ``sensor_offsets_m`` replaces the packet's body
+  offsets, ``sensor_polarity`` flips inverted channels at ingest. Both are
+  sent only when they cover every reported channel, the rule the Python
+  registry applies (``node_override_application``), so both paths solve on
+  the same array. A node without them gets the same wire entry as before.
+- ``node_temperature_overrides_c``: each node's operator air temperature
+  (``NodeOverrides.temperature_c``), independent of placement, for the shared
+  per-solve rule (``core/node_temperature_override.py``,
+  ``minimappr_core::node_temperature_override``).
 
 Inputs are storage rows (node rows and estimator checkpoints), not in-memory
 estimator state, so the same builder serves the combined process and the
@@ -19,6 +29,7 @@ split-mode API process that owns the sidecar but not the estimator.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 from dataclasses import dataclass
@@ -28,6 +39,10 @@ from typing import Any, Mapping
 import numpy as np
 
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.node_override_application import (
+    applicable_sensor_offsets_override,
+    applicable_sensor_polarity_override,
+)
 from minimappr.core.localization_provenance import (
     contract_projection_for_coordinate_frame_mode,
     site_frame_id_for_coordinate_frame,
@@ -63,6 +78,10 @@ class SiteNodePlacement:
     # report): the sidecar then undoes the heading firmware baked into the
     # packet's offsets so it is not applied twice (plan 4I).
     operator_orientation_override: bool = False
+    # Operator body-frame offsets in channel order; None keeps the packet's.
+    sensor_offsets_m: tuple[tuple[float, float, float], ...] | None = None
+    # Per-channel +1 / -1 with at least one -1; None leaves the audio as sent.
+    sensor_polarity: tuple[int, ...] | None = None
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {"placement_source": self.placement_source}
@@ -75,6 +94,11 @@ class SiteNodePlacement:
         # Key omitted means false in the contract.
         if self.operator_orientation_override:
             wire["operator_orientation_override"] = True
+        # Keys omitted mean the packet's offsets and unflipped audio.
+        if self.sensor_offsets_m is not None:
+            wire["sensor_offsets_m"] = [list(offset) for offset in self.sensor_offsets_m]
+        if self.sensor_polarity is not None:
+            wire["sensor_polarity"] = list(self.sensor_polarity)
         return wire
 
 
@@ -86,9 +110,10 @@ class SiteGeometrySnapshot:
     site_origin: GeoPoint
     projection: str
     node_placements: Mapping[str, SiteNodePlacement]
+    node_temperature_overrides_c: Mapping[str, float] = MappingProxyType({})
 
     def to_push_body(self, geometry_push_revision: int) -> dict[str, object]:
-        return {
+        body: dict[str, object] = {
             "site_frame_id": self.site_frame_id,
             "geometry_push_revision": geometry_push_revision,
             "site_origin": {
@@ -101,6 +126,12 @@ class SiteGeometrySnapshot:
                 node_id: self.node_placements[node_id].to_wire() for node_id in sorted(self.node_placements)
             },
         }
+        # Key omitted means none in the contract, so a push without overrides is unchanged on the wire.
+        if self.node_temperature_overrides_c:
+            body["node_temperature_overrides_c"] = {
+                node_id: self.node_temperature_overrides_c[node_id] for node_id in sorted(self.node_temperature_overrides_c)
+            }
+        return body
 
     def differs_beyond_estimate_drift(
         self,
@@ -123,6 +154,7 @@ class SiteGeometrySnapshot:
             or self.projection != previous.projection
             or self.site_origin != previous.site_origin
             or set(self.node_placements) != set(previous.node_placements)
+            or dict(self.node_temperature_overrides_c) != dict(previous.node_temperature_overrides_c)
         ):
             return True
         for node_id, placement in self.node_placements.items():
@@ -131,6 +163,8 @@ class SiteGeometrySnapshot:
                 placement.placement_source != previous_placement.placement_source
                 or placement.body_to_world_quaternion_wxyz != previous_placement.body_to_world_quaternion_wxyz
                 or placement.operator_orientation_override != previous_placement.operator_orientation_override
+                or placement.sensor_offsets_m != previous_placement.sensor_offsets_m
+                or placement.sensor_polarity != previous_placement.sensor_polarity
             ):
                 return True
             if placement.placement_source == PLACEMENT_SOURCE_OPERATOR_OVERRIDE or placement.position_m is None:
@@ -223,6 +257,44 @@ def _orientation_only_placement(node_row: Mapping[str, Any]) -> SiteNodePlacemen
     )
 
 
+def _with_array_overrides(
+    node_row: Mapping[str, Any], placement: SiteNodePlacement | None
+) -> SiteNodePlacement | None:
+    """``placement`` carrying the node's applicable offset / polarity overrides.
+
+    A node with array overrides but no placement gets an entry of its own
+    (no position, no rotation): Rust keeps its GPS and reported orientation.
+    """
+    overrides = _node_overrides(node_row)
+    reported_offsets = node_row.get("reported_sensor_offsets_m")
+    if overrides is None or not isinstance(reported_offsets, list):
+        return placement
+    reported_channel_count = len(reported_offsets)
+    offsets = applicable_sensor_offsets_override(overrides, reported_channel_count)
+    polarity = applicable_sensor_polarity_override(overrides, reported_channel_count)
+    for name, entered in (("sensor_offsets_m", overrides.sensor_offsets_m), ("sensor_polarity", overrides.sensor_polarity)):
+        if entered is not None and len(entered) != reported_channel_count:
+            logger.warning(
+                "Site geometry: not pushing %s override for node %s: %d entries for %d reported channels",
+                name,
+                node_row.get("id"),
+                len(entered),
+                reported_channel_count,
+            )
+    if offsets is None and polarity is None:
+        return placement
+    array_overrides = {"sensor_offsets_m": None if offsets is None else tuple(offsets), "sensor_polarity": polarity}
+    if placement is None:
+        return SiteNodePlacement(
+            position_m=None,
+            position_std_m=None,
+            placement_source=PLACEMENT_SOURCE_OPERATOR_OVERRIDE,
+            body_to_world_quaternion_wxyz=None,
+            **array_overrides,
+        )
+    return dataclasses.replace(placement, **array_overrides)
+
+
 def _placement_is_finite(placement: SiteNodePlacement) -> bool:
     # Rust rejects a push holding any non-finite number, and at launch that
     # refusal stops the sidecar, so one bad node must not reach the body.
@@ -230,6 +302,7 @@ def _placement_is_finite(placement: SiteNodePlacement) -> bool:
         *(placement.position_m or ()),
         *(() if placement.position_std_m is None else (placement.position_std_m,)),
         *(placement.body_to_world_quaternion_wxyz or ()),
+        *(axis for offset in placement.sensor_offsets_m or () for axis in offset),
     ]
     return all(math.isfinite(value) for value in numbers)
 
@@ -248,15 +321,20 @@ def build_site_geometry_snapshot(
     An orientation override alone gives an orientation-only entry.
     """
     placements: dict[str, SiteNodePlacement] = {}
+    temperature_overrides_c: dict[str, float] = {}
     for node_row in node_rows:
         node_id = str(node_row["id"])
         try:
+            overrides = _node_overrides(node_row)
+            if overrides is not None and overrides.temperature_c is not None:
+                temperature_overrides_c[node_id] = float(overrides.temperature_c)
             placement = _operator_placement(node_row, coordinate_frame)
             if placement is None:
                 estimator_row = estimator_states_by_node_id.get(node_id) or {}
                 placement = _stationary_estimate_placement(node_row, estimator_row.get("state"), coordinate_frame)
             if placement is None:
                 placement = _orientation_only_placement(node_row)
+            placement = _with_array_overrides(node_row, placement)
         except ValueError as exc:
             # One malformed stored row must not withhold every other node's
             # geometry; the node simply stays on raw GPS until it is fixed.
@@ -273,4 +351,5 @@ def build_site_geometry_snapshot(
         site_origin=coordinate_frame.origin,
         projection=contract_projection_for(coordinate_frame),
         node_placements=MappingProxyType(placements),
+        node_temperature_overrides_c=MappingProxyType(temperature_overrides_c),
     )

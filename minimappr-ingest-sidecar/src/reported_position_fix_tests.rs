@@ -66,6 +66,8 @@ fn placement(
         placement_source,
         body_to_world_quaternion_wxyz: orientation,
         operator_orientation_override,
+        sensor_offsets_m: None,
+        sensor_polarity: None,
     }
 }
 
@@ -73,6 +75,7 @@ fn pushed_state(placement: Option<NodePlacement>) -> SiteGeometryState {
     match placement {
         None => SiteGeometryState::default(),
         Some(placement) => SiteGeometryState::from_push(SiteGeometryPush {
+            node_temperature_overrides_c: BTreeMap::new(),
             site_frame_id: "site-4i".to_string(),
             geometry_push_revision: 1,
             site_origin: SITE_ORIGIN,
@@ -307,6 +310,7 @@ fn a_geometry_push_keeps_the_policy() {
     let mut state = SiteGeometryState::default().with_reported_position_fix_policy(policy);
     state
         .apply_push(SiteGeometryPush {
+            node_temperature_overrides_c: BTreeMap::new(),
             site_frame_id: "site-4i".to_string(),
             geometry_push_revision: 2,
             site_origin: SITE_ORIGIN,
@@ -455,4 +459,38 @@ fn a_corrupt_section_fix_is_no_fix() {
     let section = fix.position_fix_section.as_ref().expect("section kept");
     assert!(!section.has_fix());
     assert_eq!(effective_reported_fix(&fix, &policy), None);
+}
+
+#[test]
+fn operator_offsets_are_not_derotated_by_the_baked_heading() {
+    // Operator offsets replace the baked ones (Python effective_node_spec):
+    // the override rotation applies to them as entered.
+    let override_orientation = body_to_world_quaternion_wxyz_from_yaw_pitch_roll_deg(30.0, 0.0, 0.0);
+    let mut placement = placement(
+        NodePlacementSource::OperatorOverride,
+        Some(1.0),
+        Some(override_orientation),
+        true,
+    );
+    placement.sensor_offsets_m = Some(vec![[0.05, 0.0, 0.02]]);
+    let mut state = pushed_state(Some(placement)).with_reported_position_fix_policy(
+        ReportedPositionFixPolicy {
+            enabled: true,
+            ..ReportedPositionFixPolicy::default()
+        },
+    );
+    let fix = fix_with_baked_heading(120.5);
+    let orientation =
+        placed_orientation(state.resolve_node_placement_for_channels(NODE_ID, Some(&fix), Some(1)));
+    assert_eq!(orientation, Some(override_orientation));
+    // Decided per solve: a packet whose channel count no longer matches the
+    // pushed offsets keeps its baked offsets, so the heading is undone again.
+    for channel_count in [Some(2), None] {
+        let orientation = placed_orientation(state.resolve_node_placement_for_channels(
+            NODE_ID,
+            Some(&fix),
+            channel_count,
+        ));
+        assert_ne!(orientation, Some(override_orientation), "{channel_count:?}");
+    }
 }

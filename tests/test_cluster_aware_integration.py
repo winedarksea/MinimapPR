@@ -317,11 +317,13 @@ async def test_sensor_whose_node_left_the_registry_leaves_the_solve(tmp_path: Pa
         for node_id, position in nodes.items():
             await registry.upsert(_single_mic_node(node_id, position), last_seen_ns=START_TIME_NS)
             await registry.record_node_clock_evidence(node_id, NodeClockEvidence(TimeQuality.GPS_LOCKED.value))
+            # Padded both sides: the solve's snapshot still holds n4 (deleted
+            # after it), so the span covers its 8 m baseline, past one window.
             await buffer.append(
                 sensor_id=f"{node_id}:ch0",
                 sample_rate_hz=SAMPLE_RATE_HZ,
-                start_time_ns=START_TIME_NS,
-                samples=np.ones(SAMPLE_COUNT, dtype=np.float32) * 0.1,
+                start_time_ns=START_TIME_NS - int(round(WINDOW_SECONDS / 2.0 * 1_000_000_000)),
+                samples=np.ones(2 * SAMPLE_COUNT, dtype=np.float32) * 0.1,
             )
         await registry.record_node_clock_evidence(
             "n1", NodeClockEvidence(TimeQuality.FREE_RUNNING.value, cross_node_timing_untrusted=True)

@@ -15,6 +15,12 @@ above 1 for an inverted pair, far below 1 for a normal one. Tonal sources sit
 near 1 and are not counted. A sensor whose decisive pairs are mostly inverted
 over enough pairs is flagged: every pair it joins inverts, while each of its
 array-mates inverts only in the pairs it shares with it.
+
+A sensor's counts restart when the operator's ``sensor_polarity`` flip of it
+changes, so a fixed mic clears on its next solves instead of waiting for the
+old inverted pairs to be outvoted. A pair whose lag window is all zero (a
+dead or silent channel) has no lobes and counts for nothing. The sidecar
+mirror is ``dsp_sensor_polarity_monitor.rs``.
 """
 
 from __future__ import annotations
@@ -22,7 +28,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Callable, Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +37,8 @@ logger = logging.getLogger(__name__)
 class GccPhatLobeProbe:
     """Filled in by ``gcc_phat(..., lobe_probe=...)`` on a positive-only search:
     |most negative| / most positive correlation inside the lag window
-    (``inf`` when nothing is positive, ``nan`` when not measured)."""
+    (``inf`` when nothing is positive, ``nan`` when not measured or the
+    window is all zero)."""
 
     negative_to_positive_peak_ratio: float = math.nan
 
@@ -65,6 +72,8 @@ def polarity_check_config_from_settings(settings: object) -> SensorPolarityCheck
 class _SensorCounts:
     decisive_pairs: int = 0
     inverted_pairs: int = 0
+    # Whether ingest negated the sensor while these pairs were counted.
+    operator_flipped: bool = False
 
 
 @dataclass(slots=True)
@@ -77,11 +86,20 @@ class SensorPolarityMonitor:
     decisive_pair_count: int = 0
     inverted_pair_count: int = 0
 
-    def record(self, checks: Iterable[object] | None) -> None:
+    def record(
+        self,
+        checks: Iterable[object] | None,
+        operator_flipped: Callable[[str], bool] | None = None,
+    ) -> None:
         """``checks``: items with ``sensor_a``, ``sensor_b`` and
-        ``negative_to_positive_peak_ratio`` (``models.PairPolarityCheck``)."""
+        ``negative_to_positive_peak_ratio`` (``models.PairPolarityCheck``).
+        ``operator_flipped(sensor_id)``: whether ingest negates the sensor now
+        (``NodeRegistry.sensor_flipped_by_operator``); None = never."""
         if not checks:
             return
+        checks = list(checks)
+        for sensor_id in {sensor for check in checks for sensor in (check.sensor_a, check.sensor_b)}:
+            self._follow_operator_flip(sensor_id, bool(operator_flipped(sensor_id)) if operator_flipped else False)
         decisive = self.config.decisive_lobe_ratio
         touched: set[str] = set()
         for check in checks:
@@ -97,12 +115,21 @@ class SensorPolarityMonitor:
             self.decisive_pair_count += 1
             self.inverted_pair_count += int(inverted)
             for sensor_id in (check.sensor_a, check.sensor_b):
-                counts = self._counts.setdefault(sensor_id, _SensorCounts())
+                counts = self._counts[sensor_id]
                 counts.decisive_pairs += 1
                 counts.inverted_pairs += int(inverted)
                 touched.add(sensor_id)
         for sensor_id in touched:
             self._update_suspicion(sensor_id)
+
+    def _follow_operator_flip(self, sensor_id: str, flipped: bool) -> None:
+        counts = self._counts.get(sensor_id)
+        if counts is None:
+            self._counts[sensor_id] = _SensorCounts(operator_flipped=flipped)
+        elif counts.operator_flipped != flipped:
+            # Pairs counted before the flip changed describe other audio.
+            self._counts[sensor_id] = _SensorCounts(operator_flipped=flipped)
+            self._suspected.discard(sensor_id)
 
     def _update_suspicion(self, sensor_id: str) -> None:
         counts = self._counts[sensor_id]

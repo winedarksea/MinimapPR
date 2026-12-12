@@ -46,12 +46,13 @@ from minimappr.core.sensor_level_tracker import (
     SensorLevelTracker,
     measure_frame_channel_levels,
 )
+from minimappr.core.node_override_application import sensor_polarity_signs_for_frame
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.node_position_estimator import StationaryKdeState, compute_stationary_kde
 from minimappr.core.pair_timing_uncertainty import node_clock_evidence_from_frame
 from minimappr.core.preprocessing import NodePreprocessorFactory
 from minimappr.core.ingest_reported_position_fix import IngestReportedPositionFixStage
-from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
+from minimappr.core.reported_position_fix import ReportedPositionFix, ReportedPositionFixPolicy
 from minimappr.core.site_origin import node_has_trusted_gps_position
 from minimappr.interfaces import AudioPreprocessor, StorageBackend
 from minimappr.models import (
@@ -360,7 +361,7 @@ class IngestProcessor:
         loader = getattr(self._storage, "list_node_position_estimator_states", None)
         if not callable(loader):
             return
-        deleter = getattr(self._storage, "delete_node_position_estimator_state", None)
+        deleter = getattr(self._storage, "discard_node_position_estimator_checkpoint", None)
         for node_id, row in (await loader()).items():
             state = row.get("state") if isinstance(row, dict) else None
             if not isinstance(state, dict):
@@ -381,6 +382,32 @@ class IngestProcessor:
             # checkpoints can be written without re-checking the FK dependency.
             self._persisted_node_ids.add(node_id)
 
+    async def prepare_node_registration(
+        self, raw_node: NodeSpec
+    ) -> tuple[NodeSpec, GeoPoint, ReportedPositionFix | None]:
+        """Operator position policy, 0x0080 rewrite, anchoring, normalization and placement.
+
+        Shared by the frame path and the heartbeat path (``FusionNode.refresh_live_node``):
+        a heartbeat that skipped it re-registered a no-fix node at its f32 header
+        placeholder as placed, undoing the frame path's unplaced flag until the
+        next frame. Returns ``(normalized, geo_position, section)``; ``section`` is
+        None for a report without the position-fix section (or the policy off).
+        """
+        mobility, position_filter = self._registry.position_policy_for(raw_node.id, raw_node.mobility)
+        raw_node = raw_node.model_copy(update={"mobility": mobility})
+        raw_node, reported_position_fix = self._reported_position_fix.prepare_node_spec(raw_node)
+        # Anchor before projecting: _normalize_node_spec converts geo to ENU against
+        # the current frame, so adopting the origin afterwards would bake one frame's
+        # worth of pre-anchor coordinates into the estimators.
+        await self._maybe_anchor_site_origin(raw_node)
+        normalized_node, geo_position = self._normalize_node_spec(raw_node, position_filter=position_filter)
+        normalized_node = await self._reported_position_fix.resolve_placement(
+            normalized_node,
+            reported_position_fix,
+            has_retained_estimate=self._has_retained_position_estimate(normalized_node.id),
+        )
+        return normalized_node, geo_position, reported_position_fix
+
     async def reset_position_estimator(self, node_id: str) -> None:
         self._position_kde.pop(node_id, None)
         self._kde_rejection_streak.pop(node_id, None)
@@ -389,9 +416,22 @@ class IngestProcessor:
         task = self._kde_evaluation_tasks.pop(node_id, None)
         if task is not None:
             task.cancel()
-        deleter = getattr(self._storage, "delete_node_position_estimator_state", None)
+        deleter = getattr(self._storage, "discard_node_position_estimator_checkpoint", None)
         if callable(deleter):
             await deleter(node_id)
+
+    async def forget_deleted_node(self, node_id: str, sensor_ids: Sequence[str]) -> None:
+        """Drop per-node state after another process deleted the node's row.
+
+        The persisted-row memo matters most: left set, the node's next KDE
+        checkpoint would write against a missing ``nodes`` row (FK failure inside
+        a storage batch), and the unchanged fingerprint would skip re-creating it.
+        """
+        await self.reset_position_estimator(node_id)
+        self._persisted_node_ids.discard(node_id)
+        self._last_trusted_altitude_m.pop(node_id, None)
+        self._forget_node_trigger_state(node_id, sensor_ids)
+        await self._live_ingest_state.forget_node_row(node_id)
 
     def position_estimator_diagnostics(self, node_id: str) -> dict[str, Any]:
         state = self._position_kde.get(node_id)
@@ -439,20 +479,7 @@ class IngestProcessor:
         gain-shifted wire format), for clipping detection.
         """
         frame = request.frame
-        raw_node = request.node
-        mobility, position_filter = self._registry.position_policy_for(raw_node.id, raw_node.mobility)
-        raw_node = raw_node.model_copy(update={"mobility": mobility})
-        raw_node, reported_position_fix = self._reported_position_fix.prepare_node_spec(raw_node)
-        # Anchor before projecting: _normalize_node_spec converts geo to ENU against
-        # the current frame, so adopting the origin afterwards would bake one frame's
-        # worth of pre-anchor coordinates into the estimators.
-        await self._maybe_anchor_site_origin(raw_node)
-        normalized_node, geo_position = self._normalize_node_spec(raw_node, position_filter=position_filter)
-        normalized_node = await self._reported_position_fix.resolve_placement(
-            normalized_node,
-            reported_position_fix,
-            has_retained_estimate=self._has_retained_position_estimate(normalized_node.id),
-        )
+        normalized_node, geo_position, reported_position_fix = await self.prepare_node_registration(request.node)
         server_received_ns = time.time_ns()
         clock_trust_received_ns = (
             self.clock_trust_receipt_ns() if self.clock_trust_receipt_ns is not None else server_received_ns
@@ -484,6 +511,14 @@ class IngestProcessor:
             raise ValueError("Decoded channel count does not match frame.channels")
         if frame.samples_per_channel is not None and audio.shape[1] != frame.samples_per_channel:
             raise ValueError("Decoded sample count does not match frame.samples_per_channel")
+        # Operator polarity override: flip inverted mics before any stage sees
+        # them, so preprocessing, buffers and every solve get same-polarity audio
+        # (the sidecar flips at the same point; see dsp_manifest_buffering.rs).
+        polarity_signs = sensor_polarity_signs_for_frame(
+            normalized_node.id, self._registry.operator_overrides_for(normalized_node.id), audio.shape[0]
+        )
+        if polarity_signs is not None:
+            audio = audio * polarity_signs[:, np.newaxis]
 
         # -- preprocess --------------------------------------------------------
         preprocessor: AudioPreprocessor = self._preprocessor_factory.for_node(normalized_node)
@@ -1049,7 +1084,7 @@ class IngestProcessor:
                     # its former installation into the new geometry.
                     self._position_kde.pop(spec.id, None)
                     self._kde_rejection_streak.pop(spec.id, None)
-                    deleter = getattr(self._storage, "delete_node_position_estimator_state", None)
+                    deleter = getattr(self._storage, "discard_node_position_estimator_checkpoint", None)
                     if callable(deleter):
                         asyncio.create_task(deleter(spec.id))
                 self._position_filter_by_node[spec.id] = effective_filter

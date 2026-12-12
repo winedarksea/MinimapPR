@@ -6,11 +6,22 @@ use super::*;
 /// reading at all the worker's configured speed stands: main.rs sets it from
 /// `minimappr_core::sound_speed::no_environment_sound_speed_mps`, i.e. the model
 /// at the forwarded defaults when `shared_sound_speed_enabled`, else legacy 343.2.
+///
+/// `temperature_override_c` (the pushed per-node override for this solve's
+/// layout) replaces the temperature; humidity still comes from the reading or
+/// the default, as on the Python path where it comes from the environment.
 pub(super) fn resolve_effective_sound_speed_mps(
     config: &DspWorkerConfig,
     temperature_c: Option<f32>,
     humidity_fraction: Option<f32>,
+    temperature_override_c: Option<f64>,
 ) -> f32 {
+    if let Some(override_c) = temperature_override_c {
+        return speed_of_sound_mps(
+            override_c as f32,
+            humidity_fraction.unwrap_or(config.default_humidity_fraction),
+        );
+    }
     if temperature_c.is_none() && humidity_fraction.is_none() {
         return config.sound_speed_mps;
     }
@@ -102,15 +113,15 @@ mod effective_sound_speed_tests {
         let config = DspWorkerConfig::default();
         assert_eq!(config.sound_speed_mps, LEGACY_FIXED_SOUND_SPEED_MPS as f32);
         assert_eq!(config.sound_speed_mps, config_with_flag(false).sound_speed_mps);
-        assert_eq!(resolve_effective_sound_speed_mps(&config, None, None), 343.2_f32);
+        assert_eq!(resolve_effective_sound_speed_mps(&config, None, None, None), 343.2_f32);
     }
 
     #[test]
     fn shared_flag_makes_no_environment_branch_match_python_default() {
         let config = config_with_flag(true);
-        let no_environment = resolve_effective_sound_speed_mps(&config, None, None);
+        let no_environment = resolve_effective_sound_speed_mps(&config, None, None, None);
         // Python direct ingest evaluates the model at Settings defaults (20 °C, 0.5).
-        let partial_reading = resolve_effective_sound_speed_mps(&config, Some(20.0), None);
+        let partial_reading = resolve_effective_sound_speed_mps(&config, Some(20.0), None, None);
         assert_eq!(no_environment, partial_reading);
         assert!((no_environment - 344.04).abs() < 1e-4);
     }
@@ -119,8 +130,23 @@ mod effective_sound_speed_tests {
     fn live_reading_uses_the_shared_model_regardless_of_flag() {
         for flag in [false, true] {
             let config = config_with_flag(flag);
-            let actual = resolve_effective_sound_speed_mps(&config, Some(35.0), Some(0.9));
+            let actual = resolve_effective_sound_speed_mps(&config, Some(35.0), Some(0.9), None);
             assert_eq!(actual, minimappr_core::sound_speed::speed_of_sound_mps_f32(35.0, 0.9));
         }
+    }
+
+    #[test]
+    fn a_temperature_override_replaces_reading_and_legacy_constant() {
+        let config = config_with_flag(false);
+        let speed = minimappr_core::sound_speed::speed_of_sound_mps_f32;
+        assert_eq!(
+            resolve_effective_sound_speed_mps(&config, Some(5.0), Some(0.9), Some(22.0)),
+            speed(22.0, 0.9)
+        );
+        // No reading: the override still applies, with the forwarded default humidity.
+        assert_eq!(
+            resolve_effective_sound_speed_mps(&config, None, None, Some(22.0)),
+            speed(22.0, config.default_humidity_fraction)
+        );
     }
 }

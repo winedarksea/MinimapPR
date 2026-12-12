@@ -395,6 +395,14 @@ pub struct NodePlacement {
     /// twice (plan 4I; acted on only with `reported_position_fix_enabled`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator_orientation_override: bool,
+    /// Operator body-frame mic offsets in channel order (`overrides.sensor_offsets_m`);
+    /// they replace the packet's offsets. Absent = the packet's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_offsets_m: Option<Vec<[f64; 3]>>,
+    /// Per-channel +1 / -1 (`overrides.sensor_polarity`); a -1 channel's
+    /// samples are negated at ingest. Absent = no channel flipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensor_polarity: Option<Vec<i8>>,
 }
 
 /// `POST /api/v1/dsp/geometry` body and `MINIMAPPR_SITE_GEOMETRY_JSON` value.
@@ -406,6 +414,11 @@ pub struct SiteGeometryPush {
     pub site_origin: GeodeticOrigin,
     pub projection: CoordinateProjection,
     pub node_placements: BTreeMap<String, NodePlacement>,
+    /// Operator air temperature (°C) per node (`NodeOverrides.temperature_c`),
+    /// independent of placement: an indoor array may have no pinned position.
+    /// Absent/empty = none. Applied per solve by `node_temperature_override`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub node_temperature_overrides_c: BTreeMap<String, f64>,
 }
 
 /// Response to a geometry push: the revision now in effect.

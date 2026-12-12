@@ -208,6 +208,12 @@ class LiveIngestState:
             self._last_node_liveness_persist_ns[node.id] = now_ns
             return True
 
+    async def forget_node_row(self, node_id: str) -> None:
+        """The node's row was deleted: its next registration must write a fresh one."""
+        async with self._lock:
+            self._node_fingerprints.pop(node_id, None)
+            self._last_node_liveness_persist_ns.pop(node_id, None)
+
     async def should_persist_environment_sample(self, *, node_id: str, timestamp_ns: int) -> bool:
         """Allow the first source-timestamped sample in each persistence bucket."""
         bucket = timestamp_ns // self._environment_persistence_interval_ns

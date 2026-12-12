@@ -7,6 +7,8 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.reported_position_fix import derotate_sensor_offsets_by_baked_heading
 from minimappr.models import NodeOrientation, NodeOverrides, NodeSpec, Vec3
@@ -51,6 +53,64 @@ def operator_override_position_std_m(override: NodeOverrides) -> float | None:
     return DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M
 
 
+def applicable_sensor_offsets_override(
+    override: NodeOverrides | None, reported_channel_count: int
+) -> list[Vec3] | None:
+    """The operator's body-frame offsets when they cover every reported channel, else None.
+
+    One rule for both ingest paths: the registry's effective spec and the
+    sidecar geometry push (``sidecar_site_geometry``).
+    """
+    if override is None or override.sensor_offsets_m is None:
+        return None
+    if len(override.sensor_offsets_m) != reported_channel_count:
+        return None
+    return [(float(x), float(y), float(z)) for x, y, z in override.sensor_offsets_m]
+
+
+def applicable_sensor_polarity_override(
+    override: NodeOverrides | None, reported_channel_count: int
+) -> tuple[int, ...] | None:
+    """Per-channel signs when the override inverts at least one channel and
+    covers every reported channel; None otherwise.
+
+    An all-+1 override is a no-op and reads as absent, so it never changes
+    the audio or the sidecar push.
+    """
+    if override is None or override.sensor_polarity is None:
+        return None
+    if len(override.sensor_polarity) != reported_channel_count or all(sign == 1 for sign in override.sensor_polarity):
+        return None
+    return tuple(int(sign) for sign in override.sensor_polarity)
+
+
+_warned_polarity_count_mismatch: set[tuple[str, int, int]] = set()
+
+
+def sensor_polarity_signs_for_frame(
+    node_id: str, override: NodeOverrides | None, channel_count: int
+) -> np.ndarray | None:
+    """Float32 per-channel signs to multiply a channels-first frame by, or None.
+
+    A count mismatch (firmware changed its channel count under a stored
+    override) leaves the audio untouched, with one warning per shape.
+    """
+    signs = applicable_sensor_polarity_override(override, channel_count)
+    if signs is None:
+        if override is not None and override.sensor_polarity is not None:
+            key = (node_id, len(override.sensor_polarity), channel_count)
+            if len(override.sensor_polarity) != channel_count and key not in _warned_polarity_count_mismatch:
+                _warned_polarity_count_mismatch.add(key)
+                logger.warning(
+                    "Ignoring sensor_polarity override for node %s: %d signs for %d channels",
+                    node_id,
+                    len(override.sensor_polarity),
+                    channel_count,
+                )
+        return None
+    return np.asarray(signs, dtype=np.float32)
+
+
 def effective_node_spec(
     reported_spec: NodeSpec,
     override: NodeOverrides | None,
@@ -67,9 +127,8 @@ def effective_node_spec(
     if override is None:
         return reported_spec
     update: dict[str, object] = {}
-    offsets_override_applies = override.sensor_offsets_m is not None and len(override.sensor_offsets_m) == len(
-        reported_spec.sensor_offsets_m
-    )
+    applicable_offsets = applicable_sensor_offsets_override(override, len(reported_spec.sensor_offsets_m))
+    offsets_override_applies = applicable_offsets is not None
     if override.orientation is not None and baked_heading_deg is not None and not offsets_override_applies:
         update["sensor_offsets_m"] = derotate_sensor_offsets_by_baked_heading(
             reported_spec.sensor_offsets_m, baked_heading_deg
@@ -82,8 +141,8 @@ def effective_node_spec(
     if override.orientation is not None:
         update["orientation"] = override.orientation
     if override.sensor_offsets_m is not None:
-        if offsets_override_applies:
-            update["sensor_offsets_m"] = list(override.sensor_offsets_m)
+        if applicable_offsets is not None:
+            update["sensor_offsets_m"] = applicable_offsets
         else:
             logger.warning(
                 "Ignoring sensor_offsets_m override for node %s: %d offsets for %d reported channels",

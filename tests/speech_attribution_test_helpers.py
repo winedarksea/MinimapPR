@@ -140,6 +140,7 @@ class ScriptedSceneBuffer:
     def unpin(self, pin_id: str) -> None:
         self.unpinned.append(pin_id)
 
-    async def extract_range(self, sensor_ids, start_ns, end_ns):
+    async def extract_range_with_coverage(self, sensor_ids, start_ns, end_ns):
         self.extract_calls += 1
-        return self.channels[: len(sensor_ids)], self.sample_rate_hz, {}
+        channels = self.channels[: len(sensor_ids)]
+        return channels, self.sample_rate_hz, {}, np.ones(channels.shape, dtype=np.bool_)

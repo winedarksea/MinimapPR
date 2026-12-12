@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from minimappr.core.onset_frame_correlation import PairCorrelationCurve
+from minimappr.core.onset_frame_coverage import OnsetCoverageCounts
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard
     from minimappr.core.onset_cluster_attribution_evidence import ClusterAttributionEvidence
@@ -118,3 +119,5 @@ class OnsetClusteringResult:
     consumed_onset_samples_by_node: dict[str, tuple[int, ...]]
     # Cross-node curves refused for an untrusted clock (core/cross_node_timing_trust.py).
     cross_node_pairs_untrusted_clock_excluded: int = 0
+    # Frames / pairs / sensors lost-packet coverage removed or down-weighted (core/onset_frame_coverage.py).
+    coverage_counts: OnsetCoverageCounts = field(default_factory=OnsetCoverageCounts)
