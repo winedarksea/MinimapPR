@@ -124,89 +124,154 @@ rows come from the Python offline trigger model, and the startup count is
 broadband + impulse (`offline_rain_startup_impulse_false_triggers` is the
 impulse-only count); rain FT/h resolves one trigger per 60 s scene (60/h).
 
-## C8: Doppler-tolerant cross-node correlation (research, 2026-12-12) — no-go
+## C8: Doppler-tolerant cross-node correlation (research, 2026-12-12; corrected re-run 2026-12-12) — no-go
 
 Question: does the inter-node Doppler (time-scale) difference decorrelate
 cross-node GCC-PHAT for a fast drone, and does a time-scale-tolerant
 correlation give the sidecar fixes it can track? Offline only; no production
 code changed. Spike: `scripts/spikes/drone_doppler_cross_node_gcc.py` (renders
 the gate scenes, compares production `gcc_phat` with the cross-node front end
-against a time-scale grid, makes 2-D fixes from the passing pairs). Windows:
-0.25 s every 0.5 s (continuous-source family), ch0 of each tetra, 3 node
-pairs, scored against the ground-truth lag; "correct" = within 0.5 ms.
+against a time-scale grid, makes 2-D fixes from the passing pairs).
+`--synthetic-check` (`scripts/spikes/drone_doppler_synthetic_check.py`) checks
+the grid on an analytic moving source. Windows: 0.25 s every 0.5 s
+(continuous-source family), ch0 of each tetra, 3 node pairs, scored against
+the ground-truth lag of the sound reaching node b at the window centre;
+"correct" = within 0.5 ms. Every number below comes from one run of the
+committed script on all four scenes.
+
+**Correction (review, 2026-12-12).** The first run's grid stopped at
+|rate| 0.08 while the truth peaks at 0.087, and its coarse step of 0.004 was
+wider than the quality peak (about ±0.0007 in rate for a 0.25 s window), so
+the coarse argmax often landed on a false peak. The grid is now |rate| <= 0.10,
+coarse 0.001, then fine 0.0001 around the best three coarse rates (about 260
+GCCs per pair-window). The lag mapping was checked and is unchanged. The rate
+is d(tau)/d(t_b), per second of b's arrival time. For that rate the exact
+stretch of a's window is 1 + rate, which is 1 / (1 − r_a) with r_a the drift
+per second of a's time. The raw stretched lag is the lag of the sound reaching
+a at the centre. Multiplying it by (1 + rate) refers it to b's arrival, which
+is the scored truth. On the analytic source (rates up to 0.10), the grid lag is
+within 0.2 ms of that truth. Returning the raw lag instead would be wrong by
+0.4–4.3 ms, and the first grid missed the two windows above 0.08 (errors of
+8.6 and 43 ms).
 
 **Physics.** On `fast_close` (25 m/s, 20 m closest approach, 40 m triangle)
-the cross-node lag drifts at up to 0.087 s/s, but only within about ±3 s of
-closest approach (|rate| >= 0.005 in 28 of 153 audible pair-windows). Over a
-0.25 s window that drift smears the lag by up to 22 ms. Elsewhere the drift is
-below 0.003 s/s.
+the cross-node lag drifts at up to 0.087 s/s, but only from 17 to 23 s, about
+±3 s of closest approach (|rate| >= 0.005 in 28 of 153 audible
+pair-windows). Over a 0.25 s window that drift smears the lag by up to 22 ms.
+Elsewhere on `fast_close` the drift is below 0.003 s/s in 95 % of
+pair-windows (median 0.0004, max 0.0047). `medium_mid` peaks at 0.016
+(|rate| >= 0.005 in 80 of 153, 10.5–30 s), and `slow_far` stays below 0.0019.
 
-**Time-scale grid** (stretch node a's window about its centre by 1 + rate, rate
-in ±0.08, coarse step 0.004 then fine 0.0005, keep the best peak-to-sidelobe
-quality, and refer the lag back to b's arrival time with x(1 + rate)):
+**Time-scale grid**, correct fraction / median quality (before = first run;
+it did not cover `slow_far`):
 
-| Scene | Pair-windows | Baseline correct / median quality | Grid correct / median quality |
-|---|---|---|---|
-| fast_close, high Doppler | 28 | 0.07 / 0.51 | **0.86 / 0.65** (median error 0.05 ms) |
-| fast_close, low Doppler | 125 | 0.36 / 0.52 | 0.17 / 0.57 |
-| medium_mid, high Doppler | 80 | 0.05 / 0.52 | 0.34 / 0.58 |
-| medium_mid, low Doppler | 73 | 0.19 / 0.52 | 0.16 / 0.57 |
-| ambient_only, share of pair-windows at quality >= 0.60 / 0.62 / 0.64 | 192 | 0.005 / 0 / 0 | 0.031 / 0.005 / 0 |
+| Scene, subset | Pair-windows | Baseline | Grid, first run | Grid, corrected | Hybrid (grid if q >= 0.62) |
+|---|---|---|---|---|---|
+| fast_close, high Doppler | 28 | 0.07 / 0.51 | 0.86 / 0.65 | **1.00 / 0.67** (median error 0.04 ms) | 1.00 |
+| fast_close, low Doppler | 125 | 0.36 / 0.52 | 0.17 / 0.57 | 0.25 / 0.60 | 0.39 |
+| fast_close, all | 153 | 0.31 / 0.52 | — | 0.39 / 0.60 | 0.50 |
+| medium_mid, high Doppler | 80 | 0.05 / 0.52 | 0.34 / 0.58 | 0.61 / 0.62 | 0.43 |
+| medium_mid, low Doppler | 73 | 0.19 / 0.52 | 0.16 / 0.57 | 0.19 / 0.60 | 0.23 |
+| medium_mid, all | 153 | 0.12 / 0.52 | — | 0.41 / 0.60 | 0.33 |
+| slow_far, all (all low Doppler) | 192 | 0.44 / 0.52 | — | **0.10** / 0.59 | 0.43 |
 
-Fix proxy (2-D TDOA fix per window from pairs above the quality gate, z held
-at the true altitude, so optimistic): baseline gives **0 fixes** on every
-scene at any gate >= 0.6. With the grid at gate 0.62, `fast_close` gets 12
-fixes, all within the 20 m association radius (median error 0.8 m), 11 of them
-consecutive at the 0.5 s cadence (16.5–24 s). `medium_mid` gets 5 (longest run
-2). The grid raises the chance-level quality from about 0.52 to 0.57–0.61, so a
-grid-selected lag needs its own gate (about 0.62); at 0.60, false peaks get in
-(medium_mid: 4 of 8 fixes off by more than 20 m).
+**Low-Doppler regression.** Where the lag barely drifts, the grid makes
+things worse: `fast_close` 0.36 → 0.25, `slow_far` 0.44 → 0.10, `medium_mid`
+0.19 → 0.19. Taking the maximum quality over about 260 stretches lifts chance
+from 0.52 to about 0.59. A false peak at some wrong rate then beats a weak
+true peak at rate 0. Overall against baseline, the grid gains on
+`fast_close` (0.31 → 0.39) and `medium_mid` (0.12 → 0.41) but loses on
+`slow_far` (0.44 → 0.10). The hybrid keeps the baseline lag unless the grid
+quality reaches 0.62. It holds `slow_far` at 0.43 and gives 0.50 on
+`fast_close`. It loses the high-Doppler `medium_mid` windows whose grid
+quality is below the gate (0.61 → 0.43).
 
-**Live sidecar cross-check** (`fast_close`, sidecar, Wave 2/3 flags on with
-`trigger_noise_floor_relative`, stub classifier): 64 cadence SRP solves and 0
-tracks; 52 position observations, all not tracker-eligible. The cadence
-solves' cross-node ch0 pairs match the offline baseline: confidence
-0.50–0.57 (chance), and wrong by tens of ms on every high-Doppler pair from
-18 to 21.5 s. The solves land inside the triangle, often below ground, with
-`range_boundary` (displayed as bearing only). Event-triggered
-`sustained_narrowband` solves use a 4.15 s window, so the lag drifts by 100 ms
-or more within them; the rate is not constant over that span, so one stretch
-cannot correct it. They lock onto an ambient bed, for example (84, 77) m
-against the bed at (106, 106) m.
+**Ambient-only** (192 pair-windows, no drone): median quality baseline
+0.518, grid 0.590. Share of pair-windows at quality >= 0.60 / 0.62 / 0.64:
+baseline 0.005 / 0 / 0, grid 0.214 / 0.026 / 0.010 (first run: 0.031 / 0.005
+/ 0). The denser grid means more tries, so it admits more false peaks. At a
+0.62 gate that is 5 of 192 ambient pair-windows; at 0.64 it is 2 (none of
+them reach the two-pair fix proxy).
+
+**Fix proxy** (2-D TDOA fix per window from the pairs above the quality gate,
+z held at the true altitude, so optimistic): fixes / within the 20 m
+association radius / longest consecutive run within radius / median fix error.
+The windows column counts the audible windows at the 0.5 s cadence. Baseline
+gives 0 fixes on every scene at every gate, so its rows are omitted.
+
+| Scene (windows) | Method | Gate 0.60 | Gate 0.62 | Gate 0.64 |
+|---|---|---|---|---|
+| fast_close (51) | grid | 29 / 17 / 13 / 1.4 m | **16 / 16 / 16 / 0.9 m** | 13 / 13 / 13 / 0.8 m |
+| fast_close (51) | hybrid | 16 / 16 / 16 / 0.9 m | 16 / 16 / 16 / 0.9 m | 13 / 13 / 13 / 0.8 m |
+| medium_mid (51) | grid | 25 / 13 / 3 / 18.5 m | 11 / 10 / 3 / 2.2 m | 5 / 5 / 2 / 4.2 m |
+| medium_mid (51) | hybrid | 11 / 10 / 3 / 2.2 m | 11 / 10 / 3 / 2.2 m | 5 / 5 / 2 / 4.2 m |
+| slow_far (64) | grid | 9 / 0 / 0 / 299 m | 1 / 0 / 0 / 304 m | 0 |
+| slow_far (64) | hybrid | 1 / 0 / 0 / 304 m | 1 / 0 / 0 / 304 m | 0 |
+
+At gate 0.62 the grid gives `fast_close` 16 consecutive good fixes from
+15.5 to 23 s (first run: 12, 11 consecutive). `medium_mid` gets 11 fixes,
+spread from 15 to 24.5 s, with a longest run of 3. At 0.60, false peaks get
+in: 12 of 29 `fast_close` fixes and 12 of 25 `medium_mid` fixes are off by
+more than 20 m. `slow_far` only ever makes false fixes, about 300 m off.
+A grid-selected lag needs its own gate of at least 0.62.
 
 **What the Doppler fix cannot reach.** For 8–16 s and 24–33 s (drone 100–300 m
 out, near endfire) the baseline lags lock onto the 72 dB ambient beds: the
-a–b lag at 10 s is −76.9 ms against bed 1's −78 ms. The grid does not help
-there. This is an SNR and interference problem, not a Doppler one, so the
-Wave 3 bar (first visible track within 2 s of the audible onset at 8 s) stays
-out of reach even with a perfect Doppler fix. The fix only covers 16.5–24 s.
+a–b lag at 10 s is −76.9 ms against bed 1's −78.0 ms (bed at (−106, 106) m),
+reproduced by this run. The grid does not help there. This is an SNR and
+interference problem, not a Doppler one, so the Wave 3 bar (first visible
+track within 2 s of the audible onset at 8 s) stays out of reach even with a
+perfect Doppler fix. The fix only covers 15.5–23 s.
 
-**Also tried:** a tonal-line mask (keep bins at least 6 dB above a 200 Hz
-running median on both nodes) was worse than baseline: 0.24 correct against
-0.31, and 0.06 with the grid. Hilbert-envelope correlation (200–6000 Hz) was
-coarse but often right (0.53 within 0.5 ms, 0.71 within 5 ms), but its
-normalised peak (median 0.23) does not separate right lags from wrong ones,
-so it cannot gate a solve.
+**Unreproduced notes** (from the first session; the committed script does not
+produce these figures, and they predate the grid correction):
 
-**Verdict: no-go for this unit.** Doppler explains the failure near closest
-approach, and a time-scale grid recovers it offline. The Go bar (a track on
-`fast_close` on both backends, no new false tracks on bird chorus) cannot be
-reached by changing correlation alone. Design for a follow-up, behind a
-default-off flag:
+- Live sidecar cross-check (`fast_close`, sidecar, Wave 2/3 flags on with
+  `trigger_noise_floor_relative`, stub classifier): 64 cadence SRP solves and
+  0 tracks; 52 position observations, all not tracker-eligible. The cadence
+  solves' cross-node ch0 pairs matched the offline baseline: confidence
+  0.50–0.57 (chance), and wrong by tens of ms on every high-Doppler pair from
+  18 to 21.5 s. The solves landed inside the triangle, often below ground,
+  with `range_boundary` (displayed as bearing only). Event-triggered
+  `sustained_narrowband` solves use a 4.15 s window, so the lag drifts by
+  100 ms or more within them; the rate is not constant over that span, so one
+  stretch cannot correct it. They locked onto an ambient bed, for example
+  (84, 77) m against the bed at (106, 106) m.
+- A tonal-line mask (keep bins at least 6 dB above a 200 Hz running median on
+  both nodes) was worse than baseline: 0.24 correct against 0.31, and 0.06
+  with the first grid.
+- Hilbert-envelope correlation (200–6000 Hz) was coarse but often right (0.53
+  within 0.5 ms, 0.71 within 5 ms), but its normalised peak (median 0.23) did
+  not separate right lags from wrong ones, so it cannot gate a solve.
+
+**Verdict: no-go for this unit (unchanged by the correction).** Doppler
+explains the failure near closest approach. A corrected time-scale grid
+recovers every high-Doppler `fast_close` pair-window offline and gives a
+16-fix run. But the Go bar (a track on `fast_close` on both backends, no new
+false tracks on bird chorus) cannot be reached by changing correlation alone.
+The far-range ambient-bed capture, the track-start rule (item 5) and the
+false-peak rate on ambient audio are all independent of the grid. Design
+for a follow-up, behind a default-off flag:
 
 1. Cross-node front end, both languages (`srp_phat_pair_spectra.rs`
    `pair_phat_correlation`; `localization.py` cross-node pairs): estimate one
-   rate per node pair on a reference channel pair (coarse-to-fine, about 58
-   GCCs). Apply that rate to every channel pair of the two nodes, not 58 GCCs
-   per channel pair: about 170 extra GCCs per solve for 3 nodes, instead of
-   about 2,800.
-2. The window builder must supply rate_max x window / 2 (about 10 ms) of
+   rate per node pair on a reference channel pair (coarse 0.001 over
+   ±0.10, fine 0.0001 around the best three: about 260 GCCs). Apply that rate
+   to every channel pair of the two nodes. When to apply it: take the
+   grid's lag only when its quality reaches the grid gate (at least 0.62),
+   else keep the rate-0 lag (the hybrid column). A plain max over the grid
+   costs `slow_far` 0.44 → 0.10. Better still, bound the rate search to
+   the window of rates a live track predicts, which shrinks the grid and its
+   false-peak rate.
+2. The window builder must supply rate_max x window / 2 (about 12.5 ms) of
    context outside the window, or the stretched window loses its edges.
 3. A per-front-end quality scale: the max over the grid lifts chance from
-   about 0.52 to about 0.57–0.61. Without that, the existing 0.62 refine gate
-   would admit grid false peaks (0.5 % of ambient pair-windows).
+   about 0.52 to about 0.59, and the false-peak rate grows with grid size.
+   At the existing 0.62 refine gate the grid admits 2.6 % of ambient
+   pair-windows; 0.64 admits 1.0 % but drops `fast_close` from 16 to 13 fixes.
 4. Parity fixture: a synthetic moving source with a known lag ramp, giving the
-   same rate, lag and quality in both languages.
+   same rate, lag and quality in both languages (the spike's
+   `--synthetic-check` source is a starting point).
 5. Track start: continuous-source solves have `may_start_track: false`, and
    the event solves that may start a track (4 s `sustained_narrowband`) are
    too long for a linear time-scale model. A track needs a short event window
