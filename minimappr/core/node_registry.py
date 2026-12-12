@@ -17,6 +17,7 @@ from minimappr.core.node_override_application import (
     operator_override_position_m,
     operator_override_position_std_m,
 )
+from minimappr.core.cross_node_timing_trust import CrossNodeExcludedSensorIds
 from minimappr.core.pair_timing_uncertainty import (
     ClockUncertaintyPolicy,
     NodeClockEvidence,
@@ -378,16 +379,23 @@ class NodeRegistry:
                 for sensor_id, descriptor in self._sensors.items()
             }
 
-    async def cross_node_untrusted_sensor_ids(self) -> frozenset[str]:
-        """Sensors whose node's latest frame was FREE_RUNNING and skewed past
-        trust: excluded from cross-node TDOA pairs (core/cross_node_timing_trust.py)."""
+    async def cross_node_untrusted_sensor_ids(self) -> CrossNodeExcludedSensorIds:
+        """Sensors excluded from cross-node TDOA pairs: their node's latest
+        frame was FREE_RUNNING and skewed past trust, or (C3) its timeline
+        residual is gated; the set remembers which (core/cross_node_timing_trust.py)."""
         async with self._lock:
-            return frozenset(
-                sensor_id
+            evidence_by_sensor = [
+                (sensor_id, self._node_clock_evidence.get(descriptor.node_id))
                 for sensor_id, descriptor in self._sensors.items()
-                if (evidence := self._node_clock_evidence.get(descriptor.node_id)) is not None
-                and evidence.cross_node_timing_untrusted
-            )
+            ]
+        return CrossNodeExcludedSensorIds(
+            (sensor_id for sensor_id, evidence in evidence_by_sensor if evidence and evidence.cross_node_timing_untrusted),
+            (
+                sensor_id
+                for sensor_id, evidence in evidence_by_sensor
+                if evidence and evidence.cross_node_timeline_residual_gated
+            ),
+        )
 
     async def sensor_node_ids(
         self,

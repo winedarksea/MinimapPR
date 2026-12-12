@@ -25,8 +25,8 @@ The rules mirror the sidecar's (``dsp_node_clock_assessment.rs``,
   the published covariance widens by the timing variance with no extra step.
 
 Only a *measured* timeline residual over the hard limit drops a pair (its
-node's cross-node pairs), on both paths (C3: Python folds it into
-``cross_node_timing_untrusted`` at ingest). With
+node's cross-node pairs), on both paths (C3: Python marks the evidence
+``cross_node_timeline_residual_gated`` at ingest). With
 ``localization_clock_pair_weighting_enabled`` neither path drops it: the
 node's uncertainty includes the residual and its pairs are weighted by it.
 Neither path consults a cluster's declared sync grade: uncertainty comes from
@@ -86,11 +86,12 @@ class NodeClockEvidence:
     # 1 us while a nominal-rate timeline saws up to the 5 ms slew threshold; the
     # measurement keeps the claim honest, as the sidecar's assessment does.
     measured_timeline_residual_seconds: float | None = None
-    # FREE_RUNNING and skewed past trust (``core/cross_node_timing_trust.py``),
-    # or (C3) a timeline residual over the hard limit while clock pair
-    # weighting is off: the node's sensors join no cross-node pair; intra-node
-    # pairs are kept.
+    # FREE_RUNNING and skewed past trust (``core/cross_node_timing_trust.py``):
+    # the node's sensors join no cross-node pair; intra-node pairs are kept.
     cross_node_timing_untrusted: bool = False
+    # C3: residual over the hard limit while clock pair weighting is off:
+    # refused the same way, counted apart.
+    cross_node_timeline_residual_gated: bool = False
     # C3: post-step uncertainty (s) until the holdoff clears (``core/node_clock_trust.py``).
     step_penalty_seconds: float | None = None
     # C3: the windowed residual is over the hard limit (with hysteresis).
@@ -104,6 +105,7 @@ def node_clock_evidence_from_frame(
     cross_node_timing_untrusted: bool = False,
     step_penalty_seconds: float | None = None,
     timeline_residual_over_hard_limit: bool = False,
+    cross_node_timeline_residual_gated: bool = False,
 ) -> NodeClockEvidence:
     return NodeClockEvidence(
         time_quality=_time_quality_value(time_quality),
@@ -112,6 +114,7 @@ def node_clock_evidence_from_frame(
         cross_node_timing_untrusted=cross_node_timing_untrusted,
         step_penalty_seconds=step_penalty_seconds,
         timeline_residual_over_hard_limit=timeline_residual_over_hard_limit,
+        cross_node_timeline_residual_gated=cross_node_timeline_residual_gated,
     )
 
 

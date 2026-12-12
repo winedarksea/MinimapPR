@@ -19,7 +19,8 @@ from minimappr.core.pair_timing_uncertainty import (
     NodeClockEvidence,
     node_timing_uncertainty_seconds,
 )
-from minimappr.core.tdoa_measurements import measure_pair_tdoas
+from minimappr.core.cross_node_timing_trust import CrossNodeExcludedSensorIds
+from minimappr.core.tdoa_measurements import PairMeasurementStats, measure_pair_tdoas
 from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
 from minimappr.models import TimeQuality
 from minimappr.settings_store import CONFIG_PATCH_ALLOWLIST
@@ -147,7 +148,7 @@ def _stub_gcc_phat(**_kwargs) -> tuple[float, float]:
     return 0.0, 0.8
 
 
-def _measured_pairs(sensor_timing_uncertainty_seconds, cross_node_untrusted_sensor_ids):
+def _measured_pairs(sensor_timing_uncertainty_seconds, cross_node_untrusted_sensor_ids, stats=None):
     sensor_ids = ["a:ch0", "a:ch1", "b:ch0", "b:ch1"]
     positions = {
         "a:ch0": np.array([0.0, 0.0, 0.0]),
@@ -167,6 +168,7 @@ def _measured_pairs(sensor_timing_uncertainty_seconds, cross_node_untrusted_sens
         gcc_phat_function=_stub_gcc_phat,
         sensor_node_ids={sensor_id: sensor_id.split(":")[0] for sensor_id in sensor_ids},
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
+        stats=stats,
     )
     return {(m.sensor_a, m.sensor_b): m.weight for m in measurements}
 
@@ -208,3 +210,17 @@ def test_the_flag_is_a_restart_key_for_both_ingest_paths() -> None:
 
     assert FLAG_KEY in restart_keys.rust_ingest_restart_required_keys()
     assert FLAG_KEY in restart_keys.python_ingest_restart_required_keys()
+
+
+def test_refused_pairs_are_counted_under_their_own_reason() -> None:
+    policy = ClockUncertaintyPolicy.from_settings(Settings())
+    sigma = node_timing_uncertainty_seconds(NodeClockEvidence(TimeQuality.GPS_LOCKED.value), policy)
+    sigmas = {sensor_id: sigma for sensor_id in ("a:ch0", "a:ch1", "b:ch0", "b:ch1")}
+    residual_stats = PairMeasurementStats()
+    _measured_pairs(sigmas, CrossNodeExcludedSensorIds((), ("b:ch0", "b:ch1")), residual_stats)
+    assert (residual_stats.cross_node_pairs_residual_gated_excluded, residual_stats.cross_node_pairs_untrusted_clock_excluded) == (4, 0)
+    skew_stats = PairMeasurementStats()
+    _measured_pairs(sigmas, CrossNodeExcludedSensorIds(("b:ch0", "b:ch1"), ()), skew_stats)
+    assert (skew_stats.cross_node_pairs_residual_gated_excluded, skew_stats.cross_node_pairs_untrusted_clock_excluded) == (0, 4)
+    restricted = CrossNodeExcludedSensorIds(("a:ch0",), ("b:ch0", "b:ch1")).restricted_to({"a:ch0", "b:ch0"})
+    assert restricted == {"a:ch0", "b:ch0"} and restricted.residual_gated_sensor_ids == {"b:ch0"}

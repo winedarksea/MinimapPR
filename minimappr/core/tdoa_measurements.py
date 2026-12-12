@@ -8,7 +8,11 @@ from typing import Callable
 
 import numpy as np
 
-from minimappr.core.cross_node_timing_trust import cross_node_pair_admitted, trusted_reference_sensor
+from minimappr.core.cross_node_timing_trust import (
+    cross_node_pair_admitted,
+    refusal_is_residual_gated,
+    trusted_reference_sensor,
+)
 from minimappr.core.localization_band_policy import SensorPairFrontEnds, tukey_taper
 from minimappr.core.localization_pair_coverage import SensorPairCoverage
 from minimappr.core.pair_search_window import CrossNodeClockSearchMargin, pair_search_max_tau_seconds
@@ -47,12 +51,32 @@ class PairMeasurementStats:
     # Cross-node pairs refused because a sensor's clock is FREE_RUNNING and
     # skewed past trust (core/cross_node_timing_trust.py).
     cross_node_pairs_untrusted_clock_excluded: int = 0
+    # Cross-node pairs refused because a sensor's buffer timeline residual is
+    # over the hard limit (C3, core/node_clock_trust.py).
+    cross_node_pairs_residual_gated_excluded: int = 0
     # Positive-lobe intra-array pairs' lobe ratios (core/sensor_polarity.py).
     intra_array_polarity_checks: list[PairPolarityCheck] = field(default_factory=list)
     # Pairs not measured / weight-scaled for zero-filled spans in the window
     # (core/localization_pair_coverage.py).
     pairs_coverage_excluded: int = 0
     pairs_coverage_downweighted: int = 0
+
+
+def record_refused_cross_node_pair(
+    stats: PairMeasurementStats, sensor_a: str, sensor_b: str, excluded_sensor_ids: frozenset[str] | None
+) -> None:
+    if refusal_is_residual_gated(sensor_a, sensor_b, excluded_sensor_ids):
+        stats.cross_node_pairs_residual_gated_excluded += 1
+    else:
+        stats.cross_node_pairs_untrusted_clock_excluded += 1
+
+
+def cross_node_refusal_result_update(stats: PairMeasurementStats) -> dict[str, int]:
+    """``LocalizationResult`` fields for a solve's refused cross-node pairs."""
+    return {
+        "cross_node_pairs_untrusted_clock_excluded": stats.cross_node_pairs_untrusted_clock_excluded,
+        "cross_node_pairs_residual_gated_excluded": stats.cross_node_pairs_residual_gated_excluded,
+    }
 
 
 def polarity_check_update(stats: PairMeasurementStats) -> dict[str, object]:
@@ -132,10 +156,10 @@ def measure_pair_tdoas(
         ):
             # Rust counts a pair under the first reason that applies (coverage,
             # baseline, timeline residual, untrusted clock). Python solves only
-            # covered sensors and has no baseline or residual gate, so this is
-            # the first reason here and the counts agree.
+            # covered sensors and has no baseline gate, so the residual gate
+            # then the untrusted clock come first here and the counts agree.
             if stats is not None:
-                stats.cross_node_pairs_untrusted_clock_excluded += 1
+                record_refused_cross_node_pair(stats, sensor_a, sensor_b, cross_node_untrusted_sensor_ids)
             continue
         if pair_front_ends is not None and not pair_front_ends.pair_has_valid_band(sensor_a, sensor_b):
             continue

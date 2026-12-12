@@ -1488,6 +1488,10 @@ def _tdoa_status(metrics: dict, fusion_available: bool) -> PipelineStageStatus:
                 "Untrusted-clock pairs excluded",
                 int(metrics.get("localization_cross_node_pairs_untrusted_clock_excluded_count") or 0),
             ),
+            _param(
+                "Residual-gated pairs excluded",
+                int(metrics.get("localization_cross_node_pairs_residual_gated_excluded_count") or 0),
+            ),
         ],
     )
 

@@ -731,8 +731,10 @@ class IngestProcessor:
                     time_quality=frame.time_quality,
                     frame_start_time_ns=frame.start_time_ns,
                     server_received_ns=clock_trust_received_ns,
-                )
-                or (residual_over_hard_limit and self._timeline_residual_gate_excludes_cross_node_pairs),
+                ),
+                cross_node_timeline_residual_gated=(
+                    residual_over_hard_limit and self._timeline_residual_gate_excludes_cross_node_pairs
+                ),
                 step_penalty_seconds=None if buffer_clock_trust is None else buffer_clock_trust.step_penalty_seconds,
                 timeline_residual_over_hard_limit=residual_over_hard_limit,
             ),
