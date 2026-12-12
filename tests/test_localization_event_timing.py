@@ -172,3 +172,22 @@ def test_python_ingest_span_follows_the_registry_geometry() -> None:
     assert timing.coverage_total_cap_seconds > timing.cross_node_lag_seconds
     # Even the trigger node needs the span's future half before it covers it.
     assert required_coverage_deadline_seconds(0.3, timing, 0.08) == pytest.approx(0.3 + (timing.event_span_seconds - 0.08) / 2)
+
+
+def test_two_nearby_calls_inside_the_same_event_window_are_one_event() -> None:
+    """C7 two-nearby-call scene (tests/test_cold_start_two_nearby_calls.py): two
+    tetras ~21 m apart, a second call 0.3 s after the first from the opposite
+    side. The same-event window is the 0.5 s cooldown plus 21 m / c, so the
+    second trigger is folded into the first event and one call is lost on both
+    backends. Pinned here so a distinctness test (bearing or band) shows up as
+    a deliberate change."""
+    case = next(case for case in VECTORS["same_event_window_cases"] if case["name"].startswith("two_nearby_calls"))
+    window_seconds = same_event_trigger_window_seconds(
+        case["trigger_cooldown_seconds"],
+        case["node_distance_m"],
+        case["pair_clock_uncertainty_seconds"],
+        case["sound_speed_mps"],
+        _config(case["config"]),
+    )
+    second_call_delay_seconds = 0.3
+    assert second_call_delay_seconds < window_seconds

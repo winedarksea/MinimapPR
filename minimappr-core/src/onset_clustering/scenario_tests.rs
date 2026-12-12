@@ -178,9 +178,11 @@ fn single_tetra_gives_a_bearing_with_unobservable_range() {
         "bearing {:?}",
         primary.position_m
     );
+    // One array's far-field bearing: range_asymptotic (bearing_only), as the
+    // Cartesian solve reports it since the 2026-12-11 demotion.
     assert_eq!(
         primary.range_projection_mode.as_deref(),
-        Some("range_bearing_projected")
+        Some("range_asymptotic")
     );
 }
 

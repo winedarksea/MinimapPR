@@ -69,9 +69,9 @@ def test_every_subspace_localizer_honours_the_bearing_floor() -> None:
             assert all(low <= high for low, high in zip(confidences, confidences[1:])), (label, confidences)
             assert confidences[0] < confidences[-1], (label, confidences)
         else:
-            # A lone coplanar array is a projected bearing, whose factor is 1
-            # regardless of the floor.
-            assert modes == {"range_bearing_projected"}, (label, modes)
+            # A lone coplanar array is a bearing cone (range_asymptotic since C7),
+            # whose factor is 1 regardless of the floor.
+            assert modes == {"range_asymptotic"}, (label, modes)
             assert max(confidences) - min(confidences) < FIXTURE_REPRODUCTION_TOLERANCE, (label, confidences)
 
 

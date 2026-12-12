@@ -302,6 +302,23 @@
     "max_buffer_seconds": 32.0
    },
    "expected_window_seconds": 0.0
+  },
+  {
+   "name": "two_nearby_calls_twenty_metres_apart_are_one_event",
+   "sound_speed_mps": 343.2,
+   "trigger_cooldown_seconds": 0.5,
+   "node_distance_m": 20.8806130178211,
+   "pair_clock_uncertainty_seconds": 0.0,
+   "config": {
+    "node_local_window_seconds": 0.032,
+    "coverage_wait_enabled": true,
+    "explicit_coverage_total_cap_seconds": 0.0,
+    "coverage_delivery_margin_seconds": 1.0,
+    "clock_margin_sigma": 3.0,
+    "max_cross_node_lag_seconds": 10.0,
+    "max_buffer_seconds": 32.0
+   },
+   "expected_window_seconds": 0.5608409470216232
   }
  ]
 }

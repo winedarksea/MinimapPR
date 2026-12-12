@@ -3180,6 +3180,7 @@ async def get_config(request: Request) -> dict:
         "association_distance_m": settings.association_distance_m,
         "association_max_gate_m": settings.association_max_gate_m,
         "association_chi2_gate": settings.association_chi2_gate,
+        "association_gate_scales_with_covariance_enabled": settings.association_gate_scales_with_covariance_enabled,
         "kalman_process_noise": settings.kalman_process_noise,
         "kalman_measurement_noise": settings.kalman_measurement_noise,
         "track_stale_seconds": settings.track_stale_seconds,
@@ -3276,6 +3277,9 @@ async def get_config(request: Request) -> dict:
         "multi_node_bearing_max_miss_sigma": settings.multi_node_bearing_max_miss_sigma,
         "multi_node_bearing_min_lateral_std_m": settings.multi_node_bearing_min_lateral_std_m,
         "multi_node_bearing_fusion_enabled": settings.multi_node_bearing_fusion_enabled,
+        "localization_bearing_cone_far_field_envelope_enabled": (
+            settings.localization_bearing_cone_far_field_envelope_enabled
+        ),
         "localization_cross_node_admission_enabled": settings.localization_cross_node_admission_enabled,
         "localization_cross_node_relative_energy_floor": settings.localization_cross_node_relative_energy_floor,
         # --- coverage race fix ---

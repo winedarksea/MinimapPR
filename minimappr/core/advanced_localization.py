@@ -205,6 +205,7 @@ def _localize_cartesian(
             minimum_near_field_range_apertures=compact_array_guard.minimum_near_field_range_apertures,
             far_field_max_range_m=far_field_max_range_m,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
+            sensor_node_ids=sensor_node_ids,
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc

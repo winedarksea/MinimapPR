@@ -627,6 +627,11 @@ def build_pipeline_graph(
         params=[
             _param("Filter", tc.tracking_filter, "tracking_filter"),
             _param("Assoc dist", float(tc.association_distance_m), "association_distance_m", suffix=" m"),
+            _param(
+                "Gate scales with covariance",
+                bool(tc.association_gate_scales_with_covariance_enabled),
+                "association_gate_scales_with_covariance_enabled",
+            ),
             _param("Stale after", float(tc.track_stale_seconds), "track_stale_seconds", suffix=" s"),
             _param(
                 "Stale (wildlife)",
@@ -889,6 +894,7 @@ _WAVE2_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
 # Bearing fusion timing (2F), shown on the localization stage.
 _WAVE2_LOCALIZATION_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Bearing fusion", "multi_node_bearing_fusion_enabled", ""),
+    ("Bearing cone reaches far-field max", "localization_bearing_cone_far_field_envelope_enabled", ""),
     ("Bearing propagation margin", "multi_node_bearing_propagation_margin_seconds", " s"),
     ("Bearing max propagation window", "multi_node_bearing_maximum_propagation_window_seconds", " s"),
     ("Bearing source speed std", "multi_node_bearing_assumed_source_speed_std_mps", " m/s"),

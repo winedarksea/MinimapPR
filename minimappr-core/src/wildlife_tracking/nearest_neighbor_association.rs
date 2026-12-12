@@ -31,11 +31,16 @@ pub struct NearestNeighborAssociationConfig {
     /// <= 0 means `DEFAULT_MAX_GATE_DISTANCE_MULTIPLIER × association_distance_m`.
     pub max_gate_m: f64,
     pub chi2_gate: f64,
+    /// Server `association_gate_scales_with_covariance_enabled`: the physical
+    /// radius may grow past `max_gate_m` to `sqrt(chi2_gate)` x the combined
+    /// covariance's major-axis std, so a wide far fix is judged by the χ² test
+    /// rather than split off by the fixed cut. Default off.
+    pub gate_scales_with_covariance: bool,
 }
 
 impl Default for NearestNeighborAssociationConfig {
     fn default() -> Self {
-        Self { association_distance_m: 8.0, max_gate_m: 32.0, chi2_gate: 9.0 }
+        Self { association_distance_m: 8.0, max_gate_m: 32.0, chi2_gate: 9.0, gate_scales_with_covariance: false }
     }
 }
 
@@ -107,8 +112,14 @@ pub fn associate_nearest_neighbor(
             if !largest_variance.is_finite() || largest_variance <= 0.0 {
                 continue;
             }
-            let physical_gate_radius_m = (PHYSICAL_GATE_SIGMA_MULTIPLIER * largest_variance.sqrt())
-                .clamp(config.association_distance_m, max_gate_m);
+            let sigma_m = largest_variance.sqrt();
+            let upper_gate_m = if config.gate_scales_with_covariance {
+                max_gate_m.max(chi2_gate.sqrt() * sigma_m)
+            } else {
+                max_gate_m
+            };
+            let physical_gate_radius_m =
+                (PHYSICAL_GATE_SIGMA_MULTIPLIER * sigma_m).clamp(config.association_distance_m, upper_gate_m);
             if distance_m > physical_gate_radius_m {
                 continue;
             }
@@ -152,5 +163,23 @@ mod tests {
         let check = FixPairGateCheck { timestamp_ns: 500_000_000, gate: CategoryFixPairGate::wildlife_default() };
         assert_eq!(associate_nearest_neighbor(&[0.0; 3], Some(&fix_covariance), &candidates, &config, None), Some(1));
         assert_eq!(associate_nearest_neighbor(&[0.0; 3], Some(&fix_covariance), &candidates, &config, Some(&check)), None);
+    }
+
+    #[test]
+    fn covariance_scaled_gate_keeps_a_wide_far_fix_and_still_refuses_a_lateral_miss() {
+        // Mirror of tests/test_far_fix_reporting_and_tracking.py: a fix 300 m
+        // along its own 400 m-sigma ray, 5 m sigma across it.
+        let mut covariance = [[0.0; 3]; 3];
+        covariance[0][0] = 400.0 * 400.0;
+        covariance[1][1] = 25.0;
+        covariance[2][2] = 25.0;
+        let candidates = [candidate(1, 1000.0, 25.0)];
+        let fixed = NearestNeighborAssociationConfig::default();
+        let scaled = NearestNeighborAssociationConfig { gate_scales_with_covariance: true, ..fixed };
+        let along_ray = [1300.0, 0.0, 0.0];
+        let across_ray = [1000.0, 60.0, 0.0];
+        assert_eq!(associate_nearest_neighbor(&along_ray, Some(&covariance), &candidates, &fixed, None), None);
+        assert_eq!(associate_nearest_neighbor(&along_ray, Some(&covariance), &candidates, &scaled, None), Some(1));
+        assert_eq!(associate_nearest_neighbor(&across_ray, Some(&covariance), &candidates, &scaled, None), None);
     }
 }

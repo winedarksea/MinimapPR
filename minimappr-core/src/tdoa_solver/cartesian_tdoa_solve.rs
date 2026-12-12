@@ -101,6 +101,10 @@ pub struct CartesianTdoaSolveRequest {
     /// floor (0 = legacy one-interpolated-sample floor) and near-field radius
     /// in apertures (0 = off).
     pub compact_array_guard: CompactArrayGuardSettings,
+    /// Python `sensor_node_ids`: sensor id -> node id. `None` is one array.
+    /// Decides whether a far-field bearing is one array's (asymptotic,
+    /// bearing_only) or a network's (bearing-projected).
+    pub sensor_node_ids: Option<BTreeMap<String, String>>,
 }
 
 /// Sensor id -> node id, and each node's per-axis 1-sigma position error (m).
@@ -142,6 +146,22 @@ impl CartesianTdoaSolveRequest {
             refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
             node_position_uncertainty: None,
             compact_array_guard: CompactArrayGuardSettings::default(),
+            sensor_node_ids: None,
+        }
+    }
+
+    /// Every sensor on one node (a sensor missing from the map is its own node).
+    pub fn spans_single_array(&self) -> bool {
+        let Some(sensor_node_ids) = &self.sensor_node_ids else {
+            return true;
+        };
+        let mut nodes = self
+            .sensor_positions
+            .keys()
+            .map(|sensor_id| sensor_node_ids.get(sensor_id).unwrap_or(sensor_id));
+        match nodes.next() {
+            Some(first) => nodes.all(|node| node == first),
+            None => true,
         }
     }
 }

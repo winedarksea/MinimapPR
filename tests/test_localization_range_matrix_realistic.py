@@ -170,9 +170,9 @@ def _gap(base: str, detail: str) -> str:
 
 KNOWN_PIPELINE_GAPS: dict[str, str] = {
     # -- diagonal --
-    "10m-four_node_spread-ntp_timed-gps": _gap(
-        _NTP_CROSS_NODE_UNUSABLE, "stored omni (render fallback); earlier 6.8 m off at 6.2 deg; oracle guarantees a 3-D fix"
-    ),
+    # "10m-four_node_spread-ntp_timed-gps" passes since C7 (2026-12-12): tetra-d
+    # stores a 3-D fix 0.5 m off; tetra-a's single-array fix is range_asymptotic
+    # and is scored as a bearing, not as a placed point.
     "1000m-four_node_spread-gps_locked-gps": _gap(
         _SPREAD_FAR_FIELD,
         "bearing right (0.03 deg) but 458 m short; stated angular std 0.01 deg vs 0.77 deg elevation error "

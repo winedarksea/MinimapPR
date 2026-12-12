@@ -16,7 +16,7 @@ Canonical definitions live in two mirrored files; **keep them in sync**:
 | Mode | Meaning | Range observable? |
 |------|---------|-------------------|
 | `range_refined` | Range resolved from a well-conditioned TDOA / grid fit. | yes |
-| `range_asymptotic` | Estimate dominated by the far-field prior; range unobservable **and** the bearing fit is weak. | no |
+| `range_asymptotic` | Estimate dominated by the far-field prior; range unobservable. Either the bearing fit is weak, or the solve is **one array's** far-field bearing (bearing_only, see below). | no |
 | `range_boundary` | Estimate clamped at the search-grid boundary (Rust near-field grid); range unobservable. | no |
 | `range_bearing_projected` | Bearing is well-observed; position is projected along the bearing ray at the far-field default range with a covariance explicitly elongated along the ray. Range unobservable but **direction is trustworthy**. | no (range), yes (bearing) |
 
@@ -24,6 +24,16 @@ Design intent: **prefer `range_bearing_projected` over `range_asymptotic`.** A k
 direction with honest range uncertainty is far more useful on the COP than a
 discarded or fully-haircut estimate. `range_asymptotic` should remain reachable only
 when even the bearing cannot be trusted (degenerate geometry).
+
+**Exception: one array (owner decision 2026-12-11).** A single array's 3D
+far-field solve stays `range_asymptotic` even when its bearing is well observed,
+in both engines, like the 2D tier. Promoted, it rendered as localized and fed the
+tracker a point at the 50 m placeholder. It keeps the bearing cone covariance
+and skips the observability multiplier (Python `bearing_cone_applied`, Rust
+`bearing_cone_covariance`), so its confidence sits at the `0.20` cap. "One array"
+is the solve's node membership: Python `sensor_node_ids` / Rust
+`CartesianTdoaSolveRequest::sensor_node_ids` or SRP `array_index_by_channel`;
+`None` means one array. Several arrays still promote.
 
 ## Legacy aliases (folded by `normalize_range_mode`)
 
@@ -102,12 +112,15 @@ but compatible criteria:
 - **Python** (`core/cartesian_tdoa.py::solve_cartesian_tdoa`):
   - Forces `range_refined → range_asymptotic` when the final Jacobian condition
     number exceeds `1e6` (`_RANGE_PROJECTION_CONDITION_THRESHOLD`).
-  - Upgrades `range_asymptotic → range_bearing_projected` when the preliminary
-    (bearing) Jacobian is well-conditioned (`cond < 1e8`).
+  - Upgrades a multi-array `range_asymptotic → range_bearing_projected` when the
+    preliminary (bearing) Jacobian is well-conditioned (`cond < 1e8`); one array
+    keeps `range_asymptotic` with the same cone.
 - **Rust** (`minimappr-core/src/srp_phat.rs`):
-  - `far_field_candidate` emits `range_bearing_projected` (instead of
-    `range_asymptotic`) when the far-field direction-fit residual is low
-    (`direction_fit_residual < 0.5`).
+  - `far_field_candidate` builds the cone when the far-field direction-fit
+    residual is low (`direction_fit_residual < 0.5`) and emits
+    `range_bearing_projected` for a multi-array solve, `range_asymptotic` for one
+    array. Without an amplitude prior the cone's prior radial std is
+    `far_field_default_range_m`, as in Python (it was 0).
   - `select_candidate` prefers the far-field bearing-projected candidate over a
     near-field grid solution when the near-field range is unobservable
     (`range_observability < 0.15`), the far candidate has clearly better contrast

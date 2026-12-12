@@ -62,7 +62,7 @@ from minimappr.core.report_window_sibling_cluster_policy import (
 from minimappr.core.sensor_span_coverage_wait import await_sensor_span_coverage
 from minimappr.core.audio_buffer import coverage_stats_for_mask
 from minimappr.core.onset_frame_coverage import received_clip_samples
-from minimappr.models import LocalizationResult
+from minimappr.models import RANGE_LOWER_BOUND_FEATURE_KEY, LocalizationResult
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard
     from minimappr.core.fusion_node import EventCandidate, FusionNode, LocalizedCandidate
@@ -497,6 +497,8 @@ class OnsetSrpLocalizationStage:
             "onset_cluster_collinear_mirror_ambiguous": mirror_ambiguous,
             CLASSIFIER_CLIP_KIND_FEATURE_KEY: clip_plan.kind.value,
         }
+        if cluster.range_lower_bound_m is not None:
+            product.extra_classification_features[RANGE_LOWER_BOUND_FEATURE_KEY] = float(cluster.range_lower_bound_m)
         if clip_plan.kind is ClassifierClipKind.EVENT:
             product.extra_classification_features[SIBLING_REPORT_WINDOW_FEATURE_KEY] = (
                 sibling_report_window_for_event_clip(clip_start_ns, clip_end_ns).as_feature()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -14,6 +15,11 @@ from minimappr.core.far_field_model_selection import (
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
     curvature_evidence_timing_noise_std_seconds,
     far_field_alternative_if_curvature_unsupported,
+)
+from minimappr.core.far_field_bearing_cone import (
+    bearing_cone_radial_std_m,
+    far_field_bearing_mode,
+    solve_spans_single_array,
 )
 from minimappr.core.localization_uncertainty import covariance_to_nested_list
 from minimappr.core.node_position_covariance import (
@@ -248,6 +254,7 @@ def solve_cartesian_tdoa(
     node_position_uncertainty: NodePositionUncertainty | None = None,
     curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
+    sensor_node_ids: Mapping[str, str] | None = None,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
@@ -258,7 +265,10 @@ def solve_cartesian_tdoa(
     ``minimum_near_field_range_apertures`` tune the compact-array collapse guard
     (``far_field_model_selection.py``); their defaults are the live Settings
     defaults, as in the Rust port's ``CartesianTdoaSolveRequest::with_defaults``
-    (0.0 for both restores the legacy guard)."""
+    (0.0 for both restores the legacy guard). ``sensor_node_ids`` (sensor ->
+    node; ``None`` = one array) decides whether a far-field bearing is one
+    array's (``range_asymptotic``, bearing_only) or a network's
+    (``range_bearing_projected``); see ``far_field_bearing_cone.py``."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)
@@ -558,17 +568,23 @@ def solve_cartesian_tdoa(
         minimum_position_std_m**2,
     )
     # When the range axis is unobservable (RANGE_ASYMPTOTIC) but the bearing is
-    # well-determined (Jacobian condition number < 1e8), upgrade to
-    # RANGE_BEARING_PROJECTED and replace the covariance with an explicit
+    # well-determined (Jacobian condition number < 1e8), upgrade a multi-array
+    # solve to RANGE_BEARING_PROJECTED (one array stays asymptotic) and replace the covariance with an explicit
     # "cone of uncertainty" — tight laterally (from GCC-PHAT angular precision),
     # very large radially (4× solved range or 200 m, whichever is greater).
     try:
         bearing_cond = float(np.linalg.cond(preliminary_jacobian))
     except np.linalg.LinAlgError:
         bearing_cond = float("inf")
+    bearing_cone_applied = False
     if range_projection_mode == RANGE_ASYMPTOTIC and has_tdoa_measurements:
         if bearing_cond < 1e8:
-            range_projection_mode = RANGE_BEARING_PROJECTED
+            bearing_cone_applied = True
+            # One array's far-field bearing stays range_asymptotic (bearing_only);
+            # both keep the cone covariance below.
+            range_projection_mode = far_field_bearing_mode(
+                single_array=solve_spans_single_array(sensor_ids, sensor_node_ids)
+            )
             # Cone radial (range) std: loosest of 4× the solved range, the amplitude
             # prior's radial std (std_factor × prior_range, passed by the caller when
             # the amplitude prior is active; otherwise the raw projection distance),
@@ -578,7 +594,7 @@ def solve_cartesian_tdoa(
                 if far_field_prior_radial_std_m is not None
                 else far_field_initial_range_m
             )
-            cone_radial_std_m = max(solved_range_m * 4.0, prior_radial_std_m, 200.0)
+            cone_radial_std_m = bearing_cone_radial_std_m(solved_range_m, prior_radial_std_m)
             cone_lateral_std_m = math.sqrt(lateral_variance_m2)
             covariance_m2 = (
                 cone_lateral_std_m**2 * (np.eye(3, dtype=np.float64) - np.outer(radial_axis, radial_axis))
@@ -616,7 +632,7 @@ def solve_cartesian_tdoa(
         peak_quality = NO_CORRELATION_EVIDENCE_PEAK_QUALITY
     fit_scale_s = max(sample_time_std_s * 4.0, EPSILON)
     fit_quality = float(math.exp(-residual_rms_s / fit_scale_s))
-    if _norm_mode == RANGE_BEARING_PROJECTED:
+    if bearing_cone_applied:
         # The banana covariance has an intentionally huge radial eigenvalue, so
         # condition_observability is artificially tiny and must not penalise the
         # bearing quality. Use only peak and fit quality for the base score.

@@ -55,7 +55,7 @@
      43.166252705089846,
      1.9116535532464103
     ],
-    "confidence": 0.7345602511616496,
+    "confidence": 0.2,
     "gdop": 1994754868.1738777,
     "reference_sensor": "tetra:ch1",
     "tdoa_s": {
@@ -82,7 +82,7 @@
     ],
     "range_observability": 0.025614618954986863,
     "residual_rms_seconds": 5.812243358525806e-07,
-    "range_projection_mode": "range_bearing_projected",
+    "range_projection_mode": "range_asymptotic",
     "attempted_algorithm": "esprit",
     "resolved_algorithm": "esprit",
     "wavelength_factor": 1.0,
@@ -191,7 +191,7 @@
      -47.16407944925036,
      1.3395534685875212
     ],
-    "confidence": 0.7372468134357635,
+    "confidence": 0.2,
     "gdop": 2284898893.8850365,
     "reference_sensor": "tetra:ch1",
     "tdoa_s": {
@@ -218,7 +218,7 @@
     ],
     "range_observability": 0.02607847400475172,
     "residual_rms_seconds": 1.6893224532439963e-07,
-    "range_projection_mode": "range_bearing_projected",
+    "range_projection_mode": "range_asymptotic",
     "attempted_algorithm": "esprit",
     "resolved_algorithm": "esprit",
     "wavelength_factor": 1.0,
@@ -274,5 +274,6 @@
     "cross_node_pairs_untrusted_clock_excluded": 0
    }
   }
- ]
+ ],
+ "amended": "2026-12-12 (C7): one array's far-field 'localize' result is range_asymptotic (bearing_only) at the 0.20 confidence cap instead of range_bearing_projected; nothing else changed."
 }

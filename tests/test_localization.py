@@ -8,8 +8,10 @@ import pytest
 import minimappr.core.cartesian_tdoa as cartesian_tdoa
 from minimappr.core.cartesian_tdoa import solve_cartesian_tdoa
 from minimappr.core.localization import LocalizationEngine, LocalizationError
+from minimappr.core.range_projection import UNOBSERVABLE_CONFIDENCE_CAP
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, measure_pair_tdoas
+from minimappr.models import spatial_display_mode_for_detection
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M, shift_signal, synthesize_delayed_array_channels
 
 
@@ -64,11 +66,11 @@ def test_tdoa_localization_recovers_source_position() -> None:
 
 
 @pytest.mark.parametrize("distance_m", [1.0, 6.0])
-def test_compact_array_bearing_projected_without_bearing_prior(distance_m: float) -> None:
+def test_compact_array_bearing_only_without_bearing_prior(distance_m: float) -> None:
     """A ~5cm-aperture array cannot observe range curvature, but bearing is
-    well-determined. The solver now emits range_bearing_projected (bearing
-    observed, range uncertain) rather than a plain range_asymptotic, so that
-    the detection renders as localized on the COP with an elongated covariance.
+    well-determined. One array's far-field fix stays range_asymptotic (owner
+    decision 2026-12-11: bearing_only like the 2D tier, no tracker point 50 m
+    out) and keeps the cone covariance around its bearing.
     """
     sample_rate_hz = 48_000
     temperature_c = 20.0
@@ -99,16 +101,19 @@ def test_compact_array_bearing_projected_without_bearing_prior(distance_m: float
     bearing = np.asarray(result.position_m, dtype=np.float64) - centroid_m
     bearing /= np.linalg.norm(bearing)
     assert float(np.dot(bearing, direction)) > 0.9
-    # Bearing is well-determined → bearing_projected instead of plain asymptotic
-    assert result.range_projection_mode == "range_bearing_projected"
+    # One array: bearing_only (range_asymptotic), never promoted to bearing_projected.
+    assert result.range_projection_mode == "range_asymptotic"
+    assert spatial_display_mode_for_detection(
+        reporting_modality="localized",
+        feature_summary={"localization_range_projection_mode": result.range_projection_mode},
+    ) == "bearing_only"
     # Range axis is still not observable; observability must be low
     assert result.range_observability is not None
     assert result.range_observability < 0.10
-    # Confidence must exceed the old UNOBSERVABLE_CONFIDENCE_CAP (0.20) since
-    # bearing is well-determined. The exact value depends on GCC-PHAT peak quality.
-    assert result.confidence > 0.20
+    # The 2D tier's cap; the cone (no observability penalty) keeps it there.
+    assert 0.0 < result.confidence <= UNOBSERVABLE_CONFIDENCE_CAP
     # Item D: the compact-array far-source solve is ill-conditioned along range,
-    # which is what drives the bearing_projected upgrade. The condition number is
+    # which is what drives the far-field bearing cone. The condition number is
     # populated whenever it is finite.
     if result.condition_number is not None:
         assert result.condition_number > 1e3
