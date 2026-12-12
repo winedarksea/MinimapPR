@@ -20,8 +20,8 @@ fun createAndroidWebSocketHttpClient(configuration: FieldSessionConfiguration): 
             val request = chain.request()
             val response = chain.proceed(request)
             if (isRefusedWebSocketUpgrade(request.header(HttpHeaders.Upgrade), response.code)) {
-                response.close()
-                throw RelayConnectRefusedException(response.code)
+                val body = response.use { it.peekBody(MAXIMUM_RELAY_REFUSAL_BODY_BYTES).string() }
+                throw RelayConnectRefusedException(response.code, body)
             }
             response
         }

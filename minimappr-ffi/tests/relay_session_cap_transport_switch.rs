@@ -1,5 +1,5 @@
 //! The relay's session message cap reaches the host's transport policy:
-//! a capped frame (and a 429 connect refusal) becomes the typed
+//! a capped frame (and a typed lifetime-cap connect refusal) becomes the typed
 //! `RelaySessionCapReached` link event, and the host device switches.
 
 mod relay_link_support;
@@ -11,12 +11,11 @@ use minimappr_ffi::relay_link::FieldRelayLink;
 use minimappr_ffi::relay_link_types::{default_field_relay_link_tuning, FieldRelayLinkEvent};
 use minimappr_ffi::stage1_detector::FieldStage1Mode;
 use minimappr_ffi::sync_status::FieldDeviceRole;
-use minimappr_relay_wire::RelayRole;
+use minimappr_relay_wire::{ConnectionRefusalBody, ConnectionRefusalReason, RelayRole, CONNECTION_REFUSAL_HTTP_STATUS};
 use relay_link_support::{InMemoryRelay, BENCH_RELAY_LIMITS};
 
 const SESSION_ID: [u8; 16] = [0x6B; 16];
 const HOST_NODE_ID: u32 = 0x4444_0004;
-const HTTP_STATUS_TOO_MANY_REQUESTS: u16 = 429;
 const HTTP_STATUS_FORBIDDEN: u16 = 403;
 const NOW_MS: u64 = 1_000;
 
@@ -66,10 +65,18 @@ fn a_capped_frame_switches_the_host_off_the_relay() {
 }
 
 #[test]
-fn only_a_429_connect_refusal_reports_the_session_cap() {
+fn only_a_typed_lifetime_cap_refusal_reports_the_session_cap() {
     let link = host_link();
-    let refused = link.on_connect_refused(HTTP_STATUS_TOO_MANY_REQUESTS, NOW_MS);
+    let body = |reason| ConnectionRefusalBody::for_reason(reason).to_json();
+    let refused = link.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, body(ConnectionRefusalReason::SessionMessageCapReached), NOW_MS);
     assert!(refused.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{refused:?}");
-    let forbidden = link.on_connect_refused(HTTP_STATUS_FORBIDDEN, NOW_MS);
+    let bindings = link.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, body(ConnectionRefusalReason::PeerBindingCapReached), NOW_MS);
+    assert!(bindings.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{bindings:?}");
+    // The live-socket cap frees up as sockets close: an ordinary reconnect.
+    let busy = link.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, body(ConnectionRefusalReason::SessionConnectionCapReached), NOW_MS);
+    assert!(!busy.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{busy:?}");
+    let untyped = link.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, "session message cap reached".into(), NOW_MS);
+    assert!(!untyped.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "a bare 429 never latches: {untyped:?}");
+    let forbidden = link.on_connect_refused(HTTP_STATUS_FORBIDDEN, String::new(), NOW_MS);
     assert!(!forbidden.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{forbidden:?}");
 }

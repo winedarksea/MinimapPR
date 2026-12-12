@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use minimappr_core::protocol::SessionId;
 use minimappr_core::session_crypto::SessionKey;
-use minimappr_relay_wire::{FrameRejectionReason, RelayRole, BROADCAST_PEER_ID};
+use minimappr_relay_wire::{ConnectionRefusalBody, FrameRejectionReason, RelayRole, BROADCAST_PEER_ID, CONNECTION_REFUSAL_HTTP_STATUS};
 use minimappr_transport::join_code_exchange_over_relay::HostRelayJoinCodeResponder;
 use minimappr_transport::tunnelled_envelope_lane::TunnelledEnvelopeDelivery;
 use minimappr_transport::{FieldJoinCode, RelayClientEvent, RelayClientSession, RelayConnectionPhase, SealedPlaintextLane};
@@ -26,9 +26,6 @@ use crate::error::FieldFfiError;
 use crate::lan_envelope::{read_lan_envelope_routing, SESSION_ID_LENGTH_BYTES};
 use crate::relay_link_join_code::{InstalledHostJoinCode, JoinerExchangePhase, RelayLinkJoinCodeRole};
 use crate::relay_link_types::{FieldHostJoinCode, FieldRelayConnectParameters, FieldRelayLinkEvent, FieldRelayLinkStatus, FieldRelayLinkTuning};
-
-/// The relay Worker's status for a refused connect over a session usage cap.
-const HTTP_STATUS_TOO_MANY_REQUESTS: u16 = 429;
 
 #[derive(Debug, Default)]
 struct RelayLinkCounters {
@@ -340,15 +337,17 @@ impl FieldRelayLink {
         state.drain_session_events()
     }
 
-    /// The relay answered the upgrade with an HTTP status instead of 101.
-    /// 429 is the Worker's answer to every session usage cap (messages,
-    /// connections, peer bindings), so it reports `RelaySessionCapReached`;
-    /// any other status is an ordinary failed connect.
-    pub fn on_connect_refused(&self, http_status_code: u16, now_ms: u64) -> Vec<FieldRelayLinkEvent> {
+    /// The relay answered the upgrade with an HTTP status and body instead
+    /// of 101. Only a typed lifetime cap (`ConnectionRefusalBody`: messages,
+    /// peer bindings) reports `RelaySessionCapReached`; the live-socket cap
+    /// and any other refusal back off and reconnect as usual.
+    pub fn on_connect_refused(&self, http_status_code: u16, response_body: String, now_ms: u64) -> Vec<FieldRelayLinkEvent> {
         let mut state = self.lock();
         state.session.on_socket_closed(now_ms);
         let mut events = state.drain_session_events();
-        if http_status_code == HTTP_STATUS_TOO_MANY_REQUESTS {
+        let lifetime_cap = http_status_code == CONNECTION_REFUSAL_HTTP_STATUS
+            && ConnectionRefusalBody::parse_reason(&response_body).is_some_and(|reason| reason.is_lifetime_session_cap());
+        if lifetime_cap {
             events.push(FieldRelayLinkEvent::RelaySessionCapReached);
         }
         events

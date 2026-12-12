@@ -34,6 +34,50 @@ pub struct SessionUsageCounters {
 pub enum ConnectionRefusalReason {
     SessionMessageCapReached,
     PeerBindingCapReached,
+    /// Too many live sockets right now; frees up as sockets close.
+    SessionConnectionCapReached,
+}
+
+impl ConnectionRefusalReason {
+    /// True for caps that never reset within a session: the relay is done
+    /// for it. The live-socket cap is not one (retry with backoff).
+    pub fn is_lifetime_session_cap(self) -> bool {
+        match self {
+            Self::SessionMessageCapReached | Self::PeerBindingCapReached => true,
+            Self::SessionConnectionCapReached => false,
+        }
+    }
+}
+
+/// HTTP status the Worker answers a refused connect with; the body is a
+/// [`ConnectionRefusalBody`].
+pub const CONNECTION_REFUSAL_HTTP_STATUS: u16 = 429;
+
+/// JSON body of a refused connect, so clients act on the reason, not the text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionRefusalBody {
+    pub error: String,
+    pub refusal_reason: ConnectionRefusalReason,
+}
+
+impl ConnectionRefusalBody {
+    pub fn for_reason(refusal_reason: ConnectionRefusalReason) -> Self {
+        let error = match refusal_reason {
+            ConnectionRefusalReason::SessionMessageCapReached => "session message cap reached",
+            ConnectionRefusalReason::PeerBindingCapReached => "session peer binding cap reached",
+            ConnectionRefusalReason::SessionConnectionCapReached => "session connection cap reached",
+        };
+        Self { error: error.to_owned(), refusal_reason }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).expect("refusal body serializes")
+    }
+
+    /// The reason in a refused connect's body; `None` for any other body.
+    pub fn parse_reason(body: &str) -> Option<ConnectionRefusalReason> {
+        serde_json::from_str::<Self>(body).ok().map(|parsed| parsed.refusal_reason)
+    }
 }
 
 impl SessionUsageCounters {
@@ -122,6 +166,22 @@ mod tests {
         counters.try_admit_frame(40, &LIMITS).unwrap();
         assert_eq!(counters.inbound_bytes, 100);
         assert_eq!(counters.inbound_messages, 2);
+    }
+
+    #[test]
+    fn refusal_bodies_round_trip_and_only_lifetime_caps_are_final() {
+        for reason in [
+            ConnectionRefusalReason::SessionMessageCapReached,
+            ConnectionRefusalReason::PeerBindingCapReached,
+            ConnectionRefusalReason::SessionConnectionCapReached,
+        ] {
+            let body = ConnectionRefusalBody::for_reason(reason).to_json();
+            assert_eq!(ConnectionRefusalBody::parse_reason(&body), Some(reason));
+        }
+        assert!(ConnectionRefusalReason::SessionMessageCapReached.is_lifetime_session_cap());
+        assert!(ConnectionRefusalReason::PeerBindingCapReached.is_lifetime_session_cap());
+        assert!(!ConnectionRefusalReason::SessionConnectionCapReached.is_lifetime_session_cap());
+        assert_eq!(ConnectionRefusalBody::parse_reason("session message cap reached"), None);
     }
 
     #[test]

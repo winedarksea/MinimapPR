@@ -138,26 +138,30 @@ impl LanEnvelope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FieldLanRouting {
     pub sender_node_id: u32,
     /// `None` = broadcast.
     pub recipient_node_id: Option<u32>,
     pub is_hello: bool,
+    /// A Hello's session id (all-zero = a discovering joiner); `None` otherwise.
+    pub hello_session_id: Option<Vec<u8>>,
 }
 
 /// Routing fields without decoding the payload: the host's WebSocket server
-/// maps a connection to a node id from its first Hello.
+/// maps a connection to a node id from its Hello.
 #[uniffi::export]
 pub fn read_lan_envelope_routing(envelope: Vec<u8>) -> Result<FieldLanRouting, FieldFfiError> {
     if envelope.len() < HEADER_LENGTH_BYTES || envelope[0] != UNSEALED_LAN_ENVELOPE_VERSION {
         return Err(malformed("not an unsealed LAN envelope"));
     }
     let recipient = read_u32(&envelope, 5);
+    let is_hello = envelope[ROUTING_PREFIX_LENGTH_BYTES] == KIND_HELLO;
     Ok(FieldLanRouting {
         sender_node_id: read_u32(&envelope, 1),
         recipient_node_id: (recipient != NodeId::BROADCAST.0).then_some(recipient),
-        is_hello: envelope[ROUTING_PREFIX_LENGTH_BYTES] == KIND_HELLO,
+        is_hello,
+        hello_session_id: is_hello.then(|| envelope.get(HEADER_LENGTH_BYTES..HEADER_LENGTH_BYTES + SESSION_ID_LENGTH_BYTES)).flatten().map(<[u8]>::to_vec),
     })
 }
 
@@ -186,6 +190,9 @@ mod tests {
         let routing = read_lan_envelope_routing(bytes).unwrap();
         assert_eq!(routing.recipient_node_id, Some(9));
         assert!(!routing.is_hello);
+        assert_eq!(routing.hello_session_id, None);
+        let hello = LanEnvelope { sender_node_id: 4, recipient_node_id: 9, sender_sequence: 1, payload: LanPayload::Hello { session_id: [7; 16], node_id: 4, protocol_version: LAN_PROTOCOL_VERSION, can_host: false } };
+        assert_eq!(read_lan_envelope_routing(hello.encode()).unwrap().hello_session_id, Some(vec![7; 16]));
     }
 
     #[test]

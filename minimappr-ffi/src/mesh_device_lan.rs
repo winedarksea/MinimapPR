@@ -5,7 +5,7 @@
 //! Reconnect: the host's LAN server binds a socket to a node only when a
 //! Hello arrives on it, and drops unicasts to an unbound node. So a joiner
 //! says Hello again after every link-up, until its host answers, even
-//! though it already knows the host.
+//! though it already knows the host (backing off, probes continuing).
 //!
 //! Admission (unsealed dev transport): the host answers every Hello with its
 //! own, so a discovering joiner (zero session id) can adopt it, but accepts
@@ -39,7 +39,33 @@ use crate::sync_status::{FieldDeviceRole, FieldLocalRoundStatus, FieldMemberGnss
 
 const NANOSECONDS_PER_MILLISECOND: i64 = 1_000_000;
 const MICROSECONDS_PER_SECOND: f64 = 1e6;
-const HELLO_RETRY_INTERVAL_NS: i64 = 1_000 * NANOSECONDS_PER_MILLISECOND;
+/// Largest doubling exponent; keeps the shift in range (the cap binds long before).
+const MAXIMUM_HELLO_BACKOFF_DOUBLINGS: u32 = 32;
+
+/// Joiner Hello retries: a few at the base interval, then doubling up to a
+/// cap. A Hello the host never answers (it restarted under a new session id)
+/// must not burn the relay's message budget for the rest of the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JoinerHelloRetrySchedule {
+    pub base_interval_ns: i64,
+    pub attempts_at_base_interval: u32,
+    pub maximum_interval_ns: i64,
+}
+
+impl JoinerHelloRetrySchedule {
+    pub(crate) const DEFAULT: Self = Self {
+        base_interval_ns: 1_000 * NANOSECONDS_PER_MILLISECOND,
+        attempts_at_base_interval: 5,
+        maximum_interval_ns: 60_000 * NANOSECONDS_PER_MILLISECOND,
+    };
+
+    /// Wait before the next Hello, given how many went unanswered.
+    pub(crate) fn interval_after(&self, unanswered_hellos: u32) -> i64 {
+        let doublings = unanswered_hellos.saturating_add(1).saturating_sub(self.attempts_at_base_interval).min(MAXIMUM_HELLO_BACKOFF_DOUBLINGS);
+        self.base_interval_ns.saturating_mul(1_i64 << doublings).min(self.maximum_interval_ns)
+    }
+}
+
 /// Fast probing until the window has enough exchanges, then a slow cadence
 /// that keeps the lowest-RTT pick fresh as the two monotonic clocks drift.
 const FAST_PROBE_INTERVAL_NS: i64 = 200 * NANOSECONDS_PER_MILLISECOND;
@@ -80,24 +106,29 @@ impl DeviceState {
     pub(crate) fn note_transport_link(&mut self, link_up: bool) {
         self.link_up = link_up;
         self.last_hello_local_ns = None;
-        self.hello_unanswered_since_link_up = link_up && self.role == FieldDeviceRole::Joiner;
+        self.unanswered_hellos_since_link_up = (link_up && self.role == FieldDeviceRole::Joiner).then_some(0);
     }
 
-    /// Joiner: Hello until answered on this link, then clock probes to the host.
+    /// Joiner: Hello (backing off) until answered on this link, and clock
+    /// probes to a known host meanwhile: a host that refuses the Hello must
+    /// not freeze the clock alignment.
     pub(crate) fn lan_control_tick(&mut self, local_ns: i64) -> Vec<FieldDeviceAction> {
         let mut actions = Vec::new();
         if self.role != FieldDeviceRole::Joiner || !self.link_up {
             return actions;
         }
-        let host = self.host_node_id.filter(|_| !self.hello_unanswered_since_link_up);
-        let Some(host) = host else {
-            if self.last_hello_local_ns.is_none_or(|last| local_ns - last >= HELLO_RETRY_INTERVAL_NS) {
+        let hello_pending = self.host_node_id.is_none() || self.unanswered_hellos_since_link_up.is_some();
+        if hello_pending {
+            let unanswered = self.unanswered_hellos_since_link_up.unwrap_or(0);
+            let interval = JoinerHelloRetrySchedule::DEFAULT.interval_after(unanswered);
+            if self.last_hello_local_ns.is_none_or(|last| local_ns - last >= interval) {
                 self.last_hello_local_ns = Some(local_ns);
+                self.unanswered_hellos_since_link_up = Some(unanswered.saturating_add(1));
                 let envelope = self.envelope(None, self.hello_payload());
                 actions.push(FieldDeviceAction::SendEnvelope { recipient_node_id: None, envelope, is_bulk_traffic: false });
             }
-            return actions;
-        };
+        }
+        let Some(host) = self.host_node_id else { return actions };
         let interval = if self.alignment.accepted_exchange_count < FAST_PROBE_EXCHANGE_COUNT { FAST_PROBE_INTERVAL_NS } else { SLOW_PROBE_INTERVAL_NS };
         if self.last_probe_local_ns.is_none_or(|last| local_ns - last >= interval) {
             self.last_probe_local_ns = Some(local_ns);
@@ -143,7 +174,7 @@ impl DeviceState {
                         self.host_node_id = Some(NodeId(sender));
                     }
                     if self.host_node_id == Some(NodeId(sender)) {
-                        self.hello_unanswered_since_link_up = false;
+                        self.unanswered_hellos_since_link_up = None;
                     }
                     if first_answer {
                         // Re-introduce with the adopted id so the host admits us.

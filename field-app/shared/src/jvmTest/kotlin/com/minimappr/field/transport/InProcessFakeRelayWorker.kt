@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicLong
  * as JSON text, binary frames routed by `decide_relay_delivery`'s rules,
  * resume tokens required to rebind a peer id. Of the usage caps only the
  * inbound message cap (sealed frames only): over it, frames are rejected
- * `session_message_cap_reached` and connects get HTTP 429, as the Worker
- * does. No expiry enforcement beyond the join-code TTL, no D1: tests only.
+ * `session_message_cap_reached` and connects get HTTP 429 with the typed
+ * refusal body, as the Worker does. No expiry enforcement beyond the join-code TTL, no D1: tests only.
  *
  * Refused connects are accepted then closed (the real Worker refuses the
  * upgrade); the link sees open-then-close either way and backs off.
@@ -51,6 +51,8 @@ class InProcessFakeRelayWorker(
 ) : AutoCloseable {
     /** Per-session inbound sealed frames admitted before the cap refuses more; settable mid-test. */
     val maximumInboundMessagesPerSession = AtomicLong(Long.MAX_VALUE)
+    /** When true, connects get the live-socket cap's 429 (a refusal that frees up). */
+    val refuseConnectsAsBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private class PeerSocket(val role: String, val session: DefaultWebSocketServerSession)
     private class PeerBinding(val role: String, val resumeToken: String)
     private class JoinCode(val relaySessionName: String, val expiresAtUnixMilliseconds: Long)
@@ -106,9 +108,17 @@ class InProcessFakeRelayWorker(
     private val refuseConnectsOverMessageCap = createRouteScopedPlugin("RefuseConnectsOverMessageCap") {
         onCall { call ->
             val session = sessions[call.parameters["name"]] ?: return@onCall
-            if (session.inboundMessages.get() >= maximumInboundMessagesPerSession.get()) {
-                call.respondText("session message cap reached", status = HttpStatusCode.TooManyRequests)
+            val reason = when {
+                session.inboundMessages.get() >= maximumInboundMessagesPerSession.get() -> "session_message_cap_reached"
+                refuseConnectsAsBusy.get() -> "session_connection_cap_reached"
+                else -> return@onCall
             }
+            // `minimappr_relay_wire::ConnectionRefusalBody`, as the Worker answers.
+            call.respondText(
+                """{"error":"${reason.replace('_', ' ')}","refusal_reason":"$reason"}""",
+                ContentType.Application.Json,
+                HttpStatusCode.TooManyRequests,
+            )
         }
     }
 

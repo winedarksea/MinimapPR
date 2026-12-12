@@ -27,7 +27,7 @@ private class JoinerConnection(val connectionId: Long, val outbound: Channel<Byt
 
 /**
  * Host side of the star: a Ktor CIO WebSocket server. Each joiner
- * connection is named by the sender of its latest Hello. Inbound envelopes
+ * connection is named by the sender of its Hello (see [bindNode]). Inbound envelopes
  * addressed to the host (or broadcast) go to the host's device; unicast to
  * another joiner is relayed. Joiner broadcasts are NOT relayed to other
  * joiners: a joiner's Hello is a broadcast, and a second joiner that has
@@ -39,12 +39,15 @@ private class JoinerConnection(val connectionId: Long, val outbound: Channel<Byt
  */
 class KtorHostWebSocketServer(
     private val ownNodeId: UInt,
+    /** This host's session id: only a Hello for it (or a discovering all-zero one) binds a socket. */
+    private val ownSessionId: ByteArray,
     private val configuration: FieldSessionConfiguration,
     private val bindAddress: String = ANY_ADDRESS,
     private val requestedPort: Int = configuration.hostListenPort,
     private val diagnosticLog: (String) -> Unit = {},
 ) : FieldSessionTransport {
     private val connections = ConcurrentHashMap<Long, JoinerConnection>()
+    private val bindingLock = Any()
     private val nextConnectionId = atomic(0L)
     private val envelopesSent = atomic(0L)
     private val envelopesReceived = atomic(0L)
@@ -105,7 +108,7 @@ class KtorHostWebSocketServer(
     private fun routeInbound(connection: JoinerConnection, envelope: ByteArray) {
         val routing = runCatching { readLanEnvelopeRouting(envelope) }.getOrNull() ?: return
         envelopesReceived.incrementAndGet()
-        if (routing.isHello) bindNode(connection, routing.senderNodeId)
+        routing.helloSessionId?.let { helloSessionId -> bindNode(connection, routing.senderNodeId, helloSessionId) }
         val recipient = routing.recipientNodeId
         if (recipient == null || recipient == ownNodeId) {
             deliverToOwnDevice(envelope)
@@ -116,18 +119,27 @@ class KtorHostWebSocketServer(
     }
 
     /**
-     * The newest Hello owns a node id. A joiner that reconnects (it says
-     * Hello again after every link-up) is often back before its old socket
-     * times out here, and unicasts must not go into the dead one.
+     * The newest connection to say Hello owns a node id. A joiner that
+     * reconnects (it says Hello again after every link-up) is often back
+     * before its old socket times out here, and unicasts must not go into
+     * the dead one. A late Hello on the older socket never takes the id
+     * back, and a Hello for another session (which the device rejects)
+     * binds nothing. A discovering joiner's all-zero Hello binds, so the
+     * host's answer reaches it.
      */
-    private fun bindNode(connection: JoinerConnection, nodeId: UInt) {
-        for (stale in connections.values) {
-            if (stale === connection || stale.nodeId != nodeId) continue
-            stale.nodeId = null
-            stale.outbound.close()
-            diagnosticLog("node $nodeId moved from connection ${stale.connectionId} to ${connection.connectionId}")
+    private fun bindNode(connection: JoinerConnection, nodeId: UInt, helloSessionId: ByteArray) {
+        val discovering = helloSessionId.all { it == 0.toByte() }
+        if (!discovering && !helloSessionId.contentEquals(ownSessionId)) return
+        synchronized(bindingLock) {
+            val holder = connections.values.firstOrNull { it !== connection && it.nodeId == nodeId }
+            if (holder != null && holder.connectionId > connection.connectionId) return
+            if (holder != null) {
+                holder.nodeId = null
+                holder.outbound.close()
+                diagnosticLog("node $nodeId moved from connection ${holder.connectionId} to ${connection.connectionId}")
+            }
+            connection.nodeId = nodeId
         }
-        connection.nodeId = nodeId
     }
 
     private fun deliverToOwnDevice(envelope: ByteArray) {
