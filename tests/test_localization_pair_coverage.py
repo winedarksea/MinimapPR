@@ -293,6 +293,15 @@ def _measure(windows, coverage, stats=None):
     )
 
 
+def _rounding_equal(recorded_value):
+    """Floats (also inside lists) to rounding level; everything else exactly."""
+    if isinstance(recorded_value, float) or (
+        isinstance(recorded_value, list) and recorded_value and all(isinstance(v, float) for v in recorded_value)
+    ):
+        return pytest.approx(recorded_value, rel=1e-9, abs=1e-12)
+    return recorded_value
+
+
 def test_full_coverage_matches_the_pre_coverage_golden() -> None:
     """Gap-free windows through the production shortcut reproduce what the code
     before per-pair coverage computed (recorded from 32a60562): pair TDOAs,
@@ -308,13 +317,20 @@ def test_full_coverage_matches_the_pre_coverage_golden() -> None:
     golden = json.loads(GOLDEN_PATH.read_text())["outputs"]
     assert len(outputs) == len(golden)
     for output, recorded in zip(outputs, golden):
-        assert output["pairs"] == recorded["pairs"]
+        # Rounding-level tolerance: the polyphase upsampling
+        # (core/gcc_phat_upsampling.py) reproduces the recorded correlation
+        # to ~1e-16, not bit for bit.
+        assert len(output["pairs"]) == len(recorded["pairs"])
+        for pair, recorded_pair in zip(output["pairs"], recorded["pairs"]):
+            assert pair[:2] == recorded_pair[:2]
+            assert pair[2:] == pytest.approx(recorded_pair[2:], rel=1e-12, abs=1e-15)
         for key in ("localize", "localize_2d"):
             # Fields added since the recording are the coverage counters, None here.
             added = set(output[key]) - set(recorded[key])
             assert added <= {"pairs_coverage_excluded", "pairs_coverage_downweighted"}
             assert all(output[key][field] is None for field in added)
-            assert {field: output[key][field] for field in recorded[key]} == recorded[key]
+            for field, recorded_value in recorded[key].items():
+                assert output[key][field] == _rounding_equal(recorded_value), (key, field)
 
 
 def test_light_gap_scales_weights_and_keeps_every_tau() -> None:
