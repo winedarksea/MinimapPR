@@ -222,3 +222,47 @@ async def test_ingest_forget_clears_the_persisted_row_memo_and_estimator() -> No
     assert storage.discarded_node_ids == [PERSISTED_NODE_ID]
     # The returning node writes a fresh row at once instead of waiting out the liveness interval.
     assert await live_state.should_persist_node_row(spec, now_ns=3)
+
+
+async def test_a_rolled_back_batch_insert_is_never_seen_so_never_deleted(tmp_path: Path) -> None:
+    """The poll waits for an open batch; a node whose first insert rolls back was never persisted."""
+    import asyncio
+
+    storage = Storage(tmp_path / "rollback.db")
+    await storage.initialize()
+    try:
+        registry = await _registry_with(UNPERSISTED_NODE_ID)
+        lifecycle = RecordingNodeLifecycle(registry)
+        sync = NodeOverrideStorageSync(
+            storage=storage, registry=registry, node_lifecycle=lifecycle, poll_interval_seconds=1.0
+        )
+        await sync.sync_once()
+        inserted = asyncio.Event()
+        release = asyncio.Event()
+
+        async def batch_that_rolls_back() -> None:
+            with pytest.raises(RuntimeError):
+                async with storage.begin_batch():
+                    await storage.upsert_node(
+                        spec=tetra_node_spec(UNPERSISTED_NODE_ID, position_m=(0.0, 0.0, 1.0)),
+                        last_seen_ns=1,
+                        position_geo=None,
+                    )
+                    inserted.set()
+                    await release.wait()
+                    raise RuntimeError("frame failed after the node insert")
+
+        batch = asyncio.create_task(batch_that_rolls_back())
+        await inserted.wait()
+        poll = asyncio.create_task(sync.sync_once())
+        await asyncio.sleep(0.05)
+        assert not poll.done(), "the poll must wait for the open batch"
+        release.set()
+        await batch
+        await poll
+        await sync.sync_once()
+
+        assert lifecycle.forgotten_node_ids == []
+        assert await _registered_node_ids(registry) == {UNPERSISTED_NODE_ID}
+    finally:
+        await storage.close()

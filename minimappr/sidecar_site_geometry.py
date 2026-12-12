@@ -10,7 +10,11 @@ section 10. The snapshot is the solve geometry Rust uses ahead of raw packet GPS
   geometry;
 - an orientation-only entry (no ``position_m``) for a node whose operator
   pinned only its mount orientation: Rust keeps its raw GPS position and
-  applies this rotation, which the packet itself never carries.
+  applies this rotation, which the packet itself never carries;
+- ``node_temperature_overrides_c``: each node's operator air temperature
+  (``NodeOverrides.temperature_c``), independent of placement, for the shared
+  per-solve rule (``core/node_temperature_override.py``,
+  ``minimappr_core::node_temperature_override``).
 
 Inputs are storage rows (node rows and estimator checkpoints), not in-memory
 estimator state, so the same builder serves the combined process and the
@@ -86,9 +90,10 @@ class SiteGeometrySnapshot:
     site_origin: GeoPoint
     projection: str
     node_placements: Mapping[str, SiteNodePlacement]
+    node_temperature_overrides_c: Mapping[str, float] = MappingProxyType({})
 
     def to_push_body(self, geometry_push_revision: int) -> dict[str, object]:
-        return {
+        body: dict[str, object] = {
             "site_frame_id": self.site_frame_id,
             "geometry_push_revision": geometry_push_revision,
             "site_origin": {
@@ -101,6 +106,12 @@ class SiteGeometrySnapshot:
                 node_id: self.node_placements[node_id].to_wire() for node_id in sorted(self.node_placements)
             },
         }
+        # Key omitted means none in the contract, so a push without overrides is unchanged on the wire.
+        if self.node_temperature_overrides_c:
+            body["node_temperature_overrides_c"] = {
+                node_id: self.node_temperature_overrides_c[node_id] for node_id in sorted(self.node_temperature_overrides_c)
+            }
+        return body
 
     def differs_beyond_estimate_drift(
         self,
@@ -123,6 +134,7 @@ class SiteGeometrySnapshot:
             or self.projection != previous.projection
             or self.site_origin != previous.site_origin
             or set(self.node_placements) != set(previous.node_placements)
+            or dict(self.node_temperature_overrides_c) != dict(previous.node_temperature_overrides_c)
         ):
             return True
         for node_id, placement in self.node_placements.items():
@@ -248,9 +260,13 @@ def build_site_geometry_snapshot(
     An orientation override alone gives an orientation-only entry.
     """
     placements: dict[str, SiteNodePlacement] = {}
+    temperature_overrides_c: dict[str, float] = {}
     for node_row in node_rows:
         node_id = str(node_row["id"])
         try:
+            overrides = _node_overrides(node_row)
+            if overrides is not None and overrides.temperature_c is not None:
+                temperature_overrides_c[node_id] = float(overrides.temperature_c)
             placement = _operator_placement(node_row, coordinate_frame)
             if placement is None:
                 estimator_row = estimator_states_by_node_id.get(node_id) or {}
@@ -273,4 +289,5 @@ def build_site_geometry_snapshot(
         site_origin=coordinate_frame.origin,
         projection=contract_projection_for(coordinate_frame),
         node_placements=MappingProxyType(placements),
+        node_temperature_overrides_c=MappingProxyType(temperature_overrides_c),
     )

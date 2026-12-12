@@ -8,11 +8,13 @@ cluster's far node is waited for and read on either path.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable
 
 import numpy as np
 
+from minimappr.core.node_registry_solve_snapshot import SolveGeometrySnapshot
 from minimappr.core.node_temperature_override import apply_node_temperature_override
+from minimappr.interfaces import EnvironmentReading
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.core.localization_event_timing import (
     DerivedEventTiming,
@@ -22,30 +24,48 @@ from minimappr.core.localization_event_timing import (
 )
 
 
-async def python_ingest_event_timing(
+def python_ingest_event_timing(
     *,
     settings,
-    registry,
+    solve_geometry: SolveGeometrySnapshot,
     environment_provider,
     sensor_positions: dict[str, np.ndarray],
     node_local_window_seconds: float,
-    node_temperature_override_c: Mapping[str, float] | None = None,
 ) -> DerivedEventTiming:
-    """``node_temperature_override_c``: per-node operator air temperature; the span's
-    speed of sound follows the same all-sensors-overridden rule as the solve."""
+    """``solve_geometry``: the solve's one registry snapshot, so the span's node
+    map and temperature override are the ones the solve itself uses
+    (``solve_temperature_conditions``)."""
     sensor_ids = sorted(sensor_positions)
-    sensor_node_ids = await registry.sensor_node_ids(sensor_ids)
+    sensor_node_ids = {sensor_id: solve_geometry.sensor_node_ids[sensor_id] for sensor_id in sensor_ids}
     centroid_m = np.mean(np.stack([np.asarray(sensor_positions[sensor_id], dtype=np.float64) for sensor_id in sensor_ids]), axis=0)
-    conditions = apply_node_temperature_override(
-        environment_provider.get_conditions(tuple(float(axis) for axis in centroid_m)),
-        sensor_ids,
-        sensor_node_ids,
-        node_temperature_override_c or {},
+    conditions = solve_temperature_conditions(
+        environment_provider.get_conditions(tuple(float(axis) for axis in centroid_m)), solve_geometry, sensor_ids
     )
     return derive_event_timing(
         cross_node_geometry(sensor_positions, sensor_node_ids),
         speed_of_sound_mps(conditions.temperature_c, conditions.humidity_fraction),
         EventTimingConfig.from_settings(settings, node_local_window_seconds=node_local_window_seconds),
+    )
+
+
+def solve_temperature_conditions(
+    provider_conditions: EnvironmentReading,
+    solve_geometry: SolveGeometrySnapshot,
+    solve_candidate_sensor_ids: Iterable[str],
+) -> EnvironmentReading:
+    """The temperature rule over a solve's CANDIDATE sensor set, for both the span and the solve.
+
+    The span must be fixed before any window is read, so the coverage-admitted
+    subset the solver finally runs on is not known yet. Deciding the override
+    once on the candidate set keeps the span and the solve on one speed of
+    sound, and matches the sidecar, which decides it over the routed layout's
+    eligible sensors at buffering time.
+    """
+    return apply_node_temperature_override(
+        provider_conditions,
+        solve_candidate_sensor_ids,
+        solve_geometry.sensor_node_ids,
+        solve_geometry.node_temperature_override_c,
     )
 
 

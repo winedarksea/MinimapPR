@@ -11,6 +11,7 @@ use minimappr_core::sirith_array_geometry::SIRITH_PLANAR_MIC_OFFSETS_M;
 
 fn site_push(revision: u64, placements: &[(&str, NodePlacement)]) -> SiteGeometryPush {
     SiteGeometryPush {
+        node_temperature_overrides_c: Default::default(),
         site_frame_id: "registry-site".to_string(),
         geometry_push_revision: revision,
         site_origin: SITE_ORIGIN,

@@ -239,3 +239,34 @@ def test_python_orientation_only_placement_keeps_gps_position_and_pins_rotation_
         rtol=0.0,
         atol=ROTATION_TOLERANCE,
     )
+
+
+def test_pushed_temperature_overrides_resolve_identically_in_rust() -> None:
+    """Python's push carries ``NodeOverrides.temperature_c``; Rust's per-solve
+    rule over it matches ``core/node_temperature_override.py`` (temperature-only
+    nodes included: the override is independent of placement)."""
+    from minimappr.core.node_temperature_override import solve_temperature_override_c
+
+    overrides_by_node = {"indoor": {"temperature_c": 21.3}, "attic": {"temperature_c": 31.7, "position_m": [1.0, 0.0, 3.0]}}
+    snapshot = build_site_geometry_snapshot(
+        node_rows=[
+            {"id": node_id, "position_m": [0.0, 0.0, 0.0], "mobility": "stationary",
+             "effective_position_filter": "kde", "orientation": {}, "overrides": overrides}
+            for node_id, overrides in {**overrides_by_node, "outdoor": {}}.items()
+        ],
+        estimator_states_by_node_id={},
+        coordinate_frame=LocalCoordinateFrame(origin=SITE_ORIGINS[0], mode="flat"),
+    )
+    push = snapshot.to_push_body(1)
+    assert push["node_temperature_overrides_c"] == {"attic": 31.7, "indoor": 21.3}
+    solves = [["indoor", "indoor"], ["indoor", "attic", "attic"], ["indoor", "outdoor"], ["outdoor"]]
+
+    (result,) = _run_oracle([{"kind": "solve_temperature_override", "push": push, "solves": solves}])
+
+    temperatures = {node_id: overrides["temperature_c"] for node_id, overrides in overrides_by_node.items()}
+    for node_ids, rust_temperature_c in zip(solves, result["temperature_overrides_c"]):
+        sensor_ids = [f"{node_id}:ch{index}" for index, node_id in enumerate(node_ids)]
+        python = solve_temperature_override_c(sensor_ids, dict(zip(sensor_ids, node_ids)), temperatures)
+        assert rust_temperature_c == (None if python is None else python[0])
+    assert result["temperature_overrides_c"][0] == 21.3
+    assert result["temperature_overrides_c"][2] is None

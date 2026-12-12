@@ -605,6 +605,7 @@ sidecar startup.
 | `node_placements.*.placement_source` | `operator_override` \| `stationary_estimate` | Becomes the sensors' `position_source` (when `position_m` is set). |
 | `node_placements.*.body_to_world_quaternion_wxyz` | `[w, x, y, z]`, optional | Body -> world rotation; key omitted = identity. |
 | `node_placements.*.operator_orientation_override` | bool, optional | `true` when the rotation is an operator orientation override (key omitted = `false`). With `reported_position_fix_enabled`, Rust first undoes the `baked_heading_deg` the packet's `0x0080 position_fix` section reports, so the heading is not applied twice (plan 4I). |
+| `node_temperature_overrides_c` | object keyed by `node_id`, optional | Operator air temperature (°C, finite, -40..60) per node, independent of placement. A solve whose eligible sensors all belong to overridden nodes uses the mean of those overrides as its temperature (humidity unchanged); otherwise the environment reading stands. Shared fixture `tests/fixtures/node_temperature_override_cases.json`. Key omitted = none. |
 
 **Orientation-only placement**: an entry with `body_to_world_quaternion_wxyz`
 and no `position_m` means "position from the node's reported GPS, rotation from

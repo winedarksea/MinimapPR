@@ -15,6 +15,10 @@ available on the Python path):
   km baseline would bias the long pairs that dominate the range error.
 
 Humidity always comes from the provider: there is no per-node humidity override.
+
+Rust mirror: ``minimappr-core/src/node_temperature_override.rs`` (the sidecar
+applies it over a solve layout's eligible sensors); both run
+``tests/fixtures/node_temperature_override_cases.json``.
 """
 
 from __future__ import annotations
@@ -51,8 +55,14 @@ def solve_temperature_override_c(
     if sensor_count == 0:
         return None
     ordered_node_ids = tuple(sorted(override_node_ids))
-    mean_temperature_c = sum(node_temperature_override_c[node_id] for node_id in ordered_node_ids) / len(ordered_node_ids)
-    return mean_temperature_c, ordered_node_ids
+    # Plain left fold in node-id order, not sum(): Python 3.12's sum() compensates
+    # float rounding and would drift from the Rust mirror's last bit
+    # (minimappr-core/src/node_temperature_override.rs, shared fixture
+    # tests/fixtures/node_temperature_override_cases.json).
+    total_temperature_c = 0.0
+    for node_id in ordered_node_ids:
+        total_temperature_c += node_temperature_override_c[node_id]
+    return total_temperature_c / len(ordered_node_ids), ordered_node_ids
 
 
 def apply_node_temperature_override(

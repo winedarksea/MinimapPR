@@ -101,12 +101,15 @@ from minimappr.core.python_ingest_detector_family_solve import (
     family_solve_reads_every_covered_sensor,
     family_solve_window,
 )
-from minimappr.core.python_ingest_event_span import python_ingest_event_timing, required_coverage_deadline_seconds
+from minimappr.core.python_ingest_event_span import (
+    python_ingest_event_timing,
+    required_coverage_deadline_seconds,
+    solve_temperature_conditions,
+)
 from minimappr.core.node_registry_solve_snapshot import (
     READ_NODE_POSITION_STD_FROM_REGISTRY,
     ReadNodePositionStdFromRegistry,
 )
-from minimappr.core.node_temperature_override import apply_node_temperature_override
 from minimappr.core.ingest import EnvironmentUpdater, IngestProcessor
 from minimappr.core.live_ingest_state import LiveIngestState
 from minimappr.core.localized_render_handoff import LocalizedRenderHandoff
@@ -1811,13 +1814,12 @@ class FusionNode:
         )
         # Cross-node: the span and wait follow the largest baseline / c, so a
         # km-spread cluster's far node is read (core/localization_event_timing.py).
-        event_timing = await python_ingest_event_timing(
+        event_timing = python_ingest_event_timing(
             settings=self.settings,
-            registry=self.registry,
+            solve_geometry=solve_geometry,
             environment_provider=self.environment_provider,
             sensor_positions=sensor_positions,
             node_local_window_seconds=node_local_window_seconds,
-            node_temperature_override_c=solve_geometry.node_temperature_override_c,
         )
         # A detector family's solve window (sustained: its call; impulse: a tight one).
         candidate.event_time_ns, event_timing = family_solve_window(
@@ -2024,11 +2026,9 @@ class FusionNode:
         )
 
         environment_location = self._sensor_centroid(selected_positions)
-        conditions = apply_node_temperature_override(
-            self.environment_provider.get_conditions(environment_location),
-            localization_solve_ids,
-            solve_geometry.sensor_node_ids,
-            solve_geometry.node_temperature_override_c,
+        # Same candidate set as the span: both run on one speed of sound.
+        conditions = solve_temperature_conditions(
+            self.environment_provider.get_conditions(environment_location), solve_geometry, sensor_ids
         )
         environment_summary = {
             "temperature_c": conditions.temperature_c,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,8 +22,10 @@ from minimappr.core.node_temperature_override import (
     TEMPERATURE_SOURCE_METADATA_KEY,
     TEMPERATURE_SOURCE_NODE_OVERRIDE,
     apply_node_temperature_override,
+    solve_temperature_override_c,
 )
-from minimappr.core.python_ingest_event_span import python_ingest_event_timing
+from minimappr.core.node_registry_solve_snapshot import SolveGeometrySnapshot
+from minimappr.core.python_ingest_event_span import python_ingest_event_timing, solve_temperature_conditions
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
 from minimappr.config import Settings
@@ -45,6 +48,7 @@ from tests.test_localization_sensor_participation_fusion import (
     _settings,
 )
 
+_FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "node_temperature_override_cases.json").read_text())
 PROVIDER_TEMPERATURE_C = 5.0
 INDOOR_TEMPERATURE_C = 22.0
 PROVIDER = EnvironmentReading(temperature_c=PROVIDER_TEMPERATURE_C, humidity_fraction=0.4, metadata={"source": "live"})
@@ -83,27 +87,64 @@ def test_a_mixed_solve_keeps_the_provider_reading() -> None:
     assert conditions is PROVIDER
 
 
-async def test_the_event_span_speed_of_sound_follows_the_override() -> None:
-    class _Registry:
-        async def sensor_node_ids(self, sensor_ids):
-            return {sensor_id: SENSOR_NODE_IDS[sensor_id] for sensor_id in sensor_ids}
+def _snapshot(positions: dict, overrides_c: dict) -> SolveGeometrySnapshot:
+    return SolveGeometrySnapshot(
+        sensor_positions=positions,
+        sensor_node_ids={sensor_id: SENSOR_NODE_IDS[sensor_id] for sensor_id in positions},
+        sensor_position_std_m={},
+        node_position_std_m={},
+        node_temperature_override_c=overrides_c,
+    )
 
-    def get_conditions(_location_m):
-        return PROVIDER
 
+def test_the_event_span_speed_of_sound_follows_the_override() -> None:
     positions = {"indoor:ch0": np.zeros(3), "other:ch0": np.array([400.0, 0.0, 0.0])}
     timings = {}
     for label, overrides in (("provider", {}), ("override", {"indoor": 40.0, "other": 40.0})):
-        timings[label] = await python_ingest_event_timing(
+        timings[label] = python_ingest_event_timing(
             settings=Settings(),
-            registry=_Registry(),
-            environment_provider=SimpleNamespace(get_conditions=get_conditions),
+            solve_geometry=_snapshot(positions, overrides),
+            environment_provider=SimpleNamespace(get_conditions=lambda _location_m: PROVIDER),
             sensor_positions=positions,
             node_local_window_seconds=0.08,
-            node_temperature_override_c=overrides,
         )
     # Warmer air is faster: the cross-node lag over the same baseline shrinks.
     assert timings["override"].cross_node_lag_seconds < timings["provider"].cross_node_lag_seconds
+
+
+def test_span_and_solve_share_one_decision_over_the_candidate_set() -> None:
+    """A coverage-excluded outdoor sensor must not flip the solve onto a different c than its span."""
+    positions = {"indoor:ch0": np.zeros(3), "outdoor:ch0": np.array([50.0, 0.0, 0.0])}
+    snapshot = _snapshot(positions, {"indoor": INDOOR_TEMPERATURE_C})
+    candidate_conditions = solve_temperature_conditions(PROVIDER, snapshot, sorted(positions))
+    assert candidate_conditions.temperature_c == PROVIDER_TEMPERATURE_C
+
+
+@pytest.mark.parametrize("case", _FIXTURE["rule_cases"], ids=lambda case: case["name"])
+def test_rule_matches_the_shared_fixture(case: dict) -> None:
+    """Python half of tests/fixtures/node_temperature_override_cases.json (Rust: node_temperature_override_tests.rs)."""
+    sensor_ids = [f"sensor-{index}" for index in range(len(case["sensor_node_ids"]))]
+    sensor_node_ids = {
+        sensor_id: node_id for sensor_id, node_id in zip(sensor_ids, case["sensor_node_ids"]) if node_id is not None
+    }
+    resolved = solve_temperature_override_c(sensor_ids, sensor_node_ids, case["overrides_c"])
+    expected = case["expected_temperature_c"]
+    if expected is None:
+        assert resolved is None
+    else:
+        assert resolved is not None
+        assert abs(resolved[0] - expected) <= _FIXTURE["tolerance_c"]
+
+
+def test_validation_bounds_match_the_shared_fixture() -> None:
+    assert _FIXTURE["temperature_min_c"] == NODE_OVERRIDE_TEMPERATURE_MIN_C
+    assert _FIXTURE["temperature_max_c"] == NODE_OVERRIDE_TEMPERATURE_MAX_C
+    for case in _FIXTURE["validation_cases"]:
+        if case["valid"]:
+            NodeOverrides(temperature_c=case["temperature_c"])
+        else:
+            with pytest.raises(ValidationError):
+                NodeOverrides(temperature_c=case["temperature_c"])
 
 
 class _TemperatureRecordingLocalizer:

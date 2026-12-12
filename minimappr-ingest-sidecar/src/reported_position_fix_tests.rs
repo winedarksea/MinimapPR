@@ -73,6 +73,7 @@ fn pushed_state(placement: Option<NodePlacement>) -> SiteGeometryState {
     match placement {
         None => SiteGeometryState::default(),
         Some(placement) => SiteGeometryState::from_push(SiteGeometryPush {
+            node_temperature_overrides_c: BTreeMap::new(),
             site_frame_id: "site-4i".to_string(),
             geometry_push_revision: 1,
             site_origin: SITE_ORIGIN,
@@ -307,6 +308,7 @@ fn a_geometry_push_keeps_the_policy() {
     let mut state = SiteGeometryState::default().with_reported_position_fix_policy(policy);
     state
         .apply_push(SiteGeometryPush {
+            node_temperature_overrides_c: BTreeMap::new(),
             site_frame_id: "site-4i".to_string(),
             geometry_push_revision: 2,
             site_origin: SITE_ORIGIN,

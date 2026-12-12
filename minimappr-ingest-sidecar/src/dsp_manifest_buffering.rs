@@ -81,6 +81,10 @@ impl DspWorker {
             },
             &mut state.site_geometry,
         );
+        // Read from the same push the layout was routed against.
+        let solve_temperature_override_c = state
+            .site_geometry
+            .solve_temperature_override_c(routing.route.layout.solve_eligible_node_ids());
         drop(state);
         let route = routing.route;
         if route.layout.buffer_scope != SolveBufferScope::NodeLocal {
@@ -151,6 +155,7 @@ impl DspWorker {
                 &self.config,
                 effective_temperature_c,
                 effective_humidity_fraction,
+                solve_temperature_override_c,
             );
 
             let frames_all = decoded.channels.iter().map(Vec::len).min().unwrap_or(0);

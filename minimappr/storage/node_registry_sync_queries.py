@@ -37,11 +37,18 @@ def _overrides_from_json(raw: str | None) -> dict[str, Any]:
 
 
 async def list_node_registry_sync_rows(storage) -> dict[str, NodeRegistrySyncRow]:
-    """Every persisted node id with its overrides and reset epoch (one small read)."""
+    """Every persisted node id with its overrides and reset epoch (one small read).
+
+    Read under the write guard: the connection is shared, so a read while a
+    frame batch holds BEGIN would see that batch's uncommitted first insert of
+    a node; if the batch then rolled back, the next poll would take the node
+    for deleted and drop its live registry and estimator state.
+    """
     db = storage._require_db()
-    rows = await (
-        await db.execute(f"SELECT id, overrides_json, {POSITION_ESTIMATOR_RESET_EPOCH_COLUMN} FROM nodes")
-    ).fetchall()
+    async with storage._write_guard():
+        rows = await (
+            await db.execute(f"SELECT id, overrides_json, {POSITION_ESTIMATOR_RESET_EPOCH_COLUMN} FROM nodes")
+        ).fetchall()
     return {
         str(row["id"]): NodeRegistrySyncRow(
             overrides=_overrides_from_json(row["overrides_json"]),

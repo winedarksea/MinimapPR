@@ -1,0 +1,23 @@
+{
+  "description": "Per-node air temperature override rule (NodeOverrides.temperature_c). Python: core/node_temperature_override.py (tests/test_node_temperature_override.py); Rust: minimappr-core/src/node_temperature_override.rs. sensor_node_ids lists each solve sensor's node (null = node unknown). expected_temperature_c null = keep the environment's temperature.",
+  "temperature_min_c": -40.0,
+  "temperature_max_c": 60.0,
+  "tolerance_c": 1e-12,
+  "rule_cases": [
+    {"name": "single_overridden_array", "sensor_node_ids": ["indoor", "indoor", "indoor", "indoor"], "overrides_c": {"indoor": 22.0}, "expected_temperature_c": 22.0},
+    {"name": "all_overridden_nodes_average_per_node_not_per_sensor", "sensor_node_ids": ["a", "a", "a", "b"], "overrides_c": {"a": 20.0, "b": 24.5}, "expected_temperature_c": 22.25},
+    {"name": "mixed_solve_keeps_the_environment", "sensor_node_ids": ["indoor", "outdoor"], "overrides_c": {"indoor": 22.0}, "expected_temperature_c": null},
+    {"name": "no_overrides", "sensor_node_ids": ["a", "b"], "overrides_c": {}, "expected_temperature_c": null},
+    {"name": "unknown_node_counts_as_not_overridden", "sensor_node_ids": ["indoor", null], "overrides_c": {"indoor": 22.0}, "expected_temperature_c": null},
+    {"name": "empty_solve", "sensor_node_ids": [], "overrides_c": {"indoor": 22.0}, "expected_temperature_c": null},
+    {"name": "override_of_an_unused_node_is_ignored", "sensor_node_ids": ["a"], "overrides_c": {"a": -5.0, "z": 40.0}, "expected_temperature_c": -5.0},
+    {"name": "three_nodes_mean", "sensor_node_ids": ["c", "a", "b"], "overrides_c": {"a": 0.1, "b": 0.2, "c": 0.3}, "expected_temperature_c": 0.20000000000000004}
+  ],
+  "validation_cases": [
+    {"temperature_c": -40.0, "valid": true},
+    {"temperature_c": 60.0, "valid": true},
+    {"temperature_c": 21.5, "valid": true},
+    {"temperature_c": -40.1, "valid": false},
+    {"temperature_c": 60.1, "valid": false}
+  ]
+}

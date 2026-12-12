@@ -12,6 +12,8 @@
 //!   {yaw_deg, pitch_deg, roll_deg}}` -> `{body_to_world_quaternion_wxyz, world_positions_m}`
 //! - `resolve_placements`: `{push?: SiteGeometryPush, nodes: [{node_id, fix?:
 //!   {lat, lon, alt_m, position_source}}]}` -> `{coordinate_frame, resolutions}`
+//! - `solve_temperature_override`: `{push: SiteGeometryPush, solves: [[node_id]]}`
+//!   -> `{temperature_overrides_c: [number | null]}` (one per solve's sensor nodes)
 
 use std::io::Read;
 
@@ -65,6 +67,12 @@ struct OracleNode {
 }
 
 #[derive(Deserialize)]
+struct SolveTemperatureOverrideCase {
+    push: SiteGeometryPush,
+    solves: Vec<Vec<String>>,
+}
+
+#[derive(Deserialize)]
 struct ResolvePlacementsCase {
     push: Option<SiteGeometryPush>,
     nodes: Vec<OracleNode>,
@@ -93,6 +101,9 @@ fn run_case(case: &Value) -> OracleResult<Value> {
         }
         Some("resolve_placements") => {
             run_resolve_placements_case(serde_json::from_value(case.clone())?)
+        }
+        Some("solve_temperature_override") => {
+            run_solve_temperature_override_case(serde_json::from_value(case.clone())?)
         }
         other => Err(format!("unknown site-geometry oracle case kind {other:?}").into()),
     }
@@ -125,6 +136,16 @@ fn run_sensor_world_position_case(case: SensorWorldPositionCase) -> OracleResult
         "body_to_world_quaternion_wxyz": quaternion,
         "world_positions_m": world_positions_m,
     }))
+}
+
+fn run_solve_temperature_override_case(case: SolveTemperatureOverrideCase) -> OracleResult<Value> {
+    let state = SiteGeometryState::from_push(case.push)?;
+    let temperature_overrides_c: Vec<Option<f64>> = case
+        .solves
+        .iter()
+        .map(|node_ids| state.solve_temperature_override_c(node_ids.iter().map(String::as_str)))
+        .collect();
+    Ok(json!({ "temperature_overrides_c": temperature_overrides_c }))
 }
 
 fn run_resolve_placements_case(case: ResolvePlacementsCase) -> OracleResult<Value> {

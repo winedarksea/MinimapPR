@@ -406,6 +406,11 @@ pub struct SiteGeometryPush {
     pub site_origin: GeodeticOrigin,
     pub projection: CoordinateProjection,
     pub node_placements: BTreeMap<String, NodePlacement>,
+    /// Operator air temperature (°C) per node (`NodeOverrides.temperature_c`),
+    /// independent of placement: an indoor array may have no pinned position.
+    /// Absent/empty = none. Applied per solve by `node_temperature_override`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub node_temperature_overrides_c: BTreeMap<String, f64>,
 }
 
 /// Response to a geometry push: the revision now in effect.

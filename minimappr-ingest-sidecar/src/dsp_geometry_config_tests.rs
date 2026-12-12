@@ -34,6 +34,7 @@ fn push_with_placements(
     placements: &[(&str, [f64; 3], NodePlacementSource)],
 ) -> SiteGeometryPush {
     SiteGeometryPush {
+        node_temperature_overrides_c: BTreeMap::new(),
         site_frame_id: "site-7".to_string(),
         geometry_push_revision: revision,
         site_origin: SITE_ORIGIN,
@@ -348,4 +349,36 @@ fn orientation_only_placement_keeps_gps_position_and_pins_the_rotation() {
         },
         "an orientation does not make an untrusted position trusted"
     );
+}
+
+#[test]
+fn pushed_temperature_overrides_follow_the_shared_rule() {
+    let mut push = push_with_placements(1, CoordinateProjection::FlatWgs84Series, &[]);
+    push.node_temperature_overrides_c = BTreeMap::from([("indoor".to_string(), 22.0)]);
+    let state = SiteGeometryState::from_push(push).unwrap();
+
+    assert_eq!(state.solve_temperature_override_c(["indoor", "indoor"]), Some(22.0));
+    assert_eq!(state.solve_temperature_override_c(["indoor", "outdoor"]), None);
+    assert_eq!(SiteGeometryState::default().solve_temperature_override_c(["indoor"]), None);
+}
+
+#[test]
+fn an_out_of_range_or_non_finite_temperature_override_is_refused() {
+    for bad in [f64::NAN, 61.0, -41.0] {
+        let mut push = push_with_placements(1, CoordinateProjection::FlatWgs84Series, &[]);
+        push.node_temperature_overrides_c = BTreeMap::from([("indoor".to_string(), bad)]);
+        assert!(matches!(
+            SiteGeometryState::from_push(push),
+            Err(SiteGeometryError::InvalidNodeTemperatureOverride { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_push_without_temperature_overrides_keeps_its_wire_shape() {
+    let push = push_with_placements(1, CoordinateProjection::FlatWgs84Series, &[]);
+    let wire = serde_json::to_value(&push).unwrap();
+    assert!(wire.get("node_temperature_overrides_c").is_none());
+    let parsed: SiteGeometryPush = serde_json::from_value(wire).unwrap();
+    assert!(parsed.node_temperature_overrides_c.is_empty());
 }
