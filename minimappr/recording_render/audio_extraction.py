@@ -150,13 +150,23 @@ async def _extract_from_live_buffer(
     channels, sample_rate_hz, sync_diag, coverage = await multi_sensor_buffer.extract_range_with_coverage(
         channel_sensor_ids, start_ns, end_ns
     )
-    # One mask for all channels, as the capture buffer reports it: the bed is
-    # faded wherever any capsule is missing, so the B-format stays consistent.
-    all_channels_covered = np.logical_and.reduce(np.atleast_2d(coverage), axis=0)
+    coverage = np.atleast_2d(coverage)
+    # A capsule with no audio anywhere in the window stays a zero channel (as before
+    # the fades) and is reported; letting its all-False row into the joint mask would
+    # silence the whole bed.
+    present_rows = coverage.any(axis=1)
+    sync_diag["absent_channel_sensor_ids"] = [
+        sensor_id for sensor_id, present in zip(channel_sensor_ids, present_rows, strict=True) if not present
+    ]
+    if not present_rows.any():
+        return np.asarray(channels, dtype=np.float32), sample_rate_hz, sync_diag
+    # One mask for the present channels, as the capture buffer reports it: the bed
+    # is faded wherever any present capsule is missing, so the B-format stays consistent.
+    present_channels_covered = np.logical_and.reduce(coverage[present_rows], axis=0)
     samples = await asyncio.to_thread(
         apply_gap_crossfades,
         np.asarray(channels, dtype=np.float32),
-        all_channels_covered,
+        present_channels_covered,
         gap_crossfade_config.fade_samples(int(sample_rate_hz)),
     )
     return samples, sample_rate_hz, sync_diag

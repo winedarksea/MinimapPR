@@ -139,3 +139,51 @@ async def test_python_ingest_render_fallback_fades_gap_edges_instead_of_hard_cut
         assert 0.0 < channel[GAP.start - 1] < 0.5 * 0.5  # last sample before the hole, nearly faded out
         assert 0.0 < channel[GAP.stop] < 0.5 * 0.5  # first sample after it, just fading in
         assert channel[0] == pytest.approx(0.5) and channel[-1] == pytest.approx(0.5)
+
+
+async def test_render_fallback_keeps_the_bed_when_one_capsule_is_absent_for_the_whole_window() -> None:
+    buffer = await _buffer_with_one_lost_packet()
+    absent_sensor = "node-a:ch2"  # never sent a packet
+    record = SimpleNamespace(
+        capture_audio_buffer=None,
+        use_python_ingest=True,
+        channel_sensor_ids=[WHOLE_SENSOR, absent_sensor],
+    )
+    samples, _rate, diag = await _extract_from_capture_buffer(
+        record, buffer, START_TIME_NS, START_TIME_NS + 3 * PACKET_NS
+    )
+    assert diag["absent_channel_sensor_ids"] == [absent_sensor]
+    np.testing.assert_allclose(samples[0], 0.5)  # the present capsule plays untouched
+    assert np.all(samples[1] == 0.0)
+
+
+async def test_render_fallback_fades_the_bed_where_a_capsule_stops_early() -> None:
+    """A capsule whose audio ends 1 s before the window end is present, so its
+    missing tail joins the bed mask: every channel fades out where it stops."""
+    second_ns = 1_000_000_000
+    buffer = MultiSensorBuffer(max_duration_seconds=10.0)
+    packet = np.full(PACKET_SAMPLES, 0.5, dtype=np.float32)
+    packet_count = 60  # 3 s
+    for packet_index in range(packet_count):
+        for sensor_id in (WHOLE_SENSOR, GAPPED_SENSOR):
+            if sensor_id == GAPPED_SENSOR and packet_index >= packet_count - 20:
+                continue  # stops 1 s early
+            await buffer.append(
+                sensor_id=sensor_id,
+                sample_rate_hz=SAMPLE_RATE_HZ,
+                start_time_ns=START_TIME_NS + packet_index * PACKET_NS,
+                samples=packet,
+            )
+    record = SimpleNamespace(
+        capture_audio_buffer=None, use_python_ingest=True, channel_sensor_ids=[WHOLE_SENSOR, GAPPED_SENSOR]
+    )
+    samples, _rate, diag = await _extract_from_capture_buffer(
+        record, buffer, START_TIME_NS, START_TIME_NS + 3 * second_ns
+    )
+    stop_index = 2 * SAMPLE_RATE_HZ
+    assert diag["absent_channel_sensor_ids"] == []
+    assert samples.shape[1] == 3 * SAMPLE_RATE_HZ
+    for channel in samples:
+        assert channel[stop_index - 200] == pytest.approx(0.5)
+        assert 0.0 < channel[stop_index - 1] < 0.25  # faded, not hard-cut
+        assert np.all(channel[stop_index:] == 0.0)
