@@ -19,10 +19,9 @@
 //! failure, never clamped silently.
 
 use crate::protocol::detection_messages::CoupleBearingRecord;
-use crate::protocol::wire_codes::FrequencyBandHz;
 use crate::protocol::NodeId;
 
-use super::call_pipeline_types::{CallContext, CallLocalizationRequest, ClipSetLocalizer, LocalizedCallRecord};
+use super::call_pipeline_types::{CallContext, CallLocalizationRequest, LocalizedCallRecord};
 
 pub use super::couple_tdoa_picks::{combine_pair_picks, CombinedPairTdoa, PairTdoaPick};
 
@@ -269,16 +268,15 @@ impl CoupleBearingEstimate {
     }
 }
 
-/// The couple path of a two-clip call: the localizer's pair TDOA, both
-/// clocks' σ at the call, the live chirp-ranged baseline, then the cone.
-pub fn estimate_couple_bearing(
+/// The couple path of a two-clip call, after the localizer measured its pair
+/// TDOA (`ClipSetLocalizer::measure_couple_tdoa`, run by the call solve):
+/// both clocks' σ at the call, the live chirp-ranged baseline, then the cone.
+pub fn couple_bearing_from_measurement(
     request: &CallLocalizationRequest,
-    call_band: FrequencyBandHz,
+    measurement: PairTdoaMeasurement,
     ctx: &CallContext<'_>,
-    localizer: &dyn ClipSetLocalizer,
 ) -> Result<CoupleBearingEstimate, String> {
     let config = &ctx.config.couple_bearing;
-    let measurement = localizer.measure_couple_tdoa(request, call_band, config)?;
     let clock_variance: f64 = request
         .clips
         .iter()

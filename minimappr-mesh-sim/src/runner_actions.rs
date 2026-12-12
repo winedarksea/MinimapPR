@@ -3,6 +3,7 @@
 //! listen windows, takeover, transport switches, step-down).
 
 use minimappr_core::field_classification::config::ClassificationWindowConfig;
+use minimappr_core::mesh::call_solve::run_call_solve;
 use minimappr_core::mesh::message_routing::delivery_for;
 use minimappr_core::mesh::host_state_machine::{FieldHostStateMachine, HostAction, HostInput, HostTakeover};
 use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, LocalClassification, NodeAction, NodeInput};
@@ -132,6 +133,12 @@ impl ScenarioRun {
                     }
                 }
                 HostAction::ShedLocalClassification => self.deliver_node_status(device, DeviceStatusChange::ShedClassification),
+                // Inline-solving hosts never hand a solve out; one that did
+                // is solved here, as the phone's worker would.
+                HostAction::SolveCall(job) => {
+                    let outcome = run_call_solve(job, &self.localizer);
+                    self.deliver_host_input(device, HostInput::CallSolved(outcome));
+                }
                 HostAction::StepDown { .. } => {
                     if let Some(host) = self.devices[device].host.take() {
                         self.metrics.retired_hosts.push((device, host));

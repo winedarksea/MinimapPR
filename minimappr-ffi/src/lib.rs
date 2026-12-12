@@ -38,6 +38,7 @@ pub mod mesh_device_session_settings;
 pub mod mesh_device_setup;
 mod mesh_device_lan;
 mod mesh_device_routing;
+mod mesh_device_solve_worker;
 pub mod mesh_tuning;
 pub mod mesh_tuning_limits;
 pub mod sync_status;

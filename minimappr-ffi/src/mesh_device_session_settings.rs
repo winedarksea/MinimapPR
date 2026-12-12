@@ -223,7 +223,7 @@ impl DeviceState {
         self.chirp_playback_pcm = runtime.chirp_playback_pcm;
         self.detector = runtime.detector;
         self.geometry = runtime.geometry;
-        self.localizer = runtime.localizer;
+        self.solve_worker.replace_localizer(Box::new(runtime.localizer));
         if stage1_mode != self.stage1_mode {
             self.stage1_mode = stage1_mode;
             self.buffer.restart_stage1(stage1_mode);

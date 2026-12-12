@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use minimappr_core::mesh::config::MeshConfig;
 use minimappr_core::mesh::host_state_machine::{FieldHostStateMachine, HostInput};
 use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, FieldNodeStateMachine, NodeInput};
-use minimappr_core::mesh::onset_clip_set_localizer::OnsetClipSetLocalizer;
 use minimappr_core::mesh::session_clock_alignment::{SessionClockAlignment, SessionClockAlignmentConfig};
 use minimappr_core::mesh::session_settings_application::HostSessionOpening;
 use minimappr_core::stage1::Stage1DetectionMode;
@@ -34,6 +33,7 @@ use crate::chirp_detector::FieldChirpDetector;
 use crate::chirp_round_listener::{run_searches, ChirpRoundListener, EmissionOutcome, ListenerClocks, ListenerGeometry, PlannedRound};
 use crate::classifier_chain_ffi::default_session_classifier_members;
 use crate::mesh_device_chirp_runtime::ChirpRuntime;
+use crate::mesh_device_solve_worker::CallSolveWorker;
 use crate::mesh_device_session_settings::{session_settings_for_host, tuning_with_session_chirp, DeviceSessionSettings, FieldSessionClassifierMember};
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{LanEnvelope, LanPayload, SESSION_ID_LENGTH_BYTES};
@@ -86,7 +86,8 @@ pub(crate) struct DeviceState {
     pub node: Option<FieldNodeStateMachine>,
     pub host: Option<FieldHostStateMachine>,
     pub host_node_id: Option<NodeId>,
-    pub localizer: OnsetClipSetLocalizer,
+    /// Runs host call solves outside this state's lock.
+    pub solve_worker: CallSolveWorker,
     pub alignment: SessionClockAlignment,
     pub capture_anchor: CaptureClockAnchor,
     pub buffer: NodeRollingAudioBuffer,
@@ -153,6 +154,7 @@ impl DeviceState {
         self.ensure_joiner_node(local_ns, &mut actions);
         let Some(session_ms) = self.session_ms(local_ns) else { return actions };
         let was_joined = self.joined();
+        actions.extend(self.apply_finished_solves(session_ms));
         let node_actions = self.step_node(session_ms, NodeInput::Tick);
         let host_actions = self.step_host(session_ms, HostInput::Tick);
         actions.extend(self.apply_actions(session_ms, node_actions, host_actions));
@@ -302,7 +304,7 @@ impl FieldMeshDevice {
             node,
             host,
             host_node_id: is_host.then_some(node_id),
-            localizer: runtime.localizer,
+            solve_worker: CallSolveWorker::spawn(Box::new(runtime.localizer))?,
             alignment: if is_host { SessionClockAlignment::identity() } else { SessionClockAlignment::new(SessionClockAlignmentConfig::default()) },
             capture_anchor: CaptureClockAnchor::default(),
             buffer: NodeRollingAudioBuffer::new(
