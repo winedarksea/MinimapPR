@@ -21,7 +21,7 @@ use crate::protocol::NodeId;
 use crate::wildlife_tracking::species_log_odds::{first_maximum, LabelScores, UNKNOWN_LABEL};
 use crate::wildlife_tracking::{Position3, NANOSECONDS_PER_SECOND};
 
-use super::call_pipeline::{CallFix, LocalizedCallRecord};
+use super::call_pipeline::{CallFix, LocalizedCallRecord, LocalizedCluster};
 use super::config::{EntityContourConfig, EntityTrackingConfig, DEVICE_SAMPLE_RATE_HZ};
 use super::fix_contour::{published_contour, relative_horizontal_sigma_m, RegionContext};
 use super::config::FixCovarianceCalibrationConfig;
@@ -98,6 +98,18 @@ pub struct ClusterReportingNode {
 
 fn species_evidence(scores: &[SpeciesScore]) -> LabelScores {
     scores.iter().map(|score| (score.label_id.to_string(), f64::from(score.score))).collect()
+}
+
+/// A source's own species. A single-source call owns the window's species;
+/// in a multi-source window an unattributed source stays unnamed, since the
+/// window's top label may belong to another bird (finding 16). The call row
+/// keeps the window's candidates either way.
+fn cluster_species<'record>(record: &'record LocalizedCallRecord, cluster: &'record LocalizedCluster) -> &'record [SpeciesScore] {
+    match (&cluster.attributed_species, record.clusters.len()) {
+        (Some(attributed), _) => attributed,
+        (None, 1) => &record.species_belief,
+        (None, _) => &[],
+    }
 }
 
 /// The cluster's top label (unknown with no species: the position still feeds the tracker).
@@ -193,7 +205,7 @@ impl HostEntityTracking {
                 .iter()
                 .enumerate()
                 .map(|(index, cluster)| {
-                    let species = cluster.attributed_species.as_deref().unwrap_or(&record.species_belief);
+                    let species = cluster_species(record, cluster);
                     // A mirror-ambiguous fix places the bird on one of two sides, and a
                     // non-finite one would poison the tracker's filter: heard, not placed.
                     let placed = !mirror_ambiguous_clusters.get(index).copied().unwrap_or(false) && fix_is_finite(&cluster.fix);
@@ -376,7 +388,6 @@ impl HostEntityTracking {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::call_pipeline::LocalizedCluster;
 
     fn record(call_id: u64, centre_reference_s: f64, position_m: [f64; 3]) -> LocalizedCallRecord {
         let fix = CallFix {
@@ -430,6 +441,38 @@ mod tests {
         let updates = tracking.on_call_record(&poisoned, None, &[], &[], &config, &context, &mut next_id, 0);
         assert!(updates.iter().all(|update| update.position_east_north_up_m.is_none_or(|p| p.iter().all(|v| v.is_finite()))));
         assert!(tracking.pipelines[&0].tracker.tracks().all(|track| track.position_m.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
+    fn an_unattributed_source_in_a_two_source_window_stays_unnamed() {
+        let config = EntityTrackingConfig::default();
+        let contour = EntityContourConfig::default();
+        let calibration = FixCovarianceCalibrationConfig::default();
+        let context = EntityUpdateContext { contour: &contour, calibration: &calibration, next_event_log_sequence: 1, region_context_by_island: BTreeMap::new() };
+        let mut two_sources = record(1, 10.0, [5.0, 5.0, 3.0]);
+        let mut far_cluster = two_sources.clusters[0].clone();
+        far_cluster.fix.position_m = [40.0, -30.0, 3.0];
+        two_sources.clusters.push(far_cluster);
+        assert!(two_sources.clusters.iter().all(|cluster| cluster.attributed_species.is_none()));
+        let window_label = two_sources.species_belief[0].label_id.to_string();
+        for cluster in &two_sources.clusters {
+            assert!(cluster_species(&two_sources, cluster).is_empty(), "the window's species is not copied to a source");
+        }
+        let mut tracking = HostEntityTracking::default();
+        let mut next_id = 0;
+        let updates = tracking.on_call_record(&two_sources, None, &[], &[], &config, &context, &mut next_id, 0);
+        assert_eq!(tracking.call_outcomes.len(), 2, "both unnamed positions still reach the tracker");
+        assert!(updates.iter().all(|update| update.species_belief.iter().all(|score| score.label_id != 7)));
+        for entity in tracking.pipelines[&0].registry.entities() {
+            assert!(entity.species_belief.iter().all(|(label, _)| *label != window_label) && entity.species_top_label != window_label, "never the window's top label: {:?}", entity.species_belief);
+        }
+        // One source attributed: it keeps its own species, the other stays unnamed.
+        two_sources.clusters[0].attributed_species = Some(vec![SpeciesScore { label_id: 3, score: 0.8 }]);
+        assert_eq!(cluster_species(&two_sources, &two_sources.clusters[0])[0].label_id, 3);
+        assert!(cluster_species(&two_sources, &two_sources.clusters[1]).is_empty());
+        // A single-source call owns the window's species.
+        let single = record(2, 20.0, [5.0, 5.0, 3.0]);
+        assert_eq!(cluster_species(&single, &single.clusters[0])[0].label_id, 7);
     }
 
     #[test]
