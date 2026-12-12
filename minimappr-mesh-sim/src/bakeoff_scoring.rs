@@ -12,10 +12,14 @@
 //!   level (E3's `replay_uncertainty_coverage.py`, restricted to the
 //!   horizontal plane because point layouts rarely observe height). A
 //!   missing or singular covariance counts as not covering.
+//! - Claim axes (heard, directed, bounded range, height) and per-axis
+//!   coverage are scored separately in `bakeoff_claim_scoring`.
 
 use std::collections::BTreeMap;
 
 use crate::bakeoff_candidate_fix::{BakeoffCandidate, CandidateFix, CandidateSolveOutcome};
+use crate::bakeoff_claim_config::{layout_shape, LayoutShape};
+use crate::bakeoff_claim_scoring::{CallClaimScore, HeardScore};
 use crate::bakeoff_config::ScoringConfig;
 use crate::bakeoff_scenes::{horizontal_distance_m, BakeoffEventKind, BakeoffScene, ClockRegime};
 
@@ -32,6 +36,7 @@ pub struct SceneClass {
     pub has_hand_measured_node: bool,
     /// Waveform of the scene's first call.
     pub waveform_label: &'static str,
+    pub layout_shape: LayoutShape,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +57,8 @@ pub struct CandidateSceneScore {
     pub solve_wall_times_s: Vec<f64>,
     /// Why solves published nothing (degraded SRP reason, onset summary).
     pub failure_reasons: Vec<String>,
+    /// Indexed by call: the claim axes (`bakeoff_claim_scoring`); empty when not scored.
+    pub claims_by_call: Vec<CallClaimScore>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,10 +66,27 @@ pub struct SceneScore {
     pub class: SceneClass,
     pub call_count: usize,
     pub by_candidate: BTreeMap<BakeoffCandidate, CandidateSceneScore>,
+    pub heard: HeardScore,
 }
 
 pub fn recall_gate_m(aperture_m: f64, config: &ScoringConfig) -> f64 {
     config.recall_gate_floor_m.max(config.recall_gate_aperture_fraction * aperture_m)
+}
+
+/// The call sounding nearest one cue at `node`: (call, gap to the call's
+/// direct-path sounding interval, distance from its arrival), ties broken by
+/// the distance.
+pub fn nearest_call_for_cue(scene: &BakeoffScene, node: usize, cue_time_s: f64) -> Option<(usize, f64, f64)> {
+    let mut best: Option<(usize, f64, f64)> = None;
+    for call in 0..scene.calls.len() {
+        let arrival_s = scene.arrival_stream_time_s(call, node);
+        let gap_s = (arrival_s - cue_time_s).max(cue_time_s - arrival_s - scene.calls[call].duration_s).max(0.0);
+        let onset_distance_s = (cue_time_s - arrival_s).abs();
+        if best.is_none_or(|(_, best_gap, best_distance)| (gap_s, onset_distance_s) < (best_gap, best_distance)) {
+            best = Some((call, gap_s, onset_distance_s));
+        }
+    }
+    best
 }
 
 /// The call sounding nearest the fix's cues: smallest gap between a cue and
@@ -71,10 +95,7 @@ pub fn recall_gate_m(aperture_m: f64, config: &ScoringConfig) -> f64 {
 pub fn attributed_call(scene: &BakeoffScene, fix: &CandidateFix) -> Option<usize> {
     let mut best: Option<(usize, f64, f64)> = None;
     for &(node, cue_time_s) in &fix.attribution_cues {
-        for call in 0..scene.calls.len() {
-            let arrival_s = scene.arrival_stream_time_s(call, node);
-            let gap_s = (arrival_s - cue_time_s).max(cue_time_s - arrival_s - scene.calls[call].duration_s).max(0.0);
-            let onset_distance_s = (cue_time_s - arrival_s).abs();
+        if let Some((call, gap_s, onset_distance_s)) = nearest_call_for_cue(scene, node, cue_time_s) {
             if best.is_none_or(|(_, best_gap, best_distance)| (gap_s, onset_distance_s) < (best_gap, best_distance)) {
                 best = Some((call, gap_s, onset_distance_s));
             }
@@ -92,6 +113,15 @@ fn horizontal_mahalanobis_squared(error: [f64; 2], covariance: &[[f64; 3]; 3]) -
     }
     let value = (d * error[0] * error[0] - 2.0 * symmetric_b * error[0] * error[1] + a * error[1] * error[1]) / determinant;
     value.is_finite().then_some(value)
+}
+
+/// The stated horizontal covariance contains the truth at the stated level.
+pub fn horizontal_covariance_covers(fix: &CandidateFix, truth: &[f64; 3], config: &ScoringConfig) -> bool {
+    let error = [fix.position_m[0] - truth[0], fix.position_m[1] - truth[1]];
+    fix.covariance_m2
+        .as_ref()
+        .and_then(|covariance| horizontal_mahalanobis_squared(error, covariance))
+        .is_some_and(|value| value <= config.coverage_chi_square_threshold)
 }
 
 fn primary_score(scene: &BakeoffScene, call: usize, fix: &CandidateFix, config: &ScoringConfig) -> PrimaryFixScore {
@@ -131,7 +161,7 @@ pub fn score_candidate(scene: &BakeoffScene, outcomes: &[CandidateSolveOutcome],
     score
 }
 
-pub fn scene_class(scene: &BakeoffScene) -> SceneClass {
+pub fn scene_class(scene: &BakeoffScene, config: &ScoringConfig) -> SceneClass {
     SceneClass {
         seed: scene.seed,
         event_kind: scene.event_kind,
@@ -140,5 +170,6 @@ pub fn scene_class(scene: &BakeoffScene) -> SceneClass {
         aperture_m: scene.aperture_m,
         has_hand_measured_node: scene.has_hand_measured_node(),
         waveform_label: scene.calls.first().map_or("", |call| call.waveform_label),
+        layout_shape: layout_shape(scene, &config.claims),
     }
 }
