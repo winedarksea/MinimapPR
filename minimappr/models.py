@@ -218,6 +218,10 @@ class NodeOverrides(BaseModel):
 
 
 class NodeSpec(BaseModel):
+    # Non-finite coordinates/measurements poison the solve and the environment
+    # model; Starlette accepts NaN/Infinity JSON literals (see NodeOverrides).
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id: str = Field(min_length=1)
     node_type: NodeType
     position_m: Vec3 | None = None
@@ -283,6 +287,10 @@ class NodeSpec(BaseModel):
 
 
 class NodeRegistrationRequest(BaseModel):
+    # Non-finite coordinates/measurements poison the solve and the environment
+    # model; Starlette accepts NaN/Infinity JSON literals (see NodeOverrides).
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id: str = Field(min_length=1)
     node_type: NodeType = NodeType.POINT
     position_m: Vec3 | None = None
@@ -380,6 +388,10 @@ class AudioFrameIn(BaseModel):
 
 
 class EnvironmentSampleIn(BaseModel):
+    # Non-finite coordinates/measurements poison the solve and the environment
+    # model; Starlette accepts NaN/Infinity JSON literals (see NodeOverrides).
+    model_config = ConfigDict(allow_inf_nan=False)
+
     timestamp_ns: int | None = Field(default=None, gt=0)
     temperature_c: float | None = None
     humidity_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -1190,6 +1202,8 @@ class NodeAudioOverride(BaseModel):
 
     [1]: minimappr-ingest-sidecar/src/dsp_worker.rs::PreprocessStage
     """
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     mic_gains_db: list[float] | None = None
     channel_gains_db: list[float] | None = Field(default=None, exclude=True)
