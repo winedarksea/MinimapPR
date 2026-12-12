@@ -253,6 +253,7 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             last_heard_reference_sample_index: 2_000_100,
             relative_horizontal_sigma_m: Some(0.8),
             attributed_call_sources: vec![EntityCallSource { call_id: 77, cluster_index: 1 }],
+            detached_call_sources: vec![EntityCallSource { call_id: 70, cluster_index: 0 }],
         }),
         FieldMessage::QueuedDetectionUpload(QueuedDetectionUpload {
             node_id: NodeId(3),

@@ -142,6 +142,11 @@ impl SessionPictureBuilder {
     /// follows acceptance), so the call is still in the recent list unless
     /// it aged out, and then nothing shows it anyway.
     pub(super) fn attribute_call_sources(&mut self, update: &BirdEntityUpdate) {
+        for source in &update.detached_call_sources {
+            if let Some(call) = self.calls.iter_mut().find(|call| call.call_id == source.call_id) {
+                call.entity_by_source.remove(&source.cluster_index);
+            }
+        }
         for source in &update.attributed_call_sources {
             if let Some(call) = self.calls.iter_mut().find(|call| call.call_id == source.call_id) {
                 call.entity_by_source.insert(source.cluster_index, update.bird_entity_id);

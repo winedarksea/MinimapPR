@@ -16,7 +16,6 @@ use crate::bird_entity::registry::{BirdEntityChange, BirdEntityChangeKind};
 use crate::bird_entity::reporting_decision::EntityReportingAction;
 use crate::protocol::detection_messages::{BirdEntityUpdate, EntityBearing, EntityCallSource};
 use crate::protocol::session_messages::ClockModel;
-use crate::wildlife_tracking::perched_relocation::RelocationRevert;
 use crate::protocol::wire_codes::{BirdEntityState, SpeciesScore};
 use crate::protocol::NodeId;
 use crate::wildlife_tracking::species_log_odds::{first_maximum, LabelScores, UNKNOWN_LABEL};
@@ -86,6 +85,8 @@ pub struct HostEntityTracking {
     last_maintenance_ms: Option<MeshMilliseconds>,
     /// Newest last; capped at `EntityTrackingConfig::max_retained_call_outcomes`.
     pub call_outcomes: VecDeque<HostEntityCallOutcome>,
+    /// Sources a revert detached, not yet logged (`host_entity_call_attribution`).
+    pub(super) pending_detached_call_sources: Vec<EntityCallSource>,
 }
 
 /// Where a cluster's detection is reported from: its own loudest node.
@@ -267,7 +268,9 @@ impl HostEntityTracking {
         let entity = self.pipelines[&record.island_id].registry.get(change.entity_id)?;
         let cluster_index = u16::try_from(cluster_index).unwrap_or(u16::MAX);
         attributed_call_sources.push(EntityCallSource { call_id: record.call_id, cluster_index });
-        Some(self.wire_update(record.island_id, entity, wire_id?, None, true, attributed_call_sources, update_context, config))
+        let mut update = self.wire_update(record.island_id, entity, wire_id?, None, true, attributed_call_sources, update_context, config);
+        update.detached_call_sources = std::mem::take(&mut self.pending_detached_call_sources);
+        Some(update)
     }
 
     /// Periodic maintenance: step-backs and expiries become wire updates.
@@ -297,7 +300,9 @@ impl HostEntityTracking {
                 };
                 let Some(entity) = entity else { continue };
                 let state_override = expired.then_some(BirdEntityState::Expired);
-                updates.push(self.wire_update(island_id, &entity, wire_id, state_override, false, Vec::new(), update_context, config));
+                let mut update = self.wire_update(island_id, &entity, wire_id, state_override, false, Vec::new(), update_context, config);
+                update.detached_call_sources = std::mem::take(&mut self.pending_detached_call_sources);
+                updates.push(update);
                 if expired {
                     self.wire_ids.remove(&(island_id, change.entity_id));
                 }
@@ -310,31 +315,6 @@ impl HostEntityTracking {
             pipelines.get(island_id).is_some_and(|pipeline| pipeline.registry.get(*entity_id).is_some())
         });
         updates
-    }
-
-    /// A perched hop was undone: the calls the track took since the hop were
-    /// another bird's (the split track). They wait for that track's entity.
-    /// (The server keeps such rows on the old track: S-fixes open issue.)
-    fn repoint_reverted_calls(&mut self, island_id: u32, revert: RelocationRevert) {
-        for call in self.call_outcomes.iter_mut().filter(|call| {
-            call.island_id == island_id && call.track_id == Some(revert.track_id) && call.event_time_ns >= revert.hop_time_ns
-        }) {
-            call.track_id = Some(revert.split_track_id);
-            call.bird_entity_id = None;
-            call.repointed_by_revert = true;
-        }
-    }
-
-    /// Returns the resolved sources, so the entity's update re-attributes them.
-    fn resolve_repointed_calls(&mut self, island_id: u32, track_id: u64, wire_id: u64) -> Vec<EntityCallSource> {
-        let mut resolved = Vec::new();
-        for call in self.call_outcomes.iter_mut().filter(|call| {
-            call.island_id == island_id && call.repointed_by_revert && call.bird_entity_id.is_none() && call.track_id == Some(track_id)
-        }) {
-            call.bird_entity_id = Some(wire_id);
-            resolved.push(EntityCallSource { call_id: call.call_id, cluster_index: u16::try_from(call.cluster_index).unwrap_or(u16::MAX) });
-        }
-        resolved
     }
 
     fn wire_id_for(&mut self, island_id: u32, entity_id: EntityId, next_bird_entity_id: &mut u64) -> u64 {
@@ -388,6 +368,7 @@ impl HostEntityTracking {
             last_heard_reference_sample_index: (entity.last_heard_ns.max(0) as f64 / NANOSECONDS_PER_SECOND as f64 * DEVICE_SAMPLE_RATE_HZ) as u64,
             relative_horizontal_sigma_m,
             attributed_call_sources,
+            detached_call_sources: Vec::new(),
         }
     }
 }

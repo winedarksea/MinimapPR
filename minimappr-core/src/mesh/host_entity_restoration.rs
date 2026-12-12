@@ -192,6 +192,7 @@ mod tests {
             last_heard_reference_sample_index: (last_heard_s * DEVICE_SAMPLE_RATE_HZ) as u64,
             relative_horizontal_sigma_m: None,
             attributed_call_sources: Vec::new(),
+            detached_call_sources: Vec::new(),
         }
     }
 

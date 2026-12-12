@@ -136,7 +136,8 @@ impl FieldHostStateMachine {
                 ))]
             }
             FieldMessage::ChirpDirectionReport(report) => {
-                let fixes = self.sync.gps_fixes(&self.membership);
+                let present = self.present_nodes(now_ms);
+                let fixes = self.sync.gps_fixes(&self.membership, &present);
                 self.sync.engine.apply_direction_report(&report, &fixes, &self.config.island_sync);
                 Vec::new()
             }

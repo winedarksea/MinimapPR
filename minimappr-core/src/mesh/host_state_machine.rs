@@ -306,6 +306,7 @@ impl FieldHostStateMachine {
                 relative_horizontal_sigma_m(fix.position_m, &fix.covariance_m2, record.region_context.as_ref(), calibration) as f32
             }),
             attributed_call_sources: vec![EntityCallSource { call_id: record.call_id, cluster_index: 0 }],
+            detached_call_sources: Vec::new(),
         }
     }
 
