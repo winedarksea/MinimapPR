@@ -25,6 +25,7 @@ pub mod bounded_scalar_minimizer;
 pub mod canopy_height_prior;
 pub mod cartesian_initial_positions;
 pub mod cartesian_solve_quality;
+pub mod cartesian_supplementary_covariance;
 pub mod cartesian_tdoa_solve;
 pub mod far_field_model_selection;
 pub mod joint_objective;

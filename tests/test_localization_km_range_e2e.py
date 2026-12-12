@@ -146,12 +146,13 @@ def test_kilometre_point_network_solves_with_every_cross_node_pair(point_network
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "open after loc/km-range: the 1.5 km point network's cross-node pairs are exact and the fix is right "
-        "horizontally (<1 m), but the near-coplanar layout (25 m of relief over 1.5 km) solves 74 m low in z "
-        "with a stated z std of 0.4 m (Mahalanobis^2 ~3e4). With the shared 344.04 m/s sound speed (default on) "
-        "it still solves ~55 m low in z, so the near-coplanar geometry, not the speed, dominates; "
-        "in 1 of 2 runs on the debug-build sidecar no stored render covered the event at all (the ~9 s solves' "
-        "4x-interpolated GCC-PHAT saturate the compute pool)"
+        "open after loc/km-range, narrowed by C5 (2026-12-12): no stored render overlapped the event span "
+        "(NOT_HEARD, '0 event detections of 7') in 5 of 5 runs under load (4 with the C5 covariance terms, 1 "
+        "without), so the stored fix was never scored (the ~9 s solves' 4x-interpolated GCC-PHAT saturate the "
+        "debug-build sidecar's compute pool). The sidecar event solve is right horizontally (<1 m) but 55 m low "
+        "in z (8.2 vs 63.6 m) with the SRP variance floor (0.25 m std): not the plane-mirror solution (the C5 "
+        "mirror term sees the 25 m relief rule that out and adds ~0), but a source above the SRP grid, whose z "
+        "span is the node heights +- search_padding_m (2 m)"
     ),
 )
 def test_kilometre_point_network_meets_the_oracle(point_network_run) -> None:
@@ -160,22 +161,14 @@ def test_kilometre_point_network_meets_the_oracle(point_network_run) -> None:
     assert result.outcome.achieved_class >= verdict.guaranteed_class
 
 
-_FOUR_NODE_FAR_ELEVATION_OVERCONFIDENT = (
-    "open after loc/km-range (same gap as E5 1000m-four_node_spread-gps_locked-gps): the ~10 m cluster stores "
-    "a range_refined fix 1.3 km short with weak range observability (a bearing claim) whose elevation is 0.77 deg "
-    "off against a stated angular std of 0.01 deg; in another run no stored render covered the impulse at all"
-)
-
-
 @pytest.mark.parametrize(
     "layout",
-    [
-        LAYOUT_SINGLE_TETRA,
-        pytest.param(
-            LAYOUT_FOUR_NODE_SPREAD,
-            marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=_FOUR_NODE_FAR_ELEVATION_OVERCONFIDENT),
-        ),
-    ],
+    # The four-node cluster's far fix (1.3 km short, a bearing claim) stated its
+    # elevation 0.01 deg wide against a 0.77 deg error until C5's plane-mirror
+    # covariance term: the near-flat cluster cannot rule out the elevation's
+    # mirror, so the stored height region now holds the truth (3 of 3 runs;
+    # without the term 0 of 2).
+    [LAYOUT_SINGLE_TETRA, LAYOUT_FOUR_NODE_SPREAD],
 )
 def test_small_site_hears_a_far_impulse_as_an_honest_bearing(monkeypatch, tmp_path: Path, layout: str) -> None:
     cell = RangeMatrixCell(FAR_SOURCE_RANGE_M, layout, CLOCK_GPS_LOCKED, POSITION_GPS)

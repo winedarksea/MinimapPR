@@ -29,6 +29,7 @@ from minimappr.core.rust_tdoa_solve import solve_localization_from_rust_tdoas
 if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
     from minimappr.core.localized_render_handoff_hooks import HandoffSolveGeometry
+    from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
     from minimappr.core.node_position_covariance import NodePositionUncertainty
 
 LOCALIZATION_METHOD_PYTHON_CARTESIAN_RUST_TDOA = "python_cartesian_rust_tdoa"
@@ -150,6 +151,7 @@ def python_cartesian_estimate_from_rust_tdoas(
     pair_tdoas: list[dict],
     steering_direction: tuple[float, float, float] | None,
     node_position_uncertainty: "NodePositionUncertainty | None" = None,
+    clock_offset_uncertainty: "SensorClockOffsetUncertainty | None" = None,
 ) -> HandoffLocalizationEstimate | None:
     """Python Cartesian solve of the sidecar's pair TDOAs; ``None`` when unsolvable.
 
@@ -188,6 +190,7 @@ def python_cartesian_estimate_from_rust_tdoas(
         bearing_strength=cfg.localization_node_bearing_strength,
         bearing_observed_obs_floor=getattr(cfg, "localization_obs_factor_bearing_floor", None),
         node_position_uncertainty=node_position_uncertainty,
+        clock_offset_uncertainty=clock_offset_uncertainty,
         curvature_evidence_timing_floor_seconds=cfg.localization_curvature_evidence_timing_floor_seconds,
         minimum_near_field_range_apertures=cfg.localization_compact_array_minimum_near_field_range_apertures,
     )

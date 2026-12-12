@@ -73,6 +73,14 @@ class NodePositionUncertainty:
             return None
         return cls(sensor_node_ids=dict(sensor_node_ids), node_position_std_m=node_position_std_m)
 
+    def sensor_position_std_m(self) -> dict[str, float]:
+        """Each sensor's stated per-axis 1-sigma (its node's); unstated sensors are absent."""
+        return {
+            sensor_id: float(self.node_position_std_m[node_id])
+            for sensor_id, node_id in self.sensor_node_ids.items()
+            if node_id in self.node_position_std_m
+        }
+
 
 def node_position_error_covariance_m2(
     *,

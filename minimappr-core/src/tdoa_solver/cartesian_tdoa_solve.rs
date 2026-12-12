@@ -96,6 +96,13 @@ pub struct CartesianTdoaSolveRequest {
     /// widen the covariance (`tdoa_node_position_covariance`); `None` keeps
     /// the timing-only covariance.
     pub node_position_uncertainty: Option<NodePositionUncertainty>,
+    /// Python `clock_offset_uncertainty`: each node's stated clock offset adds
+    /// the shared-clock cross-pair correlation the independent pair weights
+    /// leave out (`cartesian_supplementary_covariance`); `None` adds nothing.
+    pub clock_offset_uncertainty: Option<ClockOffsetUncertainty>,
+    /// Python `plane_mirror_covariance_enabled`: add the flat-layout mirror
+    /// solution's spread (`tdoa_plane_mirror_covariance`).
+    pub plane_mirror_covariance_enabled: bool,
     /// Python `curvature_evidence_timing_floor_seconds` and
     /// `minimum_near_field_range_apertures`: the compact-array guard's timing
     /// floor (0 = legacy one-interpolated-sample floor) and near-field radius
@@ -109,6 +116,34 @@ pub struct CartesianTdoaSolveRequest {
 pub struct NodePositionUncertainty {
     pub sensor_node_ids: BTreeMap<String, String>,
     pub node_position_std_m: BTreeMap<String, f64>,
+}
+
+/// Sensor id -> clock id (its node), and each clock's 1-sigma offset (s).
+/// A sensor or clock missing from the maps states no offset.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClockOffsetUncertainty {
+    pub sensor_clock_ids: BTreeMap<String, String>,
+    pub clock_offset_std_s: BTreeMap<String, f64>,
+}
+
+impl ClockOffsetUncertainty {
+    /// Each sensor's clock 1-sigma; unstated sensors are absent.
+    pub fn sensor_offset_std_s(&self) -> BTreeMap<String, f64> {
+        self.sensor_clock_ids
+            .iter()
+            .filter_map(|(sensor_id, clock_id)| Some((sensor_id.clone(), *self.clock_offset_std_s.get(clock_id)?)))
+            .collect()
+    }
+}
+
+impl NodePositionUncertainty {
+    /// Each sensor's stated per-axis 1-sigma (its node's); unstated sensors are absent.
+    pub fn sensor_position_std_m(&self) -> BTreeMap<String, f64> {
+        self.sensor_node_ids
+            .iter()
+            .filter_map(|(sensor_id, node_id)| Some((sensor_id.clone(), *self.node_position_std_m.get(node_id)?)))
+            .collect()
+    }
 }
 
 impl CartesianTdoaSolveRequest {
@@ -141,6 +176,8 @@ impl CartesianTdoaSolveRequest {
             canopy_height_prior: None,
             refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
             node_position_uncertainty: None,
+            clock_offset_uncertainty: None,
+            plane_mirror_covariance_enabled: true,
             compact_array_guard: CompactArrayGuardSettings::default(),
         }
     }

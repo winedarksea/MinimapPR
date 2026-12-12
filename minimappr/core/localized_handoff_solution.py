@@ -24,6 +24,7 @@ from minimappr.core.localized_render_localization import (
     python_cartesian_estimate_from_rust_tdoas,
     python_cartesian_resolve_requested,
 )
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 
 if TYPE_CHECKING:
@@ -71,6 +72,10 @@ class SnapshotGeometrySolutionResolver:
             node_position_uncertainty=NodePositionUncertainty.from_sensor_position_std(
                 sensor_node_ids={sensor.sensor_id: sensor.node_id for sensor in solve.provenance.sensors},
                 sensor_position_std_m={sensor.sensor_id: sensor.position_std_m for sensor in solve.provenance.sensors},
+            ),
+            clock_offset_uncertainty=SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
+                sensor_node_ids={sensor.sensor_id: sensor.node_id for sensor in solve.provenance.sensors},
+                sensor_clock_offset_std_s={sensor.sensor_id: sensor.clock_offset_std_s for sensor in solve.provenance.sensors},
             ),
         )
         return sidecar_estimate if resolved is None else resolved

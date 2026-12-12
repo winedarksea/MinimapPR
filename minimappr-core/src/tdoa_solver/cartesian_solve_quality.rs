@@ -3,6 +3,7 @@
 
 use nalgebra::{DMatrix, Matrix3, Vector3};
 
+use super::cartesian_supplementary_covariance::cartesian_supplementary_covariance_m2;
 use super::cartesian_tdoa_solve::CartesianTdoaSolveRequest;
 use super::measurement_types::normalized_pair_quality;
 use super::robust_linear_algebra::{
@@ -328,6 +329,9 @@ pub fn finalize_cartesian_solution(
     // eigenvalue-ratio observability above.
     if let Some(node_position_term_m2) = node_position_covariance_m2(inputs) {
         covariance_m2 += node_position_term_m2;
+    }
+    if let Some(supplementary_term_m2) = cartesian_supplementary_covariance_m2(inputs) {
+        covariance_m2 += supplementary_term_m2;
     }
     Ok(CartesianTdoaSolve {
         position_m: best_position,
