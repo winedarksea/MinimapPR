@@ -1,5 +1,5 @@
 //! Covariance, range-projection mode, observability, confidence and GDOP for
-//! a solved Cartesian position; the tail of Python `solve_cartesian_tdoa`.
+//! a solved Cartesian position; the final stage of the Cartesian solve.
 
 use nalgebra::{DMatrix, Matrix3, Vector3};
 
@@ -26,7 +26,8 @@ pub const RANGE_PROJECTION_CONDITION_THRESHOLD: f64 = 1.0e6;
 pub const BEARING_OBSERVED_CONDITION_THRESHOLD: f64 = 1.0e8;
 pub use crate::range_projection::{CONE_RADIAL_STD_FLOOR_M, CONE_RADIAL_STD_RANGE_MULTIPLIER};
 /// Peak quality when neither TDOA pairs nor bearing constraints exist (an
-/// amplitude-only solve): no correlation evidence, so none. Mirrors Python.
+/// amplitude-only solve): no correlation evidence, so none. Mirrors the
+/// MinimapPR server's Python implementation.
 pub const NO_CORRELATION_EVIDENCE_PEAK_QUALITY: f64 = 0.0;
 /// Fit-quality scale in sample periods: `exp(-rms / (4 · σ_sample))`.
 pub const FIT_QUALITY_SAMPLE_PERIODS: f64 = 4.0;
@@ -34,15 +35,27 @@ pub const FIT_QUALITY_SAMPLE_PERIODS: f64 = 4.0;
 pub const RADIAL_OBSERVABILITY_FACTOR_WEIGHT: f64 = 0.25;
 const SPATIAL_DIMENSIONS: usize = 3;
 
+/// Result of [`solve_cartesian_tdoa`](super::cartesian_tdoa_solve::solve_cartesian_tdoa).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CartesianTdoaSolve {
+    /// Estimated source position, metres, in the request's sensor frame (ENU).
     pub position_m: Vector3<f64>,
+    /// 3x3 position covariance, m^2, same axes as `position_m`.
     pub covariance_m2: Matrix3<f64>,
+    /// Heuristic quality in `[0, 1]` (correlation quality x fit x
+    /// observability), capped when the range axis is unobservable.
     pub confidence: f64,
+    /// Geometric dilution of precision from the Jacobian's singular values;
+    /// `INFINITY` when any axis is unobservable. Lower is better.
     pub gdop: f64,
+    /// RMS over all residual rows at the solution (TDOA pairs plus any bearing,
+    /// amplitude-ratio and canopy rows), seconds-scaled.
     pub residual_rms_seconds: f64,
+    /// How well the range axis is constrained, in `[0, 1]` (1 = fully).
     pub radial_observability: f64,
+    /// How the range was resolved; one of the [`crate::range_projection`] constants.
     pub range_projection_mode: &'static str,
+    /// 2-norm condition number of the final Jacobian.
     pub condition_number: f64,
 }
 
@@ -106,7 +119,7 @@ fn covariance_from_singular_values(
     0.5 * (covariance + covariance.transpose())
 }
 
-/// Python `pair_measurement_node_position_covariance_m2`: the stated node
+/// Covariance from the stated node
 /// position errors through this solve's weighted pair rows; the non-TDOA rows
 /// of the final Jacobian (constraints, canopy prior) only shape the inverse.
 fn node_position_covariance_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {

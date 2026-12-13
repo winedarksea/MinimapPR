@@ -2,6 +2,7 @@
 name = "minimappr-transport"
 version = "0.1.0"
 edition.workspace = true
+publish = false
 description = "Field Mode session transport: sans-IO relay client (sealed messages, clip chunking below control traffic, late-clip abandonment, reconnect with resume) plus native and browser WebSocket adapters."
 
 # The core (everything outside `native_websocket`) is sans-IO: no tokio, no

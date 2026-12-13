@@ -1,17 +1,15 @@
-//! Measurement and constraint types shared by the Cartesian solver, mirroring
-//! the Python dataclasses (`PairTdoaMeasurement`, `BearingPrior`,
-//! `SpatialBearingConstraint`, `AmplitudeRatioConstraint`).
+//! Measurement and constraint types shared by the Cartesian solver.
 
 use std::collections::BTreeMap;
 
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
-/// Sensor id → position. A `BTreeMap` so iteration is sorted by id, matching
-/// the Python solver's `sorted(sensor_positions)` (centroid summation order).
+/// Sensor id → position. A `BTreeMap` so iteration is sorted by id, giving a
+/// deterministic centroid summation order.
 pub type SensorPositions = BTreeMap<String, Vector3<f64>>;
 
-/// Lower clip of the pair quality score, as in Python `normalized_pair_quality`.
+/// Lower clip of the pair quality score.
 pub const MINIMUM_NORMALIZED_PAIR_QUALITY: f64 = 0.05;
 /// Upper clip of the pair quality score.
 pub const MAXIMUM_NORMALIZED_PAIR_QUALITY: f64 = 1.0;
@@ -27,7 +25,7 @@ pub struct PairTdoaMeasurement {
     pub weight: f64,
 }
 
-/// Correlation-peak quality in `[0.05, 1]`; non-finite peaks score zero.
+/// Peak magnitude clipped to `[0.05, 1]`; a non-finite peak returns 0.
 pub fn normalized_pair_quality(correlation_peak: f64) -> f64 {
     if !correlation_peak.is_finite() {
         return 0.0;

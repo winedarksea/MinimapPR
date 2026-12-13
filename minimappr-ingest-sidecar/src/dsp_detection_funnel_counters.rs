@@ -73,6 +73,8 @@ pub(crate) enum LocalizationDropReason {
     SrpPhatDegradedNoReferencePairs,
     SrpPhatDegradedEmptyGrid,
     SrpPhatDegradedNoSrpPeak,
+    /// An active channel id had no window or mic position (caller bug).
+    SrpPhatDegradedInvalidChannelLayout,
     /// A `resolved_algorithm` this table does not know yet (e.g. a new
     /// `srp_phat_degraded_*`): counted visibly rather than lost; the
     /// vocabulary test pins the known set.
@@ -91,7 +93,7 @@ const RESOLVED_ALGORITHM_HEIGHT_CONSTRAINED: &str =
     minimappr_core::height_constrained::localization::HEIGHT_CONSTRAINED_ALGORITHM;
 
 impl LocalizationDropReason {
-    pub(crate) const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::NoWindow,
         Self::InsufficientChannels,
         Self::SrpPhatDegradedPartialArray,
@@ -99,6 +101,7 @@ impl LocalizationDropReason {
         Self::SrpPhatDegradedNoReferencePairs,
         Self::SrpPhatDegradedEmptyGrid,
         Self::SrpPhatDegradedNoSrpPeak,
+        Self::SrpPhatDegradedInvalidChannelLayout,
         Self::UnmappedSolveOutcome,
         Self::LowLocalizationConfidence,
         Self::HeightConstrainedTdoaHeard,
@@ -113,6 +116,7 @@ impl LocalizationDropReason {
             Self::SrpPhatDegradedNoReferencePairs => "srp_phat_degraded_no_reference_pairs",
             Self::SrpPhatDegradedEmptyGrid => "srp_phat_degraded_empty_grid",
             Self::SrpPhatDegradedNoSrpPeak => "srp_phat_degraded_no_srp_peak",
+            Self::SrpPhatDegradedInvalidChannelLayout => "srp_phat_degraded_invalid_channel_layout",
             Self::UnmappedSolveOutcome => "unmapped_solve_outcome",
             Self::LowLocalizationConfidence => "low_localization_confidence",
             Self::HeightConstrainedTdoaHeard => {

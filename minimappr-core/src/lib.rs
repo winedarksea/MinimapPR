@@ -1,9 +1,16 @@
-//! `minimappr-core`: platform-neutral DSP and localization building blocks.
-//!
-//! Contract: std + serde + rustfft + num-complex, plus base64/serde_json for
-//! the store-forward payload parser. No async runtime, filesystem or
-//! wall-clock access, so the same code runs in the native sidecar, on phones
-//! and in the WASM PWA. Logging is opt-in via the `tracing` feature.
+#![doc = include_str!("../README.md")]
+
+// Contract: std + serde + rustfft + num-complex + nalgebra +
+// levenberg-marquardt + postcard, plus base64/serde_json for the store-forward
+// payload parser. No async runtime, filesystem or
+// wall-clock access, so the same code runs in the native sidecar, on phones
+// and in the WASM PWA. Logging is opt-in via the `tracing` feature.
+
+// nalgebra and num-complex types appear in public signatures (sensor
+// positions, covariances, spectra). Re-exported so callers use the exact
+// versions this crate was built against instead of pinning their own.
+pub use nalgebra;
+pub use num_complex;
 
 pub mod audio_payload;
 // Use-case plan 4A: MMB3 0x0040 sample-format / 0x0080 position-fix sections (Python twin api/binary_ingest_sections.py).

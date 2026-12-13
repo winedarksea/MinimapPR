@@ -1,3 +1,5 @@
+#![cfg(feature = "flac-codec")]
+
 //! FLAC bit-exact round trips, MMCL header round trips, and the compression
 //! ratio on the committed field-audio fixtures.
 

@@ -71,6 +71,13 @@ impl AudioSampleFormat {
     /// Decodes interleaved little-endian integers (packed 3-byte for 24-bit).
     pub fn decode_interleaved_samples(&self, raw_audio: &[u8]) -> Result<Vec<f32>, String> {
         let bytes_per_sample = self.bytes_per_sample();
+        // Public fields allow widths below 8 bits; the remainder below would divide by zero.
+        if !matches!(
+            self.bits_per_sample,
+            PCM16_BITS_PER_SAMPLE | PCM24_BITS_PER_SAMPLE
+        ) {
+            return Err(format!("unsupported bits_per_sample {}", self.bits_per_sample));
+        }
         if raw_audio.len() % bytes_per_sample != 0 {
             return Err(format!(
                 "audio payload of {} bytes is not a whole number of {}-bit samples",

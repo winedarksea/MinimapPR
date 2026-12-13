@@ -1,8 +1,23 @@
 [package]
 name = "minimappr-core"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
-description = "Sans-IO DSP and localization core shared by the MinimapPR sidecar and Field Mode nodes."
+# Floor set by postcard 1.2 (rust-version 1.88); verified with `cargo +1.88 check`.
+rust-version = "1.88"
+authors.workspace = true
+description = "Sans-IO acoustic localization: GCC-PHAT/SRP-PHAT TDOA, Cartesian TDOA/DOA solver, clock/timeline discipline and Stage-1 detection. Builds for native, wasm32, Android and iOS."
+# MIT, unlike the GPL-3.0 rest of the repository, so the core can be reused.
+license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/minimappr-core"
+readme = "README.md"
+keywords = ["localization", "tdoa", "acoustics", "dsp", "beamforming"]
+categories = ["multimedia::audio", "science", "algorithms", "wasm"]
+# tests/, benches/ and examples/ need minimappr-sim (path-only, stripped on
+# publish) and the repo-root tests/fixtures/, so the package ships the library
+# only. They still run from the repository.
+include = ["src/**/*.rs", "README.md", "LICENSE"]
 
 # Keep this crate free of tokio/axum/rusqlite/rayon so it builds for
 # wasm32-unknown-unknown, aarch64-linux-android and aarch64-apple-ios.
@@ -74,3 +89,6 @@ features = ["std"]
 [dependencies.levenberg-marquardt]
 version = "0.14"
 default-features = false
+
+[package.metadata.docs.rs]
+all-features = true

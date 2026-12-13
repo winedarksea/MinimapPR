@@ -634,3 +634,5 @@ See [TODO.md](TODO.md) for per-item status.
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
+
+`minimappr-core/` is MIT-licensed (see [its LICENSE](minimappr-core/LICENSE)); the rest of the repository is GPL-3.0.

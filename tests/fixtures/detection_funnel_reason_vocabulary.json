@@ -23,6 +23,7 @@
     "srp_phat_degraded_no_reference_pairs": ["rust"],
     "srp_phat_degraded_empty_grid": ["rust"],
     "srp_phat_degraded_no_srp_peak": ["rust"],
+    "srp_phat_degraded_invalid_channel_layout": ["rust"],
     "unmapped_solve_outcome": ["rust"],
     "low_localization_confidence": ["rust"],
     "height_constrained_tdoa_heard": ["rust"]

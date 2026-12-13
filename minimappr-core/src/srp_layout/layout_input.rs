@@ -6,7 +6,7 @@ use super::pair_correlation::SensorPairSpec;
 use super::polar_grid::{norm, sub};
 
 /// One node: a single-mic phone (`mic_offsets_m = [[0,0,0]]`) or an array
-/// (tetra: four offsets, world-frame, i.e. orientation already applied).
+/// (e.g. a four-microphone tetrahedral array; world-frame, i.e. orientation already applied).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutNode {
     pub position_m: [f64; 3],
@@ -37,6 +37,8 @@ impl LayoutNode {
 /// `first_sample_index` of that node's own stream.
 #[derive(Clone, Debug)]
 pub struct NodeClip<'a> {
+    /// Channel-major: `channels[mic]` is that mic's samples (not interleaved),
+    /// in the order of `LayoutNode::mic_offsets_m`; should all be the same length.
     pub channels: Vec<&'a [f32]>,
     pub first_sample_index: i64,
 }
@@ -44,7 +46,11 @@ pub struct NodeClip<'a> {
 /// The island-time span every clip is mapped onto before correlation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IslandAnalysisWindow {
+    /// Window start in seconds on the island's shared timeline: the common
+    /// time axis each node's sample index maps onto via its `NodeClockModel`
+    /// (`anchor_island_time_s` + elapsed samples, rate-corrected).
     pub start_island_time_s: f64,
+    /// Samples per channel, at `LayoutSrpConfig::sample_rate_hz`.
     pub sample_count: usize,
 }
 

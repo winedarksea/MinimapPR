@@ -7,10 +7,10 @@
 //! - [`field_phone_chain`]: the phone's view: default chain (BirdNET on at
 //!   0.25; YAMNet + drone head present but off), member toggles, enabled
 //!   members with their effective thresholds.
-//! - [`classifier_model_registry`] + [`session_label_id`]: wire model ids
+//! - [`classifier_model_registry`] + [`session_label_id`](mod@session_label_id): wire model ids
 //!   (3 BirdNET, 4 YAMNet, 5 drone head) and `(space << 24) | row` label ids,
 //!   where BirdNET's space is 0 so its existing label ids are unchanged.
-//! - [`embedding_head_clip_decision`] and [`bounded_rms_gain`]: exact ports of
+//! - [`embedding_head_clip_decision`](mod@embedding_head_clip_decision) and [`bounded_rms_gain`]: exact ports of
 //!   `DroneHeadClassifier`'s clip frame vote and the server's YAMNet input
 //!   conditioning, checked against Python through a shared JSON fixture
 //!   (`tests/fixtures/classifier_chain/`).

@@ -210,3 +210,13 @@ fn legacy_pcm16_scale_is_bit_identical_to_the_old_division() {
         old.iter().map(|value| value.to_bits()).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn sub_byte_sample_width_is_an_error_not_a_panic() {
+    let format = AudioSampleFormat {
+        bits_per_sample: 4,
+        gain_shift_bits: 0,
+        flags: 0,
+    };
+    assert!(format.decode_interleaved_samples(&[0, 1, 2]).is_err());
+}

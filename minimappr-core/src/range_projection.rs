@@ -1,31 +1,31 @@
-//! Canonical `range_projection_mode` vocabulary, mirrored on the Python side in
-//! `minimappr/core/range_projection.py`. Every localization result tags how the
-//! radial (range) axis was resolved so downstream consumers can apply a uniform
-//! observability/confidence haircut. See `RANGE_PROJECTION_CONTRACT.md` for the
-//! shared contract that keeps the two languages from drifting again.
+//! Canonical `range_projection_mode` vocabulary. Every localization result tags
+//! how the radial (range) axis was resolved so downstream consumers can apply a
+//! uniform observability/confidence haircut. Mirrors the Python implementation
+//! in the MinimapPR server.
 
 /// Range observed from the data (well-conditioned grid / TDOA fit).
 pub const RANGE_REFINED: &str = "range_refined";
 
 /// Range unobservable: the estimate is dominated by the far-field prior rather
-/// than the measurements. (Formerly emitted as `prior_projected`.)
+/// than the measurements.
 pub const RANGE_ASYMPTOTIC: &str = "range_asymptotic";
 
 /// Estimate clamped at the search-grid boundary; range is likewise not
-/// observable from the data. (Formerly emitted as `bounded_grid_boundary`.)
+/// observable from the data.
 pub const RANGE_BOUNDARY: &str = "range_boundary";
 
 /// Bearing is well-determined; position is projected along the bearing ray at
 /// the far-field default range. The radial (range) axis is NOT observed —
 /// the covariance is explicitly elongated along the bearing ray. Confidence
 /// reflects bearing quality and is NOT penalised by the full unobservable cap.
-/// Emitted instead of RANGE_ASYMPTOTIC when the direction-fit residual is low
-/// (bearing is tight) even though range curvature is unresolvable.
+/// Emitted instead of RANGE_ASYMPTOTIC only when the solve spans more than one
+/// array and the bearing is well determined (SRP: direction-fit residual gate;
+/// Cartesian: bearing condition-number gate). A single array keeps
+/// RANGE_ASYMPTOTIC (see [`far_field_bearing_mode`]).
 pub const RANGE_BEARING_PROJECTED: &str = "range_bearing_projected";
 
 /// Confidence/observability caps applied when the range axis is unobservable.
-/// These mirror the canonical Python values in `minimappr/core/range_projection.py`
-/// and the shared `RANGE_PROJECTION_CONTRACT.md`. RANGE_ASYMPTOTIC / RANGE_BOUNDARY
+/// RANGE_ASYMPTOTIC / RANGE_BOUNDARY
 /// receive the harsh cap (range AND bearing both uncertain); RANGE_BEARING_PROJECTED
 /// keeps a high confidence cap (bearing is well-observed) while still driving range
 /// observability to the floor.
@@ -48,8 +48,7 @@ pub fn is_unobservable(mode: Option<&str>) -> bool {
 
 /// Confidence cap for `mode`, or `None` when the range is observable (no cap).
 /// RANGE_BEARING_PROJECTED gets the gentle bearing cap; the other unobservable
-/// modes get the harsh cap. Kept in lockstep with the Python haircut so a future
-/// Rust-side cap cannot diverge.
+/// modes get the harsh cap. The caps match the MinimapPR server's Python haircut.
 pub fn confidence_cap_for_mode(mode: Option<&str>) -> Option<f32> {
     match mode {
         Some(RANGE_ASYMPTOTIC) | Some(RANGE_BOUNDARY) => Some(UNOBSERVABLE_CONFIDENCE_CAP),
@@ -58,11 +57,10 @@ pub fn confidence_cap_for_mode(mode: Option<&str>) -> Option<f32> {
     }
 }
 
-/// Mode for a well-observed bearing whose range is unobservable (mirror of
-/// Python `far_field_bearing_cone.far_field_bearing_mode`). One array's 3D
-/// far-field fix stays RANGE_ASYMPTOTIC, i.e. bearing_only like the 2D tier
-/// (owner decision 2026-12-11): promoted, it displayed as localized and fed
-/// the tracker a point 50 m along the ray. Several arrays still promote.
+/// Mode for a well-observed bearing whose range is unobservable. One array's 3D
+/// far-field fix stays RANGE_ASYMPTOTIC (bearing-only), because promoting it
+/// would show as localized and feed a tracker a point at the placeholder range
+/// along the ray. Several arrays still promote.
 pub fn far_field_bearing_mode(single_array: bool) -> &'static str {
     if single_array {
         RANGE_ASYMPTOTIC
@@ -77,7 +75,7 @@ pub const CONE_RADIAL_STD_RANGE_MULTIPLIER: f64 = 4.0;
 pub const CONE_RADIAL_STD_FLOOR_M: f64 = 200.0;
 
 /// Loosest of 4x the placeholder range, the range prior's std and 200 m
-/// (mirror of Python `far_field_bearing_cone.bearing_cone_radial_std_m`).
+/// (matches the Python implementation).
 pub fn bearing_cone_radial_std_m(solved_range_m: f64, prior_radial_std_m: f64) -> f64 {
     (solved_range_m * CONE_RADIAL_STD_RANGE_MULTIPLIER)
         .max(prior_radial_std_m)
@@ -99,16 +97,14 @@ pub fn channels_span_single_array(channels: &[usize], array_index_by_channel: Op
     }
 }
 
-/// Amplitude/SNR-informed range prior (Phase 1c). Derives a projection distance
+/// Amplitude/SNR-informed range prior. Derives a projection distance
 /// from the received level via inverse-square spreading:
 ///
 /// ```text
 /// r = 10 ^ ((L_ref - L_recv) / 20)
 /// ```
 ///
-/// clamped to `[min_range_m, max_range_m]`. Mirrors the Python
-/// `minimappr/core/amplitude_range.py::amplitude_range_prior_m`. Returns
-/// `(range_m, was_clamped)`.
+/// clamped to `[min_range_m, max_range_m]`. Returns `(range_m, was_clamped)`.
 pub fn amplitude_range_prior_m(
     received_level_db: f32,
     reference_source_level_db: f32,

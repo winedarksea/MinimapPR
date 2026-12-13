@@ -1,13 +1,16 @@
-//! Multi-start Cartesian TDOA solve; numerical port of
-//! `minimappr/core/cartesian_tdoa.py::solve_cartesian_tdoa`.
+//! Multi-start Cartesian TDOA solve ([`solve_cartesian_tdoa`]); a numerical
+//! port of the MinimapPR server's Python solver. Default settings match the
+//! server solver.
 //!
-//! Deviations from Python, all numerically negligible for parity:
-//! - SciPy TRF with `loss="soft_l1"` (f_scale 1) is replaced by plain LM. The
-//!   residuals are in seconds (~1e-5), so soft-L1's weight `(1 + r²)^-¼`
+//! The LM engine differs from the server's SciPy TRF in two ways that change
+//! results negligibly:
+//! - Plain LM replaces SciPy TRF with `loss="soft_l1"` (f_scale 1). The
+//!   residuals are seconds-scaled (~1e-5), so soft-L1's weight `(1 + r²)^-¼`
 //!   differs from 1 by ~1e-10 and the minimiser is the same.
 //! - LM uses the analytic Jacobian (SciPy used 2-point finite differences).
-//! Extension (off in parity mode): optional [`CanopyHeightPrior`] row plus a
-//! z-mirrored restart of the best candidate.
+//!
+//! Optional extension: a [`CanopyHeightPrior`] row plus a z-mirrored restart of
+//! the best candidate.
 
 use std::collections::BTreeMap;
 
@@ -44,7 +47,7 @@ pub use super::cartesian_initial_positions::{
 };
 pub use super::cartesian_solve_quality::CartesianTdoaSolve;
 
-/// Python `BEARING_OBSERVED_OBS_FACTOR_FLOOR`.
+/// Floor on the observability factor once the bearing is well observed.
 pub const BEARING_OBSERVED_OBS_FACTOR_FLOOR: f64 = 1.0;
 pub const COMPACT_ARRAY_RADIAL_REFINEMENT_APERTURE_MULTIPLIER: f64 = 2.0;
 pub const PRIOR_DOMINATED_ASYMPTOTIC_RADIAL_STD_FRACTION: f64 = 0.9;
@@ -61,54 +64,70 @@ pub const RADIAL_REFINEMENT_MINIMUM_RELATIVE_IMPROVEMENT: f64 = 1.0e-4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CartesianRefinementEngine {
     /// Reproduces SciPy TRF iterates (incl. its early `gtol` stop on
-    /// second-scale residuals): server-equivalent, the parity default.
+    /// second-scale residuals): matches the MinimapPR server; the default.
     ScipyTrfParity,
     /// MINPACK LM to full convergence. Same answer on well-conditioned
     /// layouts; on compact arrays it finds the true (noise-driven) minimum,
-    /// which the Python range-mode thresholds were not calibrated for.
+    /// which the server's range-mode thresholds were not calibrated for.
     LevenbergMarquardt,
 }
 
-/// Inputs mirroring the Python keyword arguments.
+/// Inputs to [`solve_cartesian_tdoa`]; build with [`Self::with_defaults`].
 #[derive(Debug, Clone)]
 pub struct CartesianTdoaSolveRequest {
+    /// Sensor id to position (metres, ENU).
     pub sensor_positions: SensorPositions,
+    /// Pair TDOAs; each id must appear in `sensor_positions`.
     pub measurements: Vec<PairTdoaMeasurement>,
+    /// Speed of sound, m/s.
     pub sound_speed_mps: f64,
+    /// Audio sample rate (Hz); with `interpolation_factor` it sets the timing
+    /// quantisation that scales the covariance and the position-std floor.
     pub sample_rate_hz: u32,
+    /// Cross-correlation upsampling factor used to produce the TDOAs.
     pub interpolation_factor: u32,
+    /// Sensor id whose arrival time is the zero of `reference_tdoa_s`.
     pub reference_sensor: String,
+    /// Sensor id to `arrival(sensor) - arrival(reference_sensor)` in seconds.
+    /// Seeds the initial positions; the reference sensor itself is omitted.
     pub reference_tdoa_s: BTreeMap<String, f64>,
+    /// Array-level bearing prior about the sensor centroid (`None` = unused).
     pub bearing_prior: Option<BearingPrior>,
+    /// Node-local bearing rays added as residual rows.
     pub bearing_constraints: Vec<SpatialBearingConstraint>,
+    /// Cross-node amplitude-ratio rows (1/r spreading).
     pub amplitude_constraints: Vec<AmplitudeRatioConstraint>,
+    /// Range (m) of the far-field start and the range assumed when projecting
+    /// along a bearing.
     pub far_field_initial_range_m: f64,
+    /// 1-sigma radial uncertainty (m) of the far-field prior, if known.
     pub far_field_prior_radial_std_m: Option<f64>,
+    /// Run the adaptive radial range refinement after the LM solve.
     pub radial_refinement_enabled: bool,
-    /// Python `far_field_max_range_m`: bounds the radial range search
+    /// Maximum range (m): bounds the radial range search
     /// (`radial_range_refinement`); `None` leaves it unbounded.
     pub far_field_max_range_m: Option<f64>,
+    /// See [`BEARING_OBSERVED_OBS_FACTOR_FLOOR`].
     pub bearing_observed_obs_floor: f64,
-    /// Field Mode extension; `None` reproduces the Python solver exactly.
+    /// Optional height prior; `None` disables it.
     pub canopy_height_prior: Option<CanopyHeightPrior>,
     pub refinement_engine: CartesianRefinementEngine,
-    /// Python `node_position_uncertainty`: stated node position accuracies
+    /// Stated node position accuracies
     /// widen the covariance (`tdoa_node_position_covariance`); `None` keeps
     /// the timing-only covariance.
     pub node_position_uncertainty: Option<NodePositionUncertainty>,
-    /// Python `clock_offset_uncertainty`: each node's stated clock offset adds
+    /// Each node's stated clock offset adds
     /// the shared-clock cross-pair correlation the independent pair weights
     /// leave out (`cartesian_supplementary_covariance`); `None` adds nothing.
     pub clock_offset_uncertainty: Option<ClockOffsetUncertainty>,
-    /// Python `plane_mirror_covariance_enabled`: add the flat-layout mirror
+    /// Add the flat-layout mirror
     /// solution's spread (`tdoa_plane_mirror_covariance`).
     pub plane_mirror_covariance_enabled: bool,
-    /// Python `curvature_evidence_timing_floor_seconds` and
-    /// `minimum_near_field_range_apertures`: the compact-array guard's timing
+    /// The compact-array guard's timing
     /// floor (0 = legacy one-interpolated-sample floor) and near-field radius
     /// in apertures (0 = off).
     pub compact_array_guard: CompactArrayGuardSettings,
-    /// Python `sensor_node_ids`: sensor id -> node id. `None` is one array.
+    /// Sensor id -> node id. `None` is one array.
     /// Decides whether a far-field bearing is one array's (asymptotic,
     /// bearing_only) or a network's (bearing-projected).
     pub sensor_node_ids: Option<BTreeMap<String, String>>,
@@ -131,7 +150,7 @@ pub struct ClockOffsetUncertainty {
 }
 
 impl CartesianTdoaSolveRequest {
-    /// A request with the Python defaults for every optional argument.
+    /// A request with default values for every optional field.
     pub fn with_defaults(
         sensor_positions: SensorPositions,
         measurements: Vec<PairTdoaMeasurement>,
@@ -183,7 +202,8 @@ impl CartesianTdoaSolveRequest {
     }
 }
 
-/// `combined_residual_seconds` from Python, plus the optional canopy row.
+/// TDOA, bearing and constraint residuals (seconds-scaled; bearing rows are
+/// scaled by the sample period), plus the optional canopy row.
 pub struct CartesianResidualModel<'request> {
     pub request: &'request CartesianTdoaSolveRequest,
     pub centroid_m: Vector3<f64>,

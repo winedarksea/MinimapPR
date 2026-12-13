@@ -1,6 +1,10 @@
-//! SRP-PHAT for arbitrary node layouts (tetra arrays + single-mic phones
-//! spread over tens of metres), the Field Mode generalization of the
-//! tetra-only `srp_phat.rs` (which stays unchanged for the sidecar).
+//! SRP-PHAT for arbitrary node layouts (mic arrays plus single-mic phones
+//! spread over tens of metres), generalizing the single-array
+//! [`crate::srp_phat`] search to several separated nodes with their own clocks.
+//!
+//! An *acoustic island* is a set of nodes whose clocks are related by a sync
+//! model ([`NodeClockModel`]), so their clips can be placed on one shared
+//! timeline ("island time") and cross-node TDOAs are meaningful.
 //!
 //! Pipeline per analysis window:
 //! 1. `clock_resampling`: offset + rate map every clip onto island time.

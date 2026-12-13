@@ -42,6 +42,14 @@ exclude = [
 
 [workspace.package]
 edition = "2021"
+# Lockstep with pyproject.toml: CI rewrites this from the release tag
+# (scripts/sync_release_version.py). Only minimappr-core inherits it, since
+# it is the one crate published to crates.io.
+version = "0.2.1"
+authors = ["Colin Catlin"]
+license = "GPL-3.0-only"
+repository = "https://github.com/winedarksea/MinimapPR"
+homepage = "https://github.com/winedarksea/MinimapPR"
 
 [workspace.dependencies]
 minimappr-core = { path = "minimappr-core" }

@@ -1,3 +1,26 @@
+//! SRP-PHAT direction search over one rigid microphone array.
+//!
+//! Inputs are indexed by buffer channel id: `windows[ch]` is the sample window
+//! of channel `ch` and `mic_positions_m[ch]` its position in metres in the
+//! array's own frame (any consistent right-handed frame; outputs are in the
+//! same frame). `active_channels` selects the channels to use and must belong
+//! to one connected array (one reference fit, centroid and grid).
+//!
+//! The result's `steering_direction` is a unit vector from the centroid of the
+//! active mics toward the source (zero vector when degraded). `position_m` is
+//! `Some` only when a solve ran, which needs at least 4 active channels;
+//! fewer yields a degraded result (`resolved_algorithm` starts with
+//! `srp_phat_degraded_`, `confidence` 0). `confidence` is in `[0, 1]`: a
+//! blend of TDOA fit residual, GCC-PHAT peak strength and SRP contrast,
+//! scaled down when range is poorly observable and capped per range
+//! projection mode.
+//!
+//! Despite the `tetrahedral` in the entry-point names, any mic geometry of
+//! four or more channels is accepted; geometry is not validated (coincident or
+//! collinear layouts are not rejected up front). Planar arrays leave an up/down
+//! mirror ambiguity; see [`HalfSpace`]. For several separated nodes with their own
+//! clocks, prefer [`crate::srp_layout`].
+
 use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
@@ -35,13 +58,12 @@ use srp_phat_pair_weights::{resolved_pair_weight, WeightedMeanSquare};
 const EPSILON: f32 = 1e-9;
 const FAR_FIELD_RANGE_CONVERGENCE_TOLERANCE_M: f32 = 0.05;
 
-/// Coplanar-array up/down constraint (D7). A planar array's TDOA geometry is
+/// Coplanar-array up/down constraint. A planar array's TDOA geometry is
 /// mirror-symmetric across its own plane, so without an external constraint
 /// the near-field grid search wastes half its points (and the solver is
 /// ambiguous) on the side of the array nothing can physically occupy. Only
 /// the z-axis case (a horizontal array plane) is implemented; a pitched or
-/// rolled planar node needs the array's rotated normal, not the raw z-axis —
-/// tracked as a follow-up (plan risk #5).
+/// rolled planar array would need its rotated normal, not the raw z-axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HalfSpace {
     Upper,
@@ -82,13 +104,12 @@ pub struct NoiseFloorRelativeReference {
 /// sustained source (a hovering drone) once the floor tracker had risen to
 /// it, so the absolute level keeps every window it accepted before.
 ///
-/// Energy-floor dilution (plan 2A): the reference level used to be the whole
-/// window's RMS, so a 30 ms shot in a long solve span (a km-wide cross-node
-/// span lasts seconds) was diluted by the span's noise, by
-/// `10 log10(span / shot)` dB (17 dB for 30 ms in 1.5 s), below a floor the
-/// shot itself clears by far. With `reference_level_short_block_seconds` the
-/// level is the reference channel's loudest block of that length (the trigger's
-/// short block), which does not depend on the span.
+/// Energy-floor dilution: judging the whole window's RMS dilutes a short event
+/// in a long solve span (a km-wide cross-node span lasts seconds) by
+/// `10 log10(span / event)` dB (17 dB for 30 ms in 1.5 s), below a floor the
+/// event itself clears by far. With `reference_level_short_block_seconds` the
+/// level is the reference channel's loudest block of that length, which does
+/// not depend on the span.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SolverReferenceChannelFloor {
     pub absolute_rms: f32,
@@ -152,15 +173,16 @@ pub struct SrpPhatConfig {
     pub reference_channel_floor: SolverReferenceChannelFloor,
     pub far_field_default_range_m: f32,
     pub far_field_max_range_m: f32,
-    /// Amplitude/SNR-informed range prior (Phase 1c). When `Some`, overrides
+    /// Amplitude/SNR-informed range prior. When `Some`, overrides
     /// `far_field_default_range_m` as the projection distance for unobservable-range
-    /// solves. `range_prior_std_m` (if `Some`) sets the cone radial std floor
-    /// (`std_factor × prior_range`); otherwise the projection distance itself is used.
+    /// solves. `range_prior_std_m` (if `Some`) is the prior radial std in metres,
+    /// used directly as one term in [`bearing_cone_radial_std_m`]; otherwise the
+    /// projection distance itself is used.
     /// Both `None` (the default) reproduces the fixed-prior behaviour exactly.
     pub range_prior_m: Option<f32>,
     pub range_prior_std_m: Option<f32>,
-    /// Coplanar array up/down constraint (D7); `HalfSpace::None` (default)
-    /// reproduces unconstrained tetra behaviour exactly.
+    /// Coplanar array up/down constraint; `HalfSpace::None` (default) leaves
+    /// the search unconstrained.
     pub half_space: HalfSpace,
     /// Cross-clock pairs search this far past `baseline / c`
     /// (`pair_search_window`); applied only with `channel_clock_offsets`.
@@ -189,19 +211,21 @@ impl Default for SrpPhatConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SrpPhatLocalization {
     pub attempted_algorithm: String,
+    /// `"srp_phat"` on success, else the `srp_phat_degraded_*` reason.
     pub resolved_algorithm: String,
+    /// Unit vector from the active-mic centroid toward the source; zero when degraded.
     pub steering_direction: [f32; 3],
     pub position_m: Option<[f32; 3]>,
     pub position_covariance_m2: Option<[[f32; 3]; 3]>,
     pub range_observability: Option<f32>,
     pub range_projection_mode: Option<String>,
+    /// In `[0, 1]`; 0 when degraded.
     pub confidence: f32,
     pub residual_rms_seconds: f32,
     pub sound_speed_mps: f32,
-    /// Power-weighted mean frequency (Hz) of the reference channel. Consumed by
-    /// the Python fusion node to scale lateral covariance for low-frequency
-    /// signals (frequency-dependent angular resolution). Mirrors the Python
-    /// `dominant_frequency_hz` in `minimappr/core/localization.py`.
+    /// Power-weighted mean frequency (Hz) of the reference channel; lets a
+    /// caller widen lateral covariance for low-frequency signals (angular
+    /// resolution falls with wavelength).
     #[serde(default)]
     pub dominant_frequency_hz: Option<f32>,
 }
@@ -232,7 +256,7 @@ struct LocalizationCandidate {
     range_projection_mode: Option<&'static str>,
     /// Far-field cone covariance (tight laterally, wide radially) around a
     /// well-observed bearing: its tiny range observability must not scale
-    /// the bearing's confidence down (Python `bearing_cone_applied`).
+    /// the bearing's confidence down.
     bearing_cone_covariance: bool,
     is_boundary_clamped: bool,
     timing_resolution_seconds: f32,
@@ -251,8 +275,8 @@ struct FarFieldRangeEstimate {
 }
 
 /// Whether a solve may correlate channels `(ch_a, ch_b)` (buffer indices,
-/// `ch_a < ch_b`). The sidecar's pair admission (baseline, coverage, clock
-/// timeline) decides it; `None` admits every pair among the active channels.
+/// `ch_a < ch_b`). The caller decides (e.g. baseline, window coverage, shared
+/// clock timeline); `None` admits every pair among the active channels.
 pub type AdmittedChannelPairFilter<'a> = &'a dyn Fn(usize, usize) -> bool;
 
 /// What a multi-node solve knows beyond the windows: which pairs it may
@@ -270,7 +294,7 @@ pub struct SolveChannelConstraints<'a> {
     /// cross-node pairs get their own band and taper. `None` puts every
     /// channel on one array.
     pub array_index_by_channel: Option<&'a [usize]>,
-    /// Per-pair weight (window coverage today, clock uncertainty later) on
+    /// Per-pair weight (e.g. window coverage or clock uncertainty) on
     /// the SRP grid sum, the reference-TDOA fit and the covariance rows.
     /// `None` weights every pair 1.0.
     pub pair_weight: Option<ChannelPairWeight<'a>>,
@@ -336,6 +360,20 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
     config: SrpPhatConfig,
     constraints: SolveChannelConstraints<'_>,
 ) -> SrpPhatEvaluation {
+    if !channel_layout_is_valid(
+        windows.len(),
+        mic_positions_m.len(),
+        active_channels,
+        constraints.array_index_by_channel,
+    ) {
+        return SrpPhatEvaluation {
+            localization: degraded_localization(
+                "srp_phat_degraded_invalid_channel_layout",
+                sound_speed_mps,
+            ),
+            pair_tdoas: Vec::new(),
+        };
+    }
     let admitted_pair_filter = constraints.admitted_pair_filter;
     let mut ordered_channels = active_channels.to_vec();
     ordered_channels.sort_unstable();
@@ -567,9 +605,8 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
 }
 
 /// Fold a solved candidate's fit/peak/contrast scores into a final confidence and
-/// a (possibly capped) range observability, applying the canonical per-mode caps so
-/// a Rust-native result carries the same ceilings as the identical Python solve.
-/// See RANGE_PROJECTION_CONTRACT.md and `range_projection.rs`.
+/// a (possibly capped) range observability, applying the per-mode caps from
+/// `range_projection.rs`.
 fn candidate_confidence_and_observability(
     candidate: &LocalizationCandidate,
     peak_score: f32,
@@ -656,6 +693,22 @@ struct ReferenceMeasurement {
     peak_value: f32,
     /// The pair's `PairObservation::weight`.
     weight: f32,
+}
+
+/// Every active channel id must index `windows`, `mic_positions_m` and (when
+/// given) `array_index_by_channel`; checked once so the solve can index freely.
+fn channel_layout_is_valid(
+    window_count: usize,
+    mic_position_count: usize,
+    active_channels: &[usize],
+    array_index_by_channel: Option<&[usize]>,
+) -> bool {
+    let addressable_channel_count = window_count
+        .min(mic_position_count)
+        .min(array_index_by_channel.map_or(usize::MAX, <[usize]>::len));
+    active_channels
+        .iter()
+        .all(|&channel| channel < addressable_channel_count)
 }
 
 fn degraded_localization(resolved_algorithm: &str, sound_speed_mps: f32) -> SrpPhatLocalization {
@@ -3042,6 +3095,51 @@ mod tests {
             },
         );
         (evaluation.localization, source_position_m, direction)
+    }
+
+    #[test]
+    fn out_of_range_active_channel_degrades_instead_of_panicking() {
+        let mics = SIRITH_TETRA_OFFSETS_M.to_vec();
+        let windows = vec![vec![0.1_f32; 1024]; mics.len()];
+        let in_range = [0, 1, 2, 3];
+        let beyond_windows = [0, 1, 2, 3, 4];
+        let short_array_index = [0_usize; 3];
+        let reason = "srp_phat_degraded_invalid_channel_layout";
+
+        let too_few_mics = estimate_tetrahedral_steering(
+            &windows,
+            &beyond_windows,
+            &mics,
+            16_000,
+            343.2,
+            SrpPhatConfig::default(),
+        );
+        assert_eq!(too_few_mics.localization.resolved_algorithm, reason);
+        assert!(too_few_mics.localization.position_m.is_none());
+
+        let too_few_windows = estimate_tetrahedral_steering(
+            &windows[..3],
+            &in_range,
+            &mics,
+            16_000,
+            343.2,
+            SrpPhatConfig::default(),
+        );
+        assert_eq!(too_few_windows.localization.resolved_algorithm, reason);
+
+        let short_array_index_result = estimate_tetrahedral_steering_with_solve_constraints(
+            &windows,
+            &in_range,
+            &mics,
+            16_000,
+            343.2,
+            SrpPhatConfig::default(),
+            SolveChannelConstraints {
+                array_index_by_channel: Some(&short_array_index),
+                ..SolveChannelConstraints::default()
+            },
+        );
+        assert_eq!(short_array_index_result.localization.resolved_algorithm, reason);
     }
 
     #[test]

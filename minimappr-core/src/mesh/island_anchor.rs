@@ -1,5 +1,5 @@
 //! Each island's map anchor: every round's layout is fitted to the members'
-//! GPS fixes and fused through the island's [`FilteredMapAnchor`] (clamped
+//! GPS fixes and fused through the island's [`FilteredMapAnchor`](crate::layout::filtered_map_anchor::FilteredMapAnchor) (clamped
 //! while the group is still, a still phone's multipath jump subtracted from
 //! its own fixes), so positions the host publishes no longer swing with each
 //! round's raw fit. Chirality cues from chirp bearings live here too.

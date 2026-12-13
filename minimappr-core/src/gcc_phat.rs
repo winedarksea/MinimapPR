@@ -1,3 +1,30 @@
+//! GCC-PHAT (generalized cross-correlation with phase transform) delay
+//! estimation for one pair of microphone channels.
+//!
+//! Both channels are transformed to the frequency domain, their cross-spectrum
+//! is whitened to unit magnitude (so only phase, i.e. timing, survives), and the
+//! inverse transform is searched for its peak within a physically possible lag
+//! window. The peak is refined to sub-sample precision (4x spectral
+//! up-sampling, parabolic interpolation, and a phase-slope fit for very small
+//! delays). `confidence` is the peak against the sidelobe level outside the
+//! main lobe; about 0.5 means no evidence of a delay.
+//!
+//! Inputs are two `f32` slices, truncated to the shorter length. Empty input or
+//! a 0 Hz sample rate returns zero lag with confidence 0.
+//!
+//! # Sign convention
+//!
+//! A positive [`TdoaResult::delay_samples`] / [`TdoaResult::lag_seconds`] means
+//! `ch2` leads `ch1`: the wavefront reaches `ch2` first, so
+//! `arrival(ch1) - arrival(ch2) > 0`. (If `ch2 = ch1` advanced by two samples,
+//! the result is `+2`.)
+//!
+//! To feed the TDOA solver, set `sensor_a` = `ch1`, `sensor_b` = `ch2` and
+//! `tdoa_seconds = lag_seconds`: the solver's
+//! `PairTdoaMeasurement::tdoa_seconds` is `arrival(sensor_a) - arrival(sensor_b)`,
+//! the same quantity.
+//!
+//! Mirrors the Python implementation in the MinimapPR server.
 
 use num_complex::Complex32;
 use rustfft::FftPlanner;
@@ -12,16 +39,15 @@ pub struct TdoaResult {
     /// Delay converted to seconds.
     pub lag_seconds: f32,
     /// Confidence: peak / (peak + sidelobe level) in [0.0, 1.0], sidelobes
-    /// taken outside the main lobe (`gcc_phat_quality`); ~0.5 = no evidence.
+    /// taken outside the main lobe; ~0.5 = no evidence.
     pub confidence: f32,
-    /// Absolute GCC-PHAT peak magnitude used in SRP confidence scoring.
+    /// Absolute GCC-PHAT peak magnitude (also used for SRP confidence scoring).
     #[serde(default)]
     pub peak_value: f32,
     /// Positive-lobe searches only: |most negative| / most positive
     /// correlation inside the lag window (`inf` when nothing is positive,
-    /// `NaN` for an all-zero window: a dead channel has no lobes),
-    /// the polarity check's input (`sensor_polarity_check`). An in-process
-    /// diagnostic, never on the wire.
+    /// `NaN` for an all-zero window: a dead channel has no lobes). Input to
+    /// an inverted-microphone check. An in-process diagnostic, never serialized.
     #[serde(skip)]
     pub negative_to_positive_peak_ratio: Option<f32>,
 }
@@ -47,23 +73,53 @@ pub(crate) struct GccPhatCorrelation {
     pub tdoa: TdoaResult,
 }
 
-/// Compute the GCC-PHAT inter-channel time delay for one microphone pair.
+/// Compute the GCC-PHAT inter-channel time delay for one microphone pair,
+/// correlating every frequency bin (no band limit). Sign convention: see the
+/// module docs (positive = `ch2` leads `ch1`).
 ///
-/// `max_lag_samples` bounds the search window; for the tetrahedral array
-/// (50 mm spacing, 340 m/s, 16 kHz) use 4.
-#[allow(dead_code)]
+/// `max_lag_samples` bounds the search to about `±max` samples (rounded up to
+/// the next 1/4-sample step; at least one sample each way). Use
+/// `ceil(max_mic_spacing_m / sound_speed_mps * sample_rate_hz)`; a tighter
+/// window rejects impossible peaks. Example: 50 mm spacing, 340 m/s, 16 kHz
+/// gives `ceil(0.05 / 340 * 16000) = ceil(2.35) = 3`; add a sample of margin
+/// for clock and position error (4).
+///
+/// Broadband PHAT weights noise-only bins as heavily as signal bins and can
+/// reverse the delay above the array's spatial-alias frequency. For real
+/// arrays prefer [`gcc_phat_banded`].
 pub fn gcc_phat(
     ch1: &[f32],
     ch2: &[f32],
     sample_rate_hz: u32,
     max_lag_samples: usize,
 ) -> TdoaResult {
+    gcc_phat_banded(ch1, ch2, sample_rate_hz, max_lag_samples, None)
+}
+
+/// [`gcc_phat`] restricted to `band_hz` = `[low_hz, high_hz]` (`None` = all
+/// bins). The band is clamped to Nyquist; a non-positive `high_hz` means "up
+/// to Nyquist". A band that is empty after clamping (`low_hz >= high_hz`) is
+/// treated as `None` (all bins).
+///
+/// The band matters because PHAT whitens every bin to unit weight. Above the
+/// array's spatial-alias ceiling `c / (2 * d_max)` (`d_max` = widest mic
+/// spacing) a pair's phase wraps, and those bins can pull the peak to the
+/// wrong lag, even reversing the bearing. Set `high_hz` at or below
+/// [`crate::localization_band_policy::array_alias_ceiling_hz`], and `low_hz`
+/// above rumble or DC offset.
+pub fn gcc_phat_banded(
+    ch1: &[f32],
+    ch2: &[f32],
+    sample_rate_hz: u32,
+    max_lag_samples: usize,
+    band_hz: Option<[f32; 2]>,
+) -> TdoaResult {
     phat_correlation(
         ch1,
         ch2,
         sample_rate_hz,
         max_lag_samples as f32 / sample_rate_hz.max(1) as f32,
-        None,
+        band_hz,
         4,
     )
     .tdoa
@@ -151,8 +207,8 @@ pub(crate) fn phat_forward_spectrum(samples: &[f32], fft_len: usize) -> Vec<Comp
 /// magnitude. On a narrowband pair the negative lobe half a period from the
 /// true lag is as tall as the peak, and for f > c / (4 d) it lies inside
 /// +/- d / c. Assuming the mics share polarity (true of one array's mics
-/// unless one is wired inverted; the Python `core/sensor_polarity.py` flags
-/// that), their true lag is never a negative lobe. The quality stays on the
+/// unless one is wired inverted, which a polarity check can flag), their true
+/// lag is never a negative lobe. The quality stays on the
 /// magnitude.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn phat_correlation_from_spectra(
@@ -251,13 +307,12 @@ pub(crate) fn phat_correlation_from_spectra(
     let mut delay_samples =
         (peak_index as f32 + fractional_peak_offset - lag as f32) / interp_factor as f32;
 
-    // Phase-slope refinement — more accurate than parabolic interpolation for
-    // compact arrays where the inter-element delay is a small fraction of one
-    // sample (e.g. the 5 cm Sirith tetrahedral). Mirrors the Python estimator in
-    // `minimappr/core/localization.py::_phase_slope_tau`. Restricted to
-    // |τ| ≤ 200 μs (covers a 5 cm tetra; excludes larger baselines where deep
-    // phase wrapping degrades the fit) and only accepted when it agrees with the
-    // parabolic estimate to within one sample.
+    // Phase-slope refinement: more accurate than parabolic interpolation when
+    // the inter-element delay is a small fraction of a sample (compact arrays,
+    // e.g. 5 cm spacing is about 147 us). Only tried for |tau| <= 200 us because
+    // deep phase wrapping on wider baselines degrades the fit, and only accepted
+    // when it agrees with the parabolic estimate to within one sample. Matches
+    // the Python implementation.
     const PHASE_SLOPE_MAX_TAU_S: f32 = 200e-6;
     let parabolic_tau_s = delay_samples / sample_rate_hz as f32;
     if parabolic_tau_s.abs() <= PHASE_SLOPE_MAX_TAU_S {
@@ -299,8 +354,7 @@ pub(crate) fn phat_correlation_from_spectra(
 
 /// |most negative| / most positive real correlation over lags `-lag..=lag`
 /// of a circular correlation; `inf` when no lag is positive but some is
-/// negative, `NaN` when every lag is zero (not decisive). Mirrors the
-/// Python `GccPhatLobeProbe` (`core/sensor_polarity.py`): an inverted mic
+/// negative, `NaN` when every lag is zero (not decisive). An inverted mic
 /// makes its pairs' true peak negative, far above 1 on broadband audio.
 fn lag_window_negative_to_positive_peak_ratio(
     cross_correlation: &[Complex32],
@@ -327,8 +381,7 @@ fn lag_window_negative_to_positive_peak_ratio(
 
 /// Frequency-domain phase-slope delay estimator. Fits a linear slope to the
 /// unwrapped phase of the *raw* cross-spectrum (`x1·conj(x2)`) over in-band bins
-/// that carry meaningful energy. Mirrors the Python `_phase_slope_tau` in
-/// `minimappr/core/localization.py`.
+/// that carry meaningful energy.
 ///
 /// NOTE: this operates on the raw cross product, not the PHAT-normalised
 /// spectrum used for the IFFT — the magnitude mask needs the true signal energy
@@ -423,8 +476,7 @@ fn phase_slope_tau(
     Some(tau)
 }
 
-/// Power-weighted mean frequency (Hz) of a real signal. Mirrors the Python
-/// `dominant_frequency_hz` in `minimappr/core/localization.py`: mean-centre,
+/// Power-weighted mean frequency (Hz) of a real signal: mean-centre,
 /// apply a Hann taper, take the magnitude-squared spectrum, drop the DC bin, and
 /// return Σ(f·power)/Σ(power). Returns 0.0 for empty/silent input.
 pub(crate) fn dominant_frequency_hz(window: &[f32], sample_rate_hz: u32) -> f32 {
@@ -471,8 +523,7 @@ pub(crate) fn dominant_frequency_hz(window: &[f32], sample_rate_hz: u32) -> f32 
 }
 
 /// A pair's lag search half-width: `baseline / c + 1 sample` plus the pair's
-/// clock margin (`pair_search_window`; 0 for one clock), never under one
-/// sample. Python: `pair_search_window.pair_search_max_tau_seconds`.
+/// clock margin (0 for one clock), never under one sample.
 pub(crate) fn pair_max_tau_s(
     position_a_m: [f32; 3],
     position_b_m: [f32; 3],
@@ -487,7 +538,8 @@ pub(crate) fn pair_max_tau_s(
 }
 
 /// All 6 pairwise TDOA results for a 4-microphone tetrahedral array.
-/// Channel order follows the Sirith node: [MK1, MK2, MK3, MK4].
+/// Channels 0..3 of a four-microphone tetrahedral array; pairs (0,1), (0,2),
+/// (0,3), (1,2), (1,3), (2,3).
 #[allow(dead_code)]
 pub fn tetrahedral_gcc_phat(
     channels: &[Vec<f32>; 4],
@@ -663,6 +715,50 @@ mod tests {
             "expected 2.0 ± 0.15, got {}",
             result.delay_samples
         );
+    }
+
+    #[test]
+    fn banded_call_follows_the_band_when_components_disagree() {
+        // Dense tone combs (band-limited noise-like, so every in-band PHAT bin is
+        // driven): a low comb where ch2 leads by 3 samples and a wider high comb,
+        // carrying more PHAT weight, where ch2 lags by 3.
+        let sr = 16_000_u32;
+        let n = 1_024_usize;
+        let bin_hz = sr as f32 / n as f32;
+        let tone = |bin: usize, phase: f32, t: f32| {
+            (2.0 * std::f32::consts::PI * bin as f32 * bin_hz * t / sr as f32 + phase).sin()
+        };
+        let low_bins: Vec<usize> = (12..=62).collect(); // ~190..970 Hz
+        let high_bins: Vec<usize> = (320..=448).collect(); // ~5..7 kHz
+        let mix = |t: f32, low_shift: f32, high_shift: f32| {
+            let low: f32 = low_bins
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| tone(b, 0.7 * i as f32, t + low_shift))
+                .sum();
+            let high: f32 = high_bins
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| tone(b, 1.3 * i as f32 + 0.4, t + high_shift))
+                .sum();
+            low + high
+        };
+        let ch1: Vec<f32> = (0..n).map(|i| mix(i as f32, 0.0, 0.0)).collect();
+        let ch2: Vec<f32> = (0..n).map(|i| mix(i as f32, 3.0, -3.0)).collect();
+
+        let full_band = gcc_phat(&ch1, &ch2, sr, 8);
+        let low_band = gcc_phat_banded(&ch1, &ch2, sr, 8, Some([150.0, 1_000.0]));
+        assert!(
+            (full_band.delay_samples + 3.0).abs() < 0.3,
+            "full band should follow the dominant high component (-3), got {}",
+            full_band.delay_samples
+        );
+        assert!(
+            (low_band.delay_samples - 3.0).abs() < 0.3,
+            "banded call should follow the low component (+3), got {}",
+            low_band.delay_samples
+        );
+        assert!(full_band.delay_samples * low_band.delay_samples < 0.0);
     }
 
     #[test]
