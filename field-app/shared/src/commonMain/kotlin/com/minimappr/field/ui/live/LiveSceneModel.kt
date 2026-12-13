@@ -22,10 +22,23 @@ enum class LiveSceneFrameKind {
 }
 
 /**
- * One species / sound: groups the list and drives tap-to-highlight. Never a
- * shape's identity: two robins are two shapes with the same key.
+ * One species / sound: groups the list and drives tap-to-highlight. A named
+ * species is never a shape's identity (two robins are two shapes with the
+ * same key); an unlabelled shape is its own sound, so two unidentified birds
+ * are two cards and tapping one highlights only it.
  */
-data class LiveSoundKey(val labelId: UInt?)
+sealed interface LiveSoundKey {
+    data class Species(val labelId: UInt) : LiveSoundKey
+
+    /** [shapeId] null: the card of unlabelled calls the scene drew nothing for (highlights no shape). */
+    data class Unidentified(val shapeId: LiveShapeId?) : LiveSoundKey
+
+    companion object {
+        fun of(labelId: UInt?, shapeId: LiveShapeId): LiveSoundKey = if (labelId == null) Unidentified(shapeId) else Species(labelId)
+    }
+}
+
+val LiveSoundKey.labelId: UInt? get() = (this as? LiveSoundKey.Species)?.labelId
 
 /**
  * What one drawn shape stands for: a tracked bird (host entity id), or a

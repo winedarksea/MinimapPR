@@ -316,3 +316,15 @@ fn a_bird_with_a_chirp_round_in_its_window_still_localizes() {
     let error = horizontal_error(&clusters[0].cluster.fix, bird);
     assert!(error < 1.0, "error {error} m, fix {:?}", clusters[0].cluster.fix.position_m);
 }
+
+#[test]
+fn the_phone_mesh_config_turns_on_pooled_scoring_and_all_pair_envelopes_and_the_default_keeps_both_off() {
+    let server = OnsetClipLocalizerConfig::default();
+    assert!(!server.onset.srp_pool_pair_curves_over_grid_cells, "server keeps Python parity");
+    assert!(!server.onset.envelope_correlation_on_all_cross_node_pairs, "server keeps Python parity");
+    let phone = OnsetClipLocalizerConfig::for_phone_mesh(SOUND_SPEED_MPS, [12_000.0, 18_000.0]);
+    assert!(phone.onset.srp_pool_pair_curves_over_grid_cells);
+    assert!(phone.onset.envelope_correlation_on_all_cross_node_pairs);
+    assert_eq!(phone.sound_speed_mps, SOUND_SPEED_MPS);
+    assert_eq!(phone.onset.correlation_band_max_hz, Some(12_000.0 - phone.chirp_band_guard_hz));
+}

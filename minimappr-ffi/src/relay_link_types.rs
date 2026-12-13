@@ -165,4 +165,7 @@ pub struct FieldRelayLinkStatus {
     pub chunked_envelopes_abandoned_late: u64,
     pub partial_envelopes_abandoned: u64,
     pub frames_rejected_by_relay: u64,
+    /// A lifetime usage cap was reached: the link never reconnects again
+    /// this session (`reconnect_due` stays false); the shell's loop exits.
+    pub relay_session_cap_reached: bool,
 }

@@ -21,13 +21,14 @@ use crate::onset_clustering::attribution_decision::{band_overlap_fraction, Inter
 use crate::onset_clustering::echo_checks::SAME_BAND_MIN_OVERLAP_FRACTION;
 use crate::onset_clustering::numeric::python_round_to_i64;
 use crate::protocol::detection_messages::{DeviceSampleSpan, LocoOcclusionRequest, LocoRescoredSpecies};
-use crate::protocol::wire_codes::SpeciesScore;
+use crate::protocol::wire_codes::{RescoreOutcomeCode, SpeciesScore};
 use crate::protocol::{FieldMessage, NodeId};
 
 use super::super::call_attribution::{attribute_window_clusters, colocated, node_centroid_m};
 use super::super::call_rescore_localizers::{rescore_cluster_key, AnsweredRescoreLocalizer, PlannedRescore, PlanningLocalizer};
 use super::super::clock_mapping::NodeClockMapping;
 use super::super::config::{MeshAttributionConfig, DEVICE_SAMPLE_RATE_HZ};
+use super::super::island_sync_engine::IslandSyncEngine;
 use super::super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 use super::{CallContext, CallLocalizationRequest, CallPipeline, LocalizedCallRecord, LocalizedCluster};
 
@@ -42,6 +43,9 @@ pub(super) struct RescoreAsk {
     pub cluster_index: usize,
     pub node_id: NodeId,
     pub planned: PlannedRescore,
+    /// The node's clock epoch whose mapping placed the asked window: an
+    /// answer after a re-map scored other audio than the host meant.
+    pub clock_epoch_at_ask: u32,
 }
 
 /// A call waiting on its phones' rescores.
@@ -236,7 +240,8 @@ impl CallPipeline {
             let request_id = self.allocate_message_id();
             let message = rescore_request(request_id, node, model_id, &clip.clock, &request, &masked_onsets, &config);
             messages.push(OutboundMessage::control(MessageRecipient::Node(node), FieldMessage::LocoOcclusionRequest(message)));
-            asks.insert(request_id, RescoreAsk { cluster_index: index, node_id: node, planned: PlannedRescore { key, masked_onsets, answer: None } });
+            let planned = PlannedRescore { key, masked_onsets, answer: None };
+            asks.insert(request_id, RescoreAsk { cluster_index: index, node_id: node, planned, clock_epoch_at_ask: clip.clock.clock_epoch });
         }
         if asks.is_empty() {
             self.completed.push(record);
@@ -253,12 +258,20 @@ impl CallPipeline {
         std::mem::take(&mut self.planned_rescore_requests)
     }
 
-    /// A phone's rescore. One for no waiting call (late, or a dead host's) is counted and dropped.
-    pub fn on_rescore_answer(&mut self, answer: &LocoRescoredSpecies) {
+    /// A phone's rescore. One for no waiting call (late, or a dead host's) is
+    /// counted and dropped. One from a node whose clock was re-mapped since
+    /// the ask scored audio at the old mapping's samples: counted and taken
+    /// as a failed answer (the source stays unnamed, the call need not wait).
+    pub fn on_rescore_answer(&mut self, answer: &LocoRescoredSpecies, engine: &IslandSyncEngine) {
         for call in self.attributing.values_mut() {
             if let Some(ask) = call.asks.get_mut(&answer.request_id).filter(|ask| ask.node_id == answer.node_id && ask.planned.answer.is_none()) {
                 self.counters.rescore_answers_received += 1;
-                ask.planned.answer = Some(answer.clone());
+                let mut accepted = answer.clone();
+                if engine.node_clock_epoch(answer.node_id) != ask.clock_epoch_at_ask {
+                    self.counters.rescore_answers_dropped_clock_remapped += 1;
+                    accepted = LocoRescoredSpecies { outcome: RescoreOutcomeCode::WindowNotBuffered, unmasked_scores: Vec::new(), masked_scores: Vec::new(), ..accepted };
+                }
+                ask.planned.answer = Some(accepted);
                 return;
             }
         }

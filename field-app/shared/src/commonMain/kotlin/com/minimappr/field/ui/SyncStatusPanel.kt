@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.minimappr.field.ffi.FieldPeerSyncStatus
 import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.ui.live.LiveUserFacingText
 
 private val BADGE_PADDING = 6.dp
 private const val RANGE_DECIMALS = 3
@@ -34,6 +35,7 @@ fun SyncStatusPanel(session: FieldSessionStatus) {
             modifier = Modifier.background(MaterialTheme.colorScheme.error).padding(BADGE_PADDING),
         )
         Text("Endpoint: ${session.transportEndpoint ?: "-"} (peers ${session.transport.connectedPeerCount})")
+        if (session.relaySessionCapReached) Text(LiveUserFacingText.RELAY_SESSION_CAP_REACHED, color = MaterialTheme.colorScheme.error)
         val sync = session.sync ?: run {
             Text("Starting…")
             return

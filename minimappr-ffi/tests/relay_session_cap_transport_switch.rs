@@ -80,3 +80,37 @@ fn only_a_typed_lifetime_cap_refusal_reports_the_session_cap() {
     let forbidden = link.on_connect_refused(HTTP_STATUS_FORBIDDEN, String::new(), NOW_MS);
     assert!(!forbidden.contains(&FieldRelayLinkEvent::RelaySessionCapReached), "{forbidden:?}");
 }
+
+#[test]
+fn a_lifetime_cap_refusal_stops_reconnecting_but_the_live_socket_cap_backs_off() {
+    let body = |reason| ConnectionRefusalBody::for_reason(reason).to_json();
+    let far_future_ms = NOW_MS + 24 * 3_600 * 1_000;
+
+    let busy = host_link();
+    busy.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, body(ConnectionRefusalReason::SessionConnectionCapReached), NOW_MS);
+    assert!(!busy.status().relay_session_cap_reached);
+    assert!(!busy.reconnect_due(NOW_MS), "the live-socket cap still backs off first");
+    assert!(busy.reconnect_due(far_future_ms), "then retries");
+
+    let capped = host_link();
+    capped.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, body(ConnectionRefusalReason::SessionMessageCapReached), NOW_MS);
+    assert!(capped.status().relay_session_cap_reached);
+    assert!(!capped.reconnect_due(far_future_ms), "a lifetime cap never resets: no billed reconnects");
+    // A later busy refusal (or socket close) does not unlatch it.
+    capped.on_connect_refused(CONNECTION_REFUSAL_HTTP_STATUS, body(ConnectionRefusalReason::SessionConnectionCapReached), far_future_ms);
+    capped.on_socket_closed(far_future_ms);
+    assert!(!capped.reconnect_due(far_future_ms * 2));
+}
+
+#[test]
+fn a_capped_frame_latches_the_link_too() {
+    let mut relay = InMemoryRelay::new(BENCH_RELAY_LIMITS);
+    relay.attach(RelayRole::Host, host_link());
+    relay.pump(NOW_MS);
+    relay.take_events(HOST_NODE_ID);
+    relay.set_maximum_inbound_messages_per_session(0);
+    let envelope = LanEnvelope { sender_node_id: HOST_NODE_ID, recipient_node_id: u32::MAX, sender_sequence: 1, payload: LanPayload::FieldFrame(vec![1]) };
+    relay.link(HOST_NODE_ID).queue_envelope(None, envelope.encode(), false, NOW_MS).expect("queue");
+    relay.pump(NOW_MS);
+    assert!(relay.link(HOST_NODE_ID).status().relay_session_cap_reached);
+}

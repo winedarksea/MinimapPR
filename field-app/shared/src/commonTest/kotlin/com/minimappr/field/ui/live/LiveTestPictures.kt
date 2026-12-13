@@ -103,7 +103,7 @@ internal object LiveTestPictures {
         onsetNs: Long?,
         score: Float,
         heardBy: List<UInt>,
-        label: UInt = robinId,
+        label: UInt? = robinId,
         bearingCallId: ULong? = null,
         windowCount: UInt = 1u,
         birdEntityIds: List<ULong> = emptyList(),
@@ -118,7 +118,7 @@ internal object LiveTestPictures {
         id: ULong,
         east: Double?,
         north: Double?,
-        label: UInt = robinId,
+        label: UInt? = robinId,
         lastHeardS: Double = 1.0,
         bearingFrom: UInt? = null,
         azimuthRad: Double? = null,
@@ -129,7 +129,7 @@ internal object LiveTestPictures {
     ) = FieldPictureEntity(
         birdEntityId = id, state = if (east != null) FieldEntityState.PINPOINTED else FieldEntityState.DIRECTION_KNOWN, islandId = 1u,
         eastM = east, northM = north, upM = null, bearingFromNodeId = bearingFrom, bearingAzimuthRad = azimuthRad, bearingSigmaRad = bearingSigmaRad,
-        species = listOf(FieldSpeciesScore(label, 0.7f)), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = lastHeardSessionNs, eventLogSequence = 4u,
+        species = listOfNotNull(label?.let { FieldSpeciesScore(it, 0.7f) }), lastHeardReferenceS = lastHeardS, lastHeardSessionTimeNs = lastHeardSessionNs, eventLogSequence = 4u,
         horizontalPositionUncertaintyM = contourRadiusM, relativeHorizontalSigmaM = relativeSigmaM,
     )
 

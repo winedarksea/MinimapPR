@@ -38,6 +38,7 @@ import com.minimappr.field.ui.withAgeText
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -75,6 +76,7 @@ private const val MILLISECONDS_PER_SECOND = 1_000L
 class FieldCaptureForegroundService : Service() {
     private val appConfiguration = FieldAppConfiguration()
     private var serviceScope: CoroutineScope? = null
+    private var soundAlertJob: Job? = null
     private var activeRun: FieldServiceRun? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val wifiLocks = mutableListOf<WifiManager.WifiLock>()
@@ -161,7 +163,8 @@ class FieldCaptureForegroundService : Service() {
         activeRun = run
         acquireLocks(request.mode)
         scope.launch { postNewestSpeciesToNotification() }
-        scope.launch { postSoundAlertsToNotifications() }
+        soundAlertPolicy.start()
+        soundAlertJob = scope.launch { postSoundAlertsToNotifications() }
         scope.launch {
             startWithCheckedPermission(run, scope)
             Log.i(LOG_TAG, "${request.mode.wireName} running")
@@ -207,10 +210,9 @@ class FieldCaptureForegroundService : Service() {
             .distinctUntilChanged()
             .collect { alerts ->
                 for (alert in alerts) {
-                    when (soundAlertPolicy.decide(alert, System.currentTimeMillis())) {
-                        FieldSoundAlertPost.NONE -> Unit
-                        FieldSoundAlertPost.SILENT_UPDATE -> FieldCaptureNotification.postSoundAlert(this, alert, audible = false)
-                        FieldSoundAlertPost.AUDIBLE -> FieldCaptureNotification.postSoundAlert(this, alert, audible = true)
+                    // Decide and post under the policy lock: stopActiveRun's cancel cannot slip between them.
+                    soundAlertPolicy.decideAndPost(alert, System.currentTimeMillis()) { post ->
+                        FieldCaptureNotification.postSoundAlert(this, alert, audible = post == FieldSoundAlertPost.AUDIBLE)
                     }
                 }
             }
@@ -255,10 +257,12 @@ class FieldCaptureForegroundService : Service() {
         // Order: the run stops audio before its device / files close.
         activeRun?.stop()
         activeRun = null
+        // Collector first, then its notifications; the policy lock orders a post already in flight before the cancel.
+        soundAlertJob?.cancel()
+        soundAlertJob = null
         serviceScope?.cancel()
         serviceScope = null
-        FieldCaptureNotification.cancelSoundAlerts(this)
-        soundAlertPolicy.reset()
+        soundAlertPolicy.stop { FieldCaptureNotification.cancelSoundAlerts(this) }
         releaseLocks()
     }
 

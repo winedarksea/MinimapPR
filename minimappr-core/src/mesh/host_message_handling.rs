@@ -83,7 +83,7 @@ impl FieldHostStateMachine {
                 Vec::new()
             }
             FieldMessage::LocoRescoredSpecies(answer) => {
-                self.calls.on_rescore_answer(&answer);
+                self.calls.on_rescore_answer(&answer, &self.sync.engine);
                 Vec::new()
             }
             FieldMessage::ClipPayload(payload) => {

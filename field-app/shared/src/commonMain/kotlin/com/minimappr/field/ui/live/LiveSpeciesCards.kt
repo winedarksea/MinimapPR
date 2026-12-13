@@ -56,31 +56,72 @@ data class LiveSpeciesCard(
  * pair bearings, heard-nearby calls), each worded and aged on its own.
  * When the scene drew none (scene caps, or no placed phone heard it), one
  * line names the placed phones that heard the newest call, claiming no shape.
+ * The unlabelled row splits into one "Unidentified" card per drawn shape.
  */
 fun FieldSessionPicture.liveSpeciesCards(rows: List<SpeciesRow>, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): List<LiveSpeciesCard> =
-    rows.map { row ->
-        val key = LiveSoundKey(row.labelId)
-        val drawn = soundLocations(key, scene, configuration)
-        LiveSpeciesCard(
-            soundKey = key,
-            commonName = row.commonName,
-            latestConfidence = row.latestScore,
-            bestConfidence = row.bestScore,
-            callCount = row.callCount,
-            lastHeardAgeSeconds = row.ageSeconds,
-            locations = drawn.ifEmpty {
-                val placedNodeIds = scene.phones.map { it.nodeId }.toSet()
-                val heardBy = row.newestCallHeardByNodeIds.filter { it in placedNodeIds }.map(::phoneName)
-                listOf(LiveSoundLocation(shapeId = null, LiveSoundWhere.HeardNearby(heardBy), row.ageSeconds))
-            },
-            category = row.category,
-            unlikelyHere = row.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY,
-        )
+    rows.flatMap { row ->
+        val labelId = row.labelId ?: return@flatMap unidentifiedCards(row, scene, configuration)
+        listOf(speciesCard(row, LiveSoundKey.Species(labelId), scene, configuration))
     }
 
+private fun FieldSessionPicture.speciesCard(row: SpeciesRow, key: LiveSoundKey, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): LiveSpeciesCard {
+    val drawn = soundLocations(key, scene, configuration)
+    return LiveSpeciesCard(
+        soundKey = key,
+        commonName = row.commonName,
+        latestConfidence = row.latestScore,
+        bestConfidence = row.bestScore,
+        callCount = row.callCount,
+        lastHeardAgeSeconds = row.ageSeconds,
+        locations = drawn.ifEmpty {
+            val placedNodeIds = scene.phones.map { it.nodeId }.toSet()
+            val heardBy = row.newestCallHeardByNodeIds.filter { it in placedNodeIds }.map(::phoneName)
+            listOf(LiveSoundLocation(shapeId = null, LiveSoundWhere.HeardNearby(heardBy), row.ageSeconds))
+        },
+        category = row.category,
+        unlikelyHere = row.regionalLikelihood == FieldRegionalLikelihood.UNLIKELY,
+    )
+}
+
+/**
+ * One card per unlabelled shape, newest first, each counting only its own
+ * calls. Unlabelled calls the scene drew nothing for keep the row's single
+ * shape-less card.
+ */
+private fun FieldSessionPicture.unidentifiedCards(row: SpeciesRow, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): List<LiveSpeciesCard> {
+    val shapeKeys = (scene.positions.map { it.soundKey } + scene.directions.map { it.soundKey } + scene.heardNearby.map { it.soundKey })
+        .filterIsInstance<LiveSoundKey.Unidentified>()
+        .distinct()
+    if (shapeKeys.isEmpty()) {
+        return listOf(speciesCard(row, LiveSoundKey.Unidentified(null), scene, configuration))
+    }
+    return shapeKeys.map { key ->
+        val locations = soundLocations(key, scene, configuration)
+        val shapeCalls = calls.filter { call ->
+            when (val shapeId = key.shapeId) {
+                is LiveShapeId.BirdEntity -> shapeId.birdEntityId in call.birdEntityIds
+                is LiveShapeId.Call -> shapeId.callId == call.callId || shapeId.callId == call.coupleBearingCallId
+                null -> false
+            }
+        }
+        LiveSpeciesCard(
+            soundKey = key,
+            commonName = if (key.shapeId is LiveShapeId.BirdEntity) LiveUserFacingText.UNIDENTIFIED_BIRD else LiveUserFacingText.UNIDENTIFIED_SOUND,
+            latestConfidence = shapeCalls.lastOrNull()?.bestScore,
+            bestConfidence = shapeCalls.mapNotNull { it.bestScore }.maxOrNull(),
+            callCount = shapeCalls.size,
+            lastHeardAgeSeconds = locations.firstOrNull()?.lastHeardAgeSeconds,
+            locations = locations,
+            category = row.category,
+            unlikelyHere = false,
+        )
+    }.sortedBy { it.lastHeardAgeSeconds ?: Double.POSITIVE_INFINITY }
+}
+
 private fun FieldSessionPicture.soundLocations(key: LiveSoundKey, scene: LiveSceneModel, configuration: FieldLiveViewConfiguration): List<LiveSoundLocation> {
-    val positioned = scene.positions.filter { it.soundKey == key }.map { located ->
-        val nearest = scene.phones.minBy { distanceM(it.position, located.position) }
+    // A position always comes with placed phones; none (malformed scene) means no nearest phone to word it from.
+    val positioned = scene.positions.filter { it.soundKey == key }.mapNotNull { located ->
+        val nearest = scene.phones.minByOrNull { distanceM(it.position, located.position) } ?: return@mapNotNull null
         val where = LiveSoundWhere.Position(nearest.displayName, distanceM(nearest.position, located.position), located.relativeHorizontalSigmaMeters)
         LiveSoundLocation(located.shapeId, where, located.lastHeardAgeSeconds)
     }
@@ -99,11 +140,8 @@ private fun FieldSessionPicture.directionDescription(direction: LiveSceneDirecti
     val pairCallId = (direction.shapeId as? LiveShapeId.Call)?.callId
     coupleBearings.firstOrNull { it.callId == pairCallId }?.let { return coupleBearingText(it, configuration) }
     val from = phoneName(direction.measuredByNodeIds.first())
-    val sigma = direction.sigmaRad?.radiansToRoundedDegrees()
-    return when {
-        direction.isUnclear -> "direction unclear from $from" + (sigma?.let { " (±$it°)" } ?: "")
-        else -> "direction from $from (±$sigma°)"
-    }
+    val sigmaText = direction.sigmaRad?.radiansToRoundedDegrees()?.let { " (±$it°)" } ?: ""
+    return if (direction.isUnclear) "direction unclear from $from$sigmaText" else "direction from $from$sigmaText"
 }
 
 private fun distanceM(first: LiveScenePoint, second: LiveScenePoint): Double = hypot(first.xM - second.xM, first.yM - second.yM)

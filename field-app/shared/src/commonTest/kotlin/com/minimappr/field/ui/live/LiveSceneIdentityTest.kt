@@ -64,7 +64,7 @@ class LiveSceneIdentityTest {
         assertEquals(listOf<LiveShapeId>(LiveShapeId.BirdEntity(2u)), scene.directions.map { it.shapeId })
         assertEquals(listOf(LiveShapeId.Call(3u)), scene.heardNearby.map { it.shapeId }.distinct())
         assertEquals(listOf(thirdId), scene.heardNearby.map { it.nodeId }, "the unlocated call rings the phone that heard it, not the pinned robin's phones")
-        val robinKey = LiveSoundKey(robinId)
+        val robinKey = LiveSoundKey.Species(robinId)
         assertTrue((scene.positions.map { it.soundKey } + scene.directions.map { it.soundKey } + scene.heardNearby.map { it.soundKey }).all { it == robinKey })
 
         val robinCard = cardsOf(p, scene).single()

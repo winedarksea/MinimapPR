@@ -90,7 +90,8 @@ fn no_rota_or_no_clock_means_full_duty() {
     assert!(off_duty_classifier_model_ids(None, NODE_A, Some(&identity_clock()), 2.25).is_empty());
     assert!(off_duty_classifier_model_ids(Some(&rota), NODE_A, None, 2.25).is_empty());
     assert!(!classification_duty(true, &[BIRDNET], Vec::new()).on_duty, "Mic-only never classifies");
-    assert!(classification_duty(false, &[], Vec::new()).on_duty, "a node that declared no models is never clumped");
+    assert!(classification_duty(false, &[BIRDNET], Vec::new()).on_duty, "no rota: every runnable model runs");
+    assert!(!classification_duty(false, &[], Vec::new()).on_duty, "no runnable model: nothing to run, off duty");
 }
 
 #[test]

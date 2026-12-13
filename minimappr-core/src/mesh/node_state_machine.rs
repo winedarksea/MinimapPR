@@ -381,6 +381,7 @@ impl FieldNodeStateMachine {
             Some(HostLinkEvent::TakeOver { host_term }) => {
                 self.counters.takeovers += 1;
                 self.link.adopt_self_as_host(self.node_id, host_term, now_ms);
+                self.drop_rota_for_host_change(device_sample_index_now);
                 actions.push(NodeAction::BecomeHost { host_term, reason: SessionChangeReasonCode::HostSilent });
             }
             None => {}

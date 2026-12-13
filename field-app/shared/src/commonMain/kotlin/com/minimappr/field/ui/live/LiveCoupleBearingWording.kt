@@ -16,11 +16,15 @@ private const val STRAIGHT_ANGLE_DEGREES = 180.0
 fun FieldPictureCoupleBearing.hasLargeSigma(configuration: FieldLiveViewConfiguration): Boolean =
     isDirectionSigmaUnclear(coneSigmaRad, configuration)
 
-/** The same σ test for any direction (entity bearing fans included); an unknown σ is unclear. */
+/** The same σ test for any direction (entity bearing fans included); an unknown (null or non-finite) σ is unclear. */
 internal fun isDirectionSigmaUnclear(sigmaRad: Double?, configuration: FieldLiveViewConfiguration): Boolean =
-    sigmaRad == null || sigmaRad > configuration.largeBearingSigmaDegrees * RADIANS_PER_DEGREE
+    sigmaRad == null || !sigmaRad.isFinite() || sigmaRad > configuration.largeBearingSigmaDegrees * RADIANS_PER_DEGREE
 
-internal fun Double.radiansToRoundedDegrees(): Int = (this * DEGREES_PER_RADIAN).roundToInt()
+/** Null for a non-finite angle: roundToInt throws on NaN. */
+internal fun Double.radiansToRoundedDegrees(): Int? = takeIf { it.isFinite() }?.let { (it * DEGREES_PER_RADIAN).roundToInt() }
+
+/** " (±3°)", or nothing when σ is unknown. */
+private fun sigmaSuffix(sigmaRad: Double): String = sigmaRad.radiansToRoundedDegrees()?.let { " (±$it°)" } ?: ""
 
 /**
  * Couple-frame bearing in words, short enough for one line on a 720 px
@@ -32,22 +36,22 @@ internal fun Double.radiansToRoundedDegrees(): Int = (this * DEGREES_PER_RADIAN)
  * phone (±6°)", "broadside to the line (±18°)".
  */
 fun FieldSessionPicture.coupleBearingText(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): String {
-    val sigmaDegrees = bearing.coneSigmaRad.radiansToRoundedDegrees()
-    if (bearing.hasLargeSigma(configuration)) return "direction unclear (±$sigmaDegrees°)"
-    val nearer = bearing.nearerNode ?: return "broadside to the line (±$sigmaDegrees°)"
+    val sigma = sigmaSuffix(bearing.coneSigmaRad)
+    if (bearing.hasLargeSigma(configuration)) return "direction unclear$sigma"
+    val nearer = bearing.nearerNode ?: return "broadside to the line$sigma"
     val offLine = offLineDegrees(bearing, nearer)
-    if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line, past ${phoneName(nearer)} (±$sigmaDegrees°)"
-    return "$offLine° off the line, ${phoneName(nearer)}'s end (±$sigmaDegrees°)"
+    if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line, past ${phoneName(nearer)}$sigma"
+    return "$offLine° off the line, ${phoneName(nearer)}'s end$sigma"
 }
 
 /** Notification form: "40° toward SM-A037F (±3°)", "along the line past SM-A037F (±6°)", "broadside (±18°)". */
 fun FieldSessionPicture.shortCoupleBearingText(bearing: FieldPictureCoupleBearing, configuration: FieldLiveViewConfiguration): String {
-    val sigmaDegrees = bearing.coneSigmaRad.radiansToRoundedDegrees()
-    if (bearing.hasLargeSigma(configuration)) return "direction unclear (±$sigmaDegrees°)"
-    val nearer = bearing.nearerNode ?: return "broadside (±$sigmaDegrees°)"
+    val sigma = sigmaSuffix(bearing.coneSigmaRad)
+    if (bearing.hasLargeSigma(configuration)) return "direction unclear$sigma"
+    val nearer = bearing.nearerNode ?: return "broadside$sigma"
     val offLine = offLineDegrees(bearing, nearer)
-    if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line past ${phoneName(nearer)} (±$sigmaDegrees°)"
-    return "$offLine° toward ${phoneName(nearer)} (±$sigmaDegrees°)"
+    if (offLine <= configuration.alongTheLineMaximumOffLineDegrees) return "along the line past ${phoneName(nearer)}$sigma"
+    return "$offLine° toward ${phoneName(nearer)}$sigma"
 }
 
 private fun offLineDegrees(bearing: FieldPictureCoupleBearing, nearer: UInt): Int {

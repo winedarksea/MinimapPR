@@ -87,7 +87,23 @@ pub use error::FieldFfiError;
 ///    `update_session_settings`), `FieldStage1Mode::LowBand`, drone-head
 ///    `min_winning_frame_count`, per-model-family best labels on picture calls;
 ///    `report_motion` + `FieldMotionSample` (motion state and clip sensor
-///    frames).
+///    frames); `ClassificationWindowReady.off_duty_classifier_model_ids`
+///    (per-model classification rota); session region
+///    (`publish_session_region`, `FieldSessionRegion`,
+///    `FieldSessionSettings.session_region`); session label names
+///    (`log_session_label_names`, `FieldSessionLabelName`,
+///    `FieldSessionPicture.label_names`); remote rescore
+///    (`FieldDeviceAction::RescoreSourceWindow`,
+///    `rescore_window_pcm_le_f32_for_model`, `report_window_rescore`,
+///    `report_window_rescore_failed`); relay usage caps
+///    (`FieldRelayLink::on_connect_refused`,
+///    `FieldRelayLinkEvent::RelaySessionCapReached`,
+///    `FieldRelayLinkStatus.relay_session_cap_reached`,
+///    `report_relay_session_cap_reached`,
+///    `FieldDeviceNotice::SessionTransportSwitched`); `hello_session_id` on
+///    LAN envelope routing; sound-category helpers
+///    (`classifier_model_ids_for_sound_categories`,
+///    `stage1_modes_for_sound_categories`, `reportable_sound_category_of_label`).
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 8;
 
 /// Lets the shell verify the native library loaded and matches its bindings.

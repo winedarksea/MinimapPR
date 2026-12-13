@@ -206,12 +206,13 @@ class AndroidFieldSessionRunner(
         val canClassify = classifierCanRunHere(parameters.role, chainJson, availableModelIds)
         val bridge = if (canClassify) {
             FieldSessionClassifierBridge(
-                planSource = sessionClassifierChainPlanSource(parameters.role, chainJson) { sessionController.device.sessionSettings() },
+                planSource = sessionClassifierChainPlanSource(parameters.role, chainJson) { sessionController.sessionSettingsNow() },
                 stageFactory = AndroidFieldClassifierChainStageFactory(modelStore, configuration.classifier),
                 configuration = configuration.classifier,
                 eventLog = eventLog,
                 birdnetRowAdmission = { mutableRegional.value.birdnetRowAdmission(configuration.regional.unusualSpeciesReportScore) },
-                reportClassifierModelLoadFailed = sessionController::reportClassifierModelLoadFailed,
+                // A lambda, not a bound reference: a bound reference reads the lateinit controller now, before it exists.
+                reportClassifierModelLoadFailed = { classifierModelId -> sessionController.reportClassifierModelLoadFailed(classifierModelId) },
             ) { window, species -> sessionController.reportClassification(window, species) }
         } else {
             fixedModelMissingClassifierStatus = MutableStateFlow(modelMissingClassifierStatus(parameters.role, chainJson, modelStore.members.value)).asStateFlow()
@@ -266,24 +267,24 @@ class AndroidFieldSessionRunner(
         conditionMonitor = AndroidDeviceConditionMonitor(
             context, configuration.chirpLab, eventLog, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
             onThermalHeadroom = { androidHeadroom -> sessionController.onThermalHeadroom(coreHeadroomFromAndroidThermalHeadroom(androidHeadroom)) },
-            onAttitude = sessionController::onAttitude,
-            onMotion = sessionController::onMotion,
+            onAttitude = { quaternionWxyz, headingAccuracyRadians -> sessionController.onAttitude(quaternionWxyz, headingAccuracyRadians) },
+            onMotion = { samples, stepMonotonicNanoseconds -> sessionController.onMotion(samples, stepMonotonicNanoseconds) },
         ).also { it.start(scope) }
         runRecording?.writeSessionSurvey(context, parameters, tuning, identity, duplexRig)
     }
 
-    /** Launch extra / UI name; a scripted run without one keeps the legacy saved name, as before settings. */
     /** Hosts (and solo) share their fix as the session region; every phone reads it back from the settings it runs. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun sessionRegionLink(): FieldSessionRegionLink {
         val controllers = mutableController.filterNotNull()
         return FieldSessionRegionLink(
             publishesRegion = parameters.role != SessionLaunchRole.JOIN,
-            publishSessionRegion = { hostFix -> controllers.first().device.publishSessionRegion(hostFix) },
+            publishSessionRegion = { hostFix -> controllers.first().publishSessionRegion(hostFix) },
             sessionRegions = controllers.flatMapLatest { controller -> controller.status.map { it.sessionSettings?.sessionRegion } },
         )
     }
 
+    /** Launch extra / UI name; a scripted run without one keeps the legacy saved name, as before settings. */
     private fun effectiveDisplayName(): String =
         parameters.displayName ?: AndroidPhoneNamePreferences(context, configuration.identity).load()
 

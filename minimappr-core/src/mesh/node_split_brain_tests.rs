@@ -64,7 +64,7 @@ fn member(node: NodeId, join_order: u32) -> FieldMessage {
     })
 }
 
-fn announcement(host: NodeId, term: u32, head: u64) -> FieldMessage {
+pub(super) fn announcement(host: NodeId, term: u32, head: u64) -> FieldMessage {
     FieldMessage::HostAnnouncement(HostAnnouncement {
         host_node_id: host,
         host_term: term,

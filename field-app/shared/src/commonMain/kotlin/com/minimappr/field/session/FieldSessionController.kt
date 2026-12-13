@@ -17,6 +17,7 @@ import com.minimappr.field.ffi.FieldRescoreFailure
 import com.minimappr.field.ffi.FieldMotionSample
 import com.minimappr.field.ffi.FieldSessionClassifierMember
 import com.minimappr.field.ffi.FieldSessionPicture
+import com.minimappr.field.ffi.FieldSessionRegion
 import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldSpeciesScore
 import com.minimappr.field.ffi.FieldStage1Event
@@ -55,6 +56,8 @@ data class FieldSessionStatus(
     val noticeHistory: List<String> = emptyList(),
     /** Between MIC_ONLY_FOR_THERMAL and THERMAL_RECOVERED: not classifying (history may have rolled past the notice). */
     val micOnlyForThermal: Boolean = false,
+    /** The cloud relay refused this session for a lifetime usage cap: it will not reconnect this session. */
+    val relaySessionCapReached: Boolean = false,
     val isHost: Boolean = false,
     val failure: String? = null,
     val classification: FieldSessionClassificationCounters = FieldSessionClassificationCounters(),
@@ -116,29 +119,27 @@ class FieldSessionController(
     private val classificationReportsSent = atomic(0L)
     private val classificationReportsRejected = atomic(0L)
     private val closed = atomic(false)
-    /** Held by the periodic loops' device calls and by close(): a check of
-     *  `closed` and the call after it cannot straddle the device's destruction. */
+    /** Held by every device call and by close(): a check of `closed` and the
+     *  call after it cannot straddle the device's destruction. */
     private val deviceLifecycleLock = SynchronizedObject()
     private var lastLoggedRoundId: UInt? = null
     private val jobs = mutableListOf<Job>()
 
     private val transportListener = object : FieldSessionTransportListener {
         override fun onEnvelopeReceived(envelope: ByteArray) {
-            if (closed.value) return
-            val actions = runCatching { device.receiveEnvelope(monotonicNanoTime(), envelope) }
+            val actions = runCatching { whileOpen { device.receiveEnvelope(monotonicNanoTime(), envelope) } }
                 .onFailure { failure -> recordNotice("bad envelope: ${failure.message}") }
                 .getOrNull() ?: return
             dispatch(actions)
         }
 
         override fun onLinkStateChanged(linkUp: Boolean) {
-            if (closed.value) return
-            dispatch(device.setTransportLinkUp(monotonicNanoTime(), linkUp))
+            dispatch(whileOpen { device.setTransportLinkUp(monotonicNanoTime(), linkUp) } ?: return)
         }
 
         override fun onRelaySessionCapReached() {
-            if (closed.value) return
-            dispatch(device.reportRelaySessionCapReached(monotonicNanoTime()))
+            mutableStatus.update { it.copy(relaySessionCapReached = true) }
+            dispatch(whileOpen { device.reportRelaySessionCapReached(monotonicNanoTime()) } ?: return)
         }
     }
 
@@ -169,13 +170,21 @@ class FieldSessionController(
     /** A fresh picture on this phone's clocks (dumpsys, polling); null once closed. */
     fun sessionPictureNow(): FieldSessionPicture? = whileOpen { device.sessionPicture(monotonicNanoTime()) }
 
-    /** `block` on the open device, or null once closed (never on a destroyed one). */
+    /** Session-wide settings this phone runs; null before any arrive or once closed. Classifier thread. */
+    fun sessionSettingsNow(): FieldSessionSettings? = whileOpen { device.sessionSettings() }
+
+    /** Host and solo: the session region every phone reads back; ignored once closed. */
+    fun publishSessionRegion(hostFix: FieldSessionRegion?) {
+        whileOpen { device.publishSessionRegion(hostFix) }
+    }
+
+    /** `block` on the open device, or null once closed (never on a destroyed one). Reentrant. */
     private inline fun <T> whileOpen(block: () -> T): T? =
         synchronized(deviceLifecycleLock) { if (closed.value) null else block() }
 
     override fun onCaptureBlock(block: CaptureBlock) {
-        if (closed.value) return
-        val events = device.pushCaptureBlock(block.firstDeviceSampleIndex.toULong(), block.samples.toPcm16LittleEndianBytes())
+        val pcm = block.samples.toPcm16LittleEndianBytes()
+        val events = whileOpen { device.pushCaptureBlock(block.firstDeviceSampleIndex.toULong(), pcm) } ?: return
         for (event in events) {
             when (event) {
                 is FieldStage1Event.TriggerOpened -> stage1TriggersOpened.incrementAndGet()
@@ -213,9 +222,8 @@ class FieldSessionController(
         // Off-duty models are skipped per window (a clump partner runs them
         // under the host's thermal rota); the rest of the chain still runs.
         sink.offerClassificationWindow(window, event.offDutyClassifierModelIds.toSet()) { classifierModelId ->
-            check(!closed.value) { "session closed before the window was classified" }
-            device.classificationWindowPcmLeF32ForModel(event.firstDeviceSampleIndex, event.sampleCount, classifierModelId)
-                .float32LittleEndianToFloatArray()
+            val pcm = whileOpen { device.classificationWindowPcmLeF32ForModel(event.firstDeviceSampleIndex, event.sampleCount, classifierModelId) }
+            checkNotNull(pcm) { "session closed before the window was classified" }.float32LittleEndianToFloatArray()
         }
     }
 
@@ -226,11 +234,11 @@ class FieldSessionController(
      * so its report is refused and counted rather than queued.
      */
     fun reportClassification(window: FieldClassificationWindow, reportedSpecies: List<ScoredSpecies>) {
-        if (closed.value || reportedSpecies.isEmpty()) return
+        if (reportedSpecies.isEmpty()) return
         val scores = reportedSpecies.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) }
         val actions = try {
             // The bridge guarantees one model (label space) per call.
-            device.reportClassification(monotonicNanoTime(), window, scores, reportedSpecies.first().classifierModelId)
+            whileOpen { device.reportClassification(monotonicNanoTime(), window, scores, reportedSpecies.first().classifierModelId) } ?: return
         } catch (notInSession: FieldFfiException.NotInSession) {
             classificationReportsRejected.incrementAndGet()
             recordNotice("classification not reported: ${notInSession.detail}")
@@ -246,20 +254,20 @@ class FieldSessionController(
      * the host, which re-deals that model's rota duty. Classifier thread.
      */
     fun reportClassifierModelLoadFailed(classifierModelId: UShort) {
-        if (!closed.value) device.reportClassifierModelLoadFailed(classifierModelId)
+        whileOpen { device.reportClassifierModelLoadFailed(classifierModelId) }
     }
 
     /** AudioRecord.getTimestamp on the device-sample-index timeline. */
     fun onCaptureTimestamp(framePosition: Long, monotonicNs: Long) {
-        if (!closed.value) device.reportCaptureTimestamp(framePosition.toULong(), monotonicNs)
+        whileOpen { device.reportCaptureTimestamp(framePosition.toULong(), monotonicNs) }
     }
 
     fun onCaptureGap() {
-        if (!closed.value) dispatch(device.reportCaptureGap(monotonicNanoTime()))
+        dispatch(whileOpen { device.reportCaptureGap(monotonicNanoTime()) } ?: return)
     }
 
     fun onThermalHeadroom(headroomFraction: Float) {
-        if (!closed.value) dispatch(device.reportThermalHeadroom(monotonicNanoTime(), headroomFraction))
+        dispatch(whileOpen { device.reportThermalHeadroom(monotonicNanoTime(), headroomFraction) } ?: return)
     }
 
     /**
@@ -268,7 +276,7 @@ class FieldSessionController(
      * or bound the speaker–mic geometry of each ranged pair.
      */
     fun onAttitude(quaternionWxyz: List<Float>, headingAccuracyRadians: Float?) {
-        if (!closed.value) dispatch(device.reportAttitude(monotonicNanoTime(), quaternionWxyz, headingAccuracyRadians, false))
+        dispatch(whileOpen { device.reportAttitude(monotonicNanoTime(), quaternionWxyz, headingAccuracyRadians, false) } ?: return)
     }
 
     /**
@@ -277,12 +285,13 @@ class FieldSessionController(
      * attaches the frames to clips so the host knows who moved at a call.
      */
     fun onMotion(samples: List<FieldMotionSample>, stepMonotonicNanoseconds: List<Long>) {
-        if (closed.value) return
-        try {
-            dispatch(device.reportMotion(monotonicNanoTime(), samples, stepMonotonicNanoseconds))
+        val actions = try {
+            whileOpen { device.reportMotion(monotonicNanoTime(), samples, stepMonotonicNanoseconds) } ?: return
         } catch (invalid: FieldFfiException.InvalidArgument) {
             recordNotice("motion samples refused: ${invalid.detail}")
+            return
         }
+        dispatch(actions)
     }
 
     /**
@@ -292,12 +301,13 @@ class FieldSessionController(
      * retries) or out-of-range values (recorded as a notice).
      */
     fun onGnssFix(fix: FieldLocationFix, fixMonotonicNanoseconds: Long): Boolean {
-        if (closed.value) return false
         val actions = try {
-            device.reportGnssFix(
-                monotonicNanoTime(), fix.latitudeDegrees, fix.longitudeDegrees, fix.altitudeMeters?.toFloat(),
-                fix.horizontalAccuracyMeters, fixMonotonicNanoseconds,
-            )
+            whileOpen {
+                device.reportGnssFix(
+                    monotonicNanoTime(), fix.latitudeDegrees, fix.longitudeDegrees, fix.altitudeMeters?.toFloat(),
+                    fix.horizontalAccuracyMeters, fixMonotonicNanoseconds,
+                )
+            } ?: return false
         } catch (notAnchored: FieldFfiException.NotInSession) {
             return false
         } catch (invalid: FieldFfiException.InvalidArgument) {
@@ -329,10 +339,12 @@ class FieldSessionController(
         val answer = { result: FieldSourceRescoreResult -> reportRescore(action.requestId, action.classifierModelId, result) }
         val sink = classificationSink ?: return answer(FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
         val request = FieldSourceRescoreRequest(action.requestId, action.classifierModelId) {
-            check(!closed.value) { "session closed before the rescore ran" }
-            val pcm = device.rescoreWindowPcmLeF32ForModel(
-                action.requestId, action.firstDeviceSampleIndex, action.sampleCount, action.classifierModelId, action.maskedSpans,
-            )
+            val pcm = whileOpen {
+                device.rescoreWindowPcmLeF32ForModel(
+                    action.requestId, action.firstDeviceSampleIndex, action.sampleCount, action.classifierModelId, action.maskedSpans,
+                )
+            }
+            checkNotNull(pcm) { "session closed before the rescore ran" }
             val masked = pcm.maskedPcmLeF32.takeIf { it.isNotEmpty() }?.float32LittleEndianToFloatArray()
             FieldRescorePcm(pcm.unmaskedPcmLeF32.float32LittleEndianToFloatArray(), masked, pcm.maskedFraction)
         }
@@ -340,16 +352,18 @@ class FieldSessionController(
     }
 
     private fun reportRescore(requestId: UInt, classifierModelId: UShort, result: FieldSourceRescoreResult) {
-        if (closed.value) return
-        val now = monotonicNanoTime()
         val actions = try {
-            when (result) {
-                is FieldSourceRescoreResult.Scored -> device.reportWindowRescore(
-                    now, requestId, result.unmasked.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) },
-                    result.masked.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) }, result.maskedFraction, classifierModelId,
-                )
-                is FieldSourceRescoreResult.Failed -> device.reportWindowRescoreFailed(now, requestId, result.failure)
-            }
+            // Closed: the device (and the host's request) are gone, so no answer is owed.
+            whileOpen {
+                val now = monotonicNanoTime()
+                when (result) {
+                    is FieldSourceRescoreResult.Scored -> device.reportWindowRescore(
+                        now, requestId, result.unmasked.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) },
+                        result.masked.map { FieldSpeciesScore(it.labelId.toUInt(), it.score) }, result.maskedFraction, classifierModelId,
+                    )
+                    is FieldSourceRescoreResult.Failed -> device.reportWindowRescoreFailed(now, requestId, result.failure)
+                }
+            } ?: return
         } catch (refused: FieldFfiException) {
             recordNotice("rescore $requestId not reported: $refused")
             // Scores the device refuses (wrong label space, non-finite) still owe
@@ -366,12 +380,12 @@ class FieldSessionController(
         val port = playback
         if (port == null || closed.value) {
             emissionsRejected.incrementAndGet()
-            device.reportChirpEmissionOutcome(action.emissionId, false, action.emitAtLocalNs)
+            whileOpen { device.reportChirpEmissionOutcome(action.emissionId, false, action.emitAtLocalNs) }
             return
         }
         port.scheduleChirpAtLocalNs(action.emissionId.toLong(), action.emitAtLocalNs, action.pcm16StereoLittleEndian) { played, firstFrameLocalNs ->
             if (played) emissionsScheduled.incrementAndGet() else emissionsRejected.incrementAndGet()
-            if (!closed.value) device.reportChirpEmissionOutcome(action.emissionId, played, firstFrameLocalNs)
+            whileOpen { device.reportChirpEmissionOutcome(action.emissionId, played, firstFrameLocalNs) }
         }
     }
 

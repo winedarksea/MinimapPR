@@ -6,6 +6,8 @@ import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ui.live.reportableSoundCategory
 import com.minimappr.field.ui.live.speciesRows
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 
 /**
  * Which Android notification channel a category posts on. Birds stay on
@@ -60,13 +62,29 @@ enum class FieldSoundAlertPost { NONE, SILENT_UPDATE, AUDIBLE }
  * Per category: a new event (newer call) sounds unless the category
  * sounded less than [minimumAudibleIntervalMilliseconds] ago, in which case
  * it updates the notification silently; changed words alone update
- * silently. [reset] when the session stops (its notifications are cancelled).
+ * silently. Thread-safe: the alert collector runs on a background
+ * dispatcher while the service stops on main. [stop] runs the cancel under
+ * the same lock as [decideAndPost], so a post already decided lands before
+ * the cancel and none lands after it until [start].
  */
 class FieldSoundAlertPolicy(private val minimumAudibleIntervalMilliseconds: Long) {
+    private val lock = SynchronizedObject()
     private val postedByCategory = mutableMapOf<FieldReportableSoundCategory, NotificationSoundAlert>()
     private val lastAudibleAtMillisecondsByCategory = mutableMapOf<FieldReportableSoundCategory, Long>()
+    private var stopped = false
 
-    fun decide(alert: NotificationSoundAlert, nowMilliseconds: Long): FieldSoundAlertPost {
+    fun decide(alert: NotificationSoundAlert, nowMilliseconds: Long): FieldSoundAlertPost = synchronized(lock) { decideLocked(alert, nowMilliseconds) }
+
+    /** [post] runs under the lock (never for NONE, never once stopped). */
+    fun decideAndPost(alert: NotificationSoundAlert, nowMilliseconds: Long, post: (FieldSoundAlertPost) -> Unit) {
+        synchronized(lock) {
+            val decision = decideLocked(alert, nowMilliseconds)
+            if (decision != FieldSoundAlertPost.NONE) post(decision)
+        }
+    }
+
+    private fun decideLocked(alert: NotificationSoundAlert, nowMilliseconds: Long): FieldSoundAlertPost {
+        if (stopped) return FieldSoundAlertPost.NONE
         val posted = postedByCategory[alert.category]
         if (posted == alert) return FieldSoundAlertPost.NONE
         postedByCategory[alert.category] = alert
@@ -78,7 +96,24 @@ class FieldSoundAlertPolicy(private val minimumAudibleIntervalMilliseconds: Long
         return FieldSoundAlertPost.AUDIBLE
     }
 
-    fun reset() {
+    /** A new session: decisions start fresh. */
+    fun start() {
+        synchronized(lock) {
+            clearLocked()
+            stopped = false
+        }
+    }
+
+    /** The session stopped: [cancelPosted] removes its notifications; later decisions are NONE until [start]. */
+    fun stop(cancelPosted: () -> Unit) {
+        synchronized(lock) {
+            stopped = true
+            clearLocked()
+            cancelPosted()
+        }
+    }
+
+    private fun clearLocked() {
         postedByCategory.clear()
         lastAudibleAtMillisecondsByCategory.clear()
     }

@@ -57,7 +57,7 @@ class LiveSceneModelTest {
         val scene = sceneOf(solo)
         assertEquals(LiveSceneFrameKind.SINGLE_PHONE, scene.frameKind)
         assertEquals(1, scene.syncedPhoneCount)
-        assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey(robinId), selfId, 5.0, 0)), scene.heardNearby)
+        assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey.Species(robinId), selfId, 5.0, 0)), scene.heardNearby)
         assertTrue(scene.directions.isEmpty() && scene.positions.isEmpty())
         assertEquals("heard near this phone · 5 s ago", cardsOf(solo, scene).single().locations.single().text())
     }
@@ -134,7 +134,7 @@ class LiveSceneModelTest {
         val unknown = sceneOf(p.copy(entities = listOf(robin.copy(bearingFromNodeId = null, bearingAzimuthRad = null))))
         assertTrue(unknown.positions.isEmpty(), "no uncertainty in the picture means not drawn as a position")
         assertTrue(unknown.directions.isEmpty())
-        assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey(robinId), thirdId, 5.0, 0)), unknown.heardNearby)
+        assertEquals(listOf(LiveSceneHeardNearby(LiveShapeId.Call(1u), LiveSoundKey.Species(robinId), thirdId, 5.0, 0)), unknown.heardNearby)
     }
 
     @Test
@@ -142,7 +142,7 @@ class LiveSceneModelTest {
         val robin = entity(1u, east = 1.0, north = 31.0)
         val bearings = listOf(bearing(0.5, partnerId, null, callId = 1u, birdEntityId = 1u), bearing(0.7, partnerId, null, label = wrenId, callId = 2u, birdEntityId = null))
         val scene = sceneOf(triangle(listOf(robin), bearings = bearings), uncertainty = { 2.0 })
-        assertEquals(listOf(LiveSoundKey(wrenId)), scene.directions.map { it.soundKey }, "the robin is drawn as a position, not as rays")
+        assertEquals(listOf(LiveSoundKey.Species(wrenId)), scene.directions.map { it.soundKey }, "the robin is drawn as a position, not as rays")
         // Phones span x 0..2 around centre x 1; the robin at scene (30, 0) with σ 2 m.
         assertEquals((29.0 + 2.0) * LiveTestPictures.screenConfiguration.sceneEntityExtentMarginFactor, scene.viewHalfExtentMeters, tolerance)
     }

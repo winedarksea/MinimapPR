@@ -20,6 +20,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
+/** A classifying phone declares its model (BirdNET), as the app does; no runnable model means off duty. */
+private val DECLARED_BIRDNET_MODEL_IDS = listOf<UShort>(3u)
+
 /**
  * "Listen solo": a one-phone host with no transport and no speaker (the
  * Android CAPTURE run), capture → Stage-1 → classifier → detection in its
@@ -47,7 +50,7 @@ class SoloListeningSessionTest {
             controller.reportClassification(window, species)
         }
         controller = FieldSessionController(
-            identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canEmitChirps = false, canClassify = true),
+            identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canEmitChirps = false, canClassify = true).copy(availableClassifierModelIds = DECLARED_BIRDNET_MODEL_IDS),
             tuning, FieldSessionConfiguration(), transport = null, playback = null, monotonicNanoTime = { phone.localNs(trueNowNs()) },
             classificationSink = bridge,
         )

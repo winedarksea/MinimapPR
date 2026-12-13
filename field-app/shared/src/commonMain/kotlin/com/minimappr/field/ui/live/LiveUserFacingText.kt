@@ -32,6 +32,8 @@ object LiveUserFacingText {
 
     // Species cards
     const val UNUSUAL_HERE = "Unusual here: check before trusting"
+    const val UNIDENTIFIED_BIRD = "Unidentified bird"
+    const val UNIDENTIFIED_SOUND = "Unidentified sound"
     const val UNUSUAL_HERE_NOTIFICATION_SUFFIX = " (unusual here)"
     fun bestAndLastConfidence(best: String, last: String) = "$best best · $last last"
 
@@ -46,7 +48,8 @@ object LiveUserFacingText {
     fun syncingWithOtherPhones(otherPhoneCount: Int) =
         "Listening. Syncing with $otherPhoneCount other ${if (otherPhoneCount == 1) "phone" else "phones"}…"
 
-    // Status details: clocks, layout, last call (each from its own picture fields)
+    // Status details: transport, clocks, layout, last call (each from its own fields)
+    const val RELAY_SESSION_CAP_REACHED = "Cloud relay limit reached for this session: it will not reconnect. Start a new session to use the relay again"
     const val CLOCKS_SYNCED = "Clocks synced"
     fun clocksSyncedWorst(worstSigma: String) = "Clocks synced · worst ±$worstSigma from the reference phone"
     fun clocksLoose(worstSigma: String) = "Clocks loosely synced · worst ±$worstSigma from the reference phone"

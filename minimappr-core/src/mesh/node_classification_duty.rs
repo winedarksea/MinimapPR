@@ -1,7 +1,8 @@
 //! Node side of the classification rota: the rota in force, the rotas it
 //! replaced (still honoured for a short overlap so a re-deal leaves no slot
 //! uncovered while phones switch epochs at different times), dropping a rota
-//! once this node leaves its island, and models that failed to load.
+//! once this node leaves its island or the host changes, and models that
+//! failed to load.
 
 use crate::protocol::mesh_messages::ClassificationRota;
 use crate::protocol::session_messages::IslandMembership;
@@ -96,6 +97,15 @@ impl FieldNodeStateMachine {
             let overlap = self.rota_transition_overlap_samples();
             self.rota.replace(None, device_sample_index_now, overlap);
         }
+    }
+
+    /// A new host (or a new term of one): the rota came from the old host's
+    /// dealer, and a successor starts with nothing published, so it would
+    /// never withdraw it. Full duty (after the overlap) until the new host
+    /// deals again.
+    pub(super) fn drop_rota_for_host_change(&mut self, device_sample_index_now: u64) {
+        let overlap = self.rota_transition_overlap_samples();
+        self.rota.replace(None, device_sample_index_now, overlap);
     }
 
     /// Which models run on the window starting at this device sample.
