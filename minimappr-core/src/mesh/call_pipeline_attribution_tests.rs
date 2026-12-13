@@ -214,7 +214,7 @@ fn answers_settle_each_source_on_its_own_species() {
             confidence: 0.9,
             scores: vec![(heard.0.to_string(), 0.9), (heard.1.to_string(), 0.3)],
         };
-        fixture.pipeline.on_rescore_answer(&scored(request, answer, None));
+        fixture.pipeline.on_rescore_answer(&scored(request, answer, None), &fixture.engine);
     }
     fixture.tick_at(settled_ms(&fixture.config) + 1);
     let record = &fixture.pipeline.completed[0];
@@ -230,7 +230,7 @@ fn a_missing_answer_never_copies_the_stronger_species_onto_both_positions() {
     let requests = fixture.solve(&localizer);
     // Only the robin's phone answers; the tanager's answer never comes.
     let robin_answer = ClassifierAnswer { label: ROBIN.to_string(), confidence: 0.9, scores: vec![(ROBIN.to_string(), 0.9)] };
-    fixture.pipeline.on_rescore_answer(&scored(&requests[0].1, robin_answer, None));
+    fixture.pipeline.on_rescore_answer(&scored(&requests[0].1, robin_answer, None), &fixture.engine);
     fixture.tick_at(settled_ms(&fixture.config) + 1);
     assert!(fixture.pipeline.completed.is_empty(), "still waiting before the timeout");
     fixture.tick_at(settled_ms(&fixture.config) + fixture.config.attribution.remote_rescore.answer_timeout_ms);
@@ -240,8 +240,31 @@ fn a_missing_answer_never_copies_the_stronger_species_onto_both_positions() {
     assert_eq!(fixture.pipeline.counters.rescore_waits_expired, 1);
     // A late answer is counted and dropped.
     let late = ClassifierAnswer { label: TANAGER.to_string(), confidence: 0.9, scores: vec![(TANAGER.to_string(), 0.9)] };
-    fixture.pipeline.on_rescore_answer(&scored(&requests[1].1, late, None));
+    fixture.pipeline.on_rescore_answer(&scored(&requests[1].1, late, None), &fixture.engine);
     assert_eq!(fixture.pipeline.counters.rescore_answers_without_call, 1);
+}
+
+#[test]
+fn an_answer_after_the_nodes_clock_was_re_mapped_is_counted_and_leaves_the_source_unnamed() {
+    let localizer = TwoSourceLocalizer { clusters: well_separated(), inline_classifier: false };
+    let mut fixture = Fixture::new(all_have_the_model(), config());
+    let requests = fixture.solve(&localizer);
+    // While the host waited, the tanager's phone (not the island's clock
+    // reference, whose loss re-maps every member) lost its clock: its answer
+    // scored audio at the old mapping's samples.
+    let remapped = requests.iter().map(|(to, _)| *to).find(|to| *to != node(0)).expect("a non-reference phone was asked");
+    fixture.engine.invalidate_node_clock(remapped);
+    for (to, request) in &requests {
+        let heard = if *to == node(0) { ROBIN } else { TANAGER };
+        let answer = ClassifierAnswer { label: heard.to_string(), confidence: 0.9, scores: vec![(heard.to_string(), 0.9)] };
+        fixture.pipeline.on_rescore_answer(&scored(request, answer, None), &fixture.engine);
+    }
+    assert_eq!(fixture.pipeline.counters.rescore_answers_dropped_clock_remapped, 1);
+    fixture.tick_at(settled_ms(&fixture.config) + 1);
+    let record = &fixture.pipeline.completed[0];
+    assert_eq!(top_label(&record.clusters[0]), Some(ROBIN), "the current-clock answer still names its source");
+    assert_eq!(record.clusters[1].attributed_species, None, "the re-mapped answer names nothing");
+    assert_eq!(fixture.pipeline.counters.rescore_waits_expired, 0, "the call did not wait out the timeout");
 }
 
 #[test]
@@ -250,7 +273,7 @@ fn failure_answers_finish_the_call_early_and_unnamed() {
     let mut fixture = Fixture::new(all_have_the_model(), config());
     for (_, request) in fixture.solve(&localizer) {
         let failed = crate::mesh::node_window_rescore::failed_rescore(&request, RescoreOutcomeCode::WindowNotBuffered);
-        fixture.pipeline.on_rescore_answer(&failed);
+        fixture.pipeline.on_rescore_answer(&failed, &fixture.engine);
     }
     fixture.tick_at(settled_ms(&fixture.config) + 1);
     let record = &fixture.pipeline.completed[0];
@@ -294,7 +317,7 @@ fn planned_then_answered_matches_the_inline_cascade() {
             let masked = remote.pipeline.attributing.values().flat_map(|call| call.asks.get(&request.request_id)).next().expect("ask");
             let masked_onsets = masked.planned.masked_onsets.clone();
             let masked_answer = (!masked_onsets.is_empty()).then(|| truth_answer(&clusters, &masked_onsets));
-            remote.pipeline.on_rescore_answer(&scored(request, truth_answer(&clusters, &[]), masked_answer));
+            remote.pipeline.on_rescore_answer(&scored(request, truth_answer(&clusters, &[]), masked_answer), &remote.engine);
         }
         remote.tick_at(settled_ms(&remote.config) + 1);
         let tiers_and_labels = |fixture: &Fixture| -> Vec<(Option<AttributionTier>, Option<u32>)> {

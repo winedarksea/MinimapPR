@@ -5,14 +5,15 @@ import com.minimappr.field.session.FieldSessionStatus
 import com.minimappr.field.ui.phoneName
 import com.minimappr.field.ui.theme.FieldStatusTone
 
-enum class LiveStatusDetailKind { CLOCKS, GEOMETRY, LAST_CALL }
+enum class LiveStatusDetailKind { TRANSPORT, CLOCKS, GEOMETRY, LAST_CALL }
 
 /** One row under the headline: clock health, layout freshness or the last call's result, each kept separate. */
 data class LiveStatusDetail(val kind: LiveStatusDetailKind, val text: String, val tone: FieldStatusTone)
 
 /**
- * Clock and layout rows once the picture has a partner; the last-call row
- * once a call exists. Empty solo and before the session's first picture.
+ * A transport row once the cloud relay refused the session for good; clock
+ * and layout rows once the picture has a partner; the last-call row once a
+ * call exists. Empty solo; only the transport row before the first picture.
  */
 internal fun liveStatusDetails(
     session: FieldSessionStatus?,
@@ -20,8 +21,14 @@ internal fun liveStatusDetails(
     statusConfiguration: LiveStatusConfiguration = LiveStatusConfiguration(),
 ): List<LiveStatusDetail> {
     if (solo) return emptyList()
-    val picture = session?.picture ?: return emptyList()
+    val transportDetail = if (session?.relaySessionCapReached == true) {
+        LiveStatusDetail(LiveStatusDetailKind.TRANSPORT, LiveUserFacingText.RELAY_SESSION_CAP_REACHED, FieldStatusTone.WARNING)
+    } else {
+        null
+    }
+    val picture = session?.picture ?: return listOfNotNull(transportDetail)
     return buildList {
+        if (transportDetail != null) add(transportDetail)
         if (picture.nodes.any { it.nodeId != picture.ownNodeId }) {
             add(picture.clockDetail(statusConfiguration))
             add(picture.geometryDetail(statusConfiguration))

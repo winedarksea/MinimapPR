@@ -156,11 +156,10 @@ pub struct ClassificationDuty {
 }
 
 /// `mic_only` nodes never classify; otherwise the window is on duty unless
-/// every run model the node holds is off duty. A node that declared no
-/// models is never in a clump, so it stays on duty.
+/// every run model the node holds is off duty. A node with no runnable model
+/// (none declared, or none of the session's) has nothing to run: off duty.
 pub fn classification_duty(mic_only: bool, runnable_duty_models: &[u16], off_duty_classifier_model_ids: Vec<u16>) -> ClassificationDuty {
-    let all_runnable_off_duty =
-        !runnable_duty_models.is_empty() && runnable_duty_models.iter().all(|model| off_duty_classifier_model_ids.contains(model));
+    let all_runnable_off_duty = runnable_duty_models.iter().all(|model| off_duty_classifier_model_ids.contains(model));
     ClassificationDuty { on_duty: !mic_only && !all_runnable_off_duty, off_duty_classifier_model_ids }
 }
 

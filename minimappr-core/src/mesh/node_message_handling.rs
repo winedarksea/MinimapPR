@@ -102,10 +102,14 @@ impl FieldNodeStateMachine {
             FieldMessage::HostAnnouncement(announcement) => {
                 let order = |node: NodeId| self.succession.iter().position(|n| *n == node).unwrap_or(usize::MAX);
                 let announcer_wins_tie = order(announcement.host_node_id) < order(self.link.host_node_id);
+                let host_term_before = self.link.host_term;
                 let outcome = self.link.on_announcement(&announcement, announcer_wins_tie, now_ms);
                 let mut actions = Vec::new();
                 if !outcome.accepted {
                     return actions;
+                }
+                if outcome.host_changed || self.link.host_term != host_term_before {
+                    self.drop_rota_for_host_change(device_sample_index_now);
                 }
                 if outcome.host_changed {
                     // Entries of the new host's term may be a same-term
@@ -134,6 +138,7 @@ impl FieldNodeStateMachine {
             FieldMessage::HostHandover(handover) if handover.to_node_id == self.node_id => {
                 self.counters.takeovers += 1;
                 self.link.adopt_self_as_host(self.node_id, handover.host_term, now_ms);
+                self.drop_rota_for_host_change(device_sample_index_now);
                 vec![NodeAction::BecomeHost { host_term: handover.host_term, reason: handover.reason }]
             }
             FieldMessage::EventLogAppend(append) => {

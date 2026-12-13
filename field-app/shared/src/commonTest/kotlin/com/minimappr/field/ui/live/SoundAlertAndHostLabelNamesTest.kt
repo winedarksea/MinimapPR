@@ -110,7 +110,13 @@ class SoundAlertAndHostLabelNamesTest {
         assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(drone(4u), intervalMs), "new call after the interval")
         val gunshot = NotificationSoundAlert(FieldReportableSoundCategory.GUNSHOT_EXPLOSION, "Gunshot", "N", 5u)
         assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(gunshot, intervalMs + 1), "intervals are per category")
-        policy.reset()
+        var cancelled = false
+        policy.stop { cancelled = true }
+        assertTrue(cancelled)
+        val postedAfterStop = mutableListOf<FieldSoundAlertPost>()
+        policy.decideAndPost(drone(6u), intervalMs * 3) { postedAfterStop += it }
+        assertTrue(postedAfterStop.isEmpty(), "a collector racing the stop posts nothing after the cancel")
+        policy.start()
         assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(drone(4u), intervalMs + 2), "a new session starts fresh")
     }
 

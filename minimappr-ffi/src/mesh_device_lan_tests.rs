@@ -183,3 +183,17 @@ fn a_relay_session_cap_leaves_a_lan_host_and_a_joiner_alone() {
     let joiner = device(JOINER_NODE_ID, FieldDeviceRole::Joiner, FieldSessionTransport::CloudRelay);
     assert!(joiner.report_relay_session_cap_reached(STEP_NS).is_empty());
 }
+
+#[test]
+fn a_repeated_link_up_is_not_a_new_link_and_sends_no_extra_hello() {
+    let joiner = device(JOINER_NODE_ID, FieldDeviceRole::Joiner, FieldSessionTransport::LocalNetwork);
+    joiner.set_transport_link_up(0, true);
+    assert!(sends_hello(&joiner.tick(STEP_NS)), "the first link-up says Hello");
+    // The shell reports link-up again (no drop in between): no fresh Hello.
+    joiner.set_transport_link_up(2 * STEP_NS, true);
+    assert!(!sends_hello(&joiner.tick(2 * STEP_NS)), "a repeated link-up keeps the Hello backoff");
+    // A real drop and return re-arms it.
+    joiner.set_transport_link_up(3 * STEP_NS, false);
+    joiner.set_transport_link_up(3 * STEP_NS, true);
+    assert!(sends_hello(&joiner.tick(3 * STEP_NS)), "down then up says Hello again");
+}

@@ -102,11 +102,19 @@ impl DeviceState {
         }
     }
 
-    /// Re-arms the joiner's Hello on every link-up (module notes).
+    /// Re-arms the joiner's Hello on a real down→up transition (module
+    /// notes). A repeated link-up from the shell is not a new link: it keeps
+    /// the Hello backoff rather than sending a Hello per call.
     pub(crate) fn note_transport_link(&mut self, link_up: bool) {
+        let came_up = link_up && !self.link_up;
         self.link_up = link_up;
-        self.last_hello_local_ns = None;
-        self.unanswered_hellos_since_link_up = (link_up && self.role == FieldDeviceRole::Joiner).then_some(0);
+        if !link_up {
+            self.last_hello_local_ns = None;
+            self.unanswered_hellos_since_link_up = None;
+        } else if came_up {
+            self.last_hello_local_ns = None;
+            self.unanswered_hellos_since_link_up = (self.role == FieldDeviceRole::Joiner).then_some(0);
+        }
     }
 
     /// Joiner: Hello (backing off) until answered on this link, and clock

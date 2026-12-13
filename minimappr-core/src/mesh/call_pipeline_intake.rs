@@ -213,13 +213,6 @@ impl CallPipeline {
             });
             return Vec::new();
         }
-        // Calls in a deferred solve still hold clips and a record, so they count.
-        if self.matcher_held_call_count() >= ctx.config.matcher.pending_call_capacity {
-            if let Some(dropped) = self.pending.pop_front() {
-                self.counters.calls_dropped_backpressure += 1;
-                self.completed.push(LocalizedCallRecord::abandoned(&dropped, now_ms, "dropped oldest pending call"));
-            }
-        }
         let band = detection.stage1_active_band.unwrap_or(FrequencyBandHz {
             low_hz: config.default_query_band_hz[0],
             high_hz: config.default_query_band_hz[1],
@@ -239,6 +232,17 @@ impl CallPipeline {
             held_for_clock_model: false,
             stage: PendingStage::AwaitingCapture { release_at_ms: now_ms + capture_wait_ms },
         };
+        // Calls in a deferred solve still hold clips and a record, so they
+        // count. The oldest pending call makes room; when solving calls hold
+        // the whole capacity, nothing pending can, so the new call is dropped.
+        if self.matcher_held_call_count() >= ctx.config.matcher.pending_call_capacity {
+            self.counters.calls_dropped_backpressure += 1;
+            let Some(dropped) = self.pending.pop_front() else {
+                self.completed.push(LocalizedCallRecord::abandoned(&call, now_ms, "dropped new call: solving calls hold the capacity"));
+                return Vec::new();
+            };
+            self.completed.push(LocalizedCallRecord::abandoned(&dropped, now_ms, "dropped oldest pending call"));
+        }
         let messages = if capture_wait_ms == 0 { self.start_readiness(&mut call, ctx, now_ms) } else { Vec::new() };
         self.pending.push_back(call);
         messages
@@ -283,7 +287,45 @@ mod agreement_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::super::clock_model_tests::{context, engine_after_one_round, node, pipeline_with_clips_in, RECEIVED_MS};
     use super::*;
+    use crate::mesh::call_solve::CallSolveExecution;
+    use crate::mesh::config::MeshConfig;
+    use crate::mesh::host_membership::SessionMembership;
+
+    #[test]
+    fn solving_calls_holding_the_capacity_drop_the_new_call_not_overrun_the_cap() {
+        let mut config = MeshConfig::default();
+        config.matcher.pending_call_capacity = 1;
+        let engine = engine_after_one_round(&config);
+        let membership = SessionMembership::default();
+        let ctx = context(&engine, &membership, &config);
+        let mut pipeline = pipeline_with_clips_in();
+        // The fixture call goes to a deferred solve: it holds the one slot, nothing is pending.
+        pipeline.tick_with_solver(&ctx, CallSolveExecution::Deferred, RECEIVED_MS + config.clip_fetch.clock_hold_maximum_wait_ms);
+        assert_eq!(pipeline.take_planned_solves().len(), 1);
+        assert!(pipeline.pending.is_empty());
+        let detection = DetectionEvent {
+            node_id: node(1),
+            local_sequence: 9,
+            window_first_device_sample_index: 0,
+            window_sample_count: 48_000,
+            classifier_model_id: 0,
+            species_scores: Vec::new(),
+            stage1_contrast_db: 6.0,
+            stage1_active_band: None,
+            anchor_onset_device_sample_index: None,
+            onset_device_sample_indices: None,
+        };
+        let span = CallClipSpan { call_onset_reference_s: None, centre_reference_s: 200.0, half_window_s: 0.8 };
+        let messages = pipeline.open_localizable_call(8, 1, 1, span, 0, Vec::new(), &detection, &ctx, RECEIVED_MS);
+        assert!(messages.is_empty());
+        assert_eq!(pipeline.matcher_held_call_count(), 1, "the cap holds");
+        assert_eq!(pipeline.counters.calls_dropped_backpressure, 1);
+        let dropped = pipeline.completed.last().expect("the new call is completed as dropped");
+        assert_eq!(dropped.call_id, 8);
+        assert!(dropped.failure.as_deref().is_some_and(|failure| failure.starts_with("dropped new call")));
+    }
 
     #[test]
     fn readiness_waits_only_for_a_clip_ending_after_the_opening_window() {

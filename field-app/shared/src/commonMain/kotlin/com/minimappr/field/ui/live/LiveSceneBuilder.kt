@@ -56,7 +56,7 @@ fun thisPhoneOnlyLiveScene(liveViewConfiguration: FieldLiveViewConfiguration, sc
     )
 }
 
-private fun FieldPictureEntity.soundKey(): LiveSoundKey = LiveSoundKey(species.firstOrNull()?.labelId)
+private fun FieldPictureEntity.soundKey(): LiveSoundKey = LiveSoundKey.of(species.firstOrNull()?.labelId, LiveShapeId.BirdEntity(birdEntityId))
 
 private fun LiveSceneInputs.shortLabel(labelId: UInt?): String =
     names.commonNameOrId(labelId).truncatedWithEllipsis(liveViewConfiguration.plotNewestBearingLabelMaximumCharacters)
@@ -96,7 +96,8 @@ private fun FieldSessionPicture.entityDirections(entities: List<FieldPictureEnti
             apex = fromPhone.position,
             measuredByNodeIds = listOf(fromPhone.nodeId),
             rayAnglesRad = listOf(transform.sceneAngleOfAzimuth(azimuth)),
-            sigmaRad = entity.bearingSigmaRad,
+            // Non-finite σ is unknown: "unclear", never formatted as a number.
+            sigmaRad = entity.bearingSigmaRad?.takeIf { it.isFinite() },
             isUnclear = isDirectionSigmaUnclear(entity.bearingSigmaRad, inputs.liveViewConfiguration),
             lastHeardAgeSeconds = ageSecondsOf(entity.lastHeardSessionTimeNs),
             ageRank = 0,
@@ -149,12 +150,12 @@ private fun FieldSessionPicture.mirroredPairDirection(bearing: FieldPictureCoupl
     }
     return LiveSceneDirection(
         shapeId = LiveShapeId.Call(bearing.callId),
-        soundKey = LiveSoundKey(bearing.labelId),
+        soundKey = LiveSoundKey.of(bearing.labelId, LiveShapeId.Call(bearing.callId)),
         label = if (rank == 0 && bearing.labelId != null) inputs.shortLabel(bearing.labelId) else null,
         apex = apex,
         measuredByNodeIds = listOf(bearing.nodeA, bearing.nodeB),
         rayAnglesRad = listOf(axisAngle + bearing.coneAngleRad, axisAngle - bearing.coneAngleRad),
-        sigmaRad = bearing.coneSigmaRad,
+        sigmaRad = bearing.coneSigmaRad.takeIf { it.isFinite() },
         isUnclear = isUnclear,
         lastHeardAgeSeconds = ageSecondsOf(bearing.callOnsetSessionTimeNs ?: bearing.centreSessionTimeNs),
         ageRank = rank,
@@ -185,7 +186,7 @@ private fun FieldSessionPicture.heardNearbyRings(
         .take(inputs.screenConfiguration.sceneMaximumHeardNearbyCount)
         .flatMapIndexed { rank, (call, placedNodeIds) ->
             placedNodeIds.map { nodeId ->
-                LiveSceneHeardNearby(LiveShapeId.Call(call.callId), LiveSoundKey(call.labelId), nodeId, ageSecondsOf(callTimesNs[call.callId]), rank)
+                LiveSceneHeardNearby(LiveShapeId.Call(call.callId), LiveSoundKey.of(call.labelId, LiveShapeId.Call(call.callId)), nodeId, ageSecondsOf(callTimesNs[call.callId]), rank)
             }
         }
 }

@@ -4,7 +4,7 @@
 
 use crate::mesh::clock_mapping::NodeClockMapping;
 use crate::mesh::config::{MeshConfig, DEVICE_SAMPLE_RATE_HZ};
-use crate::mesh::node_split_brain_tests::{phone, SilentAudio};
+use crate::mesh::node_split_brain_tests::{announcement, phone, SilentAudio};
 use crate::mesh::node_state_machine::{FieldNodeStateMachine, NodeAction, NodeInput};
 use crate::protocol::mesh_messages::{ClassificationClump, ClassificationRota};
 use crate::protocol::session_messages::IslandMembership;
@@ -125,4 +125,29 @@ fn a_model_that_failed_to_load_leaves_the_next_heartbeat() {
     phone_a.mark_classifier_model_unavailable(YAMNET);
     // Sent on the very next tick, not a heartbeat interval later.
     assert_eq!(heartbeat_models(phone_a.handle(10, sample_now(10), NodeInput::Tick, &SilentAudio)), Some(vec![BIRDNET]));
+}
+
+#[test]
+fn a_new_host_or_host_term_drops_the_old_hosts_rota() {
+    let off_duty_window = |node: &FieldNodeStateMachine| (0..40).map(|slot| slot * 1_500 + 750).any(|ms| !node.has_classification_duty(ms * SAMPLES_PER_MILLISECOND));
+    let receive = |node: &mut FieldNodeStateMachine, from: NodeId, message: FieldMessage| {
+        node.handle(0, 0, NodeInput::MessageReceived { from, message }, &SilentAudio);
+    };
+    // The same host re-announcing its term keeps the rota.
+    let mut same = node(PHONE_A, 0);
+    same.apply_logged_rota(rota(1, vec![PHONE_A, PHONE_B]), 0);
+    receive(&mut same, HOST, announcement(HOST, 0, 0));
+    assert!(same.rota.current().is_some());
+    // A successor (dead host's rota never withdrawn by it): dropped, full duty.
+    let mut successor = node(PHONE_A, 0);
+    successor.apply_logged_rota(rota(1, vec![PHONE_A, PHONE_B]), 0);
+    assert!(off_duty_window(&successor));
+    receive(&mut successor, PHONE_B, announcement(PHONE_B, 1, 0));
+    assert!(successor.rota.current().is_none());
+    assert!(!off_duty_window(&successor), "full duty until the new host deals");
+    // The same host in a new term (it restarted its dealer): dropped too.
+    let mut new_term = node(PHONE_A, 0);
+    new_term.apply_logged_rota(rota(1, vec![PHONE_A, PHONE_B]), 0);
+    receive(&mut new_term, HOST, announcement(HOST, 1, 0));
+    assert!(new_term.rota.current().is_none());
 }

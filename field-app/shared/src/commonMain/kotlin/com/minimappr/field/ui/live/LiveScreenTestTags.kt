@@ -38,7 +38,16 @@ object LiveScreenTestTags {
     const val GUNSHOT_EXPLOSION_LIST = "field-live-gunshots-explosions"
     const val INVITE_WIFI_ADDRESSES = "field-live-invite-wifi-addresses"
 
-    /** One species card by label id ("field-live-species-11173"; "field-live-species-unnamed" for a null label). */
-    fun speciesCard(soundKey: LiveSoundKey): String = "field-live-species-${soundKey.labelId ?: "unnamed"}"
-    fun unusualHere(soundKey: LiveSoundKey): String = "field-live-unusual-${soundKey.labelId ?: "unnamed"}"
+    /** One species card by label id ("field-live-species-11173"); an unidentified one by its shape ("field-live-species-unnamed-bird-7"). */
+    fun speciesCard(soundKey: LiveSoundKey): String = "field-live-species-${soundKeyTagSuffix(soundKey)}"
+    fun unusualHere(soundKey: LiveSoundKey): String = "field-live-unusual-${soundKeyTagSuffix(soundKey)}"
+
+    private fun soundKeyTagSuffix(soundKey: LiveSoundKey): String = when (soundKey) {
+        is LiveSoundKey.Species -> soundKey.labelId.toString()
+        is LiveSoundKey.Unidentified -> when (val shapeId = soundKey.shapeId) {
+            null -> "unnamed"
+            is LiveShapeId.BirdEntity -> "unnamed-bird-${shapeId.birdEntityId}"
+            is LiveShapeId.Call -> "unnamed-call-${shapeId.callId}"
+        }
+    }
 }

@@ -110,6 +110,12 @@ class KtorRelaySessionTransport(
                     link.onConnectRefused(refusal.httpStatusCode.toUShort(), refusal.responseBody, nowMilliseconds())
                 }
                 handleEvents(closedEvents)
+                // A lifetime cap latches the link: it never reconnects, so neither does this loop
+                // (each attempt would be a billed refused connect). The live-socket cap backs off below.
+                if (link.status().relaySessionCapReached) {
+                    diagnosticLog("relay session cap reached: not reconnecting")
+                    break
+                }
                 while (isActive && !link.reconnectDue(nowMilliseconds())) {
                     delay(configuration.reconnectDuePollIntervalMilliseconds)
                 }

@@ -16,8 +16,13 @@ const HOST: NodeId = NodeId(1);
 const SELF: NodeId = NodeId(2);
 const ANY_TRIGGER_SAMPLE: u64 = 48_000;
 
+/// BirdNET: a node with a runnable model, so duty is lost only to the latch.
+const BIRDNET_CLASSIFIER_MODEL_ID: u16 = 3;
+
 fn node() -> FieldNodeStateMachine {
-    FieldNodeStateMachine::new(SELF, phone(), SessionId([0; 16]), HOST, MeshConfig::default(), 0)
+    let mut node = FieldNodeStateMachine::new(SELF, phone(), SessionId([0; 16]), HOST, MeshConfig::default(), 0);
+    node.available_classifier_model_ids = vec![BIRDNET_CLASSIFIER_MODEL_ID];
+    node
 }
 
 fn feed(node: &mut FieldNodeStateMachine, now_ms: MeshMilliseconds, change: DeviceStatusChange) -> Vec<NodeAction> {

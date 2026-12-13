@@ -193,4 +193,13 @@ class LiveStatusModelTest {
         val alone = statusPicture(nodes = listOf(node(selfId, true, null)))
         assertEquals(emptyList(), details(alone).keys.toList(), "no clock or layout row before a partner joins")
     }
+
+    @Test
+    fun aReachedRelayCapIsATransportRowEvenBeforeAPicture() {
+        val capped = FieldSessionStatus(isHost = true, relaySessionCapReached = true)
+        val row = liveStatusDetails(capped, solo = false).single()
+        assertEquals(LiveStatusDetailKind.TRANSPORT, row.kind)
+        assertEquals(LiveUserFacingText.RELAY_SESSION_CAP_REACHED, row.text)
+        assertEquals(LiveStatusDetailKind.TRANSPORT, liveStatusDetails(capped.copy(picture = statusPicture()), solo = false).first().kind)
+    }
 }

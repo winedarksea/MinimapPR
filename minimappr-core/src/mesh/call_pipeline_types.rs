@@ -291,6 +291,8 @@ pub struct CallPipelineCounters {
     pub rescore_requests_sent: u64,
     pub rescore_answers_received: u64,
     pub rescore_answers_without_call: u64,
+    /// Answers from a node whose clock was re-mapped while the host waited (taken as failed).
+    pub rescore_answers_dropped_clock_remapped: u64,
     pub rescore_waits_expired: u64,
     pub rescores_refused_by_trust_guard: u64,
     /// Multi-source calls completed unnamed because `max_attributing_calls` were already waiting.

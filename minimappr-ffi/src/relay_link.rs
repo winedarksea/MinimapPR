@@ -43,6 +43,10 @@ struct RelayLinkState {
     tuning: FieldRelayLinkTuning,
     host_present: bool,
     reported_ready: bool,
+    /// Latched by a lifetime cap (typed connect refusal or capped frame):
+    /// such a cap never resets within a session, so every reconnect would
+    /// be a billed refused connect. Stops `reconnect_due` for good.
+    relay_session_cap_reached: bool,
     counters: RelayLinkCounters,
 }
 
@@ -162,6 +166,7 @@ impl RelayLinkState {
                 self.counters.frames_rejected_by_relay += 1;
                 events.push(FieldRelayLinkEvent::FrameRejectedByRelay { reason: rejection_reason_name(&reason) });
                 if matches!(reason, FrameRejectionReason::SessionMessageCapReached | FrameRejectionReason::SessionByteCapReached) {
+                    self.relay_session_cap_reached = true;
                     events.push(FieldRelayLinkEvent::RelaySessionCapReached);
                 }
             }
@@ -206,6 +211,7 @@ impl RelayLinkState {
             chunked_envelopes_abandoned_late: outbound.clips_abandoned_late,
             partial_envelopes_abandoned: self.session.abandoned_partial_clip_count(),
             frames_rejected_by_relay: self.counters.frames_rejected_by_relay,
+            relay_session_cap_reached: self.relay_session_cap_reached,
         }
     }
 }
@@ -243,6 +249,7 @@ impl FieldRelayLink {
             tuning,
             host_present: false,
             reported_ready: false,
+            relay_session_cap_reached: false,
             counters: RelayLinkCounters::default(),
         };
         Ok(Self { state: Mutex::new(state) })
@@ -320,9 +327,12 @@ impl FieldRelayLink {
         FieldRelayConnectParameters { peer_id: parameters.peer_id, resume_token: parameters.resume_token }
     }
 
-    /// While disconnected: true once the backoff delay has passed.
+    /// While disconnected: true once the backoff delay has passed. Never
+    /// after a lifetime cap (`status().relay_session_cap_reached`): the
+    /// shell stops reconnecting.
     pub fn reconnect_due(&self, now_ms: u64) -> bool {
-        self.lock().session.reconnect_due(now_ms)
+        let state = self.lock();
+        !state.relay_session_cap_reached && state.session.reconnect_due(now_ms)
     }
 
     /// The upgrade succeeded; the relay's welcome text frame follows.
@@ -339,8 +349,9 @@ impl FieldRelayLink {
 
     /// The relay answered the upgrade with an HTTP status and body instead
     /// of 101. Only a typed lifetime cap (`ConnectionRefusalBody`: messages,
-    /// peer bindings) reports `RelaySessionCapReached`; the live-socket cap
-    /// and any other refusal back off and reconnect as usual.
+    /// peer bindings) reports `RelaySessionCapReached` and latches the link
+    /// shut (no reconnect is ever due again); the live-socket cap and any
+    /// other refusal back off and reconnect as usual.
     pub fn on_connect_refused(&self, http_status_code: u16, response_body: String, now_ms: u64) -> Vec<FieldRelayLinkEvent> {
         let mut state = self.lock();
         state.session.on_socket_closed(now_ms);
@@ -348,6 +359,7 @@ impl FieldRelayLink {
         let lifetime_cap = http_status_code == CONNECTION_REFUSAL_HTTP_STATUS
             && ConnectionRefusalBody::parse_reason(&response_body).is_some_and(|reason| reason.is_lifetime_session_cap());
         if lifetime_cap {
+            state.relay_session_cap_reached = true;
             events.push(FieldRelayLinkEvent::RelaySessionCapReached);
         }
         events

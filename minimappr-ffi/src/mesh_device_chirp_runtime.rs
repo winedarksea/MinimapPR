@@ -55,3 +55,22 @@ impl ChirpRuntime {
         Ok(Self { config, chirp_playback_pcm, detector, geometry, localizer })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh_tuning::default_field_mesh_tuning;
+
+    /// The phone localizer is the phone-mesh one (pooled seed scoring and
+    /// all-pair envelope correlation), not the server's parity defaults.
+    #[test]
+    fn the_device_localizer_uses_the_phone_mesh_config() {
+        let tuning = default_field_mesh_tuning();
+        let runtime = ChirpRuntime::build(&tuning, "synthetic").expect("runtime");
+        let expected = OnsetClipLocalizerConfig::for_phone_mesh(runtime.config.island_sync.sound_speed_mps, runtime.config.scheduler.chirp_band_hz);
+        let onset = &runtime.localizer.config.onset;
+        assert!(onset.srp_pool_pair_curves_over_grid_cells);
+        assert!(onset.envelope_correlation_on_all_cross_node_pairs);
+        assert_eq!(onset.correlation_band_max_hz, expected.onset.correlation_band_max_hz, "correlates below the ranging chirps");
+    }
+}

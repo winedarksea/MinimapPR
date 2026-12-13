@@ -164,6 +164,10 @@ class KtorRelaySessionTransportTest {
         awaitCondition("the reconnect is refused with 429 and reported") { harness.hostListener.relaySessionCapReports.get() == 1 }
         assertTrue(host.transport.state.value.relaySessionCapReached)
         assertFalse(host.transport.state.value.socketWelcomed)
+        // The cap never resets: several backoff periods later there was still only the one refused connect.
+        kotlinx.coroutines.delay(LIFETIME_CAP_NO_RECONNECT_WAIT_MILLISECONDS)
+        assertEquals(1L, relay.connectsRefused.get(), "no reconnect after a lifetime cap")
+        assertTrue(host.transport.linkStatus().relaySessionCapReached)
     }
 
     @Test
@@ -203,5 +207,7 @@ class KtorRelaySessionTransportTest {
         /** Past the relay's 64 KiB frame cap, so it can only arrive chunked. */
         const val BULK_ENVELOPE_PAYLOAD_BYTES = 100_000
         const val CAPPED_SENDS = 3
+        /** Several of the link's initial reconnect backoffs (250 ms): a still-running loop would have retried. */
+        const val LIFETIME_CAP_NO_RECONNECT_WAIT_MILLISECONDS = 1_500L
     }
 }

@@ -32,6 +32,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
+/** A classifying phone declares its model (BirdNET), as the app does; no runnable model means off duty. */
+private val DECLARED_BIRDNET_MODEL_IDS = listOf<UShort>(3u)
+
 /**
  * Two FieldSessionControllers (host + joiner) over a REAL Ktor WebSocket on
  * 127.0.0.1, with synthetic audio rendered from the chirps each device asks
@@ -92,7 +95,7 @@ class KtorLoopbackSessionTest {
         }
         val server = KtorHostWebSocketServer(host.nodeId, host.sessionId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
         hostController = FieldSessionController(
-            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = true), tuning, configuration, server,
+            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = true).copy(availableClassifierModelIds = DECLARED_BIRDNET_MODEL_IDS), tuning, configuration, server,
             world.playbackPort(0), { phones[0].localNs(trueNowNs()) }, classificationSink = hostBridge,
         )
         phones[0].controller = hostController
@@ -100,7 +103,7 @@ class KtorLoopbackSessionTest {
         hostController.start(scope)
         val client = KtorJoinerWebSocketClient(loopbackAddress, server.boundPort, configuration, { createJvmWebSocketHttpClient(configuration) }, scope)
         joinerController = FieldSessionController(
-            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = true), tuning, configuration, client,
+            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = true).copy(availableClassifierModelIds = DECLARED_BIRDNET_MODEL_IDS), tuning, configuration, client,
             world.playbackPort(1), { phones[1].localNs(trueNowNs()) }, classificationSink = joinerBridge,
         )
         phones[1].controller = joinerController

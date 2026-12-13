@@ -76,6 +76,8 @@ class InProcessFakeRelayWorker(
     /** Sealed bodies starting with the unsealed LAN envelope version byte: must stay 0. */
     val sealedBodiesLookingUnsealed = AtomicLong()
     val framesRejected = AtomicLong()
+    /** Connects answered with a 429 refusal (either cap). */
+    val connectsRefused = AtomicLong()
     /** When true, `POST /v1/sessions/{name}/join-codes` answers 503 (a relay outage during "new code"). */
     val refuseJoinCodeIssue = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -113,6 +115,7 @@ class InProcessFakeRelayWorker(
                 refuseConnectsAsBusy.get() -> "session_connection_cap_reached"
                 else -> return@onCall
             }
+            connectsRefused.incrementAndGet()
             // `minimappr_relay_wire::ConnectionRefusalBody`, as the Worker answers.
             call.respondText(
                 """{"error":"${reason.replace('_', ' ')}","refusal_reason":"$reason"}""",
