@@ -5,6 +5,7 @@ import com.minimappr.field.classify.FieldEmbeddingHeadLabels
 import com.minimappr.field.classify.FieldHostLabelNameLogger
 import com.minimappr.field.classify.FieldSessionLabelNameLookup
 import com.minimappr.field.classify.FieldSpeciesNameLookup
+import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldPictureCallModelLabel
 import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionLabelName
@@ -12,7 +13,10 @@ import com.minimappr.field.ffi.sessionLabelId
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.FieldSessionStatus
+import com.minimappr.field.ui.FieldSoundAlertPolicy
+import com.minimappr.field.ui.FieldSoundAlertPost
 import com.minimappr.field.ui.FieldSoundNotificationChannel
+import com.minimappr.field.ui.NotificationSoundAlert
 import com.minimappr.field.ui.live.LiveTestPictures.SECOND_NS
 import com.minimappr.field.ui.live.LiveTestPictures.call
 import com.minimappr.field.ui.live.LiveTestPictures.partnerId
@@ -23,6 +27,7 @@ import com.minimappr.field.ui.notificationChannelFor
 import com.minimappr.field.ui.soundAlerts
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** Alerting notification channel per category, and label names a joiner reads from the host's log. */
@@ -91,5 +96,41 @@ class SoundAlertAndHostLabelNamesTest {
         val screen = joinerScreen(joinerPicture)
         assertEquals(listOf("Drone"), screen.droneCards.map { it.commonName })
         assertEquals(listOf("American Robin"), screen.birdCards.map { it.commonName })
+    }
+
+    @Test
+    fun aNewDroneCallSoundsAgainButNotMoreOftenThanTheConfiguredInterval() {
+        val intervalMs = 60_000L
+        val policy = FieldSoundAlertPolicy(intervalMs)
+        fun drone(callId: ULong, text: String = "NE") = NotificationSoundAlert(FieldReportableSoundCategory.DRONE, "Drone 0.9", text, callId)
+        assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(drone(2u), 0L))
+        assertEquals(FieldSoundAlertPost.NONE, policy.decide(drone(2u), 1_000L), "same event, same words")
+        assertEquals(FieldSoundAlertPost.SILENT_UPDATE, policy.decide(drone(2u, "E"), 2_000L), "words alone never sound")
+        assertEquals(FieldSoundAlertPost.SILENT_UPDATE, policy.decide(drone(3u), 30_000L), "new call inside the interval")
+        assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(drone(4u), intervalMs), "new call after the interval")
+        val gunshot = NotificationSoundAlert(FieldReportableSoundCategory.GUNSHOT_EXPLOSION, "Gunshot", "N", 5u)
+        assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(gunshot, intervalMs + 1), "intervals are per category")
+        policy.reset()
+        assertEquals(FieldSoundAlertPost.AUDIBLE, policy.decide(drone(4u), intervalMs + 2), "a new session starts fresh")
+    }
+
+    @Test
+    fun aRefusedLogIsRetriedAndOnlyTheHostLogs() {
+        var refuse = true
+        val logged = mutableListOf<List<FieldSessionLabelName>>()
+        val logger = FieldHostLabelNameLogger { names ->
+            if (refuse) throw FieldFfiException.InvalidArgument("the host has no session yet")
+            logged += names
+        }
+        logger.onPicture(robinThenDrone, hostNames)
+        assertTrue(logged.isEmpty())
+        refuse = false
+        logger.onPicture(robinThenDrone.copy(hostNodeId = partnerId), hostNames)
+        assertTrue(logged.isEmpty(), "a phone that is no longer host does not log")
+        logger.onPicture(robinThenDrone, hostNames)
+        assertEquals(listOf(listOf(robin, drone)), logged.map { batch -> batch.map { it.labelId } })
+
+        val failing = FieldHostLabelNameLogger { throw FieldFfiException.ProtocolFrame("bad frame") }
+        assertFailsWith<FieldFfiException.ProtocolFrame> { failing.onPicture(robinThenDrone, hostNames) }
     }
 }

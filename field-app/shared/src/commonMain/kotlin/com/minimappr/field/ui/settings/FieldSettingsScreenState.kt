@@ -100,6 +100,8 @@ data class FieldSettingsSoundCategoryRow(
 
 data class FieldSettingsModelMemberRow(
     val memberId: String,
+    /** The selected categories run this model (the saved chain's own switch is not consulted). */
+    val runsWithSelectedCategories: Boolean,
     val displayName: String,
     val minimumConfidence: Double,
     val thresholdRange: FieldSettingsSliderRange,

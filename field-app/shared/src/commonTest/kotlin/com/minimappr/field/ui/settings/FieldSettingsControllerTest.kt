@@ -58,6 +58,17 @@ class FieldSettingsControllerTest {
     }
 
     @Test
+    fun memberRowsShowWhatTheSelectedCategoriesRunNotTheSavedChainSwitches() = runTest(UnconfinedTestDispatcher()) {
+        // Saved chain runs the drone pair with BirdNET off; the selection is birds only.
+        val disagreeingChain = "birdnet||0|0.3;yamnet||1|0.25;drone_head|yamnet|1|0.5"
+        val harness = harness(FieldSettingsTestFixtures.settings(chain = disagreeingChain))
+        assertTrue(harness.member("birdnet").runsWithSelectedCategories)
+        assertFalse(harness.member("yamnet").runsWithSelectedCategories)
+        assertFalse(harness.member("drone_head").runsWithSelectedCategories)
+        assertEquals(0.3, harness.member("birdnet").minimumConfidence, "thresholds still come from the saved chain")
+    }
+
+    @Test
     fun switchingDroneOnSavesTheCategoryAndSwitchesItsModelsInTheChain() = runTest(UnconfinedTestDispatcher()) {
         val harness = harness()
         harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.DRONE, true))

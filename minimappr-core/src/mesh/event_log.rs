@@ -51,6 +51,8 @@ pub struct SessionEventLog {
     entries: Vec<EventLogEntry>,
     logged_detection_keys: BTreeSet<DetectionKey>,
     /// Label ids already named (kind 37): each is logged once per session.
+    /// Only the host log keeps this set and the host log is never truncated;
+    /// a mirror's truncation is followed by `from_mirror`, which rebuilds it.
     logged_label_name_ids: BTreeSet<u32>,
     /// Entries up to this sequence were already broadcast.
     broadcast_sequence: u64,
@@ -288,6 +290,23 @@ mod tests {
         assert_eq!(logged.common_name, "American Robin");
         let mut successor = SessionEventLog::from_mirror(log.entries());
         assert!(!successor.append_label_name_if_new(2, &robin("Robin")));
+    }
+
+    #[test]
+    fn a_name_in_a_discarded_tail_can_be_logged_again_by_the_successor() {
+        let name = SessionLabelName { label_id: 811, common_name: "Robin".into(), scientific_name: "Turdus".into(), group: "Aves".into() };
+        let mut log = SessionEventLog::default();
+        log.append_detection_if_new(1, &detection(1, 1));
+        log.append_label_name_if_new(2, &name);
+        let mut mirror = MirroredEventLog::default();
+        mirror.apply(&append_of(&log, 0));
+        assert_eq!(mirror.truncate_from_term(2).len(), 1, "the name's entry is discarded");
+        let mut successor = SessionEventLog::from_mirror(mirror.entries());
+        assert!(successor.append_label_name_if_new(3, &name), "the rebuilt set matches the truncated log");
+        let mut again = MirroredEventLog::default();
+        again.apply(&append_of(&log, 0));
+        again.truncate_to(1);
+        assert!(SessionEventLog::from_mirror(again.entries()).append_label_name_if_new(3, &name));
     }
 
     #[test]

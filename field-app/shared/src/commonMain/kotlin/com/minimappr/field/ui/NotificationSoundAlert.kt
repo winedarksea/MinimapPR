@@ -24,6 +24,8 @@ data class NotificationSoundAlert(
     val category: FieldReportableSoundCategory,
     val title: String,
     val text: String,
+    /** The newest call of the category: a different id is a new event. */
+    val newestCallId: ULong?,
 )
 
 /**
@@ -45,6 +47,39 @@ fun FieldSessionPicture.soundAlerts(
             category = category,
             title = row.commonName + (score?.let { " $it" } ?: ""),
             text = row.shortBearingText ?: "heard by ${row.heardBy.joinToString()}",
+            // Calls are oldest first, so the last one with this label is its newest.
+            newestCallId = calls.lastOrNull { it.labelId == row.labelId }?.callId,
         )
     }
     .distinctBy { it.category }
+
+/** What to do with one alert: nothing (same event, same words), update quietly, or sound. */
+enum class FieldSoundAlertPost { NONE, SILENT_UPDATE, AUDIBLE }
+
+/**
+ * Per category: a new event (newer call) sounds unless the category
+ * sounded less than [minimumAudibleIntervalMilliseconds] ago, in which case
+ * it updates the notification silently; changed words alone update
+ * silently. [reset] when the session stops (its notifications are cancelled).
+ */
+class FieldSoundAlertPolicy(private val minimumAudibleIntervalMilliseconds: Long) {
+    private val postedByCategory = mutableMapOf<FieldReportableSoundCategory, NotificationSoundAlert>()
+    private val lastAudibleAtMillisecondsByCategory = mutableMapOf<FieldReportableSoundCategory, Long>()
+
+    fun decide(alert: NotificationSoundAlert, nowMilliseconds: Long): FieldSoundAlertPost {
+        val posted = postedByCategory[alert.category]
+        if (posted == alert) return FieldSoundAlertPost.NONE
+        postedByCategory[alert.category] = alert
+        val newEvent = posted == null || posted.newestCallId != alert.newestCallId
+        val lastAudible = lastAudibleAtMillisecondsByCategory[alert.category]
+        val quietLongEnough = lastAudible == null || nowMilliseconds - lastAudible >= minimumAudibleIntervalMilliseconds
+        if (!newEvent || !quietLongEnough) return FieldSoundAlertPost.SILENT_UPDATE
+        lastAudibleAtMillisecondsByCategory[alert.category] = nowMilliseconds
+        return FieldSoundAlertPost.AUDIBLE
+    }
+
+    fun reset() {
+        postedByCategory.clear()
+        lastAudibleAtMillisecondsByCategory.clear()
+    }
+}

@@ -1,5 +1,6 @@
 package com.minimappr.field.classify
 
+import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldSessionLabelName
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.node.FieldServiceStatus
@@ -37,7 +38,23 @@ class FieldHostLoggedLabelNameLookup(
 }
 
 fun FieldSpeciesNameLookup.withHostLoggedNames(hostLoggedNames: List<FieldSessionLabelName>): FieldSpeciesNameLookup =
-    if (hostLoggedNames.isEmpty()) this else FieldHostLoggedLabelNameLookup(this, hostLoggedNames)
+    if (hostLoggedNames.isEmpty()) this else HostLoggedLookupMemo.lookupFor(this, hostLoggedNames)
+
+/**
+ * The picture is rebuilt every poll while its names rarely change: the
+ * last lookup is reused while the own lookup and the name list are equal,
+ * so Live and the notification do not rebuild the map per emission.
+ */
+private object HostLoggedLookupMemo {
+    @kotlin.concurrent.Volatile
+    private var last: Triple<FieldSpeciesNameLookup, List<FieldSessionLabelName>, FieldHostLoggedLabelNameLookup>? = null
+
+    fun lookupFor(ownNames: FieldSpeciesNameLookup, hostLoggedNames: List<FieldSessionLabelName>): FieldHostLoggedLabelNameLookup {
+        val cached = last
+        if (cached != null && cached.first === ownNames && cached.second == hostLoggedNames) return cached.third
+        return FieldHostLoggedLabelNameLookup(ownNames, hostLoggedNames).also { last = Triple(ownNames, hostLoggedNames, it) }
+    }
+}
 
 /** What Live and the notification name labels with: this phone's files, then the host's logged names. */
 fun FieldServiceStatus.sessionSpeciesNames(): FieldSpeciesNameLookup =
@@ -66,14 +83,23 @@ fun FieldSessionPicture.labelNamesToLog(ownNames: FieldSpeciesNameLookup, alread
  * label at most once per run through [logNames]
  * (`FieldMeshDevice.logSessionLabelNames`). A label this phone cannot name
  * is retried on later pictures, so names loaded late still get logged.
+ * Pictures in which this phone is not the host are skipped. The core
+ * refuses (InvalidArgument) while it has no host session, e.g. before it
+ * opens or after stepping down: those names stay unlogged and the next
+ * picture retries; any other failure propagates.
  */
 class FieldHostLabelNameLogger(private val logNames: (List<FieldSessionLabelName>) -> Unit) {
     private val offeredLabelIds = mutableSetOf<UInt>()
 
     fun onPicture(picture: FieldSessionPicture, ownNames: FieldSpeciesNameLookup) {
+        if (picture.hostNodeId != picture.ownNodeId) return
         val names = picture.labelNamesToLog(ownNames, offeredLabelIds)
         if (names.isEmpty()) return
-        logNames(names)
+        try {
+            logNames(names)
+        } catch (refused: FieldFfiException.InvalidArgument) {
+            return
+        }
         names.mapTo(offeredLabelIds) { it.labelId }
     }
 }

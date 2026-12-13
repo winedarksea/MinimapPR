@@ -39,6 +39,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,6 +120,8 @@ class AndroidFieldSessionRunner(
     private var browser: AndroidNsdHostBrowser? = null
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var classifierBridge: FieldSessionClassifierBridge? = null
+    /** Owned here, not by the service scope: cancelled in [stop] before the device closes. */
+    private var labelNameLoggingJob: Job? = null
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
     private var locationAndRegion: AndroidSessionLocationAndRegion? = null
     private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
@@ -246,9 +249,10 @@ class AndroidFieldSessionRunner(
         bridge?.start()
         mutableController.value = sessionController
         sessionController.start(scope)
-        // Joiners without a model's label file read these names from the log.
+        // Joiners without a model's label file read these names from the log. Only a launched host
+        // logs: a joiner that takes over as host does not (host takeover is out of scope this round).
         if (parameters.role == SessionLaunchRole.HOST) {
-            scope.launchHostLabelNameLogging(sessionController.status.map { it.picture }, mutableSpeciesNames) { names ->
+            labelNameLoggingJob = scope.launchHostLabelNameLogging(sessionController.status.map { it.picture }, mutableSpeciesNames) { names ->
                 sessionController.device.logSessionLabelNames(names)
             }
         }
@@ -331,6 +335,8 @@ class AndroidFieldSessionRunner(
 
     /** Idempotent. Audio first (playback outcomes still reach the device), then device, transport and files. */
     fun stop() {
+        labelNameLoggingJob?.cancel()
+        labelNameLoggingJob = null
         browser?.stop()
         browser = null
         advertiser?.unregister()

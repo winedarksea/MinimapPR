@@ -29,6 +29,8 @@ import com.minimappr.field.session.entry.SessionEntryPermission
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.entry.toSessionEntryDumpsysLine
 import com.minimappr.field.classify.sessionSpeciesNames
+import com.minimappr.field.ui.FieldSoundAlertPolicy
+import com.minimappr.field.ui.FieldSoundAlertPost
 import com.minimappr.field.ui.notificationSpecies
 import com.minimappr.field.ui.soundAlerts
 import com.minimappr.field.ui.rendersSameAs
@@ -203,7 +205,15 @@ class FieldCaptureForegroundService : Service() {
                 session?.picture?.soundAlerts(status.sessionSpeciesNames(), categories, appConfiguration.liveView).orEmpty()
             }
             .distinctUntilChanged()
-            .collect { alerts -> alerts.forEach { FieldCaptureNotification.postSoundAlert(this, it) } }
+            .collect { alerts ->
+                for (alert in alerts) {
+                    when (soundAlertPolicy.decide(alert, System.currentTimeMillis())) {
+                        FieldSoundAlertPost.NONE -> Unit
+                        FieldSoundAlertPost.SILENT_UPDATE -> FieldCaptureNotification.postSoundAlert(this, alert, audible = false)
+                        FieldSoundAlertPost.AUDIBLE -> FieldCaptureNotification.postSoundAlert(this, alert, audible = true)
+                    }
+                }
+            }
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO checked in onStartCommand
@@ -237,12 +247,18 @@ class FieldCaptureForegroundService : Service() {
         wifiLocks.clear()
     }
 
+    private val soundAlertPolicy by lazy {
+        FieldSoundAlertPolicy(appConfiguration.liveView.soundAlertMinimumAudibleIntervalSeconds * MILLISECONDS_PER_SECOND)
+    }
+
     private fun stopActiveRun() {
         // Order: the run stops audio before its device / files close.
         activeRun?.stop()
         activeRun = null
         serviceScope?.cancel()
         serviceScope = null
+        FieldCaptureNotification.cancelSoundAlerts(this)
+        soundAlertPolicy.reset()
         releaseLocks()
     }
 

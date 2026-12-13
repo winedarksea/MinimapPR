@@ -51,11 +51,11 @@ internal object FieldCaptureNotification {
     }
 
     /**
-     * One notification per alerting category, updated in place: the first
-     * post alerts, later calls only refresh the text (setOnlyAlertOnce), so
-     * a hovering drone does not buzz every window.
+     * One notification per alerting category, updated in place. [audible]
+     * comes from `FieldSoundAlertPolicy`: a new event sounds, rate-limited
+     * per category; other updates only refresh the text.
      */
-    fun postSoundAlert(context: Context, alert: NotificationSoundAlert) {
+    fun postSoundAlert(context: Context, alert: NotificationSoundAlert, audible: Boolean) {
         check(notificationChannelFor(alert.category) == FieldSoundNotificationChannel.SOUND_ALERT) { "${alert.category} does not alert" }
         val openAppIntent = PendingIntent.getActivity(context, OPEN_APP_REQUEST_CODE, Intent(context, FieldMainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, SOUND_ALERT_NOTIFICATION_CHANNEL_ID)
@@ -64,11 +64,18 @@ internal object FieldCaptureNotification {
             .setContentText(alert.text)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setOnlyAlertOnce(true)
+            .setSilent(!audible)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
             .build()
         context.getSystemService(NotificationManager::class.java).notify(soundAlertNotificationId(alert.category), notification)
+    }
+
+    /** The session stopped: its drone / gunshot alerts no longer describe anything live. */
+    fun cancelSoundAlerts(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(DRONE_ALERT_NOTIFICATION_ID)
+        manager.cancel(GUNSHOT_EXPLOSION_ALERT_NOTIFICATION_ID)
     }
 
     private fun soundAlertNotificationId(category: FieldReportableSoundCategory): Int = when (category) {

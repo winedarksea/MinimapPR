@@ -64,7 +64,10 @@ private fun SoundCategoryCard(category: FieldSettingsSoundCategoryRow, onIntent:
 @Composable
 private fun ModelMemberDetails(member: FieldSettingsModelMemberRow, onIntent: (FieldSettingsIntent) -> Unit) {
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.modelMember(member.memberId)), verticalArrangement = Arrangement.spacedBy(FieldSpacing.extraSmall)) {
-        Text(member.displayName, style = MaterialTheme.typography.titleSmall)
+        Text(
+            member.displayName + " · " + if (member.runsWithSelectedCategories) FieldSettingsUserFacingText.MODEL_RUNS else FieldSettingsUserFacingText.MODEL_DOES_NOT_RUN,
+            style = MaterialTheme.typography.titleSmall,
+        )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
             FieldStatusChip(member.stateLabel.text, member.stateLabel.tone, testTag = FieldSettingsTestTags.modelMemberState(member.memberId))
             member.sizeText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

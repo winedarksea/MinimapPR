@@ -50,6 +50,8 @@ object FieldSettingsUserFacingText {
         "Experimental: gunshots, explosions, fireworks and sirens, not yet tested on recordings. Alerts when heard."
     fun soundsAndModelsOnThisPhone(totalBytesText: String) = "The models these need download once. On this phone: $totalBytesText"
     const val CONFIDENCE_THRESHOLD = "Confidence threshold"
+    const val MODEL_RUNS = "Runs"
+    const val MODEL_DOES_NOT_RUN = "Off"
     const val DOWNLOAD = "Download"
     const val CANCEL_DOWNLOAD = "Cancel"
     const val DELETE_DOWNLOAD = "Delete download"

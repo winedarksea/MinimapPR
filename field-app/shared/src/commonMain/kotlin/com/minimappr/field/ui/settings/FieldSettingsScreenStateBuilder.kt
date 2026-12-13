@@ -97,6 +97,8 @@ class FieldSettingsScreenStateBuilder(
         }
         val selected = if (readOnly) hostValues?.reportableSoundCategories.orEmpty() else inputs.settings.session.reportableSoundCategories
         val modelStatesById = inputs.modelMembers.associateBy { it.memberId }
+        // What runs is decided by the selected categories, not the chain's own switches (launch does the same).
+        val runningModelIds = classifierModelIdsForSoundCategories(selected).toSet()
         // While waiting for the host nothing is listed: this phone's own selection would not apply.
         val categories = if (waitingForHost) emptyList() else FieldReportableSoundCategory.entries.map { category ->
             val neededModelIds = classifierModelIdsForSoundCategories(listOf(category)).toSet()
@@ -109,7 +111,7 @@ class FieldSettingsScreenStateBuilder(
                 switchEditable = !readOnly,
                 members = chainMembers
                     .filter { it.classifierModelId in neededModelIds }
-                    .map { memberRow(it, modelStatesById[it.memberId], readOnly, inputs.local) },
+                    .map { memberRow(it, modelStatesById[it.memberId], readOnly, inputs.local, runs = it.classifierModelId in runningModelIds) },
             )
         }
         return FieldSettingsSoundCategoriesSectionState(
@@ -128,8 +130,10 @@ class FieldSettingsScreenStateBuilder(
         modelState: FieldChainMemberModelState?,
         readOnly: Boolean,
         local: FieldSettingsLocalUiState,
+        runs: Boolean,
     ) = FieldSettingsModelMemberRow(
         memberId = member.memberId,
+        runsWithSelectedCategories = runs,
         displayName = modelState?.manifest?.displayName ?: member.memberId,
         minimumConfidence = member.minimumConfidence,
         thresholdRange = thresholdRange,
