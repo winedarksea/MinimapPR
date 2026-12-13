@@ -132,7 +132,9 @@ def create_clip_kind_routed_classifier(
     }
     for clip_kind, context_name in ROUTING_CONTEXT_BY_CLIP_KIND.items():
         if clip_kind not in routed_contexts:
-            logger.info(
+            # Warning, not info: a routing file written before the context
+            # existed drops it silently (e.g. no fast continuous-clip label).
+            logger.warning(
                 "Classifier routing has no %r context; %s clips use %r.",
                 context_name,
                 clip_kind.value,

@@ -59,13 +59,15 @@ class StubEmbeddingHead(EmbeddingClassifier):
 # ---------------------------------------------------------------- routing
 
 
-def test_default_routing_matches_shipped_json() -> None:
-    shipped = load_routing_file(Path("data/classifier_routing.json"))
-    default = default_routing()
-    assert set(shipped.classifiers) == set(default.classifiers)
-    assert set(shipped.contexts) == set(default.contexts)
-    assert [c.chain_id for c in shipped.chains] == [c.chain_id for c in default.chains]
-    assert [t.trigger_id for t in shipped.triggers] == [t.trigger_id for t in default.triggers]
+def test_default_routing_round_trips_through_the_file_format(tmp_path: Path) -> None:
+    # data/classifier_routing.json is git-ignored operator state, not a shipped
+    # mirror, so the check is that the file format can express every default.
+    from minimappr.classifiers.routing import routing_to_dict
+
+    default_document = routing_to_dict(default_routing())
+    path = tmp_path / "routing.json"
+    path.write_text(json.dumps(default_document), encoding="utf-8")
+    assert routing_to_dict(load_routing_file(path)) == default_document
 
 
 def test_missing_file_yields_defaults(tmp_path: Path) -> None:

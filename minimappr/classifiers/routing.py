@@ -10,8 +10,9 @@ member's output — audio or in-memory embedding frames), and declares
 *triggers* (side-effect hooks like speech capture, evaluated at the async
 layer, never inside classifiers).
 
-Code defaults here are authoritative; ``data/classifier_routing.json`` is a
-shipped mirror an operator may edit. Settings kill switches
+Code defaults here are authoritative. ``data/classifier_routing.json`` is
+git-ignored operator state (absent means code defaults); a stale copy keeps
+its old contexts and silently misses ones added later. Settings kill switches
 (``birdnet_enabled`` etc.) strip members/chains/triggers after load.
 """
 
@@ -138,7 +139,7 @@ class RoutingConfig:
 
 
 def default_routing() -> RoutingConfig:
-    """Authoritative code defaults (mirrored by data/classifier_routing.json)."""
+    """Authoritative code defaults, used whenever the routing file is absent."""
     return RoutingConfig(
         version=1,
         classifiers={

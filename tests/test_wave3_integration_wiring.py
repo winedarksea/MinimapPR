@@ -157,7 +157,7 @@ async def test_localized_classification_runs_under_the_product_clip_kind(tmp_pat
         await storage.close()
 
 
-def test_the_runtime_classifier_routes_by_clip_kind(monkeypatch) -> None:
+def test_the_runtime_classifier_routes_by_clip_kind(monkeypatch, tmp_path: Path) -> None:
     from minimappr import main
 
     built: list[str] = []
@@ -167,7 +167,10 @@ def test_the_runtime_classifier_routes_by_clip_kind(monkeypatch) -> None:
         return {context: HeuristicClassifier() for context in contexts}
 
     monkeypatch.setattr("minimappr.classifiers.factory.create_context_classifiers", fake_create)
-    classifier = main._build_runtime_classifier(Settings())
+    # An absent routing file means code defaults; Settings() alone would read a
+    # checkout's git-ignored data/classifier_routing.json.
+    absent_routing_path = tmp_path / "absent_classifier_routing.json"
+    classifier = main._build_runtime_classifier(Settings(classifier_routing_config_path=absent_routing_path))
     assert isinstance(classifier, ClipKindRoutedClassifier)
     assert built == ["localized_render", "continuous_clip"]
 
