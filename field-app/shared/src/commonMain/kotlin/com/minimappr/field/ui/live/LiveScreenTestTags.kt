@@ -35,6 +35,7 @@ object LiveScreenTestTags {
 
     const val SETTINGS = "field-live-settings"
     const val DRONE_LIST = "field-live-drones"
+    const val GUNSHOT_EXPLOSION_LIST = "field-live-gunshots-explosions"
     const val INVITE_WIFI_ADDRESSES = "field-live-invite-wifi-addresses"
 
     /** One species card by label id ("field-live-species-11173"; "field-live-species-unnamed" for a null label). */

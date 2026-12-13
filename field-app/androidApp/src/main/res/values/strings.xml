@@ -6,4 +6,6 @@
     <string name="field_capture_notification_title">Field Mode is listening</string>
     <string name="field_capture_notification_text">Audio stays on this phone until a clip is requested</string>
     <string name="field_capture_notification_stop_action">Stop</string>
+    <string name="field_sound_alert_channel_name">Drones and gunshots</string>
+    <string name="field_sound_alert_channel_description">Alerts when the session hears a drone, a gunshot or an explosion</string>
 </resources>

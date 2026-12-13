@@ -18,8 +18,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.DiscoveredFieldHost
+import com.minimappr.field.session.chainJsonForSoundCategories
 import com.minimappr.field.session.entry.SessionEntryRequest
 import com.minimappr.field.ui.FieldAppActions
 import com.minimappr.field.ui.FieldAppServices
@@ -126,7 +128,17 @@ private fun FieldStartDestination(
     val settings by services.settingsStore.settings.collectAsState()
     val modelMembers by services.modelStore.members.collectAsState()
     val chainJson = settings.session.classifierChainJson
-    val chain = remember(chainJson, services.classifierChainEditor) { services.classifierChainEditor.parseMembers(chainJson) }
+    val categories = settings.session.reportableSoundCategories
+    // The members the selected categories run, as the launch will (an older saved chain may have them off).
+    val chain = remember(chainJson, categories, services.classifierChainEditor) {
+        // An unreadable chain cannot be edited: parsing it as saved reports it as unreadable.
+        val runningChainJson = try {
+            chainJsonForSoundCategories(chainJson, categories)
+        } catch (unreadable: FieldFfiException) {
+            chainJson
+        }
+        services.classifierChainEditor.parseMembers(runningChainJson)
+    }
     StartScreen(
         banner = selectStartBanner(chain, modelMembers, configuration),
         callbacks = StartScreenCallbacks(

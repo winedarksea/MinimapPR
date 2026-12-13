@@ -6,6 +6,11 @@ import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.ScoredSpecies
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.session.SessionLaunchParameters
+import com.minimappr.field.settings.DEFAULT_REPORTABLE_SOUND_CATEGORIES
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,10 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 /**
  * "Listen solo": a one-phone host with no transport and no speaker (the
@@ -46,7 +47,7 @@ class SoloListeningSessionTest {
             controller.reportClassification(window, species)
         }
         controller = FieldSessionController(
-            identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canEmitChirps = false, canClassify = true),
+            identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canEmitChirps = false, canClassify = true),
             tuning, FieldSessionConfiguration(), transport = null, playback = null, monotonicNanoTime = { phone.localNs(trueNowNs()) },
             classificationSink = bridge,
         )

@@ -45,5 +45,6 @@ fun sessionLaunchParametersFromSettings(
         displayName = settings.device.phoneName,
         captureSourceWireName = settings.device.captureSourceWireName,
         classifierChainJson = settings.session.classifierChainJson,
+        reportableSoundCategories = settings.session.reportableSoundCategories,
     )
 }

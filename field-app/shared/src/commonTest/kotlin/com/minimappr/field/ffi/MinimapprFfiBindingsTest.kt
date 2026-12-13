@@ -3,6 +3,7 @@ package com.minimappr.field.ffi
 import com.minimappr.field.capture.pcm16LittleEndianToShortArray
 import com.minimappr.field.capture.toPcm16LittleEndianBytes
 import com.minimappr.field.session.FieldSessionIdentity
+import com.minimappr.field.settings.DEFAULT_REPORTABLE_SOUND_CATEGORIES
 import com.minimappr.field.testsupport.deterministicNoise
 import kotlin.math.PI
 import kotlin.math.abs
@@ -92,18 +93,18 @@ class MinimapprFfiBindingsTest {
     fun invalidDeviceSetupsAreTypedErrorsNotAllocations() {
         val host = FieldSessionIdentity.newHost()
         assertFailsWith<FieldFfiException.InvalidArgument> {
-            FieldMeshDevice(host.deviceSetup("jvm-test", "0", rollingBufferSeconds = 0), defaultFieldMeshTuning(), 0L)
+            FieldMeshDevice(host.deviceSetup("jvm-test", "0", rollingBufferSeconds = 0, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES), defaultFieldMeshTuning(), 0L)
         }
         val hostWithoutSession = host.copy(sessionId = ByteArray(16))
         assertFailsWith<FieldFfiException.InvalidArgument> {
-            FieldMeshDevice(hostWithoutSession.deviceSetup("jvm-test", "0", rollingBufferSeconds = 2), defaultFieldMeshTuning(), 0L)
+            FieldMeshDevice(hostWithoutSession.deviceSetup("jvm-test", "0", rollingBufferSeconds = 2, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES), defaultFieldMeshTuning(), 0L)
         }
     }
 
     @Test
     fun aJoinerSendsAHelloOnceItsLinkComesUp() {
         val joiner = FieldSessionIdentity.newJoiner(null)
-        FieldMeshDevice(joiner.deviceSetup("jvm-test", "0", rollingBufferSeconds = 2), defaultFieldMeshTuning(), 0L).use { device ->
+        FieldMeshDevice(joiner.deviceSetup("jvm-test", "0", rollingBufferSeconds = 2, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES), defaultFieldMeshTuning(), 0L).use { device ->
             assertTrue(device.tick(1_000_000L).none { it is FieldDeviceAction.SendEnvelope }, "no link, no Hello")
             device.setTransportLinkUp(2_000_000L, true)
             val hello = device.tick(3_000_000L).filterIsInstance<FieldDeviceAction.SendEnvelope>().single()

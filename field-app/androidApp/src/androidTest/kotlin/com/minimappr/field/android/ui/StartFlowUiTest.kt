@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.minimappr.field.ffi.parseFieldPhoneClassifierChain
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.models.FieldModelMemberIds
 import com.minimappr.field.node.FieldServiceStatus
 import com.minimappr.field.session.entry.DiscoveredSession
@@ -105,7 +106,7 @@ class StartFlowUiTest {
     }
 
     @Test
-    fun droneDetectionSwitchWritesBothChainMembers() {
+    fun droneCategorySwitchWritesBothChainMembers() {
         val coordinator = FakeSessionEntryCoordinator()
         val (services, settingsStore) = fieldAppUiTestServices(coordinator)
         showApp(services)
@@ -116,12 +117,12 @@ class StartFlowUiTest {
 
         composeRule.onNodeWithTag(StartFlowTestTags.START_SETTINGS).performClick()
         composeRule.onNodeWithTag(FieldSettingsTestTags.SCREEN).assertIsDisplayed()
-        composeRule.onNodeWithTag(FieldSettingsTestTags.modelGroupSwitch(FieldModelMemberIds.YAMNET)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(FieldSettingsTestTags.soundCategorySwitch(FieldReportableSoundCategory.DRONE)).performScrollTo().performClick()
 
         composeRule.waitUntil(settleTimeoutMilliseconds) { FieldModelMemberIds.DRONE_HEAD in enabledMemberIds() }
         assertEquals(setOf(FieldModelMemberIds.BIRDNET, FieldModelMemberIds.YAMNET, FieldModelMemberIds.DRONE_HEAD), enabledMemberIds())
 
-        composeRule.onNodeWithTag(FieldSettingsTestTags.modelGroupSwitch(FieldModelMemberIds.YAMNET)).performScrollTo().performClick()
+        composeRule.onNodeWithTag(FieldSettingsTestTags.soundCategorySwitch(FieldReportableSoundCategory.DRONE)).performScrollTo().performClick()
         composeRule.waitUntil(settleTimeoutMilliseconds) { enabledMemberIds() == setOf(FieldModelMemberIds.BIRDNET) }
     }
 

@@ -29,6 +29,8 @@ data class ClassifierChainMemberSummary(
     val switchedOn: Boolean,
     val enabled: Boolean,
     val minimumConfidence: Double,
+    /** Wire model id (3 BirdNET, 4 YAMNet, 5 drone head): how a sound category finds the members it needs. */
+    val classifierModelId: UShort,
 )
 
 sealed interface ClassifierChainParseResult {

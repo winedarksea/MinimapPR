@@ -2,6 +2,7 @@ package com.minimappr.field.settings
 
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldStereoChannel
 import com.minimappr.field.location.FieldStoredLocationFix
 
@@ -30,6 +31,12 @@ data class FieldSessionPreferences(
     val airTemperatureC: Double,
     /** Shared classifier-chain schema JSON; the default comes from [FieldClassifierChainDefaults]. */
     val classifierChainJson: String,
+    /**
+     * What the session reports, in [orderedSoundCategories] order; never
+     * empty. Which chain members run follows from it at launch
+     * (`effectiveClassifierChainJson`); the chain JSON keeps thresholds.
+     */
+    val reportableSoundCategories: List<FieldReportableSoundCategory>,
 )
 
 /** Per-phone values: never sent to other phones as settings. */

@@ -1,5 +1,7 @@
 package com.minimappr.field.ui.settings
 
+import com.minimappr.field.ffi.FieldReportableSoundCategory
+import com.minimappr.field.ffi.classifierModelIdsForSoundCategories
 import com.minimappr.field.models.FieldChainMemberModelState
 import com.minimappr.field.models.FieldModelFileState
 import com.minimappr.field.models.FieldModelMemberIds
@@ -45,7 +47,7 @@ class FieldSettingsScreenStateBuilder(
         val hostControlled = inputs.authority is FieldSettingsSessionAuthority.Host
         return FieldSettingsScreenState(
             phone = phoneSection(inputs),
-            models = modelsSection(inputs),
+            soundCategories = soundCategoriesSection(inputs),
             chirps = chirpsSection(inputs),
             connection = connectionSection(inputs),
             about = aboutSection(inputs),
@@ -76,37 +78,49 @@ class FieldSettingsScreenStateBuilder(
         }
     }
 
-    private fun modelsSection(inputs: FieldSettingsScreenInputs): FieldSettingsModelsSectionState {
+    private fun soundCategoriesSection(inputs: FieldSettingsScreenInputs): FieldSettingsSoundCategoriesSectionState {
         val authority = inputs.authority
+        val hostValues = (authority as? FieldSettingsSessionAuthority.Host)?.hostValues
         val readOnly = authority is FieldSettingsSessionAuthority.Host
-        val waitingForHost = authority is FieldSettingsSessionAuthority.Host && authority.hostValues == null
+        val waitingForHost = authority is FieldSettingsSessionAuthority.Host && hostValues == null
         val totalBytesText = FieldByteSizeText.format(inputs.modelMembers.totalBytesUsedOnDevice())
-        val chainMembers: List<ClassifierChainMemberSummary>
         var chainProblem: String? = null
-        when (authority) {
-            is FieldSettingsSessionAuthority.Host -> chainMembers = authority.hostValues?.classifierMembers.orEmpty()
-            FieldSettingsSessionAuthority.ThisPhone -> when (val parsed = chainEditor.parseMembers(inputs.settings.session.classifierChainJson)) {
-                is ClassifierChainParseResult.Parsed -> chainMembers = parsed.members
-                is ClassifierChainParseResult.Invalid -> {
-                    chainMembers = emptyList()
-                    chainProblem = FieldSettingsUserFacingText.chainUnreadable(parsed.detail)
+        val chainMembers: List<ClassifierChainMemberSummary> = when (authority) {
+            is FieldSettingsSessionAuthority.Host -> hostValues?.classifierMembers.orEmpty()
+            FieldSettingsSessionAuthority.ThisPhone, FieldSettingsSessionAuthority.ThisPhoneInSession ->
+                when (val parsed = chainEditor.parseMembers(inputs.settings.session.classifierChainJson)) {
+                    is ClassifierChainParseResult.Parsed -> parsed.members
+                    is ClassifierChainParseResult.Invalid -> emptyList<ClassifierChainMemberSummary>().also {
+                        chainProblem = FieldSettingsUserFacingText.chainUnreadable(parsed.detail)
+                    }
                 }
-            }
         }
+        val selected = if (readOnly) hostValues?.reportableSoundCategories.orEmpty() else inputs.settings.session.reportableSoundCategories
         val modelStatesById = inputs.modelMembers.associateBy { it.memberId }
-        val groups = FieldSettingsModelGroups.group(chainMembers).map { group ->
-            FieldSettingsModelGroupRow(
-                groupId = group.root.memberId,
-                title = configuration.modelGroupTitlesByRootMemberId[group.root.memberId]
-                    ?: modelStatesById[group.root.memberId]?.manifest?.displayName
-                    ?: group.root.memberId,
-                switchedOn = group.members.all { it.switchedOn },
+        // While waiting for the host nothing is listed: this phone's own selection would not apply.
+        val categories = if (waitingForHost) emptyList() else FieldReportableSoundCategory.entries.map { category ->
+            val neededModelIds = classifierModelIdsForSoundCategories(listOf(category)).toSet()
+            FieldSettingsSoundCategoryRow(
+                category = category,
+                title = soundCategoryTitle(category),
+                supportingText = soundCategorySupportingText(category),
+                experimental = category in configuration.experimentalSoundCategories,
+                switchedOn = category in selected,
                 switchEditable = !readOnly,
-                members = group.members.map { memberRow(it, modelStatesById[it.memberId], readOnly, inputs.local) },
-                problem = inputs.local.problems[FieldSettingsInlineProblemKey.ChainMember(group.root.memberId)],
+                members = chainMembers
+                    .filter { it.classifierModelId in neededModelIds }
+                    .map { memberRow(it, modelStatesById[it.memberId], readOnly, inputs.local) },
             )
         }
-        return FieldSettingsModelsSectionState(groups, chainProblem, waitingForHost, readOnly, totalBytesText)
+        return FieldSettingsSoundCategoriesSectionState(
+            categories = categories,
+            chainProblem = chainProblem,
+            selectionProblem = inputs.local.problems[FieldSettingsInlineProblemKey.Setting(FieldSettingField.REPORTABLE_SOUND_CATEGORIES)],
+            waitingForHostSettings = waitingForHost,
+            readOnly = readOnly,
+            editsApplyNextSession = authority is FieldSettingsSessionAuthority.ThisPhoneInSession,
+            totalBytesUsedOnDeviceText = totalBytesText,
+        )
     }
 
     private fun memberRow(
@@ -137,6 +151,7 @@ class FieldSettingsScreenStateBuilder(
         // session-wide controls (waitingForHostSettings) rather than showing values that do not apply.
         return FieldSettingsChirpsSectionState(
             sessionValuesReadOnly = authority is FieldSettingsSessionAuthority.Host,
+            sessionEditsApplyNextSession = authority is FieldSettingsSessionAuthority.ThisPhoneInSession,
             waitingForHostSettings = authority is FieldSettingsSessionAuthority.Host && hostValues == null,
             scheduleMode = hostValues?.scheduleMode ?: own.scheduleMode,
             periodicRoundIntervalMs = hostValues?.periodicRoundIntervalMs ?: own.periodicRoundIntervalMs,
@@ -199,23 +214,16 @@ class FieldSettingsScreenStateBuilder(
     }
 }
 
-/** Groups chain members into run member + its chain stages, keeping chain order. */
-object FieldSettingsModelGroups {
-    data class Group(val root: ClassifierChainMemberSummary, val members: List<ClassifierChainMemberSummary>)
+internal fun soundCategoryTitle(category: FieldReportableSoundCategory): String = when (category) {
+    FieldReportableSoundCategory.BIRDS -> FieldSettingsUserFacingText.BIRDS_CATEGORY
+    FieldReportableSoundCategory.DRONE -> FieldSettingsUserFacingText.DRONE_CATEGORY
+    FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> FieldSettingsUserFacingText.GUNSHOT_EXPLOSION_CATEGORY
+}
 
-    fun group(members: List<ClassifierChainMemberSummary>): List<Group> {
-        val rootIds = members.filter { it.parentMemberId == null }.map { it.memberId }.toSet()
-        val membersByRoot = linkedMapOf<String, MutableList<ClassifierChainMemberSummary>>()
-        for (member in members) {
-            // A stage whose parent is not a run member here stands alone rather than vanishing.
-            val rootId = member.parentMemberId?.takeIf { it in rootIds } ?: member.memberId
-            membersByRoot.getOrPut(rootId) { mutableListOf() }.add(member)
-        }
-        return membersByRoot.map { (rootId, groupMembers) -> Group(groupMembers.first { it.memberId == rootId }, groupMembers) }
-    }
-
-    fun memberIdsOfGroup(members: List<ClassifierChainMemberSummary>, groupId: String): List<String>? =
-        group(members).firstOrNull { it.root.memberId == groupId }?.members?.map { it.memberId }
+private fun soundCategorySupportingText(category: FieldReportableSoundCategory): String = when (category) {
+    FieldReportableSoundCategory.BIRDS -> FieldSettingsUserFacingText.BIRDS_CATEGORY_SUPPORTING
+    FieldReportableSoundCategory.DRONE -> FieldSettingsUserFacingText.DRONE_CATEGORY_SUPPORTING
+    FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> FieldSettingsUserFacingText.GUNSHOT_EXPLOSION_CATEGORY_SUPPORTING
 }
 
 @OptIn(kotlin.time.ExperimentalTime::class)

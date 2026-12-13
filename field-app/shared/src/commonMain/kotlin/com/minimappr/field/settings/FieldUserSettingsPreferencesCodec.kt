@@ -23,6 +23,7 @@ internal object FieldUserSettingsPreferenceKeys {
     val waveformDurationS = doublePreferencesKey("session_waveform_duration_s")
     val airTemperatureC = doublePreferencesKey("session_air_temperature_c")
     val classifierChainJson = stringPreferencesKey("session_classifier_chain_json")
+    val reportableSoundCategories = stringPreferencesKey("session_reportable_sound_categories")
 
     val phoneName = stringPreferencesKey("device_phone_name")
     val chirpPeakDbfs = doublePreferencesKey("device_chirp_peak_dbfs")
@@ -94,6 +95,9 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
                 ),
                 airTemperatureC = preferences[keys.airTemperatureC] ?: session.airTemperatureC,
                 classifierChainJson = preferences[keys.classifierChainJson] ?: session.classifierChainJson,
+                // An unknown or empty stored set (newer build, then downgraded) reads as unset, like enum names.
+                reportableSoundCategories = preferences[keys.reportableSoundCategories]?.let(FieldSoundCategoryWireNames::parse)
+                    ?.takeIf { it.isNotEmpty() } ?: session.reportableSoundCategories,
             ),
             device = FieldDevicePreferences(
                 phoneName = preferences[keys.phoneName] ?: device.phoneName,
@@ -124,6 +128,8 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
         preferences.storeIfChanged(keys.waveformDurationS, session.waveform.durationS, defaultSession.waveform.durationS)
         preferences.storeIfChanged(keys.airTemperatureC, session.airTemperatureC, defaultSession.airTemperatureC)
         preferences.storeIfChanged(keys.classifierChainJson, session.classifierChainJson, defaultSession.classifierChainJson)
+        preferences.storeIfChanged(keys.reportableSoundCategories, FieldSoundCategoryWireNames.joined(session.reportableSoundCategories),
+            FieldSoundCategoryWireNames.joined(defaultSession.reportableSoundCategories))
 
         val device = settings.device
         val defaultDevice = defaults.device

@@ -1,8 +1,10 @@
 package com.minimappr.field.session
 
 import com.minimappr.field.chirplab.ChirpLabWireNames
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.session.entry.SessionTransportKind
 import com.minimappr.field.settings.FieldScheduleModeWireNames
+import com.minimappr.field.settings.FieldSoundCategoryWireNames
 
 /**
  * Session-mode launch extras (`adb shell am start ... --es mode session`),
@@ -30,6 +32,8 @@ object SessionLaunchExtraKeys {
     const val MODELS = "models"
     /** Full chain JSON (the UI passes the saved chain). */
     const val CLASSIFIER_CHAIN_JSON = "classifier_chain_json"
+    /** `birds,drone,gunshot_explosion`; absent = derived from `models` (else birds). */
+    const val SOUND_CATEGORIES = "sound_categories"
     const val DISPLAY_NAME = "display_name"
     /** `periodic` | `silent_until_needed`. */
     const val SCHEDULE = "schedule"
@@ -107,8 +111,13 @@ fun parseSessionLaunchParameters(
         captureSourceWireName = extras.text(SessionLaunchExtraKeys.SOURCE)?.takeIf { it.isNotBlank() },
         classifierChainJson = extras.text(SessionLaunchExtraKeys.CLASSIFIER_CHAIN_JSON)?.takeIf { it.isNotBlank() },
         enabledClassifierMembers = extras.text(SessionLaunchExtraKeys.MODELS)?.let(::parseModelsSelection),
+        reportableSoundCategories = extras.text(SessionLaunchExtraKeys.SOUND_CATEGORIES)?.let(::parseSoundCategoriesSelection),
     )
 }
+
+/** `birds, drone` → [BIRDS, DRONE]; an unknown name fails the launch rather than being dropped. */
+fun parseSoundCategoriesSelection(text: String): List<FieldReportableSoundCategory> =
+    requireNotNull(FieldSoundCategoryWireNames.parse(text)) { "unknown sound category in sound_categories \"$text\"" }
 
 /** `birdnet, yamnet` → [birdnet, yamnet]; blank → empty (every member off). */
 fun parseModelsSelection(text: String): List<String> = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -152,4 +161,5 @@ fun SessionLaunchParameters.toLaunchExtraMap(): Map<String, Any> = buildMap {
     captureSourceWireName?.let { put(SessionLaunchExtraKeys.SOURCE, it) }
     classifierChainJson?.let { put(SessionLaunchExtraKeys.CLASSIFIER_CHAIN_JSON, it) }
     enabledClassifierMembers?.let { put(SessionLaunchExtraKeys.MODELS, it.joinToString(",")) }
+    reportableSoundCategories?.let { put(SessionLaunchExtraKeys.SOUND_CATEGORIES, FieldSoundCategoryWireNames.joined(it)) }
 }

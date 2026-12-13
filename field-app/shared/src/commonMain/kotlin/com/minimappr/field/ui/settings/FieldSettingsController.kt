@@ -1,5 +1,7 @@
 package com.minimappr.field.ui.settings
 
+import com.minimappr.field.ffi.FieldReportableSoundCategory
+import com.minimappr.field.ffi.classifierModelIdsForSoundCategories
 import com.minimappr.field.models.FieldModelStore
 import com.minimappr.field.settings.FieldSettingField
 import com.minimappr.field.settings.FieldSettingViolation
@@ -7,6 +9,7 @@ import com.minimappr.field.settings.FieldSettingsUpdateResult
 import com.minimappr.field.settings.FieldSettingsValidator
 import com.minimappr.field.settings.FieldUserSettings
 import com.minimappr.field.settings.FieldUserSettingsStore
+import com.minimappr.field.settings.orderedSoundCategories
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,7 +52,7 @@ class FieldSettingsController(
         when (intent) {
             is FieldSettingsIntent.EditPhoneName -> local.update { it.copy(phoneNameDraft = intent.text.take(phoneNameMaximumCharacters)) }
             FieldSettingsIntent.CommitPhoneName -> commitPhoneName()
-            is FieldSettingsIntent.SetModelGroupEnabled -> setModelGroupEnabled(intent.groupId, intent.enabled)
+            is FieldSettingsIntent.SetSoundCategoryEnabled -> setSoundCategoryEnabled(intent.category, intent.enabled)
             is FieldSettingsIntent.SetMemberMinimumConfidence -> saveChainEdit(intent.memberId) { chainJson ->
                 chainEditor.setMemberMinimumConfidence(chainJson, intent.memberId, intent.minimumConfidence)
             }
@@ -107,16 +110,45 @@ class FieldSettingsController(
         }
     }
 
-    private fun setModelGroupEnabled(groupId: String, enabled: Boolean) = saveChainEdit(groupId) { chainJson ->
+    /**
+     * Saves the selection and, in the same write, switches on exactly the
+     * chain members it needs, so everything reading the saved chain (the
+     * Start banner's download prompt) agrees. Launch derives the running
+     * members from the categories again, so an older chain cannot disagree.
+     */
+    private fun setSoundCategoryEnabled(category: FieldReportableSoundCategory, enabled: Boolean) {
+        val problemKey = FieldSettingsInlineProblemKey.Setting(FieldSettingField.REPORTABLE_SOUND_CATEGORIES)
+        scope.launch {
+            var editorRejection: String? = null
+            val result = settingsStore.update { current ->
+                val selected = current.session.reportableSoundCategories
+                val categories = orderedSoundCategories(if (enabled) selected + category else selected - category)
+                when (val edited = chainWithMembersFor(current.session.classifierChainJson, categories)) {
+                    is ClassifierChainEditResult.Edited -> current.copy(
+                        session = current.session.copy(reportableSoundCategories = categories, classifierChainJson = edited.chainJson),
+                    )
+                    is ClassifierChainEditResult.Rejected -> current.also { editorRejection = edited.detail }
+                }
+            }
+            val rejectionDetail = editorRejection
+            if (rejectionDetail != null) {
+                local.update { it.copy(problems = it.problems + (problemKey to rejectionDetail)) }
+                return@launch
+            }
+            applyResult(result, setOf(problemKey), onApplied = { it }) { FieldSettingsInlineProblemKey.Setting(it.field) }
+        }
+    }
+
+    private fun chainWithMembersFor(chainJson: String, categories: List<FieldReportableSoundCategory>): ClassifierChainEditResult {
         val parsed = chainEditor.parseMembers(chainJson)
-        if (parsed !is ClassifierChainParseResult.Parsed) return@saveChainEdit ClassifierChainEditResult.Rejected((parsed as ClassifierChainParseResult.Invalid).detail)
-        val memberIds = FieldSettingsModelGroups.memberIdsOfGroup(parsed.members, groupId)
-            ?: return@saveChainEdit ClassifierChainEditResult.Rejected("no model group \"$groupId\" in the chain")
-        // Run member first when enabling, so a chain stage never reads as switched on under an off parent.
-        val orderedMemberIds = if (enabled) memberIds else memberIds.reversed()
-        orderedMemberIds.fold<String, ClassifierChainEditResult>(ClassifierChainEditResult.Edited(chainJson)) { result, memberId ->
+        if (parsed is ClassifierChainParseResult.Invalid) return ClassifierChainEditResult.Rejected(parsed.detail)
+        val members = (parsed as ClassifierChainParseResult.Parsed).members
+        val neededModelIds = classifierModelIdsForSoundCategories(categories).toSet()
+        // Run members before their chain stages when switching on; stages first when switching off.
+        val ordered = members.sortedBy { member -> (member.parentMemberId == null) != (member.classifierModelId in neededModelIds) }
+        return ordered.fold<ClassifierChainMemberSummary, ClassifierChainEditResult>(ClassifierChainEditResult.Edited(chainJson)) { result, member ->
             when (result) {
-                is ClassifierChainEditResult.Edited -> chainEditor.setMemberEnabled(result.chainJson, memberId, enabled)
+                is ClassifierChainEditResult.Edited -> chainEditor.setMemberEnabled(result.chainJson, member.memberId, member.classifierModelId in neededModelIds)
                 is ClassifierChainEditResult.Rejected -> result
             }
         }
@@ -172,7 +204,7 @@ class FieldSettingsController(
 
 /** Session-wide intents: blocked while the host controls them. Device-only ones (name, volume, models, connection) never are. */
 internal fun FieldSettingsIntent.changesSessionWideSettings(): Boolean = when (this) {
-    is FieldSettingsIntent.SetModelGroupEnabled,
+    is FieldSettingsIntent.SetSoundCategoryEnabled,
     is FieldSettingsIntent.SetMemberMinimumConfidence,
     is FieldSettingsIntent.SetScheduleMode,
     is FieldSettingsIntent.SetPeriodicRoundIntervalMs,

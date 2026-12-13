@@ -1,35 +1,53 @@
 package com.minimappr.field.ui.live
 
-import com.minimappr.field.classify.FieldSessionLabelNameLookup
 import com.minimappr.field.classify.FieldSpeciesNameLookup
-
-/** V3 labels CSV `taxon_group` for birds; everything else (Mammalia, Anthropogenic, Music, ...) is "other". */
-private const val BIRD_TAXON_GROUP = "Aves"
-
-/** The drone head's positive drone label (its metadata `labels`); its other labels (coyote) stay "other". */
-private const val DRONE_HEAD_DRONE_LABEL = "drone"
+import com.minimappr.field.classify.sessionLabelClassifierModelId
+import com.minimappr.field.ffi.FieldFfiException
+import com.minimappr.field.ffi.FieldReportableSoundCategory
+import com.minimappr.field.ffi.reportableSoundCategoryOfLabel
 
 /** The V3 "Human" class (Mammalia): speech in the room, never put on the lock-screen notification. */
 private const val HUMAN_SCIENTIFIC_NAME = "Homo sapiens"
 
-/** How the live screen groups a label. Display only: what reaches the FFI is unchanged. */
+/**
+ * How the live screen groups a label: by the reportable sound category the
+ * core assigns it (`reportable_sound_category_of_label`, the same table the
+ * session reports by), so Live, the notification and the host agree.
+ */
 enum class FieldSoundCategory {
     BIRD,
-    /** The drone head's "drone": its own list above the birds, so it is never buried in "Other sounds". */
+    /** Drone and aircraft engines: their own list above the birds, and an alert. */
     DRONE,
-    /** Known non-bird class (Human, Dog, Engine, frogs, insects, ...): muted "Other sounds" group. */
+    /** Gunshots, explosions, fireworks, sirens (experimental): their own list above the birds, and an alert. */
+    GUNSHOT_EXPLOSION,
+    /** Named, but in no reportable category (Human, Dog, frogs, a coyote): muted "Other sounds" group. */
     OTHER_SOUND,
-    /** No labels CSV (or id out of range): listed with the birds, but never claimed as a bird in the notification. */
+    /** No name on this phone or from the host: listed with the birds, but never claimed as a bird in the notification. */
     UNKNOWN,
 }
 
 fun FieldSpeciesNameLookup.soundCategory(labelId: UInt?): FieldSoundCategory {
     val label = labelId?.let { labelFor(it.toInt()) } ?: return FieldSoundCategory.UNKNOWN
-    return when {
-        label.taxonGroup == BIRD_TAXON_GROUP -> FieldSoundCategory.BIRD
-        label.taxonGroup == FieldSessionLabelNameLookup.DRONE_HEAD_TAXON_GROUP && label.scientificName == DRONE_HEAD_DRONE_LABEL -> FieldSoundCategory.DRONE
-        else -> FieldSoundCategory.OTHER_SOUND
+    val classifierModelId = sessionLabelClassifierModelId(labelId) ?: return FieldSoundCategory.UNKNOWN
+    val reportable = try {
+        reportableSoundCategoryOfLabel(classifierModelId, label.commonName, label.taxonGroup)
+    } catch (unknownModel: FieldFfiException.InvalidArgument) {
+        return FieldSoundCategory.UNKNOWN
     }
+    return when (reportable) {
+        FieldReportableSoundCategory.BIRDS -> FieldSoundCategory.BIRD
+        FieldReportableSoundCategory.DRONE -> FieldSoundCategory.DRONE
+        FieldReportableSoundCategory.GUNSHOT_EXPLOSION -> FieldSoundCategory.GUNSHOT_EXPLOSION
+        null -> FieldSoundCategory.OTHER_SOUND
+    }
+}
+
+/** The reportable category a Live category stands for; null for other and unnamed sounds. */
+fun FieldSoundCategory.reportableSoundCategory(): FieldReportableSoundCategory? = when (this) {
+    FieldSoundCategory.BIRD -> FieldReportableSoundCategory.BIRDS
+    FieldSoundCategory.DRONE -> FieldReportableSoundCategory.DRONE
+    FieldSoundCategory.GUNSHOT_EXPLOSION -> FieldReportableSoundCategory.GUNSHOT_EXPLOSION
+    FieldSoundCategory.OTHER_SOUND, FieldSoundCategory.UNKNOWN -> null
 }
 
 fun FieldSpeciesNameLookup.isHumanVoice(labelId: UInt?): Boolean =

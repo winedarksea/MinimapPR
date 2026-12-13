@@ -20,50 +20,51 @@ import com.minimappr.field.ui.theme.FieldSpacing
 import kotlin.math.roundToInt
 
 @Composable
-internal fun FieldSettingsModelsSection(state: FieldSettingsModelsSectionState, onIntent: (FieldSettingsIntent) -> Unit) {
-    Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_MODELS), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-        FieldSectionHeader(title = FieldSettingsUserFacingText.MODELS_SECTION, supportingText = FieldSettingsUserFacingText.modelsOnThisPhone(state.totalBytesUsedOnDeviceText))
-        if (state.readOnly) FieldSettingsSetByHostChip(FieldSettingsTestTags.MODELS_SET_BY_HOST)
+internal fun FieldSettingsSoundCategoriesSection(state: FieldSettingsSoundCategoriesSectionState, onIntent: (FieldSettingsIntent) -> Unit) {
+    Column(modifier = Modifier.testTag(FieldSettingsTestTags.SECTION_SOUND_CATEGORIES), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+        FieldSectionHeader(
+            title = FieldSettingsUserFacingText.SOUND_CATEGORIES_SECTION,
+            supportingText = FieldSettingsUserFacingText.soundsAndModelsOnThisPhone(state.totalBytesUsedOnDeviceText),
+        )
+        if (state.readOnly) FieldSettingsSetByHostChip(FieldSettingsTestTags.SOUND_CATEGORIES_SET_BY_HOST)
+        if (state.editsApplyNextSession) FieldSettingsAppliesNextSessionChip(FieldSettingsTestTags.SOUND_CATEGORIES_APPLY_NEXT_SESSION)
         if (state.waitingForHostSettings) {
             Text(
                 FieldSettingsUserFacingText.WAITING_FOR_HOST_MODELS,
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.testTag(FieldSettingsTestTags.MODELS_WAITING_FOR_HOST),
+                modifier = Modifier.testTag(FieldSettingsTestTags.SOUND_CATEGORIES_WAITING_FOR_HOST),
             )
         }
         state.chainProblem?.let { FieldSettingsInlineProblem(it, FieldSettingsTestTags.MODELS_CHAIN_PROBLEM) }
-        state.groups.forEach { group -> ModelGroupCard(group, onIntent) }
+        state.selectionProblem?.let { FieldSettingsInlineProblem(it, FieldSettingsTestTags.SOUND_CATEGORIES_SELECTION_PROBLEM) }
+        state.categories.forEach { category -> SoundCategoryCard(category, onIntent) }
     }
 }
 
 @Composable
-private fun ModelGroupCard(group: FieldSettingsModelGroupRow, onIntent: (FieldSettingsIntent) -> Unit) {
-    FieldCard(testTag = FieldSettingsTestTags.modelGroup(group.groupId)) {
+private fun SoundCategoryCard(category: FieldSettingsSoundCategoryRow, onIntent: (FieldSettingsIntent) -> Unit) {
+    FieldCard(testTag = FieldSettingsTestTags.soundCategory(category.category)) {
         FieldSettingsSwitchRow(
-            label = group.title,
-            checked = group.switchedOn,
-            enabled = group.switchEditable,
-            testTag = FieldSettingsTestTags.modelGroupSwitch(group.groupId),
-            onCheckedChange = { onIntent(FieldSettingsIntent.SetModelGroupEnabled(group.groupId, it)) },
-            supportingText = if (group.members.size > 1) group.members.joinToString(" + ") { it.displayName } else null,
+            label = category.title,
+            checked = category.switchedOn,
+            enabled = category.switchEditable,
+            testTag = FieldSettingsTestTags.soundCategorySwitch(category.category),
+            onCheckedChange = { onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(category.category, it)) },
+            supportingText = category.supportingText,
         )
-        group.problem?.let { FieldSettingsInlineProblem(it, FieldSettingsTestTags.chainMemberProblem(group.groupId)) }
-        group.members.forEachIndexed { index, member ->
-            if (index > 0 || group.members.size > 1) HorizontalDivider()
-            ModelMemberDetails(member, showName = group.members.size > 1, problemShownOnGroup = member.memberId == group.groupId, onIntent)
+        // Models only matter for a category that runs: an off category stays one line.
+        if (!category.switchedOn) return@FieldCard
+        category.members.forEach { member ->
+            HorizontalDivider()
+            ModelMemberDetails(member, onIntent)
         }
     }
 }
 
 @Composable
-private fun ModelMemberDetails(
-    member: FieldSettingsModelMemberRow,
-    showName: Boolean,
-    problemShownOnGroup: Boolean,
-    onIntent: (FieldSettingsIntent) -> Unit,
-) {
+private fun ModelMemberDetails(member: FieldSettingsModelMemberRow, onIntent: (FieldSettingsIntent) -> Unit) {
     Column(modifier = Modifier.testTag(FieldSettingsTestTags.modelMember(member.memberId)), verticalArrangement = Arrangement.spacedBy(FieldSpacing.extraSmall)) {
-        if (showName) Text(member.displayName, style = MaterialTheme.typography.titleSmall)
+        Text(member.displayName, style = MaterialTheme.typography.titleSmall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
             FieldStatusChip(member.stateLabel.text, member.stateLabel.tone, testTag = FieldSettingsTestTags.modelMemberState(member.memberId))
             member.sizeText?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -77,8 +78,7 @@ private fun ModelMemberDetails(
             enabled = member.thresholdEditable,
             testTag = FieldSettingsTestTags.modelMemberThreshold(member.memberId),
             onValueCommitted = { onIntent(FieldSettingsIntent.SetMemberMinimumConfidence(member.memberId, it)) },
-            // The group row already shows the root member's problem (switch edits report there too).
-            problem = member.problem.takeUnless { problemShownOnGroup },
+            problem = member.problem,
             problemTestTag = FieldSettingsTestTags.chainMemberProblem(member.memberId),
         )
         member.licence?.let { licence ->

@@ -21,26 +21,40 @@ import com.minimappr.field.ui.components.FieldSectionHeader
 import com.minimappr.field.ui.components.FieldSectionHeaderAction
 import com.minimappr.field.ui.theme.FieldSpacing
 
-/** The species list's three groups, each newest first. */
+/** The species list's groups by sound category, each newest first. */
 internal data class LiveSpeciesListCards(
     val droneCards: List<LiveSpeciesCard>,
+    val gunshotExplosionCards: List<LiveSpeciesCard>,
     val birdCards: List<LiveSpeciesCard>,
     val otherSoundCards: List<LiveSpeciesCard>,
 )
 
 /**
- * Drone cards (only when any), bird cards (tap to highlight in the scene,
+ * Drone cards and gunshot / explosion cards (each only when any), bird cards (tap to highlight in the scene,
  * tap again to clear), then "Other sounds" collapsed behind Show / Hide.
  */
 @Composable
-internal fun LiveSpeciesList(cards: LiveSpeciesListCards, highlightedSoundKey: LiveSoundKey?, onToggleHighlight: (LiveSoundKey) -> Unit) {
-    val (droneCards, birdCards, otherSoundCards) = cards
-    if (droneCards.isNotEmpty()) {
-        Column(modifier = Modifier.testTag(LiveScreenTestTags.DRONE_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
-            FieldSectionHeader(title = LiveUserFacingText.DRONES_HEADER)
-            droneCards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
-        }
+private fun AlertingCategoryList(
+    cards: List<LiveSpeciesCard>,
+    title: String,
+    testTag: String,
+    highlightedSoundKey: LiveSoundKey?,
+    onToggleHighlight: (LiveSoundKey) -> Unit,
+) {
+    if (cards.isEmpty()) return
+    Column(modifier = Modifier.testTag(testTag), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
+        FieldSectionHeader(title = title)
+        cards.forEach { card -> LiveSpeciesCardView(card, highlighted = card.soundKey == highlightedSoundKey, onClick = { onToggleHighlight(card.soundKey) }) }
     }
+}
+
+@Composable
+internal fun LiveSpeciesList(cards: LiveSpeciesListCards, highlightedSoundKey: LiveSoundKey?, onToggleHighlight: (LiveSoundKey) -> Unit) {
+    val (droneCards, gunshotExplosionCards, birdCards, otherSoundCards) = cards
+    AlertingCategoryList(droneCards, LiveUserFacingText.DRONES_HEADER, LiveScreenTestTags.DRONE_LIST, highlightedSoundKey, onToggleHighlight)
+    AlertingCategoryList(
+        gunshotExplosionCards, LiveUserFacingText.GUNSHOTS_EXPLOSIONS_HEADER, LiveScreenTestTags.GUNSHOT_EXPLOSION_LIST, highlightedSoundKey, onToggleHighlight,
+    )
     Column(modifier = Modifier.testTag(LiveScreenTestTags.SPECIES_LIST), verticalArrangement = Arrangement.spacedBy(FieldSpacing.small)) {
         FieldSectionHeader(title = LiveUserFacingText.BIRDS_HEADER, supportingText = if (birdCards.isEmpty()) null else LiveUserFacingText.BIRDS_SUPPORTING)
         if (birdCards.isEmpty()) {

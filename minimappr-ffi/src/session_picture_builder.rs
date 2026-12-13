@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use minimappr_core::mesh::clock_mapping::NodeClockMapping;
 use minimappr_core::mesh::event_log::decode_entry;
-use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CoupleBearingRecord, DetectionEvent};
+use minimappr_core::protocol::detection_messages::{BirdEntityUpdate, CoupleBearingRecord, DetectionEvent, SessionLabelName};
 use minimappr_core::protocol::mesh_messages::{EventLogEntry, SessionMemberRecord};
 use minimappr_core::protocol::session_messages::{ClockModel, LayoutModel};
 use minimappr_core::protocol::wire_codes::{BirdEntityState, SpeciesScore};
@@ -49,6 +49,8 @@ pub(crate) struct SessionPictureBuilder {
     pub(super) couple_bearings: VecDeque<(u64, CoupleBearingRecord, Option<u32>)>,
     pub(super) detections: VecDeque<PictureDetectionEntry>,
     pub(super) calls: VecDeque<PictureCallAggregate>,
+    /// Host-logged label names by label id (kind 37; one per label).
+    pub(super) label_names: BTreeMap<u32, SessionLabelName>,
 }
 
 pub(super) fn species_list(scores: &[SpeciesScore]) -> Vec<FieldSpeciesScore> {
@@ -103,6 +105,9 @@ impl SessionPictureBuilder {
                 }
             }
             FieldMessage::CallMembership(membership) => self.apply_call_membership(membership),
+            FieldMessage::SessionLabelName(name) => {
+                self.label_names.entry(name.label_id).or_insert(name);
+            }
             _ => {}
         }
     }

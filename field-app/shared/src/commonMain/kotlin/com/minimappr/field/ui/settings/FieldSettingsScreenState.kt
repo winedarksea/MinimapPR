@@ -2,6 +2,7 @@ package com.minimappr.field.ui.settings
 
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.models.FieldModelLicence
 import com.minimappr.field.ui.theme.FieldStatusTone
 import kotlin.math.roundToInt
@@ -13,7 +14,7 @@ import kotlin.math.roundToInt
  */
 data class FieldSettingsScreenState(
     val phone: FieldSettingsPhoneSectionState,
-    val models: FieldSettingsModelsSectionState,
+    val soundCategories: FieldSettingsSoundCategoriesSectionState,
     val chirps: FieldSettingsChirpsSectionState,
     val connection: FieldSettingsConnectionSectionState,
     val about: FieldSettingsAboutSectionState,
@@ -21,10 +22,17 @@ data class FieldSettingsScreenState(
     val sessionSettingsAreHostControlled: Boolean,
 )
 
-/** Who decides the session-wide settings (chirps, chain) while Settings is open. */
+/** Who decides the session-wide settings (chirps, sound categories, chain) while Settings is open. */
 sealed interface FieldSettingsSessionAuthority {
-    /** Not in a session, solo, or hosting: this phone's saved values apply and are editable. */
+    /** Not in a session: this phone's saved values apply to the next one and are editable. */
     data object ThisPhone : FieldSettingsSessionAuthority
+
+    /**
+     * Hosting or listening solo: this phone's saved values are editable but
+     * the running session keeps what it started with (the live settings
+     * update is not wired), so edits are marked "Applies next session".
+     */
+    data object ThisPhoneInSession : FieldSettingsSessionAuthority
 
     /** Joined a session: the host's values apply. [hostValues] is null until the host's settings arrive. */
     data class Host(val hostValues: FieldHostSessionValues?) : FieldSettingsSessionAuthority
@@ -43,6 +51,7 @@ data class FieldHostSessionValues(
     val bandHighHz: Double,
     val airTemperatureC: Double,
     val classifierMembers: List<ClassifierChainMemberSummary>,
+    val reportableSoundCategories: List<FieldReportableSoundCategory>,
 )
 
 /** A numeric slider: current value, both ends and the step, all in the setting's own unit. */
@@ -61,25 +70,32 @@ data class FieldSettingsPhoneSectionState(
     val regionalStatusText: String,
 )
 
-data class FieldSettingsModelsSectionState(
-    val groups: List<FieldSettingsModelGroupRow>,
-    /** Set when the chain JSON could not be read; groups is then empty. */
+/** What the session reports; the models each category needs are listed under it. */
+data class FieldSettingsSoundCategoriesSectionState(
+    val categories: List<FieldSettingsSoundCategoryRow>,
+    /** Set when the chain JSON could not be read; categories then list no models. */
     val chainProblem: String?,
+    /** Inline problem from the last rejected selection (e.g. none left). */
+    val selectionProblem: String?,
     /** Joined a session but the host's settings have not arrived yet. */
     val waitingForHostSettings: Boolean,
     val readOnly: Boolean,
+    /** Hosting or solo: an edit here starts with the next session. */
+    val editsApplyNextSession: Boolean,
     val totalBytesUsedOnDeviceText: String,
 )
 
-/** A run member and its chain stages behind one switch (drone detection = YAMNet + drone head). */
-data class FieldSettingsModelGroupRow(
-    val groupId: String,
+/** One reportable sound category behind one switch, with the chain members it runs. */
+data class FieldSettingsSoundCategoryRow(
+    val category: FieldReportableSoundCategory,
     val title: String,
+    /** What it listens for; for an experimental category, says so. */
+    val supportingText: String,
+    val experimental: Boolean,
     val switchedOn: Boolean,
     val switchEditable: Boolean,
+    /** In chain order; a model shared by two categories is listed under both. */
     val members: List<FieldSettingsModelMemberRow>,
-    /** Inline problem from the last rejected switch edit. */
-    val problem: String?,
 )
 
 data class FieldSettingsModelMemberRow(
@@ -116,6 +132,8 @@ data class FieldModelStateLabel(val kind: FieldModelStateKind, val text: String,
 data class FieldSettingsChirpsSectionState(
     /** Session-wide controls (schedule, interval, temperature, band, waveform) are read-only. */
     val sessionValuesReadOnly: Boolean,
+    /** Hosting or solo: session-wide edits start with the next session (volume is per phone and applies now). */
+    val sessionEditsApplyNextSession: Boolean,
     val waitingForHostSettings: Boolean,
     val scheduleMode: FieldChirpScheduleMode,
     val periodicRoundIntervalMs: Long,

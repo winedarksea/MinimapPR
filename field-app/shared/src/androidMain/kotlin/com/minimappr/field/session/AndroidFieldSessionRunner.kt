@@ -20,6 +20,7 @@ import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.loadBirdnetLabelTable
+import com.minimappr.field.classify.launchHostLabelNameLogging
 import com.minimappr.field.classify.loadFieldSessionLabelNameLookup
 import com.minimappr.field.location.FieldLocationStatus
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
@@ -227,7 +228,8 @@ class AndroidFieldSessionRunner(
             runLocationAndRegion.startRegional(scope, modelStore, birdnetLabels, sessionRegionLink())
         }
         val setup = identity.deviceSetup(
-            fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
+            fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds,
+            reportableSoundCategories = parameters.effectiveReportableSoundCategories(), canEmitChirps = !isSolo, canClassify = canClassify,
             displayName = effectiveDisplayName(),
         ).copy(
             transport = if (parameters.effectiveTransport == SessionTransportKind.CLOUD_RELAY) FfiFieldSessionTransport.CLOUD_RELAY else null,
@@ -244,6 +246,12 @@ class AndroidFieldSessionRunner(
         bridge?.start()
         mutableController.value = sessionController
         sessionController.start(scope)
+        // Joiners without a model's label file read these names from the log.
+        if (parameters.role == SessionLaunchRole.HOST) {
+            scope.launchHostLabelNameLogging(sessionController.status.map { it.picture }, mutableSpeciesNames) { names ->
+                sessionController.device.logSessionLabelNames(names)
+            }
+        }
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
         followEntryState(scope, sessionController)

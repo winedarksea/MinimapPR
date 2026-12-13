@@ -9,18 +9,11 @@ import com.minimappr.field.ffi.FieldPictureCoupleBearing
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSyncStatus
 import com.minimappr.field.ffi.defaultFieldMeshTuning
+import com.minimappr.field.settings.DEFAULT_REPORTABLE_SOUND_CATEGORIES
 import com.minimappr.field.transport.KtorHostWebSocketServer
 import com.minimappr.field.transport.KtorJoinerWebSocketClient
 import com.minimappr.field.transport.createJvmWebSocketHttpClient
 import com.minimappr.field.ui.live.speciesRows
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -30,6 +23,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Two FieldSessionControllers (host + joiner) over a REAL Ktor WebSocket on
@@ -91,7 +92,7 @@ class KtorLoopbackSessionTest {
         }
         val server = KtorHostWebSocketServer(host.nodeId, host.sessionId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
         hostController = FieldSessionController(
-            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = true), tuning, configuration, server,
+            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = true), tuning, configuration, server,
             world.playbackPort(0), { phones[0].localNs(trueNowNs()) }, classificationSink = hostBridge,
         )
         phones[0].controller = hostController
@@ -99,7 +100,7 @@ class KtorLoopbackSessionTest {
         hostController.start(scope)
         val client = KtorJoinerWebSocketClient(loopbackAddress, server.boundPort, configuration, { createJvmWebSocketHttpClient(configuration) }, scope)
         joinerController = FieldSessionController(
-            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = true), tuning, configuration, client,
+            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = true), tuning, configuration, client,
             world.playbackPort(1), { phones[1].localNs(trueNowNs()) }, classificationSink = joinerBridge,
         )
         phones[1].controller = joinerController
@@ -201,13 +202,13 @@ class KtorLoopbackSessionTest {
         val joiner = FieldSessionIdentity.newJoiner(expectedSessionId = null)
         val server = KtorHostWebSocketServer(host.nodeId, host.sessionId, configuration, bindAddress = loopbackAddress, requestedPort = 0)
         val hostController = FieldSessionController(
-            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = false), tuning, configuration, server,
+            host.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = false), tuning, configuration, server,
             null, { trueNowNs() + hostMonotonicOffsetNs },
         )
         hostController.start(scope)
         val client = KtorJoinerWebSocketClient(loopbackAddress, server.boundPort, configuration, { createJvmWebSocketHttpClient(configuration) }, scope)
         val joinerController = FieldSessionController(
-            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, canClassify = false), tuning, configuration, client,
+            joiner.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES, canClassify = false), tuning, configuration, client,
             null, { trueNowNs() + joinerMonotonicOffsetNs },
         )
         joinerController.start(scope)

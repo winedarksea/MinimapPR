@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 
 use crate::protocol::mesh_messages::{EventLogAppend, EventLogEntry};
 use crate::protocol::{
-    decode_field_message_frame, detection_messages::DetectionEvent, DecodedFrame, FieldMessage,
+    decode_field_message_frame,
+    detection_messages::{DetectionEvent, SessionLabelName},
+    DecodedFrame, FieldMessage,
 };
 
 use super::DetectionKey;
@@ -21,6 +23,16 @@ fn detection_key_of(frame: &[u8]) -> Option<DetectionKey> {
             message: FieldMessage::DetectionEvent(event),
             ..
         }) => Some((event.node_id, event.local_sequence)),
+        _ => None,
+    }
+}
+
+fn label_name_id_of(frame: &[u8]) -> Option<u32> {
+    match decode_field_message_frame(frame) {
+        Ok(DecodedFrame::Known {
+            message: FieldMessage::SessionLabelName(name),
+            ..
+        }) => Some(name.label_id),
         _ => None,
     }
 }
@@ -38,6 +50,8 @@ pub fn decode_entry(entry: &EventLogEntry) -> Option<FieldMessage> {
 pub struct SessionEventLog {
     entries: Vec<EventLogEntry>,
     logged_detection_keys: BTreeSet<DetectionKey>,
+    /// Label ids already named (kind 37): each is logged once per session.
+    logged_label_name_ids: BTreeSet<u32>,
     /// Entries up to this sequence were already broadcast.
     broadcast_sequence: u64,
 }
@@ -49,10 +63,15 @@ impl SessionEventLog {
             .iter()
             .filter_map(|entry| detection_key_of(&entry.field_message_frame))
             .collect();
+        let logged_label_name_ids = entries
+            .iter()
+            .filter_map(|entry| label_name_id_of(&entry.field_message_frame))
+            .collect();
         let head = entries.last().map_or(0, |entry| entry.sequence);
         Self {
             entries: entries.to_vec(),
             logged_detection_keys,
+            logged_label_name_ids,
             broadcast_sequence: head,
         }
     }
@@ -93,6 +112,19 @@ impl SessionEventLog {
             return false;
         }
         self.logged_detection_keys.insert(key);
+        true
+    }
+
+    /// Logs `name` unless its label id is already named; true when newly
+    /// logged. The first name wins: phones read one name per label.
+    pub fn append_label_name_if_new(&mut self, host_term: u32, name: &SessionLabelName) -> bool {
+        if self.logged_label_name_ids.contains(&name.label_id) {
+            return false;
+        }
+        if self.append(host_term, &FieldMessage::SessionLabelName(name.clone())).is_none() {
+            return false;
+        }
+        self.logged_label_name_ids.insert(name.label_id);
         true
     }
 
@@ -238,6 +270,24 @@ mod tests {
         assert_eq!(log.head_sequence(), 2);
         let restored = SessionEventLog::from_mirror(log.entries());
         assert!(restored.contains_detection((NodeId(2), 7)));
+    }
+
+    #[test]
+    fn label_names_are_logged_once_per_label_and_survive_a_successor() {
+        let robin = |common_name: &str| SessionLabelName {
+            label_id: 811,
+            common_name: common_name.into(),
+            scientific_name: "Turdus migratorius".into(),
+            group: "Aves".into(),
+        };
+        let mut log = SessionEventLog::default();
+        assert!(log.append_label_name_if_new(1, &robin("American Robin")));
+        assert!(!log.append_label_name_if_new(1, &robin("Robin")));
+        assert_eq!(log.head_sequence(), 1);
+        let FieldMessage::SessionLabelName(logged) = decode_entry(&log.entries()[0]).unwrap() else { panic!("not a label name") };
+        assert_eq!(logged.common_name, "American Robin");
+        let mut successor = SessionEventLog::from_mirror(log.entries());
+        assert!(!successor.append_label_name_if_new(2, &robin("Robin")));
     }
 
     #[test]

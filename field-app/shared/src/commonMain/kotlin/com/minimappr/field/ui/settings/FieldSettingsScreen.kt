@@ -66,7 +66,7 @@ fun FieldSettingsScreen(
                 )
             }
             FieldSettingsPhoneSection(state.phone, onIntent)
-            FieldSettingsModelsSection(state.models, onIntent)
+            FieldSettingsSoundCategoriesSection(state.soundCategories, onIntent)
             FieldSettingsChirpsSection(state.chirps, onIntent)
             FieldSettingsConnectionSection(state.connection, onIntent)
             FieldSettingsAboutSection(state.about, navigation)

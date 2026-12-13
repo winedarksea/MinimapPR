@@ -58,7 +58,9 @@ class SessionLaunchParametersFromSettingsTest {
         assertEquals("http://192.168.1.30:8787", parameters.relayUrl)
         assertEquals("ABCD-123456", parameters.typedJoinCode)
         assertEquals(edited.session.classifierChainJson, parameters.classifierChainJson)
-        assertEquals(edited.session.classifierChainJson, parameters.effectiveClassifierChainJson())
+        assertEquals(edited.session.reportableSoundCategories, parameters.reportableSoundCategories)
+        // The running members follow the categories; the saved chain contributes its thresholds.
+        assertEquals(chainJsonForSoundCategories(edited.session.classifierChainJson, edited.session.reportableSoundCategories), parameters.effectiveClassifierChainJson())
     }
 
     @Test

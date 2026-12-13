@@ -2,6 +2,7 @@ package com.minimappr.field.ui.settings
 
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.settings.FieldSettingField
 
 /** Everything the user can do on the Settings screen. Session-wide intents are ignored while the host controls them. */
@@ -11,8 +12,8 @@ sealed interface FieldSettingsIntent {
     data object CommitPhoneName : FieldSettingsIntent
     data class SetFlagRegionallyUnusualSpecies(val enabled: Boolean) : FieldSettingsIntent
 
-    /** One switch for a run member and its chain stages, toggled together. */
-    data class SetModelGroupEnabled(val groupId: String, val enabled: Boolean) : FieldSettingsIntent
+    /** One switch per reportable category; the chain members it needs follow. */
+    data class SetSoundCategoryEnabled(val category: FieldReportableSoundCategory, val enabled: Boolean) : FieldSettingsIntent
     data class SetMemberMinimumConfidence(val memberId: String, val minimumConfidence: Double) : FieldSettingsIntent
 
     data class StartModelDownload(val memberId: String) : FieldSettingsIntent

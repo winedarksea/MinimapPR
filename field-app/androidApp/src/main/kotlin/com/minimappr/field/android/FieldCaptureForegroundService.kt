@@ -28,7 +28,9 @@ import com.minimappr.field.session.entry.SessionEntryFailure
 import com.minimappr.field.session.entry.SessionEntryPermission
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.entry.toSessionEntryDumpsysLine
+import com.minimappr.field.classify.sessionSpeciesNames
 import com.minimappr.field.ui.notificationSpecies
+import com.minimappr.field.ui.soundAlerts
 import com.minimappr.field.ui.rendersSameAs
 import com.minimappr.field.ui.withAgeText
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -157,6 +159,7 @@ class FieldCaptureForegroundService : Service() {
         activeRun = run
         acquireLocks(request.mode)
         scope.launch { postNewestSpeciesToNotification() }
+        scope.launch { postSoundAlertsToNotifications() }
         scope.launch {
             startWithCheckedPermission(run, scope)
             Log.i(LOG_TAG, "${request.mode.wireName} running")
@@ -181,7 +184,7 @@ class FieldCaptureForegroundService : Service() {
             }
         }
         val newestBirds = FieldServiceStatusBoard.status
-            .map { status -> status.session?.picture?.notificationSpecies(status.speciesNames, appConfiguration.liveView, status.regional) }
+            .map { status -> status.session?.picture?.notificationSpecies(status.sessionSpeciesNames(), appConfiguration.liveView, status.regional) }
             .distinctUntilChanged()
             .filterNotNull()
         combine(newestBirds, ageTicks) { newestBird, _ ->
@@ -189,6 +192,18 @@ class FieldCaptureForegroundService : Service() {
         }
             .distinctUntilChanged { previous, next -> previous.rendersSameAs(next) }
             .collect { worded -> FieldCaptureNotification.update(this, worded) }
+    }
+
+    /** Drones and gunshots of the categories the session reports, on the alerting channel (birds stay on the silent one). */
+    private suspend fun postSoundAlertsToNotifications() {
+        FieldServiceStatusBoard.status
+            .map { status ->
+                val session = status.session
+                val categories = session?.sessionSettings?.reportableSoundCategories.orEmpty()
+                session?.picture?.soundAlerts(status.sessionSpeciesNames(), categories, appConfiguration.liveView).orEmpty()
+            }
+            .distinctUntilChanged()
+            .collect { alerts -> alerts.forEach { FieldCaptureNotification.postSoundAlert(this, it) } }
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO checked in onStartCommand

@@ -37,6 +37,22 @@ pub struct DetectionEvent {
     pub onset_device_sample_indices: Option<Vec<u64>>,
 }
 
+/// Host -> session (rides the event log, minor 4): the display name and
+/// group of one session label id, logged once, the first time the label
+/// appears in a call. A phone without that model's label file shows these
+/// instead of a number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionLabelName {
+    /// `session_label_id(model, row)`.
+    pub label_id: u32,
+    pub common_name: String,
+    /// BirdNET's scientific name; the raw label for the other models.
+    pub scientific_name: String,
+    /// BirdNET V3 `taxon_group` (Aves, Mammalia, Anthropogenic, ...), or
+    /// the model's own group for YAMNet and the drone head.
+    pub group: String,
+}
+
 /// Host -> session (rides the event log, minor 3): which call one accepted
 /// detection belongs to. The host logs one per accepted detection, right
 /// after it, so every phone's picture can list calls rather than windows.
