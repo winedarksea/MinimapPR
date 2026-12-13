@@ -263,6 +263,7 @@ class AndroidFieldSessionRunner(
             context, configuration.chirpLab, eventLog, duplexRig::routedInputDescription, duplexRig::routedOutputDescription,
             onThermalHeadroom = { androidHeadroom -> sessionController.onThermalHeadroom(coreHeadroomFromAndroidThermalHeadroom(androidHeadroom)) },
             onAttitude = sessionController::onAttitude,
+            onMotion = sessionController::onMotion,
         ).also { it.start(scope) }
         runRecording?.writeSessionSurvey(context, parameters, tuning, identity, duplexRig)
     }

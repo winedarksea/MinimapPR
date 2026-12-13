@@ -89,6 +89,10 @@ pub struct DeviceSpec {
     pub thermal_ramp: Option<ThermalRamp>,
     /// Extra in-band attenuation (pocket), dB.
     pub placement_attenuation_db: f64,
+    /// Motion sensors wired to the core (heartbeat motion state, clip
+    /// sensor frames). `false` replays the app before they were: always
+    /// Still, clips without frames.
+    pub reports_motion: bool,
 }
 
 impl DeviceSpec {
@@ -104,6 +108,7 @@ impl DeviceSpec {
             gps_error_sigma_m: 3.0,
             thermal_ramp: None,
             placement_attenuation_db: 0.0,
+            reports_motion: true,
         }
     }
 

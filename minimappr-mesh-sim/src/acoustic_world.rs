@@ -58,6 +58,8 @@ pub struct WorldConfig {
     pub still_linear_acceleration_m_per_s2: f32,
     pub gnss_fix_interval_s: f64,
     pub sensor_frame_interval_s: f64,
+    /// Step-detector events while walking (~1.8 steps/s).
+    pub walking_step_interval_s: f64,
     /// 24 kHz PCM16 after 1.75× FLAC ≈ 0.57 bytes per 48 kHz device sample.
     pub clip_bytes_per_device_sample: f64,
     /// Stereo phone heading (compass) error, common to all its bearings in a round.
@@ -99,6 +101,7 @@ impl Default for WorldConfig {
             still_linear_acceleration_m_per_s2: 0.05,
             gnss_fix_interval_s: 5.0,
             sensor_frame_interval_s: 0.25,
+            walking_step_interval_s: 0.55,
             clip_bytes_per_device_sample: 0.57,
             chirp_direction_heading_std_deg: 20.0,
             chirp_direction_noise_std_deg: 5.0,
