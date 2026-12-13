@@ -14,6 +14,7 @@ import com.minimappr.field.ffi.FieldFfiException
 import com.minimappr.field.ffi.FieldMeshDevice
 import com.minimappr.field.ffi.FieldMeshTuning
 import com.minimappr.field.ffi.FieldRescoreFailure
+import com.minimappr.field.ffi.FieldMotionSample
 import com.minimappr.field.ffi.FieldSessionClassifierMember
 import com.minimappr.field.ffi.FieldSessionPicture
 import com.minimappr.field.ffi.FieldSessionSettings
@@ -260,6 +261,20 @@ class FieldSessionController(
      */
     fun onAttitude(quaternionWxyz: List<Float>, headingAccuracyRadians: Float?) {
         if (!closed.value) dispatch(device.reportAttitude(monotonicNanoTime(), quaternionWxyz, headingAccuracyRadians, false))
+    }
+
+    /**
+     * Decimated linear acceleration and step-detector times (MONOTONIC ns):
+     * the device classifies Still / Walking / Handling for heartbeats and
+     * attaches the frames to clips so the host knows who moved at a call.
+     */
+    fun onMotion(samples: List<FieldMotionSample>, stepMonotonicNanoseconds: List<Long>) {
+        if (closed.value) return
+        try {
+            dispatch(device.reportMotion(monotonicNanoTime(), samples, stepMonotonicNanoseconds))
+        } catch (invalid: FieldFfiException.InvalidArgument) {
+            recordNotice("motion samples refused: ${invalid.detail}")
+        }
     }
 
     /**

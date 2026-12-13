@@ -4,7 +4,7 @@
 use minimappr_core::mesh::host_transport_policy::{CellLinkQuality, SessionTransportPreference};
 use minimappr_core::mesh::node_state_machine::NodeUserNotice;
 
-use crate::stage1_detector::FieldStage1Mode;
+use crate::reportable_sound_category_ffi::FieldReportableSoundCategory;
 use crate::sync_status::FieldDeviceRole;
 
 /// How this phone reaches the others. The envelopes are identical on both:
@@ -44,7 +44,9 @@ pub struct FieldDeviceSetup {
     pub app_version: String,
     pub can_classify: bool,
     pub can_emit_chirps: bool,
-    pub stage1_mode: FieldStage1Mode,
+    /// What the session reports (never empty). A host publishes it; a joiner
+    /// runs its Stage-1 triggers from it only until it adopts the host's.
+    pub reportable_sound_categories: Vec<FieldReportableSoundCategory>,
     pub rolling_buffer_seconds: u32,
     /// User-set phone name shown to the partner (picture `display_name`);
     /// `None` or blank lets the UI fall back to the tidied `platform_name`.
@@ -87,7 +89,7 @@ pub enum FieldDeviceNotice {
     PeerRunsDifferentAppBuild,
     SessionClockLocked,
     JoinedSession,
-    /// The host's session settings (chirp, Stage-1, classifier members) are
+    /// The host's session settings (chirp, sound categories, classifier members) are
     /// now what this phone runs (`FieldMeshDevice::session_settings`).
     SessionSettingsApplied,
     /// A session classifier model is not installed here: this phone keeps

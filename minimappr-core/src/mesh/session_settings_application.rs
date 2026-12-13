@@ -4,7 +4,7 @@
 //! node applies the newest epoch it mirrors to its scheduler config.
 //!
 //! Only the scheduler fields live in `MeshConfig`. The waveform buffers,
-//! detector, speed of sound and Stage-1 trigger are built by the device
+//! detector, speed of sound and Stage-1 triggers are built by the device
 //! shell (`minimappr-ffi` `mesh_device_session_settings`) from the same
 //! record, so every phone ranges with the host's chirp.
 
@@ -13,7 +13,8 @@ use std::fmt;
 use crate::protocol::mesh_messages::EventLogEntry;
 use crate::protocol::session_messages::NodeDescriptor;
 use crate::protocol::session_settings_messages::{SessionChirpSettings, SessionSettings};
-use crate::protocol::wire_codes::{ChirpScheduleModeCode, ChirpWaveformKindCode, FrequencyBandHz, Stage1ModeCode};
+use crate::field_classification::{distinct_categories, stage1_detection_modes_for_categories, ReportableSoundCategory};
+use crate::protocol::wire_codes::{ChirpScheduleModeCode, ChirpWaveformKindCode, FrequencyBandHz, ReportableSoundCategoryCode};
 use crate::protocol::{FieldMessage, NodeId};
 use crate::stage1::Stage1DetectionMode;
 use crate::sync::chirp_waveform::ChirpWaveformKind;
@@ -48,6 +49,8 @@ pub enum SessionSettingsError {
     DurationDoesNotFitWire { field: &'static str, value_ms: u64, maximum_ms: u64 },
     /// A code from another build; the record cannot be applied.
     UnrecognizedWireCode { field: &'static str, code: u8 },
+    /// A session must report at least one category, or no trigger runs.
+    NoReportableSoundCategory,
 }
 
 impl fmt::Display for SessionSettingsError {
@@ -57,6 +60,7 @@ impl fmt::Display for SessionSettingsError {
                 write!(formatter, "session setting {field} = {value_ms} ms exceeds the wire maximum {maximum_ms} ms")
             }
             Self::UnrecognizedWireCode { field, code } => write!(formatter, "session setting {field} has unknown code {code}"),
+            Self::NoReportableSoundCategory => write!(formatter, "session settings name no reportable sound category"),
         }
     }
 }
@@ -97,19 +101,47 @@ pub fn chirp_schedule_mode_from_code(code: ChirpScheduleModeCode) -> Result<Chir
     }
 }
 
-pub fn stage1_mode_code(mode: Stage1DetectionMode) -> Stage1ModeCode {
-    match mode {
-        Stage1DetectionMode::Birds => Stage1ModeCode::Birds,
-        Stage1DetectionMode::Drone => Stage1ModeCode::Drone,
+pub fn reportable_sound_category_code(category: ReportableSoundCategory) -> ReportableSoundCategoryCode {
+    match category {
+        ReportableSoundCategory::Birds => ReportableSoundCategoryCode::Birds,
+        ReportableSoundCategory::Drone => ReportableSoundCategoryCode::Drone,
+        ReportableSoundCategory::GunshotExplosion => ReportableSoundCategoryCode::GunshotExplosion,
     }
 }
 
-pub fn stage1_mode_from_code(code: Stage1ModeCode) -> Result<Stage1DetectionMode, SessionSettingsError> {
-    match code {
-        Stage1ModeCode::Birds => Ok(Stage1DetectionMode::Birds),
-        Stage1ModeCode::Drone => Ok(Stage1DetectionMode::Drone),
-        Stage1ModeCode::Unrecognized(code) => Err(SessionSettingsError::UnrecognizedWireCode { field: "stage1_mode", code }),
+/// The wire set for `categories`: distinct, in the order given; refused
+/// when empty.
+pub fn reportable_sound_category_codes(categories: &[ReportableSoundCategory]) -> Result<Vec<ReportableSoundCategoryCode>, SessionSettingsError> {
+    let distinct = distinct_categories(categories);
+    if distinct.is_empty() {
+        return Err(SessionSettingsError::NoReportableSoundCategory);
     }
+    Ok(distinct.into_iter().map(reportable_sound_category_code).collect())
+}
+
+/// The record's categories; refused when any code is unknown or none is set.
+pub fn reportable_sound_categories_from_codes(codes: &[ReportableSoundCategoryCode]) -> Result<Vec<ReportableSoundCategory>, SessionSettingsError> {
+    let categories = codes
+        .iter()
+        .map(|code| match code {
+            ReportableSoundCategoryCode::Birds => Ok(ReportableSoundCategory::Birds),
+            ReportableSoundCategoryCode::Drone => Ok(ReportableSoundCategory::Drone),
+            ReportableSoundCategoryCode::GunshotExplosion => Ok(ReportableSoundCategory::GunshotExplosion),
+            ReportableSoundCategoryCode::Unrecognized(code) => {
+                Err(SessionSettingsError::UnrecognizedWireCode { field: "reportable_sound_categories", code: *code })
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let distinct = distinct_categories(&categories);
+    if distinct.is_empty() {
+        return Err(SessionSettingsError::NoReportableSoundCategory);
+    }
+    Ok(distinct)
+}
+
+/// The Stage-1 triggers a phone runs for the record.
+pub fn stage1_detection_modes_for_settings(settings: &SessionSettings) -> Result<Vec<Stage1DetectionMode>, SessionSettingsError> {
+    Ok(stage1_detection_modes_for_categories(&reportable_sound_categories_from_codes(&settings.reportable_sound_categories)?))
 }
 
 fn milliseconds_on_wire<T: TryFrom<u64>>(field: &'static str, value_ms: u64, maximum_ms: u64) -> Result<T, SessionSettingsError> {
@@ -201,7 +233,7 @@ pub struct HostSessionOpening {
 
 impl HostSessionOpening {
     /// Settings straight from `config`'s scheduler (temperature from its
-    /// speed of sound), Birds Stage-1, no classifier members and no name:
+    /// speed of sound), Birds only, no classifier members and no name:
     /// for the simulator and tests, which configure through `MeshConfig`.
     pub fn for_mesh_config(host_node_id: NodeId, host_descriptor: NodeDescriptor, config: &MeshConfig) -> Result<Self, SessionSettingsError> {
         let air_temperature_c = air_temperature_for_speed_of_sound(config.island_sync.sound_speed_mps);
@@ -213,7 +245,7 @@ impl HostSessionOpening {
             session_settings: SessionSettings {
                 settings_epoch: INITIAL_SESSION_SETTINGS_EPOCH,
                 chirp: session_chirp_settings_from_scheduler(&config.scheduler, air_temperature_c)?,
-                stage1_mode: Stage1ModeCode::Birds,
+                reportable_sound_categories: vec![ReportableSoundCategoryCode::Birds],
                 classifier_members: Vec::new(),
                 region: None,
             },
@@ -268,7 +300,7 @@ mod tests {
         SessionSettings {
             settings_epoch: INITIAL_SESSION_SETTINGS_EPOCH,
             chirp: session_chirp_settings_from_scheduler(scheduler, 20.0).unwrap(),
-            stage1_mode: Stage1ModeCode::Birds,
+            reportable_sound_categories: vec![ReportableSoundCategoryCode::Birds],
             classifier_members: Vec::new(),
             region: None,
         }
@@ -301,6 +333,22 @@ mod tests {
     }
 
     #[test]
+    fn categories_round_trip_distinct_and_never_empty() {
+        let codes = reportable_sound_category_codes(&[ReportableSoundCategory::Drone, ReportableSoundCategory::Birds, ReportableSoundCategory::Drone]).unwrap();
+        assert_eq!(codes, vec![ReportableSoundCategoryCode::Drone, ReportableSoundCategoryCode::Birds]);
+        assert_eq!(
+            reportable_sound_categories_from_codes(&codes).unwrap(),
+            vec![ReportableSoundCategory::Drone, ReportableSoundCategory::Birds]
+        );
+        assert_eq!(reportable_sound_category_codes(&[]), Err(SessionSettingsError::NoReportableSoundCategory));
+        assert_eq!(reportable_sound_categories_from_codes(&[]), Err(SessionSettingsError::NoReportableSoundCategory));
+        assert!(matches!(
+            reportable_sound_categories_from_codes(&[ReportableSoundCategoryCode::Unrecognized(9)]),
+            Err(SessionSettingsError::UnrecognizedWireCode { field: "reportable_sound_categories", code: 9 })
+        ));
+    }
+
+    #[test]
     fn temperature_law_inverts() {
         let speed = speed_of_sound_for_air_temperature(20.0);
         assert!((speed - 343.2).abs() < 0.2);
@@ -316,6 +364,7 @@ mod tests {
             min_frame_fraction: None,
             ambient_margin: None,
             min_mean_confidence: None,
+            min_winning_frame_count: None,
         };
         settings.classifier_members = vec![member(4), member(3), member(5), member(4)];
         assert_eq!(missing_classifier_model_ids(&settings, &[3]), vec![4, 5]);

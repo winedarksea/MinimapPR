@@ -11,7 +11,7 @@ use minimappr_ffi::mesh_device::{FieldDeviceAction, FieldDeviceSetup, FieldMeshD
 use minimappr_ffi::mesh_tuning::default_field_mesh_tuning;
 use minimappr_ffi::relay_link::FieldRelayLink;
 use minimappr_ffi::relay_link_types::{default_field_relay_link_tuning, FieldRelayLinkEvent};
-use minimappr_ffi::stage1_detector::FieldStage1Mode;
+use minimappr_ffi::reportable_sound_category_ffi::FieldReportableSoundCategory;
 use minimappr_ffi::sync_status::FieldDeviceRole;
 use minimappr_relay_wire::RelayRole;
 use relay_link_support::{InMemoryRelay, BENCH_RELAY_LIMITS};
@@ -84,7 +84,7 @@ fn device(node_id: u32, role: FieldDeviceRole) -> FieldMeshDevice {
         app_version: "test".into(),
         can_classify: false,
         can_emit_chirps: true,
-        stage1_mode: FieldStage1Mode::Birds,
+        reportable_sound_categories: vec![FieldReportableSoundCategory::Birds],
         rolling_buffer_seconds: 20,
         display_name: Some(format!("Phone {node_id}")),
         transport: Some(FieldSessionTransport::CloudRelay),

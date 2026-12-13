@@ -1,14 +1,17 @@
 //! The node's PCM16 rolling buffer on the 48 kHz device clock, plus the
-//! Stage-1 detector fed from the same blocks. Implements the core's
+//! Stage-1 detectors (Birds and/or low band, per the session's sound
+//! categories) fed from the same blocks. Implements the core's
 //! `NodeAudioWindowSource` so the state machine can answer readiness queries
 //! and clip requests without the shell copying audio across the FFI.
 
 use minimappr_core::clip_codec::DecimationFilterId;
 use minimappr_core::mesh::node_state_machine::{EncodedLocalClip, LocalAudioReadiness, LocalReadinessWindow, NodeAudioWindowSource};
 use minimappr_core::protocol::detection_messages::{ClipOnset, WindowContaminationCheck};
-use minimappr_core::stage1::{NoteOnset, Stage1Configuration, Stage1DetectionMode, Stage1Detector, Stage1Event};
+use minimappr_core::stage1::{NoteOnset, Stage1DetectionMode, Stage1DetectorBank, Stage1DetectorBankConfiguration, Stage1Event};
 
 use crate::clip_codec::encode_clip_from_rolling_buffer_slice;
+use minimappr_core::mesh::device_motion::{DeviceMotionConfig, SensorFrameRing};
+use minimappr_core::protocol::detection_messages::SensorFrameSample;
 
 /// Compaction slack as a fraction of the retained span: the front is drained
 /// only once this much extra audio piles up, so the memmove cost is paid
@@ -20,11 +23,13 @@ pub struct NodeRollingAudioBuffer {
     samples: Vec<i16>,
     first_buffered_device_sample_index: u64,
     capture_gap_count: u64,
-    stage1_detector: Stage1Detector,
+    stage1_detectors: Stage1DetectorBank,
+    /// Motion frames on the same device timeline, attached to clips.
+    sensor_frames: SensorFrameRing,
 }
 
 impl NodeRollingAudioBuffer {
-    pub fn new(retained_sample_count: usize, stage1_mode: Stage1DetectionMode) -> Self {
+    pub fn new(retained_sample_count: usize, stage1_detection_modes: &[Stage1DetectionMode]) -> Self {
         Self {
             retained_sample_count,
             samples: Vec::with_capacity(
@@ -32,14 +37,25 @@ impl NodeRollingAudioBuffer {
             ),
             first_buffered_device_sample_index: 0,
             capture_gap_count: 0,
-            stage1_detector: Stage1Detector::new(Stage1Configuration::for_mode(stage1_mode)),
+            stage1_detectors: Stage1DetectorBank::for_modes(stage1_detection_modes, Stage1DetectorBankConfiguration::default()),
+            sensor_frames: SensorFrameRing::new(&DeviceMotionConfig::default()),
         }
     }
 
-    /// A fresh Stage-1 detector in `mode` (the session's settings changed
-    /// it); buffered audio is kept.
-    pub fn restart_stage1(&mut self, mode: Stage1DetectionMode) {
-        self.stage1_detector = Stage1Detector::new(Stage1Configuration::for_mode(mode));
+    /// A motion frame already mapped to the device timeline (`report_motion`).
+    pub fn record_sensor_frame(&mut self, frame: SensorFrameSample) {
+        self.sensor_frames.push(frame);
+    }
+
+    /// Runs `detection_modes` from now on (the session's categories changed
+    /// them): a detector whose mode stays keeps its floor, trigger and
+    /// onsets, so a pending window still finds them; buffered audio is kept.
+    pub fn set_stage1_detection_modes(&mut self, detection_modes: &[Stage1DetectionMode]) {
+        self.stage1_detectors.set_detection_modes(detection_modes);
+    }
+
+    pub fn stage1_detection_modes(&self) -> Vec<Stage1DetectionMode> {
+        self.stage1_detectors.detection_modes()
     }
 
     /// Device index one past the newest buffered sample (0 before capture).
@@ -52,12 +68,13 @@ impl NodeRollingAudioBuffer {
     }
 
     pub fn stage1_trigger_is_open(&self) -> bool {
-        self.stage1_detector.trigger_is_open()
+        self.stage1_detectors.trigger_is_open()
     }
 
-    /// Stage-1 onsets in `[start, end)` (a classification window's onsets).
+    /// Stage-1 onsets in `[start, end)` (a classification window's onsets),
+    /// every running detector's, one per note.
     pub fn stage1_onsets_in_device_range(&self, start: u64, end: u64) -> Vec<NoteOnset> {
-        self.stage1_detector.onsets_in_device_range(start, end)
+        self.stage1_detectors.onsets_in_device_range(start, end)
     }
 
     /// Appends a capture block. A block that does not continue the buffer
@@ -79,16 +96,18 @@ impl NodeRollingAudioBuffer {
             self.samples.drain(..excess);
             self.first_buffered_device_sample_index += excess as u64;
         }
-        self.stage1_detector.process_pcm16_block(first_device_sample_index, block)
+        self.stage1_detectors.process_pcm16_block(first_device_sample_index, block)
+    }
+
+    /// Stage-1 broadband noise-floor RMS (full scale 1.0): the LOCO fill
+    /// level. Every detector tracks the same broadband floor; the lowest is
+    /// least lifted by calls. `None` with no detector running.
+    pub fn noise_fill_rms(&self) -> Option<f32> {
+        self.stage1_detectors.detectors().iter().map(|detector| detector.noise_fill_rms()).min_by(f32::total_cmp)
     }
 
     /// Full-scale-normalised copy of a buffered window, for chirp detection
     /// outside the device lock. `None` unless the whole window is buffered.
-    /// Stage-1 broadband noise-floor RMS (full scale 1.0): the LOCO fill level.
-    pub fn noise_fill_rms(&self) -> f32 {
-        self.stage1_detector.noise_fill_rms()
-    }
-
     pub fn copy_window_as_f32(&self, window_first_device_sample_index: u64, window_sample_count: usize) -> Option<Vec<f32>> {
         let window_end_exclusive = window_first_device_sample_index.checked_add(window_sample_count as u64)?;
         if window_sample_count == 0 || !self.window_is_buffered(window_first_device_sample_index, window_end_exclusive) {
@@ -148,7 +167,7 @@ impl NodeAudioWindowSource for NodeRollingAudioBuffer {
         )
         .ok()?;
         let onsets = self
-            .stage1_detector
+            .stage1_detectors
             .onsets_in_device_range(window_first_device_sample_index, window_end_exclusive)
             .into_iter()
             .map(|onset| ClipOnset {
@@ -159,8 +178,7 @@ impl NodeAudioWindowSource for NodeRollingAudioBuffer {
         Some(EncodedLocalClip {
             clip_container,
             onsets,
-            // Sensor frames on the audio timeline land with the sensor stream.
-            sensor_frames: Vec::new(),
+            sensor_frames: self.sensor_frames.frames_for_clip(window_first_device_sample_index, window_end_exclusive),
         })
     }
 
@@ -219,7 +237,7 @@ mod tests {
     }
 
     fn filled_buffer(block_count: usize) -> NodeRollingAudioBuffer {
-        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, Stage1DetectionMode::Birds);
+        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, &[Stage1DetectionMode::Birds]);
         for block_index in 0..block_count {
             buffer.push_capture_block((block_index * BLOCK_SAMPLES) as u64, &[0; BLOCK_SAMPLES]);
         }
@@ -256,7 +274,7 @@ mod tests {
 
     #[test]
     fn buffered_window_is_measured_and_unbuffered_is_not_measured() {
-        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, Stage1DetectionMode::Birds);
+        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, &[Stage1DetectionMode::Birds]);
         let tone_hz = 4_000.0;
         for block_index in 0..40 {
             let first = block_index * BLOCK_SAMPLES;
@@ -289,7 +307,7 @@ mod tests {
 
     #[test]
     fn window_copy_requires_the_whole_window_buffered() {
-        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, Stage1DetectionMode::Birds);
+        let mut buffer = NodeRollingAudioBuffer::new(RETAINED_SAMPLES, &[Stage1DetectionMode::Birds]);
         buffer.push_capture_block(0, &[i16::MAX; BLOCK_SAMPLES]);
         let window = buffer.copy_window_as_f32(10, 100).expect("buffered");
         assert_eq!(window.len(), 100);
@@ -305,5 +323,23 @@ mod tests {
             .encode_clip(9_600, 9_600, DecimationFilterId::BirdBandWithRumbleCut.wire_byte())
             .expect("clip");
         assert!(!clip.clip_container.is_empty());
+    }
+
+    #[test]
+    fn a_clip_carries_the_sensor_frames_of_its_span_only() {
+        let mut buffer = filled_buffer(50);
+        for device_sample_index in (0..48_000).step_by(12_000) {
+            buffer.record_sensor_frame(SensorFrameSample {
+                device_sample_index,
+                orientation_quaternion: [1.0, 0.0, 0.0, 0.0],
+                linear_acceleration_m_per_s2: [device_sample_index as f32 / 12_000.0, 0.0, 0.0],
+                pressure_hectopascal: None,
+            });
+        }
+        let clip = buffer
+            .encode_clip(10_000, 20_000, DecimationFilterId::BirdBandWithRumbleCut.wire_byte())
+            .expect("clip");
+        let carried: Vec<u64> = clip.sensor_frames.iter().map(|frame| frame.device_sample_index).collect();
+        assert_eq!(carried, vec![12_000, 24_000], "frames inside [10 000, 30 000) only");
     }
 }

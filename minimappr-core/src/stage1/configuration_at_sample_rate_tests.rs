@@ -11,7 +11,7 @@ fn the_device_rate_is_unchanged() {
 
 #[test]
 fn durations_and_band_edges_are_kept_at_16_khz() {
-    let base = Stage1Configuration::for_mode(Stage1DetectionMode::Drone);
+    let base = Stage1Configuration::for_mode(Stage1DetectionMode::LowBand);
     let at_16k = base.at_sample_rate(16_000).unwrap();
     assert_eq!(at_16k.input_sample_rate_hz, 16_000);
     assert_eq!(at_16k.hop_length_samples, 320);

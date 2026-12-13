@@ -19,6 +19,8 @@
 //! - [`mesh_device_session_settings`] / [`classifier_chain_ffi`] /
 //!   [`mesh_tuning_limits`]: host-chosen session settings on the wire, the
 //!   phone classifier chain and tuning validation (v6).
+//! - [`mesh_device_motion`]: motion reports into the core's
+//!   `device_motion` classifier and clip sensor-frame ring (v8).
 //!
 //! Field messages cross the boundary only as encoded frames (`Vec<u8>`), so
 //! the message enum never has to be mirrored in UniFFI types.
@@ -34,6 +36,7 @@ pub mod mesh_device;
 pub mod classifier_chain_ffi;
 pub mod mesh_device_classification;
 pub mod mesh_device_rescore;
+pub mod mesh_device_motion;
 mod mesh_device_chirp_runtime;
 pub mod mesh_device_session_region;
 pub mod mesh_device_session_settings;
@@ -48,6 +51,7 @@ pub mod sync_status;
 pub mod node_rolling_audio_buffer;
 pub mod pcm16_bytes;
 pub mod protocol_frames;
+pub mod reportable_sound_category_ffi;
 pub mod relay_http_bodies;
 pub mod relay_link;
 mod relay_link_join_code;
@@ -77,7 +81,12 @@ pub use error::FieldFfiError;
 ///    `relative_horizontal_sigma_m` (1σ, no anchor term), node clock
 ///    health, `FieldSessionPicture.islands` (layout age, chirality, clock
 ///    model age), `report_classifier_model_load_failed`. Later additions of
-///    this review round stay within 8.
+///    this review round stay within 8: reportable sound categories in place
+///    of the session Stage-1 mode (`FieldDeviceSetup`, `FieldSessionSettings`,
+///    `update_session_settings`), `FieldStage1Mode::LowBand`, drone-head
+///    `min_winning_frame_count`, per-model-family best labels on picture calls;
+///    `report_motion` + `FieldMotionSample` (motion state and clip sensor
+///    frames).
 pub const FIELD_FFI_SURFACE_VERSION: u32 = 8;
 
 /// Lets the shell verify the native library loaded and matches its bindings.

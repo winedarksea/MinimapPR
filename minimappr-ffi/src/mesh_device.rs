@@ -23,7 +23,6 @@ use minimappr_core::mesh::host_state_machine::{FieldHostStateMachine, HostInput}
 use minimappr_core::mesh::node_state_machine::{DeviceStatusChange, FieldNodeStateMachine, NodeInput};
 use minimappr_core::mesh::session_clock_alignment::{SessionClockAlignment, SessionClockAlignmentConfig};
 use minimappr_core::mesh::session_settings_application::HostSessionOpening;
-use minimappr_core::stage1::Stage1DetectionMode;
 use minimappr_core::protocol::session_messages::{DeviceAttitude, GnssFix, NodeDescriptor};
 use minimappr_core::protocol::wire_codes::NodeKind;
 use minimappr_core::protocol::{NodeId, SessionId};
@@ -34,7 +33,9 @@ use crate::chirp_round_listener::{run_searches, ChirpRoundListener, EmissionOutc
 use crate::classifier_chain_ffi::default_session_classifier_members;
 use crate::mesh_device_chirp_runtime::ChirpRuntime;
 use crate::mesh_device_solve_worker::CallSolveWorker;
-use crate::mesh_device_session_settings::{session_settings_for_host, tuning_with_session_chirp, DeviceSessionSettings, FieldSessionClassifierMember};
+use crate::mesh_device_session_settings::{
+    session_settings_for_host, stage1_detection_modes_for_field_categories, tuning_with_session_chirp, DeviceSessionSettings, FieldSessionClassifierMember,
+};
 use crate::error::FieldFfiError;
 use crate::lan_envelope::{LanEnvelope, LanPayload, SESSION_ID_LENGTH_BYTES};
 use crate::mesh_tuning::FieldMeshTuning;
@@ -98,7 +99,6 @@ pub(crate) struct DeviceState {
     pub chirp_playback_pcm: Vec<u8>,
     /// Shared so detection runs outside the state lock (`finish_ready_rounds`).
     pub detector: Arc<FieldChirpDetector>,
-    pub stage1_mode: Stage1DetectionMode,
     pub session_settings: DeviceSessionSettings,
     pub link_up: bool,
     pub admitted_peers: BTreeSet<u32>,
@@ -121,6 +121,7 @@ pub(crate) struct DeviceState {
     pub picture: crate::session_picture::SessionPictureBuilder,
     /// Readiness windows copied under the lock, measured after it is released.
     pub pending_readiness_measurements: Vec<minimappr_core::mesh::node_state_machine::PendingReadinessMeasurement>,
+    pub motion: crate::mesh_device_motion::DeviceMotion,
 }
 
 impl DeviceState {
@@ -246,6 +247,7 @@ impl FieldMeshDevice {
         if !is_host && session_classifier_members.is_some() {
             return Err(FieldFfiError::InvalidArgument { detail: "only the host chooses session classifier members".into() });
         }
+        let stage1_detection_modes = stage1_detection_modes_for_field_categories(&setup.reportable_sound_categories)?;
         if setup.rolling_buffer_seconds == 0 || setup.rolling_buffer_seconds > MAXIMUM_ROLLING_BUFFER_SECONDS {
             return Err(FieldFfiError::InvalidArgument {
                 detail: format!("rolling buffer must be 1..={MAXIMUM_ROLLING_BUFFER_SECONDS} s, got {}", setup.rolling_buffer_seconds),
@@ -256,7 +258,7 @@ impl FieldMeshDevice {
         let host_settings = match is_host {
             true => {
                 let members = session_classifier_members.unwrap_or_else(default_session_classifier_members);
-                Some(session_settings_for_host(&tuning, setup.stage1_mode, &members)?)
+                Some(session_settings_for_host(&tuning, &setup.reportable_sound_categories, &members)?)
             }
             false => None,
         };
@@ -319,9 +321,8 @@ impl FieldMeshDevice {
             capture_anchor: CaptureClockAnchor::default(),
             buffer: NodeRollingAudioBuffer::new(
                 setup.rolling_buffer_seconds as usize * PHONE_CAPTURE_SAMPLE_RATE_HZ as usize,
-                setup.stage1_mode.into(),
+                &stage1_detection_modes,
             ),
-            stage1_mode: setup.stage1_mode.into(),
             listener: ChirpRoundListener::default(),
             geometry: runtime.geometry,
             chirp_playback_pcm: runtime.chirp_playback_pcm,
@@ -343,6 +344,7 @@ impl FieldMeshDevice {
             classification: crate::mesh_device_classification::DeviceClassification::new(PHONE_CAPTURE_SAMPLE_RATE_HZ),
             picture: crate::session_picture::SessionPictureBuilder::default(),
             pending_readiness_measurements: Vec::new(),
+            motion: crate::mesh_device_motion::DeviceMotion::new(minimappr_core::mesh::device_motion::DeviceMotionConfig::default()),
             config: runtime.config,
         };
         // The host's opening announcements reach only its own node now;
@@ -363,7 +365,8 @@ impl FieldMeshDevice {
     }
 
     pub fn tick(&self, local_now_ns: i64) -> Vec<FieldDeviceAction> {
-        let actions = self.lock().tick_locked(local_now_ns);
+        let mut actions = self.lock().tick_locked(local_now_ns);
+        actions.extend(self.expire_stale_motion(local_now_ns));
         self.finish_ready_rounds(local_now_ns, actions)
     }
 
@@ -486,7 +489,7 @@ const MAXIMUM_LATITUDE_DEG: f64 = 90.0;
 const MAXIMUM_LONGITUDE_DEG: f64 = 180.0;
 
 impl FieldMeshDevice {
-    fn device_status(&self, local_now_ns: i64, change: DeviceStatusChange) -> Vec<FieldDeviceAction> {
+    pub(crate) fn device_status(&self, local_now_ns: i64, change: DeviceStatusChange) -> Vec<FieldDeviceAction> {
         let mut state = self.lock();
         let Some(session_ms) = state.session_ms(local_now_ns) else { return Vec::new() };
         let node_actions = state.step_node(session_ms, NodeInput::DeviceStatus(change));

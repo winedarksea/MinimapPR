@@ -23,9 +23,11 @@ data class FieldClassifierChainMemberPlan(
     val minMeanConfidence: Double? = null,
     /** Chain stages only: the member whose embeddings this one reads (drone head → `yamnet`). */
     val parentMemberId: String? = null,
+    /** Embedding heads: frames the winning class must win (null: the server default, 2, applied in Rust). */
+    val minWinningFrameCount: UInt? = null,
 ) {
     val embeddingHeadGates: FieldEmbeddingHeadGates
-        get() = FieldEmbeddingHeadGates(minConfidence, minFrameFraction, ambientMargin, minMeanConfidence)
+        get() = FieldEmbeddingHeadGates(minConfidence, minFrameFraction, ambientMargin, minMeanConfidence, minWinningFrameCount)
 }
 
 /**
@@ -93,6 +95,7 @@ data class FieldClassifierChainPlan(val members: List<FieldClassifierChainMember
                         ambientMargin = sessionMember.ambientMargin?.toDouble(),
                         minMeanConfidence = sessionMember.minMeanConfidence?.toDouble(),
                         parentMemberId = reference.parentMemberId.takeIf { reference.readsParentEmbeddings },
+                        minWinningFrameCount = sessionMember.minWinningFrameCount,
                     )
                 },
             )
@@ -108,6 +111,7 @@ private fun FieldChainMember.toPlanMember() = FieldClassifierChainMemberPlan(
     ambientMargin = ambientMargin,
     minMeanConfidence = minMeanConfidence,
     parentMemberId = parentMemberId.takeIf { readsParentEmbeddings },
+    minWinningFrameCount = minWinningFrameCount,
 )
 
 /** Where the worker reads the plan, once per accepted window on the classifier thread. */

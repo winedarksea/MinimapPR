@@ -140,6 +140,8 @@ impl FieldMeshDevice {
         let masked_pcm_le_f32 = if ranges.is_empty() {
             Vec::new()
         } else {
+            let noise_floor_rms = noise_floor_rms
+                .ok_or_else(|| FieldFfiError::InvalidArgument { detail: "no stage-1 noise floor to fill the masked spans".into() })?;
             little_endian_f32_bytes(&resampler.resample(&noise_filled_copy(&window, &ranges, noise_floor_rms, request_id)))
         };
         Ok(FieldRescoreWindowPcm {

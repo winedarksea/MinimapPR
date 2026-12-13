@@ -11,15 +11,17 @@ use crate::pcm16_bytes::pcm16_samples_from_little_endian_bytes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum FieldStage1Mode {
+    /// Trigger band 1.5-10 kHz.
     Birds,
-    Drone,
+    /// Trigger band 80 Hz-4 kHz (drone, gunshot and explosion categories).
+    LowBand,
 }
 
 impl From<FieldStage1Mode> for Stage1DetectionMode {
     fn from(mode: FieldStage1Mode) -> Self {
         match mode {
             FieldStage1Mode::Birds => Stage1DetectionMode::Birds,
-            FieldStage1Mode::Drone => Stage1DetectionMode::Drone,
+            FieldStage1Mode::LowBand => Stage1DetectionMode::LowBand,
         }
     }
 }

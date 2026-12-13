@@ -6,18 +6,19 @@ import com.minimappr.field.classify.FieldClassifierModelIds
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldSessionSettings
 import com.minimappr.field.ffi.FieldStage1Mode
-import com.minimappr.field.ffi.fieldPhoneChainSessionMembers
 import com.minimappr.field.ffi.defaultFieldPhoneClassifierChainJson
+import com.minimappr.field.ffi.fieldPhoneChainSessionMembers
 import com.minimappr.field.ffi.setChainMemberEnabled
 import com.minimappr.field.models.FieldChainMemberModelManifest
 import com.minimappr.field.models.FieldChainMemberModelState
 import com.minimappr.field.models.FieldModelFileIntegrity
 import com.minimappr.field.models.FieldModelFileSource
 import com.minimappr.field.models.FieldModelFileState
-import com.minimappr.field.models.FieldModelLicence
 import com.minimappr.field.models.FieldModelFileStatus
+import com.minimappr.field.models.FieldModelLicence
 import com.minimappr.field.models.FieldModelManifestFile
 import com.minimappr.field.models.FieldModelMemberIds
 import kotlin.test.Test
@@ -60,7 +61,8 @@ class SessionClassifierChainRuntimeTest {
             coarseScheduleUncertaintyMs = 50u,
             waveform = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 12_000.0, 18_000.0, 0.05),
             airTemperatureC = 20.0,
-            stage1Mode = FieldStage1Mode.BIRDS,
+            reportableSoundCategories = listOf(FieldReportableSoundCategory.BIRDS),
+            stage1Modes = listOf(FieldStage1Mode.BIRDS),
             classifierMembers = fieldPhoneChainSessionMembers(birdnetOnlyChain),
             locallyMissingClassifierModelIds = emptyList(),
         )

@@ -100,6 +100,7 @@ impl CallPipeline {
         let candidate = DetectionToMatch {
             island_id,
             node_id: detection.node_id,
+            classifier_model_id: detection.classifier_model_id,
             centre_reference_s: mapping.reference_seconds_from_node_sample(window_centre_sample),
             half_window_s: (config.clip_pre_onset_s + config.clip_post_onset_s) / 2.0 + island_delay_s + config.inter_node_delay_margin_s,
             species_scores: &detection.species_scores,

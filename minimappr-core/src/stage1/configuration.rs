@@ -10,9 +10,10 @@
 pub enum Stage1DetectionMode {
     /// History 0.5-12 kHz, trigger band 1.5-10 kHz.
     Birds,
-    /// History 60 Hz-6 kHz (rotor fundamentals and harmonics), trigger band
-    /// 80 Hz-4 kHz. Pair with the flat-to-DC decimation filter.
-    Drone,
+    /// History 60 Hz-6 kHz, trigger band 80 Hz-4 kHz: rotor fundamentals
+    /// and harmonics, gunshots and explosions. Pair with the flat-to-DC
+    /// decimation filter.
+    LowBand,
 }
 
 /// Tunables for `Stage1Detector`. Built with `for_mode`, then adjusted.
@@ -22,7 +23,7 @@ pub struct Stage1Configuration {
     pub input_sample_rate_hz: u32,
     /// 20 ms at 48 kHz: one history frame per hop.
     pub hop_length_samples: usize,
-    /// FFT/analysis window length (Hann). Longer in drone mode so the
+    /// FFT/analysis window length (Hann). Longer in low-band mode so the
     /// narrow low bands each get at least one FFT bin.
     pub analysis_window_samples: usize,
     pub band_count: usize,
@@ -122,7 +123,7 @@ impl Stage1Configuration {
         };
         match detection_mode {
             Stage1DetectionMode::Birds => common,
-            Stage1DetectionMode::Drone => Self {
+            Stage1DetectionMode::LowBand => Self {
                 analysis_window_samples: 8192,
                 band_count: 32,
                 history_lowest_band_edge_hz: 60.0,

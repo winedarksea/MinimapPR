@@ -141,10 +141,44 @@ fn call_memberships_fold_into_calls_and_tag_their_detections() {
     assert_eq!(first.detection_count, 3);
     assert_eq!(first.onset_reference_s, Some(20.0), "earliest member anchor");
     assert_eq!(first.onset_logged_epoch, Some(1));
-    assert_eq!((first.label_id, first.best_score), (Some(811), Some(0.8)));
+    let headline = first.headline_label().expect("labelled");
+    assert_eq!((headline.label_id, headline.best_score), (811, Some(0.8)));
     assert!(first.localizable, "promoted by the strong member");
     let call_ids: Vec<Option<u64>> = builder.detections.iter().map(|entry| entry.call_id).collect();
     assert_eq!(call_ids, vec![Some(5), Some(5), Some(5), Some(6)]);
+}
+
+/// A detection reported by `classifier_model_id` (its label in that model's space).
+fn detection_from_model(node_id: NodeId, local_sequence: u64, classifier_model_id: u16, label_id: u32, score: f32) -> FieldMessage {
+    let FieldMessage::DetectionEvent(event) = detection(node_id, local_sequence, label_id, score) else { unreachable!() };
+    FieldMessage::DetectionEvent(DetectionEvent { classifier_model_id, ..event })
+}
+
+/// A bird and a drone in one window: both labels stay on the call, the
+/// drone head's and YAMNet's higher raw scores displace no BirdNET label,
+/// and the headline is BirdNET's by precedence, not by score.
+#[test]
+fn a_call_keeps_a_best_label_per_model_family() {
+    const DRONE_LABEL: u32 = (2 << 24) | 1;
+    const YAMNET_BIRD_LABEL: u32 = (1 << 24) | 106;
+    let records = [
+        clock_model(ISLAND, 1),
+        detection(REFERENCE, 1, 811, 0.55),
+        membership(5, REFERENCE, 1, 20_000_000_000, 811, true),
+        detection_from_model(REFERENCE, 2, 5, DRONE_LABEL, 0.9),
+        membership(5, REFERENCE, 2, 20_000_000_000, DRONE_LABEL, true),
+        detection_from_model(REFERENCE, 3, 4, YAMNET_BIRD_LABEL, 0.95),
+        membership(5, REFERENCE, 3, 20_000_000_000, YAMNET_BIRD_LABEL, true),
+        detection(JOINER, 1, 17, 0.7),
+        membership(5, JOINER, 1, 20_001_000_000, 17, true),
+    ];
+    let builder = builder_from(&records);
+    let call = &builder.calls[0];
+    let families: Vec<(u16, u32, Option<f32>)> =
+        call.best_label_per_model_family.iter().map(|family| (family.classifier_model_id, family.label_id, family.best_score)).collect();
+    assert_eq!(families, vec![(3, 17, Some(0.7)), (5, DRONE_LABEL, Some(0.9)), (4, YAMNET_BIRD_LABEL, Some(0.95))]);
+    let headline = call.headline_label().expect("labelled");
+    assert_eq!((headline.label_id, headline.best_score), (17, Some(0.7)));
 }
 
 fn entity_update(bird_entity_id: u64, sources: &[(u64, u16)]) -> FieldMessage {

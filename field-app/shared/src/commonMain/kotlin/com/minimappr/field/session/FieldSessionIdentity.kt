@@ -2,7 +2,7 @@ package com.minimappr.field.session
 
 import com.minimappr.field.ffi.FieldDeviceRole
 import com.minimappr.field.ffi.FieldDeviceSetup
-import com.minimappr.field.ffi.FieldStage1Mode
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -57,7 +57,7 @@ data class FieldSessionIdentity(
         appVersion = appVersion,
         canClassify = canClassify,
         canEmitChirps = canEmitChirps,
-        stage1Mode = FieldStage1Mode.BIRDS,
+        reportableSoundCategories = listOf(FieldReportableSoundCategory.BIRDS),
         rollingBufferSeconds = rollingBufferSeconds.toUInt(),
         displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
     )

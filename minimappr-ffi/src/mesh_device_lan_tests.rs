@@ -6,7 +6,7 @@ use minimappr_core::protocol::wire_codes::SessionTransportCode;
 use crate::lan_envelope::{LanEnvelope, LanPayload};
 use crate::mesh_device::{FieldDeviceAction, FieldDeviceNotice, FieldDeviceSetup, FieldMeshDevice, FieldSessionTransport};
 use crate::mesh_tuning::default_field_mesh_tuning;
-use crate::stage1_detector::FieldStage1Mode;
+use crate::reportable_sound_category_ffi::FieldReportableSoundCategory;
 use crate::sync_status::FieldDeviceRole;
 
 const SESSION_ID: [u8; 16] = [0x5A; 16];
@@ -25,7 +25,7 @@ fn device(node_id: u32, role: FieldDeviceRole, transport: FieldSessionTransport)
         app_version: "test".into(),
         can_classify: false,
         can_emit_chirps: false,
-        stage1_mode: FieldStage1Mode::Birds,
+        reportable_sound_categories: vec![FieldReportableSoundCategory::Birds],
         rolling_buffer_seconds: 20,
         display_name: None,
         transport: Some(transport),

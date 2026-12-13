@@ -111,6 +111,7 @@ fn matcher_folds_the_two_boundary_reports_into_one_call() {
                 &DetectionToMatch {
                     island_id: 1,
                     node_id,
+                    classifier_model_id: 3,
                     centre_reference_s: anchor_s + ANCHOR_TO_CENTRE_S,
                     half_window_s: HALF_WINDOW_S,
                     species_scores: &scores,

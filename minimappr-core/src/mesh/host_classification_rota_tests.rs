@@ -33,7 +33,7 @@ const BIRDNET_ONLY_PHONE: NodeId = NodeId(3);
 const COOL_HEADROOM: f32 = 0.95;
 
 fn member(classifier_model_id: u16) -> SessionClassifierMember {
-    SessionClassifierMember { classifier_model_id, min_confidence: 0.3, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None }
+    SessionClassifierMember { classifier_model_id, min_confidence: 0.3, min_frame_fraction: None, ambient_margin: None, min_mean_confidence: None, min_winning_frame_count: None }
 }
 
 /// Host + two joiners within a metre of each other, all on one island.

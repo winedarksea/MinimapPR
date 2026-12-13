@@ -42,6 +42,7 @@ pub mod scenario_outcome;
 pub mod scenario_runner;
 pub mod scenarios;
 pub mod seeded_random;
+pub mod simulated_motion_sensors;
 pub mod simulated_network;
 pub mod synthetic_clip;
 pub mod synthetic_clusters;
