@@ -111,3 +111,23 @@ fn silent_capture_stall_in_a_two_phone_island_recovers() {
     let range_m = peer.range_m.expect("range");
     assert!((range_m - DISTANCE_M).abs() < 0.01, "range {range_m} after the stall");
 }
+
+/// A label the host named reaches the joiner's picture through the event
+/// log, so a joiner without that model's label file shows the name.
+#[test]
+fn a_host_logged_label_name_reaches_the_joiners_picture() {
+    use minimappr_ffi::session_label_names::FieldSessionLabelName;
+    let mut world = world([0; 16]);
+    world.run_until(10 * SECOND_NS, STEP_NS);
+    let drone = FieldSessionLabelName {
+        label_id: minimappr_core::classifier_chain::session_label_id(5, 1).expect("drone head row"),
+        common_name: "Drone".into(),
+        scientific_name: "drone".into(),
+        group: "Drone head".into(),
+    };
+    assert_eq!(world.phones[0].device.log_session_label_names(vec![drone.clone()]).unwrap(), 1);
+    world.run_until(14 * SECOND_NS, STEP_NS);
+    let joiner = &world.phones[1];
+    let picture = joiner.device.session_picture(joiner.local_ns(world.true_now_ns));
+    assert_eq!(picture.label_names, vec![drone]);
+}

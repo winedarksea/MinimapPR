@@ -218,6 +218,14 @@ data class FieldLiveViewConfiguration(
      * bucket stale while re-posting (silently) only when the wording changes.
      */
     val notificationAgeRefreshSeconds: Long = 30,
+    /**
+     * Drone / gunshot alerts: a new event (a newer call of the category)
+     * sounds again only when this long has passed since that category last
+     * sounded; sooner events update the notification silently. A minute
+     * keeps a hovering drone from buzzing every window yet re-alerts for a
+     * return within one.
+     */
+    val soundAlertMinimumAudibleIntervalSeconds: Long = 60,
 )
 
 /** Who this phone says it is to its partner. */

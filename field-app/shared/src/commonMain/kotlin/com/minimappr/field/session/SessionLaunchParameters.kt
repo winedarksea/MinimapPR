@@ -3,6 +3,7 @@ package com.minimappr.field.session
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.ffi.FieldMeshTuning
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.ffi.FieldStereoChannel
 import com.minimappr.field.ffi.defaultFieldMeshTuning
 import com.minimappr.field.session.entry.SessionTransportKind
@@ -84,6 +85,12 @@ data class SessionLaunchParameters(
      * given. Resolved by [effectiveClassifierChainJson].
      */
     val enabledClassifierMembers: List<String>? = null,
+    /**
+     * What the session reports (UI path: the saved selection; scripts: the
+     * `sound_categories` extra); null = derived, see
+     * [effectiveReportableSoundCategories].
+     */
+    val reportableSoundCategories: List<FieldReportableSoundCategory>? = null,
 ) {
     /** The transport the runner actually opens: solo has none. */
     val effectiveTransport: SessionTransportKind? get() = if (role == SessionLaunchRole.SOLO_CAPTURE) null else transport

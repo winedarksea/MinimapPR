@@ -12,6 +12,7 @@ object FieldSettingsUserFacingText {
     const val BACK = "← Back"
     const val JOINED_SESSION_EXPLANATION = "You joined this session, so the host sets chirps and models for everyone."
     const val SET_BY_HOST = "Set by host"
+    const val APPLIES_NEXT_SESSION = "Applies next session"
     const val ADVANCED_SHOW = "Advanced"
     const val ADVANCED_HIDE = "Hide advanced"
 
@@ -37,14 +38,23 @@ object FieldSettingsUserFacingText {
     private const val MINUTES_PER_HOUR = 60L
     private const val MINUTES_PER_DAY = 1_440L
 
-    // Models
-    const val MODELS_SECTION = "Models"
-    const val WAITING_FOR_HOST_MODELS = "Waiting for the host's model settings."
+    // Sound categories (and the models each one runs)
+    const val SOUND_CATEGORIES_SECTION = "Sounds to report"
+    const val WAITING_FOR_HOST_MODELS = "Waiting for the host's sound settings."
+    const val BIRDS_CATEGORY = "Birds"
+    const val BIRDS_CATEGORY_SUPPORTING = "Bird species by song and call."
+    const val DRONE_CATEGORY = "Drones"
+    const val DRONE_CATEGORY_SUPPORTING = "Drone and aircraft engines. Alerts when heard."
+    const val GUNSHOT_EXPLOSION_CATEGORY = "Gunshots and explosions"
+    const val GUNSHOT_EXPLOSION_CATEGORY_SUPPORTING =
+        "Experimental: gunshots, explosions, fireworks and sirens, not yet tested on recordings. Alerts when heard."
+    fun soundsAndModelsOnThisPhone(totalBytesText: String) = "The models these need download once. On this phone: $totalBytesText"
     const val CONFIDENCE_THRESHOLD = "Confidence threshold"
+    const val MODEL_RUNS = "Runs"
+    const val MODEL_DOES_NOT_RUN = "Off"
     const val DOWNLOAD = "Download"
     const val CANCEL_DOWNLOAD = "Cancel"
     const val DELETE_DOWNLOAD = "Delete download"
-    fun modelsOnThisPhone(totalBytesText: String) = "On this phone: $totalBytesText"
     fun licenceLine(licenceName: String, attribution: String) = "Licence: $licenceName. $attribution"
     fun chainUnreadable(detail: String) = "Saved model chain could not be read: $detail"
 

@@ -22,7 +22,8 @@ import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.entry.SessionTransportKind
 import com.minimappr.field.session.entry.reduceHostingReadiness
 import com.minimappr.field.session.sessionLaunchParametersFromSettings
-import com.minimappr.field.session.toFieldHostSessionValues
+import com.minimappr.field.session.fieldSettingsSessionAuthority
+import com.minimappr.field.session.runsASessionHere
 import com.minimappr.field.settings.FieldUserSettings
 import com.minimappr.field.settings.FieldUserSettingsStore
 import com.minimappr.field.ui.settings.FieldSettingsSessionAuthority
@@ -73,13 +74,13 @@ class AndroidSessionEntryCoordinator(
             reduceHostingReadiness(FieldNetworkSnapshot.NONE, RelayHealthState.Checking),
         )
 
-    /** Joined → the host's values (null until its settings arrive); otherwise this phone's own. */
+    /** Joined → the host's values (null until its settings arrive); hosting or solo → own, applying next session. */
     override val settingsAuthority: StateFlow<FieldSettingsSessionAuthority> = combine(
         FieldSessionEntryBoard.state.map { it is SessionEntryState.Joined }.distinctUntilChanged(),
         FieldServiceStatusBoard.status.map { it.session?.sessionSettings }.distinctUntilChanged(),
-    ) { joined, hostSettings ->
-        if (joined) FieldSettingsSessionAuthority.Host(hostSettings?.toFieldHostSessionValues()) else FieldSettingsSessionAuthority.ThisPhone
-    }.stateIn(scope, SharingStarted.Eagerly, FieldSettingsSessionAuthority.ThisPhone)
+        FieldServiceStatusBoard.status.map { it.runsASessionHere() }.distinctUntilChanged(),
+        ::fieldSettingsSessionAuthority,
+    ).stateIn(scope, SharingStarted.Eagerly, FieldSettingsSessionAuthority.ThisPhone)
 
     override fun start(request: SessionEntryRequest) {
         val settings = settingsStore.settings.value

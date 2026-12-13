@@ -20,6 +20,7 @@ import com.minimappr.field.classify.FieldClassifierStatus
 import com.minimappr.field.classify.FieldSpeciesNameLookup
 import com.minimappr.field.classify.FieldRegionalPicture
 import com.minimappr.field.classify.loadBirdnetLabelTable
+import com.minimappr.field.classify.launchHostLabelNameLogging
 import com.minimappr.field.classify.loadFieldSessionLabelNameLookup
 import com.minimappr.field.location.FieldLocationStatus
 import com.minimappr.field.discovery.AndroidNsdHostAdvertiser
@@ -38,6 +39,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -118,6 +120,8 @@ class AndroidFieldSessionRunner(
     private var browser: AndroidNsdHostBrowser? = null
     private var conditionMonitor: AndroidDeviceConditionMonitor? = null
     private var classifierBridge: FieldSessionClassifierBridge? = null
+    /** Owned here, not by the service scope: cancelled in [stop] before the device closes. */
+    private var labelNameLoggingJob: Job? = null
     private val mutableSpeciesNames = MutableStateFlow(FieldSpeciesNameLookup.NONE)
     private var locationAndRegion: AndroidSessionLocationAndRegion? = null
     private val mutableRegional = MutableStateFlow(FieldRegionalPicture.INACTIVE)
@@ -227,7 +231,8 @@ class AndroidFieldSessionRunner(
             runLocationAndRegion.startRegional(scope, modelStore, birdnetLabels, sessionRegionLink())
         }
         val setup = identity.deviceSetup(
-            fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds, canEmitChirps = !isSolo, canClassify = canClassify,
+            fieldPlatformName(), appVersion, configuration.node.rollingBufferSeconds,
+            reportableSoundCategories = parameters.effectiveReportableSoundCategories(), canEmitChirps = !isSolo, canClassify = canClassify,
             displayName = effectiveDisplayName(),
         ).copy(
             transport = if (parameters.effectiveTransport == SessionTransportKind.CLOUD_RELAY) FfiFieldSessionTransport.CLOUD_RELAY else null,
@@ -244,6 +249,13 @@ class AndroidFieldSessionRunner(
         bridge?.start()
         mutableController.value = sessionController
         sessionController.start(scope)
+        // Joiners without a model's label file read these names from the log. Only a launched host
+        // logs: a joiner that takes over as host does not (host takeover is out of scope this round).
+        if (parameters.role == SessionLaunchRole.HOST) {
+            labelNameLoggingJob = scope.launchHostLabelNameLogging(sessionController.status.map { it.picture }, mutableSpeciesNames) { names ->
+                sessionController.device.logSessionLabelNames(names)
+            }
+        }
         // Throws DuplexAudioStartException; the service shows it and stops.
         duplexRig.start(scope)
         followEntryState(scope, sessionController)
@@ -323,6 +335,8 @@ class AndroidFieldSessionRunner(
 
     /** Idempotent. Audio first (playback outcomes still reach the device), then device, transport and files. */
     fun stop() {
+        labelNameLoggingJob?.cancel()
+        labelNameLoggingJob = null
         browser?.stop()
         browser = null
         advertiser?.unregister()

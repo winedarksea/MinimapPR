@@ -44,6 +44,12 @@ data class FieldSessionIdentity(
         platformName: String,
         appVersion: String,
         rollingBufferSeconds: Int,
+        /**
+         * What the session reports (`effectiveReportableSoundCategories`). A
+         * host publishes it with the members it needs; a joiner runs its
+         * Stage-1 triggers from it only until it adopts the host's.
+         */
+        reportableSoundCategories: List<FieldReportableSoundCategory>,
         canEmitChirps: Boolean = true,
         /** True when this phone has a classifier: puts it on the host's classification rota. */
         canClassify: Boolean = false,
@@ -57,7 +63,7 @@ data class FieldSessionIdentity(
         appVersion = appVersion,
         canClassify = canClassify,
         canEmitChirps = canEmitChirps,
-        reportableSoundCategories = listOf(FieldReportableSoundCategory.BIRDS),
+        reportableSoundCategories = reportableSoundCategories,
         rollingBufferSeconds = rollingBufferSeconds.toUInt(),
         displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
     )

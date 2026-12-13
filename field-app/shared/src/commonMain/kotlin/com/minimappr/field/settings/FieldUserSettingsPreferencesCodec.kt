@@ -23,6 +23,7 @@ internal object FieldUserSettingsPreferenceKeys {
     val waveformDurationS = doublePreferencesKey("session_waveform_duration_s")
     val airTemperatureC = doublePreferencesKey("session_air_temperature_c")
     val classifierChainJson = stringPreferencesKey("session_classifier_chain_json")
+    val reportableSoundCategories = stringPreferencesKey("session_reportable_sound_categories")
 
     val phoneName = stringPreferencesKey("device_phone_name")
     val chirpPeakDbfs = doublePreferencesKey("device_chirp_peak_dbfs")
@@ -80,6 +81,7 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
         val session = defaults.session
         val device = defaults.device
         val defaultWaveform = session.waveform
+        val classifierChainJson = preferences[keys.classifierChainJson] ?: session.classifierChainJson
         return FieldUserSettings(
             session = FieldSessionPreferences(
                 scheduleMode = FieldScheduleModeWireNames.mode(preferences[keys.scheduleMode]) ?: session.scheduleMode,
@@ -93,7 +95,11 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
                     durationS = preferences[keys.waveformDurationS] ?: defaultWaveform.durationS,
                 ),
                 airTemperatureC = preferences[keys.airTemperatureC] ?: session.airTemperatureC,
-                classifierChainJson = preferences[keys.classifierChainJson] ?: session.classifierChainJson,
+                classifierChainJson = classifierChainJson,
+                // Unset (saved before categories, or an unknown / empty set from a newer build) reads as
+                // what the saved chain runs, so an upgrade keeps a drone-only user drone-only.
+                reportableSoundCategories = preferences[keys.reportableSoundCategories]?.let(FieldSoundCategoryWireNames::parse)
+                    ?.takeIf { it.isNotEmpty() } ?: soundCategoriesInferredFromChain(classifierChainJson),
             ),
             device = FieldDevicePreferences(
                 phoneName = preferences[keys.phoneName] ?: device.phoneName,
@@ -124,6 +130,9 @@ internal class FieldUserSettingsPreferencesCodec(private val defaults: FieldUser
         preferences.storeIfChanged(keys.waveformDurationS, session.waveform.durationS, defaultSession.waveform.durationS)
         preferences.storeIfChanged(keys.airTemperatureC, session.airTemperatureC, defaultSession.airTemperatureC)
         preferences.storeIfChanged(keys.classifierChainJson, session.classifierChainJson, defaultSession.classifierChainJson)
+        // An absent key reads as what the saved chain runs (see decode), so that is the value not stored.
+        preferences.storeIfChanged(keys.reportableSoundCategories, FieldSoundCategoryWireNames.joined(session.reportableSoundCategories),
+            FieldSoundCategoryWireNames.joined(soundCategoriesInferredFromChain(session.classifierChainJson)))
 
         val device = settings.device
         val defaultDevice = defaults.device

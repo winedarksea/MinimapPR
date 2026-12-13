@@ -394,6 +394,12 @@ fn one_of_every_message() -> Vec<FieldMessage> {
             top_label_id: Some(811),
             localizable: true,
         }),
+        FieldMessage::SessionLabelName(SessionLabelName {
+            label_id: 811,
+            common_name: "American Robin".into(),
+            scientific_name: "Turdus migratorius".into(),
+            group: "Aves".into(),
+        }),
     ]
 }
 

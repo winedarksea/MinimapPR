@@ -127,6 +127,12 @@ internal fun FieldSettingsInlineProblem(text: String, testTag: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag(testTag))
 }
 
+/** Marks session-wide values a host or solo phone edits mid-session: the running session keeps its own. */
+@Composable
+internal fun FieldSettingsAppliesNextSessionChip(testTag: String) {
+    FieldStatusChip(label = FieldSettingsUserFacingText.APPLIES_NEXT_SESSION, tone = FieldStatusTone.NEUTRAL, testTag = testTag)
+}
+
 /** Marks session-wide values in a joined session. */
 @Composable
 internal fun FieldSettingsSetByHostChip(testTag: String) {

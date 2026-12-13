@@ -1,6 +1,6 @@
 package com.minimappr.field.ui.settings
 
-import com.minimappr.field.models.FieldModelMemberIds
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 
 /**
  * Screen-only control ranges. Validity bounds come from
@@ -21,13 +21,6 @@ data class FieldSettingsScreenConfiguration(
     val confidenceThresholdMinimum: Double = 0.05,
     val confidenceThresholdMaximum: Double = 0.95,
     val confidenceThresholdStep: Double = 0.05,
-    /**
-     * Title for a run member plus its chain stages, shown on the one switch
-     * that toggles them together. YAMNet runs on the phone only to feed the
-     * drone head, so its group is "Drone detection".
-     */
-    val modelGroupTitlesByRootMemberId: Map<String, String> = mapOf(
-        FieldModelMemberIds.BIRDNET to "Bird species",
-        FieldModelMemberIds.YAMNET to "Drone detection",
-    ),
+    /** Categories whose labels have not been scored on recordings: their switch says so. */
+    val experimentalSoundCategories: Set<FieldReportableSoundCategory> = setOf(FieldReportableSoundCategory.GUNSHOT_EXPLOSION),
 )

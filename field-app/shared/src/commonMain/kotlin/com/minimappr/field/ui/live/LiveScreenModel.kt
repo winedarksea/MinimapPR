@@ -1,6 +1,7 @@
 package com.minimappr.field.ui.live
 
 import com.minimappr.field.FieldLiveViewConfiguration
+import com.minimappr.field.classify.sessionSpeciesNames
 import com.minimappr.field.node.FieldServiceMode
 import com.minimappr.field.node.FieldServiceStatus
 
@@ -14,8 +15,10 @@ data class LiveScreenModel(
     val scene: LiveSceneModel,
     /** Plain-words notes under the scene about what its frame can and cannot say. */
     val sceneHints: List<String>,
-    /** Drone-head drone detections, newest first; listed above the birds. */
+    /** Drone-category labels, newest first; listed above the birds. */
     val droneCards: List<LiveSpeciesCard>,
+    /** Gunshot / explosion labels (experimental), newest first; listed above the birds. */
+    val gunshotExplosionCards: List<LiveSpeciesCard>,
     /** Birds plus unnamed labels (which might be birds), newest first. */
     val birdCards: List<LiveSpeciesCard>,
     /** Known non-bird classes, newest first; shown collapsed. */
@@ -32,15 +35,18 @@ fun liveScreenModel(
     val session = serviceStatus.session
     val solo = serviceStatus.mode == FieldServiceMode.CAPTURE
     val picture = session?.picture
-    val rows = picture?.speciesRows(serviceStatus.speciesNames, liveViewConfiguration, serviceStatus.regional).orEmpty()
+    // This phone's label files first, then the names the host logged (a joiner without the model).
+    val names = serviceStatus.sessionSpeciesNames()
+    val rows = picture?.speciesRows(names, liveViewConfiguration, serviceStatus.regional).orEmpty()
     val scene = picture?.liveSceneModel(
-        LiveSceneInputs(session.sync, serviceStatus.speciesNames, liveViewConfiguration, screenConfiguration, entityPositionUncertainty),
+        LiveSceneInputs(session.sync, names, liveViewConfiguration, screenConfiguration, entityPositionUncertainty),
     ) ?: thisPhoneOnlyLiveScene(liveViewConfiguration, screenConfiguration)
     // Unlikely-here cards go below the rest, newest-first order kept within each part (stable sort), before the row caps.
     val cards = picture?.liveSpeciesCards(rows, scene, liveViewConfiguration).orEmpty().sortedBy { it.unlikelyHere }
     val cardsByCategory = cards.groupBy { it.category }
     val otherSoundCards = cardsByCategory[FieldSoundCategory.OTHER_SOUND].orEmpty()
     val droneCards = cardsByCategory[FieldSoundCategory.DRONE].orEmpty()
+    val gunshotExplosionCards = cardsByCategory[FieldSoundCategory.GUNSHOT_EXPLOSION].orEmpty()
     val birdCards = cards.filter { it.category == FieldSoundCategory.BIRD || it.category == FieldSoundCategory.UNKNOWN }
     return LiveScreenModel(
         header = LiveHeaderModel(liveHeaderTitle(session, solo), liveHeaderPhones(picture, scene, solo)),
@@ -50,6 +56,7 @@ fun liveScreenModel(
         scene = scene,
         sceneHints = liveSceneHints(scene),
         droneCards = droneCards.take(liveViewConfiguration.otherSoundsMaximumRowCount),
+        gunshotExplosionCards = gunshotExplosionCards.take(liveViewConfiguration.otherSoundsMaximumRowCount),
         birdCards = birdCards.take(liveViewConfiguration.speciesListMaximumRowCount),
         otherSoundCards = otherSoundCards.take(liveViewConfiguration.otherSoundsMaximumRowCount),
     )

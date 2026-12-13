@@ -16,6 +16,7 @@ object RustClassifierChainEditor : ClassifierChainEditor {
                     switchedOn = member.switchedOn,
                     enabled = member.enabled,
                     minimumConfidence = member.minConfidence,
+                    classifierModelId = member.classifierModelId,
                 )
             },
         )

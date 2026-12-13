@@ -28,6 +28,7 @@ object FieldUserSettingsDefaults {
             waveform = meshTuningDefaults.waveform,
             airTemperatureC = meshTuningDefaults.airTemperatureC,
             classifierChainJson = classifierChainDefaults.defaultClassifierChainJson(),
+            reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES,
         ),
         device = FieldDevicePreferences(
             phoneName = defaultPhoneName,

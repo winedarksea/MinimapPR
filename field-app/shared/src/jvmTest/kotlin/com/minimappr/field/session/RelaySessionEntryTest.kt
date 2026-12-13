@@ -9,6 +9,7 @@ import com.minimappr.field.session.entry.SessionEntryPreparationStep
 import com.minimappr.field.session.entry.SessionEntryState
 import com.minimappr.field.session.entry.SessionTransportKind
 import com.minimappr.field.session.entry.toSessionEntryDumpsysLine
+import com.minimappr.field.settings.DEFAULT_REPORTABLE_SOUND_CATEGORIES
 import com.minimappr.field.transport.InProcessFakeRelayWorker
 import com.minimappr.field.transport.KtorRelaySessionTransport
 import com.minimappr.field.transport.RelaySessionEntryException
@@ -16,11 +17,6 @@ import com.minimappr.field.transport.RelaySessionHarness
 import com.minimappr.field.transport.awaitCondition
 import com.minimappr.field.transport.createJvmWebSocketHttpClient
 import com.minimappr.field.transport.wrongSecretFor
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +25,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 
 /**
  * Session entry over the relay through the same opener the Android runner
@@ -94,7 +95,7 @@ class RelaySessionEntryTest {
         val hostOpened = opener().open(relayLaunch(SessionLaunchRole.HOST))
         val hosted = assertNotNull(hostOpened.relayHost)
         val hostController = FieldSessionController(
-            hostOpened.identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20).copy(transport = FfiFieldSessionTransport.CLOUD_RELAY),
+            hostOpened.identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES).copy(transport = FfiFieldSessionTransport.CLOUD_RELAY),
             defaultFieldMeshTuning(), sessionConfiguration, hostOpened.transport, playback = null, monotonicNanoTime = System::nanoTime,
             sessionClassifierMembers = hostSessionClassifierMembers(chainJson),
         )
@@ -103,7 +104,7 @@ class RelaySessionEntryTest {
         val joinerOpened = opener().open(relayLaunch(SessionLaunchRole.JOIN, code))
         assertIs<KtorRelaySessionTransport>(joinerOpened.transport)
         val joinerController = FieldSessionController(
-            joinerOpened.identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20).copy(transport = FfiFieldSessionTransport.CLOUD_RELAY),
+            joinerOpened.identity.deviceSetup("synthetic", "test", rollingBufferSeconds = 20, reportableSoundCategories = DEFAULT_REPORTABLE_SOUND_CATEGORIES).copy(transport = FfiFieldSessionTransport.CLOUD_RELAY),
             defaultFieldMeshTuning(), sessionConfiguration, joinerOpened.transport, playback = null, monotonicNanoTime = System::nanoTime,
         )
         joinerController.start(scope)

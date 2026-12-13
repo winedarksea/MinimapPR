@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use super::detection_messages::{
     BirdEntityUpdate, CallMembership, ClipPayload, CoupleBearingRecord, ClipPayloadChunk, ClipRequest, DetectionEvent, DoaBearing,
     LocoOcclusionRequest, LocoRescoredSpecies, QueuedDetectionUpload, ReadinessAnswer,
-    ReadinessQuery, TapToHearPayload, TapToHearRequest,
+    ReadinessQuery, SessionLabelName, TapToHearPayload, TapToHearRequest,
 };
 use super::mesh_messages::{
     ChirpDirectionReport, ClassificationRota, EventLogAppend, EventLogCatchUpRequest,
@@ -186,6 +186,8 @@ field_messages! {
     35 => CallMembership(CallMembership),
     // Field app usable R2: host-chosen chirp, Stage-1 and classifier settings.
     36 => SessionSettings(SessionSettings),
+    // Field app review round 13: a label's name for phones without the model.
+    37 => SessionLabelName(SessionLabelName),
 }
 
 impl FieldMessage {

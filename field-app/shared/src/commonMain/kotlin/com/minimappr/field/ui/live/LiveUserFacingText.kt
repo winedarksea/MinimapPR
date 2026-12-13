@@ -94,6 +94,7 @@ object LiveUserFacingText {
 
     // Species list
     const val DRONES_HEADER = "Drones"
+    const val GUNSHOTS_EXPLOSIONS_HEADER = "Gunshots and explosions (experimental)"
     const val BIRDS_HEADER = "Birds"
     const val BIRDS_SUPPORTING = "Tap one to find it above"
     const val NOTHING_HEARD_YET = "Nothing heard yet."

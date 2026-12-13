@@ -2,6 +2,7 @@ package com.minimappr.field.ui.settings
 
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.settings.FieldSettingField
 
 /** Stable test tags for the Settings screen (Wave 4 Compose UI tests). */
@@ -10,22 +11,27 @@ object FieldSettingsTestTags {
     const val BACK = "settings-back"
 
     const val SECTION_PHONE = "settings-section-phone"
-    const val SECTION_MODELS = "settings-section-models"
+    const val SECTION_SOUND_CATEGORIES = "settings-section-sound-categories"
     const val SECTION_CHIRPS = "settings-section-chirps"
     const val SECTION_CONNECTION = "settings-section-connection"
     const val SECTION_ABOUT = "settings-section-about"
 
     const val PHONE_NAME_FIELD = "settings-phone-name"
 
-    /** "Set by host" chip on the Models and Chirps sections in a joined session. */
-    const val MODELS_SET_BY_HOST = "settings-models-set-by-host"
+    /** "Set by host" chip on the sound-categories and Chirps sections in a joined session. */
+    const val SOUND_CATEGORIES_SET_BY_HOST = "settings-sound-categories-set-by-host"
     const val CHIRPS_SET_BY_HOST = "settings-chirps-set-by-host"
-    const val MODELS_WAITING_FOR_HOST = "settings-models-waiting-for-host"
+    const val SOUND_CATEGORIES_WAITING_FOR_HOST = "settings-sound-categories-waiting-for-host"
     const val CHIRPS_WAITING_FOR_HOST = "settings-chirps-waiting-for-host"
     const val MODELS_CHAIN_PROBLEM = "settings-models-chain-problem"
+    const val SOUND_CATEGORIES_SELECTION_PROBLEM = "settings-sound-categories-selection-problem"
 
-    fun modelGroup(groupId: String) = "settings-model-group-$groupId"
-    fun modelGroupSwitch(groupId: String) = "settings-model-group-switch-$groupId"
+    /** "Applies next session" chip while hosting or solo. */
+    const val SOUND_CATEGORIES_APPLY_NEXT_SESSION = "settings-sound-categories-apply-next-session"
+    const val CHIRPS_APPLY_NEXT_SESSION = "settings-chirps-apply-next-session"
+
+    fun soundCategory(category: FieldReportableSoundCategory) = "settings-sound-category-${category.name.lowercase()}"
+    fun soundCategorySwitch(category: FieldReportableSoundCategory) = "settings-sound-category-switch-${category.name.lowercase()}"
     fun modelMember(memberId: String) = "settings-model-member-$memberId"
 
     /** A [com.minimappr.field.ui.components.FieldStatusChip]; its tone marker is `toneMarkerTag(this, tone)`. */

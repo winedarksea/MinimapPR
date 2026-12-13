@@ -49,7 +49,7 @@ fun LiveScreen(
     val model = liveScreenModel(serviceStatus, configuration, screenConfiguration, entityPositionUncertainty)
     var highlightedSoundKey by remember { mutableStateOf<LiveSoundKey?>(null) }
     // A highlight for a species no longer listed would dim everything for nothing.
-    val visibleHighlight = highlightedSoundKey?.takeIf { key -> (model.droneCards + model.birdCards + model.otherSoundCards).any { it.soundKey == key } }
+    val visibleHighlight = highlightedSoundKey?.takeIf { key -> (model.droneCards + model.gunshotExplosionCards + model.birdCards + model.otherSoundCards).any { it.soundKey == key } }
     Column(modifier = modifier.testTag(LiveScreenTestTags.SCREEN), verticalArrangement = Arrangement.spacedBy(FieldSpacing.medium)) {
         LiveHeader(model.header, actions.onStopService, onOpenSettings, screenConfiguration.headerStackedLayoutMinimumFontScale)
         LiveStatusAndProblems(model.statusLine, model.statusDetails, model.problemChips)
@@ -57,7 +57,7 @@ fun LiveScreen(
             LiveInviteCard(state, onRequestNewJoinCode, countdownRefreshMilliseconds = screenConfiguration.inviteCountdownRefreshMilliseconds)
         }
         LiveSceneSection(model, visibleHighlight, sceneRenderer, configuration)
-        LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.birdCards, model.otherSoundCards), visibleHighlight) { key ->
+        LiveSpeciesList(LiveSpeciesListCards(model.droneCards, model.gunshotExplosionCards, model.birdCards, model.otherSoundCards), visibleHighlight) { key ->
             highlightedSoundKey = if (highlightedSoundKey == key) null else key
         }
     }

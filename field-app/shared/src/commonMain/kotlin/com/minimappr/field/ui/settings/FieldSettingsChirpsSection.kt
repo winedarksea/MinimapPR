@@ -34,6 +34,7 @@ internal fun FieldSettingsChirpsSection(state: FieldSettingsChirpsSectionState, 
         )
         FieldCard {
             if (state.sessionValuesReadOnly) FieldSettingsSetByHostChip(FieldSettingsTestTags.CHIRPS_SET_BY_HOST)
+            if (state.sessionEditsApplyNextSession) FieldSettingsAppliesNextSessionChip(FieldSettingsTestTags.CHIRPS_APPLY_NEXT_SESSION)
             if (state.waitingForHostSettings) {
                 Text(
                     FieldSettingsUserFacingText.WAITING_FOR_HOST_CHIRPS,

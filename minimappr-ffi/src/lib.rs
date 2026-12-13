@@ -56,6 +56,7 @@ pub mod relay_http_bodies;
 pub mod relay_link;
 mod relay_link_join_code;
 pub mod relay_link_types;
+pub mod session_label_names;
 pub mod session_picture;
 pub mod stage1_detector;
 

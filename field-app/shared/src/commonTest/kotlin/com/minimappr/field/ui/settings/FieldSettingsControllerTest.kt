@@ -2,6 +2,7 @@ package com.minimappr.field.ui.settings
 
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.settings.FieldSettingField
 import com.minimappr.field.settings.FieldSettingViolation
 import com.minimappr.field.settings.FieldUserSettings
@@ -38,34 +39,76 @@ class FieldSettingsControllerTest {
     private fun Harness.savedChainMember(memberId: String) =
         (chainEditor.parseMembers(saved.session.classifierChainJson) as ClassifierChainParseResult.Parsed).members.single { it.memberId == memberId }
 
-    private fun Harness.group(groupId: String) = state.models.groups.single { it.groupId == groupId }
+    private fun Harness.category(category: FieldReportableSoundCategory) = state.soundCategories.categories.single { it.category == category }
+
+    private fun Harness.member(memberId: String) =
+        state.soundCategories.categories.flatMap { it.members }.first { it.memberId == memberId }
 
     @Test
-    fun droneDetectionIsOneSwitchOverYamnetAndHeadAndOffByDefault() = runTest(UnconfinedTestDispatcher()) {
+    fun settingsShowCategoriesWithTheModelsEachNeedsAndOnlyBirdsByDefault() = runTest(UnconfinedTestDispatcher()) {
         val harness = harness()
-        assertEquals(listOf("birdnet", "yamnet"), harness.state.models.groups.map { it.groupId })
-        val drone = harness.group("yamnet")
-        assertEquals("Drone detection", drone.title)
-        assertEquals(listOf("yamnet", "drone_head"), drone.members.map { it.memberId })
-        assertFalse(drone.switchedOn)
-        assertTrue(harness.group("birdnet").switchedOn)
+        assertEquals(FieldReportableSoundCategory.entries, harness.state.soundCategories.categories.map { it.category })
+        assertTrue(harness.category(FieldReportableSoundCategory.BIRDS).switchedOn)
+        assertFalse(harness.category(FieldReportableSoundCategory.DRONE).switchedOn)
+        assertEquals(listOf("birdnet"), harness.category(FieldReportableSoundCategory.BIRDS).members.map { it.memberId })
+        assertEquals(listOf("yamnet", "drone_head"), harness.category(FieldReportableSoundCategory.DRONE).members.map { it.memberId })
+        val gunshot = harness.category(FieldReportableSoundCategory.GUNSHOT_EXPLOSION)
+        assertEquals(listOf("yamnet"), gunshot.members.map { it.memberId })
+        assertTrue(gunshot.experimental && gunshot.supportingText.startsWith("Experimental"))
     }
 
     @Test
-    fun togglingDroneDetectionSwitchesYamnetAndHeadTogether() = runTest(UnconfinedTestDispatcher()) {
+    fun memberRowsShowWhatTheSelectedCategoriesRunNotTheSavedChainSwitches() = runTest(UnconfinedTestDispatcher()) {
+        // Saved chain runs the drone pair with BirdNET off; the selection is birds only.
+        val disagreeingChain = "birdnet||0|0.3;yamnet||1|0.25;drone_head|yamnet|1|0.5"
+        val harness = harness(FieldSettingsTestFixtures.settings(chain = disagreeingChain))
+        assertTrue(harness.member("birdnet").runsWithSelectedCategories)
+        assertFalse(harness.member("yamnet").runsWithSelectedCategories)
+        assertFalse(harness.member("drone_head").runsWithSelectedCategories)
+        assertEquals(0.3, harness.member("birdnet").minimumConfidence, "thresholds still come from the saved chain")
+    }
+
+    @Test
+    fun switchingDroneOnSavesTheCategoryAndSwitchesItsModelsInTheChain() = runTest(UnconfinedTestDispatcher()) {
         val harness = harness()
-        harness.controller.onIntent(FieldSettingsIntent.SetModelGroupEnabled("yamnet", true))
+        harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.DRONE, true))
         advanceUntilIdle()
+        assertEquals(listOf(FieldReportableSoundCategory.BIRDS, FieldReportableSoundCategory.DRONE), harness.saved.session.reportableSoundCategories)
         assertTrue(harness.savedChainMember("yamnet").switchedOn)
         assertTrue(harness.savedChainMember("drone_head").enabled)
-        assertTrue(harness.group("yamnet").switchedOn)
-        assertTrue(harness.savedChainMember("birdnet").switchedOn, "other groups untouched")
+        assertTrue(harness.savedChainMember("birdnet").switchedOn, "birds still selected")
 
-        harness.controller.onIntent(FieldSettingsIntent.SetModelGroupEnabled("yamnet", false))
+        harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.GUNSHOT_EXPLOSION, true))
+        harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.DRONE, false))
         advanceUntilIdle()
-        assertFalse(harness.savedChainMember("yamnet").switchedOn)
+        assertTrue(harness.savedChainMember("yamnet").switchedOn, "gunshots still need YAMNet")
         assertFalse(harness.savedChainMember("drone_head").switchedOn)
-        assertFalse(harness.group("yamnet").switchedOn)
+        assertFalse(harness.category(FieldReportableSoundCategory.DRONE).switchedOn)
+    }
+
+    @Test
+    fun theLastCategoryCannotBeSwitchedOffAndTheRefusalIsShown() = runTest(UnconfinedTestDispatcher()) {
+        validator.rule = { settings ->
+            if (settings.session.reportableSoundCategories.isEmpty()) listOf(FieldSettingViolation(FieldSettingField.REPORTABLE_SOUND_CATEGORIES, "choose one")) else emptyList()
+        }
+        val harness = harness()
+        harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.BIRDS, false))
+        advanceUntilIdle()
+        assertEquals(listOf(FieldReportableSoundCategory.BIRDS), harness.saved.session.reportableSoundCategories)
+        assertEquals("choose one", harness.state.soundCategories.selectionProblem)
+    }
+
+    @Test
+    fun hostingOrSoloMarksSessionEditsAsApplyingNextSession() = runTest(UnconfinedTestDispatcher()) {
+        val harness = harness()
+        assertFalse(harness.state.soundCategories.editsApplyNextSession)
+        authority.value = FieldSettingsSessionAuthority.ThisPhoneInSession
+        advanceUntilIdle()
+        assertTrue(harness.state.soundCategories.editsApplyNextSession)
+        assertTrue(harness.state.chirps.sessionEditsApplyNextSession)
+        harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.DRONE, true))
+        advanceUntilIdle()
+        assertTrue(FieldReportableSoundCategory.DRONE in harness.saved.session.reportableSoundCategories, "saved for the next session")
     }
 
     @Test
@@ -74,7 +117,7 @@ class FieldSettingsControllerTest {
         harness.controller.onIntent(FieldSettingsIntent.SetMemberMinimumConfidence("drone_head", 0.7))
         advanceUntilIdle()
         assertEquals(0.7, harness.savedChainMember("drone_head").minimumConfidence)
-        assertEquals(0.7, harness.group("yamnet").members.single { it.memberId == "drone_head" }.minimumConfidence)
+        assertEquals(0.7, harness.member("drone_head").minimumConfidence)
     }
 
     @Test
@@ -88,13 +131,13 @@ class FieldSettingsControllerTest {
         harness.controller.onIntent(FieldSettingsIntent.SetMemberMinimumConfidence("birdnet", 0.95))
         advanceUntilIdle()
         assertEquals(0.25, harness.savedChainMember("birdnet").minimumConfidence)
-        val birdnetGroup = harness.group("birdnet")
-        assertEquals("birdnet threshold too high", birdnetGroup.problem)
-        assertEquals(0.25, birdnetGroup.members.single().minimumConfidence)
+        val birdnet = harness.member("birdnet")
+        assertEquals("birdnet threshold too high", birdnet.problem)
+        assertEquals(0.25, birdnet.minimumConfidence)
 
         harness.controller.onIntent(FieldSettingsIntent.SetMemberMinimumConfidence("birdnet", 0.5))
         advanceUntilIdle()
-        assertNull(harness.group("birdnet").problem, "an accepted edit clears the problem")
+        assertNull(harness.member("birdnet").problem, "an accepted edit clears the problem")
         assertEquals(0.5, harness.savedChainMember("birdnet").minimumConfidence)
     }
 
@@ -104,7 +147,7 @@ class FieldSettingsControllerTest {
         harness.controller.onIntent(FieldSettingsIntent.SetMemberMinimumConfidence("drone_head", 1.5))
         advanceUntilIdle()
         assertEquals(0.5, harness.savedChainMember("drone_head").minimumConfidence)
-        assertEquals("confidence must be within 0..1", harness.group("yamnet").members.single { it.memberId == "drone_head" }.problem)
+        assertEquals("confidence must be within 0..1", harness.member("drone_head").problem)
     }
 
     @Test
@@ -141,18 +184,18 @@ class FieldSettingsControllerTest {
         val harness = harness()
         val state = harness.state
         assertTrue(state.sessionSettingsAreHostControlled)
-        assertTrue(state.models.readOnly)
-        assertTrue(state.models.groups.none { it.switchEditable })
-        assertTrue(state.models.groups.flatMap { it.members }.none { it.thresholdEditable })
-        assertTrue(harness.group("yamnet").switchedOn, "the host's chain, not this phone's saved one")
-        assertEquals(0.6, harness.group("yamnet").members.single { it.memberId == "drone_head" }.minimumConfidence)
+        assertTrue(state.soundCategories.readOnly)
+        assertTrue(state.soundCategories.categories.none { it.switchEditable })
+        assertTrue(state.soundCategories.categories.flatMap { it.members }.none { it.thresholdEditable })
+        assertTrue(harness.category(FieldReportableSoundCategory.DRONE).switchedOn, "the host's categories, not this phone's saved ones")
+        assertEquals(0.6, harness.member("drone_head").minimumConfidence)
         assertTrue(state.chirps.sessionValuesReadOnly)
         assertEquals(FieldChirpScheduleMode.SILENT_UNTIL_NEEDED, state.chirps.scheduleMode)
         assertEquals(FieldChirpWaveformKind.LINEAR_FM, state.chirps.waveformKind)
         assertEquals(5.0, state.chirps.airTemperatureC)
 
         harness.controller.onIntent(FieldSettingsIntent.SetScheduleMode(FieldChirpScheduleMode.SILENT_UNTIL_NEEDED))
-        harness.controller.onIntent(FieldSettingsIntent.SetModelGroupEnabled("yamnet", true))
+        harness.controller.onIntent(FieldSettingsIntent.SetSoundCategoryEnabled(FieldReportableSoundCategory.DRONE, true))
         harness.controller.onIntent(FieldSettingsIntent.SetMemberMinimumConfidence("birdnet", 0.5))
         advanceUntilIdle()
         assertEquals(0, harness.store.updateCount, "session-wide edits are dropped while the host controls them")
@@ -168,8 +211,8 @@ class FieldSettingsControllerTest {
     fun joinedSessionWaitsForHostValuesInsteadOfShowingOwnOnes() = runTest(UnconfinedTestDispatcher()) {
         authority.value = FieldSettingsSessionAuthority.Host(hostValues = null)
         val state = harness().state
-        assertTrue(state.models.waitingForHostSettings)
-        assertTrue(state.models.groups.isEmpty())
+        assertTrue(state.soundCategories.waitingForHostSettings)
+        assertTrue(state.soundCategories.categories.isEmpty())
         assertTrue(state.chirps.waitingForHostSettings)
     }
 
@@ -180,8 +223,8 @@ class FieldSettingsControllerTest {
         authority.value = FieldSettingsSessionAuthority.ThisPhone
         advanceUntilIdle()
         assertFalse(harness.state.sessionSettingsAreHostControlled)
-        assertFalse(harness.group("yamnet").switchedOn, "back to this phone's saved chain")
-        assertTrue(harness.group("yamnet").switchEditable)
+        assertFalse(harness.category(FieldReportableSoundCategory.DRONE).switchedOn, "back to this phone's saved selection")
+        assertTrue(harness.category(FieldReportableSoundCategory.DRONE).switchEditable)
     }
 
     @Test
@@ -211,8 +254,8 @@ class FieldSettingsControllerTest {
 
     @Test
     fun unreadableChainIsReportedNotHidden() = runTest(UnconfinedTestDispatcher()) {
-        val models = harness(FieldSettingsTestFixtures.settings(chain = "not a chain")).state.models
-        assertTrue(models.groups.isEmpty())
-        assertTrue(models.chainProblem!!.contains("malformed fake chain"))
+        val section = harness(FieldSettingsTestFixtures.settings(chain = "not a chain")).state.soundCategories
+        assertTrue(section.categories.all { it.members.isEmpty() })
+        assertTrue(section.chainProblem!!.contains("malformed fake chain"))
     }
 }

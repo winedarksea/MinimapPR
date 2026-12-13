@@ -3,6 +3,7 @@ package com.minimappr.field.ui.settings
 import com.minimappr.field.ffi.FieldChirpScheduleMode
 import com.minimappr.field.ffi.FieldChirpWaveformKind
 import com.minimappr.field.ffi.FieldChirpWaveformSpec
+import com.minimappr.field.ffi.FieldReportableSoundCategory
 import com.minimappr.field.models.FieldChainMemberModelState
 import com.minimappr.field.models.FieldModelStore
 import com.minimappr.field.models.FieldResolvedModelFile
@@ -36,6 +37,7 @@ class FakeClassifierChainEditor : ClassifierChainEditor {
                     switchedOn = on == "1",
                     enabled = on == "1" && (parent == null || switchedOnById[parent] == true),
                     minimumConfidence = confidence.toDouble(),
+                    classifierModelId = MODEL_IDS_BY_MEMBER_ID.getValue(memberId),
                 )
             },
         )
@@ -57,6 +59,7 @@ class FakeClassifierChainEditor : ClassifierChainEditor {
 
     companion object {
         private const val FIELD_COUNT = 4
+        private val MODEL_IDS_BY_MEMBER_ID: Map<String, UShort> = mapOf("birdnet" to 3u, "yamnet" to 4u, "drone_head" to 5u)
 
         /** Mirrors the default phone chain: BirdNET on, drone detection (YAMNet + head) off. */
         const val DEFAULT_CHAIN = "birdnet||1|0.25;yamnet||0|0.25;drone_head|yamnet|0|0.5"
@@ -112,7 +115,11 @@ class FakeFieldModelStore(initial: List<FieldChainMemberModelState> = emptyList(
 }
 
 object FieldSettingsTestFixtures {
-    fun settings(chain: String = FakeClassifierChainEditor.DEFAULT_CHAIN, phoneName: String = "Pixel") = FieldUserSettings(
+    fun settings(
+        chain: String = FakeClassifierChainEditor.DEFAULT_CHAIN,
+        phoneName: String = "Pixel",
+        categories: List<FieldReportableSoundCategory> = listOf(FieldReportableSoundCategory.BIRDS),
+    ) = FieldUserSettings(
         session = FieldSessionPreferences(
             scheduleMode = FieldChirpScheduleMode.PERIODIC,
             periodicRoundIntervalMs = 10_000,
@@ -121,6 +128,7 @@ object FieldSettingsTestFixtures {
             waveform = FieldChirpWaveformSpec(FieldChirpWaveformKind.UP_DOWN_HYPERBOLIC, 12_000.0, 18_000.0, 0.02),
             airTemperatureC = 20.0,
             classifierChainJson = chain,
+            reportableSoundCategories = categories,
         ),
         device = FieldDevicePreferences(
             phoneName = phoneName,
@@ -142,9 +150,10 @@ object FieldSettingsTestFixtures {
         bandHighHz = 16_000.0,
         airTemperatureC = 5.0,
         classifierMembers = listOf(
-            ClassifierChainMemberSummary("birdnet", null, switchedOn = true, enabled = true, minimumConfidence = 0.4),
-            ClassifierChainMemberSummary("yamnet", null, switchedOn = true, enabled = true, minimumConfidence = 0.25),
-            ClassifierChainMemberSummary("drone_head", "yamnet", switchedOn = true, enabled = true, minimumConfidence = 0.6),
+            ClassifierChainMemberSummary("birdnet", null, switchedOn = true, enabled = true, minimumConfidence = 0.4, classifierModelId = 3u),
+            ClassifierChainMemberSummary("yamnet", null, switchedOn = true, enabled = true, minimumConfidence = 0.25, classifierModelId = 4u),
+            ClassifierChainMemberSummary("drone_head", "yamnet", switchedOn = true, enabled = true, minimumConfidence = 0.6, classifierModelId = 5u),
         ),
+        reportableSoundCategories = listOf(FieldReportableSoundCategory.BIRDS, FieldReportableSoundCategory.DRONE),
     )
 }

@@ -22,6 +22,7 @@ use minimappr_core::protocol::wire_codes::BirdEntityState;
 
 use crate::mesh_device::DeviceState;
 use crate::mesh_device_classification::FieldSpeciesScore;
+use crate::session_label_names::FieldSessionLabelName;
 
 pub(crate) use builder::SessionPictureBuilder;
 use builder::{push_capped, species_list};
@@ -186,6 +187,10 @@ pub struct FieldSessionPicture {
     /// v8: one per island with a layout or clock model, ascending id.
     #[uniffi(default = [])]
     pub islands: Vec<FieldPictureIsland>,
+    /// Names the host logged for labels in calls, ascending label id: what
+    /// a phone without that model's label file shows.
+    #[uniffi(default = [])]
+    pub label_names: Vec<FieldSessionLabelName>,
 }
 
 fn hyperbola_points(record: &CoupleBearingRecord, sound_speed_mps: f64, config: &CoupleBearingConfig) -> Vec<FieldCouplePoint> {
@@ -350,6 +355,7 @@ impl DeviceState {
             recent_detections,
             calls: picture_calls(builder, &clocks),
             islands: picture_islands(builder, &clocks, self.config.island_sync.confident_chirality_threshold),
+            label_names: builder.label_names.values().map(FieldSessionLabelName::from).collect(),
         }
     }
 }
