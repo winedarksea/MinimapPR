@@ -293,4 +293,6 @@ pub struct CallPipelineCounters {
     pub rescore_answers_without_call: u64,
     pub rescore_waits_expired: u64,
     pub rescores_refused_by_trust_guard: u64,
+    /// Multi-source calls completed unnamed because `max_attributing_calls` were already waiting.
+    pub rescores_skipped_attributing_full: u64,
 }

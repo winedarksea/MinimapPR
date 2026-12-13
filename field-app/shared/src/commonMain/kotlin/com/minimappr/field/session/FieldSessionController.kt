@@ -30,6 +30,8 @@ import com.minimappr.field.transport.FieldLanTransportCounters
 import com.minimappr.field.transport.FieldSessionTransport
 import com.minimappr.field.transport.FieldSessionTransportListener
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -114,6 +116,9 @@ class FieldSessionController(
     private val classificationReportsSent = atomic(0L)
     private val classificationReportsRejected = atomic(0L)
     private val closed = atomic(false)
+    /** Held by the periodic loops' device calls and by close(): a check of
+     *  `closed` and the call after it cannot straddle the device's destruction. */
+    private val deviceLifecycleLock = SynchronizedObject()
     private var lastLoggedRoundId: UInt? = null
     private val jobs = mutableListOf<Job>()
 
@@ -141,14 +146,14 @@ class FieldSessionController(
         transport?.start(transportListener)
         mutableStatus.update { it.copy(transportEndpoint = transport?.endpointDescription) }
         jobs += scope.launch {
-            while (isActive && !closed.value) {
-                dispatch(device.tick(monotonicNanoTime()))
+            while (isActive) {
+                dispatch(whileOpen { device.tick(monotonicNanoTime()) } ?: break)
                 delay(sessionConfiguration.deviceTickIntervalMilliseconds)
             }
         }
         jobs += scope.launch {
-            while (isActive && !closed.value) {
-                refreshStatus()
+            while (isActive) {
+                whileOpen { refreshStatus() } ?: break
                 delay(sessionConfiguration.statusRefreshIntervalMilliseconds)
             }
         }
@@ -162,8 +167,11 @@ class FieldSessionController(
     }
 
     /** A fresh picture on this phone's clocks (dumpsys, polling); null once closed. */
-    fun sessionPictureNow(): FieldSessionPicture? =
-        if (closed.value) null else device.sessionPicture(monotonicNanoTime())
+    fun sessionPictureNow(): FieldSessionPicture? = whileOpen { device.sessionPicture(monotonicNanoTime()) }
+
+    /** `block` on the open device, or null once closed (never on a destroyed one). */
+    private inline fun <T> whileOpen(block: () -> T): T? =
+        synchronized(deviceLifecycleLock) { if (closed.value) null else block() }
 
     override fun onCaptureBlock(block: CaptureBlock) {
         if (closed.value) return
@@ -344,6 +352,10 @@ class FieldSessionController(
             }
         } catch (refused: FieldFfiException) {
             recordNotice("rescore $requestId not reported: $refused")
+            // Scores the device refuses (wrong label space, non-finite) still owe
+            // the host its one answer, so it is not left waiting out the timeout.
+            if (result is FieldSourceRescoreResult.Failed) return
+            reportRescore(requestId, classifierModelId, FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
             return
         }
         dispatch(actions)
@@ -382,8 +394,8 @@ class FieldSessionController(
         }
     }
 
-    fun refreshStatus() {
-        if (closed.value) return
+    /** Callers hold the device open ([whileOpen]). */
+    private fun refreshStatus() {
         val sync = device.syncStatus()
         logNewLocalRound(sync)
         mutableStatus.update { current ->
@@ -422,7 +434,8 @@ class FieldSessionController(
     }
 
     override fun close() {
-        if (!closed.compareAndSet(expect = false, update = true)) return
+        // Under the lock: an in-flight loop call finishes first; later ones see closed.
+        if (!synchronized(deviceLifecycleLock) { closed.compareAndSet(expect = false, update = true) }) return
         jobs.forEach { it.cancel() }
         transport?.close()
         device.close()

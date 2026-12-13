@@ -119,11 +119,19 @@ impl BirdEntityRegistry {
     }
 
     /// The label may join the entity: a believed species, or (surfacing
-    /// unidentified sources) either side still unnamed, since an undecided
-    /// species is not a different one. Space and time still decide.
-    fn label_compatible(&self, entity: &BirdEntityRecord, label: &str) -> bool {
-        entity.believes_label(label, self.config.absorption_min_species_belief)
-            || (self.config.surface_unattributed_localized_sources && (label == UNKNOWN_LABEL || entity.species_top_label == UNKNOWN_LABEL))
+    /// unidentified sources) an unnamed call joining any bird, or a named one
+    /// confident enough to name an unidentified bird. An undecided species is
+    /// not a different one; a weak label must not let a nearby other bird
+    /// take the unidentified one over. Space and time still decide.
+    fn label_compatible(&self, entity: &BirdEntityRecord, label: &str, confidence: f64) -> bool {
+        if entity.believes_label(label, self.config.absorption_min_species_belief) {
+            return true;
+        }
+        if !self.config.surface_unattributed_localized_sources {
+            return false;
+        }
+        label == UNKNOWN_LABEL
+            || (entity.species_top_label == UNKNOWN_LABEL && confidence >= self.config.unidentified_entity_naming_min_confidence)
     }
 
     pub fn entity_for_track(&self, track_id: Option<TrackId>) -> Option<EntityId> {
@@ -135,14 +143,14 @@ impl BirdEntityRegistry {
     /// bound to an entity wins outright; otherwise same species, heard within
     /// the window, spatially consistent and not contradicted by a concurrent
     /// fix; the lowest normalised mismatch wins.
-    pub fn find_absorbing_entity(&self, label: &str, event_time_ns: i64, geometry: &DetectionGeometry<'_>, track_id: Option<TrackId>) -> Option<EntityId> {
+    pub fn find_absorbing_entity(&self, label: &str, confidence: f64, event_time_ns: i64, geometry: &DetectionGeometry<'_>, track_id: Option<TrackId>) -> Option<EntityId> {
         if let Some(bound) = self.entity_for_track(track_id) {
             return Some(bound);
         }
         let candidate_fix = fix_sample(event_time_ns, geometry);
         let mut best: Option<(EntityId, f64)> = None;
         for entity in self.entities.values() {
-            if !self.label_compatible(entity, label)
+            if !self.label_compatible(entity, label, confidence)
                 || event_time_ns - entity.last_heard_ns > self.absorption_window_ns
                 || concurrent_fix_conflict(entity, candidate_fix.as_ref(), &self.config)
             {
@@ -192,7 +200,7 @@ impl BirdEntityRegistry {
         }
         let observation = BirdEntityObservation { track, ..observation.clone() };
         if entity_id.is_none() {
-            entity_id = self.find_absorbing_entity(&observation.label, observation.event_time_ns, &observation.geometry(), None);
+            entity_id = self.find_absorbing_entity(&observation.label, observation.confidence, observation.event_time_ns, &observation.geometry(), None);
         }
         let estimate = self.observed_estimate(&observation);
         let Some(entity_id) = entity_id else {
@@ -248,7 +256,7 @@ impl BirdEntityRegistry {
             return (None, true);
         }
         let floor = self.config.absorption_min_species_belief;
-        if self.label_compatible(entity, &observation.label)
+        if self.label_compatible(entity, &observation.label, observation.confidence)
             || (!track.species_belief.is_empty() && entity.believes_label(track_top_label(track), floor))
         {
             return (Some(entity_id), false);

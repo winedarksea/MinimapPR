@@ -88,6 +88,9 @@ class FieldClassificationWorker(
     // [pendingRescoreCount] bounds rescores; the extra slot is the stop sentinel.
     private val handoffQueue = LinkedBlockingQueue<WorkItem>()
     private val pendingRescoreCount = AtomicInteger(0)
+    // Admission and shutdown take this, so no rescore is queued behind the
+    // stop sentinel (or after the loop died) where nothing would answer it.
+    private val rescoreAdmissionLock = Any()
     private val rescoreRunner = FieldClassifierRescoreRunner(configuration, birdnetRowAdmission)
     private val stopSentinel = PendingWindow(FieldClassificationWindowKey(-1, 0), emptySet(), { FloatArray(0) }, 0)
     private val recorder = FieldClassifierChainStatusRecorder(eventLog) { backpressureGate.droppedWindowCount }
@@ -161,19 +164,28 @@ class FieldClassificationWorker(
      * a window in flight does not refuse it. [onResult] runs once.
      */
     fun offerRescore(request: FieldSourceRescoreRequest, onResult: (FieldSourceRescoreResult) -> Unit) {
-        if (!acceptingWindows) return onResult(FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
-        if (pendingRescoreCount.incrementAndGet() > configuration.rescoreQueueCapacity) {
-            pendingRescoreCount.decrementAndGet()
-            return onResult(FieldSourceRescoreResult.Failed(FieldRescoreFailure.BUSY))
+        val refusal: FieldRescoreFailure? = synchronized(rescoreAdmissionLock) {
+            when {
+                !acceptingWindows -> FieldRescoreFailure.MODEL_UNAVAILABLE
+                pendingRescoreCount.get() >= configuration.rescoreQueueCapacity -> FieldRescoreFailure.BUSY
+                else -> {
+                    pendingRescoreCount.incrementAndGet()
+                    handoffQueue.put(PendingRescore(request, onResult))
+                    null
+                }
+            }
         }
-        handoffQueue.put(PendingRescore(request, onResult))
+        // Outside the lock: the answer calls back into the session.
+        if (refusal != null) onResult(FieldSourceRescoreResult.Failed(refusal))
     }
 
     /** Stops accepting windows, waits (bounded) for the in-flight one; models are released by the worker thread. */
     fun stop() {
         val thread = workerThread ?: return
-        acceptingWindows = false
-        handoffQueue.put(stopSentinel)
+        synchronized(rescoreAdmissionLock) {
+            acceptingWindows = false
+            handoffQueue.put(stopSentinel)
+        }
         thread.join(configuration.workerStopJoinTimeoutMilliseconds)
     }
 
@@ -198,7 +210,15 @@ class FieldClassificationWorker(
                 }
             }
         } finally {
-            acceptingWindows = false
+            val unanswered = synchronized(rescoreAdmissionLock) {
+                acceptingWindows = false
+                generateSequence { handoffQueue.poll() }.filterIsInstance<PendingRescore>().toList()
+            }
+            // Only if the loop died: a clean stop answered everything before the sentinel.
+            for (pending in unanswered) {
+                pendingRescoreCount.decrementAndGet()
+                answerRescore(pending, FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE))
+            }
             releaseAllStages()
         }
     }
@@ -217,6 +237,10 @@ class FieldClassificationWorker(
         } finally {
             pendingRescoreCount.decrementAndGet()
         }
+        answerRescore(pending, result)
+    }
+
+    private fun answerRescore(pending: PendingRescore, result: FieldSourceRescoreResult) {
         try {
             pending.onResult(result)
         } catch (callbackFailure: Exception) {

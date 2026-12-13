@@ -48,6 +48,10 @@ pub struct RemoteRescoreConfig {
     pub answer_timeout_ms: u64,
     /// Bound on requests one call sends (one per source cluster asked).
     pub max_requests_per_call: usize,
+    /// Calls waiting on rescores at once. Past it a new multi-source call
+    /// completes now with its unattributed sources unnamed: a slow or dead
+    /// phone bounds memory without displacing calls still being matched.
+    pub max_attributing_calls: usize,
     /// A masked span opens this long before the interferer onset (the
     /// onset picker lags the true attack).
     pub mask_pre_onset_seconds: f64,
@@ -65,6 +69,7 @@ impl Default for RemoteRescoreConfig {
             enabled: false,
             answer_timeout_ms: 5_000,
             max_requests_per_call: 4,
+            max_attributing_calls: 16,
             mask_pre_onset_seconds: 0.02,
             max_masked_target_onset_fraction: 0.0,
             classifier_window_seconds: crate::field_classification::config::ClassificationWindowConfig::default().window_seconds,

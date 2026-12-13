@@ -60,7 +60,7 @@ pub fn decide_entity_reporting(registry: &mut BirdEntityRegistry, input: &Entity
         detection_position_m: if positioned { input.position_m } else { None },
         detection_covariance_m2: if positioned { input.covariance_m2 } else { None },
     };
-    let Some(entity_id) = registry.find_absorbing_entity(input.label, input.event_time_ns, &geometry, None) else {
+    let Some(entity_id) = registry.find_absorbing_entity(input.label, input.confidence, input.event_time_ns, &geometry, None) else {
         return insert;
     };
     let entity = registry.get(entity_id).expect("found above");

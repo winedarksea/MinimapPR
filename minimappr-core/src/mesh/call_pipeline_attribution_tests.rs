@@ -325,3 +325,29 @@ fn a_later_single_source_call_completes_while_an_earlier_one_waits() {
     assert_eq!(fixture.pipeline.completed.iter().map(|record| record.call_id).collect::<Vec<_>>(), vec![8]);
     assert_eq!(fixture.pipeline.attributing_call_count(), 1);
 }
+
+#[test]
+fn the_request_cap_counts_requests_sent_not_sources_skipped() {
+    // The robin (first) is refused by the guard; with one slot the tanager still gets it.
+    let mut capped = config();
+    capped.attribution.remote_rescore.max_requests_per_call = 1;
+    let mut fixture = Fixture::new(all_have_the_model(), capped);
+    let requests = fixture.solve(&TwoSourceLocalizer { clusters: overlapping(0.5, 0.2), inline_classifier: false });
+    assert_eq!(requests.iter().map(|(to, _)| *to).collect::<Vec<_>>(), vec![node(1)]);
+    assert_eq!(fixture.pipeline.counters.rescores_refused_by_trust_guard, 1);
+}
+
+#[test]
+fn waiting_calls_have_their_own_bound_and_never_fill_the_pending_cap() {
+    let mut fixture = Fixture::new(all_have_the_model(), config());
+    fixture.solve(&TwoSourceLocalizer { clusters: well_separated(), inline_classifier: false });
+    assert_eq!((fixture.pipeline.attributing_call_count(), fixture.pipeline.matcher_held_call_count()), (1, 0));
+
+    let mut no_room = config();
+    no_room.attribution.remote_rescore.max_attributing_calls = 0;
+    let mut fixture = Fixture::new(all_have_the_model(), no_room);
+    let requests = fixture.solve(&TwoSourceLocalizer { clusters: well_separated(), inline_classifier: false });
+    assert!(requests.is_empty());
+    assert_eq!(fixture.pipeline.completed.len(), 1, "completes now, its sources unnamed");
+    assert_eq!(fixture.pipeline.counters.rescores_skipped_attributing_full, 1);
+}

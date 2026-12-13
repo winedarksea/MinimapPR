@@ -66,3 +66,19 @@ fn a_later_named_call_names_the_unidentified_entity_and_unnamed_calls_rejoin_it(
     let far = phone_mesh.process(&placed_call("call-4", 31, UNKNOWN_LABEL, 0.0, [60.0, -40.0, 3.0])).entity_id();
     assert!(far.is_some_and(|far| far != first), "an unnamed source far away is another bird");
 }
+
+#[test]
+fn only_a_confident_named_call_names_an_unidentified_entity() {
+    let mut phone_mesh = pipeline(true);
+    let floor = phone_mesh.registry.config().unidentified_entity_naming_min_confidence;
+    let unidentified = phone_mesh.process(&placed_call("call-1", 10, UNKNOWN_LABEL, 0.0, [8.0, 6.0, 3.0])).entity_id().expect("unidentified");
+    let doubtful = phone_mesh.process(&placed_call("call-2", 20, ROBIN, floor * 0.5, [8.3, 6.1, 3.0])).entity_id();
+    assert!(doubtful.is_some_and(|doubtful| doubtful != unidentified), "a doubtful label stays its own bird");
+    assert_eq!(phone_mesh.registry.get(unidentified).expect("entity").species_top_label, UNKNOWN_LABEL, "not named by it");
+
+    let mut phone_mesh = pipeline(true);
+    let unidentified = phone_mesh.process(&placed_call("call-1", 10, UNKNOWN_LABEL, 0.0, [8.0, 6.0, 3.0])).entity_id().expect("unidentified");
+    let confident = phone_mesh.process(&placed_call("call-2", 20, ROBIN, floor, [8.3, 6.1, 3.0])).entity_id();
+    assert_eq!(confident, Some(unidentified), "a confident label names it");
+    assert_eq!(phone_mesh.registry.get(unidentified).expect("entity").species_top_label, ROBIN);
+}

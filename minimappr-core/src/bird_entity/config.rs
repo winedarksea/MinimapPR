@@ -39,6 +39,11 @@ pub struct BirdEntityConfig {
     /// it. Off: the server's rule (an unknown, zero-confidence detection only
     /// feeds the tracker). The phone mesh turns it on.
     pub surface_unattributed_localized_sources: bool,
+    /// A named call names an unidentified entity only at this confidence or
+    /// above; weaker, it stays its own bird, so a different bird calling
+    /// nearby with a doubtful label cannot take the unidentified one over.
+    /// Used only while surfacing unattributed sources.
+    pub unidentified_entity_naming_min_confidence: f64,
 }
 
 impl Default for BirdEntityConfig {
@@ -64,6 +69,7 @@ impl Default for BirdEntityConfig {
             bearing_evidence_absorption_enabled: true,
             canonical_row_fused_position_enabled: true,
             surface_unattributed_localized_sources: false,
+            unidentified_entity_naming_min_confidence: 0.5,
         }
     }
 }

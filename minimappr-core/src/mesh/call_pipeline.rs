@@ -290,7 +290,14 @@ impl CallPipeline {
 
     /// Calls not yet completed, solving and attributing ones included.
     pub fn pending_call_count(&self) -> usize {
-        self.pending.len() + self.solving.len() + self.attributing.len()
+        self.matcher_held_call_count() + self.attributing.len()
+    }
+
+    /// Calls the matcher's pending capacity bounds. Calls waiting on
+    /// rescores have their own bound (`max_attributing_calls`), so a slow
+    /// phone never pushes an unrelated pending call out.
+    pub(super) fn matcher_held_call_count(&self) -> usize {
+        self.pending.len() + self.solving.len()
     }
 }
 

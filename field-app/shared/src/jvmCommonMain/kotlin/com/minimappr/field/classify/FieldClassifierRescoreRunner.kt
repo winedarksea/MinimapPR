@@ -21,6 +21,10 @@ internal class FieldClassifierRescoreRunner(
     /** [stage] is the ready Species stage for the request's model, or null when there is none. */
     fun run(request: FieldSourceRescoreRequest, stage: FieldClassifierChainStage.Species?): FieldSourceRescoreResult {
         if (stage == null) return FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE)
+        // The device rescores only a species-naming model (BirdNET) and refuses
+        // others in the PCM fetch; decided here so a fetch failure below can
+        // only mean the window is gone.
+        if (request.classifierModelId != FieldClassifierModelIds.BIRDNET) return FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE)
         val pcm = try {
             request.pcmProvider()
         } catch (windowGone: Exception) {

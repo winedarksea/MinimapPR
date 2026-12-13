@@ -31,6 +31,11 @@ use super::super::config::{MeshAttributionConfig, DEVICE_SAMPLE_RATE_HZ};
 use super::super::{MeshMilliseconds, MessageRecipient, OutboundMessage};
 use super::{CallContext, CallLocalizationRequest, CallPipeline, LocalizedCallRecord, LocalizedCluster};
 
+/// A masked seed is an interferer arrival's own sample index converted to
+/// seconds, so it matches that arrival up to float rounding; half a sample
+/// tells it apart from every neighbouring sample.
+const MASK_SEED_MATCH_TOLERANCE_SAMPLES: f64 = 0.5;
+
 /// One rescore request out to a phone.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RescoreAsk {
@@ -121,7 +126,7 @@ fn masked_rescore_is_trusted(
     }
     let Some(centroid_m) = node_centroid_m(request) else { return false };
     let lookback_samples = python_round_to_i64(config.cascade.loco_mask_max_seconds * DEVICE_SAMPLE_RATE_HZ);
-    let half_sample_s = 0.5 / DEVICE_SAMPLE_RATE_HZ;
+    let same_onset_tolerance_s = MASK_SEED_MATCH_TOLERANCE_SAMPLES / DEVICE_SAMPLE_RATE_HZ;
     let in_target_band = |band: (f64, f64)| {
         target_arrivals.iter().any(|own| band_overlap_fraction(band, (own.band_min_hz, own.band_max_hz)) >= SAME_BAND_MIN_OVERLAP_FRACTION)
     };
@@ -135,7 +140,7 @@ fn masked_rescore_is_trusted(
         evidence.node_onset_arrivals.get(&node).into_iter().flatten().all(|arrival| {
             let in_window = start_sample - lookback_samples <= arrival.span_sample && arrival.span_sample < end_sample;
             let onset_s = seconds_into_window(arrival.span_sample);
-            let is_masked = masked.iter().any(|seed| (seed.onset_seconds - onset_s).abs() <= half_sample_s);
+            let is_masked = masked.iter().any(|seed| (seed.onset_seconds - onset_s).abs() <= same_onset_tolerance_s);
             !in_window || is_masked || !in_target_band((arrival.band_min_hz, arrival.band_max_hz))
         })
     })
@@ -184,6 +189,11 @@ impl CallPipeline {
     /// call completes now (its unattributed sources unnamed).
     pub(super) fn start_remote_attribution(&mut self, record: LocalizedCallRecord, request: CallLocalizationRequest, ctx: &CallContext<'_>, now_ms: MeshMilliseconds) {
         let config = ctx.config.attribution;
+        if self.attributing.len() >= config.remote_rescore.max_attributing_calls {
+            self.counters.rescores_skipped_attributing_full += 1;
+            self.completed.push(record);
+            return;
+        }
         // No model behind the call's label: nobody can score it.
         let Some(model_id) = call_model_id(&record.species_belief) else {
             self.completed.push(record);
@@ -207,7 +217,11 @@ impl CallPipeline {
         let masked_asked = planner.masked_asked.into_inner();
         let mut asks = BTreeMap::new();
         let mut messages = Vec::new();
-        for (index, node) in answering.into_iter().take(config.remote_rescore.max_requests_per_call) {
+        for (index, node) in answering {
+            // The cap counts requests sent, so a skipped source never uses a slot.
+            if asks.len() >= config.remote_rescore.max_requests_per_call {
+                break;
+            }
             let key = rescore_cluster_key(&planned_clusters[index]);
             let Some(clip) = request.clips.iter().find(|clip| clip.node_id == node) else { continue };
             if !unmasked_asked.contains(&key) {

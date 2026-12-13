@@ -113,6 +113,25 @@ class FieldSessionClassifierBridgeRescoreTest {
         }
     }
 
+    @Test
+    fun everyRescoreIsAnsweredOnceAcrossStopAndAModelThatNamesNoSpecies() {
+        val bridge = bridge()
+        val results = LinkedBlockingQueue<Pair<UInt, FieldSourceRescoreResult>>()
+        bridge.start()
+        val notSpecies = FieldSourceRescoreRequest(5u, FieldClassifierModelIds.YAMNET) { error("never fetched") }
+        bridge.offerRescore(notSpecies) { results.put(5u to it) }
+        assertEquals(5u to FieldSourceRescoreResult.Failed(FieldRescoreFailure.MODEL_UNAVAILABLE), results.poll(awaitSeconds, TimeUnit.SECONDS))
+        // Offers racing stop: each is either scored before the sentinel or refused, never stranded.
+        val offered = 1..20
+        val offering = Thread { for (requestId in offered) bridge.offerRescore(request(requestId.toUInt(), null)) { results.put(requestId.toUInt() to it) } }
+        offering.start()
+        bridge.stop()
+        offering.join(TimeUnit.SECONDS.toMillis(awaitSeconds))
+        val answered = List(offered.count()) { assertNotNull(results.poll(awaitSeconds, TimeUnit.SECONDS), "every offer answered") }
+        assertEquals(offered.map { it.toUInt() }.toSet(), answered.map { it.first }.toSet())
+        assertEquals(null, results.poll(100, TimeUnit.MILLISECONDS), "exactly one answer each")
+    }
+
     private companion object {
         const val AUDIBLE_ENERGY = 0.01
         const val NOISE_FLOOR_SAMPLE = 0.001f
