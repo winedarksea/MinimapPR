@@ -89,6 +89,10 @@ pub struct DeviceSpec {
     pub thermal_ramp: Option<ThermalRamp>,
     /// Extra in-band attenuation (pocket), dB.
     pub placement_attenuation_db: f64,
+    /// Rendered-audio mode: the attenuation is a high shelf above this
+    /// corner (Layer 1's pocket knob). The arrival-time side applies it flat,
+    /// which matches while the call and chirp bands sit above the corner.
+    pub pocket_shelf_corner_hz: Option<f64>,
     /// Motion sensors wired to the core (heartbeat motion state, clip
     /// sensor frames). `false` replays the app before they were: always
     /// Still, clips without frames.
@@ -108,6 +112,7 @@ impl DeviceSpec {
             gps_error_sigma_m: 3.0,
             thermal_ramp: None,
             placement_attenuation_db: 0.0,
+            pocket_shelf_corner_hz: None,
             reports_motion: true,
         }
     }
@@ -118,6 +123,14 @@ impl DeviceSpec {
             can_host: false,
             ..Self::android_at(position_m)
         }
+    }
+
+    /// In a pocket for the whole session: everything above `corner_hz`
+    /// muffled by `attenuation_db`.
+    pub fn in_pocket(mut self, corner_hz: f64, attenuation_db: f64) -> Self {
+        self.placement_attenuation_db = attenuation_db;
+        self.pocket_shelf_corner_hz = Some(corner_hz);
+        self
     }
 
     pub fn platform_name(&self) -> String {

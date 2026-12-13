@@ -13,16 +13,12 @@
 //! `minimappr-ffi` tests cover the former, the latter is untested off a
 //! phone.
 //!
-//! Scoring differs from `ScenarioOutcome::scored_fixes` on purpose: the
-//! host's layout is aligned to truth weighting each phone by the inverse
-//! variance the host declared for it. An equal-weight fit drags the frame
-//! toward the walker's stale position, which counts the walker's own motion
-//! as bird error even when the host had already discounted that phone.
+//! Scoring aligns the layout by each phone's declared inverse variance
+//! (`declared_weight_fix_scoring`), not `ScenarioOutcome::scored_fixes`.
 
-use minimappr_core::layout::gps_anchor_fit::weighted_kabsch_2d;
+use minimappr_mesh_sim::declared_weight_fix_scoring::confident_wrong_fixes;
 use minimappr_mesh_sim::device_spec::Trajectory;
 use minimappr_mesh_sim::scenario::{ring_of_phones, ScenarioSpec};
-use minimappr_mesh_sim::scenarios::call_scenarios::{REPORTED_REGION_FLOOR_M, REPORTED_REGION_SIGMA_MULTIPLIER};
 use minimappr_mesh_sim::seeded_random::seeds_for_test;
 use minimappr_mesh_sim::{ScenarioOutcome, ScenarioRun};
 
@@ -69,33 +65,6 @@ fn walker_sigma_ratio(outcome: &ScenarioOutcome) -> f64 {
         worst = worst.max(trace.estimated_node_std_m[walker] / median_still);
     }
     worst
-}
-
-/// Each fix whose error (layout aligned by declared inverse variance)
-/// exceeds its reported region, as "call i: error / allowed".
-fn confident_wrong_fixes(outcome: &ScenarioOutcome) -> Vec<String> {
-    let mut wrong = Vec::new();
-    for trace in &outcome.traces {
-        let Some(fix) = &trace.fix else { continue };
-        let call = &outcome.world.calls[trace.true_call_index as usize];
-        let estimated: Vec<[f64; 2]> = trace.estimated_node_positions_m.iter().map(|p| [p[0], p[1]]).collect();
-        let truth: Vec<[f64; 2]> = trace
-            .node_ids
-            .iter()
-            .map(|node| {
-                let p = outcome.world.position(node.0 as usize, call.time_s);
-                [p[0], p[1]]
-            })
-            .collect();
-        let weights: Vec<f64> = trace.estimated_node_std_m.iter().map(|std_m| 1.0 / (std_m * std_m)).collect();
-        let aligned = weighted_kabsch_2d(&estimated, &truth, &weights, false).apply([fix.position_m[0], fix.position_m[1]]);
-        let error_m = (aligned[0] - call.position_m[0]).hypot(aligned[1] - call.position_m[1]);
-        let allowed_m = REPORTED_REGION_SIGMA_MULTIPLIER * fix.horizontal_major_sigma_m + REPORTED_REGION_FLOOR_M;
-        if error_m > allowed_m {
-            wrong.push(format!("call {}: {error_m:.2} m > {allowed_m:.2} m", trace.true_call_index));
-        }
-    }
-    wrong
 }
 
 #[test]

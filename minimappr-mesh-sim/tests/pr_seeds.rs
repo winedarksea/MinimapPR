@@ -49,11 +49,25 @@ scenario_tests!(
     collinear_trail,
     couples,
     couple_bearing,
+    faint_call_three_phones,
+    two_species_one_rescore_answer_missing,
+    pocketed_phone,
 );
+
+/// Arrival-time stand-in, measured 2026-12-12: 18 of 19 seeds pass (rendered
+/// audio passes all 19). Seed 500121: the mid-walk robin call (36 s) solves
+/// on the four still phones at σ 2.9 m and lands 14.5 m off, past its
+/// 12.1 m region: a confident wrong fix the motion wiring does not prevent.
+/// A measurement, not a gate, until that solve is understood.
+#[test]
+#[ignore = "known failure on seed 500121 (arrival-time mode); see doc comment"]
+fn walking_phone_entities() {
+    run_all_seeds("walking_phone_entities");
+}
 
 #[test]
 fn every_catalogued_scenario_has_a_test() {
-    assert_eq!(minimappr_mesh_sim::SCENARIO_NAMES.len(), 25);
+    assert_eq!(minimappr_mesh_sim::SCENARIO_NAMES.len(), 29);
 }
 
 /// Couple σ honesty across the PR seeds (arrival-time mode): ≥ 85% of

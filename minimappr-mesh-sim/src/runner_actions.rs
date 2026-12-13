@@ -16,6 +16,7 @@ use minimappr_core::protocol::{FieldMessage, NodeId};
 use crate::acoustic_world::DEVICE_SAMPLE_RATE_HZ;
 use crate::device_harness::DeviceAudioView;
 use crate::run_metrics::HostTenure;
+use crate::scenario::RescoreAnswerFault;
 use crate::scenario_runner::{EventPayload, ScenarioRun, MILLISECONDS_PER_SECOND};
 use crate::seeded_random::hashed_gaussian;
 use crate::simulated_network::{ActiveTransport, OutgoingFrame};
@@ -112,17 +113,37 @@ impl ScenarioRun {
                 NodeAction::MeasureReadinessWindow(pending) => self.send_message(device, pending.measure_into_answer()),
                 // The phone's classifier thread, inline: the window from this device's truth.
                 NodeAction::RescoreWindow(request) => {
-                    let answer = crate::node_rescore::rescore_from_truth(&self.world, device, &request);
+                    let faulted = self.metrics.faulted_rescore_requests.contains(&(request.request_id, device));
+                    let answer = match self.spec.rescore_answer_fault.filter(|_| faulted) {
+                        Some(RescoreAnswerFault::NeverAnswered) => continue,
+                        Some(RescoreAnswerFault::AnsweredBusy) => crate::node_rescore::busy_answer(&request),
+                        None => crate::node_rescore::rescore_from_truth(&self.world, device, &request),
+                    };
                     self.deliver_node_input(device, NodeInput::WindowRescored(answer));
                 }
             }
         }
     }
 
+    /// Picks the first rescore request of a batch for the scenario's
+    /// rescore fault; returns whether it picked one.
+    fn pick_faulted_rescore_request(&mut self, outbound: &OutboundMessage) -> bool {
+        let (Some(_), FieldMessage::LocoOcclusionRequest(request)) = (self.spec.rescore_answer_fault, &outbound.message) else { return false };
+        self.metrics.faulted_rescore_requests.push((request.request_id, request.target_node_id.0 as usize));
+        true
+    }
+
     pub(crate) fn apply_host_actions(&mut self, device: usize, actions: Vec<HostAction>) {
+        // A call's rescore requests leave in one action batch.
+        let mut batch_rescore_faulted = false;
         for action in actions {
             match action {
-                HostAction::Send(outbound) => self.send_message(device, outbound),
+                HostAction::Send(outbound) => {
+                    if !batch_rescore_faulted {
+                        batch_rescore_faulted = self.pick_faulted_rescore_request(&outbound);
+                    }
+                    self.send_message(device, outbound)
+                }
                 HostAction::SwitchTransport(decision) => {
                     let transport = match decision.transport {
                         SessionTransportCode::CloudRelay => ActiveTransport::Relay,

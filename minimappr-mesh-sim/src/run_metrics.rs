@@ -36,6 +36,9 @@ pub struct RunMetrics {
     pub retired_hosts: Vec<(usize, FieldHostStateMachine)>,
     pub relay_cap_reached_s: Option<f64>,
     pub mic_only_since: BTreeMap<usize, f64>,
+    /// Rescore requests picked for `ScenarioSpec::rescore_answer_fault`, as
+    /// (request id, asked device); the answer to each was withheld or Busy.
+    pub faulted_rescore_requests: Vec<(u32, usize)>,
 }
 
 impl RunMetrics {

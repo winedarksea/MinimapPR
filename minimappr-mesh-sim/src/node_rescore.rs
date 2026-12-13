@@ -43,3 +43,15 @@ pub fn rescore_from_truth(world: &AcousticWorld, device: usize, request: &LocoOc
         masked_fraction: masked.as_ref().map_or(0.0, |(_, fraction)| *fraction as f32),
     }
 }
+
+/// A phone whose classifier queue is full: it refuses the rescore at once.
+pub fn busy_answer(request: &LocoOcclusionRequest) -> LocoRescoredSpecies {
+    LocoRescoredSpecies {
+        request_id: request.request_id,
+        node_id: request.target_node_id,
+        outcome: RescoreOutcomeCode::Busy,
+        unmasked_scores: Vec::new(),
+        masked_scores: Vec::new(),
+        masked_fraction: 0.0,
+    }
+}

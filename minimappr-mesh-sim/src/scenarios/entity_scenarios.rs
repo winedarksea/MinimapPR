@@ -19,31 +19,31 @@ use super::{report, run_checked, ScenarioReport};
 
 const CARDINAL: u32 = 101;
 const CHICKADEE: u32 = 102;
-const ROBIN: u32 = 103;
-const TANAGER: u32 = 104;
+pub(super) const ROBIN: u32 = 103;
+pub(super) const TANAGER: u32 = 104;
 const WREN: u32 = 105;
-const CONFIDENT_SCORE: f32 = 0.85;
-const PHONE_HEIGHT_M: f64 = 1.4;
+pub(super) const CONFIDENT_SCORE: f32 = 0.85;
+pub(super) const PHONE_HEIGHT_M: f64 = 1.4;
 /// Trunk reflections: this far behind the perch (image source at twice it), this much quieter.
 const TRUNK_DISTANCE_M: f64 = 2.0;
 const ECHO_LEVEL_DROP_DB: f64 = 8.0;
 
 /// A scenario spec plus which bird sang each scripted call.
-struct EntityScene {
-    spec: ScenarioSpec,
-    truth: EntityTruth,
+pub(super) struct EntityScene {
+    pub(super) spec: ScenarioSpec,
+    pub(super) truth: EntityTruth,
 }
 
 impl EntityScene {
-    fn new(name: &'static str, duration_s: f64, devices: Vec<DeviceSpec>) -> Self {
+    pub(super) fn new(name: &'static str, duration_s: f64, devices: Vec<DeviceSpec>) -> Self {
         Self { spec: ScenarioSpec::new(name, duration_s, devices), truth: EntityTruth::default() }
     }
 
-    fn bird(&mut self, species: u32) -> usize {
+    pub(super) fn bird(&mut self, species: u32) -> usize {
         self.truth.add_bird(species)
     }
 
-    fn bout(mut self, bird: usize, time_s: f64, position_m: [f64; 3], score: f32, level_db: f64) -> Self {
+    pub(super) fn bout(mut self, bird: usize, time_s: f64, position_m: [f64; 3], score: f32, level_db: f64) -> Self {
         let species = self.truth.bird_species[bird];
         self.spec = self.spec.call_bird(time_s, position_m, species, score, level_db);
         self.truth.note_call(Some(bird));
@@ -84,7 +84,7 @@ fn debug_dump(outcome: &ScenarioOutcome) {
     }
 }
 
-fn run_scene(scene: EntityScene, seed: u64) -> Result<(ScenarioOutcome, EntityMetrics), String> {
+pub(super) fn run_scene(scene: EntityScene, seed: u64) -> Result<(ScenarioOutcome, EntityMetrics), String> {
     let EntityScene { mut spec, truth } = scene;
     // The server flag defaults off; the entity scenarios gate the reconciled path.
     spec.mesh.attribution.window_label_reconciliation_enabled = true;
@@ -94,7 +94,7 @@ fn run_scene(scene: EntityScene, seed: u64) -> Result<(ScenarioOutcome, EntityMe
     Ok((outcome, metrics))
 }
 
-fn host_call_outcomes(outcome: &ScenarioOutcome) -> Vec<minimappr_core::mesh::host_entity_tracking::HostEntityCallOutcome> {
+pub(super) fn host_call_outcomes(outcome: &ScenarioOutcome) -> Vec<minimappr_core::mesh::host_entity_tracking::HostEntityCallOutcome> {
     outcome.all_hosts().into_iter().flat_map(|(_, host)| host.entities.call_outcomes.clone()).collect()
 }
 

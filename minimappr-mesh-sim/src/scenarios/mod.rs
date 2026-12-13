@@ -5,6 +5,7 @@
 pub mod call_scenarios;
 pub mod couple_scenarios;
 pub mod entity_scenarios;
+pub mod field_review_scenarios;
 pub mod host_scenarios;
 pub mod network_scenarios;
 pub mod sync_scenarios;
@@ -52,10 +53,14 @@ pub const SCENARIOS: &[(&str, ScenarioFunction)] = &[
     ("collinear_trail", entity_scenarios::collinear_trail),
     ("couples", entity_scenarios::couples),
     ("couple_bearing", couple_scenarios::couple_bearing),
+    ("faint_call_three_phones", field_review_scenarios::faint_call_three_phones),
+    ("walking_phone_entities", field_review_scenarios::walking_phone_entities),
+    ("two_species_one_rescore_answer_missing", field_review_scenarios::two_species_one_rescore_answer_missing),
+    ("pocketed_phone", field_review_scenarios::pocketed_phone),
 ];
 
-pub const SCENARIO_NAMES: [&str; 25] = {
-    let mut names = [""; 25];
+pub const SCENARIO_NAMES: [&str; 29] = {
+    let mut names = [""; 29];
     let mut index = 0;
     while index < SCENARIOS.len() {
         names[index] = SCENARIOS[index].0;

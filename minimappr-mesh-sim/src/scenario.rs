@@ -59,6 +59,8 @@ pub struct ScenarioSpec {
     pub acoustic_mode: AcousticMode,
     pub audio: AudioModeConfig,
     pub classifier_placement: ClassifierPlacement,
+    /// Under `NodeRescore`: one rescore answer per call goes missing.
+    pub rescore_answer_fault: Option<RescoreAnswerFault>,
 }
 
 /// Where a run's species classifier sits (package 10).
@@ -71,6 +73,16 @@ pub enum ClassifierPlacement {
     /// The phone mesh: the host has no classifier and asks the phone that
     /// hears a source best to rescore its window (`remote_rescore` on).
     NodeRescore,
+}
+
+/// How the first rescore request of each call (the host sends a call's
+/// requests together) goes unanswered. The other requests are answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RescoreAnswerFault {
+    /// The phone never answers: the host's wait runs out.
+    NeverAnswered,
+    /// The phone answers at once that its classifier queue is full.
+    AnsweredBusy,
 }
 
 impl ScenarioSpec {
@@ -99,6 +111,7 @@ impl ScenarioSpec {
             acoustic_mode: AcousticMode::default(),
             audio: AudioModeConfig::default(),
             classifier_placement: ClassifierPlacement::default(),
+            rescore_answer_fault: None,
         }
     }
 

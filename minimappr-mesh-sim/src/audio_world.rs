@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use minimappr_sim::render::render_world;
+use minimappr_sim::scenario::chaos::PocketKnob;
 use minimappr_sim::scenario::devices::{ClockConfig, DeviceConfig, DeviceKind};
 use minimappr_sim::scenario::sources::{CallConfig, SourceConfig};
 use minimappr_sim::scenario::{EnvironmentConfig, Scenario};
@@ -150,18 +151,29 @@ fn matched_ambient_db_spl(world: &AcousticWorld, scenario: &Scenario) -> f64 {
 }
 
 /// The Layer 1 scenario equivalent to `world`: same devices, trajectories,
-/// clocks and calls. Capture stalls and placement attenuation have no
+/// clocks and calls. Capture stalls and flat placement attenuation have no
 /// Layer 1 equivalent here, so a world using them is refused rather than
-/// rendered differently from what the arrival-time side assumes.
+/// rendered differently from what the arrival-time side assumes. A pocket
+/// (attenuation with a shelf corner) is Layer 1's pocket knob, which takes
+/// one device.
 pub fn layer_one_scenario(world: &AcousticWorld, duration_s: f64, config: &AudioModeConfig) -> Result<Scenario, String> {
     let mut devices = Vec::new();
+    let mut pocket: Option<PocketKnob> = None;
     for (index, truth) in world.devices.iter().enumerate() {
-        if !truth.stalls.is_empty() || truth.spec.placement_attenuation_db != 0.0 {
-            return Err(format!("device {index}: capture stalls / placement attenuation are not rendered in audio mode"));
+        let attenuation_db = truth.spec.placement_attenuation_db;
+        let flat_attenuation = attenuation_db != 0.0 && truth.spec.pocket_shelf_corner_hz.is_none();
+        if !truth.stalls.is_empty() || flat_attenuation {
+            return Err(format!("device {index}: capture stalls / flat placement attenuation are not rendered in audio mode"));
+        }
+        if let Some(corner_hz) = truth.spec.pocket_shelf_corner_hz {
+            if pocket.is_some() {
+                return Err(format!("device {index}: Layer 1 renders one pocketed device per scenario"));
+            }
+            pocket = Some(PocketKnob { device_ids: vec![layer_one_device_id(index)], start_s: 0.0, end_s: None, corner_hz, attenuation_db });
         }
         let waypoints = &truth.spec.trajectory.waypoints;
         devices.push(DeviceConfig {
-            device_id: format!("phone-{index}"),
+            device_id: layer_one_device_id(index),
             kind: DeviceKind::Phone,
             position_m: waypoints.first().map_or([0.0; 3], |(_, position)| *position),
             trajectory: (waypoints.len() > 1).then(|| waypoints.iter().map(|(time, p)| [*time, p[0], p[1], p[2]]).collect()),
@@ -207,8 +219,13 @@ pub fn layer_one_scenario(world: &AcousticWorld, duration_s: f64, config: &Audio
         ..Scenario::default()
     };
     scenario.ground.enabled = config.ground_reflection_enabled;
+    scenario.chaos.pocket = pocket;
     scenario.ambient_noise.level_db_spl = config.ambient_noise_db_spl.unwrap_or_else(|| matched_ambient_db_spl(world, &scenario));
     Ok(scenario)
+}
+
+fn layer_one_device_id(index: usize) -> String {
+    format!("phone-{index}")
 }
 
 /// Render the session once; clips are cut from these streams.

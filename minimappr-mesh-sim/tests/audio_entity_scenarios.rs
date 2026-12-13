@@ -39,7 +39,29 @@ audio_scenario_tests!(
     collinear_trail,
     couples,
     couple_bearing,
+    faint_call_three_phones,
+    walking_phone_entities,
 );
+
+/// Package 15. Measured 2026-12-12: 17 of 19 seeds pass. Seed 7 (lost
+/// answer): the tanager splits into three entities, the same seed that
+/// swaps labels in `same_band_two_species_node_rescore`. Seed 1234: every
+/// window resolves one cluster (the tanager is never localized), so no
+/// rescore is asked and the scene tests nothing; kept as a failure.
+#[test]
+#[ignore = "nightly: rendered-audio mode, seconds per run"]
+fn two_species_one_rescore_answer_missing() {
+    run_all_seeds_with_audio("two_species_one_rescore_answer_missing");
+}
+
+/// Package 15. Measured 2026-12-12: 18 of 19 seeds pass. Seed 700043: one
+/// fix 3.02 m off against the 3 m gate. No duplicate or merged entity on
+/// any seed.
+#[test]
+#[ignore = "nightly: rendered-audio mode, seconds per run"]
+fn pocketed_phone() {
+    run_all_seeds_with_audio("pocketed_phone");
+}
 
 /// Couple σ honesty through rendered audio and the real onset localizer:
 /// ≥ 85% of bearings within 2σ across the seeds, no σ floor.

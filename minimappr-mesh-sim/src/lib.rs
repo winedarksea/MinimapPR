@@ -30,6 +30,7 @@ pub mod bakeoff_scoring;
 pub mod bakeoff_settings_profile;
 pub mod bakeoff_summary;
 pub mod bakeoff_windows;
+pub mod declared_weight_fix_scoring;
 pub mod device_harness;
 pub mod device_spec;
 pub mod entity_metrics;
