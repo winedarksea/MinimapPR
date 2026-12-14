@@ -58,7 +58,8 @@ pub fn sorted_singular_value_decomposition(
     }
 }
 
-/// Singular values only, sorted descending.
+/// Singular values only, sorted descending. Only onset clustering uses it.
+#[cfg_attr(not(feature = "field-mode"), allow(dead_code))]
 pub fn sorted_singular_values(matrix: &DMatrix<f64>) -> Result<DVector<f64>, TdoaSolverError> {
     Ok(sorted_singular_value_decomposition(matrix)?.singular_values)
 }

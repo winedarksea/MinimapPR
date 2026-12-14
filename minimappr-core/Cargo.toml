@@ -75,11 +75,16 @@ name = "localization_hot_path"
 harness = false
 
 [features]
-default = ["flac-codec", "session-crypto"]
+default = ["field-mode", "flac-codec", "session-crypto"]
+# MinimapPR / Field Mode modules (phone mesh, sync, protocol, onset
+# clustering, wildlife tracking, classifier chain, object render). Off gives
+# a localization-only build: GCC/SRP-PHAT, TDOA solver, timelines, Stage-1.
+field-mode = []
 # Pure-Rust FLAC encode (flacenc) + decode (claxon) for 24 kHz clips.
 flac-codec = ["dep:flacenc", "dep:claxon"]
 # XChaCha20-Poly1305 message sealing + SPAKE2 join-code key exchange.
-session-crypto = ["dep:chacha20poly1305", "dep:spake2", "dep:hkdf", "dep:hmac", "dep:sha2", "dep:rand_core"]
+# Seals `protocol` messages, so it needs `field-mode`.
+session-crypto = ["field-mode", "dep:chacha20poly1305", "dep:spake2", "dep:hkdf", "dep:hmac", "dep:sha2", "dep:rand_core"]
 # Emit SensorStreamBuffer re-anchor warnings through `tracing`.
 tracing = ["dep:tracing"]
 

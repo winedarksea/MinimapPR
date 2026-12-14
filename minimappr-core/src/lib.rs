@@ -68,6 +68,7 @@ pub(crate) mod tdoa_plane_mirror_covariance;
 pub mod pcm_sample_codec;
 // W2-core-codec-proto
 pub mod clip_codec;
+#[cfg(feature = "field-mode")]
 pub mod protocol;
 #[cfg(feature = "session-crypto")]
 pub mod session_crypto;
@@ -75,20 +76,29 @@ pub mod stage1;
 // Use-case plan 0A: detector families, per-family policy, score pooling, clip kinds.
 pub mod detector_families;
 // Field app skeleton A: trigger → classification windows + BirdNET resampler (PWA + phone FFI).
+#[cfg(feature = "field-mode")]
 pub mod field_classification;
 // Field app usable M1: classifier routing schema v1 mirror + phone chain.
+#[cfg(feature = "field-mode")]
 pub mod classifier_chain;
 // W2-core-solver
 pub mod tdoa_solver;
 // W2-core-sync: chirp sync, clock model, acoustic islands, layout + GPS anchor.
+#[cfg(feature = "field-mode")]
 pub mod layout;
+#[cfg(feature = "field-mode")]
 pub mod sync;
 // W3-mesh-sim: sans-IO node/host state machines.
+#[cfg(feature = "field-mode")]
 pub mod mesh;
 // W4-port-server-track (S2): onset-frame SRP clustering + echo checks.
+#[cfg(feature = "field-mode")]
 pub mod onset_clustering;
 // W4-port-server-track: perched tracker + species log-odds (S3), bird entities (S6).
+#[cfg(feature = "field-mode")]
 pub mod wildlife_tracking;
+#[cfg(feature = "field-mode")]
 pub mod bird_entity;
 // Recording objects R16: Rust port of the offline LCMV object extractor (parity with minimappr/object_render).
+#[cfg(feature = "field-mode")]
 pub mod object_render;
