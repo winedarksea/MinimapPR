@@ -222,7 +222,7 @@ fn read_binary_node_boot_session(reader: &mut BinaryReader<'_>) -> BoxedResult<u
     let _firmware = reader.string()?;
     let _gps_signal = reader.string()?;
     let _position_source = reader.string()?;
-    Ok(reader.u32()?)
+    reader.u32()
 }
 
 struct BinaryAudioFrame {

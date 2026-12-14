@@ -385,7 +385,7 @@ pub fn solve_cartesian_tdoa(
         if let Some((cost, position)) =
             refine_from_start(&model, start, request.refinement_engine, residual_scale)
         {
-            if best.map_or(true, |(best_cost, _)| cost < best_cost) {
+            if best.is_none_or(|(best_cost, _)| cost < best_cost) {
                 *best = Some((cost, position));
             }
         }

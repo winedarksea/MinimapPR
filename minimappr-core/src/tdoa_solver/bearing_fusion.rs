@@ -462,7 +462,7 @@ pub fn fuse_bearings(
             let candidate = solve_selection(&remaining, config, speed);
             if best_drop
                 .as_ref()
-                .map_or(true, |(_, best)| candidate.ranks_better_than(best))
+                .is_none_or(|(_, best)| candidate.ranks_better_than(best))
             {
                 best_drop = Some((drop_position, candidate));
             }

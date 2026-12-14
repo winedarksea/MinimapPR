@@ -146,7 +146,7 @@ pub fn far_field_alternative_if_curvature_unsupported(
         if !residual_rms_s.is_finite() {
             continue;
         }
-        if best.map_or(true, |current| {
+        if best.is_none_or(|current| {
             residual_rms_s < current.residual_rms_seconds
         }) {
             best = Some(FarFieldAlternative {

@@ -78,7 +78,7 @@ impl AudioSampleFormat {
         ) {
             return Err(format!("unsupported bits_per_sample {}", self.bits_per_sample));
         }
-        if raw_audio.len() % bytes_per_sample != 0 {
+        if !raw_audio.len().is_multiple_of(bytes_per_sample) {
             return Err(format!(
                 "audio payload of {} bytes is not a whole number of {}-bit samples",
                 raw_audio.len(),

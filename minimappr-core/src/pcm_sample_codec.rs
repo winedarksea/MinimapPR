@@ -193,7 +193,7 @@ pub fn decode_pcm_samples(
     encoding: PcmSampleEncoding,
 ) -> Result<Vec<f32>, PcmSampleCodecError> {
     let width = encoding.bytes_per_sample();
-    if bytes.len() % width != 0 {
+    if !bytes.len().is_multiple_of(width) {
         return Err(PcmSampleCodecError::MisalignedLength {
             encoding,
             byte_length: bytes.len(),

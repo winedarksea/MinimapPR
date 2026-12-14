@@ -1,0 +1,108 @@
+name: minimappr-core CI
+
+# Gates for the published MIT crate. Kept apart from workflow.yml (release
+# publishing) so a red core check never blocks or is hidden by a publish run.
+# Path-filtered: only changes that can affect the crate's build trigger it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "minimappr-core/**"
+      - "minimappr-sim/**"
+      - "tests/fixtures/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/core-ci.yml"
+  pull_request:
+    paths:
+      - "minimappr-core/**"
+      - "minimappr-sim/**"
+      - "tests/fixtures/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/core-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: core-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Must match `rust-version` in minimappr-core/Cargo.toml.
+  CORE_MSRV: "1.88"
+
+jobs:
+  test:
+    name: test (${{ matrix.features }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Default features exercise FLAC + session crypto; the lean build is
+        # what a DSP-only consumer gets with `default-features = false`.
+        features: ["default", "no-default-features"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-test-${{ matrix.features }}
+      - name: cargo test
+        run: |
+          if [ "${{ matrix.features }}" = "no-default-features" ]; then
+            cargo test -p minimappr-core --no-default-features --lib
+          else
+            cargo test -p minimappr-core
+          fi
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-lint
+      - name: clippy
+        run: cargo clippy -p minimappr-core --lib -- -D warnings
+      - name: rustdoc intra-doc links
+        env:
+          RUSTDOCFLAGS: "-D rustdoc::broken_intra_doc_links"
+        run: cargo doc -p minimappr-core --no-deps --all-features
+
+  portability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-portability
+      - name: wasm32 build (default features)
+        run: cargo build -p minimappr-core --lib --target wasm32-unknown-unknown
+      - name: wasm32 build (no default features)
+        run: cargo build -p minimappr-core --lib --target wasm32-unknown-unknown --no-default-features
+      - name: Install MSRV toolchain
+        run: rustup toolchain install "$CORE_MSRV" --profile minimal
+      - name: MSRV check
+        run: cargo +"$CORE_MSRV" check -p minimappr-core --lib
+
+  semver:
+    # Flags accidental public-API breaks against the last crates.io release.
+    # Deliberate breaks belong in a minor bump (0.x), which this job allows
+    # once the workspace version has moved past the published baseline.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: core-semver
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          package: minimappr-core

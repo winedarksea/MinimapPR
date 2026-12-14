@@ -126,7 +126,7 @@ pub fn short_block_onset_offset_seconds<C: AsRef<[f32]>>(
         if block_mean_square >= level_mean_square {
             return Some(start as f64 / sample_rate_hz);
         }
-        if loudest.map_or(true, |(_, loudest_mean_square)| block_mean_square > loudest_mean_square) {
+        if loudest.is_none_or(|(_, loudest_mean_square)| block_mean_square > loudest_mean_square) {
             loudest = Some((start, block_mean_square));
         }
     }

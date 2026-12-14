@@ -51,7 +51,7 @@ impl CallSolveJob {
                     onsets: Vec::new(),
                     sensor_frames: Vec::new(),
                 },
-                clock: clip.clock.clone(),
+                clock: clip.clock,
                 position: clip.position,
                 walked_at_call: clip.walked_at_call,
                 island_id: clip.island_id,
@@ -68,7 +68,7 @@ impl CallSolveJob {
             clips,
             chirality_confidence: request.chirality_confidence,
             chirality_locked: request.chirality_locked,
-            region_context: request.region_context.clone(),
+            region_context: request.region_context,
         };
         Self { request, kind: self.kind.clone() }
     }

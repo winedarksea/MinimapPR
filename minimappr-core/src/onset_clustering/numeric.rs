@@ -231,10 +231,10 @@ impl SpectralTransforms {
         }
         // c2r ignores the imaginary part of DC and (even length) Nyquist.
         buffer[0].im = 0.0;
-        if length % 2 == 0 {
+        if length.is_multiple_of(2) {
             buffer[half].im = 0.0;
         }
-        let upper = if length % 2 == 0 { half } else { half + 1 };
+        let upper = if length.is_multiple_of(2) { half } else { half + 1 };
         for bin in 1..upper {
             buffer[length - bin] = buffer[bin].conj();
         }

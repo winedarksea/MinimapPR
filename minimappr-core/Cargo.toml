@@ -68,6 +68,12 @@ harness = false
 name = "layout_srp"
 harness = false
 
+# Sidecar/phone hot paths: tetra SRP, km SRP, GCC-PHAT, onset clustering,
+# Cartesian solve. Baselines in docs/minimappr_core_benchmarks.md.
+[[bench]]
+name = "localization_hot_path"
+harness = false
+
 [features]
 default = ["flac-codec", "session-crypto"]
 # Pure-Rust FLAC encode (flacenc) + decode (claxon) for 24 kHz clips.

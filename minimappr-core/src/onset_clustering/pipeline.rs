@@ -250,7 +250,7 @@ pub fn localize_onset_clusters_traced(
         config,
         grid.is_direction_grid,
     );
-    if let Some(trace) = trace.as_deref_mut() {
+    if let Some(trace) = trace {
         trace.frames = frames.values().map(FrameSummary::from_frame).collect();
         trace.peaks = peaks.clone();
         trace.is_direction_grid = grid.is_direction_grid;

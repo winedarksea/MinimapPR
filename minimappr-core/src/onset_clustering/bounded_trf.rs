@@ -160,7 +160,8 @@ fn next_toward(from: f64, toward: f64) -> f64 {
     }
     let bits = from.to_bits() as i64;
     let up = toward > from;
-    let next = if from == 0.0 {
+    
+    if from == 0.0 {
         if up {
             f64::from_bits(1)
         } else {
@@ -170,8 +171,7 @@ fn next_toward(from: f64, toward: f64) -> f64 {
         f64::from_bits((bits + 1) as u64)
     } else {
         f64::from_bits((bits - 1) as u64)
-    };
-    next
+    }
 }
 
 /// Bounded SciPy TRF from a strictly interior `initial_position`.

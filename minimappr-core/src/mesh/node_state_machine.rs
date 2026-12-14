@@ -235,7 +235,7 @@ impl FieldNodeStateMachine {
 
     /// Own clock model from the latest logged `ClockModel` (status display).
     pub fn own_clock_mapping(&self) -> Option<NodeClockMapping> {
-        self.own_clock.clone()
+        self.own_clock
     }
 
     fn succession_rank(&self) -> Option<usize> {

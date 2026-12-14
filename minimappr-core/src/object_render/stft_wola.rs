@@ -32,7 +32,7 @@ impl StftFrameGrid {
         if stft_size < 2 || stft_hop == 0 || stft_hop > stft_size {
             return Err(ObjectRenderError::InvalidInput(format!("invalid STFT size/hop {stft_size}/{stft_hop}")));
         }
-        if stft_size % stft_hop != 0 {
+        if !stft_size.is_multiple_of(stft_hop) {
             return Err(ObjectRenderError::InvalidInput(
                 "stft_size must be a multiple of stft_hop for exact WOLA reconstruction".into(),
             ));
@@ -217,7 +217,7 @@ fn fill_hermitian_spectrum(half_spectrum: &[Complex64], full: &mut [Complex64]) 
     let bins = half_spectrum.len();
     full[..bins].copy_from_slice(half_spectrum);
     full[0].im = 0.0;
-    if size % 2 == 0 {
+    if size.is_multiple_of(2) {
         full[size / 2].im = 0.0;
     }
     for bin in 1..size - bins + 1 {

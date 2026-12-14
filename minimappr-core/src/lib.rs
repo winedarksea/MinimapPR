@@ -1,4 +1,14 @@
 #![doc = include_str!("../README.md")]
+// `!(a > b)` is the NaN-rejecting guard throughout (NaN fails every
+// comparison, so the negation routes it to the reject branch); `partial_cmp`
+// would obscure that. Small dense matrix code reads better as index loops,
+// and DSP entry points mirror their Python twins' argument lists for parity.
+#![allow(
+    clippy::neg_cmp_op_on_partial_ord,
+    clippy::needless_range_loop,
+    clippy::too_many_arguments,
+    clippy::type_complexity
+)]
 
 // Contract: std + serde + rustfft + num-complex + nalgebra +
 // levenberg-marquardt + postcard, plus base64/serde_json for the store-forward
