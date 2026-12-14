@@ -145,11 +145,6 @@ pub fn invert_symmetric_positive_definite(
     Ok(0.5 * (inverse + inverse.transpose()))
 }
 
-/// `‖v‖` helper for nalgebra column views built from slices.
-pub fn vector3_from_slice(values: &[f64; 3]) -> Vector3<f64> {
-    Vector3::new(values[0], values[1], values[2])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

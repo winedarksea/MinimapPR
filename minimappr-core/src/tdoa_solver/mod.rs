@@ -87,9 +87,9 @@
 //! ```
 
 pub mod bearing_fusion;
-pub mod bounded_scalar_minimizer;
+pub(crate) mod bounded_scalar_minimizer;
 pub mod canopy_height_prior;
-pub mod cartesian_initial_positions;
+pub(crate) mod cartesian_initial_positions;
 pub mod cartesian_solve_quality;
 pub mod cartesian_supplementary_covariance;
 pub mod cartesian_tdoa_solve;
@@ -100,10 +100,10 @@ pub mod levenberg_marquardt_driver;
 pub mod loop_consistency;
 pub mod measurement_types;
 pub mod node_descriptor;
-pub mod radial_range_refinement;
-pub mod robust_linear_algebra;
+pub(crate) mod radial_range_refinement;
+pub(crate) mod robust_linear_algebra;
 pub mod scipy_trf_compatible;
-pub mod spatial_constraint_terms;
+pub(crate) mod spatial_constraint_terms;
 
 #[cfg(test)]
 mod cartesian_solver_tests;

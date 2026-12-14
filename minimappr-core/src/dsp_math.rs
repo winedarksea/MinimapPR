@@ -9,7 +9,7 @@ pub const SPEED_OF_SOUND_MPS: f32 = crate::sound_speed::LEGACY_FIXED_SOUND_SPEED
 pub const SPEED_OF_SOUND_MPS_F64: f64 = crate::sound_speed::LEGACY_FIXED_SOUND_SPEED_MPS;
 
 #[allow(dead_code)]
-pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(crate) fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
@@ -17,7 +17,7 @@ pub fn norm3(a: [f32; 3]) -> f32 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
 
-pub fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+pub(crate) fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 

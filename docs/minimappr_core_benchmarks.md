@@ -23,7 +23,7 @@ truth; its z is unobservable from a flat network, see plan item 2.3).
 
 ## Baselines
 
-### Apple M-series Mac (dev laptop), rustc 1.94, 2026-12-14, commit before Phase 1
+### Apple M2 Mac (dev laptop), rustc 1.94, 2026-12-14, commit before Phase 1
 
 | Bench | Median |
 |---|---|
