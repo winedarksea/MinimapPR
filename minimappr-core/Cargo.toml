@@ -25,6 +25,8 @@ include = ["src/**/*.rs", "README.md", "LICENSE"]
 base64 = { workspace = true }
 num-complex = { workspace = true }
 rustfft = { workspace = true }
+# Real-input FFTs (r2c/c2r) for GCC-PHAT; pure Rust over rustfft, wasm-safe.
+realfft = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true, optional = true }

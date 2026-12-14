@@ -4,10 +4,10 @@
 use num_complex::Complex32;
 
 use crate::gcc_phat::{
-    empty_phat_correlation, phat_correlation_from_spectra, phat_fft_len, phat_forward_spectrum,
+    empty_phat_correlation, phat_correlation_from_spectra, phat_fft_len, with_thread_workspace,
     GccPhatCorrelation,
 };
-use crate::localization_band_policy::{apply_tukey_taper, PairFrontEnd};
+use crate::localization_band_policy::PairFrontEnd;
 
 /// Each channel's forward spectrum over its whole window, computed the first
 /// time a pair needs it. With N channels a solve correlates up to N(N-1)/2
@@ -21,16 +21,10 @@ pub(super) struct FullWindowSpectra {
     by_taper: Vec<(Option<u32>, Vec<Option<Vec<Complex32>>>)>,
 }
 
-/// The forward spectrum of `samples`, Tukey-tapered first when asked.
+/// The rfft half spectrum of `samples`, Tukey-tapered first when asked
+/// (tapered in the workspace's pad buffer, no per-call copy).
 fn window_spectrum(samples: &[f32], fft_len: usize, taper_fraction: Option<f32>) -> Vec<Complex32> {
-    match taper_fraction {
-        None => phat_forward_spectrum(samples, fft_len),
-        Some(fraction) => {
-            let mut tapered = samples.to_vec();
-            apply_tukey_taper(&mut tapered, fraction);
-            phat_forward_spectrum(&tapered, fft_len)
-        }
-    }
+    with_thread_workspace(|workspace| workspace.forward_spectrum(samples, fft_len, taper_fraction))
 }
 
 impl FullWindowSpectra {

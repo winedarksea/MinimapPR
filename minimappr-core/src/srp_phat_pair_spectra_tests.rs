@@ -1,5 +1,5 @@
 use super::*;
-use crate::gcc_phat::phat_correlation;
+use crate::gcc_phat::{phat_correlation, phat_forward_spectrum};
 use crate::localization_band_policy::{apply_tukey_taper, PairFrontEnd};
 
 fn pseudo_random_window(mut seed: u32, len: usize) -> Vec<f32> {
