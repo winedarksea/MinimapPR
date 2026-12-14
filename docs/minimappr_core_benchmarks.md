@@ -44,4 +44,69 @@ Owed: run the same command on the box before and after Phase 1 lands.
 
 ## Python-vs-Rust scorecard verdicts
 
-(Filled by `scripts/core_vs_python_scorecard.py`; one row per mirrored pair.)
+Produced by `scripts/core_vs_python_scorecard.py` (helpers in
+`tests/core_scorecard_*.py`; `--quick` smoke test in
+`tests/test_core_vs_python_scorecard.py`). A Python mirror is retired only when
+Rust is >= Python on all four axes, on both deploy boxes.
+
+How each axis is measured (both languages get identical seeded inputs with ground truth):
+
+- **Accuracy:** median / p90 error (position m, bearing deg, or horizontal m for
+  onset clustering) over each side's covered cases, and again over the cases
+  *both* sides covered; coverage = fraction of cases with a non-degraded result.
+  Rust ties within 2 % + a small absolute floor count as "not worse".
+- **Latency:** in-process wall time per call in each language (Python
+  `perf_counter`; Rust oracles now report `compute_seconds`), median of 3
+  repeats per case after a warm-up call, then p50 / p99 over cases. "Call" is
+  the production call from Python: in-process for Python, the sidecar oracle
+  subprocess round trip for Rust (the only Python-to-Rust path today; a pyo3
+  binding would replace it in Phase 4, moving Rust's call toward its in-process
+  number). The latency verdict uses the call column.
+- **Reliability:** NaN results, errors (exceptions / oracle errors),
+  non-convergence (no convergence flag exists on either side, so the proxy is a
+  residual RMS above 10 raw sample periods), degraded results (refusals:
+  Python `LocalizationError`, Rust `srp_phat_degraded_*`, no accepted onset cluster).
+- **Envelope:** all 64 E5 range-matrix cells, at the estimator level. Each cell's
+  geometry, clock errors and hand-measured positions are realized
+  (`tests/range_matrix_cells.py`), one 80 ms window (SRP) or set of pair TDOAs
+  with CRLB lag noise (Cartesian) is built, and each side's single result is
+  judged by the E5 scorer (`score_cell`): pass = reaches the oracle's guaranteed
+  class without claiming past its max honest class. Covariance containment is
+  not gated, because neither oracle accepts the stated clock or position
+  uncertainty. This is not the full-pipeline E5 run.
+
+### Apple M2 (dev laptop), 2026-12-14, commit aed468ac + oracle timing fields, release sidecar, seed 20261214
+
+| Pair | Side | Cases | Coverage | Error median / p90 (own covered cases) | Error median / p90 (both covered) | In-proc p50 / p99 (ms) | Call p50 / p99 (ms) | NaN | Errors | Non-conv | Degraded | E5 cells passed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| cartesian_tdoa | python | 200 | 1 | 0.837 / 1.42 deg (n=40); 0.0412 / 9.06 m (n=160) | 0.837 / 1.42 deg (n=40); 0.0412 / 9.06 m (n=160) | 53.6 / 247 | 53.6 / 247 | 0 | 0 | 0 | 0 | 56/64 |
+| cartesian_tdoa | rust | 200 | 1 | 0.837 / 1.42 deg (n=40); 0.0412 / 8.97 m (n=160) | 0.837 / 1.42 deg (n=40); 0.0412 / 8.97 m (n=160) | 0.163 / 2 | 14.7 / 19.7 | 0 | 0 | 0 | 0 | 56/64 |
+| srp_phat_window | python | 60 | 1 | 0.901 / 2.31 deg (n=30); 0.451 / 2.97 m (n=30) | 0.901 / 2.31 deg (n=30); 0.451 / 2.97 m (n=30) | 56.6 / 241 | 56.6 / 241 | 0 | 0 | 1 | 0 | 49/64 |
+| srp_phat_window | rust | 60 | 1 | 1.43 / 5.37 deg (n=30); 0.883 / 15.9 m (n=30) | 1.43 / 5.37 deg (n=30); 0.883 / 15.9 m (n=30) | 23.8 / 184 | 100 / 164 | 0 | 0 | 6 | 0 | 34/64 |
+| onset_clustering | python | 45 | 1 | 1.83 / 14.8 m horiz (n=45) | 1.83 / 14.8 m horiz (n=45) | 1.57e+03 / 4.33e+03 | 1.57e+03 / 4.33e+03 | 0 | 0 | 3 | 0 | not measured |
+| onset_clustering | rust | 45 | 1 | 1.83 / 14.8 m horiz (n=45) | 1.83 / 14.8 m horiz (n=45) | 430 / 1.61e+03 | 505 / 1.69e+03 | 0 | 0 | 3 | 0 | not measured |
+
+Verdicts:
+
+- **Cartesian solver** (`cartesian_tdoa.py` vs `tdoa_solver`): Rust >= Python on
+  all four axes on this Mac (identical accuracy and E5 cells 56/64 as the parity
+  gate implies; Rust call 15 ms via subprocess vs Python 54 ms in-process).
+  Eligible for Phase 4.2 only after the Bluefin run confirms it.
+- **SRP-PHAT window** (`SRPPhatLocalizer` vs `srp_phat`): **keep Python**. Rust
+  is worse on accuracy (p90 5.4 deg vs 2.3 deg; 15.9 m vs 3.0 m), reliability
+  (6 vs 1 non-converged), envelope (34 vs 49 E5 cells; it over-claims range on
+  single-planar and planar + point cells and misses the 10 m four-node 3-D fix)
+  and call latency.
+- **Onset clustering** (`localize_onset_clusters`): **keep Python** for now.
+  Accuracy and reliability are identical and Rust is faster (call p50 505 ms vs
+  1.57 s), but the envelope is not measured (no onset-window E5 harness), so
+  the bar is not met.
+
+Caveats: this run shared the Mac with other agents' cargo builds and benches
+(load average 40-140 on 8 cores), so absolute latencies are inflated and noisy.
+Re-run latency on a quiet machine and on Bluefin before acting on it. The
+accuracy, reliability and envelope numbers are deterministic for the seed.
+The SRP pair compares two different algorithms with the same job (window in,
+position out); Rust's call time includes JSON-encoding the raw samples.
+
+Bluefin box: owed.
