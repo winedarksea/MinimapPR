@@ -321,6 +321,9 @@ pub fn localize_onset_clusters_traced_with_cache(
         input.sound_speed_mps,
         config,
     );
+    // Trim at the end of the window, not only on the next hit, so an
+    // oversized table set never outlives the window that built it.
+    cache.trim_retained_pair_tables();
     OnsetClusteringResult {
         clusters: localized,
         onset_count,

@@ -100,6 +100,14 @@ impl OnsetClusteringGeometryCache {
         &mut self.transforms
     }
 
+    /// Enforce the pair-table budget on every held geometry; called when a
+    /// window finishes so the budget bounds memory retained between windows.
+    pub(super) fn trim_retained_pair_tables(&mut self) {
+        for cached in &mut self.geometries {
+            cached.lag_tables.trim_pair_tables(self.pair_table_value_budget);
+        }
+    }
+
     /// The grid and lag tables for `key`, building the grid on a miss.
     pub(super) fn window_geometry(
         &mut self,

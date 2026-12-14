@@ -34,3 +34,18 @@ fn cached_windows_match_uncached_bit_for_bit() {
         assert!(cache.cached_geometry_count() >= 1);
     }
 }
+
+#[test]
+fn pair_table_budget_bounds_memory_kept_after_a_window() {
+    let input = window(&NODE_ORIGINS_M, BIRD_M);
+    let config = OnsetClusteringConfig::default();
+    let mut unbounded = OnsetClusteringGeometryCache::new(1, usize::MAX);
+    localize_onset_clusters_with_cache(&input, &config, &mut unbounded);
+    let built = unbounded.geometries[0].lag_tables.pair_table_value_count();
+    assert!(built > 0, "the window should build pair tables");
+    // A budget below what the window built: nothing over budget is retained,
+    // even though this geometry is never hit again.
+    let mut bounded = OnsetClusteringGeometryCache::new(1, built - 1);
+    localize_onset_clusters_with_cache(&input, &config, &mut bounded);
+    assert_eq!(bounded.geometries[0].lag_tables.pair_table_value_count(), 0);
+}
