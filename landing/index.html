@@ -59,11 +59,13 @@
     max-width: 1080px;
     margin: 0 auto;
   }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.02em; }
-  .brand img { width: 28px; height: 28px; }
   nav.toplinks { display: flex; gap: 20px; font-size: 0.92rem; }
   nav.toplinks a { color: var(--on-surface-variant); text-decoration: none; }
   nav.toplinks a:hover { color: var(--on-surface); }
+  @media (max-width: 560px) {
+    header.topbar { flex-direction: column; gap: 12px; }
+    nav.toplinks { gap: 14px; font-size: 0.85rem; }
+  }
 
   .hero {
     position: relative;
@@ -255,10 +257,7 @@
 <body>
 
 <header class="topbar">
-  <div class="brand">
-    <img src="/favicon.svg" alt="MinimapPR">
-    MinimapPR
-  </div>
+  <img src="/logo.svg" alt="MinimapPR" width="170" height="34">
   <nav class="toplinks">
     <a href="#features">Features</a>
     <a href="#install">Install</a>

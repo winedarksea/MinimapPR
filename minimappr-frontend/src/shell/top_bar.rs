@@ -56,7 +56,7 @@ pub fn TopBar() -> impl IntoView {
     view! {
         <header class="topbar">
             <span class="topbar-brand">
-                "MinimapPR"
+                <img src="/logo.svg" alt="MinimapPR" width="120" height="24" />
                 <span class="topbar-brand-tag">"COP"</span>
             </span>
 

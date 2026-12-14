@@ -19,7 +19,7 @@ hound = "3"
 num-complex = "0.4"
 rustfft = "6"
 # Real-input FFTs for the band-split classifier render (half the work of a complex FFT).
-realfft = "3"
+realfft = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }

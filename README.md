@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="landing/favicon.svg" alt="MinimapPR logo" width="128">
-</p>
-
-# MinimapPR
+<h1 align="center">
+  <img src="landing/logo.svg" alt="MinimapPR" width="420">
+</h1>
 
 **Realtime environmental awareness: distributed sound localization + classification + common operating picture.**
 

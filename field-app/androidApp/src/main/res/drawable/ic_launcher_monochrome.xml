@@ -1,23 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android tints this layer with the wallpaper palette.
-     Keep the paths aligned with ic_launcher_foreground.xml. -->
+<!-- Leave clear space around the contacts and sweep when Android applies one tint. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path
-        android:pathData="M54,25 a29,29 0,1 1,0,58 a29,29 0,1 1,0,-58 Z M63,64.72 A14,14 0,1 1,68,54"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M54,54 L74,63"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="3"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M54,50.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z"
-        android:fillColor="#FFFFFF" />
-    <path
-        android:pathData="M69,35.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z"
-        android:fillColor="#FFFFFF" />
+    <group android:translateX="22" android:translateY="22">
+        <path android:pathData="M32,4 a28,28 0,1 1,0,56 a28,28 0,1 1,0,-56 Z"
+            android:strokeColor="#FFFFFF" android:strokeWidth="2.5" />
+        <path android:pathData="M38.43,39.66 A10,10 0,1 1,42,32 M50.42,27.40 A19,19 0,1 1,44.47,17.66"
+            android:strokeColor="#FFFFFF" android:strokeWidth="2" android:strokeLineCap="round" />
+        <path android:pathData="M32,32 L57.38,43.83"
+            android:strokeColor="#FFFFFF" android:strokeWidth="2.5" />
+        <path android:pathData="M32,28.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z M48,18.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z M14,44 a3,3 0,1 1,0,6 a3,3 0,1 1,0,-6 Z"
+            android:fillColor="#FFFFFF" />
+    </group>
 </vector>

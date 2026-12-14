@@ -1,24 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The favicon's radar mark, simplified for the 66dp safe zone.
-     Keep the paths aligned with ic_launcher_monochrome.xml. -->
+<!-- Center the 64-unit mark from landing/favicon.svg in the adaptive icon's 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- The gap in the inner ring keeps the sweep distinct under a single tint. -->
-    <path
-        android:pathData="M54,25 a29,29 0,1 1,0,58 a29,29 0,1 1,0,-58 Z M63,64.72 A14,14 0,1 1,68,54"
-        android:strokeColor="#37A46D"
-        android:strokeWidth="3"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <path
-        android:pathData="M54,54 L74,63"
-        android:strokeColor="#4ADE80"
-        android:strokeWidth="3"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M54,50.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z"
-        android:fillColor="#4ADE80" />
-    <path
-        android:pathData="M69,35.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z"
-        android:fillColor="@color/field_launcher_detection" />
+    <group android:translateX="22" android:translateY="22">
+        <path android:pathData="M32,32 V4 A28,28 0,0 1,57.38,43.83 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="32" android:startY="4" android:endX="41.8" android:endY="43.83"
+                    android:startColor="#0022C55E" android:endColor="#4222C55E" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M32,4 V60 M4,32 H60"
+            android:strokeColor="#248656" android:strokeAlpha="0.55" android:strokeWidth="1" />
+        <path android:pathData="M32,22 a10,10 0,1 1,0,20 a10,10 0,1 1,0,-20 Z M32,13 a19,19 0,1 1,0,38 a19,19 0,1 1,0,-38 Z"
+            android:strokeColor="#248656" android:strokeWidth="1.5" />
+        <path android:pathData="M32,4 a28,28 0,1 1,0,56 a28,28 0,1 1,0,-56 Z"
+            android:strokeColor="#248656" android:strokeWidth="2" />
+        <path android:pathData="M32,32 L57.38,43.83"
+            android:strokeColor="#34D477" android:strokeWidth="1.75" />
+        <path android:pathData="M32,28.75 a3.25,3.25 0,1 1,0,6.5 a3.25,3.25 0,1 1,0,-6.5 Z"
+            android:fillColor="#64F298" />
+        <path android:pathData="M48,18.5 a3.5,3.5 0,1 1,0,7 a3.5,3.5 0,1 1,0,-7 Z"
+            android:fillColor="#2ADA73" />
+        <path android:pathData="M14,44 a3,3 0,1 1,0,6 a3,3 0,1 1,0,-6 Z"
+            android:fillColor="@color/field_launcher_detection" />
+    </group>
 </vector>
