@@ -4,7 +4,8 @@
 //! the Rust port against Python `cartesian_tdoa.solve_cartesian_tdoa` and
 //! `multi_node_bearing_fusion.fuse_bearings` goldens.
 //!
-//! Non-finite floats (e.g. `gdop = inf`) are emitted as JSON `null`.
+//! Non-finite floats (e.g. `gdop = inf`) are emitted as JSON `null`. Every
+//! result also carries `compute_seconds`, the solve's own wall time.
 
 use std::collections::BTreeMap;
 
@@ -224,11 +225,22 @@ pub fn run_tdoa_solver_oracle() -> Result<(), Box<dyn std::error::Error + Send +
     let value: Value = serde_json::from_str(&input)?;
     let mut results = Vec::new();
     for case in value["cases"].as_array().ok_or("cases")? {
-        let result = match case["kind"].as_str().ok_or("kind")? {
-            "cartesian" => run_cartesian_case(serde_json::from_value(case.clone())?),
-            "bearing_fusion" => run_bearing_fusion_case(serde_json::from_value(case.clone())?),
+        // Deserialize outside the timed span: `compute_seconds` is the solve
+        // alone (the Python-vs-Rust scorecard's in-process latency).
+        let (mut result, compute_seconds) = match case["kind"].as_str().ok_or("kind")? {
+            "cartesian" => {
+                let input: CartesianCaseInput = serde_json::from_value(case.clone())?;
+                let started = std::time::Instant::now();
+                (run_cartesian_case(input), started.elapsed().as_secs_f64())
+            }
+            "bearing_fusion" => {
+                let input: BearingFusionCaseInput = serde_json::from_value(case.clone())?;
+                let started = std::time::Instant::now();
+                (run_bearing_fusion_case(input), started.elapsed().as_secs_f64())
+            }
             other => return Err(format!("unknown case kind {other:?}").into()),
         };
+        result["compute_seconds"] = json!(compute_seconds);
         results.push(result);
     }
     println!("{}", serde_json::to_string(&json!({ "results": results }))?);

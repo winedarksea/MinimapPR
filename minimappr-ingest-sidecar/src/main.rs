@@ -740,23 +740,35 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .as_ref()
             .map_or(1.0, |coverage| coverage.pair_weight(ch_a, ch_b) as f32)
     };
-    let evaluation = srp_phat::estimate_tetrahedral_steering_with_solve_constraints(
-        &windows,
-        &active_channels,
-        &mic_positions_m,
-        sample_rate_hz,
-        sound_speed_mps,
-        srp_phat::SrpPhatConfig {
-            band_policy,
-            ..srp_phat::SrpPhatConfig::default()
-        },
-        srp_phat::SolveChannelConstraints {
-            array_index_by_channel: array_index_by_channel.as_deref(),
-            admitted_pair_filter: pair_coverage.as_ref().map(|_| &admits_pair as _),
-            pair_weight: pair_coverage.as_ref().map(|_| &pair_weight as _),
-            ..srp_phat::SolveChannelConstraints::default()
-        },
-    );
+    // Compute-only wall time (excludes JSON parse/print) for the Python-vs-Rust
+    // scorecard. `compute_repeats` (default 1) re-runs the solve so the
+    // scorecard can time warm calls; the output is the last run's.
+    let compute_repeats = value["compute_repeats"].as_u64().unwrap_or(1).max(1);
+    let mut compute_seconds_runs = Vec::new();
+    let mut evaluation = None;
+    for _ in 0..compute_repeats {
+        let compute_started = std::time::Instant::now();
+        evaluation = Some(srp_phat::estimate_tetrahedral_steering_with_solve_constraints(
+            &windows,
+            &active_channels,
+            &mic_positions_m,
+            sample_rate_hz,
+            sound_speed_mps,
+            srp_phat::SrpPhatConfig {
+                band_policy,
+                ..srp_phat::SrpPhatConfig::default()
+            },
+            srp_phat::SolveChannelConstraints {
+                array_index_by_channel: array_index_by_channel.as_deref(),
+                admitted_pair_filter: pair_coverage.as_ref().map(|_| &admits_pair as _),
+                pair_weight: pair_coverage.as_ref().map(|_| &pair_weight as _),
+                ..srp_phat::SolveChannelConstraints::default()
+            },
+        ));
+        compute_seconds_runs.push(compute_started.elapsed().as_secs_f64());
+    }
+    let evaluation = evaluation.expect("compute_repeats >= 1");
+    let compute_seconds = compute_seconds_runs[0];
     let pair_coverage_report: Option<Vec<serde_json::Value>> = pair_coverage.as_ref().map(|coverage| {
         active_channels
             .iter()
@@ -798,6 +810,9 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "residual_rms_seconds": evaluation.localization.residual_rms_seconds,
         "pair_tdoas": pair_tdoas,
         "pair_coverage": pair_coverage_report,
+        "compute_seconds": compute_seconds,
+        "compute_seconds_runs": compute_seconds_runs,
+        "resolved_algorithm": evaluation.localization.resolved_algorithm,
     });
     println!("{}", serde_json::to_string(&output)?);
     Ok(())

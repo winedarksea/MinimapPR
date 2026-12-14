@@ -6,7 +6,9 @@
 //!
 //! Float arrays (signals, positions) travel as base64 little-endian f64 so the
 //! inputs are bit-exact (decimal JSON parsing may be off by an ulp).
-//! Non-finite floats are emitted as JSON `null`.
+//! Non-finite floats are emitted as JSON `null`. `compute_seconds` is the
+//! wall time of the `localize_onset_clusters` call; `"untraced": true` skips
+//! the stage trace (emitted as `null`) so it times the production call.
 
 use std::collections::BTreeMap;
 
@@ -46,6 +48,9 @@ struct WindowCase {
     config: Value,
     #[serde(default)]
     attribution_audible_snr_db: Option<f64>,
+    /// Skip the stage trace (the Python-vs-Rust scorecard times this call).
+    #[serde(default)]
+    untraced: bool,
 }
 
 fn decode_f64s(encoded: &str) -> Result<Vec<f64>, String> {
@@ -122,6 +127,7 @@ fn trace_json(trace: &OnsetClusteringTrace) -> Value {
 }
 
 fn run_window(case: WindowCase) -> Result<Value, String> {
+    let untraced = case.untraced;
     let config: OnsetClusteringConfig = if case.config.is_null() {
         OnsetClusteringConfig::default()
     } else {
@@ -163,7 +169,9 @@ fn run_window(case: WindowCase) -> Result<Value, String> {
         input.sensor_node_ids.insert(sensor.id, sensor.node_id);
     }
     let mut trace = OnsetClusteringTrace::default();
-    let result = localize_onset_clusters_traced(&input, &config, Some(&mut trace));
+    let started = std::time::Instant::now();
+    let result = localize_onset_clusters_traced(&input, &config, (!untraced).then_some(&mut trace));
+    let compute_seconds = started.elapsed().as_secs_f64();
     let clusters: Vec<Value> = result
         .clusters
         .iter()
@@ -203,7 +211,8 @@ fn run_window(case: WindowCase) -> Result<Value, String> {
         "onset_count": result.onset_count,
         "frame_count": result.frame_count,
         "consumed_onset_samples_by_node": result.consumed_onset_samples_by_node,
-        "trace": trace_json(&trace),
+        "trace": if untraced { Value::Null } else { trace_json(&trace) },
+        "compute_seconds": compute_seconds,
     }))
 }
 

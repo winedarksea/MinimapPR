@@ -118,6 +118,10 @@ def test_full_coverage_masks_reproduce_the_maskless_solve_exactly() -> None:
     with_full_masks = _rust_oracle(windows, full, 0.85, 0.0)
     assert with_full_masks.pop("pair_coverage") is None
     without_masks.pop("pair_coverage")
+    # Wall-time fields (for the Python-vs-Rust scorecard) differ run to run.
+    for result in (with_full_masks, without_masks):
+        result.pop("compute_seconds")
+        result.pop("compute_seconds_runs")
     assert with_full_masks == without_masks
 
 
