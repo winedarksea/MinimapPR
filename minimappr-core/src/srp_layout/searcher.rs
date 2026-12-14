@@ -12,7 +12,8 @@ use super::layout_input::{
 use super::likelihood_region::{build_likelihood_region, choose_uncertainty_display};
 use super::lm_handoff::build_lm_seed;
 use super::region_refinement::refine_region_columns;
-use super::pair_correlation::compute_pair_coherence_curves;
+use super::pair_correlation::compute_pair_coherence_curves_with_plans;
+use crate::fft_plan_cache::FftPlanCache;
 use super::polar_grid::{CoarsePolarGrid, LayoutFrame, SearchCell};
 use super::refinement::{refine_branch_and_bound, RefinedEstimate, ScoredCell};
 use super::robust_scoring::{pair_significance, CellScore, PairSubset, RobustPairScorer, WeightedPair};
@@ -82,6 +83,8 @@ pub struct LayoutSrpSearcher {
     /// (centre lag, half-width) per cell × pair, row-major by cell.
     cell_pair_intervals_s: Vec<(f32, f32)>,
     config: LayoutSrpConfig,
+    /// Correlation FFT plans, reused across windows.
+    fft_plans: FftPlanCache<f32>,
 }
 
 impl LayoutSrpSearcher {
@@ -121,6 +124,7 @@ impl LayoutSrpSearcher {
             grid,
             cell_pair_intervals_s,
             config: config.clone(),
+            fft_plans: FftPlanCache::new(),
         })
     }
 
@@ -139,7 +143,13 @@ impl LayoutSrpSearcher {
     fn build_scorer(&self, clips: &[NodeClip<'_>], window: IslandAnalysisWindow) -> Result<RobustPairScorer, LayoutSrpError> {
         let aligned = align_clips_to_island_window(&self.nodes, clips, window, &self.config)?;
         let specs: Vec<_> = self.pairs.iter().map(|pair| pair.spec).collect();
-        let curves = compute_pair_coherence_curves(&aligned, &specs, self.config.sample_rate_hz, &self.config.correlation);
+        let curves = compute_pair_coherence_curves_with_plans(
+            &aligned,
+            &specs,
+            self.config.sample_rate_hz,
+            &self.config.correlation,
+            &self.fft_plans,
+        );
         let weighted: Vec<WeightedPair> = curves
             .into_iter()
             .zip(&self.pairs)

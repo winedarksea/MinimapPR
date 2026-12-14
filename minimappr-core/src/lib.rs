@@ -29,6 +29,8 @@ pub mod butterworth_biquad;
 // C3: inverse-variance clock weight of a cross-node pair (Python mirror core/pair_timing_uncertainty.py).
 pub mod clock_pair_weight;
 pub mod dsp_math;
+// Lockable FFT plan cache for `&self`/`Clone` types (plan item 1.5).
+pub mod fft_plan_cache;
 pub mod gcc_phat;
 mod gcc_phat_quality;
 pub mod pair_search_window;
