@@ -144,21 +144,11 @@ impl SensorStreamBuffer {
     }
 
     fn collect_samples_range(&self, start_offset: usize, end_offset: usize) -> Vec<f32> {
-        self.samples
-            .iter()
-            .skip(start_offset)
-            .take(end_offset.saturating_sub(start_offset))
-            .copied()
-            .collect()
+        copy_deque_range(&self.samples, start_offset, end_offset)
     }
 
     fn collect_coverage_range(&self, start_offset: usize, end_offset: usize) -> Vec<bool> {
-        self.coverage
-            .iter()
-            .skip(start_offset)
-            .take(end_offset.saturating_sub(start_offset))
-            .copied()
-            .collect()
+        copy_deque_range(&self.coverage, start_offset, end_offset)
     }
 
     pub fn append(
@@ -478,14 +468,12 @@ impl SensorStreamBuffer {
             return;
         }
         // Drop exactly the minimum number of samples needed to fit within max_samples.
-        // VecDeque front pops are O(1), so there is no memmove cost — aggressive
+        // Draining a VecDeque front range moves no memory — aggressive
         // chunked dropping is not needed and would create coverage gaps in the
         // 30-second BirdNET classification window.
         let drop = (self.sample_len() as i64 - self.max_samples).max(0) as usize;
-        for _ in 0..drop {
-            let _ = self.samples.pop_front();
-            let _ = self.coverage.pop_front();
-        }
+        self.samples.drain(..drop);
+        self.coverage.drain(..drop.min(self.coverage.len()));
         self.buffer_start_sample_index += drop as i64;
     }
 
@@ -546,6 +534,24 @@ impl SensorStreamBuffer {
             *origin_ns += shift_ns;
         }
     }
+}
+
+/// `deque[start..end]` (end clamped to the length) as at most two slice
+/// copies, one per ring half, instead of an element-by-element iterator walk.
+fn copy_deque_range<T: Copy>(deque: &VecDeque<T>, start: usize, end: usize) -> Vec<T> {
+    let end = end.min(deque.len());
+    if start >= end {
+        return Vec::new();
+    }
+    let (front, back) = deque.as_slices();
+    let mut copied = Vec::with_capacity(end - start);
+    if start < front.len() {
+        copied.extend_from_slice(&front[start..end.min(front.len())]);
+    }
+    if end > front.len() {
+        copied.extend_from_slice(&back[start.saturating_sub(front.len())..end - front.len()]);
+    }
+    copied
 }
 
 pub fn coverage_stats(coverage: &[bool], sample_rate_hz: u32) -> AudioCoverageStats {
@@ -716,6 +722,26 @@ mod concealment_parity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deque_range_copy_matches_iterator_walk_across_the_ring_seam() {
+        let mut deque: VecDeque<i32> = VecDeque::with_capacity(16);
+        deque.extend(0..12);
+        deque.drain(..9);
+        deque.extend(12..22); // wraps: front and back halves both populated
+        assert!(!deque.as_slices().1.is_empty());
+        for start in 0..=deque.len() + 1 {
+            for end in 0..=deque.len() + 2 {
+                let expected: Vec<i32> = deque
+                    .iter()
+                    .skip(start)
+                    .take(end.saturating_sub(start))
+                    .copied()
+                    .collect();
+                assert_eq!(copy_deque_range(&deque, start, end), expected, "{start}..{end}");
+            }
+        }
+    }
 
     #[test]
     fn overlap_merge_overwrites_existing_samples() {

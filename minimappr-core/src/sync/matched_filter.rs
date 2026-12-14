@@ -6,14 +6,33 @@
 //! a whole carrier cycle (50–77 µs) between neighbouring peaks under small
 //! amounts of multipath or limiting. The envelope peak is unambiguous.
 
+use std::sync::{Arc, Mutex};
+
 use num_complex::Complex32;
-use rustfft::FftPlanner;
+
+use crate::fft_plan_cache::FftPlanCache;
 
 /// Correlation of `signal` against a fixed template.
 #[derive(Clone, Debug)]
 pub struct MatchedFilter {
     template: Vec<f32>,
     template_energy: f32,
+    /// Plans and the template spectrum, shared by clones (same template).
+    spectra: Arc<MatchedFilterSpectra>,
+}
+
+/// The template spectrum depends only on the FFT length, and a detector
+/// correlates one recording length over and over, so one entry suffices.
+#[derive(Default)]
+struct MatchedFilterSpectra {
+    plans: FftPlanCache<f32>,
+    template_spectrum: Mutex<Option<(usize, Arc<Vec<Complex32>>)>>,
+}
+
+impl std::fmt::Debug for MatchedFilterSpectra {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("MatchedFilterSpectra")
+    }
 }
 
 /// Matched-filter output over lags `0..signal.len()`: index k means "the
@@ -36,7 +55,32 @@ impl MatchedFilter {
         Self {
             template: template.to_vec(),
             template_energy,
+            spectra: Arc::default(),
         }
+    }
+
+    fn template_spectrum(&self, fft_length: usize) -> Arc<Vec<Complex32>> {
+        let mut cached = self
+            .spectra
+            .template_spectrum
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((length, spectrum)) = cached.as_ref() {
+            if *length == fft_length {
+                return Arc::clone(spectrum);
+            }
+        }
+        let mut spectrum: Vec<Complex32> = self
+            .template
+            .iter()
+            .map(|s| Complex32::new(*s, 0.0))
+            .chain(std::iter::repeat(Complex32::new(0.0, 0.0)))
+            .take(fft_length)
+            .collect();
+        self.spectra.plans.plan_forward(fft_length).process(&mut spectrum);
+        let spectrum = Arc::new(spectrum);
+        *cached = Some((fft_length, Arc::clone(&spectrum)));
+        spectrum
     }
 
     pub fn template_length(&self) -> usize {
@@ -53,9 +97,8 @@ impl MatchedFilter {
             };
         }
         let fft_length = (signal.len() + self.template.len()).next_power_of_two();
-        let mut planner = FftPlanner::<f32>::new();
-        let forward = planner.plan_fft_forward(fft_length);
-        let inverse = planner.plan_fft_inverse(fft_length);
+        let forward = self.spectra.plans.plan_forward(fft_length);
+        let inverse = self.spectra.plans.plan_inverse(fft_length);
 
         let mut signal_spectrum: Vec<Complex32> = signal
             .iter()
@@ -63,15 +106,8 @@ impl MatchedFilter {
             .chain(std::iter::repeat(Complex32::new(0.0, 0.0)))
             .take(fft_length)
             .collect();
-        let mut template_spectrum: Vec<Complex32> = self
-            .template
-            .iter()
-            .map(|s| Complex32::new(*s, 0.0))
-            .chain(std::iter::repeat(Complex32::new(0.0, 0.0)))
-            .take(fft_length)
-            .collect();
+        let template_spectrum = self.template_spectrum(fft_length);
         forward.process(&mut signal_spectrum);
-        forward.process(&mut template_spectrum);
 
         let nyquist_bin = fft_length / 2;
         for (bin, (x, h)) in signal_spectrum

@@ -13,7 +13,9 @@ use std::f64::consts::PI;
 use std::sync::Arc;
 
 use num_complex::Complex64;
-use rustfft::{Fft, FftPlanner};
+use rustfft::Fft;
+
+use crate::fft_plan_cache::FftPlanCache;
 
 use super::ObjectRenderError;
 
@@ -119,12 +121,16 @@ pub struct WolaProcessor {
 
 impl WolaProcessor {
     pub fn new(grid: StftFrameGrid) -> Result<Self, ObjectRenderError> {
-        let mut planner = FftPlanner::<f64>::new();
+        Self::with_plan_cache(grid, &FftPlanCache::new())
+    }
+
+    /// As `new`, planning from a cache the caller keeps across grids.
+    pub fn with_plan_cache(grid: StftFrameGrid, plans: &FftPlanCache<f64>) -> Result<Self, ObjectRenderError> {
         Ok(Self {
             analysis_window: sqrt_periodic_hann_window(grid.stft_size),
             synthesis_window: wola_synthesis_window(&grid)?,
-            forward: planner.plan_fft_forward(grid.stft_size),
-            inverse: planner.plan_fft_inverse(grid.stft_size),
+            forward: plans.plan_forward(grid.stft_size),
+            inverse: plans.plan_inverse(grid.stft_size),
             grid,
         })
     }
@@ -141,6 +147,8 @@ impl WolaProcessor {
         let bins = self.grid.bin_count();
         let mut spectra = Vec::with_capacity(signals.len() * block_frame_count * bins);
         let mut buffer = vec![Complex64::new(0.0, 0.0); size];
+        // `process` allocates its scratch on every call, i.e. per frame.
+        let mut scratch = vec![Complex64::new(0.0, 0.0); self.forward.get_inplace_scratch_len()];
         for channel in signals {
             let channel = channel.as_ref();
             for frame_offset in 0..block_frame_count {
@@ -154,7 +162,7 @@ impl WolaProcessor {
                     };
                     *slot = Complex64::new(sample * self.analysis_window[index], 0.0);
                 }
-                self.forward.process(&mut buffer);
+                self.forward.process_with_scratch(&mut buffer, &mut scratch);
                 spectra.extend_from_slice(&buffer[..bins]);
             }
         }
@@ -185,13 +193,14 @@ impl WolaProcessor {
         }
         let mut buffer = vec![Complex64::new(0.0, 0.0); size];
         let mut span = vec![0.0f64; span_length];
+        let mut scratch = vec![Complex64::new(0.0, 0.0); self.inverse.get_inplace_scratch_len()];
         let normalisation = 1.0 / size as f64;
         for channel in 0..channel_count {
             span.iter_mut().for_each(|value| *value = 0.0);
             for frame_offset in 0..block_frame_count {
                 let frame_spectrum = &spectra[(channel * block_frame_count + frame_offset) * bins..][..bins];
                 fill_hermitian_spectrum(frame_spectrum, &mut buffer);
-                self.inverse.process(&mut buffer);
+                self.inverse.process_with_scratch(&mut buffer, &mut scratch);
                 let offset = frame_offset * hop;
                 for index in 0..size {
                     span[offset + index] += buffer[index].re * normalisation * self.synthesis_window[index];

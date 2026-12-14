@@ -12,7 +12,7 @@
 //! sits near 1/√K everywhere (contributing a constant, not a bias).
 
 use num_complex::Complex32;
-use rustfft::FftPlanner;
+use crate::fft_plan_cache::FftPlanCache;
 
 use super::config::PairCorrelationConfig;
 
@@ -181,6 +181,24 @@ pub fn compute_pair_coherence_curves(
     sample_rate_hz: u32,
     config: &PairCorrelationConfig,
 ) -> Vec<PairCoherenceCurve> {
+    compute_pair_coherence_curves_with_plans(
+        aligned_channels,
+        pairs,
+        sample_rate_hz,
+        config,
+        &FftPlanCache::new(),
+    )
+}
+
+/// As `compute_pair_coherence_curves`, planning from `plans` so a caller
+/// that solves window after window (`LayoutSrpSearcher`) plans once.
+pub fn compute_pair_coherence_curves_with_plans(
+    aligned_channels: &[Vec<f32>],
+    pairs: &[SensorPairSpec],
+    sample_rate_hz: u32,
+    config: &PairCorrelationConfig,
+    plans: &FftPlanCache<f32>,
+) -> Vec<PairCoherenceCurve> {
     let sample_count = aligned_channels.iter().map(Vec::len).min().unwrap_or(0);
     let longest_lag_samples = pairs
         .iter()
@@ -192,9 +210,14 @@ pub fn compute_pair_coherence_curves(
     let upsample_factor = config.upsample_factor.max(1);
     let upsampled_length = fft_length * upsample_factor;
 
-    let mut planner = FftPlanner::<f32>::new();
-    let forward = planner.plan_fft_forward(fft_length);
-    let inverse = planner.plan_fft_inverse(upsampled_length);
+    let forward = plans.plan_forward(fft_length);
+    let inverse = plans.plan_inverse(upsampled_length);
+    let mut scratch = vec![
+        Complex32::new(0.0, 0.0);
+        forward
+            .get_inplace_scratch_len()
+            .max(inverse.get_inplace_scratch_len())
+    ];
 
     let spectra: Vec<Vec<Complex32>> = aligned_channels
         .iter()
@@ -204,7 +227,7 @@ pub fn compute_pair_coherence_curves(
                 .map(|&sample| Complex32::new(sample, 0.0))
                 .chain(std::iter::repeat_n(Complex32::new(0.0, 0.0), fft_length - sample_count))
                 .collect();
-            forward.process(&mut buffer);
+            forward.process_with_scratch(&mut buffer, &mut scratch);
             buffer
         })
         .collect();
@@ -237,7 +260,7 @@ pub fn compute_pair_coherence_curves(
                 whitened[upsampled_length - bin] = phasor.conj();
                 positive_bins += 1;
             }
-            inverse.process(&mut whitened);
+            inverse.process_with_scratch(&mut whitened, &mut scratch);
             let in_band_bin_count = 2 * positive_bins;
             let normalizer = 1.0 / in_band_bin_count.max(1) as f32;
             let lag_step_s = 1.0 / (sample_rate_hz as f64 * upsample_factor as f64);

@@ -1517,6 +1517,7 @@ dependencies = [
  "num-complex",
  "num_cpus",
  "rayon",
+ "realfft",
  "rusqlite",
  "rustfft",
  "serde",
