@@ -19,10 +19,13 @@
 //! cluster's `onset_time_ns` and the shared analysis span.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use minimappr_core::detector_families::DetectorFamily;
 use minimappr_core::localization_sensor_entry::ExcludedSensorPair;
-use minimappr_core::onset_clustering::{localize_onset_clusters, OnsetClusteringConfig};
+use minimappr_core::onset_clustering::{
+    localize_onset_clusters_with_cache, OnsetClusteringConfig, OnsetClusteringGeometryCache,
+};
 use tracing::{debug, warn};
 
 use crate::{
@@ -41,6 +44,36 @@ const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 /// RMS floor before taking dBFS, so a silent channel reads -180 dB, not -inf.
 const MINIMUM_RMS_FOR_DBFS: f64 = 1.0e-9;
 const DECIBELS_PER_AMPLITUDE_DECADE: f64 = 20.0;
+
+/// Geometry caches parked between windows. Windows run on the compute pool's
+/// threads, so a window checks a cache out, uses it alone and checks it back
+/// in; concurrent windows beyond this many build a temporary cache. Bounds
+/// memory to this many caches (each bounded by its own geometry and pair-table
+/// caps) whatever the pool size; a node layout rarely changes, so two cover
+/// the steady state plus one overlapping window.
+const PARKED_ONSET_GEOMETRY_CACHE_COUNT: usize = 2;
+
+static PARKED_ONSET_GEOMETRY_CACHES: Mutex<Vec<OnsetClusteringGeometryCache>> =
+    Mutex::new(Vec::new());
+
+/// Run `use_cache` with a parked geometry cache (or a fresh one), then park it.
+fn with_onset_geometry_cache<T>(use_cache: impl FnOnce(&mut OnsetClusteringGeometryCache) -> T) -> T {
+    // A poisoned lock only means another window panicked mid-push/pop; the
+    // Vec itself is still valid.
+    let parked = PARKED_ONSET_GEOMETRY_CACHES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .pop();
+    let mut cache = parked.unwrap_or_default();
+    let output = use_cache(&mut cache);
+    let mut parked_caches = PARKED_ONSET_GEOMETRY_CACHES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if parked_caches.len() < PARKED_ONSET_GEOMETRY_CACHE_COUNT {
+        parked_caches.push(cache);
+    }
+    output
+}
 
 /// Clusters localized from one window, ready to publish.
 pub(crate) struct OnsetClusterComputeOutput {
@@ -145,7 +178,9 @@ pub(crate) fn localize_onset_cluster_window(
         debug!("onset cluster window has no covered sensor; nothing to localize");
         return OnsetClusterComputeOutput::empty();
     }
-    let result = localize_onset_clusters(input, context.clustering);
+    let result = with_onset_geometry_cache(|cache| {
+        localize_onset_clusters_with_cache(input, context.clustering, cache)
+    });
     window.record_clustering_result(&result);
     let span = analysis_span(window, sample_count);
     let received_levels = received_level_dbfs_by_node(window);

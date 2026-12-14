@@ -12,14 +12,11 @@
 //! different ring/elevation layout; the Python candidate indices and NMS order
 //! must match exactly for decision-level parity.
 
-use std::collections::BTreeMap;
 
-use super::cell_pooling::{
-    add_pooled_pair_curve, centre_cell_half_steps, pair_lag_half_width_s, polar_cell_half_steps,
-    CellHalfSteps,
-};
+use super::cell_pooling::{add_pooled_pair_curve, centre_cell_half_steps, polar_cell_half_steps, CellHalfSteps};
 use super::frame_correlation::PairCorrelationCurve;
 use super::numeric::{arange, geomspace, median};
+pub use super::srp_lag_tables::{GridLagTables, LagCache};
 
 pub type Point3 = [f64; 3];
 
@@ -240,86 +237,6 @@ pub fn augment_spatial_grid(
     augmented
 }
 
-/// Predicted lags per sensor pair, shared by every frame of a window.
-pub struct LagCache<'grid> {
-    grid: &'grid CandidateGrid,
-    positions: &'grid BTreeMap<String, Point3>,
-    sound_speed_mps: f64,
-    lags: BTreeMap<(String, String), Vec<f64>>,
-    lag_half_widths: BTreeMap<(String, String), Vec<f64>>,
-}
-
-impl<'grid> LagCache<'grid> {
-    pub fn new(
-        grid: &'grid CandidateGrid,
-        positions: &'grid BTreeMap<String, Point3>,
-        sound_speed_mps: f64,
-    ) -> Self {
-        Self {
-            grid,
-            positions,
-            sound_speed_mps,
-            lags: BTreeMap::new(),
-            lag_half_widths: BTreeMap::new(),
-        }
-    }
-
-    /// Lag of `sensor_b` behind `sensor_a` at every candidate.
-    pub fn lags(&mut self, sensor_a: &str, sensor_b: &str) -> &[f64] {
-        let key = (sensor_a.to_string(), sensor_b.to_string());
-        if !self.lags.contains_key(&key) {
-            let position_a = self.positions[sensor_a];
-            let position_b = self.positions[sensor_b];
-            let speed = self.sound_speed_mps;
-            let values = if self.grid.is_direction_grid {
-                let baseline = subtract(&position_b, &position_a);
-                self.grid
-                    .directions
-                    .iter()
-                    .map(|direction| -dot(direction, &baseline) / speed)
-                    .collect()
-            } else {
-                self.grid
-                    .points_m
-                    .iter()
-                    .map(|point| {
-                        (distance(point, &position_b) - distance(point, &position_a)) / speed
-                    })
-                    .collect()
-            };
-            self.lags.insert(key.clone(), values);
-        }
-        &self.lags[&key]
-    }
-
-    /// Predicted lags plus the lag half-width each candidate's cell spans,
-    /// for a grid that records cell half-steps.
-    pub fn lags_and_cell_half_widths(&mut self, sensor_a: &str, sensor_b: &str) -> (&[f64], &[f64]) {
-        let key = (sensor_a.to_string(), sensor_b.to_string());
-        self.lags(sensor_a, sensor_b);
-        if !self.lag_half_widths.contains_key(&key) {
-            let half_steps = self
-                .grid
-                .cell_half_steps_m
-                .as_ref()
-                .expect("cell-pooled SRP needs a grid built with record_cell_half_steps");
-            let position_a = self.positions[sensor_a];
-            let position_b = self.positions[sensor_b];
-            let values = self
-                .grid
-                .points_m
-                .iter()
-                .zip(half_steps)
-                .map(|(point, steps)| {
-                    pair_lag_half_width_s(point, steps, &position_a, &position_b, self.sound_speed_mps)
-                })
-                .collect();
-            self.lag_half_widths.insert(key.clone(), values);
-        }
-        (&self.lags[&key], &self.lag_half_widths[&key])
-    }
-}
-
 /// Sum of pair curves (each weighted by its soft-SNR weight share) at every
 /// candidate. `pool_over_cells` reads each curve's maximum over the lag
 /// interval of the candidate's cell (spatial grids only; see `cell_pooling`).
@@ -332,8 +249,8 @@ pub fn steered_response_power(
     if curves.is_empty() || total_weight <= 0.0 {
         return Vec::new();
     }
-    if pool_over_cells && !lag_cache.grid.is_direction_grid {
-        let mut power = vec![0.0; lag_cache.grid.points_m.len()];
+    if pool_over_cells && !lag_cache.grid().is_direction_grid {
+        let mut power = vec![0.0; lag_cache.grid().points_m.len()];
         for curve in curves {
             let (lags, half_widths) = lag_cache.lags_and_cell_half_widths(&curve.sensor_a, &curve.sensor_b);
             add_pooled_pair_curve(&mut power, curve, curve.weight_sum / total_weight, lags, half_widths);

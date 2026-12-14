@@ -9,7 +9,7 @@ use minimappr_core::localization_sensor_entry::{
     CoordinateFrameKind, NodeTimeQuality, OnsetClusterStatus, SensorPositionSource,
     SolveAttemptKind, SolveBufferScope, SolveCoordinateFrame, SolveSensorEntry,
 };
-use minimappr_core::onset_clustering::{ClusterStatus, OnsetClusteringInput};
+use minimappr_core::onset_clustering::{localize_onset_clusters, ClusterStatus, OnsetClusteringInput};
 
 use super::*;
 use crate::dsp_worker::{

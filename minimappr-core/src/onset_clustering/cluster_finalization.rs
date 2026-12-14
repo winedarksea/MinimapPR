@@ -30,7 +30,7 @@ pub(super) struct WindowContext<'window> {
     pub(super) sensor_node_ids: BTreeMap<String, String>,
     pub(super) node_centroids: BTreeMap<String, Point3>,
     pub(super) histories: BTreeMap<String, SubbandHistory>,
-    pub(super) grid: CandidateGrid,
+    pub(super) grid: &'window CandidateGrid,
     pub(super) prior: NodePlaneGroundPrior,
     pub(super) frame_samples: usize,
 }
@@ -42,7 +42,7 @@ pub(super) fn finalize_cluster(
 ) -> LocalizedOnsetCluster {
     let input = context.input;
     let config = context.config;
-    let grid = &context.grid;
+    let grid = context.grid;
     let bearing_only = grid.is_direction_grid
         || cluster
             .peaks

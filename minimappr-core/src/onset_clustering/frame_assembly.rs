@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use super::config::OnsetClusteringConfig;
 use super::frame_correlation::{
-    correlate_template_against_search, CorrelationSettings, SensorNoiseSpectrum, TemplateSearchPair,
+    correlate_template_against_search_cached, CorrelationSettings, SensorNoiseSpectrum,
+    TemplateSearchPair, TemplateSpectrumCache,
 };
 use super::geometry_prior::NodePlaneGroundPrior;
 use super::geometry_resolution::cap_intra_node_weight_share;
@@ -15,7 +16,7 @@ use super::numeric::{python_round_to_i64, SpectralTransforms};
 use super::onset_detection::DetectedOnset;
 use super::pipeline::OnsetClusteringInput;
 use super::srp_grid::{
-    distance, pick_frame_peaks, steered_response_power, CandidateGrid, LagCache,
+    distance, pick_frame_peaks, steered_response_power, CandidateGrid, GridLagTables, LagCache,
     PeakPickingSettings, Point3,
 };
 use super::types::{FramePeak, OnsetFrame};
@@ -88,6 +89,7 @@ pub(super) fn build_frame(
     }
     let template = &input.sensor_signals[reference_sensor][start..start + frame_samples];
     let reference_position = input.sensor_positions_m[reference_sensor];
+    let mut template_spectra = TemplateSpectrumCache::new(template);
     let mut curves = Vec::new();
     for (sensor, signal) in &input.sensor_signals {
         if sensor == reference_sensor {
@@ -117,7 +119,7 @@ pub(super) fn build_frame(
             allow_envelope: baseline_m > COMPACT_ARRAY_MAX_APERTURE_M,
             envelope_regardless_of_bandwidth: config.envelope_correlation_on_all_cross_node_pairs,
         };
-        if let Some(curve) = correlate_template_against_search(&pair, &settings, transforms) {
+        if let Some(curve) = correlate_template_against_search_cached(&pair, &settings, transforms, &mut template_spectra) {
             curves.push(curve);
         }
     }
@@ -149,9 +151,11 @@ pub(super) fn frame_peaks(
     prior: &NodePlaneGroundPrior,
     input: &OnsetClusteringInput,
     config: &OnsetClusteringConfig,
+    lag_tables: &mut GridLagTables,
 ) -> Vec<FramePeak> {
     let fold = !grid.is_direction_grid && prior.is_planar;
-    let mut lag_cache = LagCache::new(grid, &input.sensor_positions_m, input.sound_speed_mps);
+    let mut lag_cache =
+        LagCache::with_tables(grid, &input.sensor_positions_m, input.sound_speed_mps, lag_tables);
     let max_strength = frames
         .values()
         .map(|frame| frame.strength)

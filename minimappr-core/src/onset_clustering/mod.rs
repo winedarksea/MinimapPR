@@ -26,6 +26,7 @@ pub mod consumed_onset_memory;
 pub mod echo_checks;
 mod frame_assembly;
 pub mod frame_correlation;
+pub mod geometry_cache;
 pub mod geometry_prior;
 pub mod geometry_resolution;
 pub mod height_and_range;
@@ -37,6 +38,7 @@ pub mod refinement;
 #[cfg(test)]
 mod scenario_tests;
 pub mod srp_grid;
+mod srp_lag_tables;
 pub mod tdoa_votes;
 pub mod trace;
 pub mod types;
@@ -44,6 +46,10 @@ pub mod uncertainty;
 pub mod window_label_reconciliation;
 
 pub use config::OnsetClusteringConfig;
-pub use pipeline::{localize_onset_clusters, localize_onset_clusters_traced, OnsetClusteringInput};
+pub use geometry_cache::OnsetClusteringGeometryCache;
+pub use pipeline::{
+    localize_onset_clusters, localize_onset_clusters_traced, localize_onset_clusters_traced_with_cache,
+    localize_onset_clusters_with_cache, OnsetClusteringInput,
+};
 pub use trace::OnsetClusteringTrace;
 pub use types::{ClusterStatus, LocalizedOnsetCluster, OnsetClusteringResult};
