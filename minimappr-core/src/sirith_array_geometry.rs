@@ -6,7 +6,8 @@
 //! test vectors; for your own hardware pass your array's offsets directly to
 //! [`crate::srp_phat`] or [`crate::srp_layout`] instead.
 
-/// Centroid-relative Sirith tetrahedral mic positions [MK1, MK2, MK3, MK4].
+/// Sirith tetrahedral mic positions [MK1, MK2, MK3, MK4], relative to MK3
+/// (the board origin), not the array centroid.
 pub const SIRITH_MIC_POSITIONS_M: [[f32; 3]; 4] = [
     [0.0, 0.050, 0.0],
     [0.0433, 0.025, 0.0],
