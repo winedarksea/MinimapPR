@@ -35,24 +35,9 @@
   );
 }
 .topbar-brand {
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  font-size: var(--md-sys-typescale-title-medium-size);
-  color: var(--md-sys-color-on-surface);
   display: inline-flex;
   align-items: center;
   gap: var(--mmp-density-gap-sm);
-}
-.topbar-brand::before {
-  content: "";
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background-image: url("favicon.svg");
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: contain;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
 }
 .topbar-brand-tag {
   padding: 2px 8px;

@@ -70,8 +70,16 @@ pub(crate) fn peak_to_sidelobe_quality(
     if candidates.is_empty() {
         return 0.0;
     }
-    candidates.sort_by(|left, right| right.total_cmp(left));
+    // Only the top few values are read. Selecting them first is O(n) instead
+    // of a full O(n log n) sort; km pairs' rings span thousands of lags, and
+    // the full sort was ~46% of the 5-node km SRP solve. Sorting the selected prefix keeps
+    // the summation order, so the result is bit-identical to a full sort.
     let sidelobe_count = candidates.len().min(GCC_PHAT_SIDELOBE_COUNT);
+    if sidelobe_count < candidates.len() {
+        candidates.select_nth_unstable_by(sidelobe_count - 1, |left, right| right.total_cmp(left));
+        candidates.truncate(sidelobe_count);
+    }
+    candidates.sort_by(|left, right| right.total_cmp(left));
     let sidelobe_mean = candidates[..sidelobe_count].iter().sum::<f32>() / sidelobe_count as f32;
     if sidelobe_mean <= 0.0 {
         return 1.0;

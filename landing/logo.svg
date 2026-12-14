@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" role="img" aria-labelledby="title">
+  <title id="title">MinimapPR</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #wordmark { fill: #edf2f7; }
+      #pr { fill: #49df8a; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="sweep" x1="0" y1="0" x2="0.35" y2="1">
+      <stop stop-color="#22c55e" stop-opacity="0"/>
+      <stop offset="1" stop-color="#22c55e" stop-opacity=".26"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="32" fill="#0d1117"/>
+  <path fill="url(#sweep)" d="M32 32V4A28 28 0 0 1 57.38 43.83Z"/>
+  <g id="grid" fill="none" stroke="#248656">
+    <path d="M32 4V60M4 32H60" opacity=".55"/>
+    <circle cx="32" cy="32" r="10" stroke-width="1.5"/>
+    <circle cx="32" cy="32" r="19" stroke-width="1.5"/>
+    <circle cx="32" cy="32" r="28" stroke-width="2"/>
+  </g>
+  <path id="beam" d="M32 32L57.38 43.83" stroke="#34d477" stroke-width="1.75"/>
+  <g id="contacts">
+    <circle cx="32" cy="32" r="3.25" fill="#64f298"/>
+    <circle cx="48" cy="22" r="3.5" fill="#2ada73"/>
+    <circle cx="14" cy="47" r="3" fill="#f59e0b"/>
+  </g>
+
+  <!-- Oxanium 660 by Severin Meyer, outlined with custom spacing. -->
+  <g id="wordmark" fill="#131d25" transform="translate(76 47) scale(.048 -.048)">
+    <path d="M0 0V690H163L363 265L562 690H725V0H589V454L419 91H305L136 454V0Z"/>
+    <path d="M854 615V744H990V615ZM857 0V527H987V0Z"/>
+    <path d="M1107 0V527H1398Q1558 527 1558 366V0H1428V376Q1428 414 1390 414H1237V0Z"/>
+    <path d="M1673 615V744H1809V615ZM1676 0V527H1806V0Z"/>
+    <path d="M1926 0V527H2527Q2687 527 2687 366V0H2557V376Q2557 414 2519 414H2372V0H2241V414H2056V0Z"/>
+    <path d="M2941 0Q2780 0 2780 158Q2780 316 2941 316H3085V376Q3085 414 3047 414H2835V484L2892 527H3055Q3215 527 3215 366V0ZM2910 150Q2910 113 2947 113H3085V216H2947Q2910 216 2910 178Z"/>
+    <path d="M3333 -200V527H3624Q3784 527 3784 366V160Q3784 0 3624 0H3463V-200ZM3463 113H3616Q3654 113 3654 150V376Q3654 414 3616 414H3463Z"/>
+    <g id="pr" fill="#11734d">
+      <path d="M3926 0V690H4260Q4427 690 4427 524V390Q4427 225 4260 225H4062V0ZM4062 347H4256Q4291 347 4291 383V532Q4291 568 4256 568H4062Z"/>
+      <path d="M4540 0V690H4874Q5041 690 5041 524V410Q5041 285 4945 255L5061 29L5045 0H4929L4804 245H4676V0ZM4676 367H4870Q4905 367 4905 403V532Q4905 568 4870 568H4676Z"/>
+    </g>
+  </g>
+</svg>
