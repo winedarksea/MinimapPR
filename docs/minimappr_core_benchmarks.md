@@ -42,6 +42,39 @@ Owed: run the same command on the box before and after Phase 1 lands.
 
 (Filled per item: before → after, parity evidence.)
 
+### 1.5 Planner reuse + 1.6 sidecar render path (2026-12-14, Mac, noisy)
+
+Other agents were benching on the same machine, so absolute numbers moved
+2-4x between runs (untouched `gcc_phat` and `tetrahedral` benches swung ±30%).
+Read the large ratios; treat anything under ~1.5x as noise. Core-only cases
+were timed by a throwaway criterion crate against a `git archive` of aed468ac
+("before") and this branch ("after"), median of the cleanest run each.
+
+| Case | Before | After |
+|---|---|---|
+| `SensorStreamBuffer::window_ending_at` 30 s @ 48 kHz (wrapped 60 s ring) | 1.8-2.6 ms | 141 µs |
+| `window_ending_at_with_gap_concealment` 30 s | 3.5-5.7 ms | 1.8 ms |
+| `coverage_ending_at` 30 s | 3.2-6.2 ms | 1.7 ms |
+| `window_centered_at` 80 ms | 3.7-4.1 µs | 344 ns |
+| `append` 960 samples into a full 60 s buffer (prune every frame) | 1.8-2.3 µs | 192 ns |
+| `capture_plane/buffer/append_32x512_samples` (criterion vs saved baseline) | | -55% |
+| `capture_plane/buffer/coverage_query_after_32_frames` | | -64% |
+| `MatchedFilter::correlate` 24 000 samples, 2048 template | 0.92-1.2 ms | 0.28-0.77 ms |
+| `compute_pair_coherence_curves` 6 ch × 9600, 15 pairs (uncached wrapper) | 4.0-7.3 ms | 3.0-9.7 ms (noise; same work) |
+| `WolaProcessor::new` + analyse 4 ch × 1 s, 512/128 | 3.2 ms | 3.1-3.8 ms (flat: one plan per extraction already) |
+| `layout_srp` `localize/*` (searcher now keeps plans) | | -46%, -61%, +21% (noise-dominated) |
+| Sidecar band-split render 4 ch × 3 s @ 48 kHz (old complex FFT vs real FFT + phasor, in-process, `birdnet_render_timing`) | 43.9 / 100 ms | 24.3 / 61 ms (1.6-1.8x) |
+| Sidecar unsteered render: per-call planning removed (n = 144 000) | +12.6 ms per call | 0 |
+
+Parity: 1.5 is bit-identical (same plans, same arithmetic; scratch reuse
+only). The real-FFT render is checked against the old complex-FFT render kept
+in `real_fft_render_equivalence_tests.rs`: max |diff| ≤ 1.5e-7 at peak ~0.3
+over even/odd n up to 144 000, both high-band sources and a clamped band.
+`dsp_compute` render windows and the ring-buffer reads are bit-identical.
+Python `-k "birdnet or stream_buffer or parity"`: 331 passed, 11 skipped,
+including `test_beamform_cross_language_parity.py` and
+`test_classifier_high_band_reference_parity.py`.
+
 ## Python-vs-Rust scorecard verdicts
 
 (Filled by `scripts/core_vs_python_scorecard.py`; one row per mirrored pair.)
