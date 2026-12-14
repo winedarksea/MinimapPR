@@ -1,6 +1,8 @@
-//! Multi-start points for the Cartesian TDOA solve (`_algebraic_initial_position`
-//! and the start list in `minimappr/core/cartesian_tdoa.py`). Start order is
-//! parity-relevant: the best-cost candidate wins ties by first occurrence.
+//! Multi-start points for the Cartesian TDOA solve: an algebraic (linearised)
+//! initial position plus extra starts along the plane-wave bearing, matching
+//! the start list of the reference Python implementation in the MinimapPR
+//! repository. Start order matters: the best-cost candidate wins ties by first
+//! occurrence, so reordering changes which basin a tie resolves to.
 
 use nalgebra::{DMatrix, DVector, Vector3};
 

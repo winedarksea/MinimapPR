@@ -1,20 +1,19 @@
-//! Step re-anchor and drift slew of one node's buffer timeline (owner
-//! decision 2026-11-25, "step + drift re-anchor").
+//! Step re-anchor and drift slew of one node's buffer timeline.
 //!
 //! A node's buffered audio sits on a nominal-rate timeline: one origin (a
-//! packet time at a sample index) extrapolated by the node's own sample count.
-//! A frame's *timeline residual* is its packet timestamp minus where that
-//! timeline put it. Both terms come from the same node, so the residual is
-//! that node's packet clock against its own sample clock: it carries no
-//! acoustic delay and no other node, and absorbing it cannot fight a genuine
-//! TDOA.
+//! packet time in nanoseconds at a sample index) extrapolated by the node's own
+//! sample count. A frame's *timeline residual* is its packet timestamp minus
+//! where that timeline put it. Both terms come from the same node, so the
+//! residual is that node's packet clock against its own sample clock: it
+//! carries no acoustic delay and no other node, and absorbing it cannot fight
+//! a genuine TDOA.
 //!
 //! Both corrections move only the timeline origin. The mapping stays one
-//! straight line over the sample index, so buffered audio stays contiguous
-//! (no zero gap, no overwritten samples) and every buffered sample is retimed
-//! onto the corrected clock. That is the best estimate for recent pre-step
-//! audio too: the sample clock never jumped, and a step is usually a
-//! correction (SNTP/GPS re-sync) of an offset the earlier packets already had.
+//! straight line over the sample index, so buffered audio stays contiguous (no
+//! zero gap, no overwritten samples) and every buffered sample is retimed onto
+//! the corrected clock. That is the best estimate for recent pre-step audio
+//! too: the sample clock never jumped, and a step is usually a correction (SNTP
+//! or GPS re-sync) of an offset the earlier packets already had.
 //!
 //! - **Step re-anchor.** A frame the step detector flags opens a pending step.
 //!   It is confirmed once `step_confirm_frames` frames agree with the stepped
@@ -28,9 +27,9 @@
 //!   (an unconfirmed step, a flapping clock) and is left to the pair gate.
 //!
 //! The caller applies each correction to every buffer of the node and to the
-//! residuals it has recorded. The Python mirror is
-//! `minimappr/core/timeline_discipline.py`; both are pinned by
-//! `tests/fixtures/timeline_discipline_parity_cases.json`.
+//! residuals it has recorded. Matches the reference Python implementation in
+//! the MinimapPR repository exactly (integer nanoseconds) through shared test
+//! vectors.
 
 const NANOSECONDS_PER_SECOND_F64: f64 = 1.0e9;
 

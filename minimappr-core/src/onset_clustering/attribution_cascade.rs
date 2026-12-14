@@ -1,11 +1,11 @@
-//! The attribution cascade for one classified cluster window (port of the
-//! decision flow in `minimappr/core/onset_cluster_attribution_stage.py`):
-//! no audible interferer → `SingleCluster`; SNR gradient settles →
-//! `SnrGradient`; else (LOCO on, interferers sounding in the window, rerun
-//! budget left) mask + rerun through the host's [`LocoRerunHost`] and let
-//! [`loco_decision`] settle → `Loco`; otherwise `Unsettled` (unlabelled: the
-//! position stands, no species is guessed). Masking and the classifier rerun
-//! are signal work owned by the host (phones run their own classifier).
+//! The attribution cascade for one classified cluster window: no audible
+//! interferer → `SingleCluster`; SNR gradient settles → `SnrGradient`; else
+//! (LOCO on, interferers sounding in the window, rerun budget left) mask +
+//! rerun through the host's [`LocoRerunHost`] and let [`loco_decision`] settle
+//! → `Loco`; otherwise `Unsettled` (unlabelled: the position stands, no
+//! species is guessed). Masking and the classifier rerun are signal work owned
+//! by the host, which runs its own classifier. Mirrors the decision flow of
+//! the reference Python implementation in the MinimapPR repository.
 
 use std::collections::BTreeMap;
 

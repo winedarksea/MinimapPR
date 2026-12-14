@@ -158,7 +158,7 @@ fn horizontal_drift_bound_m(terms: &[PairTerm], position_m: &Vector3<f64>) -> f6
 /// band's drift even when the TDOAs pin the height down, and added it to a
 /// block that already spread the weak height prior into x, y. Under
 /// correctly declared noise it overstated inside-the-layout σ ~1.5× (NEES
-/// median 0.42 vs 1.39 expected; closeout C3). Where height is truly
+/// median 0.42 vs 1.39 expected). Where height is truly
 /// unobservable (data information ≈ 0) this reduces to the original term
 /// (apart from the conditional base block).
 fn height_band_horizontal_covariance(

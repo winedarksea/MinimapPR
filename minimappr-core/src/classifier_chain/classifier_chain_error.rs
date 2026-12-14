@@ -1,5 +1,5 @@
-//! One error type for the classifier chain so the FFI maps it to a single
-//! `FieldFfiError` variant carrying `detail`.
+//! One error type for the classifier chain, so a foreign-function wrapper can
+//! map it to a single error variant carrying `detail`.
 
 use std::fmt;
 
@@ -7,7 +7,8 @@ use std::fmt;
 pub enum ClassifierChainError {
     /// Not JSON, or JSON whose shape does not match the routing schema.
     MalformedJson { detail: String },
-    /// Well-formed JSON breaking a routing rule (same rules as routing.py).
+    /// Well-formed JSON breaking a routing rule (same rules as the reference
+    /// Python parser).
     InvalidRoutingDocument { detail: String },
     /// A phone chain needs the `field_phone` context.
     MissingFieldPhoneContext,

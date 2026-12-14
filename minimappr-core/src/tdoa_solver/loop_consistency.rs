@@ -5,8 +5,9 @@
 //! reflection breaks every loop it is in. The filter greedily drops the pair
 //! that breaks the most loops until all remaining loops close within
 //! tolerance. Use it on the argmax-TDOA path only: before SRP-PHAT it would
-//! discard pairs whose true direct path is the *second* peak (plan §Loop
-//! consistency), where it is only a diagnostic.
+//! discard pairs whose true direct path is the *second* peak (SRP sums the
+//! full correlation curves and finds it anyway), so there it is only a
+//! diagnostic.
 
 use std::collections::BTreeMap;
 

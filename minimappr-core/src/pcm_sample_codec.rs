@@ -1,23 +1,22 @@
-//! Server-side PCM sample codec: `f32le`, `pcm16le` and packed `pcm24le`
-//! (use-case plan 4E: the server stops re-quantising audio).
-//!
-//! Python twin `minimappr/utils/pcm_sample_codec.py`; both read
-//! `tests/fixtures/pcm_sample_codec_cases.json` and must produce identical
-//! bytes.
+//! PCM sample codec: `f32le`, `pcm16le` and packed `pcm24le`.
 //!
 //! Contract:
 //! - Integer full scale is `2^(bits-1)`: encode `floor(x * 2^(bits-1) + d + 0.5)`
 //!   clamped to `[-2^(bits-1), 2^(bits-1) - 1]`, decode `int / 2^(bits-1)`.
-//!   This matches the firmware wire decode (`int / 2^(bits-1)`), so a
-//!   decode → encode round trip at the same width is lossless.
+//!   This matches the firmware wire decode, so a decode → encode round trip at
+//!   the same width is lossless.
 //! - `d` is 0 for [`PcmQuantization::Round`] and a TPDF dither of ±1 LSB peak
 //!   for [`PcmQuantization::TpdfDither`]. The dither is counter based (a hash
-//!   of `seed + 2·index` and `seed + 2·index + 1`), so it vectorises in numpy
-//!   and a caller writing frame by frame passes the running sample index
-//!   instead of restarting the sequence (a restarted sequence repeats every
-//!   frame and is audible as a buzz).
-//! - Arithmetic is f64; `floor(v + 0.5)` (not round-half-even) so both
-//!   languages tie-break identically. Non-finite input encodes as 0.
+//!   of `seed + 2·index` and `seed + 2·index + 1`), so it vectorises and a
+//!   caller writing frame by frame passes the running sample index instead of
+//!   restarting the sequence (a restarted sequence repeats every frame and is
+//!   audible as a buzz).
+//! - Arithmetic is `f64`; `floor(v + 0.5)` (not round-half-even) so
+//!   implementations in other languages tie-break identically. Non-finite
+//!   input encodes as 0.
+//!
+//! Produces bytes identical to the reference Python implementation in the
+//! MinimapPR repository.
 
 /// Wire sample encodings the server reads and writes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

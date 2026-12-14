@@ -1,9 +1,10 @@
 //! Small dense complex linear algebra for the per-bin LCMV math (M <= ~8).
 //!
 //! Matrices are row-major `Vec<Complex64>`. Gauss-Jordan with partial
-//! pivoting mirrors LAPACK `getrf`/`getrs` (what `np.linalg.inv` / `solve`
-//! call): a matrix is reported singular only on an exactly zero (or
-//! non-finite) pivot, so the Rust and Python paths fail on the same inputs.
+//! pivoting mirrors LAPACK `getrf`/`getrs` (what NumPy's `np.linalg.inv` /
+//! `solve` call): a matrix is reported singular only on an exactly zero (or
+//! non-finite) pivot, so this crate and the NumPy-based reference
+//! implementation fail on the same inputs.
 
 use num_complex::Complex64;
 

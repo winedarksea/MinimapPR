@@ -13,9 +13,9 @@ pub enum ChirpScheduleMode {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChirpSchedulerConfig {
     pub mode: ChirpScheduleMode,
-    /// Slow drift-tracking round (plan: 60–120 s).
+    /// Slow drift-tracking round (typically 60–120 s).
     pub heartbeat_round_interval_ms: MeshMilliseconds,
-    /// Periodic baseline (plan: 5–30 s).
+    /// Periodic baseline (typically 5–30 s).
     pub periodic_round_interval_ms: MeshMilliseconds,
     pub post_detection_round_delay_ms: MeshMilliseconds,
     /// Post-detection rounds start at least this far apart; detections in

@@ -1,22 +1,27 @@
-//! Sans-IO Field Mode node and host state machines (plan §System
-//! architecture, §Networking and session model, §Group splits).
+//! Sans-IO node and host state machines of Field Mode, MinimapPR's ad-hoc
+//! phone microphone network: session membership, chirp scheduling, clock sync
+//! rounds, classification duty, clip exchange and the host's localization and
+//! bird-entity pipeline.
+//!
+//! Available with the default-on `field-mode` feature.
 //!
 //! Every state machine takes `(now_ms, input)` plus injected capabilities
 //! (audio window access on a node, a clip-set localizer on the host) and
-//! returns actions: messages to send, chirps to emit, transport switches.
-//! No tokio, threads, wall clock or randomness live here, so the Android
-//! shell, the WASM PWA, a Linux array host and the Layer 2 mesh simulator
-//! (`minimappr-mesh-sim`) all drive identical logic.
+//! returns actions: messages to send, chirps to emit, transport switches. No
+//! async runtime, threads, wall clock or randomness live here, so an Android
+//! app, a WASM web app, a Linux array host and the MinimapPR mesh simulator
+//! all drive identical logic.
 //!
 //! `now_ms` is the device's coarse monotonic session clock (OS clock): it
 //! drives timers and coarse scheduling only. Every TDOA-relevant time is a
-//! sample index on a node's own 48 kHz audio clock, mapped through the
-//! island clock models in [`clock_mapping`].
+//! sample index on a node's own 48 kHz audio clock, mapped through the clock
+//! models of each acoustic island (a group of phones synced to one another) in
+//! [`clock_mapping`].
 //!
-//! Host-to-node state (clock models, islands, rota, transport notices,
-//! entity updates, detections) flows through the replicated event log
-//! ([`event_log`]); a node's mirror doubles as the detection acknowledgement
-//! and as the state a successor host restores from ([`host_restoration`]).
+//! Host-to-node state (clock models, islands, classification rota, transport
+//! notices, entity updates, detections) flows through the replicated event log
+//! ([`event_log`]); a node's copy doubles as the detection acknowledgement and
+//! as the state a successor host restores from ([`host_restoration`]).
 
 pub mod arrival_time_localizer;
 pub mod call_attribution;

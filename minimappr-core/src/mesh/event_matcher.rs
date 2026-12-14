@@ -20,9 +20,8 @@
 //!    into two overlapping windows (3 s windows ≥ 1.5 s apart), folded as a
 //!    duplicate. A different anchor is a new call, however close in time:
 //!    a second bird answering 1.6 s later stays its own call. This holds
-//!    for any island size: the couple-only gate the time-based fold needed
-//!    is gone (mesh-sim pr_seeds and rendered-audio seeds were identical
-//!    with and without it, docs/field_mode_progress/app_round2_A.md);
+//!    for any island size (no special case for two-phone islands: simulated
+//!    and rendered-audio scenes matched with and without one);
 //!
 //! Rules 1 and 2 skip a call in which the detecting phone already has a
 //! member with a different anchor (beyond `same_node_anchor_tolerance_s`):

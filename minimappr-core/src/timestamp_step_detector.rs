@@ -1,15 +1,17 @@
-//! Timestamp steps and timeline residual of one node's packet clock (R5).
+//! Timestamp steps and timeline residual of one node's packet clock.
 //!
 //! A node's audio runs at its nominal sample rate, so between two frames the
 //! packet timestamps should advance by exactly the sample-index difference
-//! divided by the rate. A larger disagreement is a clock *step* (NTP/GPS
-//! correction, firmware re-sync), detectable even between two frames of one
-//! upload. The *timeline residual* compares each packet timestamp with the
-//! timeline the solve buffer actually placed the audio on (its current anchor
-//! extrapolated by sample count at the nominal or fitted rate), so it shows how far the
-//! buffered audio sits from where its packets say it belongs: after a step
-//! not yet re-anchored, or as crystal drift accumulates between slews
-//! (`timeline_discipline.rs`).
+//! divided by the rate. A larger disagreement is a clock *step* (an NTP or GPS
+//! correction, a firmware re-sync), detectable even between two frames of one
+//! upload.
+//!
+//! The *timeline residual* compares each packet timestamp with the timeline the
+//! solve buffer actually placed the audio on (its current origin extrapolated
+//! by sample count at the nominal or fitted rate). It shows how far buffered
+//! audio sits from where its packets say it belongs: after a step not yet
+//! re-anchored, or as crystal drift accumulates between corrections (see
+//! [`crate::timeline_discipline`]). Times are nanoseconds.
 
 pub use crate::sample_timeline_mapping::SampleTimelineMapping;
 

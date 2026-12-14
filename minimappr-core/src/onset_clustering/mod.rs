@@ -1,17 +1,23 @@
-//! Onset-frame SRP clustering with echo checks (Field Mode server-track S2),
-//! ported from the Python reference `minimappr/core/onset_*.py`.
+//! Onset-frame SRP-PHAT clustering with echo checks: localizes several
+//! simultaneous calling sources (typically birds) from a short window of
+//! multi-node audio.
 //!
-//! Entry point: [`pipeline::localize_onset_clusters`] takes one analysis
-//! window of multi-sensor audio on a shared sample timeline and returns the
-//! candidate birds (accepted / tentative / echo, with reasons), each with a
-//! refined position, covariance, range-projection mode, SRP range interval and
-//! height-twin verdict. Sans-IO and synchronous: no threads, clocks or files,
-//! so the same code runs in the sidecar, on phones and in WASM.
+//! Available with the default-on `field-mode` feature.
 //!
-//! Parity: `tests/test_onset_clustering_cross_language_parity.py` compares
-//! this module against the Python pipeline through the sidecar's
-//! `onset-clustering-oracle` subcommand (see
-//! `docs/field_mode_progress/port_server_track_onset.md`).
+//! Entry point: [`pipeline::localize_onset_clusters`] takes one analysis window
+//! of multi-sensor audio on a shared sample timeline (sensor positions in
+//! metres, local east/north/up) and returns the candidate sources (accepted,
+//! tentative or echo, with reasons), each with a refined position, covariance,
+//! range-projection mode, SRP range interval and height-ambiguity verdict. It
+//! detects note onsets per channel, runs SRP-PHAT on the frames around each
+//! onset, clusters the frames by position, and rejects clusters that look like
+//! reflections of a stronger one. Use it instead of a single
+//! [`crate::srp_layout`] solve when more than one source may be calling in the
+//! same window.
+//!
+//! Sans-IO and synchronous: no threads, clocks or files. Mirrors the reference
+//! Python implementation in the MinimapPR repository; a cross-language parity
+//! test compares the two on shared scenes.
 
 pub mod attribution_cascade;
 pub mod attribution_decision;

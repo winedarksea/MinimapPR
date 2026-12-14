@@ -1,10 +1,15 @@
-//! Field Mode clip codec: exact-timing 48 -> 24 kHz decimation, lossless
-//! FLAC, and an MMB3-style binary clip container.
+//! Audio clip codec for short event clips: exact-timing 48 -> 24 kHz
+//! decimation, lossless FLAC, and a small binary container.
 //!
-//! Pipeline on the phone: rolling buffer -> `FieldClipDecimator` ->
-//! `encode_field_clip` (FLAC + container). On the host: `decode_field_clip`
-//! gives PCM16 at 24 kHz plus the first sample's device-clock index, so TDOA
-//! timing is exact to the 48 kHz sample.
+//! Typical use: a rolling 48 kHz buffer feeds `FieldClipDecimator`, then
+//! `encode_field_clip` writes FLAC plus a header with the first sample's
+//! device-clock index. `decode_field_clip` returns PCM16 at 24 kHz plus that
+//! index, so TDOA timing stays exact to the 48 kHz sample: the decimation
+//! filters are linear-phase FIRs with an integer group delay, which the
+//! decimator removes by centring the output.
+//!
+//! The FLAC encoder and decoder need the default-on `flac-codec` feature; the
+//! decimation filters are always available.
 
 pub mod clip_container;
 pub mod decimation_filter_design;

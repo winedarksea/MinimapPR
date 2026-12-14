@@ -1,3 +1,18 @@
+//! Decoder for the audio upload bodies MinimapPR sensor nodes send.
+//!
+//! [`decode_audio_payload_segments`] accepts either the binary `MMB2` / `MMB3`
+//! frame format (detected by its 4-byte magic) or the JSON store-and-forward
+//! envelope a node uses to replay buffered frames after a network outage. It
+//! returns one [`DecodedAudioPayload`] per run of sample-contiguous frames:
+//! de-interleaved `f32` channels in full-scale units (-1..1), the sample rate,
+//! the first frame's packet timestamp in nanoseconds, the node's sample-index
+//! span, and the per-frame clock evidence (see [`crate::packet_frame_timing`]).
+//! A gap or a timestamp discontinuity between frames starts a new segment, so
+//! the caller can place each segment on its timeline independently.
+//!
+//! Only useful if you ingest MinimapPR firmware traffic; the DSP and
+//! localization modules take plain sample slices and do not need it.
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 

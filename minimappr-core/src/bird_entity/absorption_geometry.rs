@@ -1,5 +1,4 @@
-//! Covariance-aware entity absorption (port of
-//! `minimappr/core/bird_entity_absorption_geometry.py`, S-fixes tracking).
+//! Covariance-aware entity absorption.
 //!
 //! A fix absorbs into a pinpointed entity when its horizontal Mahalanobis
 //! distance (fix + entity covariance, 2 dof) is within a χ² gate, with a small

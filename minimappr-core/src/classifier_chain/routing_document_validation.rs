@@ -1,8 +1,8 @@
-//! routing.py `_parse_routing` + `validate_context_member_switches`, ported
-//! rule for rule: the same document is accepted or rejected on both sides
-//! (the shared fixture test pins this). Ids and backends are normalized the
-//! way Python normalizes them (trimmed; backends, chain inputs and labels
-//! lowercased).
+//! Validation and normalisation of a classifier routing document, ported rule
+//! for rule from the reference Python implementation in the MinimapPR
+//! repository: the same document is accepted or rejected on both sides (a
+//! shared fixture test checks this). Ids and backends are normalized the same
+//! way (trimmed; backends, chain inputs and labels lowercased).
 
 use std::collections::{BTreeMap, BTreeSet};
 

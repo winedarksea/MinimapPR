@@ -1,4 +1,4 @@
-//! Mesh coordination message bodies (W3-mesh-sim): the replicated session
+//! Mesh coordination message bodies: the replicated session
 //! event log and its `since=N` cursor, host announcements and handover,
 //! node status changes, chirp direction cues and the classification rota.
 //!
@@ -96,7 +96,8 @@ pub struct NodeStatusChange {
 }
 
 /// Array node or stereo phone -> host: world bearing of another node's
-/// chirp. Locks the layout's chirality (plan §Mirror images).
+/// chirp. Locks the layout's chirality (picks the real one of its two
+/// mirror images).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChirpDirectionReport {
     pub round_id: u32,

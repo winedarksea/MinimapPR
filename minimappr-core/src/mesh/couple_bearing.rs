@@ -1,4 +1,4 @@
-//! Preliminary couple bearing (plan §Couples): two chirp-synced mono phones
+//! Preliminary bearing from a "couple": two chirp-synced mono phones
 //! hear one call, the host measures one TDOA τ = arrival(A) − arrival(B)
 //! (positive: the source is toward B), and the live chirp range gives the
 //! baseline d. That fixes a cone about the line A → B:

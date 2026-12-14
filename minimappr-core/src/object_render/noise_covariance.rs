@@ -1,7 +1,6 @@
 //! Per-target noise covariance from target-silent frames, with explicit tiers.
 //!
-//! Port of `minimappr/object_render/noise_covariance.py`. Tiers are reported
-//! per stem, never chosen silently:
+//! Tiers are reported per stem, never chosen silently:
 //! * `target_silent_frames`: trace-relative loading of the configured size;
 //! * `target_silent_frames_leak_robust`: same frames, leak-robust loading;
 //! * `spatially_white`: too few silent frames -> identity covariance and no

@@ -1,7 +1,8 @@
-//! Three point nodes: horizontal outcome on an explicit, published height
-//! band. Port of `minimappr/core/height_constrained_horizontal_solve.py`, whose
-//! module doc states the decision rules; keep the two in lockstep (parity
-//! fixture `tests/fixtures/height_constrained_horizontal_parity_cases.json`).
+//! Three single-microphone nodes: horizontal outcome (position, bearing, or
+//! only "heard") on an explicit, published source height band. Port of the
+//! reference Python implementation in the MinimapPR repository, whose module
+//! documentation states the decision rules; the two are kept in lockstep by
+//! shared test vectors.
 
 use super::geometry::{
     distance_xy_m, information_matrix, inverse_2x2, levenberg_marquardt_on_plane, pair_noise_covariance_s2,

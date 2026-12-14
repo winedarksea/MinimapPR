@@ -1,6 +1,7 @@
 //! `NodeDescriptor`: how one session node (tetra array, mono phone, stereo
 //! phone, generic sub-array) describes its geometry, orientation and clock to
-//! the joint solver (plan §Joint TDOA + DOA over mixed nodes).
+//! the joint solver ([`super::joint_objective`]). Positions are metres in the
+//! solve's local frame.
 //!
 //! Plain `[f64; N]` arrays (not nalgebra types) so the descriptor serialises
 //! with serde unchanged on the wire and in the PWA.

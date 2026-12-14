@@ -1,4 +1,4 @@
-//! Node side of remote attribution (package 10): a host's
+//! Node side of remote attribution: a host's
 //! `LocoOcclusionRequest` becomes `NodeAction::RescoreWindow` when this node
 //! can serve it, else an immediate failure answer so the host's call does not
 //! wait out its timeout. The shell runs the classifier off the capture

@@ -1,6 +1,7 @@
-//! Offline multi-source LCMV extractor (Rust port of the R4 Python reference).
+//! Offline multi-source LCMV extractor: one separated stem per tracked source
+//! plus a residual bed, from one multi-microphone capture.
 //!
-//! Same passes as `minimappr/object_render/multi_source_extractor.py`:
+//! Passes:
 //! 1. per-target noise covariance over target-silent frames (block-streamed STFT);
 //! 2. per frame, LCMV with unit gain on the target and up to `max_nulls` nulls,
 //!    floor-limited Wiener post-filter, WOLA synthesis;
@@ -8,8 +9,9 @@
 //! 4. microphone-domain residual from the delivered stems.
 //!
 //! The block structure (which blocks are analysed, where post-filter smoothing
-//! state is carried) matches the reference exactly, so stems agree to float
-//! rounding, not merely statistically.
+//! state is carried) matches the reference Python implementation in the
+//! MinimapPR repository exactly, so stems agree with it to float rounding, not
+//! merely statistically.
 
 use num_complex::Complex64;
 

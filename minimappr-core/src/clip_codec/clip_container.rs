@@ -1,5 +1,5 @@
 //! Binary clip container, framed with the MMB3 conventions used by the
-//! firmware -> sidecar ingest (`audio_payload.rs`): 4-byte magic + version
+//! MinimapPR firmware audio frames ([`crate::audio_payload`]): 4-byte magic + version
 //! byte, little-endian fixed fields, then a `u16` section-flag word whose set
 //! bits each carry a `u16`-length-delimited section. Unknown sections are
 //! skipped (forward compatibility); known sections must parse exactly.

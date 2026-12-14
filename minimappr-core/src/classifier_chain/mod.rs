@@ -1,21 +1,26 @@
-//! Field Mode classifier chain: the server's classifier routing schema v1
-//! (`minimappr/classifiers/routing.py`, `docs/classifier_routing.md`) as
-//! typed Rust, plus what a phone needs to run its `field_phone` context.
+//! Classifier chain: MinimapPR's classifier routing schema (version 1) as
+//! typed Rust, plus what a phone needs to run its `field_phone` routing
+//! context.
 //!
-//! - [`routing_document`]: serde mirror of the routing JSON, with the same
-//!   validation rules as the Python parser ([`parse_classifier_routing_document`]).
-//! - [`field_phone_chain`]: the phone's view: default chain (BirdNET on at
-//!   0.25; YAMNet + drone head present but off), member toggles, enabled
-//!   members with their effective thresholds.
-//! - [`classifier_model_registry`] + [`session_label_id`](mod@session_label_id): wire model ids
-//!   (3 BirdNET, 4 YAMNet, 5 drone head) and `(space << 24) | row` label ids,
-//!   where BirdNET's space is 0 so its existing label ids are unchanged.
-//! - [`embedding_head_clip_decision`](mod@embedding_head_clip_decision) and [`bounded_rms_gain`]: exact ports of
-//!   `DroneHeadClassifier`'s clip frame vote and the server's YAMNet input
-//!   conditioning, checked against Python through a shared JSON fixture
-//!   (`tests/fixtures/classifier_chain/`).
+//! Available with the default-on `field-mode` feature.
 //!
-//! Every function is pure (no I/O, no clock) so the FFI can wrap it directly.
+//! - [`routing_document`]: serde model of the routing JSON, with the same
+//!   validation rules as the reference Python parser
+//!   ([`parse_classifier_routing_document`]).
+//! - [`field_phone_chain`]: the phone's view: the default chain (BirdNET on at
+//!   0.25; YAMNet and a drone head present but off), member toggles, and the
+//!   enabled members with their effective thresholds.
+//! - [`classifier_model_registry`] and [`session_label_id`](mod@session_label_id):
+//!   wire model ids (3 BirdNET, 4 YAMNet, 5 drone head) and
+//!   `(space << 24) | row` label ids, where BirdNET's space is 0 so its label
+//!   ids equal its class rows.
+//! - [`embedding_head_clip_decision`](mod@embedding_head_clip_decision) and
+//!   [`bounded_rms_gain`]: exact ports of the reference drone-head clip frame
+//!   vote and YAMNet input level conditioning, checked against the Python
+//!   implementation through shared test vectors.
+//!
+//! Every function is pure (no I/O, no clock), so an FFI layer can wrap it
+//! directly. The model inference itself is not part of this crate.
 
 pub mod bounded_rms_gain;
 pub mod classifier_chain_error;

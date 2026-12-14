@@ -1,5 +1,5 @@
-//! Field classification tunables shared by the PWA and the phone FFI
-//! (AGENTS.md: no magic numbers). Defaults are the PWA's W4 values.
+//! Field classification tunables shared by the Field Mode web app (PWA) and
+//! the phone FFI. Defaults are the values the web app ships with.
 
 /// BirdNET V3 input rate (Hz).
 pub const BIRDNET_INPUT_SAMPLE_RATE_HZ: u32 = 32_000;
@@ -11,7 +11,7 @@ pub const BIRDNET_V3_CLASSIFIER_MODEL_ID: u16 = 3;
 pub struct ClassificationWindowConfig {
     /// Audio kept before the Stage-1 trigger so the call's start is inside.
     pub pre_roll_seconds: f64,
-    /// BirdNET V3 window. 3 s scores best for short calls (birdnet_v3.md
+    /// BirdNET V3 window. 3 s scores best for short calls (a measured
     /// window-dilution table: 0.92 at 3 s vs 0.83 at 6 s).
     pub window_seconds: f64,
     /// While a trigger stays open, a new window starts this long after the last.

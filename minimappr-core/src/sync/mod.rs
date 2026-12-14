@@ -1,15 +1,21 @@
-//! Field Mode acoustic self-survey and clock sync (plan: "Acoustic
-//! self-survey and clock sync", "Group splits and acoustic islands").
+//! Acoustic self-survey and clock sync for a group of phones: each phone plays
+//! a short chirp, every phone records all of them, and the arrival times give
+//! both the pairwise distances and the clock offsets. Part of Field Mode,
+//! MinimapPR's ad-hoc phone microphone network.
 //!
-//! Pipeline per round: play `chirp_waveform`/`chirp_codes` buffers in
-//! round-robin slots → `first_arrival` picks each arrival on every phone's
-//! own sample clock → `chirp_round` turns the arrival matrix into BeepBeep
-//! pairs (`two_way_ranging`) → distances feed `crate::layout`, offsets feed
-//! `clock_graph` and then each phone's `clock_filter`. `acoustic_islands`
-//! decides which phones share a clock domain at all.
+//! Available with the default-on `field-mode` feature.
 //!
-//! Ranging, clock and island code consume arrival *times*, never waveforms,
-//! so they work unchanged with clap or audible fallback arrivals.
+//! Pipeline per round: play [`chirp_waveform`] / [`chirp_codes`] buffers in
+//! round-robin slots → [`first_arrival`] picks each arrival on every phone's
+//! own sample clock → [`chirp_round`] turns the arrival matrix into two-way
+//! (BeepBeep-style) pairs ([`two_way_ranging`]) → distances feed
+//! [`crate::layout`], offsets feed [`clock_graph`] and then each phone's
+//! [`clock_filter`]. [`acoustic_islands`] decides which phones can hear each
+//! other well enough to share a clock domain at all.
+//!
+//! Ranging, clock and island code consume arrival *times* (sample indices),
+//! never waveforms, so they work unchanged with claps or other audible
+//! arrivals.
 
 pub mod acoustic_islands;
 pub mod chirp_codes;

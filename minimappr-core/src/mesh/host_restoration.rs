@@ -1,5 +1,5 @@
 //! Successor host: rebuild host state from a node's mirrored event log
-//! (plan §Host handover: "takes over from its mirror").
+//! when the previous host disappears.
 //!
 //! Restored: the log itself (sequence numbers continue, detection keys
 //! stay idempotent), membership and join order, the entity id counter, the

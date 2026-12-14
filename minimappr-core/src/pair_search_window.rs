@@ -1,15 +1,18 @@
-//! Per-pair GCC-PHAT lag search window (Python mirror:
-//! `minimappr/core/pair_search_window.py`; both pinned by
-//! `tests/fixtures/pair_search_window_cases.json`).
+//! Lag search window for one GCC-PHAT microphone pair.
 //!
-//! A pair's true lag is at most `baseline / c`; one sample covers the peak's
-//! interpolation. A cross-node pair also carries the two node clocks'
-//! offset, which moves the measured lag past `baseline / c`: searching only
-//! the physical window would clip a true peak to the edge. The window grows
-//! by `clock_margin_sigma` x the pair's combined clock 1-sigma (RSS of the
-//! two clocks), capped at `clock_margin_max_seconds` so a free-running or
-//! unknown clock cannot open seconds of sidelobes. Same-clock pairs keep the
-//! physical window.
+//! A pair's true lag is at most `baseline / c` (metres over metres per second);
+//! one extra sample covers the peak's sub-sample interpolation. A cross-node
+//! pair also carries the offset between the two nodes' clocks, which moves the
+//! measured lag past `baseline / c`: searching only the physical window would
+//! clip a true peak to the window edge. The window therefore grows by
+//! `clock_margin_sigma` times the pair's combined clock 1-sigma (root sum of
+//! squares of the two clocks), capped at `clock_margin_max_seconds` so a
+//! free-running or unknown clock cannot open seconds of sidelobes. Pairs on
+//! one clock keep the physical window.
+//!
+//! Pass the result as the maximum lag to [`crate::gcc_phat`]. Matches the
+//! reference Python implementation in the MinimapPR repository through shared
+//! test vectors.
 
 use crate::srp_phat::ChannelClockOffsets;
 

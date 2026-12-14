@@ -1,12 +1,12 @@
 //! The likelihood contour a host publishes for a fix: a polygon on the
 //! horizontal covariance ellipse scaled by `EntityContourConfig`'s σ
-//! multiplier. Factored out of the host so the statistical coverage gate
-//! (minimappr-sim-gates) scores exactly the polygon the map draws.
+//! multiplier. Kept separate from the host so a statistical coverage check
+//! can score exactly the polygon the map draws.
 //!
 //! What is drawn is the *published* covariance: the fix's LM covariance
 //! scaled by its geometry class's calibration (`FixCovarianceCalibrationConfig`,
-//! closeout C3: the mesh LM σ still overstates the error, ~1.4× inside the
-//! layout and ~3× outside), plus the map anchor's own error (closeout C2):
+//! in simulation the mesh LM σ overstates the error, ~1.4× inside the
+//! layout and ~3× outside), plus the map anchor's own error:
 //! the polygon lives in the GPS-anchored ENU frame, so on a basemap, in an
 //! export or next to another island the anchor's error moves it by metres.
 //! `CallFix::covariance_m2` itself stays the raw LM covariance.

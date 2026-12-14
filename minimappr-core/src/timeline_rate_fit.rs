@@ -1,29 +1,30 @@
-//! Fitted sample rate of one node's buffer timeline (use-case plan 4F).
+//! Fitted sample rate of one node's buffer timeline.
 //!
-//! The nominal-rate timeline drifts off the packet clock at the crystal's
-//! rate error (20 ppm = 1.2 ms a minute), so today a 5 ms slew saws the
-//! timeline back every few minutes. The fitter instead regresses packet time
-//! on sample index over a sliding span and hands back a line whose slope is
-//! the node's actual rate (`rate_offset_ppb`) and whose intercept is the
-//! packet clock's best estimate at the newest bucket; the slew then only
-//! fires if the fit is missing or wrong.
+//! A nominal-rate timeline drifts off the packet clock at the crystal's rate
+//! error (20 ppm is 1.2 ms a minute), so without a fit a drift slew
+//! ([`crate::timeline_discipline`]) has to saw the timeline back every few
+//! minutes. The fitter instead regresses packet time on sample index over a
+//! sliding span and returns a line whose slope is the node's actual rate
+//! (`rate_offset_ppb`) and whose intercept is the packet clock's best estimate
+//! at the newest bucket; the slew then only fires if the fit is missing or
+//! wrong.
 //!
 //! - Frames are grouped in buckets of `bucket_duration_ns` on the node's own
 //!   sample clock; each bucket keeps its lower-median frame (by residual
 //!   against a nominal line through the bucket's first frame), so one
-//!   late-stamped frame or a firmware jitter burst never moves the fit.
+//!   late-stamped frame or a jitter burst never moves the fit.
 //! - The closed buckets of the last `fit_span_ns` feed an exact integer least
-//!   squares fit (i128 sums, half-away rounding: both languages agree to the
-//!   nanosecond). No fit until the buckets span `minimum_fit_span_ns`.
+//!   squares fit (i128 sums, half-away rounding). No fit is returned until the
+//!   buckets span `minimum_fit_span_ns`.
 //! - A rate beyond `max_abs_rate_offset_ppb` (default ±200 ppm) is not a
-//!   crystal but a timeline break the step detector missed: the fitter
-//!   reports it and starts over.
-//! - The caller resets the fitter on a confirmed step, a reboot, or audio
-//!   that is not on packet time: points across a packet-clock jump do not lie
-//!   on one line.
+//!   crystal but a timeline break the step detector missed: the fitter reports
+//!   it and starts over.
+//! - The caller resets the fitter on a confirmed step, a reboot, or audio that
+//!   is not on packet time: points across a packet-clock jump do not lie on
+//!   one line.
 //!
-//! The Python mirror is `minimappr/core/timeline_rate_fit.py`; both are
-//! pinned by `tests/fixtures/timeline_rate_fit_parity_cases.json`.
+//! Matches the reference Python implementation in the MinimapPR repository to
+//! the nanosecond through shared test vectors.
 
 use std::collections::VecDeque;
 

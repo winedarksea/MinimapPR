@@ -1,9 +1,10 @@
-//! One scalar gain chosen from an RMS target, a gain cap and peak headroom:
-//! an exact port of `apply_bounded_rms_gain`
-//! (minimappr/audio_processing/levels.py) for mono windows. YAMNet
-//! over-predicts "Silence" on quiet input, so its window is boosted (never
-//! cut) towards the target before inference, the same way the server does
-//! it and the drone head was trained (`preprocessing.max_input_gain` 32).
+//! One scalar gain chosen from an RMS target, a gain cap and peak headroom,
+//! applied to a mono audio window (f32 samples, full scale ±1). YAMNet
+//! over-predicts "Silence" on quiet input, so its window is boosted (never cut)
+//! towards the target before inference, the same way the MinimapPR server
+//! conditions it and the drone head was trained (gain cap 32). An exact port of
+//! the reference Python implementation in the MinimapPR repository, so phone
+//! and server scores agree.
 //!
 //! Precision follows numpy: samples, mean centring and the output are f32;
 //! RMS accumulates squared f32 samples in f64.

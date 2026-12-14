@@ -178,7 +178,7 @@ pub struct DeviceSampleSpan {
     pub sample_count: u32,
 }
 
-/// Host -> the node that hears one source most clearly (package 10): score
+/// Host -> the node that hears one source most clearly: score
 /// one classifier window as heard, and again with `masked_spans` (the other
 /// sources' onsets) noise-filled. An empty `masked_spans` asks for the
 /// unmasked scores only. Leave-one-cluster-out (LOCO) attribution runs on the
@@ -269,7 +269,7 @@ pub struct EntityCallSource {
 }
 
 /// Host -> session (rides the event log): the preliminary bearing of a call
-/// heard by exactly two chirp-synced mono phones (plan §Couples). One TDOA
+/// heard by exactly two chirp-synced mono phones (a "couple"). One TDOA
 /// gives a cone about the line node A → node B; `cone_angle_rad` ∈ [0, π] is
 /// measured from that line's direction (0 = end-fire beyond B, π/2 =
 /// broadside, π = beyond A), mirror-ambiguous about it. Kind 34, minor 2;

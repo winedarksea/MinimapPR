@@ -11,7 +11,7 @@
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
-/// Default band top for birds in canopy (plan §3D with a canopy-height prior).
+/// Default band top (metres above local ground) for birds in canopy.
 pub const DEFAULT_MAXIMUM_SOURCE_HEIGHT_ABOVE_GROUND_M: f64 = 35.0;
 /// Distance outside the band that costs as much as one residual unit.
 pub const DEFAULT_BOUNDARY_SOFTNESS_M: f64 = 0.5;

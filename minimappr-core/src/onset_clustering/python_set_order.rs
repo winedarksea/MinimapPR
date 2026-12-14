@@ -1,10 +1,10 @@
 //! Iteration order of a CPython (3.12) `set` of small non-negative ints.
 //!
-//! Why: the reference picks a cluster's LM reference sensor with
-//! `Counter(... for index in cluster.frame_indices).most_common(1)`, which
+//! Why: the reference Python implementation picks a cluster's reference sensor
+//! with `Counter(... for index in cluster.frame_indices).most_common(1)`, which
 //! breaks count ties by the set's iteration order. That order is the hash
 //! table's slot order (hash(i) == i, linear probing, resizes), not ascending,
-//! e.g. `{3, 9}` iterates as `[9, 3]`. Decision-level parity on ties needs it.
+//! e.g. `{3, 9}` iterates as `[9, 3]`. Matching decisions on ties needs it.
 
 /// `PySet_MINSIZE`.
 const MINIMUM_TABLE_SIZE: usize = 8;

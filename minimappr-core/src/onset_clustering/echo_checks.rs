@@ -1,6 +1,4 @@
-//! Peak clustering plus telling a second bird from an echo or sidelobe (port
-//! of `cluster_frame_peaks` in `onset_srp_clustering.py`,
-//! `onset_cluster_echo_checks.py` and `onset_near_node_level_check.py`).
+//! Peak clustering plus telling a second bird from an echo or sidelobe.
 //!
 //! 1. Independent onsets: an echo is time-locked 3-30 ms behind its source's
 //!    onset in the same band; a secondary cluster not led by onsets of its own

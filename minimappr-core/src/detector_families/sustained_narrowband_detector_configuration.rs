@@ -1,6 +1,6 @@
-//! Tunables of the sustained narrowband detector and the Stage 1 band
-//! analyzer / floor configuration they imply at any sample rate (split from
-//! `sustained_narrowband_detector.rs` to keep each file small).
+//! Tunables of the sustained narrowband detector
+//! ([`super::sustained_narrowband_detector`]) and the Stage 1 band analyzer /
+//! noise-floor configuration they imply at any sample rate.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,8 +9,9 @@ use crate::stage1::{Stage1Configuration, Stage1DetectionMode};
 /// The rate the `*_at_base_rate` sample counts are stated at.
 pub const SUSTAINED_NARROWBAND_BASE_SAMPLE_RATE_HZ: u32 = 48_000;
 
-/// Tunables (defaults: see the Python mirror's field comments, which explain
-/// each value; the parity test asserts both defaults are equal).
+/// Tunables of the sustained narrowband detector. Defaults equal the reference
+/// Python implementation's (a parity test asserts this); its field comments
+/// in the MinimapPR repository explain each value.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SustainedNarrowbandDetectorConfiguration {

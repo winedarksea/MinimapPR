@@ -1,16 +1,18 @@
-//! Wire types of the Rust <-> Python localization solve contract
-//! (`docs/localization_solve_contract.md`).
+//! Wire types exchanged between a MinimapPR localization engine and its
+//! server: what one solve used, and the site geometry the engine solves in.
 //!
-//! Two payloads live here:
-//! - [`SolveProvenance`]: emitted by the sidecar as `localization.solve_provenance`
-//!   on `localization_result` and `classifier_render` manifests. It names the
-//!   exact sensors, positions, frame and timing evidence one solve used, so the
-//!   Python handoff never has to re-derive geometry from its own registry.
-//! - [`SiteGeometryPush`]: the full-snapshot body Python sends to
-//!   `POST /api/v1/dsp/geometry` (and at launch in `MINIMAPPR_SITE_GEOMETRY_JSON`).
+//! - [`SolveProvenance`]: attached to every localization result. It names the
+//!   exact sensors, positions (site east/north/up metres), coordinate frame and
+//!   per-node timing evidence one solve used, so the consumer never has to
+//!   re-derive geometry from its own registry.
+//! - [`SiteGeometryPush`]: a full snapshot of the site's nodes, their positions,
+//!   orientations and microphone offsets, sent by the server whenever the
+//!   geometry changes.
 //!
-//! Field names and enum spellings are the contract; Python parses against the
-//! doc, so renaming anything here is a breaking change on both sides.
+//! Field names and enum spellings (serde) are the wire contract with the
+//! reference Python server, so renaming anything here is a breaking change on
+//! both sides. Outside MinimapPR these types are mainly useful as a documented
+//! record of what a solve depended on.
 
 use std::collections::BTreeMap;
 
@@ -39,8 +41,7 @@ pub enum SolveAttemptKind {
     EventTriggerSustainedNarrowband,
     /// Continuous-source cadence solve while a sustained trigger is open; may
     /// update a track but not start one, except a provisional one when
-    /// `live_track_provisional_tracks_visible_enabled` is on
-    /// (`solve_track_start_policy.py`) (schema 2).
+    /// `live_track_provisional_tracks_visible_enabled` is on (schema 2).
     ContinuousSourceCadence,
     /// One cluster of an onset-clustered analysis window; `onset_cluster` says which (schema 2).
     OnsetCluster,
@@ -120,7 +121,8 @@ pub enum SolveBufferScope {
     NodeLocal,
     /// An operator-declared cluster (manifest `cluster_id` + positions).
     ExplicitCluster,
-    /// The sidecar's automatic cluster of every positioned node on a stream.
+    /// The localization engine's automatic cluster of every positioned node
+    /// on a stream.
     AutomaticSiteCluster,
 }
 
@@ -174,7 +176,8 @@ pub enum CoordinateProjection {
 pub enum CoordinateFrameKind {
     /// East/north/up metres about the pushed `site_origin`.
     SiteEnu,
-    /// East/north/up metres about an origin the sidecar chose (no push yet).
+    /// East/north/up metres about an origin the localization engine chose
+    /// because no site origin has been pushed yet.
     SidecarAutomaticEnu,
     /// Positions copied verbatim from the manifest's explicit cluster geometry.
     ExplicitClusterPositions,
@@ -392,7 +395,7 @@ pub struct NodePlacement {
     /// The rotation is an operator orientation override rather than the
     /// node's own report: firmware that baked its heading into the packet's
     /// sensor offsets has that heading undone first, so it is not applied
-    /// twice (plan 4I; acted on only with `reported_position_fix_enabled`).
+    /// twice (acted on only with `reported_position_fix_enabled`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator_orientation_override: bool,
     /// Operator body-frame mic offsets in channel order (`overrides.sensor_offsets_m`);

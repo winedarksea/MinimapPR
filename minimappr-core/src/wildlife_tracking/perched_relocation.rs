@@ -1,5 +1,4 @@
-//! Perched relocation gate with ghost-perch revert (port of
-//! `minimappr/core/track_perched_relocation.py`).
+//! Perched relocation gate with ghost-perch revert.
 //!
 //! A fix 10–30 m from a perched track is the same bird on a new perch when its
 //! species matches the track's top species, no other track of that species is

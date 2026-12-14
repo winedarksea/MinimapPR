@@ -1,8 +1,13 @@
-//! Stage-1 activity trigger: cheap, always-on, relative-to-noise-floor.
+//! Stage-1 activity trigger: a cheap, always-on detector that fires when sound
+//! rises above the running noise floor.
 //!
-//! Wakes the on-device classifier, keeps a 32-48-band 20 ms spectrogram
-//! history, marks note onsets (positive spectral flux peaks) that travel with
-//! clips, and provides noise-fill blanking at the running floor.
+//! Feed it mono `f32` blocks at your capture rate. It keeps a 32 to 48 band,
+//! 20 ms-hop spectrogram history, decides per block whether there is activity
+//! worth a more expensive classifier or localization solve, marks note onsets
+//! (positive spectral-flux peaks) that can travel with a clip, and provides
+//! noise-fill blanking at the running floor. Thresholds are relative to the
+//! noise floor, not absolute levels, so faint long-range sounds are not gated
+//! out by a fixed RMS cut. Start from [`detector`] or [`detector_bank`].
 
 pub mod band_analyzer;
 pub mod band_history;

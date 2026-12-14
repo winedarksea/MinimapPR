@@ -46,8 +46,8 @@ pub struct FilteredMapAnchorConfig {
     /// filter treats fits as independent, so its σ shrinks as 1/√n; the
     /// published σ keeps this share of a single fit's σ. 1.0 is the
     /// conservative bound (never below one fit's σ): with 0.8 the published
-    /// polygon covered the world truth in only 0.88 of Layer 2 fixes, whose
-    /// GPS model, like canopy multipath, is almost all bias (closeout C2/C3).
+    /// polygon covered the world truth in only 0.88 of simulated fixes, whose
+    /// GPS model, like canopy multipath, is almost all bias.
     pub correlated_gps_error_fraction: f64,
 }
 

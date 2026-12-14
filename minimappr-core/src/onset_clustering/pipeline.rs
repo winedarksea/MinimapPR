@@ -1,5 +1,5 @@
 //! Onset-weighted short-frame SRP with spatial clustering for one analysis
-//! window (port of `localize_onset_clusters` in `onset_srp_clustering.py`).
+//! window; entry point [`localize_onset_clusters`].
 //!
 //! 1. per node: sub-band flux history -> note onsets (noise-floor relative);
 //! 2. per onset: template on the node's loudest channel vs delay-compensated
@@ -11,7 +11,8 @@
 //! 5. echo / persistence checks, per-cluster refine, height / range verdicts,
 //!    level checks, window-level duplicate holds.
 //!
-//! Pure and synchronous: hosts run it off their audio hot path.
+//! Pure and synchronous: hosts run it off their audio hot path. Mirrors the
+//! reference Python implementation in the MinimapPR repository.
 
 use std::collections::BTreeMap;
 

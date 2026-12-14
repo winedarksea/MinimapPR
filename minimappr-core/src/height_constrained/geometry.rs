@@ -1,8 +1,9 @@
 //! Measurement model and local solvers of the three-point-node horizontal
-//! solve. Line-for-line port of
-//! `minimappr/core/height_constrained_horizontal_geometry.py` (parity fixture
-//! `tests/fixtures/height_constrained_horizontal_parity_cases.json`); the noise
-//! model and its reasoning are documented there.
+//! solve: TDOAs of a source on an assumed height plane (site frame, metres,
+//! seconds), their residuals and xy Jacobian, and a local weighted least
+//! squares per plane. Line-for-line port of the reference Python implementation
+//! in the MinimapPR repository (outputs checked against it by shared test
+//! vectors); its module documentation explains the noise model.
 
 /// A 2x2 normal matrix whose determinant falls below this fraction of its
 /// squared trace carries no information along one axis.
@@ -11,8 +12,8 @@ const SINGULAR_NORMAL_MATRIX_RELATIVE_DETERMINANT: f64 = 1.0e-12;
 const MARQUARDT_DIAGONAL_RELATIVE_FLOOR: f64 = 1.0e-12;
 const MINIMUM_SOURCE_DISTANCE_M: f64 = 1.0e-9;
 
-/// Every number the height-constrained solve uses (Python
-/// `HeightConstrainedSolverConfig`; same defaults via `with_defaults`).
+/// Every number the height-constrained solve uses (same defaults as the
+/// reference Python implementation, via `with_defaults`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeightConstrainedSolverConfig {
     /// Assumed source height band, site-frame z (m); min == max is a known plane.

@@ -1,5 +1,6 @@
 //! Host-side acoustic islands, each with its own clock domain, clock
-//! filters, layout and map anchor (plan §Group splits and acoustic islands).
+//! filters, layout and map anchor. An island is the set of phones that can
+//! hear each other's chirps; a group that walks apart splits into islands.
 //!
 //! Hearing edges accumulate across rounds (islands chirp in their own
 //! rounds, and closure needs both directions); a merge or split starts a
@@ -397,8 +398,8 @@ impl IslandSyncEngine {
     }
 
     /// Position for a solve. A node that walked at call time gets the layout
-    /// captured before the call, never a later one (plan: geometry goes
-    /// backward only for phones that were still).
+    /// captured before the call, never a later one (geometry is applied
+    /// backward in time only for phones that were still).
     pub fn node_position_for_solve(
         &self,
         node: NodeId,

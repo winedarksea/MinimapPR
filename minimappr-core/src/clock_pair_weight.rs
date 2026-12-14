@@ -1,15 +1,18 @@
 //! Inverse-variance clock weight of one cross-node TDOA pair.
 //!
-//! A cross-node pair's lag carries both clocks' offsets: its timing variance
-//! is the measurement's own (one interpolated correlation sample, the scale
-//! every solver assumes) plus the two nodes' independent clock variances.
-//! Relative to a clock-free pair, its weight is therefore
-//! `1 / (1 + (hypot(sigma_a, sigma_b) / sigma_ref)^2)`. Python weights every
-//! measured pair the same way (`core/pair_timing_uncertainty.py`:
-//! `inverse_variance_pair_weight` at measurement quality 1), and
-//! `tests/fixtures/clock_pair_weight_parity_cases.json` pins the two.
+//! A pair of microphones on two different nodes measures a lag that also
+//! contains the difference of the two nodes' clock errors. Its timing variance
+//! is the measurement's own (taken as one interpolated correlation sample, the
+//! scale every solver in this crate assumes) plus the two clocks' independent
+//! variances. Relative to a pair that shares one clock, its weight is therefore
+//! `1 / (1 + (hypot(sigma_a, sigma_b) / sigma_ref)^2)`, with all sigmas in
+//! seconds.
 //!
-//! A same-node pair shares one clock, so its clock weight is exactly 1.
+//! A same-node pair shares one clock, so its clock weight is exactly 1. Use the
+//! weight to scale a pair's contribution in SRP-PHAT or a TDOA solve when the
+//! nodes' clock qualities differ (GPS-disciplined versus NTP, for example).
+//! Matches the reference Python implementation in the MinimapPR repository
+//! through shared test vectors.
 
 /// One interpolated correlation sample (s): the timing noise of a pair with
 /// no clock offset. Python `solver_reference_time_std_seconds`.

@@ -4,8 +4,9 @@
 //! strongest peak is a reflection); LM then fits per-pair TDOAs exactly.
 //! Each pair's TDOA here is the local curve peak nearest the SRP seed's
 //! predicted lag, not the pair's global argmax, so a reflection-dominated
-//! pair contributes its direct-path peak. The solver (W2-core-solver)
-//! implements `TdoaSeedRefiner`; this module never iterates LM itself.
+//! pair contributes its direct-path peak. The TDOA solver
+//! ([`crate::tdoa_solver`]) implements `TdoaSeedRefiner`; this module never
+//! iterates LM itself.
 
 use super::polar_grid::{norm, sub};
 use super::robust_scoring::{RobustPairScorer, WeightedPair};

@@ -65,14 +65,14 @@ pub struct CallFix {
     pub rejected_nodes: Vec<NodeId>,
 }
 
-/// One source in a call's shared window (W4-port-server-track): onset
+/// One source in a call's shared window: onset
 /// clustering finds every bird in the clips, not only the strongest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalizedCluster {
     pub fix: CallFix,
     /// The node that hears this cluster best (its classification window).
     pub classifying_node: NodeId,
-    /// Per-node levels for S5 attribution; None = no attribution possible.
+    /// Per-node levels for species attribution; None = no attribution possible.
     pub attribution_evidence: Option<ClusterAttributionEvidence>,
     /// Species after attribution; None = the call's merged belief applies.
     pub attributed_species: Option<Vec<SpeciesScore>>,
@@ -86,7 +86,7 @@ impl LocalizedCluster {
 }
 
 /// Seam between the call pipeline and a solver: clip SRP + LM on phones,
-/// arrival-time abstraction in the Layer 2 simulator.
+/// arrival-time abstraction in the MinimapPR mesh simulator.
 pub trait ClipSetLocalizer {
     fn localize(&self, request: &CallLocalizationRequest) -> Result<CallFix, String>;
 
@@ -284,7 +284,7 @@ pub struct CallPipelineCounters {
     pub calls_held_for_clock_model: u64,
     /// Of those, calls localized when the wait ran out with no round.
     pub clock_model_waits_expired: u64,
-    /// Remote attribution (package 10): window rescores asked of phones,
+    /// Remote attribution: window rescores asked of phones,
     /// answers matched to a waiting call, answers for none (late), calls
     /// completed with an answer still missing, and sources left unnamed
     /// because their masked rescore failed the trust guard.

@@ -1,4 +1,4 @@
-//! Concurrent-perch guard (port of `minimappr/core/track_perched_concurrency.py`).
+//! Concurrent-perch guard.
 //!
 //! A snap to a far perch is only "one bird hopping" when no other bird of the
 //! species could be the singer. A perched same-species track may not take a

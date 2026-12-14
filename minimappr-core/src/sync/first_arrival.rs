@@ -8,7 +8,7 @@
 //! transducers raise the first sidelobe above the template's: the Pixel 7a
 //! earpiece lifts it by up to 4.7 dB (13–16 kHz remote picks), which the old
 //! 1.6× (+4.1 dB) margin let through on one sweep half every few rounds —
-//! an 11-sample (40 mm) remote jump (2026-11-26 field runs r3_dii20_*).
+//! an 11-sample (40 mm) remote jump in field runs.
 //!
 //! Self recordings (default `SelfRecordingPick::StrongestPeak`): the pick
 //! is the strongest peak. The earliest-peak search is wrong here: at 1–30

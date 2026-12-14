@@ -1,8 +1,8 @@
-//! Short-block excess decision (plan package 2A, impulse family): the
+//! Short-block excess decision (used by the impulse detector family): the
 //! loudest short block of a frame judged against the node floor, reported as
 //! its own sub-decision with its own evidence (not OR'd invisibly into the
-//! frame decision). Mirrored by `minimappr/core/short_block_excess_decision.py`;
-//! both languages read `tests/fixtures/impulse_detector_family_cases.json`.
+//! frame decision). Mirrors the reference Python implementation in the MinimapPR repository;
+//! both are checked against the same test vectors.
 //!
 //! Why separate: a 12-30 ms transient inside a 20 ms frame (or straddling
 //! two) is diluted by the frame's quiet remainder, so the frame decision

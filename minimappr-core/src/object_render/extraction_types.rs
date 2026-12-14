@@ -1,11 +1,9 @@
-//! Request / report types of the Rust LCMV extractor (wire-compatible JSON).
+//! Request / report types of the LCMV extractor (serde, JSON wire-compatible).
 //!
-//! Split of work with the Python client
-//! (`minimappr/object_render/rust_sidecar_extractor_client.py`): the client
-//! owns `SourceTrajectory` handling (ns -> sample span rounding and per-frame
-//! position interpolation, both cheap), so the Rust side receives
-//! sample spans and per-frame centroid-relative positions directly and
-//! everything from the STFT onwards is ported.
+//! The caller owns trajectory handling (timestamp -> sample span rounding and
+//! per-frame position interpolation, both cheap), so a request carries sample
+//! spans and per-frame source positions relative to the array centroid
+//! (metres, node-local frame); everything from the STFT onwards happens here.
 
 use serde::{Deserialize, Serialize};
 

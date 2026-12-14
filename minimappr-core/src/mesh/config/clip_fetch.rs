@@ -61,7 +61,7 @@ pub struct ClipFetchConfig {
     pub clock_hold_sigma_pick_multiple: f64,
     /// Longest a held call waits after it was received. The post-detection
     /// round is due 0.5 s after the detection and an 8-phone round lands
-    /// about 3–3.5 s after the call is received (measured, closeout F2-H1);
+    /// about 3–3.5 s after the call is received (measured in simulation);
     /// 6 s leaves a lost-report margin without stalling a call whose round
     /// never comes.
     pub clock_hold_maximum_wait_ms: MeshMilliseconds,

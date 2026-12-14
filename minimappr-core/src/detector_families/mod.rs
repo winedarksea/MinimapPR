@@ -2,15 +2,15 @@
 //! per-family policy (solve span, cooldown, classifier clip, score pooling)
 //! that shapes everything downstream of the trigger.
 //!
-//! Why families: one class-blind trigger (full-band RMS, 0.8 s cooldown, one
-//! 80 ms solve) fails each use case differently. A gunshot needs a tight
-//! onset-centred solve and a max-over-frames clip; a faint howl needs a solve
-//! spanning the whole call; a drone needs a fix every cadence. `broadband` is
-//! today's trigger and its policy inherits every existing Settings value, so
-//! the default configuration behaves exactly as before.
+//! Why families: one class-blind trigger (full-band RMS, fixed cooldown, one
+//! short solve window) fails each use case differently. A gunshot needs a
+//! tight onset-centred solve and a max-over-frames clip; a faint howl needs a
+//! solve spanning the whole call; a drone needs a fix at a steady cadence.
+//! `broadband` is the generic trigger, and its policy reproduces the
+//! single-trigger defaults exactly.
 //!
-//! Mirrors `minimappr/core/detector_family_config.py`; both languages read
-//! `tests/fixtures/detector_family_policy_cases.json`.
+//! Matches the reference Python implementation in the MinimapPR repository
+//! through shared test vectors.
 
 pub mod classifier_clip_kind;
 pub mod classifier_score_pooling;

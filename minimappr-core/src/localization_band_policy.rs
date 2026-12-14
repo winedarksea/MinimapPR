@@ -1,35 +1,34 @@
-//! Which GCC-PHAT band, and which event-window taper, each microphone pair of
-//! a solve uses. Mirrors `minimappr/core/localization_band_policy.py`.
+//! Which GCC-PHAT frequency band, and which event-window taper, each microphone
+//! pair of a solve uses.
 //!
-//! PHAT whitens every bin to unit magnitude, so a bin with no coherent signal
-//! adds random phase; the band ceiling is what keeps a compact array's bearing
-//! from reversing (a 1500 Hz tone on the 50 mm tetra flipped with a Nyquist
-//! band). That ceiling is a property of the array's own spacing, so it is
-//! derived per array: c / (2 · d_max) over the array's solving mics (owner
-//! decision 2026-11-25). The SIRITH tetra's widest pair (MK1/MK3 to MK4,
-//! 52.5 mm) gives ≈ 3266 Hz, the planar's 50 mm diagonal ≈ 3432 Hz.
+//! PHAT whitens every frequency bin to unit magnitude, so a bin with no coherent
+//! signal adds random phase. The band ceiling is what keeps a compact array's
+//! bearing from reversing: a 1500 Hz tone on a 50 mm tetrahedral array flipped
+//! direction when correlated over the full band up to Nyquist. That ceiling is
+//! a property of the array's own spacing, so it is derived per array as
+//! `c / (2 · d_max)` over the array's solving microphones (`d_max` in metres).
+//! A 52.5 mm widest pair gives about 3266 Hz, a 50 mm diagonal about 3432 Hz.
 //!
-//! Cross-node pairs have metre-to-kilometre baselines where c / 2d is
-//! meaningless for a broadband TDOA, so they use a wide band and a Tukey
-//! taper. The taper removes the broadband step a rectangular cut through a
-//! loud call leaves at the same sample on every channel, which PHAT turns
-//! into a zero-lag peak (E8 point-network bake-off).
+//! Pairs between nodes (metre-to-kilometre baselines, where `c / 2d` is
+//! meaningless for a broadband TDOA) use a wide band and a Tukey taper. The
+//! taper removes the broadband step that a rectangular cut through a loud call
+//! leaves at the same sample on every channel, which PHAT would otherwise turn
+//! into a false zero-lag peak.
 //!
-//! An array whose ceiling falls at or below the band floor (d_max over
-//! ~3.4 m: mis-entered offsets) has no valid band: its intra-array pairs are
-//! excluded (`pair_has_valid_band`), never correlated unmasked.
+//! An array whose ceiling falls at or below the band floor (`d_max` over about
+//! 3.4 m, usually mis-entered offsets) has no valid band: its intra-array pairs
+//! are excluded (`pair_has_valid_band`), never correlated unmasked.
 //!
 //! Intra-array pairs search only the positive correlation lobe, assuming one
-//! array's mics share polarity (the Python `core/sensor_polarity.py` flags a
-//! sign-inverted mic; the sidecar has no such check yet): c / 2d keeps
-//! the next same-sign peak one period away, but a magnitude search also takes
-//! the negative lobe half a period away, inside +/- d / c above c / (4 d)
-//! (~1.6 kHz on the tetra). With that fixed, a small taper removes the
-//! rectangular cut's leakage, which drags strong narrowband lags toward zero
-//! (2026-12-07 bench sweep windows: 66 deg median error untapered, 1.7 deg
-//! tapered), and PHAT-beta lets a tone's few bins outweigh the band's
-//! noise-only bins. The earlier "taper worsened tonal bearings" result was the
-//! magnitude-search lobe flip, not the taper.
+//! array's microphones share polarity. `c / 2d` keeps the next same-sign peak
+//! a full period away, but a magnitude search would also take the opposite-sign
+//! lobe half a period away. With that fixed, a small taper removes the
+//! rectangular cut's spectral leakage, which otherwise drags strong narrowband
+//! lags toward zero (on a bench sweep: 66 degree median bearing error untapered,
+//! 1.7 degrees tapered), and PHAT-beta lets a tone's few bins outweigh the
+//! band's noise-only bins.
+//!
+//! Matches the reference Python implementation in the MinimapPR repository.
 
 /// Below this widest-pair spacing an array is treated as coincident: no
 /// spatial aliasing, so its intra-array ceiling is Nyquist.

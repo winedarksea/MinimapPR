@@ -1,5 +1,5 @@
 //! Delay-compensated, band-limited, soft-SNR-weighted GCC-PHAT for onset
-//! frames (port of `minimappr/core/onset_frame_correlation.py`).
+//! frames.
 //!
 //! The reference sensor's short template `[t0, t0 + L]` is correlated against
 //! a search window `[t0 - tau_max, t0 + L + tau_max]` on the other sensor, so a
@@ -9,8 +9,9 @@
 //! frames correlate the envelope (fine structure cycle-skips under multipath).
 //!
 //! Why not `srp_layout::pair_correlation`: that path is f32 and whole-clip;
-//! parity with the Python reference (1e-6 on curves feeding argmax decisions)
-//! needs the f64 template-vs-search form below.
+//! matching the reference Python implementation in the MinimapPR repository
+//! (1e-6 on curves feeding argmax decisions) needs the f64 template-vs-search
+//! form below.
 
 use num_complex::Complex64;
 

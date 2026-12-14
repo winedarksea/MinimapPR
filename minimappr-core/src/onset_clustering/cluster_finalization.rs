@@ -1,7 +1,6 @@
 //! Per-cluster finalisation: refine, height / range verdicts, level checks
-//! and the classification node (port of `_finalize_cluster` and
-//! `_classification_node_for_cluster` in `onset_srp_clustering.py`). Split
-//! from `pipeline.rs`.
+//! and the choice of node whose audio is classified for the cluster. Called by
+//! [`super::pipeline`] once clusters have passed the echo checks.
 
 use std::collections::BTreeMap;
 

@@ -7,8 +7,8 @@
 //! - Drone: the drone head's `drone`, YAMNet's aircraft and light-engine
 //!   classes, BirdNET's Anthropogenic `Engine` row.
 //! - Gunshot and explosion: BirdNET's Anthropogenic `Gun`, `Explosion`,
-//!   `Fireworks` and `Siren` rows (the server files all four as "security",
-//!   `birdnet_label_categories.py`), YAMNet's gunfire, explosion and siren
+//!   `Fireworks` and `Siren` rows (the MinimapPR server files all four as
+//!   "security"), YAMNet's gunfire, explosion and siren
 //!   classes. Not yet scored on recordings: experimental.
 //!
 //! Labels are matched by name (case-insensitive), so a label table reorder

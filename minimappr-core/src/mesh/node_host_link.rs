@@ -10,7 +10,7 @@
 //!
 //! A node never takes over while its own link is down: it cannot tell a
 //! dead host from its own isolation, and an automatic second hotspot is
-//! exactly the offline federation the plan rules out.
+//! exactly the offline federation of split sessions this design rules out.
 
 use crate::protocol::mesh_messages::HostAnnouncement;
 use crate::protocol::wire_codes::SessionTransportCode;

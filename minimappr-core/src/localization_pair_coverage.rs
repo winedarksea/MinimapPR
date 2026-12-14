@@ -1,20 +1,19 @@
-//! Per-pair window coverage of a localization solve: the joint-coverage pair
-//! rule and the linear pair weight. Mirrors Python
-//! `minimappr/core/localization_pair_coverage.py` line for line (the parity
-//! fixtures in `tests/test_localization_pair_coverage_rust_parity.py` pin the
-//! two together).
+//! Per-pair audio coverage rule for a localization solve: which pairs are
+//! measured, and how much each one weighs.
 //!
-//! Lost packets stay zero-filled in `SensorStreamBuffer` and each window's
-//! coverage mask says which samples are real. GCC-PHAT cannot tell zero fill
-//! from audio, so a pair is judged by the fraction of the window where *both*
-//! sensors hold real audio (the joint fraction): below
-//! `minimum_pair_covered_fraction` it is not measured; otherwise its weight
-//! scales by that fraction (a pair keeping a fraction f of the window keeps
-//! ~f of its correlated energy, and the TDOA variance bound scales with
-//! 1 / energy). Two channels can each pass the whole-channel coverage gate
-//! with disjoint gaps and still share too little audio; this rule catches it.
+//! Lost packets stay zero-filled in [`crate::sensor_stream_buffer`], and each
+//! window's coverage mask says which samples are real audio. GCC-PHAT cannot
+//! tell zero fill from audio, so a pair is judged by the fraction of the
+//! window in which *both* sensors hold real audio (the joint fraction). Below
+//! `minimum_pair_covered_fraction` the pair is not measured; above it, its
+//! weight scales linearly with the fraction (a pair keeping a fraction `f` of
+//! the window keeps about `f` of its correlated energy, and the TDOA variance
+//! bound scales with `1 / energy`). Two channels can each pass a whole-channel
+//! coverage gate with disjoint gaps and still share too little audio; this
+//! rule catches that case.
 //!
-//! Defaults and their measurements: see the Python module docstring.
+//! Mirrors the reference Python implementation in the MinimapPR repository
+//! line for line; parity tests pin the two together.
 
 /// Python `DEFAULT_MINIMUM_PAIR_COVERED_FRACTION`.
 pub const DEFAULT_MINIMUM_PAIR_COVERED_FRACTION: f64 = 0.85;

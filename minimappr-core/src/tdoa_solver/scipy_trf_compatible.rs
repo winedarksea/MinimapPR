@@ -2,14 +2,14 @@
 //! (`least_squares(method="trf", loss="soft_l1", jac="2-point")`, i.e.
 //! `trf_no_bounds` + `solve_lsq_trust_region` + `approx_derivative`).
 //!
-//! Why this exists next to LM: the server's Python Cartesian solver feeds
-//! residuals in *seconds* (~1e-6) to SciPy, whose `gtol` test is absolute, so
-//! on compact-array (bearing-only) geometries it stops after 0–3 steps, often
-//! at the start point. The downstream range-projection classification
-//! (radial refinement adoption, asymptotic / bearing-projected modes) is
-//! calibrated on that behaviour. Reproducing the iterates is the only way to
-//! get 1e-5 parity there; a converged LM legitimately lands elsewhere (see
-//! `docs/field_mode_progress/core_solver.md`).
+//! Why this exists next to LM: the reference Python Cartesian solver (in the
+//! MinimapPR repository) feeds residuals in *seconds* (~1e-6) to SciPy, whose
+//! `gtol` test is absolute, so on compact-array (bearing-only) geometries it
+//! stops after 0–3 steps, often at the start point. The downstream
+//! range-projection classification (radial refinement adoption, asymptotic /
+//! bearing-projected modes) is calibrated on that behaviour. Reproducing the
+//! iterates is the only way to match it to 1e-5 there; a converged LM
+//! legitimately lands elsewhere.
 
 use nalgebra::{DMatrix, DVector, Vector3};
 

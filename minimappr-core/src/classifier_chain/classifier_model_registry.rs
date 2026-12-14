@@ -1,9 +1,10 @@
 //! Which routing backends a phone can run, their wire model ids
 //! (`DetectionEvent::classifier_model_id`) and their label spaces.
 //!
-//! Model id 3 predates the chain (BirdNET+ V3 in `field_classification`)
-//! and is reused unchanged. BirdNET owns label space 0, so packed BirdNET
-//! label ids equal its plain row indices and existing sessions decode the same.
+//! Model id 3 is the BirdNET+ V3 id already used by
+//! [`crate::field_classification`] and is reused unchanged. BirdNET owns label
+//! space 0, so packed BirdNET label ids equal its plain row indices and
+//! existing sessions decode the same.
 
 use crate::field_classification::BIRDNET_V3_CLASSIFIER_MODEL_ID;
 
@@ -13,7 +14,7 @@ pub const BIRDNET_CLASSIFIER_MODEL_ID: u16 = BIRDNET_V3_CLASSIFIER_MODEL_ID;
 pub const YAMNET_CLASSIFIER_MODEL_ID: u16 = 4;
 pub const DRONE_HEAD_CLASSIFIER_MODEL_ID: u16 = 5;
 
-/// A backend with an on-phone runtime (routing.py `FIELD_PHONE_BACKENDS`).
+/// A backend with an on-phone runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FieldPhoneClassifierBackend {
     Birdnet,
