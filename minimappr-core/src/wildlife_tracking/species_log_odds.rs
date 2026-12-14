@@ -1,5 +1,4 @@
-//! Per-track species belief as capped log-odds (port of
-//! `minimappr/core/track_species_belief.py`, server track S3).
+//! Per-track species belief as capped log-odds.
 //!
 //! Each label keeps an independent log-odds fused across detections:
 //! `L += clip(logit(p) - logit(prior), ±per_update_cap)`, then
@@ -9,7 +8,8 @@
 //! detection does not score are left untouched (classifiers report top-k).
 //!
 //! Label maps are insertion-ordered `Vec`s so ties break exactly like the
-//! reference's Python dicts (first maximum wins, stable sorts).
+//! dicts of the reference Python implementation in the MinimapPR repository
+//! (first maximum wins, stable sorts).
 
 /// Clamp keeping logit finite for scores of exactly 0 or 1.
 const PROBABILITY_EPSILON: f64 = 1e-6;

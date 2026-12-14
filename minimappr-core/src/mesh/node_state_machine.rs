@@ -94,8 +94,8 @@ pub enum NodeUserNotice {
 
 /// One emission the listener must search for, on the session clock. The
 /// slot list is what lets a phone place a search window per emitter without
-/// re-decoding the schedule (plan Stage B: the listener needs emitter, slot
-/// start and band, not only the round's end).
+/// re-decoding the schedule (the listener needs emitter, slot start and
+/// band, not only the round's end).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledChirpSlot {
     pub emitter_node_id: NodeId,

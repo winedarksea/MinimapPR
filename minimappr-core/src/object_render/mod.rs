@@ -1,11 +1,20 @@
-//! Offline multi-source LCMV object extractor: Rust port of the Python
-//! reference in `minimappr/object_render/` (recording-objects plan, R16).
+//! Offline multi-source object extractor: separates the audio of several
+//! localized sources from a multichannel recording with LCMV beamforming, for
+//! export as spatial audio objects.
 //!
-//! Selected with `object_render_backend = rust_sidecar`; the sidecar serves
-//! it at `/api/v1/capture/render/object-extraction`. Parity with the Python
-//! reference is pinned by goldens in `tests/fixtures/object_render_parity/`
-//! (generated from Python, checked by `parity_tests` here and by
-//! `tests/test_object_render_rust_parity.py`).
+//! Available with the default-on `field-mode` feature.
+//!
+//! Inputs are one array's microphone signals, the microphone positions
+//! (metres, node-local) and, per source, its activity spans and its position
+//! at every STFT frame centre. The extractor works in the STFT domain
+//! ([`stft_wola`]): it builds steering vectors per source, estimates the
+//! noise covariance from source-inactive frames, solves LCMV weights that pass
+//! each source and null the others, applies a post-filter, and resynthesises
+//! by weighted overlap-add. [`extract_objects`] is the entry point; each stem reports which noise
+//! covariance tier it used instead of choosing one silently.
+//!
+//! Matches the reference Python implementation in the MinimapPR repository
+//! within the tolerances of goldens generated from it.
 
 pub mod activity_frames;
 pub mod complex_linear_algebra;

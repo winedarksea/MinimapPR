@@ -1,5 +1,4 @@
-//! Is a detection spatially consistent with an entity? (port of
-//! `minimappr/core/bird_entity_matching.py`). Scores are normalised
+//! Is a detection spatially consistent with an entity? Scores are normalised
 //! mismatches in [0, 1]; heard-nearby entities add a penalty so unpositioned
 //! bouts prefer an entity already on the map. None = inconsistent.
 

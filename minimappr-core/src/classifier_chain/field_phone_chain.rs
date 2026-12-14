@@ -48,9 +48,9 @@ pub struct FieldPhoneChainMember {
 }
 
 impl FieldPhoneChainMember {
-    /// Clip frame-vote gates for an embedding head; unset gates take
-    /// `DroneHeadClassifier`'s constructor defaults (as routing.py
-    /// `apply_settings` does).
+    /// Clip frame-vote gates for an embedding head; unset gates take the
+    /// backend's defaults ([`EmbeddingHeadClipDecisionConfig::default`]), as
+    /// the server does.
     pub fn embedding_head_clip_decision_config(&self) -> EmbeddingHeadClipDecisionConfig {
         let backend_defaults = EmbeddingHeadClipDecisionConfig::default();
         EmbeddingHeadClipDecisionConfig {

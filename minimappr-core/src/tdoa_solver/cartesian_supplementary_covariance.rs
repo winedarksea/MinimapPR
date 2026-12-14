@@ -9,7 +9,7 @@
 //! - Plane mirror (`tdoa_plane_mirror_covariance`): the second solution a flat
 //!   layout cannot rule out, weighed by the arrivals' stated noise.
 //!
-//! Mirror of Python `minimappr/core/cartesian_supplementary_covariance.py`.
+//! Mirrors the reference Python implementation in the MinimapPR repository.
 
 use std::collections::BTreeSet;
 

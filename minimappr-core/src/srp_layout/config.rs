@@ -1,5 +1,6 @@
-//! Tunables for layout-general SRP-PHAT. Every operational constant lives
-//! here so golden-bundle tuning never touches algorithm code.
+//! Tunables for layout-general SRP-PHAT (grid extents, scoring, refinement
+//! and likelihood-region settings). Every operational constant lives here so
+//! tuning against recorded scenes never touches algorithm code.
 
 /// Polar search grid centred on the layout centroid and aligned to its
 /// principal horizontal axis (so the grid is invariant to layout rotation).
@@ -88,12 +89,12 @@ pub struct RobustScoringConfig {
     /// tetra node's 6 short-baseline pairs from outvoting inter-node pairs.
     pub intra_node_pair_group_weight: f64,
     /// Likelihood temperature, in units of mean per-pair robust loss:
-    /// L ∝ exp(score / (temperature · Σw)). Calibrated with σ-aware scoring
-    /// (closeout D3): `calibrate_region_parameters --only srp --srp-trials
-    /// 400` fits 0.0013 for 0.945 coverage (training 0.945, held-out 0.917,
-    /// inside median region ≈ 1 m²). Without the pooling no value worked: 23 %
-    /// coverage at 0.002, whole-grid fans at the 95 % fit (sim_gates.md).
-    /// Refit whenever the pooling multiplier or the declared σ change.
+    /// L ∝ exp(score / (temperature · Σw)). Calibrated on simulated trials
+    /// with σ-aware scoring: 0.0013 gives ≈ 0.945 coverage of the true
+    /// position by the 95 % region (held-out 0.917, median region ≈ 1 m²).
+    /// Without cell pooling no value worked (23 % coverage at 0.002, whole-grid
+    /// fans at the 95 % fit). Refit whenever the pooling multiplier or the
+    /// declared σ change.
     pub likelihood_temperature: f64,
     /// A pair reaches full weight when its peak z-score (peak·√K) is this
     /// many times the noise-only expected maximum √(2 ln L); at 1× it gets 0.

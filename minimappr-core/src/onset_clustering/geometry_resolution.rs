@@ -1,6 +1,6 @@
 //! Window grid with node shells, intra-node weight cap, per-cluster height /
-//! range verdicts and the window-level duplicate holds (port of
-//! `minimappr/core/onset_cluster_geometry_resolution.py`).
+//! range verdicts and the window-level duplicate holds (one bird reported
+//! twice in a window is held back to one).
 
 use std::collections::BTreeMap;
 

@@ -1,5 +1,5 @@
-//! Layout chirality from chirp bearings (plan §Mirror images: "any
-//! direction measurement locks the chirality").
+//! Layout chirality (which of the two mirror images of a range-only layout
+//! is real) from chirp bearings: any direction measurement locks it.
 //!
 //! One bearing cannot do it when the map rotation itself comes from noisy
 //! GPS: a rotation error of a few tens of degrees makes either chirality

@@ -1,10 +1,10 @@
 //! Floor-limited single-channel Wiener post-filter on one LCMV output.
 //!
-//! Port of `minimappr/object_render/postfilter.py`: residual noise power is
-//! `phi_n = w^H R_n w` from the target's own unloaded target-silent
-//! covariance; output power is recursively smoothed with state carried
-//! across STFT blocks (first evaluated block seeds it with its first frame,
-//! as `scipy.signal.lfilter` with `zi = alpha * state` does in Python).
+//! Residual noise power is `phi_n = w^H R_n w` from the target's own unloaded
+//! target-silent covariance; output power is recursively smoothed with state
+//! carried across STFT blocks (the first evaluated block seeds it with its
+//! first frame, as `scipy.signal.lfilter` with `zi = alpha * state` does in
+//! the reference Python implementation).
 
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ pub fn recursive_smoothing_coefficient(smoothing_ms: f64, stft_hop: usize, sampl
     (-hop_ms / smoothing_ms).exp()
 }
 
-/// Why the post-filter did not run (mirrors the Python summary note).
+/// Why the post-filter did not run (same wording as the reference implementation's summary note).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PostfilterDisabledReason {

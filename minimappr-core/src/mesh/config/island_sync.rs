@@ -25,7 +25,7 @@ pub struct IslandSyncConfig {
     /// Unknown true phone heights: part of every node σ. Handheld phones sit
     /// within about ±0.2 m of the assumed height, so a uniform spread gives
     /// σ = 0.4/√12 ≈ 0.115 m (the old 0.25 m overstated every node σ and,
-    /// with it, the LM covariance; closeout C3).
+    /// with it, the LM covariance).
     pub assumed_phone_height_sigma_m: f64,
     /// Growth of a carried-forward layout position's σ while unranged.
     pub relative_position_growth_mps: f64,
@@ -36,24 +36,25 @@ pub struct IslandSyncConfig {
     /// inside the round: crystals are ±100 ppm and 10 cm of handling motion
     /// over a 1.4 s round is ~200 ppm, while a stall (≥ 5 ms dropped buffer)
     /// inside a ≤ 2.5 s round is ≥ 2000 ppm. Its intervals are biased, so
-    /// its ranges and offsets are left out of that round (closeout F2-H1).
+    /// its ranges and offsets are left out of that round.
     pub maximum_plausible_round_rate_offset: f64,
     /// Below this the GPS chirality choice is reported as low confidence.
     pub confident_chirality_threshold: f64,
     /// Per-bearing DOA noise once the phone's common heading error cancels
     /// (bearing pairs from one stereo phone or array node, one round).
     pub relative_bearing_noise_std_deg: f64,
-    /// Per-model d_ii table (plan: calibrated once per model), keyed by the
+    /// Per-model d_ii (speaker-to-own-mic path length, calibrated once per
+    /// phone model) table, keyed by the
     /// join descriptor's `platform_name`; unknown models get the default.
     pub self_path_length_by_platform_m: BTreeMap<String, f64>,
     pub default_self_path_length_m: f64,
     /// Per-model speaker position relative to the ranging mic in the phone
     /// body frame (x right, y up the screen, z out of the screen), metres,
-    /// for `correct_for_speaker_mic_offsets`. Filled from Phase 1 run A3.
+    /// for `correct_for_speaker_mic_offsets`. Filled from bench measurements.
     /// Applied live by `speaker_geometry` (corrected or σ-widened).
     pub speaker_offset_body_frame_by_platform_m: BTreeMap<String, [f64; 3]>,
     pub speaker_geometry: SpeakerGeometryConfig,
-    /// Per-model stereo channel the chirp plays on, from Phase 1 run A1:
+    /// Per-model stereo channel the chirp plays on, from bench measurements:
     /// the bottom speaker where it ranges cleanly, otherwise a measured
     /// earpiece (which then needs its d_ii and speaker vector above).
     /// Unknown models play on the default channel.

@@ -1,5 +1,6 @@
 //! The host's append-only session event log and every node's mirror of it
-//! (plan §Host handover: `events?since=N`, the pcplayerpicker cursor).
+//! (read with an `events?since=N` cursor), which is what lets another node
+//! take over as host.
 //!
 //! Entries hold encoded `FieldMessage` frames. Detections are logged at most
 //! once per `(node_id, local_sequence)`, which makes queued uploads after

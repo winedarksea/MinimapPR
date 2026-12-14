@@ -1,12 +1,12 @@
-//! S5 species attribution for a call window holding several source clusters
-//! (the ported `onset_clustering::attribution_cascade` wired into the host).
+//! Species attribution for a call window holding several source clusters:
+//! `onset_clustering::attribution_cascade` wired into the mesh host.
 //! Each cluster's classification window is classified on its loudest node;
 //! the SNR-gradient tier or LOCO (mask the interferers, rerun) decides whether
 //! that label belongs to the cluster; otherwise the cluster is unlabelled and
 //! only its position stands. A single-cluster window keeps the call's belief.
 //!
-//! The window context is built as the server's onset stage builds it
-//! (`_attach_attribution_context`): clusters colocated with the target (one
+//! The window context is built the same way the reference Python server's
+//! onset stage builds it: clusters colocated with the target (one
 //! source split in two) are not interferers, and interferer onsets within the
 //! echo lag of a target onset in the same band are the target's own note.
 
@@ -82,7 +82,7 @@ pub(super) fn colocated(first: &[f64; 3], second: &[f64; 3], centroid_m: &[f64; 
 }
 
 /// Gradient-settled clusters drop labels another settled sibling claims as its
-/// top label (closeout B2; server: `onset_window_label_reconciliation.py`).
+/// top label (mirrors the reference Python server's window label reconciliation).
 /// Each entry is `(cluster index, tier, attributed species)`.
 pub fn reconcile_window_labels(decisions: &mut [(usize, AttributionTier, Vec<SpeciesScore>)]) {
     let tiers_and_tops: Vec<(AttributionTier, Option<u32>)> = decisions

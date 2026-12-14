@@ -1,5 +1,4 @@
-//! Per-cluster level evidence for species attribution (port of
-//! `minimappr/core/onset_cluster_attribution_evidence.py`, S5).
+//! Per-cluster level evidence for species attribution.
 //!
 //! Per node: the noise-floor-relative band SNR at the cluster's led onsets
 //! (read at each onset's predicted arrival, in that onset's band), those
@@ -8,7 +7,8 @@
 //! spreading from the cluster's position. Nodes under `audible_snr_db` are
 //! censored: excluded from the source-level fit, penalised only when the fit
 //! says they should clearly have heard it. The attribution *decision* (SNR
-//! gradient tier, LOCO) consumes this; it is not made here.
+//! gradient tier, LOCO) consumes this; it is not made here. Mirrors the
+//! reference Python implementation in the MinimapPR repository.
 
 use std::collections::BTreeMap;
 

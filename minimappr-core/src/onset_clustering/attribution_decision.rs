@@ -1,5 +1,6 @@
-//! Which classifier labels belong to which onset cluster (port of the pure
-//! decisions in `minimappr/core/onset_cluster_attribution.py`, server S5).
+//! Which classifier labels belong to which onset cluster when several birds
+//! sound in one window (pure decisions; the cascade is in
+//! [`super::attribution_cascade`]).
 //!
 //! 1. **SNR gradient (no inference).** The target out-reads every in-window
 //!    interferer on the classifying node by `dominance_margin_db`, both
@@ -7,8 +8,9 @@
 //!    measured dominance matches the positions' prediction: the classifier
 //!    mostly heard the target. When the target's band covers an interferer's
 //!    onsets only geometry can justify dominance (collinear-trail fix).
-//! 2. **LOCO.** Otherwise the host masks the interferers and reruns its
-//!    classifier; [`loco_decision`] settles the label or refuses.
+//! 2. **LOCO** (leave-one-cluster-out). Otherwise the host masks the
+//!    interferers and reruns its classifier; [`loco_decision`] settles the
+//!    label or refuses.
 //! 3. **Unsettled → unlabelled.** No guess: the position stands, no species.
 
 use std::collections::BTreeMap;

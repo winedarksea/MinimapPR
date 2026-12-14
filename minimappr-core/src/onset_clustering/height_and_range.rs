@@ -1,21 +1,21 @@
-//! Node-plane mirror height resolution and SRP range observability (port of
-//! `minimappr/core/onset_height_resolution.py` and
-//! `minimappr/core/onset_range_observability.py`).
+//! Node-plane mirror height resolution and SRP range observability.
 //!
 //! Height: with coplanar node centroids a fix and its mirror give identical
 //! cross-node TDOAs. Resolved by the ground/canopy prior (exactly one twin
 //! admissible), else by the cluster's SRP (ratio), else reported ambiguous:
 //! the fix sits on the plane and the vertical variance covers both twins.
 //!
-//! Range: a 20 m layout barely sees curvature from a bird 80 m out, yet LM's
-//! residual-scaled covariance called such ranges observable. The cluster SRP
-//! is sampled along its bearing ridge (max over a small cone per range); the
-//! ranges within `support_ratio` of the peak form the supported interval. A
-//! narrow interval keeps the fix (radial variance >= half-width²); a wide one
-//! becomes `range_bearing_projected` at the profile peak. A far-open interval
-//! (supported set reaches the last profile sample: still rising at the search
-//! limit) is never observable whatever its width; its near edge is exported as
-//! `range_lower_bound_m`. Admissibility-blanked far samples close it instead.
+//! Range: a 20 m layout barely sees curvature from a bird 80 m out, yet a
+//! Levenberg-Marquardt residual-scaled covariance would call such ranges
+//! observable. The cluster SRP is sampled along its bearing ridge (max over a
+//! small cone per range); the ranges within `support_ratio` of the peak form
+//! the supported interval. A narrow interval keeps the fix (radial variance >=
+//! half-width²); a wide one becomes `range_bearing_projected` at the profile
+//! peak. A far-open interval (supported set reaches the last profile sample:
+//! still rising at the search limit) is never observable whatever its width;
+//! its near edge is exported as `range_lower_bound_m`. Admissibility-blanked
+//! far samples close it instead. Positions are metres in the caller's local
+//! Cartesian frame (z up).
 
 use nalgebra::{Matrix3, Vector3};
 

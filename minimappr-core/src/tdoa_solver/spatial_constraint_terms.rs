@@ -1,8 +1,10 @@
 //! Residual rows and Jacobians for TDOA pairs, bearing rays and amplitude
-//! ratios; port of the helpers in `cartesian_tdoa.py` / `spatial_constraints.py`.
+//! ratios, as used by the Cartesian solve. Mirrors the reference Python
+//! implementation in the MinimapPR repository.
 //!
-//! Units follow Python: every row is in seconds (bearing / amplitude rows are
-//! scaled by `residual_scale_seconds`, normally one interpolated sample).
+//! Every row is in seconds (bearing / amplitude rows are scaled by
+//! `residual_scale_seconds`, normally one interpolated sample), so TDOA and
+//! non-TDOA rows share one cost scale.
 
 use nalgebra::{DMatrix, DVector, Matrix3, Vector3};
 

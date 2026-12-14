@@ -1,11 +1,12 @@
 //! LCMV weights and per-frame null planning for one target.
 //!
-//! Port of `minimappr/object_render/lcmv_weights.py`. Per bin:
-//! `w = Rl^-1 C (C^H Rl^-1 C)^-1 f`, `C = [d_target, d_null_1, ...]`,
-//! `f = [1, 0, ...]`. Below `explicit_null_min_frequency_hz` only the
-//! distortionless column is used (MVDR form): the 5 cm aperture cannot
-//! separate directions there. Null planning rules (too-close drop, overlap
-//! ranking, budget) are identical to the Python reference and reported.
+//! Per frequency bin: `w = Rl^-1 C (C^H Rl^-1 C)^-1 f`, `C = [d_target,
+//! d_null_1, ...]`, `f = [1, 0, ...]`, with `Rl` the loaded noise covariance.
+//! Below `explicit_null_min_frequency_hz` only the distortionless column is
+//! used (MVDR form): a 5 cm aperture cannot separate directions there. Null
+//! planning rules (too-close drop, overlap ranking, budget) match the reference
+//! Python implementation in the MinimapPR repository and are reported per
+//! frame.
 
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};

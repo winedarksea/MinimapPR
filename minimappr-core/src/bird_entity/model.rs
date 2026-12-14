@@ -1,5 +1,4 @@
-//! The bird-entity record and its spatial-state geometry (port of
-//! `minimappr/core/bird_entity_model.py`, server track S6).
+//! The bird-entity record and its spatial-state geometry.
 //!
 //! One bird is one entity moving `HeardNearby → DirectionKnown → Pinpointed`
 //! as evidence arrives. An observation never lowers the state; only

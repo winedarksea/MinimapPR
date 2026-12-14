@@ -1,12 +1,19 @@
-//! MMB3 frame sections added by use-case plan Wave 4 (firmware package 4B):
-//! `0x0040 audio_sample_format` and `0x0080 position_fix`. Python mirror:
-//! `minimappr/api/binary_ingest_sections.py`; both decode
-//! `tests/fixtures/mmb3_frame_section_parity_cases.json` (written by the
-//! firmware host test, never by hand).
+//! Optional sections of the `MMB3` binary audio frame: `0x0040`
+//! audio sample format and `0x0080` position fix.
 //!
-//! Absence of either section is the pre-Wave-4 wire format: pcm16, no gain
-//! shift, no position source. Decoding `int / 2^(bits-1) / 2^shift` undoes the
-//! firmware's pre-quantisation gain so absolute level gates stay calibrated.
+//! - The sample-format section says how many bits each PCM sample carries and
+//!   by how many bits the firmware shifted the signal up before quantising.
+//!   Decoding `int / 2^(bits-1) / 2^shift` undoes that gain, so absolute level
+//!   thresholds downstream stay calibrated whatever gain a node used.
+//! - The position-fix section carries a node-reported GNSS position (WGS-84
+//!   degrees, altitude above mean sea level in metres) with its fix quality,
+//!   HDOP / horizontal accuracy, and the heading the firmware already rotated
+//!   its microphone offsets by.
+//!
+//! A frame without either section is the original wire format: 16-bit PCM, no
+//! gain shift, no reported position. Decoding mirrors the reference Python
+//! server in the MinimapPR repository byte for byte; both are checked against
+//! shared vectors produced by the firmware's own encoder.
 
 use serde::Serialize;
 

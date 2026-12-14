@@ -1,7 +1,6 @@
 //! Frame assembly for one window: sensors grouped by node, one onset frame
 //! (template-vs-search correlations) per onset, and each frame's SRP peaks.
-//! Split from `pipeline.rs` (port of `_build_frame` and the peak loop in
-//! `onset_srp_clustering.py`).
+//! Internal stage of [`super::pipeline`].
 
 use std::collections::BTreeMap;
 

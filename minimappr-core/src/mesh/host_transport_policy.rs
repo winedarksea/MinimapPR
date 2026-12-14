@@ -1,5 +1,4 @@
-//! Which transport the host runs (plan §Networking: Auto, Local only,
-//! Online only). Auto uses the relay while the host has an unconstrained
+//! Which transport the host runs (Auto, Local only, Online only). Auto uses the relay while the host has an unconstrained
 //! cell link and the session is under its relay caps; a lost, constrained
 //! (satellite, bandwidth-limited) or capped link moves it to the local
 //! hotspot. Online-only falls back to detection-only. A switch is always

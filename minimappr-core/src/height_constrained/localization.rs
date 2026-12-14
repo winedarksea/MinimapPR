@@ -1,9 +1,9 @@
-//! Sidecar pair TDOAs of three point nodes -> an `SrpPhatLocalization`.
+//! Pair TDOAs of three single-microphone nodes -> an `SrpPhatLocalization`.
 //!
 //! The SRP-PHAT solve degrades below four channels
 //! (`srp_phat_degraded_partial_array`) but still publishes the admitted pair
 //! TDOAs; this turns them into the height-constrained outcome. Port of the
-//! Python adapter `minimappr/core/height_constrained_localization.py`: the same
+//! adapter in the reference Python implementation in the MinimapPR repository: the same
 //! per-node noise inputs (stated clock sigmas, else the pair-derived split;
 //! a missing surveyed std or clock is an error, never zero), the same
 //! range-mode mapping, haircut and GDOP, and no residual (Python publishes

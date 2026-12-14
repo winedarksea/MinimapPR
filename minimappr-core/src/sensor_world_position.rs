@@ -1,10 +1,12 @@
-//! Sensor world position = node position + R(body -> world) x body offset.
+//! Sensor world position = node position + R(body -> world) × body offset.
 //!
-//! R is the matrix of Python `orientation_rotation_matrix`
-//! (`minimappr/spatial_audio/geometry.py`: Rz(yaw) Ry(pitch) Rx(roll), world =
-//! R x body), which `minimappr/core/cross_node_beamform.py` inverts as
-//! `local = R.T @ (world - node)`. On the wire R travels as a unit quaternion
-//! (w, x, y, z); a pure yaw of psi is `[cos(psi/2), 0, 0, sin(psi/2)]`.
+//! R is `Rz(yaw) · Ry(pitch) · Rx(roll)` with `world = R × body`; the inverse
+//! is `local = Rᵀ · (world - node)`. Positions are metres in the site's
+//! east/north/up frame (see [`crate::site_frame_projection`]), microphone
+//! offsets metres in the node's body frame. On the wire R travels as a unit
+//! quaternion `(w, x, y, z)`; a pure yaw of `psi` is
+//! `[cos(psi/2), 0, 0, sin(psi/2)]`. The convention matches the reference
+//! Python implementation in the MinimapPR repository.
 
 /// World position of one sensor. `None` rotation is identity. The quaternion
 /// need not be exactly unit length (it is normalised), but must be finite and

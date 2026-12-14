@@ -1,22 +1,21 @@
-//! Consumed-onset memory (plan package 1A): onsets already localized in one
-//! analysis window are remembered for `onset_dedupe_ttl_seconds`, so the next
-//! overlapping window on the same buffer does not report the same bird again.
+//! Consumed-onset memory: onsets already localized in one analysis window are
+//! remembered for `onset_dedupe_ttl_seconds`, so the next overlapping window
+//! on the same buffer does not report the same bird again.
 //!
 //! A sans-IO, per-buffer memory of consumed onset times (absolute packet ns,
-//! per template node) with TTL expiry. The sidecar uses one per buffer,
-//! serially (`dsp_onset_cluster_window.rs`). Faithful mirror of the Python
-//! reference `OnsetSrpLocalizationStage._consumed_samples` / `_remember`
-//! (`minimappr/core/onset_srp_localization_stage.py`), including its quirks:
+//! per template node) with TTL expiry. Use one instance per audio buffer, fed
+//! serially. It mirrors the reference Python implementation in the MinimapPR
+//! repository exactly, including its quirks:
 //! - sample offsets use Python `round` (ties to even) and `int` (truncation);
 //! - eviction pops only from the front of each node's list while the front
 //!   is older than `now - ttl`, so a late-remembered older onset can outlive
-//!   its TTL behind a newer one (Python keeps arrival order, not time order);
+//!   its TTL behind a newer one (arrival order is kept, not time order);
 //! - a node whose list empties is dropped.
 //!
 //! Exactness: offsets are computed as `exact integer numerator as f64 / 1e9`,
 //! which equals Python's correctly rounded int/int division while
 //! `|t - span_start| * sample_rate_hz < 2^53` (~190 s at 48 kHz, far above
-//! any TTL). Parity fixture: `tests/fixtures/consumed_onset_memory_cases.json`.
+//! any TTL).
 
 use std::collections::{BTreeMap, VecDeque};
 

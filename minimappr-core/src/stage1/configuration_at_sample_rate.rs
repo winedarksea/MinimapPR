@@ -1,4 +1,4 @@
-//! Stage 1 configuration at an arbitrary sample rate (plan package 2B).
+//! Stage 1 configuration at an arbitrary sample rate.
 //!
 //! `Stage1Configuration::for_mode` is tuned at the 48 kHz device rate, but
 //! server-side detectors (the sustained narrowband family) run on whatever
@@ -7,7 +7,7 @@
 //! band layout, FFT bin width and per-frame floor smoothing mean the same at
 //! every rate; only the top edges are clamped below Nyquist.
 //!
-//! Mirrored by `minimappr/core/stage1_band_analysis.py::configuration_at_sample_rate`.
+//! Mirrors the reference Python implementation in the MinimapPR repository.
 
 use super::configuration::Stage1Configuration;
 

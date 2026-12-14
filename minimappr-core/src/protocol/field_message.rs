@@ -105,7 +105,7 @@ pub enum DecodedFrame {
 
 macro_rules! field_messages {
     ($( $kind_id:literal => $variant:ident($payload:ty) ),* $(,)?) => {
-        /// Every Field Mode message kind (plan §Message protocol).
+        /// Every Field Mode message kind.
         #[derive(Debug, Clone, PartialEq)]
         pub enum FieldMessage {
             $( $variant($payload), )*

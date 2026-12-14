@@ -1,5 +1,4 @@
-//! Perched random-walk track filter (port of
-//! `minimappr/core/track_filters_perched.py`, server track S3).
+//! Perched random-walk track filter.
 //!
 //! A singing songbird sits still between bouts, then may hop. A
 //! constant-velocity Kalman reads fix jitter as velocity and coasts the bird

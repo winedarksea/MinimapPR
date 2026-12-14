@@ -1,6 +1,6 @@
-//! Entity-keyed reporting decision (port of the decision half of
-//! `minimappr/core/entity_reporting_policy.py`; the storage half stays in
-//! the server). Keyed on the bird entity and its sliding absorption window:
+//! Entity-keyed reporting decision: whether a detection creates a new record,
+//! enriches an existing entity, or upgrades it. Storage is the caller's job.
+//! Keyed on the bird entity and its sliding absorption window:
 //!
 //! - no matching entity → `Insert` (the post-assembly observe creates it);
 //! - an unpositioned bout, or bearing evidence (a fix too uncertain to

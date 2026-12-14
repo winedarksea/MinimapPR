@@ -1,17 +1,18 @@
-//! Clip-level decision of an embedding head (drone head) from its per-frame
-//! softmax rows: an exact port of `DroneHeadClassifier.classify_embedding`
-//! after inference (minimappr/classifiers/drone_head.py).
+//! Clip-level decision of an embedding head (a small classifier on YAMNet
+//! embeddings, such as the drone head) from its per-frame softmax rows. An
+//! exact port of the post-inference decision in the reference Python
+//! implementation in the MinimapPR repository.
 //!
 //! A positive class qualifies only when the fraction of frames it *wins*
 //! (argmax over all classes, negative included) while reaching
 //! `min_confidence` is non-zero and meets `min_frame_fraction`; the argmax
-//! condition stops an ambient-dominant clip from relabelling (2026-08-01
-//! live clip: ambient 0.969 and drone 0.835 on different frames). Optional
+//! condition stops an ambient-dominant clip from relabelling (a live clip
+//! scored ambient 0.969 and drone 0.835 on different frames). Optional
 //! gates: clip mean must beat the negative class's mean by `ambient_margin`,
 //! and the winner's clip mean must clear `min_mean_confidence`. Winner =
 //! qualified class with the highest clip mean (lowest index on ties).
 //!
-//! Short-clip rule (plan 3E): the class must also win
+//! Short-clip rule: the class must also win
 //! `min_winning_frame_count` frames, capped at the clip's frame count. A 2 s
 //! clip has 4 YAMNet frames, where the 0.2 fraction alone lets one frame label.
 //!
@@ -63,7 +64,7 @@ pub struct EmbeddingHeadLabelSet {
 impl EmbeddingHeadLabelSet {
     /// `negative_label` is the model metadata's `negative_label`. Explicit
     /// wins when present in `labels`; else the first known candidate; else
-    /// `labels[0]` (drone_head.py).
+    /// `labels[0]`.
     pub fn resolve(labels: Vec<String>, negative_label: Option<&str>) -> Result<Self, ClassifierChainError> {
         if labels.len() < 2 {
             return Err(ClassifierChainError::InvalidEmbeddingHeadLabels {

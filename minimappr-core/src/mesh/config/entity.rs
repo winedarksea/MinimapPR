@@ -7,9 +7,9 @@ use crate::mesh::MeshMilliseconds;
 /// map anchor's error, `fix_contour`) at `contour_sigma_multiplier`.
 /// The multiplier is the Gaussian one, not a fit: a regular 12-gon at 2.465σ
 /// holds 94.5 % of a 2-D Gaussian (the calibration target inside the
-/// 90–98 % gate band). What was fitted (0.52 until closeout C3) absorbed an
-/// overstated LM covariance and so also shrank the honest anchor term; that
-/// misstatement now lives in [`FixCovarianceCalibrationConfig`].
+/// 90–98 % gate band). A fitted multiplier would absorb an overstated LM
+/// covariance and so also shrink the honest anchor term; that misstatement
+/// lives in [`FixCovarianceCalibrationConfig`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityContourConfig {
     pub contour_sigma_multiplier: f64,
@@ -26,9 +26,9 @@ impl Default for EntityContourConfig {
 }
 
 /// σ scale applied to every mesh `CallFix` covariance (variance × scale²),
-/// fitted by `minimappr-sim-gates`' `calibrate_region_parameters` so end-to-end
-/// Layer 2 fixes are covered ~94.5 % by the Gaussian contour. Split by
-/// geometry because one scalar cannot do both (closeout C3: inside the
+/// fitted in the MinimapPR mesh simulator so end-to-end simulated fixes are
+/// covered ~94.5 % by the Gaussian contour. Split by geometry because one
+/// scalar cannot do both (inside the
 /// layout the LM σ is ~1.5× the error, outside ~3×, from conservative node
 /// σ and the full source-height band on long baselines). A fix is "inside"
 /// when it lies within the circumradius of its contributing nodes.
@@ -44,10 +44,10 @@ impl Default for FixCovarianceCalibrationConfig {
     }
 }
 
-/// Server-track entity tracking on the host (W4-port-server-track): every
+/// Entity tracking on the host: every
 /// localized or unlocalized call goes through the perched tracker and the
 /// bird-entity registry, so one bird keeps one entity id across bouts.
-/// Disabled = one entity update per call (the W3 behaviour).
+/// Disabled = one entity update per call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityTrackingConfig {
     pub enabled: bool,

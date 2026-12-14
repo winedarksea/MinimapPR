@@ -1,5 +1,4 @@
-//! Species-compatibility term for association (port of
-//! `minimappr/core/track_species_association_gate.py`, S-fixes tracking).
+//! Species-compatibility term for track association.
 //!
 //! A detection whose top species claims at least `detection_claim_probability`
 //! never joins a track whose belief is confident (≥ `confident_probability`)

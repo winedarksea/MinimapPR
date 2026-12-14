@@ -47,25 +47,37 @@ build for:
 - `stage1`: cheap always-on activity trigger relative to the noise floor, with note-onset marks.
 - `detector_families`: detector families, per-family policy and score pooling.
 
-**Phone mesh (acoustic clock sync and layout)**
+**Phone mesh (acoustic clock sync and layout; `field-mode` feature)**
 - `sync`, `layout`, `mesh`: acoustic clock sync, array layout and the node/host state machines.
 - `protocol`, `session_crypto`, `clip_codec`: message framing, sealing and FLAC clips.
 
 **MinimapPR-specific**
-- `sirith_array_geometry`, `classifier_chain`, `wildlife_tracking`,
-  `bird_entity`, `audio_payload`, `binary_frame_sections`: hardware geometry,
-  wire formats and tracking that mirror the MinimapPR server.
+- `sirith_array_geometry`, `audio_payload`, `binary_frame_sections`: reference
+  hardware geometry and the sensor nodes' wire formats.
+- `onset_clustering`, `wildlife_tracking`, `bird_entity`, `classifier_chain`,
+  `object_render`, `field_classification` (`field-mode` feature):
+  multi-source localization, tracking, classifier routing and object
+  extraction that mirror the MinimapPR server.
 
-## Feature flags
+## Features
 
 | Feature | Default | Adds |
 |---|---|---|
+| `field-mode` | on | The phone-mesh and MinimapPR application modules: `sync`, `layout`, `mesh`, `protocol`, `onset_clustering`, `wildlife_tracking`, `bird_entity`, `classifier_chain`, `object_render`, `field_classification`. |
 | `flac-codec` | on | Pure-Rust FLAC encode/decode for clips (`clip_codec`). |
-| `session-crypto` | on | XChaCha20-Poly1305 sealing and SPAKE2 join codes (`session_crypto`). |
-| `tracing` | off | Re-anchor warnings through the `tracing` crate. |
+| `session-crypto` | on | XChaCha20-Poly1305 sealing and SPAKE2 join codes (`session_crypto`); implies `field-mode`. |
+| `tracing` | off | `sensor_stream_buffer` re-anchor warnings through the `tracing` crate. |
 
-`default-features = false` drops the FLAC codec and crypto dependencies. The
-DSP and localization layers always depend on `rustfft`, `num-complex`,
+`default-features = false` gives a localization-only build: GCC-PHAT and
+SRP-PHAT, the TDOA solver, timelines and clock handling, Stage-1 detection
+and the wire decoders, without the field-mode modules, the FLAC codec or the
+crypto dependencies:
+
+```toml
+minimappr-core = { version = "0.2", default-features = false }
+```
+
+The DSP and localization layers always depend on `rustfft`, `num-complex`,
 `nalgebra`, `levenberg-marquardt`, `serde`, `serde_json`, `base64` and `postcard`.
 
 `nalgebra` and `num-complex` types appear in the public API (sensor positions

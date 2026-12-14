@@ -9,7 +9,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-/// Candidate chirp bands swept by the Phase 1 harness (plan, "Chirp design").
+/// Candidate chirp bands for ranging/clock-sync chirps.
 /// The floor sits at 13 kHz so the detection low-pass (stop band from
 /// 12.5 kHz) removes every chirp.
 pub const CHIRP_BAND_13_TO_16_KHZ: ChirpBand = ChirpBand {
@@ -28,7 +28,7 @@ pub const CHIRP_BAND_18_TO_20_KHZ: ChirpBand = ChirpBand {
 /// Default fraction of the chirp spent in the Tukey ramps (both ends).
 pub const DEFAULT_CHIRP_TAPER_FRACTION: f64 = 0.1;
 /// Default chirp length: ~50 ms leaves a 0.20–0.25 s slot room for 100 ms
-/// of flight at 35 m plus a reverberation tail (plan, "Schedule").
+/// of flight at 35 m plus a reverberation tail.
 pub const DEFAULT_CHIRP_DURATION_S: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -281,8 +281,8 @@ pub enum StereoOutputChannel {
 /// Interleaved stereo buffer `[L0, R0, L1, R1, …]` with the chirp on one
 /// channel only. Phones play `USAGE_MEDIA` from the bottom speaker and the
 /// earpiece together; a mono chirp would leave as two copies ~15 cm apart
-/// (comb filtering, double arrivals, a spoiled d_ii). Phase 1 finds which
-/// channel maps to the bottom speaker per model.
+/// (comb filtering, double arrivals, a spoiled d_ii). Which channel maps to
+/// the bottom speaker is measured per phone model.
 pub fn stereo_single_channel_buffer(mono: &[f32], channel: StereoOutputChannel) -> Vec<f32> {
     let mut interleaved = vec![0.0f32; mono.len() * 2];
     let channel_offset = match channel {

@@ -1,13 +1,14 @@
-//! Per-cluster refinement of an SRP onset cluster (port of
-//! `minimappr/core/onset_cluster_refinement.py`).
+//! Per-cluster position refinement of an SRP onset cluster.
 //!
 //! Each cluster's frames vote for per-pair TDOAs (the curve maximum nearest
 //! the lag predicted at the cluster's SRP seed, aggregated by weighted
-//! median). A single compact array goes through the existing Cartesian solver
-//! (`tdoa_solver::solve_cartesian_tdoa`, SciPy-TRF parity engine); multi-node
-//! windows run a local soft-L1 TRF from the seed (SciPy-compatible iterates,
-//! `scipy_trf_compatible`) so the answer stays in the basin the cluster voted
-//! for. LM output is kept only if it holds most of the cluster's SRP score.
+//! median). A single compact array goes through the crate's Cartesian solver
+//! (`tdoa_solver::cartesian_tdoa_solve`); multi-node windows run a local
+//! soft-L1 trust-region solve from the seed (SciPy-compatible iterates,
+//! `tdoa_solver::scipy_trf_compatible`) so the answer stays in the basin the
+//! cluster voted for. The refined fix is kept only if it holds most of the
+//! cluster's SRP score. Mirrors the reference Python implementation in the
+//! MinimapPR repository.
 
 use std::collections::BTreeMap;
 

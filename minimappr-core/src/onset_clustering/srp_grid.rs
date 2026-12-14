@@ -1,5 +1,4 @@
-//! Candidate grids and per-frame SRP for onset-frame localization (port of
-//! `minimappr/core/onset_srp_grid.py`).
+//! Candidate grids and per-frame SRP for onset-frame localization.
 //!
 //! A direction grid (single compact array: only bearing is observable) and a
 //! polar spatial grid (log rings x azimuth x elevation around the layout
@@ -9,8 +8,9 @@
 //! path is its second peak still contributes the right evidence.
 //!
 //! Why not `srp_layout::polar_grid`: that grid is node-anchored with a
-//! different ring/elevation layout; the Python candidate indices and NMS order
-//! must match exactly for decision-level parity.
+//! different ring/elevation layout; candidate indices and non-maximum
+//! suppression order must match the reference Python implementation in the
+//! MinimapPR repository exactly for its decisions to agree.
 
 use std::collections::BTreeMap;
 

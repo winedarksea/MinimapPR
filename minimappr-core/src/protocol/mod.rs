@@ -1,9 +1,13 @@
-//! Field Mode wire protocol: one versioned message enum, postcard-encoded,
-//! sealed by `session_crypto` before it reaches an untrusted relay.
+//! Wire protocol of the Field Mode phone mesh: one versioned message enum,
+//! postcard-encoded, sealed by [`crate::session_crypto`] before it reaches an
+//! untrusted relay.
 //!
-//! A minor bump needs the same build on every phone in a session: postcard
-//! does not apply `#[serde(default)]`, so bodies of different minors do not
-//! decode reliably in either direction (`field_message` module notes).
+//! Available with the default-on `field-mode` feature.
+//!
+//! A minor-version bump needs the same build on every phone in a session:
+//! postcard does not apply `#[serde(default)]`, so message bodies of different
+//! minor versions do not decode reliably in either direction (see the
+//! `field_message` module notes).
 
 pub mod detection_messages;
 pub mod field_message;

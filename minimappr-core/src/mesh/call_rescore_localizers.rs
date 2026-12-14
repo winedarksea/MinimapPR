@@ -1,5 +1,5 @@
 //! The two classifier stand-ins remote attribution runs the unchanged
-//! cascade (`attribute_window_clusters`) with (package 10). The host has no
+//! cascade (`attribute_window_clusters`) with. The host has no
 //! audio, so it runs the cascade twice: once with [`PlanningLocalizer`] to
 //! learn which windows the cascade would classify (and with which onsets
 //! masked), then, when the phones have answered, with

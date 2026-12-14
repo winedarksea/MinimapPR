@@ -1,9 +1,9 @@
 //! Near-field steering vectors in the node-local frame, centroid-referenced.
 //!
-//! Port of `minimappr/object_render/steering_vectors.py`:
 //! `d_m(f) = (r_0 / r_m) * exp(-j 2 pi f (r_m - r_0) / c)` with `r_0` the
-//! source distance from the capsule centroid and `r_m` from capsule `m`, so a
-//! distortionless beamformer (`w^H d = 1`) outputs the centroid pressure.
+//! source distance from the capsule centroid and `r_m` from capsule `m`
+//! (metres; `c` in m/s), so a distortionless beamformer (`w^H d = 1`) outputs
+//! the centroid pressure.
 
 use std::f64::consts::PI;
 

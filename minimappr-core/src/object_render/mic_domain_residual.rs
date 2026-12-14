@@ -1,9 +1,8 @@
 //! Microphone-domain residual `x_res = x - sum_k d_k * s_k`.
 //!
-//! Port of `minimappr/object_render/mic_domain_residual.py`: each delivered
-//! (post-filtered, gated) stem is re-projected through its per-frame steering
-//! on the extractor's STFT grid and subtracted, so bed + objects reproduce the
-//! capture by construction.
+//! Each delivered (post-filtered, gated) stem is re-projected through its
+//! per-frame steering on the extractor's STFT grid and subtracted, so bed +
+//! objects reproduce the capture by construction.
 
 use num_complex::Complex64;
 

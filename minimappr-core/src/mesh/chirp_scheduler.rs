@@ -1,4 +1,6 @@
-//! When an island runs a chirp round (plan §Schedule).
+//! When an acoustic island (phones sharing one clock domain) runs a chirp
+//! round, i.e. a round of ranging/clock-sync chirps. Times are the host's
+//! coarse session clock in milliseconds.
 //!
 //! Silent until needed: a slow heartbeat round keeps drift tracked and
 //! finds islands back in earshot; a round runs at once when the group stops

@@ -1,5 +1,7 @@
-//! Shared value types for onset-frame SRP clustering (port of
-//! `minimappr/core/onset_srp_types.py`).
+//! Shared value types for onset-frame SRP clustering: onsets, frames, peaks,
+//! clusters and their position/uncertainty verdicts. Positions are metres in
+//! the caller's local Cartesian frame (z up), times are packet nanoseconds or
+//! sample indices as named.
 
 use std::collections::BTreeMap;
 
@@ -18,7 +20,7 @@ pub enum ClusterStatus {
 }
 
 impl ClusterStatus {
-    /// The Python status string (`accepted` / `tentative` / `echo`).
+    /// The status string used on the wire (`accepted` / `tentative` / `echo`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Accepted => "accepted",
@@ -170,7 +172,7 @@ pub struct LocalizedOnsetCluster {
     /// Near edge of a far-open range interval (profile still rising at the search
     /// limit); None = range bounded on both sides or not judged.
     pub range_lower_bound_m: Option<f64>,
-    /// Per-node level evidence for attribution (S5); None unless requested.
+    /// Per-node level evidence for attribution; None unless requested.
     pub attribution_evidence: Option<ClusterAttributionEvidence>,
 }
 

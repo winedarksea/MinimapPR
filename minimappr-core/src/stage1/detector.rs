@@ -39,7 +39,8 @@ pub enum Stage1Event {
     Onset(NoteOnset),
 }
 
-/// Counters for the Stage-1 miss-rate audit (plan: rejects are counted).
+/// Counters for auditing the Stage-1 miss rate (rejected frames are counted,
+/// not silently dropped).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stage1Counters {
     pub frames_evaluated: u64,

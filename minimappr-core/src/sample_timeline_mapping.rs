@@ -1,15 +1,16 @@
 //! Sample index <-> packet time of one buffer: one straight line through an
-//! origin (packet time at a sample index) with a fitted rate offset.
+//! origin (packet time in nanoseconds at a sample index) with a fitted rate
+//! offset.
 //!
 //! The node's audio is counted on its own crystal; `rate_offset_ppb` is how
 //! much longer (positive) than nominal one of its samples lasts on the packet
-//! clock, as fitted by `timeline_rate_fit.rs`. All arithmetic is integer and
-//! rounds half away from zero. At `rate_offset_ppb == 0` both directions
-//! reduce exactly to the nominal-rate arithmetic the buffers used before the
-//! fit existed: the numerator and denominator carry the same extra factor
-//! `PARTS_PER_BILLION` (even), so every rounding boundary stays put. The
-//! Python mirror is `minimappr/core/sample_timeline_mapping.py`; both are
-//! pinned by `tests/fixtures/timeline_rate_fit_parity_cases.json`.
+//! clock, in parts per billion, as fitted by [`crate::timeline_rate_fit`]. All
+//! arithmetic is integer and rounds half away from zero. At
+//! `rate_offset_ppb == 0` both directions reduce exactly to nominal-rate
+//! arithmetic: numerator and denominator carry the same extra (even) factor
+//! `PARTS_PER_BILLION`, so every rounding boundary stays put. Matches the
+//! reference Python implementation in the MinimapPR repository to the
+//! nanosecond.
 
 pub const NANOSECONDS_PER_SECOND: i128 = 1_000_000_000;
 pub const PARTS_PER_BILLION: i128 = 1_000_000_000;

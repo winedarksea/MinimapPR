@@ -1,7 +1,10 @@
-//! On-device species classification plumbing shared by the Field PWA and
-//! the phone FFI: when to classify (trigger → 3 s window scheduling) and
-//! what the classifier sees (capture rate → 32 kHz BirdNET input). The
-//! classifier itself (ONNX Runtime) lives in each shell.
+//! On-device species classification plumbing for phones and the browser app:
+//! when to classify (trigger → 3 s window scheduling) and what the classifier
+//! sees (capture rate → 32 kHz mono input for BirdNET-style models). The
+//! classifier itself (for example ONNX Runtime) is supplied by the host
+//! application.
+//!
+//! Available with the default-on `field-mode` feature.
 
 pub mod config;
 // Review round package 12: categories a session reports, apart from models.

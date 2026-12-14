@@ -1,7 +1,6 @@
-//! Per-category tracking modes, mirroring the server's
-//! `minimappr/core/tracking_mode_config.py` (Settings key
-//! `tracking_mode_by_category`): which dynamics a category's tracks run, or
-//! none at all.
+//! Per-category tracking modes: which dynamics a category's tracks run, or
+//! none at all (the `tracking_mode_by_category` setting of the MinimapPR
+//! server).
 //!
 //! - `ContinuousMotion`: constant-velocity dynamics (drones, vehicles, people).
 //! - `StationaryHold`: the perched random-walk filter with the relocation
@@ -9,8 +8,7 @@
 //! - `None`: the category is not tracked.
 //!
 //! A track without a label (category `unknown`) always runs
-//! `ContinuousMotion`, so `unknown` may not be configured. Parity:
-//! `tests/wildlife_tracking_parity_cases.py` (`tracking_mode` cases).
+//! `ContinuousMotion`, so `unknown` may not be configured.
 
 use std::collections::BTreeMap;
 use std::fmt;

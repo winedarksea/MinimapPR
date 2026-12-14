@@ -1,14 +1,12 @@
-//! 6-D constant-velocity Kalman filter (port of the server's
-//! `KalmanTrackFilter`, `minimappr/core/track_filters.py`): the dynamics a
-//! wildlife track runs when `tracking_mode_by_category` puts wildlife in
-//! `continuous_motion`.
+//! 6-D constant-velocity Kalman filter: the dynamics a wildlife track runs
+//! when its tracking mode is `continuous_motion`.
 //!
-//! State `[x, y, z, vx, vy, vz]`. Long coasts are bounded the server's way:
+//! State `[x, y, z, vx, vy, vz]` (metres, m/s). Long coasts are bounded:
 //! process-noise growth stops at `max_coast_process_seconds`, and past half
 //! the velocity half-life the transition decays velocity toward zero instead
-//! of extrapolating it. Not ported: two-point velocity initialisation
-//! (`tracking_two_point_velocity_initialization_enabled`, default off; a fast
-//! target option, not a wildlife one).
+//! of extrapolating it. Matches the reference Python Kalman filter in the
+//! MinimapPR repository, except that two-point velocity initialisation (a
+//! fast-target option, off there by default) is not included.
 
 use std::collections::BTreeMap;
 

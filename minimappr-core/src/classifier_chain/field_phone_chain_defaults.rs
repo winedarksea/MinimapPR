@@ -1,6 +1,7 @@
-//! The phone's default chain: the server's member specs for the three
-//! phone-runnable backends (routing.py `default_routing`) and its
-//! `field_phone` context. Thresholds live here, not inline (AGENTS.md).
+//! The phone's default chain: the MinimapPR server's default member specs for
+//! the three phone-runnable backends (BirdNET, YAMNet, drone head) and its
+//! `field_phone` context. Thresholds live here as one struct, not inline, so
+//! a caller can override them in one place.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,17 +22,17 @@ pub const YAMNET_PREPROCESS_PROFILE: &str = "yamnet";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldPhoneChainDefaults {
-    /// The server's BirdNET member threshold (routing.py default 0.40).
+    /// The server's BirdNET member threshold (default 0.40).
     pub birdnet_member_min_confidence: f64,
-    /// The phone's BirdNET threshold in `field_phone` (routing.py
-    /// `FIELD_PHONE_BIRDNET_MIN_CONFIDENCE`): 3 s windows, re-checked by
+    /// The phone's BirdNET threshold in the `field_phone` context: 3 s
+    /// windows, re-checked by
     /// the host's cross-phone call matcher.
     pub field_phone_birdnet_min_confidence: f64,
     pub yamnet_min_confidence: f64,
     pub drone_head_min_confidence: f64,
     pub drone_head_min_frame_fraction: f64,
-    /// The server's drone-head short-clip rule (routing.py
-    /// `DRONE_HEAD_DEFAULT_MIN_WINNING_FRAME_COUNT`); on a phone's 3 s
+    /// The server's drone-head short-clip rule (minimum winning frames); on a
+    /// phone's 3 s
     /// window (6 frames) it asks no more than the fraction does.
     pub drone_head_min_winning_frame_count: u32,
 }

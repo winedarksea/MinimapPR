@@ -1,7 +1,7 @@
 //! Block-streamed STFT analysis / weighted-overlap-add synthesis.
 //!
-//! Port of `minimappr/object_render/stft_block_processing.py`; the frame-grid
-//! contract is identical so Rust and Python stems share one sample clock:
+//! The frame-grid contract matches the reference Python implementation in the
+//! MinimapPR repository, so stems from either share one sample clock:
 //! * the signal is virtually left-padded by `size - hop` samples, so frame `t`
 //!   covers real samples `[t*hop - (size - hop), t*hop + hop)`;
 //! * `size % hop == 0` and `size >= 2*hop`, so the sqrt-periodic-Hann pair sums

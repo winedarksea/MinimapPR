@@ -2,8 +2,9 @@
 //! `_minimize_scalar_bounded` (`minimize_scalar(method="bounded")`).
 //!
 //! Ported rather than replaced so the radial range refinement visits the same
-//! points as the Python oracle; on flat far-field cost curves a different 1D
-//! method could settle elsewhere inside the tolerance band.
+//! points as the reference Python implementation (which calls SciPy); on flat
+//! far-field cost curves a different 1D method could settle elsewhere inside
+//! the tolerance band.
 
 /// SciPy hard-codes `sqrt(2.2e-16)` (not `sqrt(f64::EPSILON)`).
 const SCIPY_SQRT_EPSILON_INPUT: f64 = 2.2e-16;

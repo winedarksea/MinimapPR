@@ -1,5 +1,4 @@
-//! Note onsets from a sub-band spectral-flux history (port of
-//! `minimappr/core/onset_detection.py`).
+//! Note onsets from a sub-band spectral-flux history.
 //!
 //! A short onset frame, not a whole clip, is the unit of correlation: the
 //! direct path leads reflections at a note's onset and two birds rarely start

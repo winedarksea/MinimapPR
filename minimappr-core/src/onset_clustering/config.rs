@@ -1,7 +1,7 @@
-//! Tunables for onset-frame SRP clustering, mirroring Python
-//! `OnsetSrpClusteringConfig` (built from the `onset_*` Settings keys). The
-//! defaults are the server defaults (`minimappr/config.py`, W2-onset-srp and
-//! S-fixes onset blocks) so a parity case can rely on them.
+//! Tunables for onset-frame SRP clustering. The defaults match the reference
+//! Python implementation in the MinimapPR repository (its `onset_*` settings),
+//! so results agree with it out of the box. Phone meshes turn on a few
+//! options the reference leaves off; see the individual fields.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,8 +29,8 @@ pub struct OnsetClusteringConfig {
     pub correlation_band_max_hz: Option<f64>,
     /// Use the correlation envelope for every cross-node pair, not only
     /// narrowband ones: a broad, smooth peak SRP can find at grid spacing,
-    /// whose fine peak the TDOA vote then picks. Off on the server (Python
-    /// parity); phone meshes turn it on.
+    /// whose fine peak the TDOA vote then picks. Off by default (matches the
+    /// reference Python implementation); phone meshes turn it on.
     pub envelope_correlation_on_all_cross_node_pairs: bool,
     // --- SRP grid ---
     pub srp_azimuth_step_deg: f64,
@@ -50,8 +50,8 @@ pub struct OnsetClusteringConfig {
     /// widen the seed's TDOA vote window to that cell. Why: on a phone
     /// layout adjacent points differ by ~0.8-1.9 ms of pair lag against a
     /// 0.1-0.3 ms correlation peak, so point sampling misses true sources
-    /// between points. Off on the server (Python parity); phone meshes turn
-    /// it on (`OnsetClipLocalizerConfig::for_phone_mesh`).
+    /// between points. Off by default (matches the reference Python
+    /// implementation); phone meshes turn it on (`OnsetClipLocalizerConfig::for_phone_mesh`).
     pub srp_pool_pair_curves_over_grid_cells: bool,
     // --- clustering ---
     pub cluster_radius_m: f64,

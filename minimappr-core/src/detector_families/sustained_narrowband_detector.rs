@@ -1,4 +1,4 @@
-//! Sustained narrowband detector (plan package 2B): long-integration
+//! Sustained narrowband detector: long-integration
 //! detection of a faint narrowband call (coyote howl, FM tone 3-6 dB over the
 //! in-band floor) that no frame-level RMS gate opens on.
 //!
@@ -20,10 +20,10 @@
 //!   the call reaches `max_open_seconds` (the family's `max_solve_span_seconds`).
 //!
 //! The closed event carries the call span (first to last call-level frame),
-//! which `dsp_sustained_narrowband_family.rs` turns into an
-//! open-to-close solve span. Sans-IO. Mirrored by
-//! `minimappr/core/sustained_narrowband_detector.py`; parity via the sidecar
-//! `detector-family-oracle` (`sustained_narrowband_detector` case kind).
+//! which a caller turns into an open-to-close localization solve span.
+//! Sans-IO: feed it frames of one node's audio at that node's sample rate.
+//! Mirrors the reference Python implementation in the MinimapPR repository; outputs are checked
+//! against it in cross-language parity tests.
 
 use std::collections::VecDeque;
 

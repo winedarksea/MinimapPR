@@ -1,5 +1,5 @@
 //! A successor host seeds its entity layer from the dead host's mirror
-//! (closeout C5), so a bird heard before and after a takeover keeps one
+//! so a bird heard before and after a takeover keeps one
 //! entity and one wire id. No wire change: each entity comes back from its
 //! latest `BirdEntityUpdate`, the covariance rebuilt from the published
 //! contour.

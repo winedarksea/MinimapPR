@@ -1,4 +1,4 @@
-//! Remote attribution: a waiting stage after the solve (package 10). The
+//! Remote attribution: a waiting stage after the solve. The
 //! phone host has no classifier, so a multi-source call's clusters come back
 //! unattributed. The host plans the attribution cascade without audio
 //! (`call_rescore_localizers`), asks the phone that hears each source most

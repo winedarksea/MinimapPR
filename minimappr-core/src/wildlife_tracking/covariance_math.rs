@@ -1,7 +1,8 @@
 //! Small dense covariance helpers shared by the perched tracker and the bird
-//! entity registry. They mirror the numpy calls of the Python reference
-//! (`np.linalg.solve`, `np.linalg.eigh` with an eigenvalue floor) so the
-//! decisions built on them agree with the server.
+//! entity registry. They mirror the NumPy calls of the reference Python
+//! implementation in the MinimapPR repository (`np.linalg.solve`,
+//! `np.linalg.eigh` with an eigenvalue floor) so the decisions built on them
+//! agree with it.
 
 use nalgebra::{Matrix2, Matrix3, SymmetricEigen, Vector2, Vector3};
 

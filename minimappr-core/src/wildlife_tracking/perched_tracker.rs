@@ -1,7 +1,6 @@
-//! The wildlife tracker: the server's `TrackManager.update` for wildlife
-//! fixes with species log-odds on, honouring wildlife's entry of
-//! `tracking_mode_by_category` ([`super::tracking_mode`], resolved into
-//! `PerchedTrackerConfig::tracking_mode`):
+//! The wildlife tracker: associates wildlife fixes to tracks with species
+//! log-odds on, honouring the configured [`super::tracking_mode`] (resolved
+//! into `PerchedTrackerConfig::tracking_mode`):
 //!
 //! - `stationary_hold` (the default): perched filter, relocation gate + ghost
 //!   revert and concurrent-perch guard;
@@ -14,10 +13,12 @@
 //!
 //! Per fix: age tracks → undo a hop if the fix lands back on a ghost perch →
 //! predict → drop species-incompatible and concurrently-sung perches → nearest
-//! neighbour → relocation gate → new track. Not ported: dormant reacquire and
-//! classifier fingerprints (the perched + entity layers keep identity here),
-//! partial-constraint binding and two-threshold hidden tracks (S4, not
-//! passed). Sans-IO: time is the caller's nanoseconds.
+//! neighbour → relocation gate → new track. Not included (identity is kept by
+//! the perched and entity layers instead): dormant-track reacquisition,
+//! classifier fingerprints, partial-constraint binding and two-threshold
+//! hidden tracks. Sans-IO: time is the caller's nanoseconds; positions are
+//! metres in a local Cartesian frame. Mirrors the reference Python tracker in
+//! the MinimapPR repository for wildlife fixes.
 
 use std::collections::BTreeMap;
 

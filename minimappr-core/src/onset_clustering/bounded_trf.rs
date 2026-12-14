@@ -3,14 +3,15 @@
 //! `trf_bounds` + `select_step` + Coleman-Li scaling + bound-aware 2-point
 //! Jacobian), for the onset refine's ground..canopy z slab.
 //!
-//! Why: non-planar layouts bound the multi-node LM's z (S-fixes onset). A
-//! clamp-after-unbounded-solve would land elsewhere than the reference; the
-//! bounded iterates are reproduced instead so decisions keep parity.
+//! Why: non-planar layouts bound the multi-node solve's z. A
+//! clamp-after-unbounded-solve would land elsewhere than the reference Python
+//! implementation; the bounded iterates are reproduced instead so decisions
+//! match it.
 //!
-//! Residuals arrive pre-divided by SciPy's `f_scale` (see `refinement.rs`), so
-//! every quantity is uniformly rescaled except `theta = max(0.995, 1 - |g|)`,
-//! which reads the gradient in original units: `gradient_unit_scale` (=
-//! `f_scale²`) converts it back.
+//! Residuals arrive pre-divided by SciPy's `f_scale` (see
+//! [`super::refinement`]), so every quantity is uniformly rescaled except
+//! `theta = max(0.995, 1 - |g|)`, which reads the gradient in original units:
+//! `gradient_unit_scale` (= `f_scale²`) converts it back.
 
 use nalgebra::{DMatrix, DVector, Vector3};
 

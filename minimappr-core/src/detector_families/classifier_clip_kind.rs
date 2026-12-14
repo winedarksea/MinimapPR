@@ -1,5 +1,7 @@
-//! What a classifier render's audio is: `classifier_render.clip_kind` on the
-//! sidecar manifest. Mirrors `minimappr/api/classifier_render_clip_contract.py`.
+//! What kind of audio clip a classifier was given (an event clip around a
+//! trigger, a continuous-source clip, ...), as a wire enum. The string
+//! spellings are shared with the reference Python implementation in the MinimapPR repository, so
+//! renaming a variant is a wire break.
 
 use serde::{Deserialize, Serialize};
 

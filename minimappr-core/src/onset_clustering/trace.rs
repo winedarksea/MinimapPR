@@ -1,7 +1,7 @@
 //! Optional record of a window's intermediate stages (onsets, frames, frame
 //! peaks, clusters after the echo checks). Parity tests compare each stage
-//! against the Python pipeline so a divergence is pinned to its first stage;
-//! hosts can also log it. Collected only when requested.
+//! against the reference Python implementation so a divergence is pinned to
+//! its first stage; hosts can also log it. Collected only when requested.
 
 use super::numeric::argmax;
 use super::onset_detection::DetectedOnset;

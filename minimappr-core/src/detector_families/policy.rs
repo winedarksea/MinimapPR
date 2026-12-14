@@ -1,16 +1,17 @@
-//! Per-family policy parsed from the Settings key
-//! `localization_detector_family_policies` (a JSON object keyed by family,
-//! each value a partial override of that family's built-in policy) plus the
-//! per-family enable flags (`localization_impulse_family_enabled`, ...).
+//! Per-family detector policy (solve window, cooldown, classifier clip
+//! length and pre-onset, score pooling) parsed from a JSON object keyed by
+//! family, each value a partial override of that family's built-in policy,
+//! plus per-family enable flags. In MinimapPR these come from the Settings
+//! key `localization_detector_family_policies` and the
+//! `localization_<family>_family_enabled` booleans.
 //!
-//! `null` in a resolved policy means "inherit the global Settings value"
-//! (`localization_window_seconds`, `trigger_cooldown_seconds`,
-//! `classifier_event_clip_seconds`, `classifier_event_clip_pre_onset_seconds`,
-//! `classifier_score_pooling`), so `broadband` (all `null`) is exactly today's
-//! behaviour and an operator's existing Settings keep their meaning.
+//! `null` in a resolved policy means "inherit the caller's global value"
+//! (localization window, trigger cooldown, event clip length and pre-onset,
+//! score pooling), so `broadband` (all `null`) reproduces the class-blind
+//! trigger and existing global settings keep their meaning.
 //!
-//! The enable flag is not part of the JSON: the per-family Settings booleans
-//! are the single kill switch, and `broadband` is always enabled.
+//! The enable flag is not part of the JSON: the per-family booleans are the
+//! single kill switch, and `broadband` is always enabled.
 
 use std::collections::BTreeMap;
 
@@ -36,9 +37,9 @@ const SUSTAINED_NARROWBAND_CLASSIFIER_CLIP_PRE_ONSET_SECONDS: f64 = 0.5;
 /// Continuous source: long enough to integrate a drone's harmonics, short
 /// against its motion (25 m/s moves 6 m).
 const CONTINUOUS_SOURCE_SOLVE_WINDOW_SECONDS: f64 = 0.25;
-/// Continuous source: two fixes a second (plan bar: update interval <= cadence x 1.5).
+/// Continuous source: two fixes a second (target: update interval <= cadence x 1.5).
 const CONTINUOUS_SOURCE_CADENCE_SECONDS: f64 = 0.5;
-/// Continuous source: the ~2 s drone-head clip (plan 3E).
+/// Continuous source: the ~2 s drone-head clip.
 const CONTINUOUS_SOURCE_CLASSIFIER_CLIP_SECONDS: f64 = 2.0;
 const CONTINUOUS_SOURCE_CLASSIFIER_CLIP_PRE_ONSET_SECONDS: f64 = 0.0;
 

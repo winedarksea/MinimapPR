@@ -4,7 +4,7 @@
 //! layout SRP uses.
 //!
 //! Inputs are arrival times, never waveforms, so a clap test or an
-//! impulsive event uses this directly; the Layer 2 mesh simulator uses it
+//! impulsive event uses this directly; the MinimapPR mesh simulator uses it
 //! as its stand-in for clip SRP (its clips carry arrival times instead of
 //! audio). Pairs are formed against the best-timed node only, so the
 //! covariance is not overconfident from reusing one arrival n − 1 times.
@@ -136,8 +136,8 @@ impl ArrivalTimeLocalizer {
     /// Principal horizontal axis of the nodes (radians). The polar grid is
     /// laid out from it so the seed, and with it the LM basin, does not
     /// depend on how the layout happens to be oriented in the world
-    /// (W4-sim-gates invariance gate: an east-aligned grid sent rotated
-    /// twins of one scene into different basins, metres apart).
+    /// (an east-aligned grid sent rotated
+    /// copies of one simulated scene into different basins, metres apart).
     fn principal_axis_rad(arrivals: &[NodeArrival], centroid: [f64; 3]) -> f64 {
         let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
         for arrival in arrivals {
@@ -232,7 +232,7 @@ impl ArrivalTimeLocalizer {
     /// test on its pairs: pairs share one reference, so a late reference
     /// shifts every pair alike (and the refiner's worst-pair rejection then
     /// drops good nodes), and over a flat phone layout a late node is largely
-    /// absorbed by moving the source up (closeout C4: a 4 ms pocket raised a
+    /// absorbed by moving the source up (in simulation a 4 ms pocket raised a
     /// fix 8 m and left χ²/dof under 9). Leaving the node out removes both.
     /// A good node whose removal lets the solve slip into another height
     /// basin is kept: the full fit was already consistent, χ² has little to

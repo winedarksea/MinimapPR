@@ -1,14 +1,20 @@
-//! Server-track bird entities ported from the Python reference (S6 gate
-//! verdict "PASS: port the entity model", with the S-fixes absorption and
-//! concurrency fixes): one entity per bird moving Heard nearby → Direction
-//! known → Pinpointed, covariance-gated (Mahalanobis) absorption, concurrent
-//! inconsistent fixes as two birds, far-field fixes as bearing evidence, and
-//! the bound track's fused position. [`entity_pipeline`] composes it with the
-//! perched tracker in FusionNode order for the mesh host.
+//! Bird entities: one entity per individual bird, built from localization
+//! fixes and species detections.
 //!
-//! Not ported: the notification grace window and maintenance timer (host
-//! shell timers), API/WS projection (geo frames live in the shell).
-//! Python↔Rust parity: `tests/test_wildlife_tracking_cross_language_parity.py`.
+//! Available with the default-on `field-mode` feature.
+//!
+//! An entity moves through *Heard nearby* → *Direction known* → *Pinpointed*
+//! as evidence improves. New fixes are absorbed when they fall inside the
+//! entity's covariance (Mahalanobis gate); two concurrent, inconsistent fixes
+//! become two birds; far-field fixes count as bearing evidence only; and a
+//! bound track supplies the fused position. [`entity_pipeline`] composes this
+//! with the perched tracker from [`crate::wildlife_tracking`] in the order the
+//! reference server runs them.
+//!
+//! Not included: notification grace timers and maintenance scheduling (the
+//! host application owns timers) and API/geographic projection of entities.
+//! Mirrors the reference Python implementation in the MinimapPR repository; a
+//! cross-language parity test pins the two.
 
 pub mod absorption_geometry;
 pub mod config;

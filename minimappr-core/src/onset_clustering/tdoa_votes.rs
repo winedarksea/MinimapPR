@@ -1,7 +1,6 @@
-//! Cluster SRP scoring and per-pair TDOA votes (port of `cluster_srp_score(s)`,
-//! `vote_pair_tdoas` and `solve_reference_tdoas`). Each cluster's frames vote
-//! for the curve maximum nearest the lag predicted at the cluster's SRP seed,
-//! aggregated by weighted median. Split from `refinement.rs`.
+//! Cluster SRP scoring and per-pair TDOA votes. Each cluster's frames vote for
+//! the curve maximum nearest the lag predicted at the cluster's SRP seed,
+//! aggregated by weighted median; the votes feed [`super::refinement`].
 
 use std::collections::BTreeMap;
 

@@ -1,25 +1,20 @@
-//! Per-category fix-pair association gate (port of the server's
-//! `minimappr/core/track_association_gate_floor.py`, plan item M9): keeps
-//! neighbouring birds metres apart on separate tracks.
+//! Per-category fix-pair association gate: keeps neighbouring birds metres
+//! apart on separate tracks.
 //!
 //! The nearest-neighbour associator admits any fix within the plain
 //! association distance (8 m) of a track, and a one-fix track's covariance is
-//! the uninformed prior, so a second bird singing 4 m away joined the first
-//! bird's track. For a gated category, against a track whose last fix is
-//! younger than the concurrent-activity window, the fix must also be
-//! consistent with being a second fix of the same stationary source: its
+//! the uninformed prior, so without this gate a second bird singing 4 m away
+//! joins the first bird's track. For a gated category, against a track whose
+//! last fix is younger than the concurrent-activity window, the fix must also
+//! be consistent with being a second fix of the same stationary source: its
 //! horizontal residual passes the χ² gate of twice the fix's own covariance
 //! (2 DOF). Inside the exempt radius (the gate floor) the check is skipped, so
 //! an overconfident covariance cannot split a bird from its own track. Only
 //! inside the window: after a silence the fix may be the bird having hopped,
-//! and the legacy hop-tolerant gate keeps its identity.
+//! and the hop-tolerant gate keeps its identity.
 //!
-//! This is an extra rejection, never a widening. Settings:
-//! `association_fix_pair_gate_enabled` and
-//! `association_fix_pair_gate_by_category` (Python
-//! `CategoryAssociationGateFloorConfig`). Parity:
-//! `tests/wildlife_tracking_parity_cases.py` (`association` cases with a
-//! category).
+//! This is an extra rejection, never a widening. Enabled per category through
+//! the tracker configuration.
 
 use nalgebra::{Matrix2, Matrix3, Vector2, Vector3};
 

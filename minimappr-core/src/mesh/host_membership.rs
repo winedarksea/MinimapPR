@@ -64,7 +64,7 @@ impl MemberRecord {
     }
 }
 
-/// A PWA can never host (plan §Host handover).
+/// A browser (PWA) node can never host: it cannot keep running in the background.
 pub fn descriptor_is_host_eligible(descriptor: &NodeDescriptor) -> bool {
     descriptor.can_host && descriptor.node_kind != NodeKind::BrowserPwa
 }

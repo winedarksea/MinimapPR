@@ -83,7 +83,7 @@ pub struct FieldHostStateMachine {
     pub calls: CallPipeline,
     pub transport: HostTransportPolicy,
     pub(super) next_bird_entity_id: u64,
-    /// Server-track tracker + entity registry per island (W4-port-server-track).
+    /// Perched tracker + bird-entity registry per island.
     pub entities: HostEntityTracking,
     last_announcement_ms: Option<MeshMilliseconds>,
     published_call_records: usize,

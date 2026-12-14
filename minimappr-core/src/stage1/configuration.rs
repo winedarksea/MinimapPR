@@ -2,8 +2,8 @@
 //!
 //! Every threshold is *relative to the running per-band noise floor*: there
 //! is deliberately no absolute level gate, so a faint distant call passes as
-//! long as it stands out of its own background (AGENTS.md: never block faint
-//! long-range detections with RMS gates).
+//! long as it stands out of its own background (faint long-range detections
+//! must never be blocked by an RMS gate).
 
 /// Which band layout and trigger band Stage 1 uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

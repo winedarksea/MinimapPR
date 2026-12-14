@@ -1,7 +1,20 @@
-//! Shared DSP helpers used by the live band-split render, ambisonics, and the
-//! offline MVDR renderer. Canonical definitions per BEAMFORMED_RENDER_CONTRACT.md;
-//! Python mirrors live in `minimappr/core/beamforming.py` and
-//! `minimappr/spatial_audio/geometry.py`.
+//! Small geometry and DSP helpers shared by the beamforming, rendering and
+//! localization code.
+//!
+//! - Vector helpers on `[f32; 3]` positions in metres.
+//! - [`hann_window`], [`next_pow2`] and [`sample_at_fractional`] (linear
+//!   interpolation at a fractional sample index).
+//! - Array geometry: the spatial-alias cutoff `c / (2 · d)` of a microphone
+//!   layout ([`alias_cutoff_from_positions`] uses the widest pair,
+//!   [`alias_cutoff_min_pair_from_positions`] the closest), coplanarity tests,
+//!   and [`steering_delays_s`] (per-mic far-field delays in seconds for a unit
+//!   look direction).
+//! - [`raised_cosine_band_weight`] for soft band edges.
+//!
+//! [`SPEED_OF_SOUND_MPS`] is the fixed speed of sound the rendering geometry uses;
+//! temperature-aware localization uses [`crate::sound_speed`] instead. The
+//! definitions match the reference Python implementation in the MinimapPR
+//! repository so rendered audio is identical on both sides.
 
 /// Render/beamforming geometry default; the value lives in `sound_speed`.
 pub const SPEED_OF_SOUND_MPS: f32 = crate::sound_speed::LEGACY_FIXED_SOUND_SPEED_MPS as f32;
@@ -263,8 +276,8 @@ fn symmetric_3x3_eigenvalues_desc(a: [[f64; 3]; 3]) -> [f64; 3] {
 }
 
 /// Near-field point-source steering delays: τ_m = |p_m − p_steer| / c with the
-/// minimum subtracted (closest sensor has delay 0). Mirrors the Python
-/// `_steering_delays_s` (core/beamforming.py).
+/// minimum subtracted (closest sensor has delay 0). Positions in metres, delays
+/// in seconds. Mirrors the reference Python beamformer's `_steering_delays_s`.
 pub fn steering_delays_s(
     mic_positions_m: &[[f32; 3]],
     steer_position_m: [f32; 3],
@@ -280,7 +293,7 @@ pub fn steering_delays_s(
 }
 
 /// Steered-band weight w(f) ∈ [0, 1] with raised-cosine crossovers; the high
-/// ramp is centered at the alias cutoff (contract §3). Mirrors the Python
+/// ramp is centred at the array's spatial-alias cutoff. Mirrors the Python
 /// `raised_cosine_band_weights`.
 pub fn raised_cosine_band_weight(
     freq_hz: f32,

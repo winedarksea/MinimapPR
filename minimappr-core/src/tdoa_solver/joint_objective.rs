@@ -1,4 +1,4 @@
-//! Joint TDOA + DOA solve over mixed nodes (plan §Joint TDOA + DOA).
+//! Joint TDOA + DOA solve over mixed nodes (arrays, mono and stereo devices).
 //!
 //! Inter-node TDOAs, intra-node stereo cones, array DOAs and world bearing
 //! rays all enter one whitened least-squares objective; the canopy prior is

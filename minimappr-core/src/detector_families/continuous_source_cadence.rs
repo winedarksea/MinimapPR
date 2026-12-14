@@ -1,4 +1,4 @@
-//! Continuous-source cadence (plan package 2D): while a sustained trigger is
+//! Continuous-source cadence: while a sustained trigger is
 //! open, schedule a solve every `cadence_seconds` of the family policy,
 //! bypassing the event cooldown. Such a solve may update a track but never
 //! start one (`DetectorFamilyPolicy::may_start_track`, attempt kind
@@ -26,8 +26,8 @@
 //!   by milliseconds); a step back beyond the quiet window (a buffer
 //!   re-anchor) resets to `Closed`.
 //!
-//! Mirrored by `minimappr/core/continuous_source_cadence.py`; both read
-//! `tests/fixtures/continuous_source_cadence_cases.json`.
+//! Mirrors the reference Python implementation in the MinimapPR repository; both are checked
+//! against the same test vectors.
 
 use serde::{Deserialize, Serialize};
 

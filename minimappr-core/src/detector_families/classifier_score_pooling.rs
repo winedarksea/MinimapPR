@@ -1,5 +1,6 @@
-//! How a classifier turns per-frame / per-segment scores into one result.
-//! Mirrors `minimappr/classifiers/score_pooling_mode.py`.
+//! How a classifier turns per-frame / per-segment scores into one result
+//! (mean, frame maximum, or one row per segment). Mirrors
+//! the reference Python implementation in the MinimapPR repository.
 //!
 //! Why selectable: mean pooling over a 30 s render dilutes a 30 ms gunshot
 //! or a 2 s call to nothing; an impulse clip wants the frame maximum, a bird

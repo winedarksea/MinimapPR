@@ -1,7 +1,9 @@
-//! One-dimensional log-radius range refinement along a fixed bearing; port of
-//! `minimappr/core/radial_range_refinement.py`. `maximum_radius_m` (the
-//! far-field envelope) stops a cost that keeps falling from running the radius
-//! to float saturation: the result is then asymptotic at the envelope.
+//! One-dimensional log-radius range refinement along a fixed bearing: given a
+//! direction from a reference point, find the range (metres) that minimises the
+//! TDOA cost. Mirrors the reference Python implementation in the MinimapPR
+//! repository. `maximum_radius_m` (the far-field envelope) stops a cost that
+//! keeps falling from running the radius to float saturation: the result is
+//! then asymptotic at the envelope.
 
 use nalgebra::{DMatrix, Vector3};
 

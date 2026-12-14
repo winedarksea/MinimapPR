@@ -1,5 +1,6 @@
-//! Noise-floor-relative trigger (port of `minimappr/core/ingest_relative_trigger.py`,
-//! server S5 verdict "PASS: port").
+//! Noise-floor-relative trigger: per node, decide whether a frame's energy
+//! (dB) stands far enough above that node's own running noise floor. Mirrors
+//! the reference Python implementation in the MinimapPR repository.
 //!
 //! A faint far bird 10 dB over a quiet site's floor can sit far below any
 //! fixed RMS gate that also keeps a noisy site calm. Each node tracks its own
@@ -17,12 +18,12 @@
 //! it is judged against the same floor with its own fluctuation allowance and
 //! OR'd with the frame decision; the floor always follows the frame level.
 //! Same semantics as the Python reference. The block test itself is
-//! `short_block_excess_decision` (plan 2A): `observe_with_decision` reports it
+//! [`super::short_block_excess_decision`]: `observe_with_decision` reports it
 //! apart from the frame decision so the impulse family can open on it alone,
 //! and its fluctuation allowance is seeded by a running mean during warm-up.
 //! The frame allowance is deliberately not seeded: seeding it cut cold-start
-//! rain triggers but raised the early bar enough to halve the sidecar's fixes
-//! on a drone flying past right after start (Wave 2 review, 7 -> 3).
+//! rain triggers but raised the early bar enough to halve the fixes on a
+//! drone flying past right after start (7 -> 3 in a recorded pass).
 
 use std::collections::BTreeMap;
 

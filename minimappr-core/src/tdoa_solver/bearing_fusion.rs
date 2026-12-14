@@ -1,7 +1,11 @@
-//! Closed-form multi-node bearing triangulation; port of
-//! `minimappr/core/multi_node_bearing_fusion.py::fuse_bearings` (the async
-//! TTL store stays server-side). The same per-node rays feed the joint solver
-//! as DOA residuals; this closed form is the fast path and a start point.
+//! Closed-form multi-node bearing triangulation: intersect per-node bearing
+//! rays (world-frame unit directions from each array's position, metres) into
+//! one fused point with a lateral-error estimate. Use it when several arrays
+//! each report a direction of arrival and you want a fast position without an
+//! iterative solve; the same rays also feed the joint solver as DOA residuals,
+//! where this closed form serves as a start point. Mirrors the reference Python
+//! implementation in the MinimapPR repository (its time-windowed ray store is
+//! left to the caller).
 //!
 //! Lateral std at ray parameter t is the angular part (`lateral_std_m` stated
 //! at `range_prior_m`, scaled by t) in quadrature with the range-independent
@@ -59,7 +63,8 @@ pub struct BearingObservation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-/// Missing keys deserialize to the Python keyword defaults.
+/// Missing keys deserialize to the [`Default`] values (the reference
+/// implementation's defaults).
 #[serde(default)]
 pub struct BearingFusionConfig {
     pub min_separation_deg: f64,
@@ -74,7 +79,7 @@ pub struct BearingFusionConfig {
 }
 
 impl Default for BearingFusionConfig {
-    /// Python keyword defaults.
+    /// Defaults of the reference Python implementation.
     fn default() -> Self {
         Self {
             min_separation_deg: 5.0,
@@ -98,7 +103,7 @@ pub struct BearingFusionResult {
     pub confidence: f64,
 }
 
-/// Python's reason strings, as an enum.
+/// Why a fusion was rejected (the reference implementation's reason strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BearingFusionRejection {
     InsufficientNodes,

@@ -1,9 +1,12 @@
-//! Per-frame clock evidence kept from decode (localization overhaul R5).
+//! Per-frame clock evidence kept from audio decode.
 //!
-//! Decode merges sample-contiguous frames into one segment so audio assembly
-//! is unchanged, but each frame's own timestamp, clock class, holdover error
-//! and boot session survive here: a timestamp step inside one upload is only
-//! visible frame by frame.
+//! Decode merges sample-contiguous frames into one segment so audio assembly is
+//! simple, but each frame's own packet timestamp (nanoseconds), clock class
+//! (GPS, NTP, free-running, …), holdover error and boot session are kept here:
+//! a timestamp step inside one upload is only visible frame by frame. The
+//! timeline modules ([`crate::timestamp_step_detector`],
+//! [`crate::timeline_discipline`], [`crate::timeline_rate_fit`]) consume these
+//! records.
 
 use crate::localization_sensor_entry::NodeTimeQuality;
 

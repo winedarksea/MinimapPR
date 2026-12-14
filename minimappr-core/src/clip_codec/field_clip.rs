@@ -14,7 +14,7 @@ use super::linear_phase_decimator::DecimatedClipWindow;
 use super::{ClipCodecId, DecimationFilterId};
 
 const FIELD_CLIP_MONO_CHANNEL_COUNT: u8 = 1;
-/// Longest clip a peer may send: the phone's rolling buffer (plan: 30 s), so
+/// Longest clip a peer may send: the phone's rolling buffer (30 s), so
 /// no legitimate clip is longer. Bounds decode memory for untrusted input.
 pub const FIELD_CLIP_MAXIMUM_DURATION_SECONDS: u32 = 30;
 /// FLAC's channel ceiling; clips are mono today.

@@ -1,5 +1,6 @@
-//! Jacobian covariance and range observability (port of the pieces of
-//! `minimappr/core/localization_uncertainty.py` the onset path uses).
+//! Jacobian covariance and range observability for an onset-cluster fix:
+//! position covariance (m²) from the TDOA Jacobian at the solution, and
+//! whether its range along the bearing is actually constrained.
 
 use nalgebra::{DMatrix, Matrix3, Vector3};
 

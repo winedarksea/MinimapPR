@@ -1,11 +1,15 @@
-//! Geodetic <-> local east/north/up conversion, a line-for-line port of
-//! Python `minimappr/core/geo.py` `LocalCoordinateFrame` for both of its
-//! modes, so a position the sidecar solves in is the position Python stores.
+//! Geodetic (latitude, longitude, altitude) <-> local east/north/up (ENU)
+//! conversion around a site origin, in metres.
 //!
-//! Expression order follows the Python source on purpose: both sides run the
-//! same libm trig in f64, which keeps them within nanometres instead of the
-//! millimetre budget the cross-language parity test enforces
-//! (`tests/test_site_geometry_cross_language_parity.py`).
+//! Two modes: a flat-earth tangent-plane approximation for small sites and an
+//! exact WGS-84 ECEF-based conversion. Every localization module in this crate
+//! works in such a local ENU frame; use this module to bring node GNSS
+//! positions in and solved positions out.
+//!
+//! The expression order follows the reference Python implementation in the
+//! MinimapPR repository on purpose: both run the same libm trig in `f64`, so
+//! they agree within nanometres rather than only within the millimetre budget
+//! the cross-language parity test enforces.
 
 use crate::localization_sensor_entry::{CoordinateProjection, GeodeticOrigin};
 

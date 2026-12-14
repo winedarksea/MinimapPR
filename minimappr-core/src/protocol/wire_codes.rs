@@ -108,7 +108,7 @@ wire_code_enum! {
 }
 
 wire_code_enum! {
-    /// Reserved group status (Phase 2 reserves the wire format; UI later).
+    /// Reserved group status (wire format reserved; not yet produced).
     GroupStatusCode {
         TakingBreak = 1,
         HeadingHome = 2,
@@ -135,7 +135,7 @@ wire_code_enum! {
 }
 
 wire_code_enum! {
-    /// W3-mesh-sim: why a node's audio or clock status changed.
+    /// Why a node's audio or clock status changed.
     NodeStatusChangeCode {
         /// Input route changed (e.g. Bluetooth HFP mic): hard clock invalidation.
         InputRouteChanged = 1,
@@ -158,7 +158,7 @@ wire_code_enum! {
 }
 
 wire_code_enum! {
-    /// W3-mesh-sim: which transport carries the session right now.
+    /// Which transport carries the session right now.
     SessionTransportCode {
         CloudRelay = 1,
         LocalHotspot = 2,
@@ -168,7 +168,7 @@ wire_code_enum! {
 }
 
 wire_code_enum! {
-    /// W3-mesh-sim: why the transport or the host changed.
+    /// Why the transport or the host changed.
     SessionChangeReasonCode {
         SessionStarted = 1,
         RelayMessageCapReached = 2,

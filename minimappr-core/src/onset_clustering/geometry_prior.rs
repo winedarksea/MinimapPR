@@ -1,5 +1,4 @@
-//! Ground / canopy source prior and node-plane geometry (port of
-//! `minimappr/core/onset_srp_geometry_prior.py`).
+//! Ground / canopy source prior and node-plane geometry.
 //!
 //! With (nearly) coplanar node centroids, cross-node TDOAs are symmetric about
 //! the node plane, so a source and its mirror fit equally well; the ground
@@ -7,7 +6,8 @@
 //! `node_height_above_ground_m` below the plane fitted through the node
 //! centroids (a hillside layout tilts it) and a source sits between the ground
 //! and `source_max_height_above_ground_m` above it. It decides between mirror
-//! twins after LM, masks the range profile, and bounds LM in non-planar layouts.
+//! twins after the solve, masks the range profile, and bounds the solve in
+//! non-planar layouts.
 
 use nalgebra::DMatrix;
 

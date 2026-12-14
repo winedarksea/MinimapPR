@@ -1,12 +1,13 @@
-//! Per-node air temperature override (`NodeOverrides.temperature_c`) for a solve.
-//! Python mirror: `minimappr/core/node_temperature_override.py`; both run
-//! `tests/fixtures/node_temperature_override_cases.json`.
+//! Per-node air temperature override for a solve's speed of sound.
 //!
-//! Rule (one speed of sound per solve): when every solve sensor belongs to a
-//! node with an override, the solve uses the mean of those nodes' overrides;
-//! otherwise (any sensor's node has none, or is unknown) the environment's
-//! temperature stands. A mixed solve's cross-node paths run through the outdoor
-//! air the environment describes, so one indoor room must not set c for them.
+//! Rule (one speed of sound per solve): when every sensor of the solve belongs
+//! to a node with a temperature override (°C), the solve uses the mean of those
+//! nodes' overrides; otherwise (any sensor's node has none, or is unknown) the
+//! site's ambient temperature stands. A mixed solve's cross-node paths run
+//! through the outdoor air the ambient value describes, so one indoor node must
+//! not set `c` for them. Feed the result to [`crate::sound_speed`]. Matches the
+//! reference Python implementation in the MinimapPR repository through shared
+//! test vectors.
 
 use std::collections::{BTreeMap, BTreeSet};
 

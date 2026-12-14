@@ -4,7 +4,7 @@
 //!
 //! Built from a `PhoneClockFilter` prediction at one reference time; the
 //! filter works backward too, so a post-detection round's offset applies to
-//! the call's buffered audio (plan: "clock goes backward"). The difference
+//! the call's buffered audio recorded before it. The difference
 //! from the filter's exact form is ε²·Δt (≈ 0.4 µs after 100 s at 60 ppm).
 
 use crate::protocol::session_messages::NodeClockEstimate;

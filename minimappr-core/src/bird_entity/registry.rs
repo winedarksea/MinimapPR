@@ -1,11 +1,11 @@
-//! In-memory bird-entity registry, the state machine (port of
-//! `minimappr/core/bird_entity_registry.py`, S6 + S-fixes tracking).
+//! In-memory bird-entity registry: the entity state machine.
 //!
 //! Sits on top of the tracker: tracks and their species belief decide *which
 //! bird* a detection is; the registry turns that into one entity per bird
 //! with a sliding per-entity absorption window. Spatial estimates, step-back
 //! and maintenance live in [`super::registry_spatial`]. Synchronous, IO-free;
-//! entity ids come from a counter (creation order = the reference's dict order).
+//! entity ids come from a counter (creation order is iteration order, which
+//! matches the reference Python implementation in the MinimapPR repository).
 
 use std::collections::BTreeMap;
 

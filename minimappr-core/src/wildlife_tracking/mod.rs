@@ -1,12 +1,20 @@
-//! Server-track wildlife tracking ported from the Python reference (S3 gate
-//! verdict "PASS: port"): the perched random-walk filter, the relocation gate
-//! with ghost revert and its concurrency guard, capped species log-odds and
-//! the species association gate, composed into [`perched_tracker`]: the
-//! `stationary_hold` dynamics of the per-category [`tracking_mode`] setting
-//! (wildlife's default).
+//! Tracking of mostly stationary wildlife (perched, calling birds) and of
+//! moving sources from a stream of position fixes.
 //!
-//! Sans-IO and allocation-light: time is the caller's nanoseconds, no clocks,
-//! threads or randomness. Python↔Rust parity: `tests/test_wildlife_tracking_cross_language_parity.py`.
+//! Available with the default-on `field-mode` feature.
+//!
+//! Pieces: a perched random-walk filter, a relocation gate (a fix far from the
+//! track moves it only once confirmed, and reverts if the move was a ghost)
+//! with a guard against two concurrent calls being read as a jump, capped
+//! per-species log-odds, and a species association gate. [`perched_tracker`]
+//! composes them into the `stationary_hold` dynamics of the per-category
+//! [`tracking_mode`] setting (the default for wildlife); a constant-velocity
+//! filter covers moving sources.
+//!
+//! Sans-IO and allocation-light: time is the caller's nanoseconds, positions
+//! are metres in a local east/north/up frame, and there are no clocks, threads
+//! or randomness. Mirrors the reference Python implementation in the MinimapPR
+//! repository; a cross-language parity test pins the two.
 
 pub mod constant_velocity_filter;
 pub mod covariance_math;

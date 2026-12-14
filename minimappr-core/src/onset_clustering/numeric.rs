@@ -1,11 +1,11 @@
-//! NumPy-compatible f64 helpers for the onset-clustering port.
+//! NumPy-compatible f64 helpers for onset clustering.
 //!
-//! Python (`minimappr/core/onset_*.py`) is the parity reference, so these
-//! reproduce NumPy's exact formulas (`np.hanning`'s cosine form, linear
-//! `np.percentile`, `np.interp`'s exact-knot rule, `np.geomspace` end pinning,
-//! `np.arange` length, `irfft` / analytic-signal conventions) rather than the
-//! textbook equivalents, which differ in the last bits and can flip argmax or
-//! threshold decisions downstream.
+//! The reference Python implementation in the MinimapPR repository is built on
+//! NumPy, so these reproduce NumPy's exact formulas (`np.hanning`'s cosine
+//! form, linear `np.percentile`, `np.interp`'s exact-knot rule, `np.geomspace`
+//! end pinning, `np.arange` length, `irfft` / analytic-signal conventions)
+//! rather than the textbook equivalents, which differ in the last bits and can
+//! flip argmax or threshold decisions downstream.
 
 use std::sync::Arc;
 

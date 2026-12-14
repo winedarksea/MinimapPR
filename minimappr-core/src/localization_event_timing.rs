@@ -1,34 +1,37 @@
 //! Event span, coverage-wait cap and same-event window derived from the
-//! site's node geometry (Python mirror: `minimappr/core/localization_event_timing.py`;
-//! both are pinned by the same test vectors).
+//! site's node geometry.
 //!
-//! Why geometry: the same sound reaches every node within `baseline / c` of
-//! the first, whatever the source range. So the largest cross-node baseline,
-//! not a fixed cap, bounds how much audio an event solve must read, how long
-//! the coverage wait must hold for the far node, and how long after one
-//! node's onset another node's onset can still be the same event. A compact
-//! site keeps a short span and wait; a kilometre point network gets a
-//! multi-second span without anyone setting a cap.
+//! Why geometry: the same sound reaches every node within `baseline / c` of the
+//! first, whatever the source range. So the largest cross-node baseline, not a
+//! fixed cap, bounds how much audio an event solve must read, how long to wait
+//! for the far node's audio to arrive, and how long after one node's onset
+//! another node's onset can still be the same event. A compact site keeps a
+//! short span and wait; a kilometre-scale network gets a multi-second span
+//! without anyone setting a cap. Positions are metres, times seconds.
 //!
 //! - lag = max cross-node distance / c, bounded by `max_cross_node_lag_seconds`
-//!   (memory/latency safety) and by what the sensor buffer can hold. No clock
-//!   margin: GCC-PHAT searches a pair to `baseline / c` plus a capped clock
-//!   margin (`pair_search_window`), and the half node-local window the span
-//!   keeps beyond the lag already holds a clock-shifted copy up to that half
-//!   window (40 ms at the 80 ms default: 3 sigma of two NTP clocks). Only a
-//!   weaker clock's larger offset can fall outside, and such a pair is already
-//!   down-weighted; a span margin would cost every event latency;
-//! - span = node-local window grown by the lag beyond half that window on
-//!   each side (centred on the trigger, so a trigger-length event keeps at
-//!   least half of itself inside the span at every sensor);
-//! - coverage cap = lag + `coverage_delivery_margin_seconds` (audio arrives
-//!   at most in real time, plus the delivery skew between nodes);
+//!   (memory and latency safety) and by what the sensor buffer can hold. No
+//!   clock margin is added: GCC-PHAT already searches a pair to `baseline / c`
+//!   plus a capped clock margin ([`crate::pair_search_window`]), and the half
+//!   node-local window the span keeps beyond the lag already holds a
+//!   clock-shifted copy up to that half window (40 ms at the 80 ms default,
+//!   3 sigma of two NTP clocks). Only a weaker clock's larger offset can fall
+//!   outside, and such a pair is already down-weighted; a span margin would
+//!   cost every event latency.
+//! - span = node-local window grown by the lag beyond half that window on each
+//!   side (centred on the trigger, so a trigger-length event keeps at least
+//!   half of itself inside the span at every sensor).
+//! - coverage cap = lag + `coverage_delivery_margin_seconds` (audio arrives at
+//!   most in real time, plus the delivery skew between nodes).
 //! - same-event window (trigger cooldown) = cooldown + the two trigger nodes'
-//!   distance / c + `clock_margin_sigma` x their combined clock uncertainty:
+//!   distance / c + `clock_margin_sigma` × their combined clock uncertainty:
 //!   onsets are stamped by each node's own clock, so here a clock error does
-//!   move the far node's onset;
+//!   move the far node's onset.
 //! - an explicit `localization_coverage_total_cap_seconds` > 0 overrides the
-//!   cap and also bounds the lag (the pre-derivation behaviour).
+//!   cap and also bounds the lag.
+//!
+//! Matches the reference Python implementation in the MinimapPR repository
+//! through shared test vectors.
 
 /// The far sensor may hear the event up to the lag before or after the trigger.
 const LAG_EXTENT_SIDES: f64 = 2.0;

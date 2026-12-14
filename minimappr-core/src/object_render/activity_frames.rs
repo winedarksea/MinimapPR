@@ -1,8 +1,9 @@
 //! Per-source activity on the STFT frame grid and the sample-domain gate.
 //!
-//! Port of `minimappr/object_render/activity_frames.py`. Activity sample spans
-//! (half-open, relative to the capture start) arrive pre-converted from the
-//! Python client, which owns the ns -> sample rounding of `SourceTrajectory`.
+//! Activity spans arrive as half-open sample spans relative to the capture
+//! start; the caller converts timestamps to samples. Each span is mapped onto
+//! the STFT frames it touches, and the sample-domain gate (with fades) is
+//! built from the same spans.
 
 use std::f64::consts::PI;
 

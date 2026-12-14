@@ -1,14 +1,15 @@
-//! The real host `ClipSetLocalizer`: decoded audio, onset clustering, LM.
+//! The audio-based host `ClipSetLocalizer`: decoded clips, onset clustering,
+//! Levenberg-Marquardt (LM) polish.
 //!
 //! 1. decode every clip (`clip_codec`) and resample it onto the call's
 //!    shared window on the island reference clock (`onset_clip_alignment`);
 //! 2. run onset-frame SRP clustering on the window (`localize_onset_clusters`),
-//!    which finds every source, rejects echoes and attaches S5 level evidence;
+//!    which finds every source, rejects echoes and attaches per-node level evidence for attribution;
 //! 3. polish each accepted cluster with `JointLmSeedRefiner` from its own
 //!    reference-relative TDOAs, with every node's layout σ and clock σ;
 //! 4. classify windows through a host-supplied callback (attribution).
 //!
-//! Unlike the Layer 2 arrival-time stand-in, nothing here knows which call
+//! Unlike the arrival-time stand-in ([`super::arrival_time_localizer`]), nothing here knows which call
 //! made which onset: two overlapping birds can be merged, split wrongly or
 //! mislocated, exactly as on a phone.
 
@@ -47,7 +48,7 @@ pub struct OnsetClipLocalizerConfig {
     pub far_field_default_range_m: f64,
     /// Compact-array collapse guard (server Settings defaults).
     pub compact_array_guard: crate::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings,
-    /// Attribution's audibility threshold (S5 evidence); None skips evidence.
+    /// Attribution's audibility threshold (level evidence); None skips evidence.
     pub attribution_audible_snr_db: Option<f64>,
     /// A clip covering less of the shared window than this is not used.
     pub minimum_clip_coverage_fraction: f64,
@@ -76,7 +77,7 @@ pub struct OnsetClipLocalizerConfig {
     /// spectral skirt below its band (−18 dB at 11.5–12 kHz, −32 dB at
     /// 11–11.5 kHz, re peak) that the clip decimator rightly passes: the own
     /// chirp read +35–60 dB over the floor at 10–12 kHz on every phone's clip
-    /// (2026-11-27 triangle), where the ML correlation weight let those
+    /// (three-phone field test), where the ML correlation weight let those
     /// frames outweigh call frames ~1000:1. Subtracting the known chirp
     /// removed only ~13 dB (speaker nonlinearity). With 2.0 kHz the skirt
     /// still made a phantom at 9.5–10 kHz in the synthetic round test.

@@ -1,5 +1,6 @@
-//! Compact-array near-field collapse guard; port of
-//! `minimappr/core/far_field_model_selection.py`.
+//! Compact-array near-field collapse guard: decides whether a compact array's
+//! solved point should be replaced by its plane-wave (bearing-only)
+//! projection. Mirrors the reference Python implementation in the MinimapPR repository.
 //!
 //! Why: four mics of a compact (5 cm tetra) array give three independent
 //! TDOAs, which a 3-D point always fits exactly, so the solve finds a point a
@@ -17,8 +18,8 @@
 //! [`COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M`]) is replaced regardless: an
 //! exactly determined solve (4 mics in 3-D) always has a
 //! zero-residual point near the array, which no residual test can tell from
-//! curvature. Thresholds and defaults must stay equal to the Python constants
-//! (parity gate).
+//! curvature. Thresholds and defaults equal the reference implementation's
+//! constants, and outputs are checked against it in parity tests.
 
 use nalgebra::{DVector, Vector3};
 
@@ -32,22 +33,20 @@ pub const CURVATURE_EVIDENCE_NOISE_MULTIPLIER: f64 = 1.0;
 /// inconsistent TDOAs and keeps the legacy low-confidence answer.
 pub const COMPACT_ARRAY_MAX_APERTURE_M: f64 = 0.5;
 /// Ceiling (metres) on the k-aperture minimum range, so a wide compact array
-/// (3 x 0.5 m = 1.5 m) can still fix sources 0.5 m out. Python mirror of the
-/// same name.
+/// (3 x 0.5 m = 1.5 m) can still fix sources 0.5 m out. Same value as the
+/// reference Python constant of the same name.
 pub const COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_CAP_M: f64 = 0.5;
-/// Python `DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS` (Settings
-/// `localization_curvature_evidence_timing_floor_seconds`): measured live
-/// GCC-PHAT jitter floor a near-field fix's curvature must beat. 0 = legacy.
+/// Default timing-noise floor (seconds) a near-field fix's wavefront
+/// curvature must beat: the measured GCC-PHAT jitter on a live 5 cm array.
+/// 0 disables the floor (only one interpolated sample of quantisation).
 pub const DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS: f64 = 20.0e-6;
-/// Python `DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES` (Settings
-/// `localization_compact_array_minimum_near_field_range_apertures`). 0 = off.
+/// Default minimum near-field range, in array apertures, below which a compact
+/// array's fix is always replaced by its plane-wave projection. 0 = off.
 pub const DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES: f64 = 3.0;
 
-/// The two operator knobs of the guard (Settings
-/// `localization_curvature_evidence_timing_floor_seconds` and
-/// `localization_compact_array_minimum_near_field_range_apertures`), bundled
-/// so callers thread one value from config to the solver. Python mirror:
-/// `far_field_model_selection.CompactArrayGuardSettings`.
+/// The two operator knobs of the guard (timing-noise floor and minimum
+/// near-field range in apertures), bundled so callers thread one value from
+/// configuration to the solver.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CompactArrayGuardSettings {
     pub curvature_evidence_timing_floor_seconds: f64,
@@ -70,7 +69,7 @@ pub struct FarFieldAlternative {
     pub residual_rms_seconds: f64,
 }
 
-/// Inputs mirroring the Python keyword arguments.
+/// Inputs of the near-field collapse check.
 pub struct FarFieldGuardInputs<'model> {
     pub centroid_m: Vector3<f64>,
     pub near_field_position_m: Vector3<f64>,

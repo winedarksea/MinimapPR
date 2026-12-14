@@ -1,5 +1,4 @@
-//! Post-window label reconciliation for sibling clusters of one analysis window
-//! (port of `minimappr/core/onset_window_label_reconciliation.py`).
+//! Post-window label reconciliation for sibling clusters of one analysis window.
 //!
 //! The SNR-gradient tier proves a cluster's classifier mostly heard *its* bird,
 //! which justifies the cluster's top label but not the rest of the window's

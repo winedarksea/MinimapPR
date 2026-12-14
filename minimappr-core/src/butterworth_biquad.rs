@@ -1,5 +1,13 @@
-//! Butterworth biquad cascades shared by the sidecar preprocessing chain and
-//! Field Mode nodes. Pure math with no IO, so it builds for wasm32 and mobile.
+//! Butterworth low-pass and high-pass filters as cascades of second-order
+//! sections (biquads).
+//!
+//! [`butter_lowpass_sos`] / [`butter_highpass_sos`] design the cascade from an
+//! order, a cutoff in Hz and a sample rate in Hz (bilinear transform, per-section
+//! Q); [`BiquadCoefficients::process`] runs one sample through one section in
+//! Direct Form II Transposed, which stays numerically stable in `f32`.
+//! [`BiquadCoefficients::steady_state_for_constant_input`] pre-loads the state for
+//! a DC level so a filter started mid-stream does not ring. Pure math, no
+//! allocation in the per-sample path.
 
 // ---------------------------------------------------------------------------
 // Biquad cascade — Butterworth design via direct bilinear transform with

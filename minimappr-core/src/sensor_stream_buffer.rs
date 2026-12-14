@@ -1,3 +1,22 @@
+//! Per-sensor ring buffer of audio on a shared nanosecond timeline.
+//!
+//! [`SensorStreamBuffer`] holds the most recent `max_duration_seconds` of one
+//! channel. Each `append` places a block of samples by its packet start time
+//! (nanoseconds) and, when the node provides them, its sample indices; lost
+//! packets become zero-filled gaps tracked in a coverage mask, so a later
+//! window can tell real audio from fill. Windows are read by end or centre time
+//! (`window_ending_at`, `window_centered_at`), with optional concealment of
+//! short gaps, plus coverage statistics for the same span.
+//!
+//! The sample-index <-> time mapping is one straight line
+//! ([`crate::sample_timeline_mapping`]) that the timeline modules can re-anchor
+//! or re-rate without moving any buffered sample. A large backward or forward
+//! time jump re-anchors the buffer; stale frames older than the whole buffer are
+//! dropped and counted. With the `tracing` feature, re-anchors are logged.
+//!
+//! Behaviour, including concealment, matches the reference Python
+//! implementation in the MinimapPR repository.
+
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
