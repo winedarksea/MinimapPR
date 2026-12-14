@@ -40,7 +40,38 @@ Owed: run the same command on the box before and after Phase 1 lands.
 
 ## Phase 1 results
 
-(Filled per item: before → after, parity evidence.)
+### Combined, quiet machine (Apple M2, 2026-12-14, after 1.1, 1.2, 1.4, 1.5, 1.6 and the sidelobe top-k fix)
+
+Measured with `-- --baseline before` against the table above, nothing else
+running. The per-item sections below were measured while several agents
+benched in parallel, so treat their absolute numbers as noisy; this table is
+the reference.
+
+| Bench | Before | After | Change |
+|---|---|---|---|
+| `srp_tetra_solve_16k_80ms_interp4` | 575 µs | 306 µs | −47% |
+| `srp_5_tetra_km_solve` | 1.015 s | 567 ms | −44% |
+| `gcc_phat_16384_lag8` | 863 µs | 720 µs | −14% |
+| `gcc_phat_4096_lag8` | 195 µs | 130 µs | −33% |
+| `localize_onset_clusters_3_tetra_0p9s` | 148 ms | 57 ms | −62% |
+| `localize_onset_clusters_3_tetra_0p9s_cached` | — | 55 ms | (new) |
+| `solve_cartesian_tdoa_5_node` | 76 µs | 78 µs | unchanged (not in Phase 1) |
+
+Probes: the km position is bit-identical to the baseline; the tetra direction
+moves in the 7th significant digit (realfft roundoff, item 1.2).
+
+**Sidelobe top-k (`gcc_phat_quality.rs`):** `peak_to_sidelobe_quality` fully
+sorted every ring value to read the top 3; a profile put that at ~46% of the
+km solve. It now selects the top 3 (`select_nth_unstable_by`) and sorts only
+those, which keeps the summation order and so the bits.
+
+**1.3 km target (< 100 ms) is not met.** What remains is dominated by ~190
+inverse FFTs of 2^18 points (one per cross-node pair over the km lag span).
+Reaching 100 ms needs fewer or shorter transforms (decimated cross-node pairs
+or a narrower span from a coarse first pass): a behaviour change, so it goes
+behind a flag with an E5/km e2e gate, not into this parity-preserving phase.
+The Python polyphase 4x port (C1 2e60bc23) was not taken: it changes rounding
+(Python matched to ~1e-16, not bit-exact) and does not remove the transforms.
 
 ### 1.4 Onset clustering caches (2026-12-14)
 
