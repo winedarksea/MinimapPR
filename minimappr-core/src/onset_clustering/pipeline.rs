@@ -25,6 +25,7 @@ use super::geometry_prior::build_node_plane_ground_prior;
 use super::geometry_resolution::{
     apply_window_level_holds, build_window_spatial_grid, ground_prior_settings,
 };
+use super::geometry_cache::{OnsetClusteringGeometryCache, WindowGeometryKey};
 use super::numeric::{python_round_to_i64, SpectralTransforms};
 use super::onset_detection::{
     build_subband_history, detect_onsets, OnsetDetectionSettings, SubbandHistorySettings,
@@ -179,8 +180,16 @@ fn assemble_onset_frames(
 /// Every onset frame of a window (template node, band, pair curves), without
 /// the SRP, clustering and refinement stages.
 pub fn detect_onset_frames(input: &OnsetClusteringInput, config: &OnsetClusteringConfig) -> Vec<OnsetFrame> {
-    let mut transforms = SpectralTransforms::default();
-    assemble_onset_frames(input, config, &mut transforms, None).frames.into_values().collect()
+    detect_onset_frames_with_cache(input, config, &mut OnsetClusteringGeometryCache::default())
+}
+
+/// [`detect_onset_frames`] reusing `cache`'s FFT plans and windows.
+pub fn detect_onset_frames_with_cache(
+    input: &OnsetClusteringInput,
+    config: &OnsetClusteringConfig,
+    cache: &mut OnsetClusteringGeometryCache,
+) -> Vec<OnsetFrame> {
+    assemble_onset_frames(input, config, cache.transforms(), None).frames.into_values().collect()
 }
 
 /// Localize every onset cluster in one window. The window's strongest cluster
@@ -197,11 +206,33 @@ pub fn localize_onset_clusters(
 pub fn localize_onset_clusters_traced(
     input: &OnsetClusteringInput,
     config: &OnsetClusteringConfig,
-    mut trace: Option<&mut OnsetClusteringTrace>,
+    trace: Option<&mut OnsetClusteringTrace>,
 ) -> OnsetClusteringResult {
-    let mut transforms = SpectralTransforms::default();
+    let mut cache = OnsetClusteringGeometryCache::default();
+    localize_onset_clusters_traced_with_cache(input, config, trace, &mut cache)
+}
+
+/// [`localize_onset_clusters`] reusing `cache` across windows: the result is
+/// identical to an uncached call; only the cost of rebuilding FFT plans, the
+/// candidate grid and its lag tables for an unchanged geometry is saved.
+pub fn localize_onset_clusters_with_cache(
+    input: &OnsetClusteringInput,
+    config: &OnsetClusteringConfig,
+    cache: &mut OnsetClusteringGeometryCache,
+) -> OnsetClusteringResult {
+    localize_onset_clusters_traced_with_cache(input, config, None, cache)
+}
+
+/// [`localize_onset_clusters_traced`] reusing `cache` (see
+/// [`localize_onset_clusters_with_cache`]).
+pub fn localize_onset_clusters_traced_with_cache(
+    input: &OnsetClusteringInput,
+    config: &OnsetClusteringConfig,
+    mut trace: Option<&mut OnsetClusteringTrace>,
+    cache: &mut OnsetClusteringGeometryCache,
+) -> OnsetClusteringResult {
     let OnsetFrameAssembly { nodes, histories, mut frames, onset_count, frame_samples, consumed_now } =
-        assemble_onset_frames(input, config, &mut transforms, trace.as_deref_mut());
+        assemble_onset_frames(input, config, cache.transforms(), trace.as_deref_mut());
     if frames.is_empty() {
         return OnsetClusteringResult {
             clusters: Vec::new(),
@@ -232,18 +263,21 @@ pub fn localize_onset_clusters_traced(
         .flat_map(|a| positions.iter().map(move |b| distance(a, b)))
         .fold(0.0, f64::max);
     let prior = build_node_plane_ground_prior(&centroid_list, &ground_prior_settings(config));
-    let grid = if aperture <= COMPACT_ARRAY_MAX_APERTURE_M {
-        build_direction_grid(
-            layout_centroid,
-            config.srp_azimuth_step_deg,
-            config.srp_elevation_step_deg,
-            input.far_field_default_range_m,
-        )
-    } else {
-        build_window_spatial_grid(layout_centroid, &centroid_list, config)
-    };
-    let peaks = frame_peaks(&mut frames, &grid, &prior, input, config);
-    let mut clusters = cluster_frame_peaks(&peaks, &grid, config);
+    let geometry_key = WindowGeometryKey::of(input, &nodes, config);
+    let (grid, lag_tables) = cache.window_geometry(geometry_key, || {
+        if aperture <= COMPACT_ARRAY_MAX_APERTURE_M {
+            build_direction_grid(
+                layout_centroid,
+                config.srp_azimuth_step_deg,
+                config.srp_elevation_step_deg,
+                input.far_field_default_range_m,
+            )
+        } else {
+            build_window_spatial_grid(layout_centroid, &centroid_list, config)
+        }
+    });
+    let peaks = frame_peaks(&mut frames, grid, &prior, input, config, lag_tables);
+    let mut clusters = cluster_frame_peaks(&peaks, grid, config);
     apply_onset_echo_and_persistence_checks(
         &mut clusters,
         &frames,
@@ -282,7 +316,7 @@ pub fn localize_onset_clusters_traced(
         .collect();
     apply_window_level_holds(
         &mut localized,
-        &context.grid,
+        context.grid,
         &centroid_list,
         input.sound_speed_mps,
         config,

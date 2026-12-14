@@ -7,6 +7,7 @@
 //! rather than the textbook equivalents, which differ in the last bits and can
 //! flip argmax or threshold decisions downstream.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use num_complex::Complex64;
@@ -105,19 +106,28 @@ pub fn percentile_of_sorted(sorted: &[f64], percent: f64) -> f64 {
     }
 }
 
+/// `np.median`. Selection instead of a full sort: under `total_cmp` the
+/// element at rank k (and the largest below it) is the same value a sort puts
+/// there, so the result is bit-identical.
 pub fn median(values: &[f64]) -> f64 {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let count = sorted.len();
+    let count = values.len();
     if count == 0 {
         return f64::NAN;
     }
+    let mut scratch = values.to_vec();
+    let middle = count / 2;
+    let (below, upper_middle, _) = scratch.select_nth_unstable_by(middle, f64::total_cmp);
+    let upper_middle = *upper_middle;
     if count % 2 == 1 {
-        sorted[count / 2]
-    } else {
-        // np.median takes the mean of the two middle values.
-        (sorted[count / 2 - 1] + sorted[count / 2]) / 2.0
+        return upper_middle;
     }
+    // np.median takes the mean of the two middle values.
+    let lower_middle = below
+        .iter()
+        .copied()
+        .max_by(f64::total_cmp)
+        .expect("an even, non-empty slice has a lower middle");
+    (lower_middle + upper_middle) / 2.0
 }
 
 pub fn mean(values: &[f64]) -> f64 {
@@ -161,13 +171,37 @@ pub fn interp(x: f64, xp: &[f64], fp: &[f64], left: f64, right: f64) -> f64 {
     if x == xp[last] {
         return fp[last];
     }
-    // Largest j with xp[j] <= x (x < xp[last] here).
-    let j = xp.partition_point(|knot| *knot <= x) - 1;
+    let j = last_knot_at_or_below(xp, x);
     if xp[j] == x {
         return fp[j];
     }
     let slope = (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]);
     slope * (x - xp[j]) + fp[j]
+}
+
+/// Steps the evenly-spaced guess may walk before falling back to bisection.
+const UNIFORM_KNOT_GUESS_MAX_STEPS: usize = 4;
+
+/// Largest j with `xp[j] <= x`, for `xp[0] <= x < xp[last]`. Correlation lags
+/// and rfft bins are evenly spaced, so the index is guessed from the mean step
+/// and corrected by a short walk: the walk stops only at the unique j with
+/// `xp[j] <= x < xp[j + 1]`, so the result is exactly `partition_point`'s.
+/// Unevenly spaced knots fall back to bisection.
+fn last_knot_at_or_below(xp: &[f64], x: f64) -> usize {
+    let last = xp.len() - 1;
+    let mean_step = (xp[last] - xp[0]) / last as f64;
+    // `as usize` saturates (NaN / negative -> 0, inf -> MAX).
+    let mut j = (((x - xp[0]) / mean_step) as usize).min(last - 1);
+    for _ in 0..UNIFORM_KNOT_GUESS_MAX_STEPS {
+        if xp[j] > x {
+            j -= 1; // xp[0] <= x, so j > 0 here
+        } else if xp[j + 1] <= x {
+            j += 1; // x < xp[last], so j + 1 < last here
+        } else {
+            return j;
+        }
+    }
+    xp.partition_point(|knot| *knot <= x) - 1
 }
 
 /// `np.interp` with edge values held outside the knots.
@@ -188,15 +222,34 @@ pub fn power_of_two_at_least(value: usize) -> usize {
     2usize.pow((value as f64).log2().ceil() as u32)
 }
 
-/// FFT plans shared by one clustering call (sans-IO: owned by the caller's stack).
+/// Distinct window lengths kept before the window cache is reset (a layout
+/// uses a handful: noise segment, template, one search length per baseline).
+const MAX_CACHED_WINDOW_LENGTHS: usize = 64;
+
+/// FFT plans, scratch and analysis windows for onset clustering. A fresh one
+/// per call is correct; holding one across windows (see
+/// `pipeline::OnsetClusteringGeometryCache`) skips re-planning. Sans-IO: no
+/// shared state, owned by the caller.
 pub struct SpectralTransforms {
     planner: FftPlanner<f64>,
+    scratch: Vec<Complex64>,
+    hann_windows: BTreeMap<usize, Arc<HannWindow>>,
+    tukey_windows: BTreeMap<usize, Arc<[f64]>>,
+}
+
+/// `np.hanning(length)` and its energy `sum(w^2)`.
+pub struct HannWindow {
+    pub weights: Vec<f64>,
+    pub energy: f64,
 }
 
 impl Default for SpectralTransforms {
     fn default() -> Self {
         Self {
             planner: FftPlanner::new(),
+            scratch: Vec::new(),
+            hann_windows: BTreeMap::new(),
+            tukey_windows: BTreeMap::new(),
         }
     }
 }
@@ -210,12 +263,48 @@ impl SpectralTransforms {
         self.planner.plan_fft_inverse(length)
     }
 
+    /// `process` with a reused scratch buffer (same arithmetic as `process`).
+    fn run(&mut self, plan: &Arc<dyn Fft<f64>>, buffer: &mut [Complex64]) {
+        let needed = plan.get_inplace_scratch_len();
+        if self.scratch.len() < needed {
+            self.scratch.resize(needed, Complex64::new(0.0, 0.0));
+        }
+        plan.process_with_scratch(buffer, &mut self.scratch[..needed]);
+    }
+
+    /// Cached `np.hanning(length)` with `energy = sum(w^2)`.
+    pub fn hann_window(&mut self, length: usize) -> Arc<HannWindow> {
+        if self.hann_windows.len() >= MAX_CACHED_WINDOW_LENGTHS && !self.hann_windows.contains_key(&length) {
+            self.hann_windows.clear();
+        }
+        self.hann_windows
+            .entry(length)
+            .or_insert_with(|| {
+                let weights = numpy_hanning(length);
+                let energy = weights.iter().map(|weight| weight * weight).sum::<f64>();
+                Arc::new(HannWindow { weights, energy })
+            })
+            .clone()
+    }
+
+    /// Cached window built by `build` for `length` (the correlation's Tukey taper).
+    pub fn tukey_window(&mut self, length: usize, build: impl FnOnce(usize) -> Vec<f64>) -> Arc<[f64]> {
+        if self.tukey_windows.len() >= MAX_CACHED_WINDOW_LENGTHS && !self.tukey_windows.contains_key(&length) {
+            self.tukey_windows.clear();
+        }
+        self.tukey_windows
+            .entry(length)
+            .or_insert_with(|| Arc::from(build(length)))
+            .clone()
+    }
+
     /// `np.fft.rfft(signal, length)` (zero-padded or truncated to `length`).
     pub fn rfft(&mut self, signal: &[f64], length: usize) -> Vec<Complex64> {
         let mut buffer: Vec<Complex64> = (0..length)
             .map(|index| Complex64::new(signal.get(index).copied().unwrap_or(0.0), 0.0))
             .collect();
-        self.forward(length).process(&mut buffer);
+        let plan = self.forward(length);
+        self.run(&plan, &mut buffer);
         buffer.truncate(length / 2 + 1);
         buffer
     }
@@ -238,7 +327,8 @@ impl SpectralTransforms {
         for bin in 1..upper {
             buffer[length - bin] = buffer[bin].conj();
         }
-        self.inverse(length).process(&mut buffer);
+        let plan = self.inverse(length);
+        self.run(&plan, &mut buffer);
         buffer
             .iter()
             .map(|value| value.re / length as f64)
@@ -248,7 +338,8 @@ impl SpectralTransforms {
     /// `np.fft.ifft(full)` magnitudes (backward normalisation).
     pub fn ifft_magnitudes(&mut self, mut full: Vec<Complex64>) -> Vec<f64> {
         let length = full.len();
-        self.inverse(length).process(&mut full);
+        let plan = self.inverse(length);
+        self.run(&plan, &mut full);
         full.iter()
             .map(|value| (value / length as f64).norm())
             .collect()
@@ -273,6 +364,49 @@ mod tests {
         assert_eq!(interp(2.0, &xp, &fp, 0.0, 0.0), 20.0);
         assert_eq!(interp(0.5, &xp, &fp, 0.0, 0.0), 5.0);
         assert_eq!(interp_clamped(5.0, &xp, &fp), 20.0);
+    }
+
+    #[test]
+    fn knot_lookup_matches_bisection_on_even_and_uneven_knots() {
+        // Correlation lags as `frame_correlation` builds them (not exactly even in f64).
+        let even: Vec<f64> = (0..=97).map(|index| (index as f64 / 4.0 - 12.0) / 12_000.0).collect();
+        let uneven: Vec<f64> = (0..40).map(|index| (index as f64).powi(3) * 1e-3 - 0.5).collect();
+        for knots in [&even, &uneven] {
+            let (first, last) = (knots[0], knots[knots.len() - 1]);
+            let mut queries: Vec<f64> = knots[..knots.len() - 1].to_vec();
+            queries.extend(knots.windows(2).map(|pair| 0.5 * (pair[0] + pair[1])));
+            queries.extend((0..1_000).map(|step| first + (last - first) * step as f64 / 1_000.0));
+            queries.extend(knots[1..].iter().map(|knot| knot.next_down()));
+            for x in queries.into_iter().filter(|x| *x >= first && *x < last) {
+                assert_eq!(
+                    last_knot_at_or_below(knots, x),
+                    knots.partition_point(|knot| *knot <= x) - 1,
+                    "x = {x:e}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn selection_median_matches_sorted_median() {
+        let mut state = 17u64;
+        for count in 1..40 {
+            let values: Vec<f64> = (0..count)
+                .map(|_| {
+                    state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    // Repeats, signed zeros and ties on purpose.
+                    [(state >> 40) as f64 / 1e3, 0.0, -0.0, 1.0][(state >> 20) as usize % 4]
+                })
+                .collect();
+            let mut sorted = values.clone();
+            sorted.sort_by(f64::total_cmp);
+            let expected = if count % 2 == 1 {
+                sorted[count / 2]
+            } else {
+                (sorted[count / 2 - 1] + sorted[count / 2]) / 2.0
+            };
+            assert_eq!(median(&values).to_bits(), expected.to_bits());
+        }
     }
 
     #[test]

@@ -24,12 +24,12 @@ const SWEEP_HZ: (f64, f64) = (2_000.0, 2_600.0);
 const NOISE_RMS: f64 = 0.002;
 const SOURCE_AMPLITUDE: f64 = 2.0;
 const TETRA_EDGE_M: f64 = 0.05;
-const NODE_ORIGINS_M: [(&str, Point3); 3] = [
+pub(super) const NODE_ORIGINS_M: [(&str, Point3); 3] = [
     ("node-a", [0.0, 0.0, 0.0]),
     ("node-b", [20.0, 0.0, 0.0]),
     ("node-c", [10.0, 18.0, 0.0]),
 ];
-const BIRD_M: Point3 = [6.0, 12.0, 2.0];
+pub(super) const BIRD_M: Point3 = [6.0, 12.0, 2.0];
 
 fn tetra_offsets() -> [Point3; 4] {
     let a = TETRA_EDGE_M;
@@ -82,7 +82,7 @@ fn call_sample(time_s: f64) -> f64 {
     phase.sin() * envelope
 }
 
-fn window(nodes: &[(&str, Point3)], bird_m: Point3) -> OnsetClusteringInput {
+pub(super) fn window(nodes: &[(&str, Point3)], bird_m: Point3) -> OnsetClusteringInput {
     let samples = (WINDOW_SECONDS * SAMPLE_RATE_HZ as f64) as usize;
     let mut noise = NoiseSource(7);
     let mut input = OnsetClusteringInput {

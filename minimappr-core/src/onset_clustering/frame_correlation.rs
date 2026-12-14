@@ -16,7 +16,7 @@
 use num_complex::Complex64;
 
 use super::numeric::{
-    interp, interp_clamped, linspace, numpy_hanning, percentile, power_of_two_at_least,
+    interp, interp_clamped, linspace, percentile, power_of_two_at_least,
     rfft_frequencies, SpectralTransforms,
 };
 
@@ -140,17 +140,13 @@ fn hann_density(
     fft_length: usize,
     transforms: &mut SpectralTransforms,
 ) -> Vec<f64> {
-    let window = numpy_hanning(segment.len());
+    let window = transforms.hann_window(segment.len());
     let windowed: Vec<f64> = segment
         .iter()
-        .zip(&window)
+        .zip(&window.weights)
         .map(|(value, weight)| value * weight)
         .collect();
-    let window_energy = window
-        .iter()
-        .map(|weight| weight * weight)
-        .sum::<f64>()
-        .max(POWER_FLOOR);
+    let window_energy = window.energy.max(POWER_FLOOR);
     transforms
         .rfft(&windowed, fft_length)
         .iter()
@@ -263,11 +259,59 @@ pub struct CorrelationSettings {
     pub envelope_regardless_of_bandwidth: bool,
 }
 
+/// The template's Hann density and tapered spectrum per FFT length, so a
+/// frame's template is transformed once per distinct length rather than once
+/// per pair (search lengths, hence FFT lengths, differ only by baseline).
+pub struct TemplateSpectrumCache<'signal> {
+    template: &'signal [f64],
+    /// (fft_length, hann density, tapered spectrum)
+    spectra: Vec<(usize, Vec<f64>, Vec<Complex64>)>,
+}
+
+impl<'signal> TemplateSpectrumCache<'signal> {
+    pub fn new(template: &'signal [f64]) -> Self {
+        Self { template, spectra: Vec::new() }
+    }
+
+    /// Index of `fft_length`'s entry, computing it on first use.
+    fn entry(&mut self, fft_length: usize, transforms: &mut SpectralTransforms) -> usize {
+        if let Some(index) = self.spectra.iter().position(|(length, _, _)| *length == fft_length) {
+            return index;
+        }
+        let density = hann_density(self.template, fft_length, transforms);
+        let tapered_template = tapered(self.template, transforms);
+        let spectrum = transforms.rfft(&tapered_template, fft_length);
+        self.spectra.push((fft_length, density, spectrum));
+        self.spectra.len() - 1
+    }
+}
+
+fn tapered(segment: &[f64], transforms: &mut SpectralTransforms) -> Vec<f64> {
+    let window = transforms.tukey_window(segment.len(), tukey);
+    segment.iter().zip(window.iter()).map(|(v, w)| v * w).collect()
+}
+
 pub fn correlate_template_against_search(
     pair: &TemplateSearchPair<'_>,
     settings: &CorrelationSettings,
     transforms: &mut SpectralTransforms,
 ) -> Option<PairCorrelationCurve> {
+    let mut template_spectra = TemplateSpectrumCache::new(pair.template);
+    correlate_template_against_search_cached(pair, settings, transforms, &mut template_spectra)
+}
+
+/// [`correlate_template_against_search`] reusing `template_spectra`, which
+/// must have been built for `pair.template` (the same slice); a different
+/// slice is transformed afresh, never served from the cache.
+pub fn correlate_template_against_search_cached(
+    pair: &TemplateSearchPair<'_>,
+    settings: &CorrelationSettings,
+    transforms: &mut SpectralTransforms,
+    template_spectra: &mut TemplateSpectrumCache<'_>,
+) -> Option<PairCorrelationCurve> {
+    if !std::ptr::eq(pair.template, template_spectra.template) {
+        return correlate_template_against_search(pair, settings, transforms);
+    }
     let template = pair.template;
     let search = pair.search;
     if template.len() < MINIMUM_TEMPLATE_SAMPLES
@@ -277,7 +321,8 @@ pub fn correlate_template_against_search(
     }
     let fft_length = power_of_two_at_least(search.len() + template.len());
     let frequencies = rfft_frequencies(fft_length, settings.sample_rate_hz as f64);
-    let template_density = hann_density(template, fft_length, transforms);
+    let template_entry = template_spectra.entry(fft_length, transforms);
+    let (_, template_density, template_spectrum) = &template_spectra.spectra[template_entry];
     let search_density = hann_density(search, fft_length, transforms);
     let joint_snr: Vec<f64> = frequencies
         .iter()
@@ -303,15 +348,8 @@ pub fn correlate_template_against_search(
     if weight_sum <= 0.0 {
         return None;
     }
-    let tapered = |segment: &[f64]| -> Vec<f64> {
-        segment
-            .iter()
-            .zip(tukey(segment.len()))
-            .map(|(v, w)| v * w)
-            .collect()
-    };
-    let template_spectrum = transforms.rfft(&tapered(template), fft_length);
-    let search_spectrum = transforms.rfft(&tapered(search), fft_length);
+    let tapered_search = tapered(search, transforms);
+    let search_spectrum = transforms.rfft(&tapered_search, fft_length);
     let whitened: Vec<Complex64> = (0..frequencies.len())
         .map(|bin| {
             let cross = search_spectrum[bin] * template_spectrum[bin].conj();

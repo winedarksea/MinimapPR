@@ -42,6 +42,43 @@ Owed: run the same command on the box before and after Phase 1 lands.
 
 (Filled per item: before → after, parity evidence.)
 
+### 1.4 Onset clustering caches (2026-12-14)
+
+Changes: `OnsetClusteringGeometryCache` + `localize_onset_clusters_with_cache`
+(FFT plans/scratch, Hann/Tukey windows, the window grid and its lag tables
+kept per geometry, LRU-bounded; `localize_onset_clusters` is a wrapper); lag
+tables built from per-sensor distance tables; `interp` (and so
+`PairCorrelationCurve::value_at`) finds its knot by an evenly-spaced guess
+plus an exact short walk instead of bisection; the template's density and
+spectrum computed once per FFT length per frame; `median` by selection. The
+sidecar parks up to two caches across compute-pool threads
+(`dsp_compute_onset_clusters.rs`); `OnsetClipSetLocalizer` holds one.
+
+Bench (Mac, heavily loaded by parallel agents, load average 22–30, so old and
+new binaries were run interleaved, three rounds):
+
+| Round | before | after | after, cached |
+|---|---|---|---|
+| 1 | 575 ms | 189 ms | 152 ms |
+| 2 | 249 ms | 87 ms | 96 ms |
+| 3 | 336 ms | 195 ms | 114 ms |
+
+About 1.7–3x per round. The geometry cache adds little on this bench
+(cached vs uncached is within noise): most of the gain is the lag tables,
+`value_at` and the median, which every call gets. Re-measure on a quiet
+machine and on the Bluefin box.
+
+Parity: output is bit-identical. Six windows (three-node and single-tetra
+direction grids, four-node, two-source, phone config with cell pooling and
+envelope correlation) dumped with `{:?}` before and after are byte-equal;
+`geometry_cache_tests` checks cached == uncached across geometry changes and
+evictions; Python cross-language parity tests pass.
+
+Not done: real FFTs. Packing real input into a half-length rustfft would
+change the last bits (different arithmetic order), so it cannot stay
+bit-identical. Follow-up once `realfft` lands, with the parity tests'
+tolerance as the gate.
+
 ## Python-vs-Rust scorecard verdicts
 
 Produced by `scripts/core_vs_python_scorecard.py` (helpers in

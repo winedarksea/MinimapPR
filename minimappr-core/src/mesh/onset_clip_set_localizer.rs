@@ -19,8 +19,11 @@ use std::collections::BTreeMap;
 use crate::protocol::wire_codes::FrequencyBandHz;
 use crate::onset_clustering::attribution_decision::{AttributionThresholds, ClassifierAnswer, InterfererOnset};
 use crate::onset_clustering::attribution_evidence::ClusterAttributionEvidence;
-use crate::onset_clustering::pipeline::detect_onset_frames;
-use crate::onset_clustering::{localize_onset_clusters, ClusterStatus, LocalizedOnsetCluster, OnsetClusteringConfig, OnsetClusteringInput};
+use crate::onset_clustering::pipeline::detect_onset_frames_with_cache;
+use crate::onset_clustering::{
+    localize_onset_clusters_with_cache, ClusterStatus, LocalizedOnsetCluster, OnsetClusteringConfig,
+    OnsetClusteringGeometryCache, OnsetClusteringInput,
+};
 use crate::protocol::NodeId;
 use crate::srp_layout::lm_handoff::{LmSeed, PairTdoaObservation, TdoaSeedRefiner};
 
@@ -162,6 +165,8 @@ pub struct OnsetClipSetLocalizer {
     classifier: Option<Box<ClusterWindowClassifier>>,
     /// The last call's aligned window, so attribution reruns do not decode again.
     aligned_cache: RefCell<Option<(AlignedWindowKey, AlignedCallWindow)>>,
+    /// FFT plans, grid and lag tables kept across calls (bounded; exact reuse).
+    onset_geometry_cache: RefCell<OnsetClusteringGeometryCache>,
 }
 
 /// What an aligned window depends on. Keyed on the request's window and clip
@@ -205,7 +210,12 @@ fn parse_node_id(text: &str) -> Option<NodeId> {
 
 impl OnsetClipSetLocalizer {
     pub fn new(config: OnsetClipLocalizerConfig) -> Self {
-        Self { config, classifier: None, aligned_cache: RefCell::new(None) }
+        Self {
+            config,
+            classifier: None,
+            aligned_cache: RefCell::new(None),
+            onset_geometry_cache: RefCell::new(OnsetClusteringGeometryCache::default()),
+        }
     }
 
     pub fn with_classifier(mut self, classifier: Box<ClusterWindowClassifier>) -> Self {
@@ -257,7 +267,11 @@ impl OnsetClipSetLocalizer {
         if window.nodes.len() < self.config.minimum_contributing_nodes {
             return Err(format!("{} usable clips (rejected: {:?})", window.nodes.len(), window.rejected_clips));
         }
-        let result = localize_onset_clusters(&self.clustering_input(request, &window), &self.config.onset);
+        let result = localize_onset_clusters_with_cache(
+            &self.clustering_input(request, &window),
+            &self.config.onset,
+            &mut self.onset_geometry_cache.borrow_mut(),
+        );
         let accepted: Vec<&LocalizedOnsetCluster> = result
             .clusters
             .iter()
@@ -452,7 +466,11 @@ impl ClipSetLocalizer for OnsetClipSetLocalizer {
         // post-detection chirp round lands in the clip window too, and its
         // broadband onsets otherwise read as end-fire toward the emitter.
         let onset_config = couple_onset_config(&self.config.onset, call_band, config).map_err(|error| error.to_string())?;
-        let frames = detect_onset_frames(&self.clustering_input(request, &window), &onset_config);
+        let frames = detect_onset_frames_with_cache(
+            &self.clustering_input(request, &window),
+            &onset_config,
+            &mut self.onset_geometry_cache.borrow_mut(),
+        );
         let picks: Vec<PairTdoaPick> = frames.iter().flat_map(|frame| frame.curves.iter()).map(|curve| pick_from_curve(curve, &sensor_a)).collect();
         let combined = combine_pair_picks(&picks, config)
             .ok_or_else(|| format!("no coherent pair pick ({} onset frames, {} picks)", frames.len(), picks.len()))?;

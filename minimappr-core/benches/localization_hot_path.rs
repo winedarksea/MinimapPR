@@ -10,7 +10,10 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use minimappr_core::gcc_phat::gcc_phat;
-use minimappr_core::onset_clustering::{localize_onset_clusters, OnsetClusteringConfig};
+use minimappr_core::onset_clustering::{
+    localize_onset_clusters, localize_onset_clusters_with_cache, OnsetClusteringConfig,
+    OnsetClusteringGeometryCache,
+};
 use minimappr_core::onset_clustering::pipeline::OnsetClusteringInput;
 use minimappr_core::srp_phat::{
     estimate_tetrahedral_steering_with_solve_constraints, SolveChannelConstraints, SrpPhatConfig,
@@ -264,6 +267,11 @@ fn bench_onset_clustering(c: &mut Criterion) {
     group.sample_size(10);
     group.bench_function("localize_onset_clusters_3_tetra_0p9s", |b| {
         b.iter(|| localize_onset_clusters(black_box(&input), &config))
+    });
+    // A host holding the geometry cache across windows (sidecar, phones).
+    let mut cache = OnsetClusteringGeometryCache::default();
+    group.bench_function("localize_onset_clusters_3_tetra_0p9s_cached", |b| {
+        b.iter(|| localize_onset_clusters_with_cache(black_box(&input), &config, &mut cache))
     });
     group.finish();
 }
