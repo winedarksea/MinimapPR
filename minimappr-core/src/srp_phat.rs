@@ -45,6 +45,10 @@ mod srp_phat_pair_spectra;
 mod srp_phat_plane_mirror_covariance;
 #[path = "srp_phat_pair_weights.rs"]
 mod srp_phat_pair_weights;
+#[path = "srp_phat_geometry_cache.rs"]
+mod srp_phat_geometry_cache;
+#[path = "srp_phat_near_field.rs"]
+mod srp_phat_near_field;
 pub use crate::tdoa_node_position_covariance::SensorNodePositionStd;
 use crate::tdoa_node_position_covariance::{node_position_error_covariance_m2, WeightedTdoaRow};
 use crate::pair_search_window::{ChannelPairClockMargins, CrossNodeClockSearchMargin};
@@ -54,6 +58,10 @@ use srp_phat_pair_spectra::{pair_phat_correlation, FullWindowSpectra};
 use srp_phat_plane_mirror_covariance::{srp_plane_mirror_covariance_m2, SrpMirrorInputs};
 pub use srp_phat_pair_weights::ChannelPairWeight;
 use srp_phat_pair_weights::{resolved_pair_weight, WeightedMeanSquare};
+pub use srp_phat_geometry_cache::SrpPhatGeometryCache;
+use srp_phat_near_field::{near_field_candidate_from_scan, near_field_scan};
+#[cfg(test)]
+use srp_phat_near_field::{near_field_candidate, sample_pair_correlation};
 
 const EPSILON: f32 = 1e-9;
 const FAR_FIELD_RANGE_CONVERGENCE_TOLERANCE_M: f32 = 0.05;
@@ -351,6 +359,10 @@ pub fn estimate_tetrahedral_steering_with_pair_filter(
 /// into the published position covariance. `active_channels` must be one
 /// connected array: the reference fit, centroid, aperture and grid all
 /// assume it.
+///
+/// Builds the search grid afresh; a caller solving one layout repeatedly
+/// should hold an [`SrpPhatGeometryCache`] and call
+/// [`estimate_tetrahedral_steering_with_geometry_cache`] (same result).
 pub fn estimate_tetrahedral_steering_with_solve_constraints(
     windows: &[Vec<f32>],
     active_channels: &[usize],
@@ -359,6 +371,32 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
     sound_speed_mps: f32,
     config: SrpPhatConfig,
     constraints: SolveChannelConstraints<'_>,
+) -> SrpPhatEvaluation {
+    estimate_tetrahedral_steering_with_geometry_cache(
+        windows,
+        active_channels,
+        mic_positions_m,
+        sample_rate_hz,
+        sound_speed_mps,
+        config,
+        constraints,
+        &mut SrpPhatGeometryCache::with_capacity(1),
+    )
+}
+
+/// [`estimate_tetrahedral_steering_with_solve_constraints`] reusing the
+/// grid and mic-to-grid distances `geometry_cache` holds for this layout
+/// (built on a miss). Bit-identical to the uncached solve.
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_tetrahedral_steering_with_geometry_cache(
+    windows: &[Vec<f32>],
+    active_channels: &[usize],
+    mic_positions_m: &[[f32; 3]],
+    sample_rate_hz: u32,
+    sound_speed_mps: f32,
+    config: SrpPhatConfig,
+    constraints: SolveChannelConstraints<'_>,
+    geometry_cache: &mut SrpPhatGeometryCache,
 ) -> SrpPhatEvaluation {
     if !channel_layout_is_valid(
         windows.len(),
@@ -468,17 +506,31 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
         .map(|measurement| measurement.peak_value)
         .sum::<f32>()
         / measured_tdoa.len() as f32;
-    let initial_near_field_candidate = near_field_candidate(
+    let near_field_scan = near_field_scan(
+        geometry_cache,
         &ordered_channels,
         &pair_observations,
         reference_channel,
         &measured_tdoa,
         mic_positions_m,
-        sample_rate_hz,
         sound_speed_mps,
         config,
-        false,
     );
+    let near_field_candidate_with_escape = |allow_boundary_escape: bool| {
+        near_field_scan.map(|scan| {
+            near_field_candidate_from_scan(
+                scan,
+                allow_boundary_escape,
+                reference_channel,
+                &measured_tdoa,
+                mic_positions_m,
+                sample_rate_hz,
+                sound_speed_mps,
+                config,
+            )
+        })
+    };
+    let initial_near_field_candidate = near_field_candidate_with_escape(false);
     let far_field_candidate = far_field_candidate(
         &ordered_channels,
         reference_channel,
@@ -489,6 +541,8 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
         config,
         channels_span_single_array(&ordered_channels, constraints.array_index_by_channel),
     );
+    // The escape re-uses the first scan's grid scores and seeds (the scan
+    // does not depend on the escape flag); only the outward search is new.
     let near_field_candidate = match (initial_near_field_candidate, far_field_candidate) {
         (Some(near), Some(far))
             if near.is_boundary_clamped
@@ -496,20 +550,7 @@ pub fn estimate_tetrahedral_steering_with_solve_constraints(
                 && far.residual_rms_seconds.is_finite()
                 && far.residual_rms_seconds <= (near.residual_rms_seconds * 0.8) =>
         {
-            Some(
-                near_field_candidate(
-                    &ordered_channels,
-                    &pair_observations,
-                    reference_channel,
-                    &measured_tdoa,
-                    mic_positions_m,
-                    sample_rate_hz,
-                    sound_speed_mps,
-                    config,
-                    true,
-                )
-                .unwrap_or(near),
-            )
+            Some(near_field_candidate_with_escape(true).unwrap_or(near))
         }
         (candidate, _) => candidate,
     };
@@ -960,159 +1001,6 @@ fn refine_reference_position(
         }
     }
     position_m
-}
-
-fn near_field_candidate(
-    active_channels: &[usize],
-    pair_observations: &[PairObservation],
-    reference_channel: usize,
-    measurements: &[ReferenceMeasurement],
-    mic_positions_m: &[[f32; 3]],
-    sample_rate_hz: u32,
-    sound_speed_mps: f32,
-    config: SrpPhatConfig,
-    allow_boundary_escape: bool,
-) -> Option<LocalizationCandidate> {
-    let grid = grid_from_bounds(
-        active_channels,
-        mic_positions_m,
-        config.search_padding_m,
-        config.grid_resolution_m,
-        config.max_grid_points,
-        config.half_space,
-    );
-    if grid.is_empty() {
-        return None;
-    }
-
-    let mut scores = vec![0.0_f32; grid.len()];
-    for pair in pair_observations {
-        for (point_index, point_m) in grid.iter().enumerate() {
-            let predicted_tau_s = predicted_pair_tau_s(
-                *point_m,
-                mic_positions_m[pair.ch_a],
-                mic_positions_m[pair.ch_b],
-                sound_speed_mps,
-            );
-            scores[point_index] +=
-                pair.weight * sample_pair_correlation(&pair.correlation, predicted_tau_s);
-        }
-    }
-
-    let (best_index, best_score) = scores
-        .iter()
-        .copied()
-        .enumerate()
-        .max_by(|(_, left), (_, right)| left.partial_cmp(right).unwrap_or(Ordering::Equal))?;
-    let centroid_m = centroid(active_channels, mic_positions_m);
-    let mut ranked_grid_points: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
-    ranked_grid_points
-        .sort_by(|(_, left), (_, right)| right.partial_cmp(left).unwrap_or(Ordering::Equal));
-    const REFINED_SRP_SEED_COUNT: usize = 8;
-    ranked_grid_points.truncate(REFINED_SRP_SEED_COUNT.min(ranked_grid_points.len()));
-
-    let mut best_position_m = grid[best_index];
-    let mut refined_position_m = best_position_m;
-    let mut residual_rms_seconds = f32::INFINITY;
-    for (candidate_index, _) in ranked_grid_points {
-        let candidate_seed_m = grid[candidate_index];
-        let candidate_position_m = refine_reference_position(
-            candidate_seed_m,
-            reference_channel,
-            measurements,
-            mic_positions_m,
-            sound_speed_mps,
-        );
-        let candidate_residual_rms_seconds = residual_rms(
-            candidate_position_m,
-            reference_channel,
-            measurements,
-            mic_positions_m,
-            sound_speed_mps,
-        );
-        if candidate_residual_rms_seconds < residual_rms_seconds {
-            best_position_m = candidate_seed_m;
-            refined_position_m = candidate_position_m;
-            residual_rms_seconds = candidate_residual_rms_seconds;
-        }
-    }
-    let minimum_std_m = (config.grid_resolution_m * 0.5).max(0.05);
-    let timing_resolution_seconds =
-        1.0 / (sample_rate_hz.max(1) as f32 * config.interp_factor.max(1) as f32);
-    let (mins, maxs) = padded_bounds(active_channels, mic_positions_m, config.search_padding_m);
-    let boundary_clamped =
-        is_boundary_clamped(best_position_m, mins, maxs, config.grid_resolution_m)
-            && !is_well_inside_bounds(refined_position_m, mins, maxs, config.grid_resolution_m);
-    let boundary_radius_m =
-        magnitude(sub(best_position_m, centroid_m)).max(config.grid_resolution_m.max(0.05));
-
-    if boundary_clamped && allow_boundary_escape {
-        const BOUNDARY_ESCAPE_SEED_SCALES: [f32; 4] = [2.0, 4.0, 8.0, 16.0];
-        const MIN_BOUNDARY_ESCAPE_RATIO_FOR_NEAR_UPGRADE: f32 = 4.0;
-        let steering_direction = normalize_or_zero(sub(best_position_m, centroid_m));
-        if magnitude(steering_direction) > EPSILON {
-            for scale_factor in BOUNDARY_ESCAPE_SEED_SCALES {
-                let seed_position_m = add(
-                    centroid_m,
-                    scale(steering_direction, boundary_radius_m * scale_factor),
-                );
-                let candidate_position_m = refine_reference_position(
-                    seed_position_m,
-                    reference_channel,
-                    measurements,
-                    mic_positions_m,
-                    sound_speed_mps,
-                );
-                let candidate_residual_rms_seconds = residual_rms(
-                    candidate_position_m,
-                    reference_channel,
-                    measurements,
-                    mic_positions_m,
-                    sound_speed_mps,
-                );
-                let candidate_boundary_escape_ratio =
-                    magnitude(sub(candidate_position_m, centroid_m)) / boundary_radius_m;
-                if candidate_boundary_escape_ratio >= MIN_BOUNDARY_ESCAPE_RATIO_FOR_NEAR_UPGRADE
-                    && candidate_residual_rms_seconds < residual_rms_seconds
-                {
-                    refined_position_m = candidate_position_m;
-                    residual_rms_seconds = candidate_residual_rms_seconds;
-                }
-            }
-        }
-    }
-
-    let (position_covariance_m2, range_observability) = position_covariance_and_observability(
-        refined_position_m,
-        centroid_m,
-        reference_channel,
-        measurements,
-        mic_positions_m,
-        sample_rate_hz,
-        sound_speed_mps,
-        minimum_std_m,
-    );
-    Some(LocalizationCandidate {
-        position_m: refined_position_m,
-        steering_direction: normalize_or_zero(sub(refined_position_m, centroid_m)),
-        position_covariance_m2,
-        range_observability: Some(if boundary_clamped {
-            range_observability.min(0.25)
-        } else {
-            range_observability
-        }),
-        range_projection_mode: Some(if boundary_clamped {
-            RANGE_BOUNDARY
-        } else {
-            RANGE_REFINED
-        }),
-        bearing_cone_covariance: false,
-        is_boundary_clamped: boundary_clamped,
-        timing_resolution_seconds,
-        residual_rms_seconds,
-        contrast_score: ((best_score - median(&scores)) / (best_score.abs() + EPSILON))
-            .clamp(0.0, 1.0),
-    })
 }
 
 /// `single_array`: every active channel is on one array, whose far-field
@@ -1849,40 +1737,6 @@ fn axis_points(min_m: f32, max_m: f32, resolution_m: f32) -> Vec<f32> {
         current_m += resolution_m;
     }
     values
-}
-
-fn sample_pair_correlation(correlation: &GccPhatCorrelation, tau_seconds: f32) -> f32 {
-    if correlation.lags_seconds.len() < 2 || correlation.magnitudes.is_empty() {
-        return 0.0;
-    }
-    let step_seconds = correlation.lags_seconds[1] - correlation.lags_seconds[0];
-    if step_seconds <= 0.0 {
-        return 0.0;
-    }
-    let position = (tau_seconds - correlation.lags_seconds[0]) / step_seconds;
-    if !(0.0..=(correlation.magnitudes.len().saturating_sub(1) as f32)).contains(&position) {
-        return 0.0;
-    }
-    let lower_index = position.floor() as usize;
-    let upper_index = position.ceil() as usize;
-    if lower_index == upper_index {
-        return correlation.magnitudes[lower_index];
-    }
-    let fraction = position - lower_index as f32;
-    let lower_value = correlation.magnitudes[lower_index];
-    let upper_value = correlation.magnitudes[upper_index];
-    lower_value + ((upper_value - lower_value) * fraction)
-}
-
-fn predicted_pair_tau_s(
-    position_m: [f32; 3],
-    position_a_m: [f32; 3],
-    position_b_m: [f32; 3],
-    sound_speed_mps: f32,
-) -> f32 {
-    let distance_a_m = euclidean_distance(position_m, position_a_m) + EPSILON;
-    let distance_b_m = euclidean_distance(position_m, position_b_m) + EPSILON;
-    (distance_a_m - distance_b_m) / sound_speed_mps.max(1.0)
 }
 
 fn predicted_reference_tau_s(

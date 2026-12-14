@@ -9,10 +9,19 @@ use crate::{
         solver_reference_level_short_block_seconds, ComputePayload,
     },
     srp_phat::{
-        estimate_tetrahedral_steering_with_solve_constraints, SolveChannelConstraints,
-        SolverReferenceChannelFloor, SrpPhatConfig, SrpPhatEvaluation,
+        estimate_tetrahedral_steering_with_geometry_cache, SolveChannelConstraints,
+        SolverReferenceChannelFloor, SrpPhatConfig, SrpPhatEvaluation, SrpPhatGeometryCache,
     },
 };
+
+thread_local! {
+    /// Each compute-pool thread keeps the SRP grid and mic distances of the
+    /// node layouts it solved last (bounded LRU, `DEFAULT_CAPACITY`
+    /// layouts): a layout's grid is rebuilt only when its active channels,
+    /// positions or grid config change. Results are identical either way.
+    static SRP_GEOMETRY_CACHE: std::cell::RefCell<SrpPhatGeometryCache> =
+        std::cell::RefCell::new(SrpPhatGeometryCache::new());
+}
 
 #[cfg(test)]
 thread_local! {
@@ -96,21 +105,24 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
             .pair_admission
             .solve_pair_weight(clock_pair_weights.as_ref(), ch_a, ch_b)
     };
-    estimate_tetrahedral_steering_with_solve_constraints(
-        windows.as_slice(),
-        solve_channels,
-        payload.sensor_layout.positions_m.as_slice(),
-        payload.sr,
-        payload.effective_sound_speed_mps,
-        srp_config,
-        SolveChannelConstraints {
-            admitted_pair_filter: Some(&admits_pair),
-            channel_clock_offsets: Some(payload.pair_admission.channel_clock_offsets()),
-            channel_node_position_std: Some(payload.pair_admission.channel_node_position_std()),
-            array_index_by_channel: Some(payload.pair_admission.sensor_node_indices()),
-            pair_weight: Some(&pair_weight),
-        },
-    )
+    SRP_GEOMETRY_CACHE.with(|geometry_cache| {
+        estimate_tetrahedral_steering_with_geometry_cache(
+            windows.as_slice(),
+            solve_channels,
+            payload.sensor_layout.positions_m.as_slice(),
+            payload.sr,
+            payload.effective_sound_speed_mps,
+            srp_config,
+            SolveChannelConstraints {
+                admitted_pair_filter: Some(&admits_pair),
+                channel_clock_offsets: Some(payload.pair_admission.channel_clock_offsets()),
+                channel_node_position_std: Some(payload.pair_admission.channel_node_position_std()),
+                array_index_by_channel: Some(payload.pair_admission.sensor_node_indices()),
+                pair_weight: Some(&pair_weight),
+            },
+            &mut geometry_cache.borrow_mut(),
+        )
+    })
 }
 
 /// The reference-channel floor for `payload`'s family (see
