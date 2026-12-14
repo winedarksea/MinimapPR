@@ -88,6 +88,13 @@ pub fn steered_render_complement_bin(
     omni_bin * (1.0 - reference_weight) + reference_bin * reference_weight
 }
 
+thread_local! {
+    // Plans are cached per length; a fresh planner per render re-derived the
+    // twiddles of a 30 s window on every call.
+    static COMPLEX_FFT_PLANNER: std::cell::RefCell<FftPlanner<f32>> =
+        std::cell::RefCell::new(FftPlanner::new());
+}
+
 /// Crossover for the unsteered (no localization) classifier render.
 #[derive(Clone, Copy, Debug)]
 pub struct UnsteeredBandSplitRenderConfig {
@@ -146,9 +153,10 @@ pub fn render_unsteered_band_split_f32(
         };
     }
 
-    let mut planner = FftPlanner::<f32>::new();
-    let fft = planner.plan_fft_forward(n);
-    let ifft = planner.plan_fft_inverse(n);
+    let (fft, ifft) = COMPLEX_FFT_PLANNER.with(|planner| {
+        let mut planner = planner.borrow_mut();
+        (planner.plan_fft_forward(n), planner.plan_fft_inverse(n))
+    });
     let spectra: Vec<Vec<Complex32>> = channels[..n_channels]
         .iter()
         .map(|channel| {

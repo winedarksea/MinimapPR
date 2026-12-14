@@ -75,7 +75,7 @@ pub fn run_math(payload: ComputePayload) -> ComputeMathResult {
     ComputeMathResult::Srp(run_srp_math(payload))
 }
 
-fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
+fn run_srp_math(mut payload: ComputePayload) -> SrpComputeMathResult {
     let solves = payload.run_srp
         && (payload.channel_states.len() >= 4 || payload_admits_three_point_nodes(&payload));
     let localization_evaluation = if solves {
@@ -145,18 +145,15 @@ fn run_srp_math(payload: ComputePayload) -> SrpComputeMathResult {
 
     let (pcm_bytes, listenable_pcm_bytes, render_meta, render_cov) =
         if payload.run_classifier_render {
-            let admitted_classification_windows =
-                pair_admitted_render_windows(&payload, &payload.classification_windows);
-            let admitted_listenable_classification_windows =
-                pair_admitted_render_windows(&payload, &payload.listenable_classification_windows);
+            clear_render_excluded_windows(&mut payload);
             let render_channels: &[Vec<f32>] = payload
                 .omni_channels_override
                 .as_deref()
-                .unwrap_or(admitted_classification_windows.as_ref());
+                .unwrap_or(&payload.classification_windows);
             let listenable_render_channels: &[Vec<f32>] = payload
                 .listenable_omni_channels_override
                 .as_deref()
-                .unwrap_or(admitted_listenable_classification_windows.as_ref());
+                .unwrap_or(&payload.listenable_classification_windows);
 
             let cov = render_coverage_json(
                 &payload.classification_coverage,
@@ -455,27 +452,26 @@ fn windows_bit_identical(left: &[Vec<f32>], right: &[Vec<f32>]) -> bool {
         })
 }
 
-/// The trailing classification windows with every channel the pair admission
-/// keeps out of a beamformed render emptied (the render drops empty channels).
-/// Override channels (omni fallbacks) are node-local or unaligned mixes and
-/// pass through untouched.
-fn pair_admitted_render_windows<'a>(
-    payload: &ComputePayload,
-    windows: &'a [Vec<f32>],
-) -> std::borrow::Cow<'a, [Vec<f32>]> {
+/// Empties, in place, every classification window the pair admission keeps
+/// out of a beamformed render (the render drops empty channels). The windows
+/// are read only by the render after the solve, so emptying the payload's own
+/// copies replaces cloning every 30 s window just to clear a few. Override
+/// channels (omni fallbacks) are node-local or unaligned mixes and are not
+/// touched.
+fn clear_render_excluded_windows(payload: &mut ComputePayload) {
     let render_excluded = payload
         .pair_admission
         .render_excluded_sensor_indices(&payload.sensor_layout);
-    if render_excluded.is_empty() {
-        return std::borrow::Cow::Borrowed(windows);
-    }
-    let mut admitted = windows.to_vec();
     for sensor_index in render_excluded {
-        if let Some(window) = admitted.get_mut(sensor_index) {
-            window.clear();
+        for windows in [
+            &mut payload.classification_windows,
+            &mut payload.listenable_classification_windows,
+        ] {
+            if let Some(window) = windows.get_mut(sensor_index) {
+                *window = Vec::new();
+            }
         }
     }
-    std::borrow::Cow::Owned(admitted)
 }
 
 fn enrich_node_context_with_runtime_telemetry(payload: &mut ComputePayload) {

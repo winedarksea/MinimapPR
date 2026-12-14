@@ -1,5 +1,5 @@
 use num_complex::Complex32;
-use rustfft::FftPlanner;
+use realfft::RealFftPlanner;
 use serde::{Deserialize, Serialize};
 
 use crate::dsp_math::{alias_cutoff_from_positions, raised_cosine_band_weight, steering_delays_s};
@@ -7,6 +7,8 @@ use crate::dsp_math::{alias_cutoff_from_positions, raised_cosine_band_weight, st
 pub mod high_band_reference;
 #[cfg(test)]
 mod high_band_reference_parity_tests;
+#[cfg(test)]
+mod real_fft_render_equivalence_tests;
 
 use high_band_reference::{select_steered_reference_channel, steered_render_complement_bin};
 
@@ -195,38 +197,46 @@ pub fn render_band_split_f32_with_high_band_source(
         ClassifierHighBandSource::ChannelMean => None,
     };
 
-    thread_local! {
-        static PLANNER: std::cell::RefCell<FftPlanner<f32>> = std::cell::RefCell::new(FftPlanner::new());
-    }
     let n = frame_count;
-    let (fft, ifft) = PLANNER.with(|planner| {
-        let mut p = planner.borrow_mut();
-        (p.plan_fft_forward(n), p.plan_fft_inverse(n))
+    let (forward, inverse) = REAL_FFT_PLANNER.with(|planner| {
+        let mut planner = planner.borrow_mut();
+        (planner.plan_fft_forward(n), planner.plan_fft_inverse(n))
     });
+    // Real input: the spectrum is Hermitian, so only bins 0..=n/2 are
+    // computed; every per-bin weight depends on |f|, so the blend stays
+    // Hermitian and the inverse is a c2r.
+    let bin_count = n / 2 + 1;
 
     let scale = 1.0 / n_channels as f32;
-    let mut omni_spectrum = vec![Complex32::new(0.0, 0.0); n];
-    let mut steered_spectrum = vec![Complex32::new(0.0, 0.0); n];
+    let mut omni_spectrum = vec![Complex32::new(0.0, 0.0); bin_count];
+    let mut steered_spectrum = vec![Complex32::new(0.0, 0.0); bin_count];
     // Aligned (phase-advanced) reference spectrum: same time base as the
     // steered band, so the alias crossover blends in-phase signals.
-    let mut reference_spectrum = vec![Complex32::new(0.0, 0.0); n];
-    let mut buffer = vec![Complex32::new(0.0, 0.0); n];
+    let mut reference_spectrum = vec![Complex32::new(0.0, 0.0); bin_count];
+    let mut time_buffer = forward.make_input_vec();
+    let mut spectrum = forward.make_output_vec();
+    let mut forward_scratch = forward.make_scratch_vec();
+    let mut rotations = vec![Complex32::new(0.0, 0.0); bin_count];
     for channel_index in 0..n_channels {
-        for (dst, sample) in buffer.iter_mut().zip(channels[channel_index][..n].iter()) {
-            *dst = Complex32::new(*sample, 0.0);
-        }
-        fft.process(&mut buffer);
-        let tau = delays[channel_index];
-        for (bin, value) in buffer.iter().enumerate() {
-            // Signed bin frequency: positive for bin <= n/2, negative above.
-            let signed_freq_hz = signed_bin_frequency_hz(bin, n, sample_rate_hz);
-            // Phase advance exp(+j2πfτ) compensates the propagation delay.
-            let phase = 2.0 * std::f32::consts::PI * signed_freq_hz * tau;
-            let rotation = Complex32::new(phase.cos(), phase.sin());
-            omni_spectrum[bin] += *value * scale;
-            steered_spectrum[bin] += *value * rotation * scale;
-            if high_band_reference_channel == Some(channel_index) {
-                reference_spectrum[bin] = *value * rotation;
+        time_buffer.copy_from_slice(&channels[channel_index][..n]);
+        forward
+            .process_with_scratch(&mut time_buffer, &mut spectrum, &mut forward_scratch)
+            .expect("real FFT buffers are sized by the plan");
+        // Phase advance exp(+j2πfτ) compensates the propagation delay.
+        fill_steering_phasors(
+            &mut rotations,
+            n,
+            sample_rate_hz,
+            delays[channel_index],
+        );
+        let is_reference = high_band_reference_channel == Some(channel_index);
+        for bin in 0..bin_count {
+            let value = spectrum[bin];
+            let rotation = rotations[bin];
+            omni_spectrum[bin] += value * scale;
+            steered_spectrum[bin] += value * rotation * scale;
+            if is_reference {
+                reference_spectrum[bin] = value * rotation;
             }
         }
     }
@@ -234,8 +244,8 @@ pub fn render_band_split_f32_with_high_band_source(
     let high_width_hz = config
         .high_crossover_width_min_hz
         .max(config.high_crossover_width_fraction * effective_cutoff_hz);
-    let mut blended = vec![Complex32::new(0.0, 0.0); n];
-    for bin in 0..n {
+    let mut blended = inverse.make_input_vec();
+    for (bin, blended_bin) in blended.iter_mut().enumerate() {
         let freq_hz = signed_bin_frequency_hz(bin, n, sample_rate_hz).abs();
         let w = raised_cosine_band_weight(
             freq_hz,
@@ -254,11 +264,21 @@ pub fn render_band_split_f32_with_high_band_source(
             ),
             None => omni_spectrum[bin],
         };
-        blended[bin] = steered_spectrum[bin] * w + complement * (1.0 - w);
+        *blended_bin = steered_spectrum[bin] * w + complement * (1.0 - w);
     }
-    ifft.process(&mut blended);
+    // The complex-FFT reference kept only the real part of its inverse, which
+    // is what a c2r computes when the DC and Nyquist imaginary parts are dropped.
+    blended[0].im = 0.0;
+    if n % 2 == 0 {
+        blended[bin_count - 1].im = 0.0;
+    }
+    let mut samples = inverse.make_output_vec();
+    let mut inverse_scratch = inverse.make_scratch_vec();
+    inverse
+        .process_with_scratch(&mut blended, &mut samples, &mut inverse_scratch)
+        .expect("real FFT buffers are sized by the plan");
     let inv_n = 1.0 / n as f32;
-    let samples: Vec<f32> = blended.iter().map(|v| v.re * inv_n).collect();
+    samples.iter_mut().for_each(|sample| *sample *= inv_n);
 
     BandSplitRenderSamples {
         samples,
@@ -275,6 +295,32 @@ fn signed_bin_frequency_hz(bin: usize, n: usize, sample_rate_hz: u32) -> f32 {
         bin as f32 - n as f32
     };
     k * sample_rate_hz as f32 / n as f32
+}
+
+thread_local! {
+    static REAL_FFT_PLANNER: std::cell::RefCell<RealFftPlanner<f32>> =
+        std::cell::RefCell::new(RealFftPlanner::new());
+}
+
+/// Bins between exact cos/sin re-seeds of the steering phasor recurrence. The
+/// recurrence runs in f64, so its drift over this many steps (~K·1e-16) stays
+/// far under f32 roundoff; re-seeding bounds it for any FFT length.
+const STEERING_PHASOR_RESEED_INTERVAL_BINS: usize = 256;
+
+/// `rotations[k] = exp(+j·2π·f_k·τ)` for the non-negative bins `f_k = k·sr/n`,
+/// by phasor recurrence instead of one cos/sin per bin.
+fn fill_steering_phasors(rotations: &mut [Complex32], n: usize, sample_rate_hz: u32, tau_s: f32) {
+    let bin_phase_step_rad =
+        2.0 * std::f64::consts::PI * f64::from(sample_rate_hz) * f64::from(tau_s) / n as f64;
+    let step = num_complex::Complex64::from_polar(1.0, bin_phase_step_rad);
+    let mut phasor = num_complex::Complex64::new(1.0, 0.0);
+    for (bin, rotation) in rotations.iter_mut().enumerate() {
+        if bin % STEERING_PHASOR_RESEED_INTERVAL_BINS == 0 {
+            phasor = num_complex::Complex64::from_polar(1.0, bin as f64 * bin_phase_step_rad);
+        }
+        *rotation = Complex32::new(phasor.re as f32, phasor.im as f32);
+        phasor *= step;
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
