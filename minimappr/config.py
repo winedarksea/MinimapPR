@@ -1284,6 +1284,11 @@ class Settings:
     # this (s): 200 us covers a 5 cm tetrahedron and leaves baselines over
     # ~6.9 cm on the parabolic peak (deep phase wrapping).
     localization_phase_slope_max_tau_seconds: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
+    # Extra height (m) the sidecar SRP near-field grid reaches above the
+    # highest active sensor, on top of localization_search_padding_m. 0 keeps
+    # the grid at sensor heights +- padding, which misses a source tens of
+    # metres above a near-level point network (plan 2.3, TODO.md).
+    localization_search_height_above_sensors_m: float = 0.0
     wavelength_gating_enabled: bool = True
     wavelength_penalty_floor: float = 0.25
     skip_localization_for_classification: bool = False
@@ -3409,6 +3414,10 @@ class Settings:
             localization_phase_slope_max_tau_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_PHASE_SLOPE_MAX_TAU_SECONDS",
                 DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
+            ),
+            localization_search_height_above_sensors_m=_env_float(
+                "MINIMAPPR_LOCALIZATION_SEARCH_HEIGHT_ABOVE_SENSORS_M",
+                0.0,
             ),
             localization_amplitude_ratio_strength=_env_float(
                 "MINIMAPPR_LOCALIZATION_AMPLITUDE_RATIO_STRENGTH",

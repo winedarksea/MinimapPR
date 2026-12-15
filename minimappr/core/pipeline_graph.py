@@ -846,6 +846,7 @@ _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Compact-array min near-field range", "localization_compact_array_minimum_near_field_range_apertures", " apertures"),
     ("Bearing-cone radial std floor", "localization_cone_radial_std_floor_m", " m"),
     ("Phase-slope refinement max |tau|", "localization_phase_slope_max_tau_seconds", " s"),
+    ("SRP grid height above sensors", "localization_search_height_above_sensors_m", " m"),
 )
 _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Max solve sensors", "localization_max_solve_sensors", ""),

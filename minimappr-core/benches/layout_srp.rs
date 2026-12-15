@@ -23,10 +23,21 @@ fn layout_srp_benchmarks(criterion: &mut Criterion) {
             devices
         }, [7.0, 9.0, 6.0]),
     ];
-    for (name, devices, source) in cases {
+    // Plan 2.3: the default grid, then the polar grid extended to 1.5 km and
+    // 80 m of source height (`PolarGridConfig`), to price the larger volume.
+    let extended_cases = cases.clone().map(|(name, devices, source)| (name, devices, source, true));
+    let default_cases = cases.map(|(name, devices, source)| (name, devices, source, false));
+    for (name, devices, source, extended) in default_cases.into_iter().chain(extended_cases) {
         let rendered = render(&scene(devices, source, 0, 1));
         let nodes = layout_nodes(&rendered.plan);
-        let config = config_for(&rendered.plan);
+        let mut config = config_for(&rendered.plan);
+        let name = if extended {
+            config.grid.outer_radius_m = 1_500.0;
+            config.grid.source_height_above_ground_range_m = [0.0, 80.0];
+            format!("{name}_grid_1500m_80m")
+        } else {
+            name.to_string()
+        };
         let window = call_window(&rendered.plan);
         let clips: Vec<NodeClip<'_>> = rendered
             .channels_per_device

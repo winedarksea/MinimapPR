@@ -16,6 +16,8 @@ Run: `cargo bench -p minimappr-core --bench localization_hot_path`
 | `gcc_phat_16384_lag8` / `gcc_phat_4096_lag8` | One `gcc_phat` pair, ±8 lag search |
 | `onset_clustering/localize_onset_clusters_3_tetra_0p9s` | One 0.9 s onset-clustering window, three 5 cm tetras, 12 kHz |
 | `solve_cartesian_tdoa_5_node` | The Cartesian TDOA solve on a 5-node ~20 m layout, noise-free |
+| `*_search_height_70m` | The tetra and km SRP solves with `search_height_above_mics_m = 70` (plan 2.3) |
+| `layout_srp` `*_grid_1500m_80m` | Layout SRP with the polar grid at 1.5 km outer radius and 0-80 m source height (plan 2.3) |
 
 Each bench prints a probe result before timing, so a bench never silently
 times a degraded path (the km probe lands within 1 cm horizontally of the
@@ -225,6 +227,20 @@ quality need the whole interpolated ring. Python's polyphase 4x upsampling
 `gcc_phat.rs` workspace item (1.2). Even with the quality fix and r2c/c2r,
 190 pairs of 2^18-point inverse transforms stay at roughly 0.2–0.4 s on
 this Mac.
+
+### 2.3 SRP search volume (2026-12-14, Apple M2, branch `wt-volume-covariance`)
+
+| Bench | Default volume | Raised volume | Change |
+|---|---|---|---|
+| `srp_tetra_solve_16k_80ms_interp4` (+70 m ceiling) | 226 µs | 452 µs | +100 % (729 -> ~12k grid points) |
+| `srp_km/srp_5_tetra_km_solve` (+70 m ceiling) | 426 ms | 431 ms | noise (grid capped at 60k points; GCC dominates) |
+| `layout_srp` `localize/5_phones_inside` (1.5 km, 0-80 m) | 41.9 ms | 55.7 ms | +33 % (19,296 -> 33,120 coarse cells) |
+| `layout_srp` `localize/5_phones_100m` | 46.6 ms | 78.1 ms | +68 % |
+| `layout_srp` `localize/3_phones_2_tetra_inside` | 68.2 ms | 94.3 ms | +38 % |
+| `layout_srp` `searcher_new/*` | 2.6-4.1 ms | 4.5-7.3 ms | +70-75 % |
+
+The km probe on the default grid solves z = -1.2 m against a 10 m truth;
+the raised ceiling is what reaches it (accuracy in TODO.md, plan 2.3).
 
 ## Python-vs-Rust scorecard verdicts
 

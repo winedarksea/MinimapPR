@@ -152,7 +152,9 @@ def test_kilometre_point_network_solves_with_every_cross_node_pair(point_network
         "debug-build sidecar's compute pool). The sidecar event solve is right horizontally (<1 m) but 55 m low "
         "in z (8.2 vs 63.6 m) with the SRP variance floor (0.25 m std): not the plane-mirror solution (the C5 "
         "mirror term sees the 25 m relief rule that out and adds ~0), but a source above the SRP grid, whose z "
-        "span is the node heights +- search_padding_m (2 m)"
+        "span is the node heights +- search_padding_m (2 m). Plan 2.3: with "
+        "localization_search_height_above_sensors_m = 70 (default 0) the event solve is 1.2 m off in z "
+        "(64.8 vs 63.6 m), but the run was still NOT_HEARD under load"
     ),
 )
 def test_kilometre_point_network_meets_the_oracle(point_network_run) -> None:

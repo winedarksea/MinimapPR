@@ -178,6 +178,7 @@ RUST_FORWARDED_LOCALIZATION_SETTING_KEYS: tuple[str, ...] = (
     "localization_cross_node_clock_margin_max_seconds",
     "localization_cone_radial_std_floor_m",
     "localization_phase_slope_max_tau_seconds",
+    "localization_search_height_above_sensors_m",
 )
 PYTHON_ONLY_LOCALIZATION_OVERHAUL_SETTING_KEYS: tuple[str, ...] = (
     "sidecar_geometry_push_estimate_move_threshold_m",
@@ -264,6 +265,7 @@ def localization_overhaul_setting_errors(settings) -> list[str]:
         "localization_cross_node_clock_margin_max_seconds",
         "localization_cone_radial_std_floor_m",
         "localization_phase_slope_max_tau_seconds",
+        "localization_search_height_above_sensors_m",
     ):
         value = getattr(settings, key)
         if not (math.isfinite(value) and value >= 0.0):

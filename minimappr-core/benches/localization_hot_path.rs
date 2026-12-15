@@ -45,6 +45,8 @@ const KM_NODE_ORIGINS_M: [[f32; 3]; 5] = [
 ];
 const KM_SOURCE_M: [f32; 3] = [380.0, 460.0, 10.0];
 const KM_SAMPLE_RATE_HZ: u32 = 8_000;
+/// Plan 2.3's raised grid ceiling (`SrpPhatConfig::search_height_above_mics_m`).
+const SEARCH_HEIGHT_ABOVE_MICS_M: f32 = 70.0;
 
 /// Deterministic broadband noise (the README's LCG).
 fn lcg_noise(len: usize, seed: u32) -> Vec<f32> {
@@ -128,6 +130,22 @@ fn bench_tetra_srp_solve(c: &mut Criterion) {
             )
         })
     });
+    // Plan 2.3: the same solve with the grid raised 70 m above the mics.
+    let mut raised_config = config;
+    raised_config.search_height_above_mics_m = SEARCH_HEIGHT_ABOVE_MICS_M;
+    c.bench_function("srp_tetra_solve_16k_80ms_interp4_search_height_70m", |b| {
+        b.iter(|| {
+            estimate_tetrahedral_steering_with_solve_constraints(
+                black_box(&windows),
+                &active,
+                &mics,
+                SIDECAR_SAMPLE_RATE_HZ,
+                SOUND_SPEED_MPS,
+                raised_config,
+                SolveChannelConstraints::default(),
+            )
+        })
+    });
 }
 
 fn bench_km_srp_solve(c: &mut Criterion) {
@@ -161,22 +179,29 @@ fn bench_km_srp_solve(c: &mut Criterion) {
     );
     let mut group = c.benchmark_group("srp_km");
     group.sample_size(10);
-    group.bench_function("srp_5_tetra_km_solve", |b| {
-        b.iter(|| {
-            estimate_tetrahedral_steering_with_solve_constraints(
-                black_box(&windows),
-                &active,
-                &mics,
-                KM_SAMPLE_RATE_HZ,
-                SOUND_SPEED_MPS,
-                config,
-                SolveChannelConstraints {
-                    array_index_by_channel: Some(&array_index_by_channel),
-                    ..SolveChannelConstraints::default()
-                },
-            )
-        })
-    });
+    for (name, search_height_above_mics_m) in [
+        ("srp_5_tetra_km_solve", 0.0),
+        ("srp_5_tetra_km_solve_search_height_70m", SEARCH_HEIGHT_ABOVE_MICS_M),
+    ] {
+        let mut config = config;
+        config.search_height_above_mics_m = search_height_above_mics_m;
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                estimate_tetrahedral_steering_with_solve_constraints(
+                    black_box(&windows),
+                    &active,
+                    &mics,
+                    KM_SAMPLE_RATE_HZ,
+                    SOUND_SPEED_MPS,
+                    config,
+                    SolveChannelConstraints {
+                        array_index_by_channel: Some(&array_index_by_channel),
+                        ..SolveChannelConstraints::default()
+                    },
+                )
+            })
+        });
+    }
     group.finish();
 }
 

@@ -213,7 +213,12 @@ pub(super) fn near_field_scan(
             residual_rms_seconds = candidate_residual_rms_seconds;
         }
     }
-    let (mins, maxs) = padded_bounds(active_channels, mic_positions_m, config.search_padding_m);
+    let (mins, maxs) = padded_bounds(
+        active_channels,
+        mic_positions_m,
+        config.search_padding_m,
+        config.search_height_above_mics_m,
+    );
     let boundary_clamped =
         is_boundary_clamped(best_position_m, mins, maxs, config.grid_resolution_m)
             && !is_well_inside_bounds(refined_position_m, mins, maxs, config.grid_resolution_m);

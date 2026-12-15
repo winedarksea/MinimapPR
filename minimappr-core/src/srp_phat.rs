@@ -216,6 +216,13 @@ pub struct SrpPhatConfig {
     /// Floor (m) of the bearing-cone radial std of an unobservable-range
     /// solve; default [`crate::range_projection::CONE_RADIAL_STD_FLOOR_M`].
     pub cone_radial_std_floor_m: f32,
+    /// Extra height (m) the near-field grid reaches above the highest active
+    /// mic, on top of `search_padding_m`. The default 0 bounds the grid's z
+    /// to the mic heights +- padding, which cannot hold a source tens of
+    /// metres above a near-level point network (its z is nearly a stationary
+    /// point of every cross-node TDOA, so refinement from a low seed stays
+    /// low). Upward only: sources below the ground are not searched.
+    pub search_height_above_mics_m: f32,
 }
 
 impl Default for SrpPhatConfig {
@@ -234,6 +241,7 @@ impl Default for SrpPhatConfig {
             half_space: HalfSpace::None,
             cross_node_clock_search_margin: CrossNodeClockSearchMargin::default(),
             cone_radial_std_floor_m: crate::range_projection::CONE_RADIAL_STD_FLOOR_M as f32,
+            search_height_above_mics_m: 0.0,
         }
     }
 }
@@ -1445,10 +1453,13 @@ fn ray_mean_squared_error(
     mean_square.value()
 }
 
+/// The near-field search box: every active mic +- `search_padding_m`, with
+/// the top raised a further `search_height_above_mics_m`.
 fn padded_bounds(
     active_channels: &[usize],
     mic_positions_m: &[[f32; 3]],
     search_padding_m: f32,
+    search_height_above_mics_m: f32,
 ) -> ([f32; 3], [f32; 3]) {
     let padding_m = search_padding_m.max(0.05);
     let mut mins = [f32::INFINITY; 3];
@@ -1460,6 +1471,7 @@ fn padded_bounds(
             maxs[axis] = maxs[axis].max(position_m[axis] + padding_m);
         }
     }
+    maxs[2] += search_height_above_mics_m.max(0.0);
     (mins, maxs)
 }
 
@@ -1748,24 +1760,21 @@ fn grid_from_bounds(
     active_channels: &[usize],
     mic_positions_m: &[[f32; 3]],
     search_padding_m: f32,
+    search_height_above_mics_m: f32,
     grid_resolution_m: f32,
     max_grid_points: usize,
     half_space: HalfSpace,
 ) -> Vec<[f32; 3]> {
-    let padding_m = search_padding_m.max(0.05);
     let resolution_m = grid_resolution_m.max(0.05);
-
-    let mut mins = [f32::INFINITY; 3];
-    let mut maxs = [f32::NEG_INFINITY; 3];
-    let mut plane_z_sum = 0.0_f32;
-    for &channel_index in active_channels {
-        let position_m = mic_positions_m[channel_index];
-        for axis in 0..3 {
-            mins[axis] = mins[axis].min(position_m[axis] - padding_m);
-            maxs[axis] = maxs[axis].max(position_m[axis] + padding_m);
-        }
-        plane_z_sum += position_m[2];
-    }
+    let (mut mins, mut maxs) = padded_bounds(
+        active_channels,
+        mic_positions_m,
+        search_padding_m,
+        search_height_above_mics_m,
+    );
+    let plane_z_sum = active_channels
+        .iter()
+        .fold(0.0_f32, |sum, &channel_index| sum + mic_positions_m[channel_index][2]);
 
     // D7: a coplanar array's TDOA solution is mirror-symmetric across its own
     // plane. Clamping the z-search bound to the array's own mean-z plane
@@ -3180,7 +3189,7 @@ mod tests {
     #[test]
     fn half_space_none_produces_symmetric_grid_around_array_plane() {
         let mics = planar_mics();
-        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.05, 60_000, HalfSpace::None);
+        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.0, 0.05, 60_000, HalfSpace::None);
         assert!(grid.iter().any(|p| p[2] < 0.0));
         assert!(grid.iter().any(|p| p[2] > 0.0));
     }
@@ -3188,7 +3197,7 @@ mod tests {
     #[test]
     fn half_space_upper_clamps_grid_to_non_negative_z() {
         let mics = planar_mics();
-        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.05, 60_000, HalfSpace::Upper);
+        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.0, 0.05, 60_000, HalfSpace::Upper);
         assert!(!grid.is_empty());
         assert!(grid.iter().all(|p| p[2] >= -1e-6));
         assert!(grid.iter().any(|p| p[2] > 0.0));
@@ -3197,7 +3206,7 @@ mod tests {
     #[test]
     fn half_space_lower_clamps_grid_to_non_positive_z() {
         let mics = planar_mics();
-        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.05, 60_000, HalfSpace::Lower);
+        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.0, 0.05, 60_000, HalfSpace::Lower);
         assert!(!grid.is_empty());
         assert!(grid.iter().all(|p| p[2] <= 1e-6));
         assert!(grid.iter().any(|p| p[2] < 0.0));
@@ -3213,7 +3222,7 @@ mod tests {
         for m in &mut mics {
             m[2] += 2.0;
         }
-        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.05, 60_000, HalfSpace::Upper);
+        let grid = grid_from_bounds(&[0, 1, 2, 3, 4], &mics, 0.1, 0.0, 0.05, 60_000, HalfSpace::Upper);
         assert!(!grid.is_empty());
         assert!(grid.iter().all(|p| p[2] >= 2.0 - 1e-6));
         assert!(grid.iter().any(|p| p[2] > 2.0));

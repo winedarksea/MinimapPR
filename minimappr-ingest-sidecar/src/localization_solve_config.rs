@@ -99,6 +99,10 @@ pub struct LocalizationSolveConfig {
     /// Floor (m) of the bearing-cone radial std of an unobservable-range SRP
     /// solve (`SrpPhatConfig::cone_radial_std_floor_m`).
     pub localization_cone_radial_std_floor_m: f32,
+    /// Extra height (m) the SRP near-field grid reaches above the highest
+    /// active mic (`SrpPhatConfig::search_height_above_mics_m`); 0 = mic
+    /// heights +- search padding (plan 2.3).
+    pub localization_search_height_above_sensors_m: f32,
     /// |tau| (s) up to which a pair gets the GCC-PHAT phase-slope refinement
     /// (`LocalizationBandPolicy::phase_slope_max_tau_s`).
     pub localization_phase_slope_max_tau_seconds: f32,
@@ -161,6 +165,7 @@ impl Default for LocalizationSolveConfig {
                 minimappr_core::pair_search_window::DEFAULT_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS,
             localization_cone_radial_std_floor_m:
                 minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M as f32,
+            localization_search_height_above_sensors_m: 0.0,
             localization_phase_slope_max_tau_seconds:
                 minimappr_core::gcc_phat::DEFAULT_PHASE_SLOPE_MAX_TAU_S,
             reported_position_fix_enabled: false,
@@ -401,6 +406,13 @@ pub struct LocalizationSolveArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_LOCALIZATION_SEARCH_HEIGHT_ABOVE_SENSORS_M",
+        default_value_t = 0.0
+    )]
+    localization_search_height_above_sensors_m: f32,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_LOCALIZATION_PHASE_SLOPE_MAX_TAU_SECONDS",
         default_value_t = 200e-6
     )]
@@ -498,6 +510,8 @@ impl LocalizationSolveArgs {
             localization_cross_node_clock_margin_max_seconds: self
                 .localization_cross_node_clock_margin_max_seconds,
             localization_cone_radial_std_floor_m: self.localization_cone_radial_std_floor_m,
+            localization_search_height_above_sensors_m: self
+                .localization_search_height_above_sensors_m,
             localization_phase_slope_max_tau_seconds: self.localization_phase_slope_max_tau_seconds,
             reported_position_fix_enabled: self.reported_position_fix_enabled,
             position_fix_gps_uere_m: self.position_fix_gps_uere_m,

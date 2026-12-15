@@ -92,6 +92,8 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
             .localization_cross_node_clock_margin_max_seconds,
     };
     srp_config.cone_radial_std_floor_m = payload.config.localization_solve.localization_cone_radial_std_floor_m;
+    srp_config.search_height_above_mics_m =
+        payload.config.localization_solve.localization_search_height_above_sensors_m;
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);
     // Joint window coverage (1.0 for a gapless solve, which keeps it
     // bit-identical), times the clock weight when clock pair weighting is on

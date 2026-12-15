@@ -11,6 +11,10 @@ pub struct PolarGridConfig {
     /// Outer edge of the uniformly dense disk.
     pub dense_radius_m: f64,
     /// Outer edge of the log-spaced rings; beyond it only the far-field ring.
+    /// Measured (plan 2.3, TODO.md): a ~250 m network's 350-600 m sources
+    /// clamp to this edge or the far ring at 200 m and are placed to 0.1 m
+    /// at 1.5 km; but a ~24 m group then draws a too-tight contour for a
+    /// 400 m source (1 of 3), so raise it only for networks that span range.
     pub outer_radius_m: f64,
     /// Azimuth sectors per log ring. Log-ring radial ratio is derived from it
     /// (`1 + 2π / count`) so outer cells stay roughly square.
@@ -19,7 +23,8 @@ pub struct PolarGridConfig {
     /// sector edges (the collinear mirror split relies on that).
     pub minimum_ring_azimuth_count: usize,
     /// Source height band above local ground (canopy prior, removes the
-    /// below-ground mirror of a flat layout).
+    /// below-ground mirror of a flat layout). Raising the top to 80 m with
+    /// the same slab count fails the contour gates (coarser height slabs).
     pub source_height_above_ground_range_m: [f64; 2],
     /// Coarse height slabs across `source_height_above_ground_range_m`.
     pub height_layer_count: usize,

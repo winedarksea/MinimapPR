@@ -22,6 +22,7 @@ struct SrpGridGeometryKey {
     channels: Vec<usize>,
     position_bits: Vec<[u32; 3]>,
     search_padding_bits: u32,
+    search_height_above_mics_bits: u32,
     grid_resolution_bits: u32,
     max_grid_points: usize,
     half_space: HalfSpace,
@@ -36,6 +37,7 @@ impl SrpGridGeometryKey {
                 .map(|&channel| mic_positions_m[channel].map(f32::to_bits))
                 .collect(),
             search_padding_bits: config.search_padding_m.to_bits(),
+            search_height_above_mics_bits: config.search_height_above_mics_m.to_bits(),
             grid_resolution_bits: config.grid_resolution_m.to_bits(),
             max_grid_points: config.max_grid_points,
             half_space: config.half_space,
@@ -59,6 +61,7 @@ impl SrpGridGeometry {
             &key.channels,
             mic_positions_m,
             config.search_padding_m,
+            config.search_height_above_mics_m,
             config.grid_resolution_m,
             config.max_grid_points,
             config.half_space,

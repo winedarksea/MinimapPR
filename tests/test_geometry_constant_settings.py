@@ -86,3 +86,19 @@ def test_phase_slope_bound_of_zero_keeps_the_parabolic_lag() -> None:
     parabolic_tau_s, _ = gcc_phat(delayed, reference, 16_000, max_tau_s=3e-4, interp=4, phase_slope_max_tau_s=0.0)
     assert refined_tau_s != parabolic_tau_s
     assert abs(refined_tau_s - 0.3 / 16_000) < abs(parabolic_tau_s - 0.3 / 16_000)
+
+
+def test_srp_search_height_reaches_the_sidecar_default_off() -> None:
+    """Plan 2.3: the SRP grid ceiling above the sensors (0 = the old grid)."""
+    key = "localization_search_height_above_sensors_m"
+    assert Settings().localization_search_height_above_sensors_m == 0.0
+    assert key in RUST_FORWARDED_LOCALIZATION_SETTING_KEYS
+    match = re.search(
+        rf'env = "{sidecar_environment_variable_name(key)}",\s*default_value_t = ([A-Za-z0-9.eE+-]+)',
+        SIDECAR_SOLVE_CONFIG_PATH.read_text(),
+    )
+    assert match is not None and float(match.group(1)) == 0.0
+    environment = sidecar_localization_solve_environment(Settings(**{key: 70.0}))
+    assert float(environment[sidecar_environment_variable_name(key)]) == 70.0
+    with pytest.raises(ValueError, match=key):
+        Settings(**{key: -1.0})
