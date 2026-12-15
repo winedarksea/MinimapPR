@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "minimappr-py"
+version = "0.1.0"
+description = "Phase 4.1 spike: pyo3 bindings over minimappr-core"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+classifiers = ["Programming Language :: Rust", "Programming Language :: Python :: Implementation :: CPython"]
+
+[tool.maturin]
+module-name = "minimappr_py"
+features = ["pyo3/extension-module"]
