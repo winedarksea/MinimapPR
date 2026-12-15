@@ -99,6 +99,8 @@ pub struct CartesianCaseInput {
     sensor_node_ids: Option<BTreeMap<String, String>>,
     #[serde(default = "default_cone_radial_std_floor_m")]
     cone_radial_std_floor_m: f64,
+    #[serde(default)]
+    network_curvature_guard_enabled: bool,
 }
 
 fn default_cone_radial_std_floor_m() -> f64 {
@@ -170,6 +172,7 @@ impl CartesianCaseInput {
         };
         request.sensor_node_ids = self.sensor_node_ids;
         request.cone_radial_std_floor_m = self.cone_radial_std_floor_m;
+        request.network_curvature_guard_enabled = self.network_curvature_guard_enabled;
         request
     }
 }
