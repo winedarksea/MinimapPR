@@ -106,6 +106,7 @@ pub(super) fn pair_phat_correlation(
         front_end.phat_beta,
         interp_factor,
         front_end.positive_peak_only,
+        front_end.phase_slope_max_tau_s,
     )
 }
 

@@ -16,7 +16,7 @@ use super::{
     SrpPhatConfig,
 };
 use crate::dsp_math::{array_spans_at_least_2d, is_coplanar};
-use crate::range_projection::{bearing_cone_radial_std_m, far_field_bearing_mode};
+use crate::range_projection::{bearing_cone_radial_std_with_floor_m, far_field_bearing_mode};
 
 /// Channels a general (non-planar or unconstrained) array needs.
 pub const GENERAL_ARRAY_MINIMUM_SOLVING_CHANNELS: usize = 4;
@@ -113,9 +113,11 @@ pub(super) fn underdetermined_bearing_candidate(
         .range_prior_m
         .unwrap_or(config.far_field_default_range_m);
     let prior_radial_std_m = config.range_prior_std_m.unwrap_or(projection_range_m);
-    let radial_std_m =
-        bearing_cone_radial_std_m(f64::from(projection_range_m), f64::from(prior_radial_std_m))
-            as f32;
+    let radial_std_m = bearing_cone_radial_std_with_floor_m(
+        f64::from(projection_range_m),
+        f64::from(prior_radial_std_m),
+        f64::from(config.cone_radial_std_floor_m),
+    ) as f32;
     let lateral_std_m = projection_range_m * angular_std_rad;
     LocalizationCandidate {
         position_m: add(

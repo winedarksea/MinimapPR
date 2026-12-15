@@ -63,6 +63,10 @@ pub struct LocalizationBandPolicy {
     /// band-limited source leaves in the wide band count less than its signal
     /// bins (plain PHAT raised them to equal weight and biased the lag).
     pub cross_node_phat_beta: f32,
+    /// |tau| (s) up to which a pair's lag gets the phase-slope sub-sample
+    /// refinement; default [`crate::gcc_phat::DEFAULT_PHASE_SLOPE_MAX_TAU_S`]
+    /// (200 us, so baselines over ~6.9 cm stay on the parabolic estimate).
+    pub phase_slope_max_tau_s: f32,
 }
 
 impl Default for LocalizationBandPolicy {
@@ -75,6 +79,7 @@ impl Default for LocalizationBandPolicy {
             intra_array_window_taper_fraction: INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
             intra_array_phat_beta: INTRA_ARRAY_PHAT_BETA_DEFAULT,
             cross_node_phat_beta: 0.7,
+            phase_slope_max_tau_s: crate::gcc_phat::DEFAULT_PHASE_SLOPE_MAX_TAU_S,
         }
     }
 }
@@ -125,6 +130,9 @@ pub struct PairFrontEnd {
     /// Search only the positive correlation lobe (intra-array pairs, assuming
     /// one array's mics share polarity; see `phat_correlation_from_spectra`).
     pub positive_peak_only: bool,
+    /// Phase-slope refinement |tau| bound (s); see
+    /// [`LocalizationBandPolicy::phase_slope_max_tau_s`].
+    pub phase_slope_max_tau_s: f32,
 }
 
 /// Per-array ceilings of one solve, resolved once and looked up per pair.
@@ -204,6 +212,7 @@ impl ChannelPairFrontEnds {
                 taper_fraction: (taper > 0.0).then_some(taper),
                 phat_beta: (beta != PLAIN_PHAT_BETA).then_some(beta),
                 positive_peak_only: false,
+                phase_slope_max_tau_s: self.policy.phase_slope_max_tau_s,
             };
         }
         let ceiling_hz = self
@@ -219,6 +228,7 @@ impl ChannelPairFrontEnds {
             taper_fraction: (taper > 0.0).then_some(taper),
             phat_beta: (beta != PLAIN_PHAT_BETA).then_some(beta),
             positive_peak_only: true,
+            phase_slope_max_tau_s: self.policy.phase_slope_max_tau_s,
         }
     }
 }

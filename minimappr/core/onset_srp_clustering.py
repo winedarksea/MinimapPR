@@ -24,7 +24,7 @@ import numpy as np
 
 from minimappr.config import OnsetSrpClusteringConfig
 from minimappr.core.cross_node_timing_trust import admitted_partner_signals, refused_cross_node_pairs
-from minimappr.core.far_field_model_selection import COMPACT_ARRAY_MAX_APERTURE_M, CompactArrayGuardSettings
+from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.onset_cluster_geometry_resolution import (
     build_window_spatial_grid,
     peak_twin_folds,
@@ -143,7 +143,7 @@ def _build_frame(
             search_noise=noise_spectra[sensor_id],
             interpolation_factor=interpolation_factor,
             narrowband_bandwidth_hz=config.narrowband_bandwidth_hz,
-            allow_envelope=baseline_m > COMPACT_ARRAY_MAX_APERTURE_M,
+            allow_envelope=baseline_m > config.compact_array_max_aperture_m,
         )
         if curve is not None:
             curves.append(curve if window_coverage is None else window_coverage.weighted_curve(curve, pair_coverage))
@@ -266,7 +266,7 @@ def localize_onset_clusters(
 
     node_centroids = {node: np.mean(np.vstack([positions[s] for s in members]), axis=0) for node, members in nodes.items()}
     layout_centroid = np.mean(np.vstack(list(node_centroids.values())), axis=0)
-    compact = _array_aperture_m(positions, sensor_ids) <= COMPACT_ARRAY_MAX_APERTURE_M
+    compact = _array_aperture_m(positions, sensor_ids) <= config.compact_array_max_aperture_m
     prior = window_ground_prior(node_centroids, config)
     if compact:
         grid = build_direction_grid(

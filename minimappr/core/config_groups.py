@@ -153,6 +153,9 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             # compact-array collapse guard (core/far_field_model_selection.py)
             "localization_curvature_evidence_timing_floor_seconds",
             "localization_compact_array_minimum_near_field_range_apertures",
+            # hard-coded geometry constants made configurable (TODO 2.2)
+            "localization_cone_radial_std_floor_m",
+            "localization_phase_slope_max_tau_seconds",
             "multi_node_bearing_fusion_enabled",
             "localization_bearing_cone_far_field_envelope_enabled",
             "multi_node_bearing_window_seconds",
@@ -238,6 +241,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "onset_range_observable_interval_floor_aperture_fraction",
             "onset_near_node_level_tolerance_db",
             "onset_same_source_max_tdoa_difference_seconds",
+            "onset_compact_array_max_aperture_m",
             "localization_collinear_mirror_max_aspect_ratio",
             # --- end Field Mode S-fixes onset ---
             # --- end Field Mode W2-onset-srp ---

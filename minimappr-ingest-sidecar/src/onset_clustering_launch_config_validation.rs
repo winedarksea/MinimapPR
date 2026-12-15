@@ -128,6 +128,7 @@ const FIELD_RULES: &[(&str, FieldRule)] = &[
     ("persistence_min_independent_onsets", COUNT_NON_NEGATIVE),
     ("near_node_level_tolerance_db", NON_NEGATIVE),
     ("same_source_max_tdoa_difference_seconds", NON_NEGATIVE),
+    ("compact_array_max_aperture_m", POSITIVE),
     // --- ground / canopy prior and height twins ---
     ("ground_prior_enabled", BOOL),
     ("node_height_above_ground_m", NON_NEGATIVE),

@@ -35,7 +35,9 @@ from minimappr.core import height_constrained_localization_settings as height_co
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
 from minimappr.core.planar_half_space import DEFAULT_PLANAR_HALF_SPACE, PLANAR_HALF_SPACE_VALUES
 from minimappr.core import localization_overhaul_config as overhaul_defaults
+from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
 from minimappr.core.localization_band_policy import (
+    DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
     INTRA_ARRAY_PHAT_BETA_DEFAULT,
     INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
 )
@@ -302,6 +304,9 @@ class LocalizationConfig:
     localization_compact_array_minimum_near_field_range_apertures: float = (
         far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
     )
+    # Bearing-cone radial std floor and phase-slope |tau| bound; see Settings.
+    localization_cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
+    localization_phase_slope_max_tau_seconds: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
     # Cross-node TDOA (Phase 5). These previously lived only on Settings, and
     # production builds the localizer from a LocalizationConfig
     # (runtime_bootstrap → build_localizer_from_settings), whose getattr
@@ -796,6 +801,8 @@ class OnsetSrpClusteringConfig:
     range_observable_interval_floor_aperture_fraction: float
     near_node_level_tolerance_db: float
     same_source_max_tdoa_difference_seconds: float
+    # Layout aperture (m) at or below which the window is one compact array.
+    compact_array_max_aperture_m: float = 0.5
     # --- end Field Mode S-fixes onset ---
 # --- end Field Mode W2-onset-srp ---
 # --- Field Mode W3-birdnet-cutover ---
@@ -884,6 +891,10 @@ def _validate_onset_s_fixes_settings(settings) -> None:
         raise ValueError("onset_height_mirror_min_score_ratio must be >= 1")
     if settings.onset_planar_layout_max_flatness_ratio < 0.0:
         raise ValueError("onset_planar_layout_max_flatness_ratio must be >= 0")
+    if not (
+        math.isfinite(settings.onset_compact_array_max_aperture_m) and settings.onset_compact_array_max_aperture_m > 0.0
+    ):
+        raise ValueError("onset_compact_array_max_aperture_m must be a finite value > 0")
 # --- end Field Mode S-fixes onset ---
 
 
@@ -1265,6 +1276,14 @@ class Settings:
     localization_compact_array_minimum_near_field_range_apertures: float = (
         far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
     )
+    # Floor (m) of the radial std an unobservable-range bearing cone gets
+    # (core/far_field_bearing_cone.py; sidecar SRP and Python Cartesian alike).
+    # The fixed 200 m pins a 1 m array's radial observability near zero.
+    localization_cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
+    # GCC-PHAT phase-slope sub-sample refinement runs only for |tau| up to
+    # this (s): 200 us covers a 5 cm tetrahedron and leaves baselines over
+    # ~6.9 cm on the parabolic peak (deep phase wrapping).
+    localization_phase_slope_max_tau_seconds: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
     wavelength_gating_enabled: bool = True
     wavelength_penalty_floor: float = 0.25
     skip_localization_for_classification: bool = False
@@ -1560,6 +1579,10 @@ class Settings:
     # Two accepted clusters whose fixes predict cross-node TDOAs this close are one source
     # (planar layouts leave a ridge of TDOA-equivalent 3-D points); the weaker is held.
     onset_same_source_max_tdoa_difference_seconds: float = 0.0015
+    # A layout no wider than this (m) is one compact array to onset clustering:
+    # direction grid instead of the spatial grid, and no envelope correlation
+    # on its pairs (core/far_field_model_selection.py COMPACT_ARRAY_MAX_APERTURE_M).
+    onset_compact_array_max_aperture_m: float = far_field_model_selection_defaults.COMPACT_ARRAY_MAX_APERTURE_M
     # --- end Field Mode S-fixes onset ---
     # --- end Field Mode W2-onset-srp ---
     # --- Field Mode W3-attribution ---
@@ -3379,6 +3402,14 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES",
                 far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
             ),
+            localization_cone_radial_std_floor_m=_env_float(
+                "MINIMAPPR_LOCALIZATION_CONE_RADIAL_STD_FLOOR_M",
+                CONE_RADIAL_STD_FLOOR_M,
+            ),
+            localization_phase_slope_max_tau_seconds=_env_float(
+                "MINIMAPPR_LOCALIZATION_PHASE_SLOPE_MAX_TAU_SECONDS",
+                DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
+            ),
             localization_amplitude_ratio_strength=_env_float(
                 "MINIMAPPR_LOCALIZATION_AMPLITUDE_RATIO_STRENGTH",
                 0.15,
@@ -3642,6 +3673,10 @@ class Settings:
             onset_near_node_level_tolerance_db=_env_float("MINIMAPPR_ONSET_NEAR_NODE_LEVEL_TOLERANCE_DB", 10.0),
             onset_same_source_max_tdoa_difference_seconds=_env_float(
                 "MINIMAPPR_ONSET_SAME_SOURCE_MAX_TDOA_DIFFERENCE_SECONDS", 0.0015
+            ),
+            onset_compact_array_max_aperture_m=_env_float(
+                "MINIMAPPR_ONSET_COMPACT_ARRAY_MAX_APERTURE_M",
+                far_field_model_selection_defaults.COMPACT_ARRAY_MAX_APERTURE_M,
             ),
             # --- end Field Mode S-fixes onset ---
             # --- end Field Mode W2-onset-srp ---
@@ -4399,6 +4434,8 @@ class Settings:
             localization_compact_array_minimum_near_field_range_apertures=(
                 self.localization_compact_array_minimum_near_field_range_apertures
             ),
+            localization_cone_radial_std_floor_m=self.localization_cone_radial_std_floor_m,
+            localization_phase_slope_max_tau_seconds=self.localization_phase_slope_max_tau_seconds,
             localization_cross_node_tdoa_enabled=self.localization_cross_node_tdoa_enabled,
             localization_cross_node_clock_margin_sigma=self.localization_cross_node_clock_margin_sigma,
             localization_cross_node_clock_margin_max_seconds=self.localization_cross_node_clock_margin_max_seconds,
@@ -4634,6 +4671,7 @@ class Settings:
             range_observable_interval_floor_aperture_fraction=self.onset_range_observable_interval_floor_aperture_fraction,
             near_node_level_tolerance_db=self.onset_near_node_level_tolerance_db,
             same_source_max_tdoa_difference_seconds=self.onset_same_source_max_tdoa_difference_seconds,
+            compact_array_max_aperture_m=self.onset_compact_array_max_aperture_m,
             # --- end Field Mode S-fixes onset ---
         )
     # --- end Field Mode W2-onset-srp ---

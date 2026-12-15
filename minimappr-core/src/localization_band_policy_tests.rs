@@ -90,6 +90,7 @@ fn an_explicit_intra_array_ceiling_overrides_the_geometry() {
             taper_fraction: Some(0.05),
             phat_beta: Some(0.7),
             positive_peak_only: true,
+            phase_slope_max_tau_s: crate::gcc_phat::DEFAULT_PHASE_SLOPE_MAX_TAU_S,
         }
     );
 }

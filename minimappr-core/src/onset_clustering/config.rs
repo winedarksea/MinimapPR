@@ -67,6 +67,11 @@ pub struct OnsetClusteringConfig {
     pub persistence_min_independent_onsets: usize,
     pub near_node_level_tolerance_db: f64,
     pub same_source_max_tdoa_difference_seconds: f64,
+    /// A layout no wider than this (m) is one compact array: the window
+    /// searches a direction grid instead of the spatial grid, and its pairs
+    /// get no envelope correlation. Default
+    /// [`crate::tdoa_solver::far_field_model_selection::COMPACT_ARRAY_MAX_APERTURE_M`].
+    pub compact_array_max_aperture_m: f64,
     // --- ground / canopy prior and height twins ---
     pub ground_prior_enabled: bool,
     pub node_height_above_ground_m: f64,
@@ -127,6 +132,8 @@ impl Default for OnsetClusteringConfig {
             persistence_min_independent_onsets: 2,
             near_node_level_tolerance_db: 10.0,
             same_source_max_tdoa_difference_seconds: 0.0015,
+            compact_array_max_aperture_m:
+                crate::tdoa_solver::far_field_model_selection::COMPACT_ARRAY_MAX_APERTURE_M,
             ground_prior_enabled: true,
             node_height_above_ground_m: 1.5,
             source_max_height_above_ground_m: 50.0,

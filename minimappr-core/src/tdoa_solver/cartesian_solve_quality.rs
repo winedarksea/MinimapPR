@@ -12,7 +12,7 @@ use super::robust_linear_algebra::{
 use super::spatial_constraint_terms::EPSILON;
 use super::TdoaSolverError;
 use crate::range_projection::{
-    bearing_cone_radial_std_m, far_field_bearing_mode, BEARING_PROJECTED_CONFIDENCE_CAP, BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP, RANGE_ASYMPTOTIC,
+    bearing_cone_radial_std_with_floor_m, far_field_bearing_mode, BEARING_PROJECTED_CONFIDENCE_CAP, BEARING_PROJECTED_RANGE_OBSERVABILITY_CAP, RANGE_ASYMPTOTIC,
     RANGE_BEARING_PROJECTED, RANGE_BOUNDARY, RANGE_REFINED, UNOBSERVABLE_CONFIDENCE_CAP,
     UNOBSERVABLE_RANGE_OBSERVABILITY_CAP,
 };
@@ -256,7 +256,11 @@ pub fn finalize_cartesian_solution(
         let prior_radial_std_m = request
             .far_field_prior_radial_std_m
             .unwrap_or(request.far_field_initial_range_m);
-        let cone_radial_std_m = bearing_cone_radial_std_m(solved_range_m, prior_radial_std_m);
+        let cone_radial_std_m = bearing_cone_radial_std_with_floor_m(
+            solved_range_m,
+            prior_radial_std_m,
+            request.cone_radial_std_floor_m,
+        );
         let cone_lateral_std_m = lateral_variance_m2.sqrt();
         covariance_m2 = (Matrix3::identity() - radial_outer) * cone_lateral_std_m.powi(2)
             + radial_outer * cone_radial_std_m.powi(2);

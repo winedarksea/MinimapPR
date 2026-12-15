@@ -48,6 +48,10 @@ PLAIN_PHAT_BETA = 1.0
 # the module docstring and TODO "Single-node GCC-PHAT front end".
 INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT = 0.05
 INTRA_ARRAY_PHAT_BETA_DEFAULT = 0.7
+# |tau| (s) up to which GCC-PHAT tries the phase-slope sub-sample refinement
+# (Rust ``gcc_phat::DEFAULT_PHASE_SLOPE_MAX_TAU_S``): a 5 cm tetrahedron's
+# ~146 us fits; wider baselines (over ~6.9 cm) keep the parabolic peak.
+DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS = 200e-6
 # Arrays already warned about a ceiling at or below the band floor (once per process).
 _WARNED_ARRAYS_WITHOUT_BAND: set[str] = set()
 
@@ -69,6 +73,8 @@ class LocalizationBandPolicy:
     # empty bins a band-limited source leaves in the wide band count less than
     # its signal bins instead of being raised to equal weight.
     cross_node_phat_beta: float = 0.7
+    # Phase-slope refinement |tau| bound for every pair (s).
+    phase_slope_max_tau_s: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,7 @@ class PairFrontEnd:
     # Search only the positive correlation lobe (intra-array pairs, assuming
     # one array's mics share polarity; ``core/sensor_polarity.py`` checks).
     positive_peak_only: bool = False
+    phase_slope_max_tau_s: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
 
 
 def array_alias_ceiling_hz(mic_positions_m: Iterable[np.ndarray], sound_speed_mps: float) -> float:
@@ -173,6 +180,7 @@ class SensorPairFrontEnds:
                 band_hz=(float(self._policy.band_min_hz), float(self._policy.cross_node_band_max_hz)),
                 taper_fraction=taper if taper > 0.0 else None,
                 phat_beta=beta if beta != PLAIN_PHAT_BETA else None,
+                phase_slope_max_tau_s=float(self._policy.phase_slope_max_tau_s),
             )
         ceiling_hz = self._intra_array_ceiling_hz.get(self._array_by_sensor.get(sensor_a, sensor_a), 0.0)
         taper = float(self._policy.intra_array_window_taper_fraction)
@@ -182,6 +190,7 @@ class SensorPairFrontEnds:
             taper_fraction=taper if taper > 0.0 else None,
             phat_beta=beta if beta != PLAIN_PHAT_BETA else None,
             positive_peak_only=True,
+            phase_slope_max_tau_s=float(self._policy.phase_slope_max_tau_s),
         )
 
 
@@ -240,4 +249,7 @@ def band_policy_from_config(config: object) -> LocalizationBandPolicy:
             getattr(config, "localization_intra_array_phat_beta", defaults.intra_array_phat_beta)
         ),
         cross_node_phat_beta=float(getattr(config, "localization_cross_node_phat_beta", defaults.cross_node_phat_beta)),
+        phase_slope_max_tau_s=float(
+            getattr(config, "localization_phase_slope_max_tau_seconds", defaults.phase_slope_max_tau_s)
+        ),
     )

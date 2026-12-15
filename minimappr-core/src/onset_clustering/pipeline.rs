@@ -33,9 +33,7 @@ use super::onset_detection::{
 use super::srp_grid::{build_direction_grid, distance, Point3};
 use super::trace::{ClusterSummary, FrameSummary, OnsetClusteringTrace};
 use super::types::{LocalizedOnsetCluster, OnsetClusteringResult, OnsetFrame};
-use crate::tdoa_solver::far_field_model_selection::{
-    CompactArrayGuardSettings, COMPACT_ARRAY_MAX_APERTURE_M,
-};
+use crate::tdoa_solver::far_field_model_selection::CompactArrayGuardSettings;
 
 /// One analysis window: every sensor on the shared sample timeline.
 #[derive(Debug, Clone, PartialEq)]
@@ -265,7 +263,7 @@ pub fn localize_onset_clusters_traced_with_cache(
     let prior = build_node_plane_ground_prior(&centroid_list, &ground_prior_settings(config));
     let geometry_key = WindowGeometryKey::of(input, &nodes, config);
     let (grid, lag_tables) = cache.window_geometry(geometry_key, || {
-        if aperture <= COMPACT_ARRAY_MAX_APERTURE_M {
+        if aperture <= config.compact_array_max_aperture_m {
             build_direction_grid(
                 layout_centroid,
                 config.srp_azimuth_step_deg,

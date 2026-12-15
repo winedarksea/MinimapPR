@@ -87,6 +87,7 @@ ONSET_CLUSTERING_FORWARDED_FIELD_RULES: dict[str, OnsetConfigFieldRule] = {
     "persistence_min_independent_onsets": _COUNT_NON_NEGATIVE,
     "near_node_level_tolerance_db": _NON_NEGATIVE,
     "same_source_max_tdoa_difference_seconds": _NON_NEGATIVE,
+    "compact_array_max_aperture_m": _POSITIVE,
     # --- ground / canopy prior and height twins ---
     "ground_prior_enabled": _BOOL,
     "node_height_above_ground_m": _NON_NEGATIVE,

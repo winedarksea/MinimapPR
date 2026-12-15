@@ -530,6 +530,12 @@ def build_pipeline_graph(
             _param("Narrowband → envelope", float(settings.onset_narrowband_bandwidth_hz), "onset_narrowband_bandwidth_hz", suffix=" Hz"),
             _param("Cluster radius", float(settings.onset_cluster_radius_m), "onset_cluster_radius_m", suffix=" m"),
             _param("Max clusters", int(settings.onset_cluster_max_count), "onset_cluster_max_count"),
+            _param(
+                "Compact-array max aperture",
+                float(settings.onset_compact_array_max_aperture_m),
+                "onset_compact_array_max_aperture_m",
+                suffix=" m",
+            ),
             # --- Field Mode S-fixes onset ---
             _param("Max intra-node weight share", float(settings.onset_frame_max_intra_node_weight_share), "onset_frame_max_intra_node_weight_share"),
             _param("Node near-field shells", int(settings.onset_srp_node_grid_ring_count), "onset_srp_node_grid_ring_count"),
@@ -838,6 +844,8 @@ _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
 _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Curvature evidence timing floor", "localization_curvature_evidence_timing_floor_seconds", " s"),
     ("Compact-array min near-field range", "localization_compact_array_minimum_near_field_range_apertures", " apertures"),
+    ("Bearing-cone radial std floor", "localization_cone_radial_std_floor_m", " m"),
+    ("Phase-slope refinement max |tau|", "localization_phase_slope_max_tau_seconds", " s"),
 )
 _LOCALIZATION_OVERHAUL_SOLVE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Max solve sensors", "localization_max_solve_sensors", ""),

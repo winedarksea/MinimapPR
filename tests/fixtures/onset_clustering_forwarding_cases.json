@@ -66,7 +66,8 @@
     "near_node_level_tolerance_db": 10.0,
     "same_source_max_tdoa_difference_seconds": 0.0015,
     "buffer_wait_total_cap_seconds": 15.0,
-    "promote_band_distinct_tentative": false
+    "promote_band_distinct_tentative": false,
+    "compact_array_max_aperture_m": 0.5
    }
   },
   {
@@ -128,7 +129,8 @@
     "onset_same_source_max_tdoa_difference_seconds": 0.015054999999999999,
     "localization_onset_clustering_enabled": true,
     "classifier_stage_timeout_seconds": 41.3,
-    "onset_attribution_enabled": true
+    "onset_attribution_enabled": true,
+    "onset_compact_array_max_aperture_m": 0.6871
    },
    "forwarded": {
     "enabled": true,
@@ -187,7 +189,8 @@
     "near_node_level_tolerance_db": 13.713000000000001,
     "same_source_max_tdoa_difference_seconds": 0.015054999999999999,
     "buffer_wait_total_cap_seconds": 20.65,
-    "promote_band_distinct_tentative": true
+    "promote_band_distinct_tentative": true,
+    "compact_array_max_aperture_m": 0.6871
    }
   }
  ],
@@ -435,6 +438,10 @@
   {
    "field": "promote_band_distinct_tentative",
    "value": 1
+  },
+  {
+   "field": "compact_array_max_aperture_m",
+   "value": 0.0
   }
  ],
  "valid_boundary_cases": [

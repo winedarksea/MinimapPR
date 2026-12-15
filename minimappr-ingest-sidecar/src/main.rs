@@ -703,6 +703,7 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             field("intra_array_window_taper_fraction", band_policy.intra_array_window_taper_fraction);
         band_policy.intra_array_phat_beta = field("intra_array_phat_beta", band_policy.intra_array_phat_beta);
         band_policy.cross_node_phat_beta = field("cross_node_phat_beta", band_policy.cross_node_phat_beta);
+        band_policy.phase_slope_max_tau_s = field("phase_slope_max_tau_s", band_policy.phase_slope_max_tau_s);
     }
     // Optional: per-channel coverage masks and the pair-coverage policy
     // (parity of the joint-coverage pair rule and pair weights). Absent =
@@ -1225,6 +1226,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         .localization_intra_array_window_taper_fraction,
                     intra_array_phat_beta: args.localization_intra_array_phat_beta,
                     cross_node_phat_beta: args.localization_cross_node_phat_beta,
+                    phase_slope_max_tau_s: localization_solve_config
+                        .localization_phase_slope_max_tau_seconds,
                 },
                 gcc_phat_interp_factor: args.gcc_phat_interp_factor,
                 localization_srp_grid_resolution_m: args.localization_srp_grid_resolution_m,
