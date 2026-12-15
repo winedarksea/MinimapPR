@@ -95,6 +95,12 @@ pub struct LocalizationSolveConfig {
     pub localization_cross_node_clock_margin_sigma: f32,
     /// Cap on that margin.
     pub localization_cross_node_clock_margin_max_seconds: f32,
+    /// Floor (m) of the bearing-cone radial std of an unobservable-range SRP
+    /// solve (`SrpPhatConfig::cone_radial_std_floor_m`).
+    pub localization_cone_radial_std_floor_m: f32,
+    /// |tau| (s) up to which a pair gets the GCC-PHAT phase-slope refinement
+    /// (`LocalizationBandPolicy::phase_slope_max_tau_s`).
+    pub localization_phase_slope_max_tau_seconds: f32,
     /// Place nodes from the firmware's `0x0080 position_fix` section (plan 4I,
     /// `crate::dsp_geometry_config::reported_position_fix`); off = legacy header.
     pub reported_position_fix_enabled: bool,
@@ -149,6 +155,10 @@ impl Default for LocalizationSolveConfig {
                 minimappr_core::pair_search_window::DEFAULT_CROSS_NODE_CLOCK_MARGIN_SIGMA,
             localization_cross_node_clock_margin_max_seconds:
                 minimappr_core::pair_search_window::DEFAULT_CROSS_NODE_CLOCK_MARGIN_MAX_SECONDS,
+            localization_cone_radial_std_floor_m:
+                minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M as f32,
+            localization_phase_slope_max_tau_seconds:
+                minimappr_core::gcc_phat::DEFAULT_PHASE_SLOPE_MAX_TAU_S,
             reported_position_fix_enabled: false,
             position_fix_gps_uere_m: 5.0,
             position_fix_stationary_std_floor_m: 0.5,
@@ -379,6 +389,20 @@ pub struct LocalizationSolveArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_LOCALIZATION_CONE_RADIAL_STD_FLOOR_M",
+        default_value_t = 200.0
+    )]
+    localization_cone_radial_std_floor_m: f32,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_PHASE_SLOPE_MAX_TAU_SECONDS",
+        default_value_t = 200e-6
+    )]
+    localization_phase_slope_max_tau_seconds: f32,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_REPORTED_POSITION_FIX_ENABLED",
         default_value_t = false,
         action = clap::ArgAction::Set
@@ -460,6 +484,8 @@ impl LocalizationSolveArgs {
                 .localization_cross_node_clock_margin_sigma,
             localization_cross_node_clock_margin_max_seconds: self
                 .localization_cross_node_clock_margin_max_seconds,
+            localization_cone_radial_std_floor_m: self.localization_cone_radial_std_floor_m,
+            localization_phase_slope_max_tau_seconds: self.localization_phase_slope_max_tau_seconds,
             reported_position_fix_enabled: self.reported_position_fix_enabled,
             position_fix_gps_uere_m: self.position_fix_gps_uere_m,
             position_fix_stationary_std_floor_m: self.position_fix_stationary_std_floor_m,

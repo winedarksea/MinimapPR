@@ -29,6 +29,7 @@ from minimappr.core.cartesian_tdoa import (
     localization_result_from_cartesian_solve,
     solve_cartesian_tdoa,
 )
+from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
@@ -178,6 +179,7 @@ def solve_localization_from_rust_tdoas(
     minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
     clock_offset_uncertainty: SensorClockOffsetUncertainty | None = None,
     sensor_node_ids: Mapping[str, str] | None = None,
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
 
@@ -251,6 +253,7 @@ def solve_localization_from_rust_tdoas(
             curvature_evidence_timing_floor_seconds=curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures=minimum_near_field_range_apertures,
             sensor_node_ids=sensor_node_ids,
+            cone_radial_std_floor_m=cone_radial_std_floor_m,
             **(
                 {"bearing_observed_obs_floor": bearing_observed_obs_floor}
                 if bearing_observed_obs_floor is not None

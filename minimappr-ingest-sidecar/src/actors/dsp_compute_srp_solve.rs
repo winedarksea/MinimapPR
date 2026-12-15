@@ -90,6 +90,7 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
                 .localization_solve
                 .localization_cross_node_clock_margin_max_seconds,
         },
+        cone_radial_std_floor_m: payload.config.localization_solve.localization_cone_radial_std_floor_m,
         ..SrpPhatConfig::default()
     };
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);

@@ -70,6 +70,9 @@ fn default_curvature_evidence_timing_floor_seconds() -> f64 {
 fn default_minimum_near_field_range_apertures() -> f64 {
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
 }
+fn default_cone_radial_std_floor_m() -> f64 {
+    minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M
+}
 
 #[derive(Deserialize)]
 struct CartesianCaseInput {
@@ -100,6 +103,8 @@ struct CartesianCaseInput {
     minimum_near_field_range_apertures: f64,
     #[serde(default)]
     sensor_node_ids: Option<BTreeMap<String, String>>,
+    #[serde(default = "default_cone_radial_std_floor_m")]
+    cone_radial_std_floor_m: f64,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +190,7 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
             minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
         },
         sensor_node_ids: input.sensor_node_ids,
+        cone_radial_std_floor_m: input.cone_radial_std_floor_m,
     };
     match solve_cartesian_tdoa(&request) {
         Ok(solve) => json!({

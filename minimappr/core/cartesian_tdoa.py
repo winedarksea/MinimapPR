@@ -19,6 +19,7 @@ from minimappr.core.far_field_model_selection import (
     far_field_alternative_if_curvature_unsupported,
 )
 from minimappr.core.far_field_bearing_cone import (
+    CONE_RADIAL_STD_FLOOR_M,
     bearing_cone_radial_std_m,
     far_field_bearing_mode,
     solve_spans_single_array,
@@ -259,6 +260,7 @@ def solve_cartesian_tdoa(
     clock_offset_uncertainty: SensorClockOffsetUncertainty | None = None,
     plane_mirror_covariance_enabled: bool = True,
     sensor_node_ids: Mapping[str, str] | None = None,
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
@@ -276,7 +278,9 @@ def solve_cartesian_tdoa(
     (0.0 for both restores the legacy guard). ``sensor_node_ids`` (sensor ->
     node; ``None`` = one array) decides whether a far-field bearing is one
     array's (``range_asymptotic``, bearing_only) or a network's
-    (``range_bearing_projected``); see ``far_field_bearing_cone.py``."""
+    (``range_bearing_projected``); see ``far_field_bearing_cone.py``.
+    ``cone_radial_std_floor_m`` floors that bearing cone's radial std (Rust
+    ``CartesianTdoaSolveRequest::cone_radial_std_floor_m``)."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)
@@ -610,13 +614,13 @@ def solve_cartesian_tdoa(
             # Cone radial (range) std: loosest of 4× the solved range, the amplitude
             # prior's radial std (std_factor × prior_range, passed by the caller when
             # the amplitude prior is active; otherwise the raw projection distance),
-            # and a 200 m floor. Mirrors srp_phat.rs's cone construction.
+            # and the floor (default 200 m). Mirrors srp_phat.rs's cone construction.
             prior_radial_std_m = (
                 far_field_prior_radial_std_m
                 if far_field_prior_radial_std_m is not None
                 else far_field_initial_range_m
             )
-            cone_radial_std_m = bearing_cone_radial_std_m(solved_range_m, prior_radial_std_m)
+            cone_radial_std_m = bearing_cone_radial_std_m(solved_range_m, prior_radial_std_m, cone_radial_std_floor_m)
             cone_lateral_std_m = math.sqrt(lateral_variance_m2)
             covariance_m2 = (
                 cone_lateral_std_m**2 * (np.eye(3, dtype=np.float64) - np.outer(radial_axis, radial_axis))

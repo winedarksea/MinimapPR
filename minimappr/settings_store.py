@@ -353,6 +353,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "onset_range_observable_interval_floor_aperture_fraction": float,
     "onset_near_node_level_tolerance_db": float,
     "onset_same_source_max_tdoa_difference_seconds": float,
+    "onset_compact_array_max_aperture_m": float,
     # --- end Field Mode S-fixes onset ---
     # --- end Field Mode W2-onset-srp ---
     # --- Field Mode W3-attribution --- restart-required: FusionNode builds the
@@ -437,6 +438,8 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_coverage_max_pending_per_buffer": int,
     "localization_cross_node_clock_margin_sigma": float,
     "localization_cross_node_clock_margin_max_seconds": float,
+    "localization_cone_radial_std_floor_m": float,
+    "localization_phase_slope_max_tau_seconds": float,
     # --- end localization overhaul ---
     # --- use-case plan 0A (core/detector_family_settings.py) ---
     "localization_detector_family_policies": dict,

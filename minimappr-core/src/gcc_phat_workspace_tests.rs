@@ -154,7 +154,7 @@ mod reference {
             - lag as f32)
             / interp_factor as f32;
         let parabolic_tau_s = delay_samples / sample_rate_hz as f32;
-        if parabolic_tau_s.abs() <= 200e-6 {
+        if parabolic_tau_s.abs() <= DEFAULT_PHASE_SLOPE_MAX_TAU_S {
             if let Some(phase_tau_s) =
                 phase_slope_tau(&x1, &x2, fft_len, sample_rate_hz, effective_band, max_tau_s)
             {
@@ -290,6 +290,7 @@ fn workspace_matches_the_complex_fft_reference_on_every_path() {
                             phat_beta,
                             interp_factor,
                             positive_peak_only,
+                            DEFAULT_PHASE_SLOPE_MAX_TAU_S,
                         );
                         let expected = reference::correlation(
                             &ch1,

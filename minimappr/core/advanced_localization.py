@@ -14,6 +14,7 @@ from minimappr.core.cartesian_tdoa import (
 )
 from minimappr.core.localization import LocalizationError, gcc_phat
 from minimappr.core.sound_speed import speed_of_sound_mps
+from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
 from minimappr.core.far_field_model_selection import CompactArrayGuardSettings
 from minimappr.core.localization_band_policy import LocalizationBandPolicy, solve_pair_front_ends
 from minimappr.core.localization_pair_coverage import (
@@ -97,6 +98,7 @@ def _localize_cartesian(
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings(),
     sensor_pair_coverage: SensorPairCoverage | None = None,
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR,
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
     cross_node_tdoa_enabled: bool = False,
     cross_node_clock_search_margin: CrossNodeClockSearchMargin = CrossNodeClockSearchMargin(),
 ) -> LocalizationResult:
@@ -207,6 +209,7 @@ def _localize_cartesian(
             far_field_max_range_m=far_field_max_range_m,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             sensor_node_ids=sensor_node_ids,
+            cone_radial_std_floor_m=cone_radial_std_floor_m,
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc
@@ -251,6 +254,8 @@ class SRPPhatLocalizer:
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
+    # Bearing-cone radial std floor (Settings localization_cone_radial_std_floor_m).
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
     # Cross-node pairs search to baseline / c plus the clock margin
     # (core/pair_search_window.py), as the GCC engine and the sidecar do.
     # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
@@ -291,6 +296,7 @@ class SRPPhatLocalizer:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
@@ -316,6 +322,8 @@ class MusicLocalizer:
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
+    # Bearing-cone radial std floor (Settings localization_cone_radial_std_floor_m).
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
     # Cross-node pairs search to baseline / c plus the clock margin
     # (core/pair_search_window.py), as the GCC engine and the sidecar do.
     # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
@@ -377,6 +385,7 @@ class MusicLocalizer:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
@@ -399,6 +408,8 @@ class EspritLocalizer:
     compact_array_guard: CompactArrayGuardSettings = CompactArrayGuardSettings()
     # Settings' `localization_obs_factor_bearing_floor`, as the GCC engine gets it.
     bearing_observed_obs_floor: float = BEARING_OBSERVED_OBS_FACTOR_FLOOR
+    # Bearing-cone radial std floor (Settings localization_cone_radial_std_floor_m).
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
     # Cross-node pairs search to baseline / c plus the clock margin
     # (core/pair_search_window.py), as the GCC engine and the sidecar do.
     # False holds them to `max_tau_s` (20 ms = 6.9 m of path), which aliased
@@ -457,6 +468,7 @@ class EspritLocalizer:
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             compact_array_guard=self.compact_array_guard,
             bearing_observed_obs_floor=self.bearing_observed_obs_floor,
+            cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,

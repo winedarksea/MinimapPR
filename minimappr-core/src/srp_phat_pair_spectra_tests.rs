@@ -1,5 +1,5 @@
 use super::*;
-use crate::gcc_phat::{phat_correlation, phat_forward_spectrum};
+use crate::gcc_phat::{phat_correlation, phat_forward_spectrum, DEFAULT_PHASE_SLOPE_MAX_TAU_S};
 use crate::localization_band_policy::{apply_tukey_taper, PairFrontEnd};
 
 fn pseudo_random_window(mut seed: u32, len: usize) -> Vec<f32> {
@@ -53,7 +53,7 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
     let front_ends = [
         (
             1.0e-4,
-            PairFrontEnd { band_hz: [50.0, 3430.0], taper_fraction: None, phat_beta: None, positive_peak_only: false },
+            PairFrontEnd { band_hz: [50.0, 3430.0], taper_fraction: None, phat_beta: None, positive_peak_only: false, phase_slope_max_tau_s: DEFAULT_PHASE_SLOPE_MAX_TAU_S },
         ),
         // An intra-array taper different from the cross-node one below: the
         // cache must keep one spectrum per fraction.
@@ -64,11 +64,12 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
                 taper_fraction: Some(0.1),
                 phat_beta: None,
                 positive_peak_only: true,
+                phase_slope_max_tau_s: DEFAULT_PHASE_SLOPE_MAX_TAU_S,
             },
         ),
         (
             0.012,
-            PairFrontEnd { band_hz: [0.0, 0.0], taper_fraction: None, phat_beta: None, positive_peak_only: false },
+            PairFrontEnd { band_hz: [0.0, 0.0], taper_fraction: None, phat_beta: None, positive_peak_only: false, phase_slope_max_tau_s: DEFAULT_PHASE_SLOPE_MAX_TAU_S },
         ),
         (
             0.012,
@@ -77,6 +78,7 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
                 taper_fraction: Some(0.2),
                 phat_beta: Some(0.8),
                 positive_peak_only: false,
+                phase_slope_max_tau_s: DEFAULT_PHASE_SLOPE_MAX_TAU_S,
             },
         ),
     ];
@@ -118,6 +120,7 @@ fn shared_spectra_reproduce_per_pair_correlation_bit_for_bit() {
                         front_end.phat_beta,
                         4,
                         front_end.positive_peak_only,
+                        front_end.phase_slope_max_tau_s,
                     )
                 };
                 assert_bit_identical(&shared, &per_pair);

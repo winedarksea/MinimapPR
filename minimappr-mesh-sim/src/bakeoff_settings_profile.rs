@@ -121,6 +121,13 @@ pub fn effective_settings_markdown(config: &PointBakeoffConfig) -> String {
                 production.compact_array_guard.minimum_near_field_range_apertures
             ),
         ),
+        (
+            "bearing-cone radial std floor",
+            production
+                .cone_radial_std_floor_aperture_multiple
+                .map_or_else(|| format!("{} m", production.cone_radial_std_floor_m), |multiple| format!("{multiple} × aperture (evaluation)")),
+        ),
+        ("phase-slope refinement max |tau| (s)", format!("{}", band.phase_slope_max_tau_s)),
         ("solver floor relative (dB)", format!("{}", production.solver_floor_relative_db)),
         ("re-solve minimum sensors / pairs", format!("{} / {}", production.resolve_minimum_sensor_count, production.resolve_minimum_pair_count)),
         (

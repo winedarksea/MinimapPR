@@ -79,8 +79,9 @@ pub fn production_event_window_seconds(aperture_m: f64, sound_speed_mps: f64, co
     derive_event_timing(Some(CrossNodeGeometry { max_cross_node_distance_m: aperture_m }), sound_speed_mps, &timing_config).event_span_seconds
 }
 
-fn srp_config(config: &ProductionCandidateConfig, quietest_node_floor_rms: f64, band_policy: LocalizationBandPolicy) -> SrpPhatConfig {
+fn srp_config(config: &ProductionCandidateConfig, quietest_node_floor_rms: f64, band_policy: LocalizationBandPolicy, cone_radial_std_floor_m: f64) -> SrpPhatConfig {
     SrpPhatConfig {
+        cone_radial_std_floor_m: cone_radial_std_floor_m as f32,
         band_policy,
         grid_resolution_m: config.grid_resolution_m,
         search_padding_m: config.search_padding_m,
@@ -188,6 +189,7 @@ fn python_cartesian_resolve(inputs: &ResolveInputs<'_>) -> Option<CandidateFix> 
     request.far_field_max_range_m = config.resolve_far_field_max_range_m;
     request.bearing_observed_obs_floor = config.bearing_observed_obs_floor;
     request.compact_array_guard = config.compact_array_guard;
+    request.cone_radial_std_floor_m = config.cone_radial_std_floor_for_aperture_m(scene.aperture_m);
     // One sensor per node: the sensor id doubles as the node id.
     request.sensor_node_ids = Some(sensor_ids.iter().map(|id| (id.clone(), id.clone())).collect());
     request.node_position_uncertainty = Some(NodePositionUncertainty {
@@ -268,7 +270,12 @@ pub fn run_production_candidate(
         &positions_m,
         scene.sample_rate_hz,
         scene.sound_speed_mps as f32,
-        srp_config(config, quietest_node_floor_rms, variant.band_policy.unwrap_or(config.localization_band_policy)),
+        srp_config(
+            config,
+            quietest_node_floor_rms,
+            variant.band_policy.unwrap_or(config.localization_band_policy),
+            config.cone_radial_std_floor_for_aperture_m(scene.aperture_m),
+        ),
         SolveChannelConstraints {
             admitted_pair_filter: None,
             channel_clock_offsets: Some(ChannelClockOffsets { clock_index_by_channel: &active_channels, clock_offset_std_seconds: &clock_std_s }),

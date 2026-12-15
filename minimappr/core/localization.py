@@ -11,6 +11,7 @@ from minimappr.core import gcc_phat_quality
 from minimappr.core.gcc_phat_upsampling import upsampled_circular_correlation
 from minimappr.core.pair_search_window import CrossNodeClockSearchMargin, pair_search_max_tau_seconds
 from minimappr.core.localization_band_policy import (
+    DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
     LocalizationBandPolicy,
     normalize_band_hz,
     solve_pair_front_ends,
@@ -22,6 +23,7 @@ from minimappr.core.cross_node_timing_trust import (
     cross_node_pair_admitted,
     trusted_reference_sensor,
 )
+from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
@@ -156,6 +158,7 @@ def gcc_phat(
     phat_beta: float | None = None,
     positive_peak_only: bool = False,
     lobe_probe: GccPhatLobeProbe | None = None,
+    phase_slope_max_tau_s: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS,
 ) -> tuple[float, float]:
     """Return ``(tau_s, quality)``; ``quality`` is the Rust peak-to-sidelobe
     ratio (``gcc_phat_quality``), not the raw peak, which an ``interp``-times
@@ -167,7 +170,10 @@ def gcc_phat(
     ``positive_peak_only`` searches the positive part of the correlation
     instead of its magnitude (Rust ``phat_correlation_from_spectra``); the
     quality stays on the magnitude. ``lobe_probe``, on such a search, receives
-    the window's negative-to-positive peak ratio (``core/sensor_polarity.py``)."""
+    the window's negative-to-positive peak ratio (``core/sensor_polarity.py``).
+    ``phase_slope_max_tau_s`` bounds the |tau| at which the phase-slope
+    sub-sample refinement is tried (Settings
+    ``localization_phase_slope_max_tau_seconds``)."""
     n = signal.size + reference_signal.size
     if n <= 0:
         return 0.0, 0.0
@@ -235,10 +241,9 @@ def gcc_phat(
 
     # Attempt phase-slope estimation — more accurate than parabolic for compact
     # arrays where the inter-element delay is a small fraction of one sample.
-    # Restrict to |τ| ≤ 200 μs: this covers a 5 cm tetrahedral (max ~146 μs)
-    # while excluding larger baselines where deep phase wrapping degrades accuracy.
-    _PHASE_SLOPE_MAX_TAU_S = 200e-6
-    if abs(tau) <= _PHASE_SLOPE_MAX_TAU_S:
+    # The default |τ| ≤ 200 μs covers a 5 cm tetrahedral (max ~146 μs) while
+    # excluding larger baselines where deep phase wrapping degrades accuracy.
+    if abs(tau) <= phase_slope_max_tau_s:
         phase_tau = _phase_slope_tau(
             cross_spectrum=response,
             sample_rate_hz=sample_rate_hz,
@@ -280,6 +285,9 @@ class LocalizationEngine:
     # apertures inside which a compact-array fix is never believed. 0.0 = legacy.
     curvature_evidence_timing_floor_seconds: float = DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS
     compact_array_minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
+    # Bearing-cone radial std floor of an unobservable-range solve
+    # (far_field_bearing_cone.py; Settings localization_cone_radial_std_floor_m).
+    cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
 
     def _compact_array_model_selection(self) -> CompactArrayModelSelection:
         return CompactArrayModelSelection(
@@ -423,6 +431,7 @@ class LocalizationEngine:
                 # rules out must not widen the covariance as well.
                 plane_mirror_covariance_enabled=half_space not in ("upper", "lower"),
                 sensor_node_ids=sensor_node_ids,
+                cone_radial_std_floor_m=self.cone_radial_std_floor_m,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc
@@ -575,6 +584,11 @@ class LocalizationEngine:
                 phat_beta=front_end.phat_beta if front_end is not None else None,
                 positive_peak_only=positive_peak_only,
                 lobe_probe=lobe_probe,
+                **(
+                    {"phase_slope_max_tau_s": front_end.phase_slope_max_tau_s}
+                    if front_end is not None
+                    else {}
+                ),
             )
             if lobe_probe is not None:
                 pair_stats.intra_array_polarity_checks.append(

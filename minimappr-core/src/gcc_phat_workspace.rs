@@ -15,7 +15,7 @@ use realfft::RealFftPlanner;
 use super::gcc_phat_lag_dft::{weighted_coefficients, LagDftTables, MAX_TABLE_ENTRIES};
 use super::{
     bin_in_band, empty_phat_correlation, normalize_band_hz, phase_slope_tau, phat_fft_len,
-    GccPhatCorrelation, TdoaResult,
+    GccPhatCorrelation, TdoaResult, DEFAULT_PHASE_SLOPE_MAX_TAU_S,
 };
 use crate::gcc_phat_quality::{
     gcc_phat_main_lobe_half_width_lags, peak_to_sidelobe_quality, GCC_PHAT_SIDELOBE_COUNT,
@@ -23,8 +23,6 @@ use crate::gcc_phat_quality::{
 
 /// Bins at or below this |cross| are zeroed instead of whitened.
 const PHAT_EPSILON: f32 = 1e-9;
-/// Phase-slope refinement is tried only for |tau| at or below this (s).
-const PHASE_SLOPE_MAX_TAU_S: f32 = 200e-6;
 /// Cost-model weight of one c2r IFFT "unit" (`len * log2 len`) relative to
 /// one direct-DFT table entry. Measured on an M-series Mac with forced paths:
 /// tetra 1280-sample banded pair 21 us direct vs 57 us IFFT, 4096-sample
@@ -117,6 +115,7 @@ impl GccPhatWorkspace {
             None,
             interp_factor,
             false,
+            DEFAULT_PHASE_SLOPE_MAX_TAU_S,
         )
     }
 
@@ -157,6 +156,7 @@ impl GccPhatWorkspace {
         phat_beta: Option<f32>,
         interp_factor: usize,
         positive_peak_only: bool,
+        phase_slope_max_tau_s: f32,
     ) -> GccPhatCorrelation {
         let effective_band = normalize_band_hz(band_hz, sample_rate_hz);
         let in_band_bins =
@@ -213,11 +213,12 @@ impl GccPhatWorkspace {
 
         // Phase-slope refinement: more accurate than parabolic interpolation
         // when the delay is a small fraction of a sample (compact arrays).
-        // Only tried for small |tau| (deep phase wrapping on wider baselines
-        // degrades the fit) and only accepted within one sample of the
-        // parabolic estimate. Matches the Python implementation.
+        // Only tried for |tau| up to `phase_slope_max_tau_s` (default 200 us:
+        // deep phase wrapping on wider baselines degrades the fit) and only
+        // accepted within one sample of the parabolic estimate. Matches the
+        // Python implementation.
         let parabolic_tau_s = delay_samples / sample_rate_hz as f32;
-        if parabolic_tau_s.abs() <= PHASE_SLOPE_MAX_TAU_S {
+        if parabolic_tau_s.abs() <= phase_slope_max_tau_s {
             if let Some(phase_tau_s) =
                 phase_slope_tau(x1, x2, fft_len, sample_rate_hz, effective_band, max_tau_s)
             {

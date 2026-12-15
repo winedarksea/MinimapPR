@@ -761,6 +761,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
         compact_array_minimum_near_field_range_apertures=(
             cfg.localization_compact_array_minimum_near_field_range_apertures
         ),
+        cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
     )
     algorithms: dict[str, Localizer] = {
         "gcc_phat": gcc,
@@ -778,6 +779,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
+            cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
             **cross_node_search_kwargs,
         ),
         "music": MusicLocalizer(
@@ -794,6 +796,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
+            cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
             **cross_node_search_kwargs,
         ),
         "esprit": EspritLocalizer(
@@ -808,6 +811,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             band_policy=band_policy,
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
+            cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
             **cross_node_search_kwargs,
         ),
     }

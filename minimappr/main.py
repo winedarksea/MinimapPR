@@ -3346,6 +3346,7 @@ async def get_config(request: Request) -> dict:
         "onset_range_observable_interval_floor_aperture_fraction": settings.onset_range_observable_interval_floor_aperture_fraction,
         "onset_near_node_level_tolerance_db": settings.onset_near_node_level_tolerance_db,
         "onset_same_source_max_tdoa_difference_seconds": settings.onset_same_source_max_tdoa_difference_seconds,
+        "onset_compact_array_max_aperture_m": settings.onset_compact_array_max_aperture_m,
         # --- end Field Mode S-fixes onset ---
         # --- end Field Mode W2-onset-srp ---
         # --- Field Mode W3-attribution ---

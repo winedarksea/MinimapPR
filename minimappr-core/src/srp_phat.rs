@@ -31,7 +31,7 @@ use crate::{
     },
     localization_band_policy::{ChannelPairFrontEnds, LocalizationBandPolicy, PairFrontEnd},
     range_projection::{
-        bearing_cone_radial_std_m, channels_span_single_array, confidence_cap_for_mode,
+        bearing_cone_radial_std_with_floor_m, channels_span_single_array, confidence_cap_for_mode,
         far_field_bearing_mode, range_observability_cap_for_mode, RANGE_ASYMPTOTIC,
         RANGE_BEARING_PROJECTED, RANGE_BOUNDARY, RANGE_REFINED,
     },
@@ -184,7 +184,7 @@ pub struct SrpPhatConfig {
     /// Amplitude/SNR-informed range prior. When `Some`, overrides
     /// `far_field_default_range_m` as the projection distance for unobservable-range
     /// solves. `range_prior_std_m` (if `Some`) is the prior radial std in metres,
-    /// used directly as one term in [`bearing_cone_radial_std_m`]; otherwise the
+    /// used directly as one term in [`crate::range_projection::bearing_cone_radial_std_m`]; otherwise the
     /// projection distance itself is used.
     /// Both `None` (the default) reproduces the fixed-prior behaviour exactly.
     pub range_prior_m: Option<f32>,
@@ -195,6 +195,9 @@ pub struct SrpPhatConfig {
     /// Cross-clock pairs search this far past `baseline / c`
     /// (`pair_search_window`); applied only with `channel_clock_offsets`.
     pub cross_node_clock_search_margin: CrossNodeClockSearchMargin,
+    /// Floor (m) of the bearing-cone radial std of an unobservable-range
+    /// solve; default [`crate::range_projection::CONE_RADIAL_STD_FLOOR_M`].
+    pub cone_radial_std_floor_m: f32,
 }
 
 impl Default for SrpPhatConfig {
@@ -212,6 +215,7 @@ impl Default for SrpPhatConfig {
             range_prior_std_m: None,
             half_space: HalfSpace::None,
             cross_node_clock_search_margin: CrossNodeClockSearchMargin::default(),
+            cone_radial_std_floor_m: crate::range_projection::CONE_RADIAL_STD_FLOOR_M as f32,
         }
     }
 }
@@ -1055,7 +1059,11 @@ fn far_field_candidate(
         range_estimate.range_projection_mode == RANGE_ASYMPTOTIC && direction_fit_residual < 0.5;
     let (range_projection_mode, cone_radial_std_m) = if bearing_cone_covariance {
         // One array's far-field bearing stays asymptotic (bearing_only).
-        let r = bearing_cone_radial_std_m(f64::from(range_estimate.radius_m), f64::from(prior_radial_std_m));
+        let r = bearing_cone_radial_std_with_floor_m(
+            f64::from(range_estimate.radius_m),
+            f64::from(prior_radial_std_m),
+            f64::from(config.cone_radial_std_floor_m),
+        );
         (far_field_bearing_mode(single_array), r as f32)
     } else if range_estimate.range_projection_mode == RANGE_ASYMPTOTIC {
         (RANGE_ASYMPTOTIC, radial_std_m)

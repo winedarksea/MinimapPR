@@ -22,7 +22,8 @@ from minimappr.core.range_projection import RANGE_ASYMPTOTIC, RANGE_BEARING_PROJ
 
 # Cone radial std: at least this multiple of the solved (placeholder) range...
 CONE_RADIAL_STD_RANGE_MULTIPLIER = 4.0
-# ...and at least this many metres (Rust ``CONE_RADIAL_STD_FLOOR_M``).
+# ...and at least this many metres (Rust ``CONE_RADIAL_STD_FLOOR_M``); the
+# default of Settings ``localization_cone_radial_std_floor_m``.
 CONE_RADIAL_STD_FLOOR_M = 200.0
 
 
@@ -43,6 +44,11 @@ def far_field_bearing_mode(*, single_array: bool) -> str:
     return RANGE_ASYMPTOTIC if single_array else RANGE_BEARING_PROJECTED
 
 
-def bearing_cone_radial_std_m(solved_range_m: float, prior_radial_std_m: float) -> float:
-    """Loosest of 4x the placeholder range, the range prior's std and 200 m."""
-    return max(solved_range_m * CONE_RADIAL_STD_RANGE_MULTIPLIER, prior_radial_std_m, CONE_RADIAL_STD_FLOOR_M)
+def bearing_cone_radial_std_m(
+    solved_range_m: float,
+    prior_radial_std_m: float,
+    radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
+) -> float:
+    """Loosest of 4x the placeholder range, the range prior's std and the
+    floor (default 200 m; Rust ``bearing_cone_radial_std_with_floor_m``)."""
+    return max(solved_range_m * CONE_RADIAL_STD_RANGE_MULTIPLIER, prior_radial_std_m, radial_std_floor_m)

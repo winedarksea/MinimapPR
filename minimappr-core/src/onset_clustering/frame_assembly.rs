@@ -19,7 +19,6 @@ use super::srp_grid::{
     PeakPickingSettings, Point3,
 };
 use super::types::{FramePeak, OnsetFrame};
-use crate::tdoa_solver::far_field_model_selection::COMPACT_ARRAY_MAX_APERTURE_M;
 
 /// Extra lag (samples) beyond the geometric maximum when sizing search windows.
 pub const SEARCH_LAG_MARGIN_SAMPLES: usize = 2;
@@ -115,7 +114,7 @@ pub(super) fn build_frame(
             band_max_hz: correlation_band_max_hz,
             interpolation_factor: input.interpolation_factor,
             narrowband_bandwidth_hz: config.narrowband_bandwidth_hz,
-            allow_envelope: baseline_m > COMPACT_ARRAY_MAX_APERTURE_M,
+            allow_envelope: baseline_m > config.compact_array_max_aperture_m,
             envelope_regardless_of_bandwidth: config.envelope_correlation_on_all_cross_node_pairs,
         };
         if let Some(curve) = correlate_template_against_search_cached(&pair, &settings, transforms, &mut template_spectra) {

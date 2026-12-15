@@ -211,6 +211,20 @@ pub struct ProductionCandidateConfig {
     pub diagnostic_band_hz: [f32; 2],
     /// `localization_height_constrained_*`: the three-point-node fallback.
     pub height_constrained: HeightConstrainedCandidateSettings,
+    /// `localization_cone_radial_std_floor_m`: the bearing-cone radial std
+    /// floor, in the sidecar SRP and the re-solve alike.
+    pub cone_radial_std_floor_m: f64,
+    /// Evaluation only (no app setting): replace that floor per scene with
+    /// this multiple of the layout aperture. `None` is the app.
+    pub cone_radial_std_floor_aperture_multiple: Option<f64>,
+}
+
+impl ProductionCandidateConfig {
+    /// The cone floor a scene of `aperture_m` solves with.
+    pub fn cone_radial_std_floor_for_aperture_m(&self, aperture_m: f64) -> f64 {
+        self.cone_radial_std_floor_aperture_multiple
+            .map_or(self.cone_radial_std_floor_m, |multiple| multiple * aperture_m)
+    }
 }
 
 /// The C2 height-constrained solve (`bakeoff_height_constrained.rs`). The
@@ -252,6 +266,8 @@ impl Default for ProductionCandidateConfig {
             diagnostic_window_taper_fraction: 0.2,
             diagnostic_band_hz: [50.0, 11_000.0],
             height_constrained: HeightConstrainedCandidateSettings::default(),
+            cone_radial_std_floor_m: minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M,
+            cone_radial_std_floor_aperture_multiple: None,
         }
     }
 }

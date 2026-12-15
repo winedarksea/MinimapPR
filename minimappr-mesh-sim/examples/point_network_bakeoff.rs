@@ -3,6 +3,7 @@
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- \
 //!     [--tuning-seeds 40] [--held-out-seeds 200] [--held-out-base B] [--threads T] [--markdown PATH] \
 //!     [--settings current_production|historical_pre_km_range] [--height-constrained]
+//!     [--cone-floor-m M] [--cone-floor-aperture-multiple K] [--phase-slope-max-tau-s T]
 //! cargo run --release -p minimappr-mesh-sim --example point_network_bakeoff -- --seed S
 //!
 //! The full run tunes the onset grid reach on seeds 1..=N, then scores the
@@ -34,6 +35,10 @@ struct Options {
     settings_profile: BakeoffSettingsProfile,
     /// Turns on the three-point-node height-constrained fallback (C2).
     height_constrained: bool,
+    /// Evaluation overrides of the 2.2 constants (`None` = app default).
+    cone_floor_m: Option<f64>,
+    cone_floor_aperture_multiple: Option<f64>,
+    phase_slope_max_tau_s: Option<f32>,
 }
 
 fn parse_options() -> Options {
@@ -46,6 +51,9 @@ fn parse_options() -> Options {
         held_out_base: HELD_OUT_SEED_BASE,
         settings_profile: BakeoffSettingsProfile::default(),
         height_constrained: false,
+        cone_floor_m: None,
+        cone_floor_aperture_multiple: None,
+        phase_slope_max_tau_s: None,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(flag) = arguments.next() {
@@ -65,6 +73,13 @@ fn parse_options() -> Options {
                 });
             }
             "--height-constrained" => options.height_constrained = true,
+            "--cone-floor-m" => options.cone_floor_m = Some(value().parse().expect("--cone-floor-m takes metres")),
+            "--cone-floor-aperture-multiple" => {
+                options.cone_floor_aperture_multiple = Some(value().parse().expect("--cone-floor-aperture-multiple takes a number"))
+            }
+            "--phase-slope-max-tau-s" => {
+                options.phase_slope_max_tau_s = Some(value().parse().expect("--phase-slope-max-tau-s takes seconds"))
+            }
             other => panic!("unknown flag {other}"),
         }
     }
@@ -102,6 +117,13 @@ fn main() {
     let options = parse_options();
     let mut config = PointBakeoffConfig::for_settings_profile(options.settings_profile);
     config.production.height_constrained.enabled = options.height_constrained;
+    if let Some(floor_m) = options.cone_floor_m {
+        config.production.cone_radial_std_floor_m = floor_m;
+    }
+    config.production.cone_radial_std_floor_aperture_multiple = options.cone_floor_aperture_multiple;
+    if let Some(max_tau_s) = options.phase_slope_max_tau_s {
+        config.production.localization_band_policy.phase_slope_max_tau_s = max_tau_s;
+    }
     if let Some(seed) = options.single_seed {
         print_single_seed(seed, &config);
         return;

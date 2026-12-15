@@ -246,6 +246,7 @@ def measure_pair_tdoas(
             reference_signal = tukey_taper(reference_signal, front_end.taper_fraction)
             front_end_kwargs["band_hz"] = front_end.band_hz
             front_end_kwargs["phat_beta"] = front_end.phat_beta
+            front_end_kwargs["phase_slope_max_tau_s"] = front_end.phase_slope_max_tau_s
             if front_end.positive_peak_only:
                 front_end_kwargs["positive_peak_only"] = True
                 front_end_kwargs["lobe_probe"] = lobe_probe = GccPhatLobeProbe()

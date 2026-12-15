@@ -35,6 +35,7 @@ def _python_gcc_phat(case: dict) -> tuple[float, float]:
         band_hz=band_hz,
         phat_beta=case["phat_beta"],
         positive_peak_only=case["positive_peak_only"],
+        phase_slope_max_tau_s=case["phase_slope_max_tau_s"],
     )
 
 
@@ -64,6 +65,18 @@ def test_positive_peak_search_keeps_the_true_lag_like_rust() -> None:
     assert tau_s == pytest.approx(2.0 * sample_s, abs=0.5 * sample_s)
     magnitude_tau_s, _ = _python_gcc_phat({**case, "positive_peak_only": False})
     assert magnitude_tau_s == pytest.approx(-1.2 * sample_s, abs=0.5 * sample_s)
+
+
+def test_raised_phase_slope_bound_refines_a_wide_pair_like_rust() -> None:
+    """A 437.5 us pair is past the default 200 us bound; raised to 1 ms, both
+    engines take the same phase-slope lag (Settings localization_phase_slope_max_tau_seconds)."""
+    case = next(case for case in FIXTURE_CASES if case["name"] == "phase_slope_bound_raised_past_a_wide_pair")
+    tau_s, _ = _python_gcc_phat(case)
+    sample_s = 1.0 / case["sample_rate_hz"]
+    assert tau_s == pytest.approx(case["rust_lag_seconds"], abs=0.01 * sample_s)
+    assert tau_s == pytest.approx(7.0 * sample_s, abs=0.1 * sample_s)
+    parabolic_tau_s, _ = _python_gcc_phat({**case, "phase_slope_max_tau_s": 200e-6})
+    assert parabolic_tau_s != tau_s
 
 
 def test_quality_does_not_scale_with_interpolation_factor_cap() -> None:

@@ -40,7 +40,7 @@ use super::spatial_constraint_terms::{
     stack_jacobian_rows, validate_measurement_sensors, EPSILON,
 };
 use super::TdoaSolverError;
-use crate::range_projection::{RANGE_ASYMPTOTIC, RANGE_REFINED};
+use crate::range_projection::{CONE_RADIAL_STD_FLOOR_M, RANGE_ASYMPTOTIC, RANGE_REFINED};
 
 pub use super::cartesian_initial_positions::{
     FAR_START_APERTURE_MULTIPLIER, FAR_START_MINIMUM_RANGE_M, MAX_REFINEMENT_START_COUNT,
@@ -131,6 +131,10 @@ pub struct CartesianTdoaSolveRequest {
     /// Decides whether a far-field bearing is one array's (asymptotic,
     /// bearing_only) or a network's (bearing-projected).
     pub sensor_node_ids: Option<BTreeMap<String, String>>,
+    /// Floor (m) of the bearing-cone radial std of an unobservable-range
+    /// solve (`range_projection::bearing_cone_radial_std_with_floor_m`);
+    /// default [`CONE_RADIAL_STD_FLOOR_M`].
+    pub cone_radial_std_floor_m: f64,
 }
 
 /// Sensor id -> node id, and each node's per-axis 1-sigma position error (m).
@@ -183,6 +187,7 @@ impl CartesianTdoaSolveRequest {
             plane_mirror_covariance_enabled: true,
             compact_array_guard: CompactArrayGuardSettings::default(),
             sensor_node_ids: None,
+            cone_radial_std_floor_m: CONE_RADIAL_STD_FLOOR_M,
         }
     }
 

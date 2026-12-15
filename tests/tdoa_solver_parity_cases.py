@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from minimappr.core.cartesian_tdoa import BEARING_OBSERVED_OBS_FACTOR_FLOOR, solve_cartesian_tdoa
+from minimappr.core.far_field_bearing_cone import CONE_RADIAL_STD_FLOOR_M
 from minimappr.core.far_field_model_selection import (
     DEFAULT_CURVATURE_EVIDENCE_TIMING_FLOOR_SECONDS,
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
@@ -265,6 +266,13 @@ def build_cases() -> list[dict]:
             _fusion_observation("a", (0.0, 0.0, 0.0), (20.0, 30.0, 5.0), lateral_std_m=0.0),
             _fusion_observation("b", (40.0, 0.0, 0.0), (20.0, 30.0, 5.0), lateral_std_m=0.0),
         ], "config": {"min_lateral_std_m": 0.0}},
+        # Configurable bearing-cone radial std floor
+        # (localization_cone_radial_std_floor_m): a 400 m far-field bearing
+        # cone on a 20 m floor instead of the default 200 m.
+        _cartesian_case(
+            sensor_positions=_tetra("t", (0.0, 0.0, 1.5)), source_m=(400.0, 100.0, 30.0), noise_std_s=0.2 * one_sample_s,
+            seed=100, far_field_initial_range_m=4.0, cone_radial_std_floor_m=20.0,
+        ),
     ]
     return cases
 
@@ -338,6 +346,7 @@ def run_python_case(case: dict) -> dict:
         ),
         bearing_observed_obs_floor=case.get("bearing_observed_obs_floor", BEARING_OBSERVED_OBS_FACTOR_FLOOR),
         sensor_node_ids=case.get("sensor_node_ids"),
+        cone_radial_std_floor_m=case.get("cone_radial_std_floor_m", CONE_RADIAL_STD_FLOOR_M),
     )
     return {
         "position_m": np.asarray(solve.position_m).tolist(),

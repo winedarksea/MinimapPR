@@ -36,6 +36,13 @@ mod gcc_phat_workspace;
 pub use gcc_phat_workspace::GccPhatWorkspace;
 pub(crate) use gcc_phat_workspace::with_thread_workspace;
 
+/// Default |tau| bound (s) for the phase-slope sub-sample refinement: covers
+/// a 5 cm tetrahedron (~146 us) and leaves wider baselines, where deep phase
+/// wrapping degrades the fit, on the parabolic estimate. About 6.9 cm at
+/// 343 m/s; configurable per pair through
+/// `LocalizationBandPolicy::phase_slope_max_tau_s`.
+pub const DEFAULT_PHASE_SLOPE_MAX_TAU_S: f32 = 200e-6;
+
 /// TDOA result from one microphone pair.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TdoaResult {
@@ -174,6 +181,10 @@ pub(crate) fn phat_forward_spectrum(samples: &[f32], fft_len: usize) -> Vec<Comp
 /// keeps some magnitude weighting, letting empty (noise-only) bins of a wide
 /// band count less than the signal's bins.
 ///
+/// `phase_slope_max_tau_s` bounds the |tau| at which the phase-slope
+/// sub-sample refinement is tried ([`DEFAULT_PHASE_SLOPE_MAX_TAU_S`] in the
+/// stateless entry points).
+///
 /// `positive_peak_only` makes `magnitudes` (the lag search and the SRP
 /// steering samples) the positive part of the correlation instead of its
 /// magnitude. On a narrowband pair the negative lobe half a period from the
@@ -192,6 +203,7 @@ pub(crate) fn phat_correlation_from_spectra(
     phat_beta: Option<f32>,
     interp_factor: usize,
     positive_peak_only: bool,
+    phase_slope_max_tau_s: f32,
 ) -> GccPhatCorrelation {
     with_thread_workspace(|workspace| {
         workspace.correlation_from_spectra(
@@ -204,6 +216,7 @@ pub(crate) fn phat_correlation_from_spectra(
             phat_beta,
             interp_factor,
             positive_peak_only,
+            phase_slope_max_tau_s,
         )
     })
 }
@@ -405,6 +418,7 @@ pub fn tetrahedral_gcc_phat(
                     None,
                     4,
                     false,
+                    DEFAULT_PHASE_SLOPE_MAX_TAU_S,
                 )
                 .tdoa
         })
