@@ -113,6 +113,60 @@ assert!(result.confidence > 0.6);
 println!("delay = {:.2} samples ({:.1} us)", result.delay_samples, result.lag_seconds * 1e6);
 ```
 
+## Migrating to 0.3.0
+
+0.3.0 batches every breaking change since 0.2.1:
+
+- **`#[non_exhaustive]`** on `SrpPhatConfig`, `SrpPhatLocalization`,
+  `SrpPhatEvaluation`, `CartesianTdoaSolveRequest`, `JointSolverConfig` and
+  `TdoaSolverError`. Struct literals (even with `..Default::default()`) no
+  longer compile outside the crate; start from a default or constructor and
+  assign fields. Matches on `TdoaSolverError` need a wildcard arm.
+
+  | Type | Build it with |
+  |---|---|
+  | `SrpPhatConfig`, `JointSolverConfig` | `T::default()`, then assign fields |
+  | `CartesianTdoaSolveRequest` | `with_defaults(...)` (required inputs), then assign optional fields |
+  | `SrpPhatLocalization` | `SrpPhatLocalization::without_fix(attempted, resolved, sound_speed)`, then assign fields |
+  | `SrpPhatEvaluation` | `SrpPhatEvaluation::new(localization, pair_tdoas)` |
+
+  ```rust
+  use minimappr_core::srp_phat::SrpPhatConfig;
+
+  // 0.2: SrpPhatConfig { interp_factor: 8, ..SrpPhatConfig::default() }
+  let mut config = SrpPhatConfig::default();
+  config.interp_factor = 8;
+  ```
+- **Typed SRP-PHAT degradation reasons.** `srp_phat::SrpPhatDegradation`
+  (`as_str()`, `FromStr`, `ALL`) names every `srp_phat_degraded_*` outcome,
+  and `SrpPhatLocalization::degradation()` parses `resolved_algorithm` into
+  it. `resolved_algorithm` stays a `String` with the same values, so JSON is
+  unchanged. `srp_phat::SRP_PHAT_ALGORITHM` is the success value
+  (`"srp_phat"`). The enum is deliberately exhaustive: a new reason is a
+  breaking change.
+- **New `Default` impls**: `LevenbergMarquardtSettings`, `TrfSettings`,
+  `HeightConstrainedSolverConfig`, `ContinuousSourceCadenceConfig`,
+  `SessionChirpSettings`, `SessionSettings` and the onset-clustering
+  `GroundPriorSettings`, `NodeShellSettings`, `SpatialGridSettings`,
+  `PeakPickingSettings` (the last four also gain `from_config`).
+- **Narrower public surface.** Now crate-private: the solver internals
+  `tdoa_solver::{spatial_constraint_terms, robust_linear_algebra,
+  bounded_scalar_minimizer, radial_range_refinement,
+  cartesian_initial_positions}`, the modules `tdoa_clock_correlation_covariance`,
+  `tdoa_node_position_covariance` and `tdoa_plane_mirror_covariance`
+  (`SensorNodePositionStd` stays reachable as `srp_phat::SensorNodePositionStd`),
+  and `dsp_math::{dot3, sub3}`. `tdoa_solver::vector3_from_slice` was removed.
+- **New default-on `field-mode` feature.** `sync`, `layout`, `mesh`,
+  `protocol`, `onset_clustering`, `wildlife_tracking`, `bird_entity`,
+  `classifier_chain`, `object_render` and `field_classification` now need it.
+  Default builds are unaffected; `default-features = false` users who use these
+  modules must add `features = ["field-mode"]`.
+- **Additions** (not breaking): reusable scratch and plan caches for hot
+  loops: `gcc_phat::GccPhatWorkspace`, `srp_phat::SrpPhatGeometryCache` (with
+  `estimate_tetrahedral_steering_with_geometry_cache`),
+  `onset_clustering::OnsetClusteringGeometryCache` (with the
+  `*_with_cache` entry points) and `fft_plan_cache::FftPlanCache`.
+
 ## Stability
 
 The crate is 0.x and follows Cargo's SemVer rules for 0.x: breaking changes

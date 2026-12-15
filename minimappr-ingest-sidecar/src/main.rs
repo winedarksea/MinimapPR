@@ -748,16 +748,15 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut evaluation = None;
     for _ in 0..compute_repeats {
         let compute_started = std::time::Instant::now();
+        let mut solve_config = srp_phat::SrpPhatConfig::default();
+        solve_config.band_policy = band_policy;
         evaluation = Some(srp_phat::estimate_tetrahedral_steering_with_solve_constraints(
             &windows,
             &active_channels,
             &mic_positions_m,
             sample_rate_hz,
             sound_speed_mps,
-            srp_phat::SrpPhatConfig {
-                band_policy,
-                ..srp_phat::SrpPhatConfig::default()
-            },
+            solve_config,
             srp_phat::SolveChannelConstraints {
                 array_index_by_channel: array_index_by_channel.as_deref(),
                 admitted_pair_filter: pair_coverage.as_ref().map(|_| &admits_pair as _),

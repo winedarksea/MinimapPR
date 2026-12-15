@@ -35,7 +35,10 @@ const LAYOUT_START_APERTURE_MULTIPLIER: f64 = 1.0;
 const MINIMUM_LAYOUT_START_OFFSET_M: f64 = 1.0;
 const POSITION_DIMENSIONS: usize = 3;
 
+/// `#[non_exhaustive]`: outside this crate start from
+/// `JointSolverConfig::default()` and assign the fields you change.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct JointSolverConfig {
     pub sound_speed_mps: f64,
     pub canopy_height_prior: Option<CanopyHeightPrior>,

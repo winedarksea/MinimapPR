@@ -231,6 +231,30 @@ pub struct HostSessionOpening {
     pub session_settings: SessionSettings,
 }
 
+impl Default for SessionChirpSettings {
+    /// The default `MeshConfig` scheduler, ranged at its speed of sound.
+    fn default() -> Self {
+        let config = MeshConfig::default();
+        let air_temperature_c = air_temperature_for_speed_of_sound(config.island_sync.sound_speed_mps);
+        session_chirp_settings_from_scheduler(&config.scheduler, air_temperature_c)
+            .expect("the default chirp scheduler fits the wire")
+    }
+}
+
+impl Default for SessionSettings {
+    /// What [`HostSessionOpening::for_mesh_config`] publishes for the default
+    /// `MeshConfig`: epoch 1, Birds only, no classifier members, no region.
+    fn default() -> Self {
+        Self {
+            settings_epoch: INITIAL_SESSION_SETTINGS_EPOCH,
+            chirp: SessionChirpSettings::default(),
+            reportable_sound_categories: vec![ReportableSoundCategoryCode::Birds],
+            classifier_members: Vec::new(),
+            region: None,
+        }
+    }
+}
+
 impl HostSessionOpening {
     /// Settings straight from `config`'s scheduler (temperature from its
     /// speed of sound), Birds only, no classifier members and no name:
@@ -304,6 +328,17 @@ mod tests {
             classifier_members: Vec::new(),
             region: None,
         }
+    }
+
+    #[test]
+    fn default_session_settings_match_the_default_mesh_opening() {
+        let opening = HostSessionOpening::for_mesh_config(
+            NodeId(1),
+            super::super::host_membership::tests::test_phone_descriptor(),
+            &MeshConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(SessionSettings::default(), opening.session_settings);
     }
 
     #[test]

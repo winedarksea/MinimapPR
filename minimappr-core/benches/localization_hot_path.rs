@@ -104,10 +104,9 @@ fn bench_tetra_srp_solve(c: &mut Criterion) {
         SIDECAR_WINDOW_SAMPLES,
     );
     let active: Vec<usize> = (0..mics.len()).collect();
-    let config = SrpPhatConfig {
-        interp_factor: 4,
-        ..SrpPhatConfig::default()
-    };
+    // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
+    let mut config = SrpPhatConfig::default();
+    config.interp_factor = 4;
     let probe = estimate_tetrahedral_steering_with_solve_constraints(
         &windows, &active, &mics, SIDECAR_SAMPLE_RATE_HZ, SOUND_SPEED_MPS, config,
         SolveChannelConstraints::default(),

@@ -13,6 +13,7 @@
 //! MinimapPR repository exactly for its decisions to agree.
 
 
+use super::config::OnsetClusteringConfig;
 use super::cell_pooling::{add_pooled_pair_curve, centre_cell_half_steps, polar_cell_half_steps, CellHalfSteps};
 use super::frame_correlation::PairCorrelationCurve;
 use super::numeric::{arange, geomspace, median};
@@ -140,6 +141,26 @@ pub struct SpatialGridSettings {
     pub ring_count: usize,
     /// Record each point's cell half-steps (cell-pooled SRP).
     pub record_cell_half_steps: bool,
+}
+
+impl SpatialGridSettings {
+    pub fn from_config(config: &OnsetClusteringConfig) -> Self {
+        Self {
+            azimuth_step_deg: config.srp_azimuth_step_deg,
+            elevation_step_deg: config.srp_elevation_step_deg,
+            min_range_m: config.srp_grid_min_range_m,
+            max_range_m: config.srp_grid_max_range_m,
+            ring_count: config.srp_grid_ring_count,
+            record_cell_half_steps: config.srp_pool_pair_curves_over_grid_cells,
+        }
+    }
+}
+
+impl Default for SpatialGridSettings {
+    /// The [`OnsetClusteringConfig::default`] values.
+    fn default() -> Self {
+        Self::from_config(&OnsetClusteringConfig::default())
+    }
 }
 
 pub fn build_spatial_grid(centroid_m: Point3, settings: &SpatialGridSettings) -> CandidateGrid {
@@ -305,6 +326,25 @@ pub struct PeakPickingSettings {
     pub suppression_radius_m: f64,
     pub suppression_range_fraction: f64,
     pub suppression_angle_deg: f64,
+}
+
+impl PeakPickingSettings {
+    pub fn from_config(config: &OnsetClusteringConfig) -> Self {
+        Self {
+            max_peaks: config.srp_peaks_per_frame,
+            min_relative_height: config.srp_peak_min_relative_height,
+            suppression_radius_m: config.cluster_radius_m,
+            suppression_range_fraction: config.cluster_range_fraction,
+            suppression_angle_deg: config.cluster_angle_deg,
+        }
+    }
+}
+
+impl Default for PeakPickingSettings {
+    /// The [`OnsetClusteringConfig::default`] values.
+    fn default() -> Self {
+        Self::from_config(&OnsetClusteringConfig::default())
+    }
 }
 
 /// Greedy non-maximum suppression; peaks below `min_relative_height` x best stop it.

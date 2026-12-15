@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::diagnostics::IngestDiagnostics;
 use minimappr_core::localization_sensor_entry::SolveAttemptKind;
+use minimappr_core::srp_phat::{SrpPhatDegradation, SRP_PHAT_ALGORITHM};
 use serde::Serialize;
 
 /// Why a solve-eligible buffer's frame opened no event solve. Recorded once
@@ -87,7 +88,6 @@ pub(crate) enum LocalizationDropReason {
     HeightConstrainedTdoaHeard,
 }
 
-const RESOLVED_ALGORITHM_SRP_PHAT: &str = "srp_phat";
 /// A three-point-node fix (horizontal position or bearing) is as usable as an SRP one.
 const RESOLVED_ALGORITHM_HEIGHT_CONSTRAINED: &str =
     minimappr_core::height_constrained::localization::HEIGHT_CONSTRAINED_ALGORITHM;
@@ -111,12 +111,14 @@ impl LocalizationDropReason {
         match self {
             Self::NoWindow => "no_window",
             Self::InsufficientChannels => "insufficient_channels",
-            Self::SrpPhatDegradedPartialArray => "srp_phat_degraded_partial_array",
-            Self::SrpPhatDegradedLowEnergy => "srp_phat_degraded_low_energy",
-            Self::SrpPhatDegradedNoReferencePairs => "srp_phat_degraded_no_reference_pairs",
-            Self::SrpPhatDegradedEmptyGrid => "srp_phat_degraded_empty_grid",
-            Self::SrpPhatDegradedNoSrpPeak => "srp_phat_degraded_no_srp_peak",
-            Self::SrpPhatDegradedInvalidChannelLayout => "srp_phat_degraded_invalid_channel_layout",
+            Self::SrpPhatDegradedPartialArray => SrpPhatDegradation::PartialArray.as_str(),
+            Self::SrpPhatDegradedLowEnergy => SrpPhatDegradation::LowEnergy.as_str(),
+            Self::SrpPhatDegradedNoReferencePairs => SrpPhatDegradation::NoReferencePairs.as_str(),
+            Self::SrpPhatDegradedEmptyGrid => SrpPhatDegradation::EmptyGrid.as_str(),
+            Self::SrpPhatDegradedNoSrpPeak => SrpPhatDegradation::NoSrpPeak.as_str(),
+            Self::SrpPhatDegradedInvalidChannelLayout => {
+                SrpPhatDegradation::InvalidChannelLayout.as_str()
+            }
             Self::UnmappedSolveOutcome => "unmapped_solve_outcome",
             Self::LowLocalizationConfidence => "low_localization_confidence",
             Self::HeightConstrainedTdoaHeard => {
@@ -133,11 +135,14 @@ impl LocalizationDropReason {
         confidence: f32,
         min_localization_confidence: f32,
     ) -> Option<Self> {
-        if resolved_algorithm == RESOLVED_ALGORITHM_SRP_PHAT
+        if resolved_algorithm == SRP_PHAT_ALGORITHM
             || resolved_algorithm == RESOLVED_ALGORITHM_HEIGHT_CONSTRAINED
         {
             return (confidence < min_localization_confidence)
                 .then_some(Self::LowLocalizationConfidence);
+        }
+        if let Ok(degradation) = resolved_algorithm.parse::<SrpPhatDegradation>() {
+            return Some(degradation.into());
         }
         Some(
             Self::ALL
@@ -145,6 +150,21 @@ impl LocalizationDropReason {
                 .find(|reason| reason.as_str() == resolved_algorithm)
                 .unwrap_or(Self::UnmappedSolveOutcome),
         )
+    }
+}
+
+impl From<SrpPhatDegradation> for LocalizationDropReason {
+    /// Exhaustive on purpose: a new core degradation reason fails to compile
+    /// here until it has its own counter (and vocabulary fixture entry).
+    fn from(degradation: SrpPhatDegradation) -> Self {
+        match degradation {
+            SrpPhatDegradation::InvalidChannelLayout => Self::SrpPhatDegradedInvalidChannelLayout,
+            SrpPhatDegradation::PartialArray => Self::SrpPhatDegradedPartialArray,
+            SrpPhatDegradation::LowEnergy => Self::SrpPhatDegradedLowEnergy,
+            SrpPhatDegradation::NoReferencePairs => Self::SrpPhatDegradedNoReferencePairs,
+            SrpPhatDegradation::EmptyGrid => Self::SrpPhatDegradedEmptyGrid,
+            SrpPhatDegradation::NoSrpPeak => Self::SrpPhatDegradedNoSrpPeak,
+        }
     }
 }
 

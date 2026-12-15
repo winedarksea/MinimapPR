@@ -31,7 +31,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::DetectorFamilyPolicy;
+use super::{builtin_detector_family_policy, DetectorFamily, DetectorFamilyPolicy};
 
 /// Bridges a faint drone's frame-to-frame flicker around the trigger level
 /// (several frames) while closing within one cadence of the source ending.
@@ -64,6 +64,14 @@ impl ContinuousSourceCadenceConfig {
             close_after_quiet_seconds: DEFAULT_CONTINUOUS_SOURCE_CLOSE_AFTER_QUIET_SECONDS,
             max_open_seconds: DEFAULT_CONTINUOUS_SOURCE_MAX_OPEN_SECONDS,
         })
+    }
+}
+
+impl Default for ContinuousSourceCadenceConfig {
+    /// The cadence of the built-in `continuous_source` policy.
+    fn default() -> Self {
+        let policy = builtin_detector_family_policy(DetectorFamily::ContinuousSource);
+        Self::from_policy(&policy).expect("the built-in continuous_source policy has a cadence")
     }
 }
 

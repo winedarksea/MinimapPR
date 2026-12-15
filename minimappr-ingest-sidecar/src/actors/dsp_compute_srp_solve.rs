@@ -72,25 +72,24 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
     // node's channels would otherwise stay in the centroid, aperture and
     // grid although none of its pairs with the reporter is measured.
     let solve_channels = payload.pair_admission.solve_sensor_indices();
-    let srp_config = SrpPhatConfig {
-        band_policy: payload.config.localization_band_policy,
-        grid_resolution_m: payload.config.localization_srp_grid_resolution_m,
-        search_padding_m: payload.config.localization_search_padding_m,
-        interp_factor: payload.config.gcc_phat_interp_factor,
-        far_field_default_range_m: payload.config.localization_far_field_default_range_m,
-        far_field_max_range_m: payload.config.localization_far_field_max_range_m,
-        range_prior_m,
-        range_prior_std_m,
-        half_space: payload.sensor_layout.solve_half_space(solve_channels),
-        reference_channel_floor: solve_reference_channel_floor(payload, solve_channels),
-        cross_node_clock_search_margin: CrossNodeClockSearchMargin {
-            clock_margin_sigma: payload.config.localization_solve.localization_cross_node_clock_margin_sigma,
-            clock_margin_max_seconds: payload
-                .config
-                .localization_solve
-                .localization_cross_node_clock_margin_max_seconds,
-        },
-        ..SrpPhatConfig::default()
+    // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
+    let mut srp_config = SrpPhatConfig::default();
+    srp_config.band_policy = payload.config.localization_band_policy;
+    srp_config.grid_resolution_m = payload.config.localization_srp_grid_resolution_m;
+    srp_config.search_padding_m = payload.config.localization_search_padding_m;
+    srp_config.interp_factor = payload.config.gcc_phat_interp_factor;
+    srp_config.far_field_default_range_m = payload.config.localization_far_field_default_range_m;
+    srp_config.far_field_max_range_m = payload.config.localization_far_field_max_range_m;
+    srp_config.range_prior_m = range_prior_m;
+    srp_config.range_prior_std_m = range_prior_std_m;
+    srp_config.half_space = payload.sensor_layout.solve_half_space(solve_channels);
+    srp_config.reference_channel_floor = solve_reference_channel_floor(payload, solve_channels);
+    srp_config.cross_node_clock_search_margin = CrossNodeClockSearchMargin {
+        clock_margin_sigma: payload.config.localization_solve.localization_cross_node_clock_margin_sigma,
+        clock_margin_max_seconds: payload
+            .config
+            .localization_solve
+            .localization_cross_node_clock_margin_max_seconds,
     };
     let admits_pair = |ch_a: usize, ch_b: usize| payload.pair_admission.admits_pair(ch_a, ch_b);
     // Joint window coverage (1.0 for a gapless solve, which keeps it

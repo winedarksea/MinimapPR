@@ -49,6 +49,9 @@ mod srp_phat_pair_weights;
 mod srp_phat_geometry_cache;
 #[path = "srp_phat_near_field.rs"]
 mod srp_phat_near_field;
+#[path = "srp_phat_degradation.rs"]
+mod srp_phat_degradation;
+pub use srp_phat_degradation::{SrpPhatDegradation, UnknownSrpPhatDegradation, SRP_PHAT_ALGORITHM};
 pub use crate::tdoa_node_position_covariance::SensorNodePositionStd;
 use crate::tdoa_node_position_covariance::{node_position_error_covariance_m2, WeightedTdoaRow};
 use crate::pair_search_window::{ChannelPairClockMargins, CrossNodeClockSearchMargin};
@@ -169,7 +172,10 @@ impl SolverReferenceChannelFloor {
     }
 }
 
+/// Solve settings. `#[non_exhaustive]`: outside this crate start from
+/// `SrpPhatConfig::default()` and assign the fields you change.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct SrpPhatConfig {
     /// Per-pair GCC-PHAT band and taper (intra-array vs cross-node).
     pub band_policy: LocalizationBandPolicy,
@@ -216,10 +222,15 @@ impl Default for SrpPhatConfig {
     }
 }
 
+/// One solve's outcome. `#[non_exhaustive]`: outside this crate build one
+/// with [`SrpPhatLocalization::without_fix`] and assign fields.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SrpPhatLocalization {
     pub attempted_algorithm: String,
-    /// `"srp_phat"` on success, else the `srp_phat_degraded_*` reason.
+    /// [`SRP_PHAT_ALGORITHM`] on success, else a [`SrpPhatDegradation`] wire
+    /// string (typed view: [`SrpPhatLocalization::degradation`]). Other
+    /// solvers that reuse this type put their own names here.
     pub resolved_algorithm: String,
     /// Unit vector from the active-mic centroid toward the source; zero when degraded.
     pub steering_direction: [f32; 3],
@@ -238,10 +249,48 @@ pub struct SrpPhatLocalization {
     pub dominant_frequency_hz: Option<f32>,
 }
 
+/// The localization plus the pair TDOAs it was fitted to.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct SrpPhatEvaluation {
     pub localization: SrpPhatLocalization,
     pub pair_tdoas: Vec<PairTdoa>,
+}
+
+impl SrpPhatLocalization {
+    /// An outcome with no fix: zero steering direction, no position or
+    /// covariance, confidence 0 and an infinite residual (null on the wire).
+    pub fn without_fix(
+        attempted_algorithm: impl Into<String>,
+        resolved_algorithm: impl Into<String>,
+        sound_speed_mps: f32,
+    ) -> Self {
+        Self {
+            attempted_algorithm: attempted_algorithm.into(),
+            resolved_algorithm: resolved_algorithm.into(),
+            steering_direction: [0.0, 0.0, 0.0],
+            position_m: None,
+            position_covariance_m2: None,
+            range_observability: None,
+            range_projection_mode: None,
+            confidence: 0.0,
+            residual_rms_seconds: f32::INFINITY,
+            sound_speed_mps,
+            dominant_frequency_hz: None,
+        }
+    }
+
+    /// The typed degradation reason; `None` for a success or another
+    /// solver's outcome.
+    pub fn degradation(&self) -> Option<SrpPhatDegradation> {
+        self.resolved_algorithm.parse().ok()
+    }
+}
+
+impl SrpPhatEvaluation {
+    pub fn new(localization: SrpPhatLocalization, pair_tdoas: Vec<PairTdoa>) -> Self {
+        Self { localization, pair_tdoas }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -405,10 +454,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         constraints.array_index_by_channel,
     ) {
         return SrpPhatEvaluation {
-            localization: degraded_localization(
-                "srp_phat_degraded_invalid_channel_layout",
-                sound_speed_mps,
-            ),
+            localization: degraded_localization(SrpPhatDegradation::InvalidChannelLayout, sound_speed_mps),
             pair_tdoas: Vec::new(),
         };
     }
@@ -451,7 +497,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
 
     if ordered_channels.len() < 4 {
         return SrpPhatEvaluation {
-            localization: degraded_localization("srp_phat_degraded_partial_array", sound_speed_mps),
+            localization: degraded_localization(SrpPhatDegradation::PartialArray, sound_speed_mps),
             pair_tdoas,
         };
     }
@@ -483,7 +529,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         .reference_level_rms(&windows[reference_channel], sample_rate_hz);
     if config.reference_channel_floor.rejects(reference_rms) {
         return SrpPhatEvaluation {
-            localization: degraded_localization("srp_phat_degraded_low_energy", sound_speed_mps),
+            localization: degraded_localization(SrpPhatDegradation::LowEnergy, sound_speed_mps),
             pair_tdoas,
         };
     }
@@ -493,10 +539,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
     let measured_tdoa = build_reference_measurements(reference_channel, &pair_observations);
     if measured_tdoa.len() < 3 {
         return SrpPhatEvaluation {
-            localization: degraded_localization(
-                "srp_phat_degraded_no_reference_pairs",
-                sound_speed_mps,
-            ),
+            localization: degraded_localization(SrpPhatDegradation::NoReferencePairs, sound_speed_mps),
             pair_tdoas,
         };
     }
@@ -561,13 +604,13 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
     );
     let Some(candidate) = selected_candidate else {
         return SrpPhatEvaluation {
-            localization: degraded_localization("srp_phat_degraded_empty_grid", sound_speed_mps),
+            localization: degraded_localization(SrpPhatDegradation::EmptyGrid, sound_speed_mps),
             pair_tdoas,
         };
     };
     if candidate.contrast_score <= EPSILON && peak_score <= EPSILON {
         return SrpPhatEvaluation {
-            localization: degraded_localization("srp_phat_degraded_no_srp_peak", sound_speed_mps),
+            localization: degraded_localization(SrpPhatDegradation::NoSrpPeak, sound_speed_mps),
             pair_tdoas,
         };
     }
@@ -629,8 +672,8 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
 
     SrpPhatEvaluation {
         localization: SrpPhatLocalization {
-            attempted_algorithm: "srp_phat".to_string(),
-            resolved_algorithm: "srp_phat".to_string(),
+            attempted_algorithm: SRP_PHAT_ALGORITHM.to_string(),
+            resolved_algorithm: SRP_PHAT_ALGORITHM.to_string(),
             steering_direction: candidate.steering_direction,
             position_m: Some(candidate.position_m),
             position_covariance_m2: Some(position_covariance_m2),
@@ -752,20 +795,8 @@ fn channel_layout_is_valid(
         .all(|&channel| channel < addressable_channel_count)
 }
 
-fn degraded_localization(resolved_algorithm: &str, sound_speed_mps: f32) -> SrpPhatLocalization {
-    SrpPhatLocalization {
-        attempted_algorithm: "srp_phat".to_string(),
-        resolved_algorithm: resolved_algorithm.to_string(),
-        steering_direction: [0.0, 0.0, 0.0],
-        position_m: None,
-        position_covariance_m2: None,
-        range_observability: None,
-        range_projection_mode: None,
-        confidence: 0.0,
-        residual_rms_seconds: f32::INFINITY,
-        sound_speed_mps,
-        dominant_frequency_hz: None,
-    }
+fn degraded_localization(reason: SrpPhatDegradation, sound_speed_mps: f32) -> SrpPhatLocalization {
+    SrpPhatLocalization::without_fix(SRP_PHAT_ALGORITHM, reason.as_str(), sound_speed_mps)
 }
 
 #[cfg(test)]

@@ -70,3 +70,12 @@ fn a_quiet_gate_never_opens() {
         assert_eq!(decision.phase, ContinuousSourceCadencePhase::Closed);
     }
 }
+
+#[test]
+fn default_config_is_the_continuous_source_policy_cadence() {
+    let continuous = builtin_detector_family_policy(DetectorFamily::ContinuousSource);
+    assert_eq!(
+        Some(ContinuousSourceCadenceConfig::default()),
+        ContinuousSourceCadenceConfig::from_policy(&continuous)
+    );
+}

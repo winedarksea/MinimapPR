@@ -92,12 +92,9 @@ pub(crate) fn run_sensor_polarity_oracle() -> OracleResult<()> {
     }
     .validated()?;
     let mut monitor = SensorPolarityMonitor::new(config);
-    let defaults = srp_phat::SrpPhatConfig::default();
-    let solve_config = srp_phat::SrpPhatConfig {
-        band_policy: request.band_policy.resolve(),
-        interp_factor: request.interp_factor.unwrap_or(defaults.interp_factor),
-        ..defaults
-    };
+    let mut solve_config = srp_phat::SrpPhatConfig::default();
+    solve_config.band_policy = request.band_policy.resolve();
+    solve_config.interp_factor = request.interp_factor.unwrap_or(solve_config.interp_factor);
     let sensor_ids: Vec<&str> = request.sensor_ids.iter().map(String::as_str).collect();
     let mut pair_checks_by_solve = Vec::with_capacity(request.solves.len());
     for windows in &request.solves {

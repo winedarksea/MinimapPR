@@ -14,10 +14,10 @@ use minimappr_core::height_constrained::solve::HeightConstrainedHorizontalOutcom
 use serde_json::{json, Value};
 use tracing::warn;
 
-use crate::{dsp_worker::ComputePayload, srp_phat::SrpPhatEvaluation};
-
-/// The SRP outcome a three-channel solve resolves to (`minimappr_core::srp_phat`).
-const SRP_PARTIAL_ARRAY_OUTCOME: &str = "srp_phat_degraded_partial_array";
+use crate::{
+    dsp_worker::ComputePayload,
+    srp_phat::{SrpPhatDegradation, SrpPhatEvaluation},
+};
 
 /// Whether `payload` runs its solve as three point nodes (flag on, three
 /// solve sensors on three distinct nodes).
@@ -36,7 +36,8 @@ pub(super) fn resolve_three_point_node_solve(
     payload: &ComputePayload,
     evaluation: SrpPhatEvaluation,
 ) -> (SrpPhatEvaluation, Option<Value>) {
-    if evaluation.localization.resolved_algorithm != SRP_PARTIAL_ARRAY_OUTCOME
+    // The SRP outcome a three-channel solve resolves to.
+    if evaluation.localization.degradation() != Some(SrpPhatDegradation::PartialArray)
         || !payload_admits_three_point_nodes(payload)
     {
         return (evaluation, None);
@@ -84,10 +85,7 @@ pub(super) fn resolve_three_point_node_solve(
         Ok(solved) => {
             let record = height_constraint_record(&solved.outcome, solved.gdop);
             (
-                SrpPhatEvaluation {
-                    localization: solved.localization,
-                    pair_tdoas: evaluation.pair_tdoas,
-                },
+                SrpPhatEvaluation::new(solved.localization, evaluation.pair_tdoas),
                 Some(record),
             )
         }

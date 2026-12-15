@@ -45,6 +45,13 @@ pub const RETRY_REFINEMENT_SETTINGS: LevenbergMarquardtSettings = LevenbergMarqu
     evaluation_patience: 500,
 };
 
+impl Default for LevenbergMarquardtSettings {
+    /// The first-pass settings, [`PRIMARY_REFINEMENT_SETTINGS`].
+    fn default() -> Self {
+        PRIMARY_REFINEMENT_SETTINGS
+    }
+}
+
 /// Result of one refinement run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RefinementOutcome {
