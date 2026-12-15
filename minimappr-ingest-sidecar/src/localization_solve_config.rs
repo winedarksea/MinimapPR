@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use minimappr_core::localization_sensor_entry::SiteGeometryPush;
+use minimappr_core::srp_phat::HalfSpace;
 
 /// Per-`time_quality` 1-sigma clock offset defaults (seconds). GPS/PPS is
 /// microsecond-class; NTP is millisecond-class; a free-running clock is only
@@ -106,6 +107,9 @@ pub struct LocalizationSolveConfig {
     pub site_geometry_at_launch: Option<SiteGeometryPush>,
     /// Three point nodes (`height_constrained_solve_config.rs`).
     pub height_constrained: crate::height_constrained_solve_config::HeightConstrainedSolveConfig,
+    /// Half-space of a `sirith_planar` node whose packet declares none
+    /// (Python `core/planar_half_space.py`).
+    pub localization_planar_half_space: HalfSpace,
 }
 
 impl Default for LocalizationSolveConfig {
@@ -154,6 +158,7 @@ impl Default for LocalizationSolveConfig {
             position_fix_stationary_std_floor_m: 0.5,
             site_geometry_at_launch: None,
             height_constrained: Default::default(),
+            localization_planar_half_space: HalfSpace::Upper,
         }
     }
 }
@@ -400,6 +405,14 @@ pub struct LocalizationSolveArgs {
 
     #[command(flatten)]
     height_constrained: crate::height_constrained_solve_config::HeightConstrainedSolveArgs,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE",
+        default_value = "upper",
+        value_parser = ["upper", "lower", "none"]
+    )]
+    localization_planar_half_space: String,
 }
 
 impl LocalizationSolveArgs {
@@ -465,6 +478,9 @@ impl LocalizationSolveArgs {
             position_fix_stationary_std_floor_m: self.position_fix_stationary_std_floor_m,
             site_geometry_at_launch: self.site_geometry_json,
             height_constrained: self.height_constrained.into_config(),
+            localization_planar_half_space: HalfSpace::from_wire_str(
+                &self.localization_planar_half_space,
+            ),
         }
     }
 }

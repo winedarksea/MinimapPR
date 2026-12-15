@@ -18,12 +18,14 @@ pub const SRP_PHAT_ALGORITHM: &str = "srp_phat";
 pub enum SrpPhatDegradation {
     /// An active channel has no window or mic position (caller bug).
     InvalidChannelLayout,
-    /// Fewer than four active channels; the admitted pair TDOAs are still
-    /// returned.
+    /// Fewer active channels than [`super::minimum_solving_channels`] (four,
+    /// or three for a planar array with a half-space); the admitted pair
+    /// TDOAs are still returned.
     PartialArray,
     /// The reference channel sits under the configured level floor.
     LowEnergy,
-    /// Fewer than three reference-channel TDOAs survived pair admission.
+    /// Fewer reference-channel TDOAs than the minimum solving channels less
+    /// one survived pair admission.
     NoReferencePairs,
     /// No candidate grid point (near- or far-field) was produced.
     EmptyGrid,

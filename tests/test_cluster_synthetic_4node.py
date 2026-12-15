@@ -97,10 +97,10 @@ async def test_4node_square_cluster_recovers_known_source() -> None:
     # with bit-identical cost and the unconstrained solve picks a mirror by
     # floating-point tie-break (it flipped when the pair-quality weights
     # changed). This checks the solver given the correct half-space for a
-    # ceiling mount ("lower"). Open question: production takes
-    # NodeSpec.half_space, which defaults to "upper" for SIRITH_PLANAR, and
-    # with "upper" this scene recovers z = 2.63 (0.93 m error);
-    # localization_planar_half_space is configured but never read.
+    # ceiling mount ("lower"). Production takes NodeSpec.half_space, else
+    # (SIRITH_PLANAR) Settings.localization_planar_half_space, default
+    # "upper"; with "upper" this scene recovers z = 2.63 (0.93 m error), so
+    # a ceiling mount must set "lower".
     dispatcher = LocalizationDispatcher()
     result = dispatcher.localize(
         sensor_positions=sensor_positions,

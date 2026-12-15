@@ -41,20 +41,23 @@ pub(crate) enum NodeArrayGeometryVerdict {
     },
 }
 
+#[cfg(test)]
 pub(crate) fn validate_node_array_geometry(
     node: Option<&serde_json::Value>,
     channel_count: usize,
 ) -> NodeArrayGeometryVerdict {
-    validate_node_array_geometry_with_offsets(node, channel_count, None)
+    validate_node_array_geometry_with_offsets(node, channel_count, None, HalfSpace::Upper)
 }
 
 /// As [`validate_node_array_geometry`], with `operator_offsets_m` (pushed
 /// `sensor_offsets_m`, already count-checked) standing in for the packet's
 /// offsets, so the gate judges the array the solve will use.
+/// `planar_half_space_default` is `localization_planar_half_space`.
 pub(crate) fn validate_node_array_geometry_with_offsets(
     node: Option<&serde_json::Value>,
     channel_count: usize,
     operator_offsets_m: Option<&[[f64; 3]]>,
+    planar_half_space_default: HalfSpace,
 ) -> NodeArrayGeometryVerdict {
     if channel_count > MAX_SPATIAL_CHANNELS {
         return NodeArrayGeometryVerdict::LargeArrayOmniFallback {
@@ -74,7 +77,7 @@ pub(crate) fn validate_node_array_geometry_with_offsets(
     match (usable, channel_count > TETRA_CHANNEL_COUNT) {
         (true, _) => NodeArrayGeometryVerdict::Usable(ValidatedNodeArray {
             body_offsets_m,
-            half_space: half_space_from_node(node),
+            half_space: half_space_from_node(node, planar_half_space_default),
         }),
         (false, true) => NodeArrayGeometryVerdict::LargeArrayOmniFallback {
             reason: LARGE_ARRAY_REASON_GEOMETRY_UNUSABLE,
@@ -118,13 +121,27 @@ fn node_body_offsets_for_channel_count(
     }
 }
 
-/// `node.half_space` ("upper" | "lower" | "none"); absent means no constraint.
-fn half_space_from_node(node: Option<&serde_json::Value>) -> HalfSpace {
-    node.and_then(|node| node.get("half_space"))
-        .and_then(serde_json::Value::as_str)
-        .map(HalfSpace::from_wire_str)
-        .unwrap_or(HalfSpace::None)
+/// `node.half_space` ("upper" | "lower" | "none"); absent (firmware packets
+/// never send it) means `planar_half_space_default` for a `sirith_planar`
+/// node and no constraint otherwise, as Python's `core/planar_half_space.py`.
+fn half_space_from_node(
+    node: Option<&serde_json::Value>,
+    planar_half_space_default: HalfSpace,
+) -> HalfSpace {
+    let Some(node) = node else {
+        return HalfSpace::None;
+    };
+    if let Some(declared) = node.get("half_space").and_then(serde_json::Value::as_str) {
+        return HalfSpace::from_wire_str(declared);
+    }
+    match node.get("node_type").and_then(serde_json::Value::as_str) {
+        Some(SIRITH_PLANAR_NODE_TYPE) => planar_half_space_default,
+        _ => HalfSpace::None,
+    }
 }
+
+/// `node.node_type` of the 5-mic PDM planar board (`envelope.rs` code 4).
+const SIRITH_PLANAR_NODE_TYPE: &str = "sirith_planar";
 
 #[cfg(test)]
 mod tests {
@@ -191,5 +208,34 @@ mod tests {
                 reason: LARGE_ARRAY_REASON_EXCEEDS_MAX_CHANNELS
             }
         );
+    }
+
+    #[test]
+    fn undeclared_planar_node_takes_the_configured_half_space() {
+        let planar = |half_space: Option<&str>| {
+            let mut node = serde_json::json!({
+                "node_type": "sirith_planar",
+                "sensor_offsets_m": SIRITH_PLANAR_MIC_OFFSETS_M,
+            });
+            if let Some(half_space) = half_space {
+                node["half_space"] = half_space.into();
+            }
+            node
+        };
+        let half_space = |node: &serde_json::Value, default: HalfSpace| {
+            match validate_node_array_geometry_with_offsets(Some(node), 5, None, default) {
+                NodeArrayGeometryVerdict::Usable(array) => array.half_space,
+                other => panic!("planar node unusable: {other:?}"),
+            }
+        };
+        assert_eq!(half_space(&planar(None), HalfSpace::Upper), HalfSpace::Upper);
+        assert_eq!(half_space(&planar(None), HalfSpace::Lower), HalfSpace::Lower);
+        assert_eq!(half_space(&planar(Some("none")), HalfSpace::Lower), HalfSpace::None);
+        assert_eq!(half_space(&planar(Some("lower")), HalfSpace::Upper), HalfSpace::Lower);
+        let tetra = serde_json::json!({ "node_type": "sirith_tetra" });
+        match validate_node_array_geometry_with_offsets(Some(&tetra), 4, None, HalfSpace::Upper) {
+            NodeArrayGeometryVerdict::Usable(array) => assert_eq!(array.half_space, HalfSpace::None),
+            other => panic!("tetra unusable: {other:?}"),
+        }
     }
 }

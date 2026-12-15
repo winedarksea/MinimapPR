@@ -284,8 +284,10 @@ class NodeSpec(BaseModel):
     permissions: dict[str, Any] = Field(default_factory=dict)
     # Up/down half-space constraint for planar (coplanar) arrays, which have a
     # mirror ambiguity about their plane. "upper"/"lower" fold mirror-symmetric
-    # solutions into the chosen half; "none" disables the constraint. Left as
-    # None here and defaulted by node_type in _validate (planar -> "upper").
+    # solutions into the chosen half; "none" disables the constraint. None on
+    # a SIRITH_PLANAR node means "the site default"
+    # (Settings.localization_planar_half_space, resolved by
+    # core/planar_half_space.py); other node types default to "none".
     half_space: Literal["upper", "lower", "none"] | None = None
 
     @model_validator(mode="before")
@@ -322,12 +324,8 @@ class NodeSpec(BaseModel):
             raise ValueError("sensor_offsets_m cannot be empty")
         if self.position_m is None and self.position_geo is None:
             raise ValueError("Either position_m or position_geo must be provided")
-        if self.half_space is None:
-            # Planar (coplanar) arrays default to the upper half-space; every
-            # other node type defaults to no constraint.
-            self.half_space = (
-                "upper" if self.node_type == NodeType.SIRITH_PLANAR else "none"
-            )
+        if self.half_space is None and self.node_type != NodeType.SIRITH_PLANAR:
+            self.half_space = "none"
         return self
 
 

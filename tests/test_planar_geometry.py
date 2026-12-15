@@ -8,6 +8,7 @@ import math
 import numpy as np
 import pytest
 
+from minimappr.core.planar_half_space import resolve_node_half_space
 from minimappr.models import GeoPoint, NodeSpec, NodeType
 from minimappr.spatial_audio.geometry import (
     SIRITH_MIC_POSITIONS_M,
@@ -80,7 +81,10 @@ def test_nodespec_half_space_defaults_by_node_type() -> None:
         position_geo=geo,
         sensor_offsets_m=[tuple(row) for row in _PLANAR.tolist()],
     )
-    assert planar.half_space == "upper"
+    # Undeclared planar: the site default (Settings.localization_planar_half_space).
+    assert planar.half_space is None
+    assert resolve_node_half_space(planar, "upper") == "upper"
+    assert resolve_node_half_space(planar, "lower") == "lower"
 
     tetra = NodeSpec(
         id="tetra-1",
@@ -89,6 +93,7 @@ def test_nodespec_half_space_defaults_by_node_type() -> None:
         sensor_offsets_m=[(0.0, 0.0, 0.0)],
     )
     assert tetra.half_space == "none"
+    assert resolve_node_half_space(tetra, "lower") == "none"
 
     explicit = NodeSpec(
         id="planar-2",
@@ -98,6 +103,7 @@ def test_nodespec_half_space_defaults_by_node_type() -> None:
         sensor_offsets_m=[(0.0, 0.0, 0.0)],
     )
     assert explicit.half_space == "lower"
+    assert resolve_node_half_space(explicit, "upper") == "lower"
 
 
 def test_reflect_position_mirrors_across_array_plane_when_on_wrong_side() -> None:

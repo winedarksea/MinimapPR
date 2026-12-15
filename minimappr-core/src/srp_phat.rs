@@ -8,7 +8,8 @@
 //!
 //! The result's `steering_direction` is a unit vector from the centroid of the
 //! active mics toward the source (zero vector when degraded). `position_m` is
-//! `Some` only when a solve ran, which needs at least 4 active channels;
+//! `Some` only when a solve ran, which needs at least 4 active channels (3
+//! for a planar array with a [`HalfSpace`], see [`minimum_solving_channels`]);
 //! fewer yields a degraded result (`resolved_algorithm` starts with
 //! `srp_phat_degraded_`, `confidence` 0). `confidence` is in `[0, 1]`: a
 //! blend of TDOA fit residual, GCC-PHAT peak strength and SRP contrast,
@@ -16,7 +17,7 @@
 //! projection mode.
 //!
 //! Despite the `tetrahedral` in the entry-point names, any mic geometry of
-//! four or more channels is accepted; geometry is not validated (coincident or
+//! four or more channels (three planar ones with a half-space) is accepted; geometry is not validated (coincident or
 //! collinear layouts are not rejected up front). Planar arrays leave an up/down
 //! mirror ambiguity; see [`HalfSpace`]. For several separated nodes with their own
 //! clocks, prefer [`crate::srp_layout`].
@@ -51,6 +52,17 @@ mod srp_phat_geometry_cache;
 mod srp_phat_near_field;
 #[path = "srp_phat_degradation.rs"]
 mod srp_phat_degradation;
+#[path = "srp_phat_minimum_channels.rs"]
+mod srp_phat_minimum_channels;
+pub use srp_phat_minimum_channels::{
+    minimum_solving_channels, GENERAL_ARRAY_MINIMUM_SOLVING_CHANNELS,
+    PLANAR_ARRAY_COPLANAR_TOLERANCE_M, PLANAR_HALF_SPACE_MINIMUM_SOLVING_CHANNELS,
+    PLANAR_SOLVE_MINIMUM_IN_PLANE_SPREAD_M,
+};
+use srp_phat_minimum_channels::{
+    underdetermined_bearing_candidate, UnderdeterminedSolveGeometry,
+    POINT_DETERMINING_REFERENCE_TDOAS,
+};
 pub use srp_phat_degradation::{SrpPhatDegradation, UnknownSrpPhatDegradation, SRP_PHAT_ALGORITHM};
 pub use crate::tdoa_node_position_covariance::SensorNodePositionStd;
 use crate::tdoa_node_position_covariance::{node_position_error_covariance_m2, WeightedTdoaRow};
@@ -495,7 +507,13 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         })
         .collect::<Vec<_>>();
 
-    if ordered_channels.len() < 4 {
+    let minimum_channels = minimum_solving_channels(
+        &ordered_channels,
+        mic_positions_m,
+        constraints.array_index_by_channel,
+        config.half_space,
+    );
+    if ordered_channels.len() < minimum_channels {
         return SrpPhatEvaluation {
             localization: degraded_localization(SrpPhatDegradation::PartialArray, sound_speed_mps),
             pair_tdoas,
@@ -537,7 +555,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         dominant_frequency_hz(&windows[reference_channel], sample_rate_hz);
 
     let measured_tdoa = build_reference_measurements(reference_channel, &pair_observations);
-    if measured_tdoa.len() < 3 {
+    if measured_tdoa.len() < minimum_channels - 1 {
         return SrpPhatEvaluation {
             localization: degraded_localization(SrpPhatDegradation::NoReferencePairs, sound_speed_mps),
             pair_tdoas,
@@ -602,12 +620,29 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         far_field_candidate,
         centroid(&ordered_channels, mic_positions_m),
     );
-    let Some(candidate) = selected_candidate else {
+    let Some(mut candidate) = selected_candidate else {
         return SrpPhatEvaluation {
             localization: degraded_localization(SrpPhatDegradation::EmptyGrid, sound_speed_mps),
             pair_tdoas,
         };
     };
+    if measured_tdoa.len() < POINT_DETERMINING_REFERENCE_TDOAS {
+        candidate = underdetermined_bearing_candidate(
+            candidate,
+            &UnderdeterminedSolveGeometry {
+                active_channels: &ordered_channels,
+                mic_positions_m,
+                centroid_m: centroid(&ordered_channels, mic_positions_m),
+                sample_rate_hz,
+                sound_speed_mps,
+                single_array: channels_span_single_array(
+                    &ordered_channels,
+                    constraints.array_index_by_channel,
+                ),
+            },
+            config,
+        );
+    }
     if candidate.contrast_score <= EPSILON && peak_score <= EPSILON {
         return SrpPhatEvaluation {
             localization: degraded_localization(SrpPhatDegradation::NoSrpPeak, sound_speed_mps),
@@ -1872,6 +1907,10 @@ mod srp_phat_energy_floor_dilution_tests;
 #[cfg(test)]
 #[path = "srp_phat_linear_solve_tests.rs"]
 mod srp_phat_linear_solve_tests;
+
+#[cfg(test)]
+#[path = "srp_phat_planar_minimum_channels_tests.rs"]
+mod srp_phat_planar_minimum_channels_tests;
 
 #[cfg(test)]
 mod tests {

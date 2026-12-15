@@ -2013,7 +2013,9 @@ class FusionNode:
         # only applies unambiguously when every selected sensor belongs to one node.
         selected_node_ids = set(selected_sensor_node_ids.values())
         selected_half_space = (
-            await self.registry.node_half_space(next(iter(selected_node_ids)))
+            await self.registry.node_half_space(
+                next(iter(selected_node_ids)), self.settings.localization_planar_half_space
+            )
             if len(selected_node_ids) == 1
             else None
         )

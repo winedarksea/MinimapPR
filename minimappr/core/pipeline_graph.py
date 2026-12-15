@@ -441,6 +441,11 @@ def build_pipeline_graph(
                 float(settings.localization_polarity_check_inverted_fraction),
                 "localization_polarity_check_inverted_fraction",
             ),
+            _param(
+                "Planar half-space (undeclared nodes)",
+                settings.localization_planar_half_space,
+                "localization_planar_half_space",
+            ),
             _param("Min sensors 3D", settings.min_sensors_for_3d, "min_sensors_for_3d"),
             _param("Min sensors 2D", settings.min_sensors_for_2d, "min_sensors_for_2d"),
             _param("Wavelength gating", bool(settings.wavelength_gating_enabled), "wavelength_gating_enabled"),

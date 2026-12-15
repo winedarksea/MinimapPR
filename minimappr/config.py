@@ -33,6 +33,7 @@ from minimappr.core import pair_search_window as pair_search_window_defaults
 from minimappr.core import sensor_participation_settings as sensor_participation_defaults
 from minimappr.core import height_constrained_localization_settings as height_constrained_defaults
 from minimappr.core.aerial_track_category import hass_detection_classes_with_aerial
+from minimappr.core.planar_half_space import DEFAULT_PLANAR_HALF_SPACE, PLANAR_HALF_SPACE_VALUES
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.localization_band_policy import (
     INTRA_ARRAY_PHAT_BETA_DEFAULT,
@@ -1233,9 +1234,12 @@ class Settings:
     # peak (<= 1/interp, 0.25 at the default interp 4, so it refined
     # everything) and let chance-level pairs with a good fit skip refinement.
     localization_refine_confidence_threshold: float = 0.62
-    # Default up/down half-space constraint for coplanar (planar) arrays that
-    # don't set their own NodeSpec.half_space. "upper" | "lower" | "none".
-    localization_planar_half_space: str = "upper"
+    # Up/down half-space for SIRITH_PLANAR nodes that don't set their own
+    # NodeSpec.half_space (firmware packets never do). "upper" | "lower" | "none".
+    # Read by the Python solve (NodeRegistry.node_half_space) and the sidecar
+    # (MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE). A half-space also lets the
+    # sidecar SRP solve a planar array on 3 channels (bearing only).
+    localization_planar_half_space: str = DEFAULT_PLANAR_HALF_SPACE
     # Estimator for the single-node tetrahedral (Rust sidecar) path:
     #   "python_cartesian"— feed the sidecar's pairwise TDOAs + bearing into the Python
     #   "rust"            — trust the sidecar's own SRP-PHAT position (legacy behavior)
@@ -2476,6 +2480,8 @@ class Settings:
             raise ValueError("MINIMAPPR_LOCALIZATION_CROSS_NODE_PHAT_BETA must be in (0, 1]")
         if not 0.0 < self.localization_intra_array_phat_beta <= 1.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_INTRA_ARRAY_PHAT_BETA must be in (0, 1]")
+        if self.localization_planar_half_space not in PLANAR_HALF_SPACE_VALUES:
+            raise ValueError("MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE must be upper, lower or none")
         if self.localization_polarity_check_decisive_lobe_ratio <= 1.0:
             raise ValueError("MINIMAPPR_LOCALIZATION_POLARITY_CHECK_DECISIVE_LOBE_RATIO must be > 1")
         if self.localization_polarity_check_min_decisive_pairs < 1:
@@ -3347,7 +3353,9 @@ class Settings:
             localization_music_elevation_step_deg=_env_float("MINIMAPPR_LOCALIZATION_MUSIC_EL_STEP_DEG", 8.0),
             localization_subspace_freq_min_hz=_env_float("MINIMAPPR_LOCALIZATION_SUBSPACE_FREQ_MIN_HZ", 300.0),
             localization_subspace_freq_max_hz=_env_float("MINIMAPPR_LOCALIZATION_SUBSPACE_FREQ_MAX_HZ", 3500.0),
-            localization_planar_half_space=_env_str("MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE", "upper"),
+            localization_planar_half_space=_env_str(
+                "MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE", DEFAULT_PLANAR_HALF_SPACE
+            ),
             localization_refine_confidence_threshold=_env_float(
                 "MINIMAPPR_LOCALIZATION_REFINE_CONFIDENCE_THRESHOLD",
                 0.62,

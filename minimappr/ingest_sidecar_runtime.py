@@ -32,6 +32,7 @@ from minimappr.core.localization_band_policy import (
     INTRA_ARRAY_WINDOW_TAPER_FRACTION_DEFAULT,
 )
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
+from minimappr.core.planar_half_space import DEFAULT_PLANAR_HALF_SPACE
 from minimappr.core.localization_pair_coverage import PairCoveragePolicy
 from minimappr.core.localization_overhaul_config import (
     DEFAULT_MIN_LOCALIZATION_CONFIDENCE,
@@ -327,6 +328,10 @@ def build_ingest_sidecar_environment(
         ),
         "MINIMAPPR_LOCALIZATION_CROSS_NODE_PHAT_BETA": str(
             getattr(settings, "localization_cross_node_phat_beta", 0.7)
+        ),
+        # Undeclared planar nodes' half-space (core/planar_half_space.py rule).
+        "MINIMAPPR_LOCALIZATION_PLANAR_HALF_SPACE": str(
+            getattr(settings, "localization_planar_half_space", DEFAULT_PLANAR_HALF_SPACE)
         ),
         # Phase 2: propagate the localization range envelope so the sidecar's
         # far-field search matches the Python solver (default 1 km).

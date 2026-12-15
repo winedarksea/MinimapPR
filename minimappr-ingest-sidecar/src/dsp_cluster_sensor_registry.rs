@@ -57,6 +57,8 @@ pub(crate) struct ClusterSensorRegistry {
     /// Revisions are issued from one counter so a buffer set that is evicted
     /// and rebuilt never reports a revision it already used.
     last_issued_layout_revision: u64,
+    /// `localization_planar_half_space`: an undeclared planar node's side.
+    planar_half_space_default: HalfSpace,
 }
 
 fn issue_layout_revision(last_issued_layout_revision: &mut u64) -> u64 {
@@ -73,6 +75,7 @@ impl ClusterSensorRegistry {
                 * NANOSECONDS_PER_SECOND_F64)
                 .round() as u128,
             last_issued_layout_revision: 0,
+            planar_half_space_default: config.localization_planar_half_space,
         }
     }
 
@@ -96,6 +99,7 @@ impl ClusterSensorRegistry {
             node,
             request.channel_count,
             operator_offsets_m,
+            self.planar_half_space_default,
         ) {
             NodeArrayGeometryVerdict::LargeArrayOmniFallback { reason } => {
                 self.leave_automatic_cluster(request.stream_key, node_id);

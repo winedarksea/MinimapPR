@@ -10,6 +10,7 @@ import numpy as np
 from pydantic import ValidationError
 
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.planar_half_space import resolve_node_half_space
 from minimappr.core.node_override_application import (
     DEFAULT_OPERATOR_PLACEMENT_POSITION_STD_M,
     applicable_sensor_polarity_override,
@@ -409,14 +410,15 @@ class NodeRegistry:
                 if sensor_id in self._sensors
             }
 
-    async def node_half_space(self, node_id: str) -> str | None:
-        """Coplanar array up/down constraint (D7) for the given node, or None
-        if the node doesn't declare one (e.g. non-coplanar arrays)."""
+    async def node_half_space(self, node_id: str, planar_default: str) -> str | None:
+        """Coplanar array up/down constraint (D7) for the given node: its own
+        declaration, else ``planar_default`` for a planar node, else "none";
+        None for an unknown node."""
         async with self._lock:
             runtime = self._nodes.get(node_id)
             if runtime is None:
                 return None
-            return runtime.spec.half_space
+            return resolve_node_half_space(runtime.spec, planar_default)
 
     async def sensors_for_node(self, node_id: str) -> list[SensorDescriptor]:
         async with self._lock:
