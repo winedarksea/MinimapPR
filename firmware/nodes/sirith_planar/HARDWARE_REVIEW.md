@@ -6,7 +6,7 @@
 proposed schematic and pin map for the 5-mic PDM planar node. It is the single
 authoritative pin map and board checklist, and it replaces the earlier pin table in
 `firmware/nodes/sirith_tetrahedral/TODO.md`, now marked superseded. The reasoning
-behind each item is in `Board Redesign Assessment — 5×PDM Planar.md` (repo root),
+behind each item is in `BOARD_REDESIGN_ASSESSMENT.md` (this folder),
 cited as "assessment §n".
 
 - **[BLOCKING]** items must be resolved before layout is frozen.

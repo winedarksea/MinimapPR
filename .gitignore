@@ -238,3 +238,8 @@ bench_results/
 
 # Per-developer Wi-Fi credentials (template: firmware/local_config/wifi_credentials.example.h)
 firmware/local_config/wifi_credentials.h
+
+# Local-only reference material (vendor datasheets, third-party papers, personal notes).
+resources/
+# Rust sidecar runtime spool when launched from its crate directory.
+minimappr-ingest-sidecar/data/

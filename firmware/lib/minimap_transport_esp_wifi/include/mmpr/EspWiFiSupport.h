@@ -4,8 +4,8 @@
 //
 // PORTABILITY CONTRACT: nothing in minimap_transport_esp_wifi may reference an
 // ESP32-S3 peripheral. The board redesign plans an ESP32-C5 as a thin
-// SPI-slave -> Wi-Fi bridge for the planar node (see "Board Redesign Assessment
-// -- 5xPDM Planar.md"), and that firmware is meant to link this library as-is
+// SPI-slave -> Wi-Fi bridge for the planar node (see firmware/nodes/sirith_planar/
+// BOARD_REDESIGN_ASSESSMENT.md), and that firmware is meant to link this library as-is
 // for its uplink half and add only the SPI-slave receive side. Keep it to
 // esp_wifi / esp_netif / lwIP sockets.
 
