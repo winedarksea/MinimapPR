@@ -13,7 +13,7 @@ import httpx
 import numpy as np
 
 from minimappr.models import NodeSpec, NodeType
-from minimappr.sim.run_demo import render_sensor_frame
+from minimappr.sim.run_demo import DEMO_AIR_SOUND_SPEED_MPS, render_sensor_frame
 from minimappr.utils.audio import encode_pcm16le_b64
 
 
@@ -120,7 +120,7 @@ async def stream_four_point_nodes(
                 frame_start_s=frame_start_s,
                 frame_size=frame_size,
                 sample_rate_hz=sample_rate_hz,
-                sound_speed_mps=343.2,
+                sound_speed_mps=DEMO_AIR_SOUND_SPEED_MPS,
                 noise_std=0.008,
             )[None, :]
             payload = {

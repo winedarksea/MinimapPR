@@ -11,9 +11,14 @@ from dataclasses import dataclass
 import httpx
 import numpy as np
 
+from minimappr.core.sound_speed import default_environment_sound_speed_mps
 from minimappr.models import NodeSpec, NodeType
 from minimappr.sim.geometry import regular_tetrahedron_offsets_m
 from minimappr.utils.audio import encode_pcm16le_b64
+
+# The demo air is the air the server assumes when no node reports any
+# (Settings defaults, 344.04 m/s), so the demo carries no speed mismatch.
+DEMO_AIR_SOUND_SPEED_MPS = default_environment_sound_speed_mps()
 
 
 @dataclass(slots=True)
@@ -146,7 +151,7 @@ async def run_demo(
                 frame_start_s=frame_start_s,
                 frame_size=cfg.frame_size,
                 sample_rate_hz=cfg.sample_rate_hz,
-                sound_speed_mps=343.2,
+                sound_speed_mps=DEMO_AIR_SOUND_SPEED_MPS,
                 noise_std=0.01,
             )[None, :]
 
@@ -157,7 +162,7 @@ async def run_demo(
                         frame_start_s=frame_start_s,
                         frame_size=cfg.frame_size,
                         sample_rate_hz=cfg.sample_rate_hz,
-                        sound_speed_mps=343.2,
+                        sound_speed_mps=DEMO_AIR_SOUND_SPEED_MPS,
                         noise_std=0.01,
                     )
                     for sensor in tetra_sensors

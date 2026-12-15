@@ -23,12 +23,14 @@ import numpy as np
 from minimappr.calibration.ground_truth_events import GROUND_TRUTH_SCHEMA_VERSION
 from minimappr.classifiers.base import AudioClassifier
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.sound_speed import LEGACY_FIXED_SOUND_SPEED_MPS
 from minimappr.models import ClassificationResult, GeoPoint
 from minimappr.sim.geometry import regular_tetrahedron_offsets_m
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 SCENARIO_START_NS = 1_800_000_000 * NANOSECONDS_PER_SECOND
-SPEED_OF_SOUND_MPS = 343.2
+# Pinned by the onset-clustering parity fixture (tests/onset_clustering_parity_cases.py).
+SPEED_OF_SOUND_MPS = LEGACY_FIXED_SOUND_SPEED_MPS
 TETRA_EDGE_M = 0.05
 SOURCE_REFERENCE_DISTANCE_M = 1.0
 CALL_FADE_FRACTION = 0.1

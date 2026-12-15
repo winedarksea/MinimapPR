@@ -377,7 +377,8 @@ pub fn tetrahedral_gcc_phat(
 ) -> [TdoaResult; 6] {
     const PAIRS: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
     // Keep this helper permissive; the worker uses per-pair geometric limits.
-    let max_tau_s = (0.07_f32 / 343.2) + (1.0 / sample_rate_hz.max(1) as f32);
+    let max_tau_s =
+        (0.07_f32 / crate::dsp_math::SPEED_OF_SOUND_MPS) + (1.0 / sample_rate_hz.max(1) as f32);
     with_thread_workspace(|workspace| {
         let n = channels[0].len();
         let equal_lengths = channels.iter().all(|channel| channel.len() == n);
