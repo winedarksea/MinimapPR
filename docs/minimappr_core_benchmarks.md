@@ -294,3 +294,121 @@ The SRP pair compares two different algorithms with the same job (window in,
 position out); Rust's call time includes JSON-encoding the raw samples.
 
 Bluefin box: owed.
+
+## Phase 4.1 spike: pyo3 bindings (`minimappr-py`)
+
+`minimappr-py/` is a pyo3 0.30 + maturin crate (abi3-py311, matching
+`requires-python = ">=3.11"`, `publish = false`, a workspace member). It
+exposes `speed_of_sound_mps(temperature_c, humidity_fraction)` (packaging
+proof, same signature as `minimappr/core/sound_speed.py`) and
+`solve_cartesian_tdoa(case: dict) -> dict`, which takes the sidecar
+`tdoa-solver-oracle` cartesian case dict and returns the oracle's result dict
+(solver refusals come back as `{"error": ...}`, as from the oracle). The GIL is
+released during the solve. Nothing in `minimappr/` imports it; no production
+default or call path changed.
+
+Build: `cd minimappr-py && maturin develop --release` (or `maturin build
+--release` and `pip install` the wheel). Test: `tests/test_minimappr_py_spike.py`
+(skips without the extension). Measure: `scripts/pyo3_spike_overhead.py`.
+
+Workspace notes: the crate has `test = false`, because a pyo3 test harness is
+an executable that links libpython. So `cargo test --workspace` builds nothing
+for it and needs no Python. `cargo build`/`clippy` of the crate need a Python 3
+interpreter on PATH (pyo3's build script queries it) but no dev headers or
+libpython: the abi3 cdylib leaves Python symbols to the loading interpreter.
+
+### Call overhead (Apple M2, 2026-12-14, commit 2af02ba5 + spike, release, seed 20261214)
+
+The 200 scorecard Cartesian cases (`core_scorecard_cartesian.synthetic_cases`,
+40 per layout) x 5 timed repeats, after a warm-up call. The Mac was shared with
+other agents' builds (load average 35-115 on 8 cores), so the p99 column is noisy.
+
+| Path | p50 (µs) | p99 (µs) |
+|---|---:|---:|
+| (a) Python `solve_cartesian_tdoa`, in-process | 28,347 | 284,031 |
+| (b) pyo3 `minimappr_py.solve_cartesian_tdoa` | 301 | 11,917 |
+| (c) sidecar oracle subprocess round trip | 13,771 | 21,588 |
+| Rust compute only (oracle `compute_seconds`) | 175 | 2,910 |
+| pyo3 binding overhead = (b) - compute | 57 | 1,399 |
+
+The binding costs about 60 µs per call: dict -> serde through `pythonize`, plus
+the result back. That is 0.2 % of the Python solve and 0.4 % of the subprocess
+round trip. With the binding, the Rust "call" column of the scorecard drops from
+about 14 ms to about 0.3 ms. The latency axis was already a Rust win via the
+subprocess, so the binding does not change any verdict by itself.
+
+### Bit-for-bit check, and a finding about the oracle transport
+
+The pyo3 result equals the oracle's on **200/200** cases when both parse the
+same JSON text (`minimappr_py.solve_cartesian_tdoa_json(json.dumps(case))`). It
+is the same Rust code. The dict entry is *not* bit-identical to the oracle on
+134/200 cases. The sidecar's serde_json is built without `float_roundtrip`, and
+its fast float parser rounds about 5 % of Python's shortest-repr floats 1 ULP
+off (66 of 1,354 input floats in a 10-case sample). So the oracle has always
+solved slightly perturbed inputs, while pyo3 receives Python's exact f64 bits.
+Most cases differ by about 1e-9 m. 18 differ by more than 1 mm, all on
+ill-conditioned ranges:
+- **two_tetras_12m (14 cases):** up to 0.44 m on solves whose error is
+  already 1.4-73 m. The accuracy changes either way, by at most 0.5 m.
+- **single_tetra (4 cases):** up to 3e6 m along the ray on
+  `range_asymptotic` solves. The bearing error is identical to 4 significant
+  figures.
+
+So the dict path's accuracy is indistinguishable from the oracle's. The
+scorecard's Rust numbers stand. A 4.2 comparison should use the dict entry,
+the production-shaped path. (`float_roundtrip` in the sidecar would make the
+two transports agree. It is not enabled here because the spike must not
+change production code.)
+
+### Wheel targets
+
+`.github/workflows/minimappr-py-wheels.yml` (manual `workflow_dispatch`, no
+publishing; wheels are uploaded as workflow artifacts) builds with
+`PyO3/maturin-action` and smoke-tests each wheel on Python 3.12:
+
+| Target | Runner | Covers |
+|---|---|---|
+| Linux x86_64, manylinux_2_28 | ubuntu-latest | mini250 (Ryzen UM790, openSUSE Tumbleweed, py312) and Bluefin (Ryzen 5 7640U, Fedora/ostree, py312) |
+| macOS arm64 | macos-14 | Apple Silicon dev Mac |
+
+There is no Linux aarch64 target, because neither deploy box needs one. Because
+the wheels are abi3, one wheel per platform serves every CPython >= 3.11. Local
+proof: `maturin build --release` produced
+`minimappr_py-0.1.0-cp311-abi3-macosx_11_0_arm64.whl` (456 KB). It installs
+into the `minimappr` conda env (Python 3.12.13), and the spike tests pass (4/4).
+The workflow itself has not run on GitHub yet.
+
+Relation to the TODO item "Rust ingest sidecar in PyPI wheels": both need the
+same thing, per-platform wheels built by maturin in CI. The sidecar would ship
+as a `bin` (maturin `bindings = "bin"`, or a binary copied into the main
+package's wheel), and this crate as an extension module. Packaging can be
+shared once the main `minimappr` wheel moves from setuptools to maturin, with
+the extension as `minimappr._core` and the sidecar binary as package data. That
+switch makes every `minimappr` wheel platform-specific, which is exactly the
+decision below.
+
+### DECISION for the owner: must a pure-Python install stay supported?
+
+**Option A: yes, pure Python stays a supported install.** The compiled module
+stays optional (`try: import minimappr_py`). Every Rust-backed path keeps its
+Python twin as the fallback, so no mirror can ever be retired. Phase 4.2/4.3
+then only add a faster path next to the old one. Consequences: two
+implementations to keep in parity forever, plus a runtime switch whose
+fallback branch hides a broken or missing wheel. AGENTS.md's "avoid pointless
+fallbacks" argues against this: a fallback that silently changes the solver
+makes field results depend on how the package was installed.
+`pip install minimappr` keeps working on any platform with no Rust toolchain.
+
+**Option B: no. A compiled wheel (or a Rust toolchain for sdist builds) is
+required.** The extension becomes a hard dependency, and a Python mirror is
+deleted once the scorecard says so (4.2). Consequences:
+- One implementation per module, and parity fixtures retire with the mirrors.
+- Every deploy target needs a published wheel before its mirror goes. Today
+  that is Linux x86_64 (both boxes) and macOS arm64 (dev).
+- An unlisted platform (Windows, Linux aarch64, musl, an older glibc than
+  2_28) installs from sdist only, with Rust >= 1.88.
+- CI must build and smoke-test wheels for every release.
+- The scorecard remains the per-module gate.
+
+Either way, nothing ships until 4.2's comparison is re-run on both boxes with
+the pyo3 path. The spike's numbers come from the dev Mac only.

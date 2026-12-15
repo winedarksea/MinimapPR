@@ -34,6 +34,8 @@ members = [
     "minimappr-ffi",
     # Phase 1 sync spike: offline analyser for real two-phone chirp recordings.
     "minimappr-sync-spike",
+    # Phase 4.1 pyo3 spike (abi3 extension built by maturin; nothing imports it yet).
+    "minimappr-py",
 ]
 exclude = [
     "minimappr-frontend",

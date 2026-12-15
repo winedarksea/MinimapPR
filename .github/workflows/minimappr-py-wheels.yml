@@ -1,0 +1,55 @@
+name: minimappr-py wheels (Phase 4.1 spike)
+
+# Builds the pyo3 spike's abi3 wheels (one per platform covers CPython >= 3.11)
+# and uploads them as workflow artifacts. Manual only, and never published:
+# nothing in minimappr/ imports the extension yet.
+#
+# Targets are the deploy boxes plus the dev laptop:
+#   - linux x86_64 manylinux_2_28: mini250 (Ryzen UM790, openSUSE Tumbleweed,
+#     py312 env) and Bluefin (Ryzen 5 7640U, Fedora/ostree, py312 env).
+#   - macOS arm64: the Apple Silicon dev Mac.
+# No Linux aarch64 target: neither deploy box needs one (add a matrix row with
+# `target: aarch64` if a Pi-class server appears).
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  wheels:
+    name: wheel (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            target: x86_64
+            manylinux: "2_28"
+          - name: macos-arm64
+            runner: macos-14
+            target: aarch64-apple-darwin
+            manylinux: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: minimappr-py
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          args: --release --out dist
+      - name: Smoke-test the wheel on the deploy Python (3.12)
+        run: |
+          python -m pip install minimappr-py/dist/*.whl
+          python -c "import minimappr_py; assert abs(minimappr_py.speed_of_sound_mps(20.0, 0.5) - 344.04) < 1e-9"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minimappr-py-${{ matrix.name }}
+          path: minimappr-py/dist/*.whl
+          if-no-files-found: error
