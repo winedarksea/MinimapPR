@@ -95,11 +95,15 @@ impl AudioSampleFormat {
         let scale = self.sample_scale();
         let samples = match self.bits_per_sample {
             PCM16_BITS_PER_SAMPLE => raw_audio
-                .chunks_exact(2)
-                .map(|chunk| f32::from(i16::from_le_bytes([chunk[0], chunk[1]])) * scale)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|chunk| f32::from(i16::from_le_bytes(*chunk)) * scale)
                 .collect(),
             PCM24_BITS_PER_SAMPLE => raw_audio
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|chunk| packed_pcm24le_to_i32(chunk) as f32 * scale)
                 .collect(),
             other => return Err(format!("unsupported bits_per_sample {other}")),
@@ -113,7 +117,7 @@ impl AudioSampleFormat {
 }
 
 /// Sign-extends one packed little-endian 24-bit integer.
-fn packed_pcm24le_to_i32(chunk: &[u8]) -> i32 {
+fn packed_pcm24le_to_i32(chunk: &[u8; 3]) -> i32 {
     i32::from_le_bytes([0, chunk[0], chunk[1], chunk[2]]) >> 8
 }
 

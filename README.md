@@ -16,7 +16,7 @@ whole UI. No cloud service, no account, no telemetry.
 mic array(s) ──▶ ingest ──▶ localize (TDOA/SRP-PHAT) ──▶ classify ──▶ track ──▶ rules ──▶ COP / alerts / integrations
 ```
 
-> **Status:** beta (`0.2.1`). The core pipeline, UI, and integrations are implemented and tested;
+> **Status:** beta (`0.3.0`). The core pipeline, UI, and integrations are implemented and tested;
 > interfaces still move between releases. See [TODO.md](TODO.md) for the full implementation status.
 
 ---

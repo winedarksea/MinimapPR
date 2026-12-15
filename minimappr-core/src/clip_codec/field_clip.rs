@@ -166,8 +166,10 @@ pub fn decode_field_clip(clip_bytes: &[u8]) -> Result<DecodedFieldClip, FieldCli
                 return Err(FieldClipError::HeaderAudioMismatch("raw PCM16 byte length"));
             }
             raw_audio
-                .chunks_exact(std::mem::size_of::<i16>())
-                .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                .as_chunks::<{ std::mem::size_of::<i16>() }>()
+                .0
+                .iter()
+                .map(|pair| i16::from_le_bytes(*pair))
                 .collect()
         }
         None => return Err(FieldClipError::UnsupportedCodec(header.codec_id)),

@@ -106,7 +106,7 @@ impl BirdEntityRegistry {
     /// Entities, most recently heard first.
     pub fn entities(&self) -> Vec<&BirdEntityRecord> {
         let mut entities: Vec<&BirdEntityRecord> = self.entities.values().collect();
-        entities.sort_by(|first, second| second.last_heard_ns.cmp(&first.last_heard_ns));
+        entities.sort_by_key(|entity| std::cmp::Reverse(entity.last_heard_ns));
         entities
     }
 

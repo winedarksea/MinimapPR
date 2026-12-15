@@ -74,7 +74,7 @@ and the wire decoders, without the field-mode modules, the FLAC codec or the
 crypto dependencies:
 
 ```toml
-minimappr-core = { version = "0.2", default-features = false }
+minimappr-core = { version = "0.3", default-features = false }
 ```
 
 The DSP and localization layers always depend on `rustfft`, `num-complex`,
@@ -137,6 +137,15 @@ println!("delay = {:.2} samples ({:.1} us)", result.delay_samples, result.lag_se
   let mut config = SrpPhatConfig::default();
   config.interp_factor = 8;
   ```
+- **New public config fields.** `LocalizationBandPolicy` and `PairFrontEnd`
+  gain `phase_slope_max_tau_s`, and `OnsetClusteringConfig` gains
+  `compact_array_max_aperture_m`. The defaults keep the 0.2 behaviour.
+  Exhaustive struct literals must add the field; for
+  `LocalizationBandPolicy` and `OnsetClusteringConfig`,
+  `..Default::default()` also works.
+- **`onset_clustering::srp_grid::LagCache` is no longer `UnwindSafe`**: it can
+  now borrow its lag tables mutably. Wrap it in `AssertUnwindSafe` to move it
+  into `catch_unwind`, and discard the tables if the closure panics.
 - **Typed SRP-PHAT degradation reasons.** `srp_phat::SrpPhatDegradation`
   (`as_str()`, `FromStr`, `ALL`) names every `srp_phat_degraded_*` outcome,
   and `SrpPhatLocalization::degradation()` parses `resolved_algorithm` into
@@ -171,7 +180,7 @@ println!("delay = {:.2} samples ({:.1} us)", result.delay_samples, result.lag_se
 
 The crate is 0.x and follows Cargo's SemVer rules for 0.x: breaking changes
 can land in any minor version (0.2 → 0.3), patch releases (0.2.1 → 0.2.2) do
-not break. Pin a minor version (`minimappr-core = "0.2"`).
+not break. Pin a minor version (`minimappr-core = "0.3"`).
 
 ## License
 

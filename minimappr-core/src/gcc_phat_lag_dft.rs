@@ -131,10 +131,9 @@ impl LagDftTables {
 
 fn lane_dot(left: &[f32], right: &[f32]) -> f32 {
     let mut lanes = [0.0_f32; ACCUMULATOR_LANES];
-    let left_chunks = left.chunks_exact(ACCUMULATOR_LANES);
-    let right_chunks = right.chunks_exact(ACCUMULATOR_LANES);
-    let (left_tail, right_tail) = (left_chunks.remainder(), right_chunks.remainder());
-    for (left_chunk, right_chunk) in left_chunks.zip(right_chunks) {
+    let (left_chunks, left_tail) = left.as_chunks::<ACCUMULATOR_LANES>();
+    let (right_chunks, right_tail) = right.as_chunks::<ACCUMULATOR_LANES>();
+    for (left_chunk, right_chunk) in left_chunks.iter().zip(right_chunks) {
         for lane in 0..ACCUMULATOR_LANES {
             lanes[lane] += left_chunk[lane] * right_chunk[lane];
         }
