@@ -154,6 +154,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             # compact-array collapse guard (core/far_field_model_selection.py)
             "localization_curvature_evidence_timing_floor_seconds",
             "localization_compact_array_minimum_near_field_range_apertures",
+            "localization_network_curvature_guard_enabled",  # plan 2.5
             # hard-coded geometry constants made configurable (TODO 2.2)
             "localization_cone_radial_std_floor_m",
             "localization_phase_slope_max_tau_seconds",

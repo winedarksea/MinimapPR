@@ -202,8 +202,16 @@ KNOWN_PIPELINE_GAPS: dict[str, str] = {
     # and inside the stated uncertainty, after the far-field envelope, bounded
     # radial search and unobservable-range covariance changes.)
     # -- spread far field --
-    "100m-four_node_spread-ntp_timed-hand_measured": _gap(_SPREAD_FAR_FIELD, "stored omni"),
-    "1000m-four_node_spread-ntp_timed-hand_measured": _gap(_SPREAD_FAR_FIELD, "stored omni"),
+    # Plan 2.5 (2026-12-14): both collapse to a ~20 m near fix claiming FIX_3D
+    # (81.7 m / 981 m off, Mahalanobis^2 514 / 55995): the near point absorbs the
+    # declared NTP clock and hand-measured position errors as curvature. Both
+    # pass with localization_network_curvature_guard_enabled (default off).
+    "100m-four_node_spread-ntp_timed-hand_measured": _gap(
+        _SPREAD_FAR_FIELD, "~20 m near-field collapse claiming FIX_3D (81.7 m off); passes with the network curvature guard"
+    ),
+    "1000m-four_node_spread-ntp_timed-hand_measured": _gap(
+        _SPREAD_FAR_FIELD, "~20 m near-field collapse claiming FIX_3D (981 m off); passes with the network curvature guard"
+    ),
 }
 # Cells that both passed and failed across full-matrix runs (opt-in only):
 # non-strict, so they neither hide nor break the run.

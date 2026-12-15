@@ -288,6 +288,9 @@ class LocalizationEngine:
     # Bearing-cone radial std floor of an unobservable-range solve
     # (far_field_bearing_cone.py; Settings localization_cone_radial_std_floor_m).
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
+    # Multi-node curvature guard (plan 2.5; Settings
+    # localization_network_curvature_guard_enabled). Off = legacy.
+    network_curvature_guard_enabled: bool = False
 
     def _compact_array_model_selection(self) -> CompactArrayModelSelection:
         return CompactArrayModelSelection(
@@ -432,6 +435,7 @@ class LocalizationEngine:
                 plane_mirror_covariance_enabled=half_space not in ("upper", "lower"),
                 sensor_node_ids=sensor_node_ids,
                 cone_radial_std_floor_m=self.cone_radial_std_floor_m,
+                network_curvature_guard_enabled=self.network_curvature_guard_enabled,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc

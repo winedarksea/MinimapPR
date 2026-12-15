@@ -23,6 +23,9 @@ use super::far_field_model_selection::{
     curvature_evidence_timing_noise_std_seconds, far_field_alternative_if_curvature_unsupported,
     CompactArrayGuardSettings, FarFieldGuardInputs,
 };
+use super::network_curvature_guard::{
+    network_far_field_alternative_if_curvature_unsupported, NetworkCurvatureGuardInputs,
+};
 use super::levenberg_marquardt_driver::{
     refine_position_with_retry, residual_cost, PositionResidualModel,
 };
@@ -137,6 +140,11 @@ pub struct CartesianTdoaSolveRequest {
     /// solve (`range_projection::bearing_cone_radial_std_with_floor_m`);
     /// default [`CONE_RADIAL_STD_FLOOR_M`].
     pub cone_radial_std_floor_m: f64,
+    /// Network curvature guard (plan 2.5, default off): a multi-node fix
+    /// whose curvature evidence does not beat the declared clock/position
+    /// noise becomes a bearing placeholder
+    /// ([`super::network_curvature_guard`]). Needs `sensor_node_ids`.
+    pub network_curvature_guard_enabled: bool,
 }
 
 /// Sensor id -> node id, and each node's per-axis 1-sigma position error (m).
@@ -190,6 +198,7 @@ impl CartesianTdoaSolveRequest {
             compact_array_guard: CompactArrayGuardSettings::default(),
             sensor_node_ids: None,
             cone_radial_std_floor_m: CONE_RADIAL_STD_FLOOR_M,
+            network_curvature_guard_enabled: false,
         }
     }
 
@@ -465,7 +474,7 @@ pub fn solve_cartesian_tdoa(
     {
         // A near-field basin that only beats a plane wave by noise is not a
         // range measurement (compact-array collapse onto the node).
-        if let Some(alternative) =
+        let compact_alternative =
             far_field_alternative_if_curvature_unsupported(&FarFieldGuardInputs {
                 centroid_m,
                 near_field_position_m: best_position,
@@ -484,8 +493,27 @@ pub fn solve_cartesian_tdoa(
                 minimum_near_field_range_apertures: request
                     .compact_array_guard
                     .minimum_near_field_range_apertures,
+            });
+        let network_alternative = || {
+            let sensor_node_ids = request.sensor_node_ids.as_ref()?;
+            if !request.network_curvature_guard_enabled {
+                return None;
+            }
+            network_far_field_alternative_if_curvature_unsupported(&NetworkCurvatureGuardInputs {
+                centroid_m,
+                near_field_position_m: best_position,
+                plane_wave_direction,
+                sensor_positions: &request.sensor_positions,
+                measurements: &request.measurements,
+                sensor_node_ids,
+                sound_speed_mps: request.sound_speed_mps,
+                reference_time_std_s: sample_time_std_s,
+                timing_floor_s: request.compact_array_guard.curvature_evidence_timing_floor_seconds,
+                array_aperture_m: aperture_m,
+                placeholder_range_m: request.far_field_initial_range_m,
             })
-        {
+        };
+        if let Some(alternative) = compact_alternative.or_else(network_alternative) {
             best_position = alternative.position_m;
             range_projection_mode = RANGE_ASYMPTOTIC;
             radial_refinement_std_m = Some((best_position - centroid_m).norm());

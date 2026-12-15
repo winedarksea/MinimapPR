@@ -17,6 +17,7 @@ from minimappr.core.far_field_model_selection import (
     DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
     curvature_evidence_timing_noise_std_seconds,
     far_field_alternative_if_curvature_unsupported,
+    network_far_field_alternative_if_curvature_unsupported,
 )
 from minimappr.core.far_field_bearing_cone import (
     CONE_RADIAL_STD_FLOOR_M,
@@ -158,6 +159,19 @@ def _bearing_prior_residual_seconds(
     return angular_error * sample_time_std_s * math.sqrt(bearing_prior.strength)
 
 
+def _cross_node_pair_keys(
+    measurements: list[PairTdoaMeasurement], sensor_node_ids: Mapping[str, str]
+) -> list[tuple[str, str] | None]:
+    """Unordered node pair of each cross-node measurement; ``None`` within a node
+    (a sensor missing from the map is its own node)."""
+    keys: list[tuple[str, str] | None] = []
+    for measurement in measurements:
+        node_a = sensor_node_ids.get(measurement.sensor_a, measurement.sensor_a)
+        node_b = sensor_node_ids.get(measurement.sensor_b, measurement.sensor_b)
+        keys.append(None if node_a == node_b else (min(node_a, node_b), max(node_a, node_b)))
+    return keys
+
+
 def _weighted_tdoa_jacobian(
     position_m: np.ndarray,
     *,
@@ -261,6 +275,7 @@ def solve_cartesian_tdoa(
     plane_mirror_covariance_enabled: bool = True,
     sensor_node_ids: Mapping[str, str] | None = None,
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
+    network_curvature_guard_enabled: bool = False,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
@@ -280,7 +295,12 @@ def solve_cartesian_tdoa(
     array's (``range_asymptotic``, bearing_only) or a network's
     (``range_bearing_projected``); see ``far_field_bearing_cone.py``.
     ``cone_radial_std_floor_m`` floors that bearing cone's radial std (Rust
-    ``CartesianTdoaSolveRequest::cone_radial_std_floor_m``)."""
+    ``CartesianTdoaSolveRequest::cone_radial_std_floor_m``).
+    ``network_curvature_guard_enabled`` (plan 2.5, default off) demotes a
+    multi-node fix whose curvature evidence does not beat the declared
+    clock/position noise to a bearing placeholder
+    (``far_field_model_selection.network_far_field_alternative_if_curvature_unsupported``);
+    it needs ``sensor_node_ids``."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)
@@ -499,6 +519,24 @@ def solve_cartesian_tdoa(
             array_aperture_m=aperture_m,
             minimum_near_field_range_apertures=minimum_near_field_range_apertures,
         )
+        if far_field_alternative is None and network_curvature_guard_enabled and sensor_node_ids is not None:
+            far_field_alternative = network_far_field_alternative_if_curvature_unsupported(
+                centroid_m=centroid_m,
+                near_field_position_m=best_position,
+                plane_wave_direction=direction,
+                weighted_residual_function=lambda position_m: _weighted_residual_seconds(
+                    position_m,
+                    sensor_positions=sensor_positions,
+                    measurements=measurements,
+                    sound_speed_mps=sound_speed_mps,
+                ),
+                pair_weights=np.asarray([measurement.weight for measurement in measurements], dtype=np.float64),
+                pair_node_keys=_cross_node_pair_keys(measurements, sensor_node_ids),
+                reference_time_std_s=sample_time_std_s,
+                timing_floor_s=curvature_evidence_timing_floor_seconds,
+                array_aperture_m=aperture_m,
+                placeholder_range_m=far_field_initial_range_m,
+            )
         if far_field_alternative is not None:
             best_position = far_field_alternative.position_m
             range_projection_mode = RANGE_ASYMPTOTIC

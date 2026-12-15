@@ -144,6 +144,7 @@ def build_cases() -> list[dict]:
     }
     six_mics = dict(distributed, n4=[8.0, -6.0, 2.5], n5=[9.0, 26.0, 0.8])
     two_tetras = dict(_tetra("a", (0.0, 0.0, 1.5)), **_tetra("b", (12.0, 3.0, 1.5)))
+    three_tetras = dict(_tetra("a", (0.0, 0.0, 1.5)), **_tetra("b", (10.0, 0.0, 1.2)), **_tetra("c", (3.0, 9.0, 1.8)))
     collinear = {"l0": [0.0, 0.0, 1.5], "l1": [6.0, 0.0, 1.5], "l2": [12.0, 0.0, 1.5], "l3": [18.0, 0.0, 1.5]}
     cases = [
         _cartesian_case(sensor_positions=distributed, source_m=(7.0, 9.0, 6.0), noise_std_s=3 * one_sample_s, seed=1),
@@ -273,6 +274,18 @@ def build_cases() -> list[dict]:
             sensor_positions=_tetra("t", (0.0, 0.0, 1.5)), source_m=(400.0, 100.0, 30.0), noise_std_s=0.2 * one_sample_s,
             seed=100, far_field_initial_range_m=4.0, cone_radial_std_floor_m=20.0,
         ),
+        # Multi-node curvature guard (localization_network_curvature_guard_enabled,
+        # plan 2.5): three tetras ~10 m apart. A 3.4 km source's refined fix
+        # (~1.9 km) has no per-node-pair curvature evidence and becomes a
+        # bearing; a 48 m source's does and stays refined.
+        _cartesian_case(
+            sensor_positions=three_tetras, source_m=(3000.0, 1500.0, 200.0), noise_std_s=0.5 * one_sample_s,
+            seed=700, network_curvature_guard_enabled=True,
+        ),
+        _cartesian_case(
+            sensor_positions=three_tetras, source_m=(40.0, 25.0, 8.0), noise_std_s=0.5 * one_sample_s,
+            seed=700, network_curvature_guard_enabled=True,
+        ),
     ]
     return cases
 
@@ -347,6 +360,7 @@ def run_python_case(case: dict) -> dict:
         bearing_observed_obs_floor=case.get("bearing_observed_obs_floor", BEARING_OBSERVED_OBS_FACTOR_FLOOR),
         sensor_node_ids=case.get("sensor_node_ids"),
         cone_radial_std_floor_m=case.get("cone_radial_std_floor_m", CONE_RADIAL_STD_FLOOR_M),
+        network_curvature_guard_enabled=case.get("network_curvature_guard_enabled", False),
     )
     return {
         "position_m": np.asarray(solve.position_m).tolist(),

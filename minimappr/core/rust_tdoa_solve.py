@@ -180,6 +180,7 @@ def solve_localization_from_rust_tdoas(
     clock_offset_uncertainty: SensorClockOffsetUncertainty | None = None,
     sensor_node_ids: Mapping[str, str] | None = None,
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
+    network_curvature_guard_enabled: bool = False,
 ) -> LocalizationResult | None:
     """Return a Python Cartesian solve from Rust TDOAs, or None if not solvable.
 
@@ -254,6 +255,7 @@ def solve_localization_from_rust_tdoas(
             minimum_near_field_range_apertures=minimum_near_field_range_apertures,
             sensor_node_ids=sensor_node_ids,
             cone_radial_std_floor_m=cone_radial_std_floor_m,
+            network_curvature_guard_enabled=network_curvature_guard_enabled,
             **(
                 {"bearing_observed_obs_floor": bearing_observed_obs_floor}
                 if bearing_observed_obs_floor is not None

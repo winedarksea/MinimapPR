@@ -441,6 +441,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "localization_cone_radial_std_floor_m": float,
     "localization_phase_slope_max_tau_seconds": float,
     "localization_search_height_above_sensors_m": float,
+    "localization_network_curvature_guard_enabled": bool,
     # --- end localization overhaul ---
     # --- use-case plan 0A (core/detector_family_settings.py) ---
     "localization_detector_family_policies": dict,

@@ -191,3 +191,96 @@ def far_field_alternative_if_curvature_unsupported(
     if curvature_evidence_s > CURVATURE_EVIDENCE_NOISE_MULTIPLIER * timing_noise_std_seconds:
         return None
     return best
+
+
+# Network curvature guard (plan 2.5, default off). Chi-square (1 dof, 0.999)
+# the plane-wave misfit must exceed the near fix's by: one extra parameter
+# (range) separates the two models.
+NETWORK_CURVATURE_EVIDENCE_CHI_SQUARE = 10.83
+# The plane-wave alternative is evaluated this many apertures out: a 50 m
+# projection is not a plane wave for a 10 m cluster.
+NETWORK_PLANE_WAVE_EVALUATION_APERTURES = 1_000.0
+
+
+def network_curvature_evidence_chi_square(
+    *,
+    near_weighted_residual_s: np.ndarray,
+    far_weighted_residual_s: np.ndarray,
+    pair_weights: np.ndarray,
+    pair_node_keys: list[tuple[str, str] | None],
+    reference_time_std_s: float,
+    timing_floor_s: float,
+) -> float:
+    """Chi-square by which the near fix beats the plane wave, counting shared errors once.
+
+    Residuals are the solve's weighted ones (``sqrt(w) * r``, ``w`` the pair
+    weight relative to ``reference_time_std_s``). Each
+    pair's noise is its declared variance plus the GCC jitter floor (the
+    weights carry only the peak quality for same-clock pairs). An intra-node
+    pair (key ``None``) has independent GCC noise and counts alone; the
+    cross-node pairs of one node pair share both nodes' clock and position
+    errors, so they count once, as their mean. Counting each of a 4-tetra
+    pair's 16 sensor pairs would read one clock offset as 16 dof of curvature.
+    """
+    weights = np.maximum(np.asarray(pair_weights, dtype=np.float64), 0.0)
+    noise_s = np.sqrt(reference_time_std_s**2 + weights * timing_floor_s**2)
+    gain = (np.square(far_weighted_residual_s) - np.square(near_weighted_residual_s)) / np.square(noise_s)
+    total = 0.0
+    grouped: dict[tuple[str, str], list[float]] = {}
+    for key, value in zip(pair_node_keys, gain):
+        if key is None:
+            total += float(value)
+        else:
+            grouped.setdefault(key, []).append(float(value))
+    total += sum(float(np.mean(values)) for values in grouped.values())
+    return total
+
+
+def network_far_field_alternative_if_curvature_unsupported(
+    *,
+    centroid_m: np.ndarray,
+    near_field_position_m: np.ndarray,
+    plane_wave_direction: np.ndarray | None,
+    weighted_residual_function: Callable[[np.ndarray], np.ndarray],
+    pair_weights: np.ndarray,
+    pair_node_keys: list[tuple[str, str] | None],
+    reference_time_std_s: float,
+    timing_floor_s: float,
+    array_aperture_m: float,
+    placeholder_range_m: float,
+) -> FarFieldAlternative | None:
+    """Bearing placeholder for a multi-node solve whose range the arrivals do not support.
+
+    Why: a near-field point can fit the declared clock and position errors
+    instead of wavefront curvature. Linearised there, the covariance is small
+    (an NTP four-tetra cluster stated 4 m std for a fix ~20 m out while the
+    source was 100 m / 1 km away). The test is the compact guard's question
+    with the network's noise model (``network_curvature_evidence_chi_square``).
+    ``None`` keeps the solve; compact arrays are the compact guard's job.
+    """
+    if not array_aperture_m > COMPACT_ARRAY_MAX_APERTURE_M:
+        return None
+    if not any(key is not None for key in pair_node_keys):
+        return None
+    near_offset = np.asarray(near_field_position_m, dtype=np.float64) - centroid_m
+    near_residual_s = weighted_residual_function(np.asarray(near_field_position_m, dtype=np.float64))
+    evaluation_radius_m = NETWORK_PLANE_WAVE_EVALUATION_APERTURES * array_aperture_m
+    best_direction: np.ndarray | None = None
+    best_evidence = math.inf
+    for direction in (_unit(near_offset), _unit(plane_wave_direction)):
+        if direction is None:
+            continue
+        evidence = network_curvature_evidence_chi_square(
+            near_weighted_residual_s=near_residual_s,
+            far_weighted_residual_s=weighted_residual_function(centroid_m + direction * evaluation_radius_m),
+            pair_weights=pair_weights,
+            pair_node_keys=pair_node_keys,
+            reference_time_std_s=reference_time_std_s,
+            timing_floor_s=timing_floor_s,
+        )
+        if math.isfinite(evidence) and evidence < best_evidence:
+            best_direction, best_evidence = direction, evidence
+    if best_direction is None or best_evidence > NETWORK_CURVATURE_EVIDENCE_CHI_SQUARE:
+        return None
+    position_m = centroid_m + best_direction * max(placeholder_range_m, array_aperture_m)
+    return FarFieldAlternative(position_m=position_m, residual_rms_seconds=_rms(weighted_residual_function(position_m)))

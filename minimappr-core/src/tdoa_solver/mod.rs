@@ -99,6 +99,7 @@ pub mod joint_residual_terms;
 pub mod levenberg_marquardt_driver;
 pub mod loop_consistency;
 pub mod measurement_types;
+pub mod network_curvature_guard;
 pub mod node_descriptor;
 pub(crate) mod radial_range_refinement;
 pub(crate) mod robust_linear_algebra;
@@ -117,6 +118,8 @@ mod radial_range_ceiling_tests;
 mod joint_objective_tests;
 #[cfg(test)]
 mod loop_consistency_tests;
+#[cfg(test)]
+mod network_curvature_guard_tests;
 #[cfg(test)]
 mod test_support;
 

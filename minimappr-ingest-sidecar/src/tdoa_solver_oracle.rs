@@ -105,6 +105,8 @@ struct CartesianCaseInput {
     sensor_node_ids: Option<BTreeMap<String, String>>,
     #[serde(default = "default_cone_radial_std_floor_m")]
     cone_radial_std_floor_m: f64,
+    #[serde(default)]
+    network_curvature_guard_enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -195,6 +197,7 @@ fn run_cartesian_case(input: CartesianCaseInput) -> Value {
     };
     request.sensor_node_ids = input.sensor_node_ids;
     request.cone_radial_std_floor_m = input.cone_radial_std_floor_m;
+    request.network_curvature_guard_enabled = input.network_curvature_guard_enabled;
     match solve_cartesian_tdoa(&request) {
         Ok(solve) => json!({
             "position_m": [solve.position_m.x, solve.position_m.y, solve.position_m.z],

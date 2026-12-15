@@ -844,6 +844,7 @@ _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
 _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Curvature evidence timing floor", "localization_curvature_evidence_timing_floor_seconds", " s"),
     ("Compact-array min near-field range", "localization_compact_array_minimum_near_field_range_apertures", " apertures"),
+    ("Multi-node curvature guard", "localization_network_curvature_guard_enabled", ""),
     ("Bearing-cone radial std floor", "localization_cone_radial_std_floor_m", " m"),
     ("Phase-slope refinement max |tau|", "localization_phase_slope_max_tau_seconds", " s"),
     ("SRP grid height above sensors", "localization_search_height_above_sensors_m", " m"),

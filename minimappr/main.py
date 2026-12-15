@@ -3376,6 +3376,7 @@ async def get_config(request: Request) -> dict:
         "localization_compact_array_minimum_near_field_range_apertures": (
             settings.localization_compact_array_minimum_near_field_range_apertures
         ),
+        "localization_network_curvature_guard_enabled": settings.localization_network_curvature_guard_enabled,
         "trigger_noise_floor_relative_enabled": settings.trigger_noise_floor_relative_enabled,
         "trigger_noise_floor_relative_snr_db": settings.trigger_noise_floor_relative_snr_db,
         "trigger_noise_floor_rise_seconds": settings.trigger_noise_floor_rise_seconds,

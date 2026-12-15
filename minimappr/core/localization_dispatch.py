@@ -762,6 +762,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             cfg.localization_compact_array_minimum_near_field_range_apertures
         ),
         cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+        network_curvature_guard_enabled=cfg.localization_network_curvature_guard_enabled,
     )
     algorithms: dict[str, Localizer] = {
         "gcc_phat": gcc,

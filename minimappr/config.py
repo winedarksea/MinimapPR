@@ -304,6 +304,7 @@ class LocalizationConfig:
     localization_compact_array_minimum_near_field_range_apertures: float = (
         far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
     )
+    localization_network_curvature_guard_enabled: bool = False
     # Bearing-cone radial std floor and phase-slope |tau| bound; see Settings.
     localization_cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
     localization_phase_slope_max_tau_seconds: float = DEFAULT_PHASE_SLOPE_MAX_TAU_SECONDS
@@ -1276,6 +1277,12 @@ class Settings:
     localization_compact_array_minimum_near_field_range_apertures: float = (
         far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES
     )
+    # Multi-node twin of the compact-array guard (plan 2.5): a range-refined
+    # Cartesian fix across nodes is demoted to a bearing when its curvature
+    # evidence, counted once per node pair against the declared timing noise,
+    # is under chi2(1) p=0.001. Stops a near point from absorbing declared
+    # clock / node-position error as curvature. Python Cartesian solve only.
+    localization_network_curvature_guard_enabled: bool = False
     # Floor (m) of the radial std an unobservable-range bearing cone gets
     # (core/far_field_bearing_cone.py; sidecar SRP and Python Cartesian alike).
     # The fixed 200 m pins a 1 m array's radial observability near zero.
@@ -3407,6 +3414,10 @@ class Settings:
                 "MINIMAPPR_LOCALIZATION_COMPACT_ARRAY_MINIMUM_NEAR_FIELD_RANGE_APERTURES",
                 far_field_model_selection_defaults.DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
             ),
+            localization_network_curvature_guard_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_NETWORK_CURVATURE_GUARD_ENABLED",
+                False,
+            ),
             localization_cone_radial_std_floor_m=_env_float(
                 "MINIMAPPR_LOCALIZATION_CONE_RADIAL_STD_FLOOR_M",
                 CONE_RADIAL_STD_FLOOR_M,
@@ -4442,6 +4453,9 @@ class Settings:
             ),
             localization_compact_array_minimum_near_field_range_apertures=(
                 self.localization_compact_array_minimum_near_field_range_apertures
+            ),
+            localization_network_curvature_guard_enabled=(
+                self.localization_network_curvature_guard_enabled
             ),
             localization_cone_radial_std_floor_m=self.localization_cone_radial_std_floor_m,
             localization_phase_slope_max_tau_seconds=self.localization_phase_slope_max_tau_seconds,
