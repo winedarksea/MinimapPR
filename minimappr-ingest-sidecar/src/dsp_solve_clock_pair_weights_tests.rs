@@ -98,9 +98,10 @@ fn evaluate(
         &layout.positions_m,
         RATE_HZ,
         SOUND_SPEED_MPS,
-        SrpPhatConfig {
-            interp_factor: INTERPOLATION_FACTOR,
-            ..SrpPhatConfig::default()
+        {
+            let mut config = SrpPhatConfig::default();
+            config.interp_factor = INTERPOLATION_FACTOR;
+            config
         },
         SolveChannelConstraints {
             admitted_pair_filter: Some(&admits_pair),

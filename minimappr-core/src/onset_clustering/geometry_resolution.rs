@@ -60,12 +60,7 @@ pub fn cap_intra_node_weight_share(
 }
 
 pub fn ground_prior_settings(config: &OnsetClusteringConfig) -> GroundPriorSettings {
-    GroundPriorSettings {
-        enabled: config.ground_prior_enabled,
-        node_height_above_ground_m: config.node_height_above_ground_m,
-        source_max_height_above_ground_m: config.source_max_height_above_ground_m,
-        planar_layout_max_flatness_ratio: config.planar_layout_max_flatness_ratio,
-    }
+    GroundPriorSettings::from_config(config)
 }
 
 pub fn build_window_spatial_grid(
@@ -75,22 +70,9 @@ pub fn build_window_spatial_grid(
 ) -> CandidateGrid {
     let grid = build_spatial_grid(
         layout_centroid_m,
-        &SpatialGridSettings {
-            azimuth_step_deg: config.srp_azimuth_step_deg,
-            elevation_step_deg: config.srp_elevation_step_deg,
-            min_range_m: config.srp_grid_min_range_m,
-            max_range_m: config.srp_grid_max_range_m,
-            ring_count: config.srp_grid_ring_count,
-            record_cell_half_steps: config.srp_pool_pair_curves_over_grid_cells,
-        },
+        &SpatialGridSettings::from_config(config),
     );
-    let shell_settings = NodeShellSettings {
-        min_range_m: config.srp_node_grid_min_range_m,
-        max_range_m: config.srp_node_grid_max_range_m,
-        ring_count: config.srp_node_grid_ring_count,
-        azimuth_step_deg: config.srp_node_grid_azimuth_step_deg,
-        elevation_step_deg: config.srp_node_grid_elevation_step_deg,
-    };
+    let shell_settings = NodeShellSettings::from_config(config);
     let shells = node_near_field_points(node_centroids, &shell_settings);
     let shell_half_steps = config
         .srp_pool_pair_curves_over_grid_cells

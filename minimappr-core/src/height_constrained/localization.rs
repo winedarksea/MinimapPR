@@ -183,19 +183,11 @@ pub fn height_constrained_localization(
                 dominant_frequency_hz: None,
             }
         }
-        _ => SrpPhatLocalization {
-            attempted_algorithm: HEIGHT_CONSTRAINED_ALGORITHM.to_string(),
-            resolved_algorithm: HEIGHT_CONSTRAINED_HEARD_ALGORITHM.to_string(),
-            steering_direction: [0.0, 0.0, 0.0],
-            position_m: None,
-            position_covariance_m2: None,
-            range_observability: None,
-            range_projection_mode: None,
-            confidence: 0.0,
-            residual_rms_seconds: f32::INFINITY,
+        _ => SrpPhatLocalization::without_fix(
+            HEIGHT_CONSTRAINED_ALGORITHM,
+            HEIGHT_CONSTRAINED_HEARD_ALGORITHM,
             sound_speed_mps,
-            dominant_frequency_hz: None,
-        },
+        ),
     };
     Ok(HeightConstrainedLocalization { localization, outcome, gdop })
 }

@@ -12,6 +12,16 @@ const SINGULAR_NORMAL_MATRIX_RELATIVE_DETERMINANT: f64 = 1.0e-12;
 const MARQUARDT_DIAGONAL_RELATIVE_FLOOR: f64 = 1.0e-12;
 const MINIMUM_SOURCE_DISTANCE_M: f64 = 1.0e-9;
 
+/// Operator-facing defaults of the reference Python settings
+/// (`localization_height_constrained_*`, far-field range and projection).
+pub const DEFAULT_HEIGHT_CONSTRAINED_SOURCE_Z_MIN_M: f64 = 0.0;
+pub const DEFAULT_HEIGHT_CONSTRAINED_SOURCE_Z_MAX_M: f64 = 10.0;
+pub const DEFAULT_HEIGHT_CONSTRAINED_MAX_RADIAL_STD_FRACTION: f64 = 0.25;
+pub const DEFAULT_HEIGHT_CONSTRAINED_MAX_BEARING_STD_DEG: f64 = 10.0;
+pub const DEFAULT_HEIGHT_CONSTRAINED_MAX_RANGE_M: f64 = 5_000.0;
+pub const DEFAULT_HEIGHT_CONSTRAINED_BEARING_PROJECTION_RANGE_M: f64 =
+    crate::tdoa_solver::cartesian_tdoa_solve::DEFAULT_FAR_FIELD_INITIAL_RANGE_M;
+
 /// Every number the height-constrained solve uses (same defaults as the
 /// reference Python implementation, via `with_defaults`).
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +97,20 @@ impl HeightConstrainedSolverConfig {
     pub fn vertical_variance_m2(&self) -> f64 {
         let band_width_m = self.source_z_max_m - self.source_z_min_m;
         (band_width_m * band_width_m / 12.0).max(self.minimum_vertical_std_m.powi(2))
+    }
+}
+
+impl Default for HeightConstrainedSolverConfig {
+    /// `with_defaults` at the `DEFAULT_HEIGHT_CONSTRAINED_*` operator values.
+    fn default() -> Self {
+        Self::with_defaults(
+            DEFAULT_HEIGHT_CONSTRAINED_SOURCE_Z_MIN_M,
+            DEFAULT_HEIGHT_CONSTRAINED_SOURCE_Z_MAX_M,
+            DEFAULT_HEIGHT_CONSTRAINED_MAX_RADIAL_STD_FRACTION,
+            DEFAULT_HEIGHT_CONSTRAINED_MAX_BEARING_STD_DEG.to_radians(),
+            DEFAULT_HEIGHT_CONSTRAINED_MAX_RANGE_M,
+            DEFAULT_HEIGHT_CONSTRAINED_BEARING_PROJECTION_RANGE_M,
+        )
     }
 }
 

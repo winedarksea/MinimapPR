@@ -130,62 +130,65 @@ fn matrix_rows(matrix: &Matrix3<f64>) -> Value {
 }
 
 fn run_cartesian_case(input: CartesianCaseInput) -> Value {
-    let request = CartesianTdoaSolveRequest {
-        sensor_positions: input
+    // `CartesianTdoaSolveRequest` is `#[non_exhaustive]`: required inputs go
+    // through `with_defaults`, the rest are assigned (pinned explicitly so a
+    // changed library default cannot silently move the parity oracle).
+    let mut request = CartesianTdoaSolveRequest::with_defaults(
+        input
             .sensor_positions
             .into_iter()
             .map(|(sensor_id, position)| (sensor_id, vector(position)))
             .collect(),
-        measurements: input.measurements,
-        sound_speed_mps: input.sound_speed_mps,
-        sample_rate_hz: input.sample_rate_hz,
-        interpolation_factor: input.interpolation_factor,
-        reference_sensor: input.reference_sensor,
-        reference_tdoa_s: input.reference_tdoa_s,
-        bearing_prior: input.bearing_prior.map(|prior| BearingPrior {
-            direction: vector(prior.direction),
-            strength: prior.strength,
-            quality: prior.quality,
-        }),
-        bearing_constraints: input
-            .bearing_constraints
-            .into_iter()
-            .map(|constraint| SpatialBearingConstraint {
-                node_id: constraint.node_id,
-                origin_m: vector(constraint.origin_m),
-                direction: vector(constraint.direction),
-                strength: constraint.strength,
-                quality: constraint.quality,
-            })
-            .collect(),
-        amplitude_constraints: input
-            .amplitude_constraints
-            .into_iter()
-            .map(|constraint| AmplitudeRatioConstraint {
-                node_a: constraint.node_a,
-                node_b: constraint.node_b,
-                origin_a_m: vector(constraint.origin_a_m),
-                origin_b_m: vector(constraint.origin_b_m),
-                measured_log_amplitude_ratio: constraint.measured_log_amplitude_ratio,
-                strength: constraint.strength,
-            })
-            .collect(),
-        far_field_initial_range_m: input.far_field_initial_range_m,
-        far_field_prior_radial_std_m: input.far_field_prior_radial_std_m,
-        radial_refinement_enabled: input.radial_refinement_enabled,
-        far_field_max_range_m: None,
-        bearing_observed_obs_floor: input.bearing_observed_obs_floor,
-        canopy_height_prior: None,
-        refinement_engine: CartesianRefinementEngine::ScipyTrfParity,
-        node_position_uncertainty: None,
-        clock_offset_uncertainty: None,
-        plane_mirror_covariance_enabled: true,
-        compact_array_guard: CompactArrayGuardSettings {
-            curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
-            minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
-        },
-        sensor_node_ids: input.sensor_node_ids,
+        input.measurements,
+        input.sound_speed_mps,
+        input.sample_rate_hz,
+        input.interpolation_factor,
+        input.reference_sensor,
+        input.reference_tdoa_s,
+    );
+    request.bearing_prior = input.bearing_prior.map(|prior| BearingPrior {
+        direction: vector(prior.direction),
+        strength: prior.strength,
+        quality: prior.quality,
+    });
+    request.bearing_constraints = input
+        .bearing_constraints
+        .into_iter()
+        .map(|constraint| SpatialBearingConstraint {
+            node_id: constraint.node_id,
+            origin_m: vector(constraint.origin_m),
+            direction: vector(constraint.direction),
+            strength: constraint.strength,
+            quality: constraint.quality,
+        })
+        .collect();
+    request.amplitude_constraints = input
+        .amplitude_constraints
+        .into_iter()
+        .map(|constraint| AmplitudeRatioConstraint {
+            node_a: constraint.node_a,
+            node_b: constraint.node_b,
+            origin_a_m: vector(constraint.origin_a_m),
+            origin_b_m: vector(constraint.origin_b_m),
+            measured_log_amplitude_ratio: constraint.measured_log_amplitude_ratio,
+            strength: constraint.strength,
+        })
+        .collect();
+    request.far_field_initial_range_m = input.far_field_initial_range_m;
+    request.far_field_prior_radial_std_m = input.far_field_prior_radial_std_m;
+    request.radial_refinement_enabled = input.radial_refinement_enabled;
+    request.far_field_max_range_m = None;
+    request.bearing_observed_obs_floor = input.bearing_observed_obs_floor;
+    request.canopy_height_prior = None;
+    request.refinement_engine = CartesianRefinementEngine::ScipyTrfParity;
+    request.node_position_uncertainty = None;
+    request.clock_offset_uncertainty = None;
+    request.plane_mirror_covariance_enabled = true;
+    request.compact_array_guard = CompactArrayGuardSettings {
+        curvature_evidence_timing_floor_seconds: input.curvature_evidence_timing_floor_seconds,
+        minimum_near_field_range_apertures: input.minimum_near_field_range_apertures,
     };
+    request.sensor_node_ids = input.sensor_node_ids;
     match solve_cartesian_tdoa(&request) {
         Ok(solve) => json!({
             "position_m": [solve.position_m.x, solve.position_m.y, solve.position_m.z],

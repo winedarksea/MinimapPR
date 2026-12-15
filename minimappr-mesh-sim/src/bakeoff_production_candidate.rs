@@ -32,7 +32,7 @@ use std::time::Instant;
 use minimappr_core::localization_band_policy::LocalizationBandPolicy;
 use minimappr_core::srp_phat::{
     estimate_tetrahedral_steering_with_solve_constraints, ChannelClockOffsets, NoiseFloorRelativeReference, SensorNodePositionStd,
-    SolveChannelConstraints, SolverReferenceChannelFloor, SrpPhatConfig, SrpPhatEvaluation, DEFAULT_ABSOLUTE_REFERENCE_CHANNEL_RMS,
+    SolveChannelConstraints, SolverReferenceChannelFloor, SrpPhatConfig, SrpPhatEvaluation, DEFAULT_ABSOLUTE_REFERENCE_CHANNEL_RMS, SRP_PHAT_ALGORITHM,
 };
 use minimappr_core::localization_event_timing::{derive_event_timing, CrossNodeGeometry, EventTimingConfig};
 use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{solve_cartesian_tdoa, CartesianTdoaSolveRequest, ClockOffsetUncertainty, NodePositionUncertainty};
@@ -49,7 +49,6 @@ use crate::bakeoff_windows::{cut_window, BakeoffTrigger};
 const BEARING_PRIOR_MINIMUM_STRENGTH: f64 = 0.01;
 const DIRECTION_NORM_EPSILON: f64 = 1.0e-9;
 const LEAST_SQUARES_SINGULAR_VALUE_EPSILON: f64 = 1.0e-12;
-const SRP_RESOLVED_ALGORITHM: &str = "srp_phat";
 
 /// Both outputs of one production solve (they share the front-end).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -80,23 +79,23 @@ pub fn production_event_window_seconds(aperture_m: f64, sound_speed_mps: f64, co
 }
 
 fn srp_config(config: &ProductionCandidateConfig, quietest_node_floor_rms: f64, band_policy: LocalizationBandPolicy) -> SrpPhatConfig {
-    SrpPhatConfig {
-        band_policy,
-        grid_resolution_m: config.grid_resolution_m,
-        search_padding_m: config.search_padding_m,
-        interp_factor: config.interpolation_factor as usize,
-        far_field_default_range_m: config.far_field_default_range_m as f32,
-        far_field_max_range_m: config.far_field_max_range_m,
-        reference_channel_floor: SolverReferenceChannelFloor {
-            absolute_rms: DEFAULT_ABSOLUTE_REFERENCE_CHANNEL_RMS,
-            noise_floor_relative: Some(NoiseFloorRelativeReference {
-                noise_floor_rms: quietest_node_floor_rms as f32,
-                relative_db: config.solver_floor_relative_db,
-            }),
-            ..SolverReferenceChannelFloor::default()
-        },
-        ..SrpPhatConfig::default()
-    }
+    // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
+    let mut srp_config = SrpPhatConfig::default();
+    srp_config.band_policy = band_policy;
+    srp_config.grid_resolution_m = config.grid_resolution_m;
+    srp_config.search_padding_m = config.search_padding_m;
+    srp_config.interp_factor = config.interpolation_factor as usize;
+    srp_config.far_field_default_range_m = config.far_field_default_range_m as f32;
+    srp_config.far_field_max_range_m = config.far_field_max_range_m;
+    srp_config.reference_channel_floor = SolverReferenceChannelFloor {
+        absolute_rms: DEFAULT_ABSOLUTE_REFERENCE_CHANNEL_RMS,
+        noise_floor_relative: Some(NoiseFloorRelativeReference {
+            noise_floor_rms: quietest_node_floor_rms as f32,
+            relative_db: config.solver_floor_relative_db,
+        }),
+        ..SolverReferenceChannelFloor::default()
+    };
+    srp_config
 }
 
 /// `pair_timing_uncertainty.py::inverse_variance_pair_weight`.
@@ -225,7 +224,7 @@ fn bearing_prior(steering_direction: [f32; 3], quality: f64, bearing_strength: f
 
 fn sidecar_fix(evaluation: &SrpPhatEvaluation, cue: (usize, f64)) -> Option<CandidateFix> {
     let localization = &evaluation.localization;
-    if localization.resolved_algorithm != SRP_RESOLVED_ALGORITHM {
+    if localization.resolved_algorithm != SRP_PHAT_ALGORITHM {
         return None;
     }
     let position = localization.position_m?;

@@ -1,6 +1,7 @@
 //! Tests for `dsp_render_output` (moved out to keep the module under 500 lines).
 
 use super::*;
+use minimappr_core::srp_phat::SRP_PHAT_ALGORITHM;
 
 fn config_with_source(source: &str) -> DspWorkerConfig {
     DspWorkerConfig {
@@ -111,19 +112,10 @@ fn reference_mic_setting_changes_the_no_localization_render() {
 
 #[test]
 fn reference_mic_setting_changes_the_steered_render_high_band() {
-    let localization = SrpPhatLocalization {
-        attempted_algorithm: "srp_phat".to_string(),
-        resolved_algorithm: "srp_phat".to_string(),
-        steering_direction: [1.0, 0.0, 0.0],
-        position_m: None,
-        position_covariance_m2: None,
-        range_observability: None,
-        range_projection_mode: None,
-        confidence: 0.9,
-        residual_rms_seconds: 0.0,
-        sound_speed_mps: 343.0,
-        dominant_frequency_hz: None,
-    };
+    let mut localization = SrpPhatLocalization::without_fix(SRP_PHAT_ALGORITHM, SRP_PHAT_ALGORITHM, 343.0);
+    localization.steering_direction = [1.0, 0.0, 0.0];
+    localization.confidence = 0.9;
+    localization.residual_rms_seconds = 0.0;
     let (legacy_bytes, legacy_meta) = render_with_reference_mic(false, Some(&localization));
     let (reference_bytes, reference_meta) = render_with_reference_mic(true, Some(&localization));
     assert_eq!(legacy_meta.render_kind, "birdnet_band_split_das");

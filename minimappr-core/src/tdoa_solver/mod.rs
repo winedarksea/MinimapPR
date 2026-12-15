@@ -127,7 +127,9 @@ pub use nalgebra;
 
 /// Every recoverable failure in the solver stack. Solvers return these instead
 /// of panicking so a degenerate geometry is a reported outcome.
+/// `#[non_exhaustive]`: match it with a wildcard arm outside this crate.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TdoaSolverError {
     /// An input (named) contained NaN or infinity.
     NonFiniteInput(&'static str),

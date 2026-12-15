@@ -17,7 +17,7 @@ use crate::{
     },
     localization_solve_provenance::{localization_manifest_payload, localization_result_manifest},
     manifests::DspManifest,
-    srp_phat::{SrpPhatEvaluation, SrpPhatLocalization},
+    srp_phat::{SrpPhatEvaluation, SrpPhatLocalization, SRP_PHAT_ALGORITHM},
 };
 
 use super::dsp_compute_onset_clusters::{
@@ -95,22 +95,14 @@ fn run_srp_math(mut payload: ComputePayload) -> SrpComputeMathResult {
         } else {
             "localization_cadence_skipped"
         };
-        SrpPhatEvaluation {
-            localization: SrpPhatLocalization {
-                attempted_algorithm: skipped_reason.to_string(),
-                resolved_algorithm: skipped_reason.to_string(),
-                steering_direction: [0.0, 0.0, 0.0],
-                position_m: None,
-                position_covariance_m2: None,
-                range_observability: None,
-                range_projection_mode: None,
-                confidence: 0.0,
-                residual_rms_seconds: f32::INFINITY,
-                sound_speed_mps: payload.effective_sound_speed_mps,
-                dominant_frequency_hz: None,
-            },
-            pair_tdoas: vec![],
-        }
+        SrpPhatEvaluation::new(
+            SrpPhatLocalization::without_fix(
+                skipped_reason,
+                skipped_reason,
+                payload.effective_sound_speed_mps,
+            ),
+            vec![],
+        )
     };
 
     let (localization_evaluation, height_constraint) =
@@ -135,7 +127,7 @@ fn run_srp_math(mut payload: ComputePayload) -> SrpComputeMathResult {
 
     let fallback_reason = if let Some(ref reason) = payload.omni_fallback_reason {
         Some(reason.clone())
-    } else if localization.resolved_algorithm != "srp_phat" {
+    } else if localization.resolved_algorithm != SRP_PHAT_ALGORITHM {
         Some(localization.resolved_algorithm.clone())
     } else if localization.confidence < payload.config.min_localization_confidence {
         Some("low_localization_confidence".to_string())
@@ -392,10 +384,8 @@ async fn run_srp_io(result: SrpComputeMathResult) {
     {
         let mut st = payload.state.write().await;
         st.last_processed_ns = Some(payload.now_ns);
-        let real_localization = localization.resolved_algorithm == "srp_phat"
-            || localization
-                .resolved_algorithm
-                .starts_with("srp_phat_degraded")
+        let real_localization = localization.resolved_algorithm == SRP_PHAT_ALGORITHM
+            || localization.degradation().is_some()
             || localization.attempted_algorithm == HEIGHT_CONSTRAINED_ALGORITHM;
         if real_localization && !payload.repeats_published_event_solve() {
             st.total_tdoa_results += 1;

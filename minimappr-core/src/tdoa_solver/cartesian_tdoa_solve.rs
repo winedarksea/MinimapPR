@@ -72,8 +72,10 @@ pub enum CartesianRefinementEngine {
     LevenbergMarquardt,
 }
 
-/// Inputs to [`solve_cartesian_tdoa`]; build with [`Self::with_defaults`].
+/// Inputs to [`solve_cartesian_tdoa`]. `#[non_exhaustive]`: build with
+/// [`Self::with_defaults`], then assign the optional fields you need.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct CartesianTdoaSolveRequest {
     /// Sensor id to position (metres, ENU).
     pub sensor_positions: SensorPositions,

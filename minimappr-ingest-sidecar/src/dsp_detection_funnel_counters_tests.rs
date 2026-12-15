@@ -6,7 +6,6 @@ use super::*;
 
 const VOCABULARY_JSON: &str =
     include_str!("../../tests/fixtures/detection_funnel_reason_vocabulary.json");
-const CORE_SRP_PHAT_SOURCE: &str = include_str!("../../minimappr-core/src/srp_phat.rs");
 
 fn rust_strings_in(section: &str) -> Vec<String> {
     let vocabulary: serde_json::Value = serde_json::from_str(VOCABULARY_JSON).unwrap();
@@ -83,15 +82,10 @@ fn enum_discriminants_index_their_all_arrays() {
 
 #[test]
 fn every_degraded_string_the_core_solver_emits_has_its_own_reason() {
-    let mut degraded_strings: Vec<&str> = CORE_SRP_PHAT_SOURCE
-        .split('"')
-        .filter(|literal| literal.starts_with("srp_phat_degraded_"))
-        .collect();
-    degraded_strings.sort();
-    degraded_strings.dedup();
-    assert!(degraded_strings.contains(&"srp_phat_degraded_low_energy"));
-    for degraded in degraded_strings {
+    for degradation in SrpPhatDegradation::ALL {
+        let degraded = degradation.as_str();
         let reason = LocalizationDropReason::of_solve_outcome(degraded, 0.0, 0.0).unwrap();
+        assert_eq!(reason, LocalizationDropReason::from(degradation));
         assert_eq!(reason.as_str(), degraded, "no funnel reason for {degraded}");
     }
 }

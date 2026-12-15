@@ -11,6 +11,7 @@
 
 use nalgebra::DMatrix;
 
+use super::config::OnsetClusteringConfig;
 use super::numeric::{arange, geomspace};
 use super::srp_grid::{dot, Point3};
 use crate::tdoa_solver::robust_linear_algebra::sorted_singular_value_decomposition;
@@ -119,6 +120,24 @@ pub struct GroundPriorSettings {
     pub planar_layout_max_flatness_ratio: f64,
 }
 
+impl GroundPriorSettings {
+    pub fn from_config(config: &OnsetClusteringConfig) -> Self {
+        Self {
+            enabled: config.ground_prior_enabled,
+            node_height_above_ground_m: config.node_height_above_ground_m,
+            source_max_height_above_ground_m: config.source_max_height_above_ground_m,
+            planar_layout_max_flatness_ratio: config.planar_layout_max_flatness_ratio,
+        }
+    }
+}
+
+impl Default for GroundPriorSettings {
+    /// The [`OnsetClusteringConfig::default`] values.
+    fn default() -> Self {
+        Self::from_config(&OnsetClusteringConfig::default())
+    }
+}
+
 pub fn build_node_plane_ground_prior(
     node_centroids_m: &[Point3],
     settings: &GroundPriorSettings,
@@ -178,6 +197,25 @@ pub struct NodeShellSettings {
     pub ring_count: usize,
     pub azimuth_step_deg: f64,
     pub elevation_step_deg: f64,
+}
+
+impl NodeShellSettings {
+    pub fn from_config(config: &OnsetClusteringConfig) -> Self {
+        Self {
+            min_range_m: config.srp_node_grid_min_range_m,
+            max_range_m: config.srp_node_grid_max_range_m,
+            ring_count: config.srp_node_grid_ring_count,
+            azimuth_step_deg: config.srp_node_grid_azimuth_step_deg,
+            elevation_step_deg: config.srp_node_grid_elevation_step_deg,
+        }
+    }
+}
+
+impl Default for NodeShellSettings {
+    /// The [`OnsetClusteringConfig::default`] values.
+    fn default() -> Self {
+        Self::from_config(&OnsetClusteringConfig::default())
+    }
 }
 
 /// Polar shells around every node: the layout-centred grid samples a source

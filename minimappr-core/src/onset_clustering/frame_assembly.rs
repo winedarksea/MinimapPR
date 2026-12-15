@@ -159,13 +159,7 @@ pub(super) fn frame_peaks(
         .values()
         .map(|frame| frame.strength)
         .fold(f64::NEG_INFINITY, f64::max);
-    let picking = PeakPickingSettings {
-        max_peaks: config.srp_peaks_per_frame,
-        min_relative_height: config.srp_peak_min_relative_height,
-        suppression_radius_m: config.cluster_radius_m,
-        suppression_range_fraction: config.cluster_range_fraction,
-        suppression_angle_deg: config.cluster_angle_deg,
-    };
+    let picking = PeakPickingSettings::from_config(config);
     let mut peaks = Vec::new();
     for frame in frames.values_mut() {
         frame.weight = frame.strength / max_strength;

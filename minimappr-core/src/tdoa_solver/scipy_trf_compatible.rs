@@ -54,6 +54,14 @@ pub struct TrfSettings {
     pub max_function_evaluations: usize,
 }
 
+impl Default for TrfSettings {
+    /// SciPy's first pass as the reference solver runs it
+    /// ([`SCIPY_PRIMARY_TRF_SETTINGS`](super::cartesian_tdoa_solve::SCIPY_PRIMARY_TRF_SETTINGS)).
+    fn default() -> Self {
+        super::cartesian_tdoa_solve::SCIPY_PRIMARY_TRF_SETTINGS
+    }
+}
+
 /// soft_l1 with `f_scale = 1`: returns `(Σ ρ₀ / 2, ρ₁, ρ₂)`.
 pub(crate) fn soft_l1(residuals: &DVector<f64>) -> (f64, DVector<f64>, DVector<f64>) {
     let mut half_cost = 0.0;

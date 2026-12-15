@@ -121,10 +121,9 @@ fn main() {
         }
     }
     let windows = render_point_source(&mic_positions_m, SOURCE_M);
-    let config = SrpPhatConfig {
-        interp_factor: 4,
-        ..SrpPhatConfig::default()
-    };
+    // `SrpPhatConfig` is `#[non_exhaustive]`: start from the default.
+    let mut config = SrpPhatConfig::default();
+    config.interp_factor = 4;
 
     // 1. One bearing per array. Each array is solved in its own body frame
     //    (offsets only), so the steering direction is relative to its centre.
