@@ -3,414 +3,719 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MinimapPR — Realtime Environmental Awareness</title>
-<meta name="description" content="Self-hosted real-time acoustic localization, classification, and common operating picture. Single node or a synced array. Install with one command.">
+<title>MinimapPR: a live map of what's making noise, and where</title>
+<meta name="description" content="MinimapPR listens through one microphone array or several, locates each sound, names it, and tracks it on a live map in your browser. Self-hosted and open source. Install with one command.">
+<meta name="theme-color" content="#0a0d12">
+<link rel="canonical" href="https://minimappr.com/">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<style>
-  :root {
-    color-scheme: dark;
-    --primary: #9ecaff;
-    --primary-strong: #4E7CFF;
-    --on-primary: #003260;
-    --primary-container: #16345c;
-    --surface: #0f1319;
-    --surface-dim: #0a0d12;
-    --surface-container: #161b22;
-    --surface-container-high: #1e242d;
-    --surface-container-highest: #262d38;
-    --on-surface: #e2e5ea;
-    --on-surface-variant: #a8adb7;
-    --outline: #30363d;
-    --ok: #22c55e;
-    --warn: #ff9030;
-    --danger: #ffb4ab;
-    --radius: 14px;
-    --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; }
-  body {
-    background: var(--surface);
-    color: var(--on-surface);
-    font-family: var(--sans);
-    line-height: 1.5;
-    -webkit-font-smoothing: antialiased;
-  }
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    background:
-      radial-gradient(circle at 18% 12%, rgba(78,124,255,0.14), transparent 45%),
-      radial-gradient(circle at 82% 78%, rgba(34,197,94,0.10), transparent 45%),
-      var(--surface-dim);
-  }
-  a { color: var(--primary); }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
-  code, pre, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-
-  header.topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 18px 24px;
-    max-width: 1080px;
-    margin: 0 auto;
-  }
-  nav.toplinks { display: flex; gap: 20px; font-size: 0.92rem; }
-  nav.toplinks a { color: var(--on-surface-variant); text-decoration: none; }
-  nav.toplinks a:hover { color: var(--on-surface); }
-  @media (max-width: 560px) {
-    header.topbar { flex-direction: column; gap: 12px; }
-    nav.toplinks { gap: 14px; font-size: 0.85rem; }
-  }
-
-  .hero {
-    position: relative;
-    padding: 64px 24px 48px;
-    text-align: center;
-    overflow: hidden;
-  }
-  .radar-scope {
-    position: absolute;
-    top: 50%; left: 50%;
-    width: 900px; height: 900px;
-    transform: translate(-50%, -50%);
-    border-radius: 50%;
-    border: 1px solid rgba(158,202,255,0.06);
-    background:
-      repeating-radial-gradient(circle, rgba(158,202,255,0.05) 0, rgba(158,202,255,0.05) 1px, transparent 1px, transparent 120px);
-    z-index: -1;
-    pointer-events: none;
-  }
-  .hero h1 {
-    font-size: clamp(1.8rem, 4.4vw, 3rem);
-    line-height: 1.15;
-    margin: 0 auto 16px;
-    max-width: 760px;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-  }
-  .hero h1 span { color: var(--primary); }
-  .hero p.sub {
-    max-width: 640px;
-    margin: 0 auto 32px;
-    color: var(--on-surface-variant);
-    font-size: 1.05rem;
-  }
-  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; }
-  .install-copy {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    background: var(--surface-container);
-    border: 1px solid var(--outline);
-    border-radius: 10px;
-    padding: 10px 14px;
-    font-family: var(--mono);
-    font-size: 0.88rem;
-    color: var(--on-surface);
-  }
-  .install-copy button {
-    background: var(--primary-container);
-    color: var(--primary);
-    border: none;
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 0.78rem;
-    font-family: var(--sans);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .install-copy button:hover { filter: brightness(1.15); }
-  .btn-secondary {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 11px 18px;
-    border-radius: 10px;
-    border: 1px solid var(--outline);
-    color: var(--on-surface);
-    text-decoration: none;
-    font-size: 0.92rem;
-    font-weight: 600;
-  }
-  .btn-secondary:hover { background: var(--surface-container-high); }
-
-  section { padding: 56px 24px; }
-  section.alt { background: rgba(255,255,255,0.012); border-top: 1px solid var(--outline); border-bottom: 1px solid var(--outline); }
-  h2.section-title {
-    font-size: 1.5rem;
-    margin: 0 0 8px;
-    text-align: center;
-  }
-  p.section-sub {
-    text-align: center;
-    color: var(--on-surface-variant);
-    max-width: 620px;
-    margin: 0 auto 36px;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 18px;
-    max-width: 1080px;
-    margin: 0 auto;
-  }
-  .card {
-    background: var(--surface-container);
-    border: 1px solid var(--outline);
-    border-radius: var(--radius);
-    padding: 20px;
-  }
-  .card .icon {
-    width: 36px; height: 36px;
-    border-radius: 8px;
-    display: flex; align-items: center; justify-content: center;
-    background: var(--primary-container);
-    color: var(--primary);
-    margin-bottom: 12px;
-    font-size: 1.1rem;
-  }
-  .card h3 { margin: 0 0 6px; font-size: 1.02rem; }
-  .card p { margin: 0; color: var(--on-surface-variant); font-size: 0.92rem; }
-  .grid.secondary .card { background: var(--surface-container-high); }
-
-  .install-section .tabs {
-    display: flex;
-    gap: 8px;
-    justify-content: center;
-    margin-bottom: 18px;
-  }
-  .install-section .tab {
-    padding: 8px 16px;
-    border-radius: 8px;
-    border: 1px solid var(--outline);
-    background: var(--surface-container);
-    color: var(--on-surface-variant);
-    font-size: 0.86rem;
-    cursor: pointer;
-  }
-  .install-section .tab.active { color: var(--on-surface); border-color: var(--primary-strong); background: var(--primary-container); }
-  .install-block {
-    max-width: 720px;
-    margin: 0 auto;
-    background: var(--surface-container);
-    border: 1px solid var(--outline);
-    border-radius: var(--radius);
-    padding: 18px 20px;
-  }
-  .install-block pre {
-    margin: 0;
-    padding: 12px 14px;
-    background: var(--surface-container-highest);
-    border-radius: 8px;
-    overflow-x: auto;
-    font-size: 0.86rem;
-  }
-  .install-block[hidden] { display: none; }
-  .install-notes { margin-top: 16px; font-size: 0.88rem; color: var(--on-surface-variant); }
-  .install-notes code { background: var(--surface-container-highest); padding: 1px 6px; border-radius: 4px; }
-
-  .hw-card {
-    max-width: 720px;
-    margin: 0 auto;
-    background: var(--surface-container);
-    border: 1px dashed var(--outline);
-    border-radius: var(--radius);
-    padding: 22px;
-    text-align: center;
-    color: var(--on-surface-variant);
-  }
-  .hw-card h3 { color: var(--on-surface); margin: 0 0 8px; }
-  .hw-card .badge {
-    display: inline-block;
-    font-size: 0.72rem;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--warn);
-    border: 1px solid var(--warn);
-    border-radius: 20px;
-    padding: 2px 10px;
-    margin-bottom: 12px;
-  }
-
-  footer {
-    padding: 32px 24px 48px;
-    text-align: center;
-    color: var(--on-surface-variant);
-    font-size: 0.86rem;
-  }
-  footer .footlinks { display: flex; gap: 18px; justify-content: center; margin-bottom: 10px; flex-wrap: wrap; }
-  footer .footlinks a { color: var(--on-surface-variant); text-decoration: none; }
-  footer .footlinks a:hover { color: var(--primary); }
-
-  @media (prefers-color-scheme: light) {
-    :root {
-      color-scheme: dark;
-    }
-  }
-</style>
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://minimappr.com/">
+<meta property="og:title" content="MinimapPR: a live map of what's making noise, and where">
+<meta property="og:description" content="Self-hosted sound localization, classification and tracking on a live map. One microphone array or several. Open source.">
+<meta property="og:image" content="https://minimappr.com/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="/assets/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/landing.css">
 </head>
 <body>
 
+<a class="skip-link" href="#main">Skip to content</a>
+
 <header class="topbar">
-  <img src="/logo.svg" alt="MinimapPR" width="170" height="34">
-  <nav class="toplinks">
-    <a href="#features">Features</a>
-    <a href="#install">Install</a>
-    <a href="#hardware">Hardware</a>
-    <a href="https://github.com/winedarksea/MinimapPR">GitHub</a>
-  </nav>
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="MinimapPR home">
+      <!-- Inlined (not /logo.svg) so the wordmark stays light on this always-dark page,
+           whatever the visitor's system colour scheme is. -->
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" role="img" aria-label="MinimapPR">
+        <defs>
+          <linearGradient id="brand-sweep" x1="0" y1="0" x2="0.35" y2="1">
+            <stop stop-color="#22c55e" stop-opacity="0"/>
+            <stop offset="1" stop-color="#22c55e" stop-opacity=".26"/>
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="32" r="32" fill="#0d1117"/>
+        <path fill="url(#brand-sweep)" d="M32 32V4A28 28 0 0 1 57.38 43.83Z"/>
+        <g fill="none" stroke="#248656">
+          <path d="M32 4V60M4 32H60" opacity=".55"/>
+          <circle cx="32" cy="32" r="10" stroke-width="1.5"/>
+          <circle cx="32" cy="32" r="19" stroke-width="1.5"/>
+          <circle cx="32" cy="32" r="28" stroke-width="2"/>
+        </g>
+        <path d="M32 32L57.38 43.83" stroke="#34d477" stroke-width="1.75"/>
+        <circle cx="32" cy="32" r="3.25" fill="#64f298"/>
+        <circle cx="48" cy="22" r="3.5" fill="#2ada73"/>
+        <circle cx="19" cy="47.5" r="3" fill="#f59e0b"/>
+        <g fill="#edf2f7" transform="translate(76 47) scale(.048 -.048)">
+          <path d="M0 0V690H163L363 265L562 690H725V0H589V454L419 91H305L136 454V0Z"/>
+          <path d="M854 615V744H990V615ZM857 0V527H987V0Z"/>
+          <path d="M1107 0V527H1398Q1558 527 1558 366V0H1428V376Q1428 414 1390 414H1237V0Z"/>
+          <path d="M1673 615V744H1809V615ZM1676 0V527H1806V0Z"/>
+          <path d="M1926 0V527H2527Q2687 527 2687 366V0H2557V376Q2557 414 2519 414H2372V0H2241V414H2056V0Z"/>
+          <path d="M2941 0Q2780 0 2780 158Q2780 316 2941 316H3085V376Q3085 414 3047 414H2835V484L2892 527H3055Q3215 527 3215 366V0ZM2910 150Q2910 113 2947 113H3085V216H2947Q2910 216 2910 178Z"/>
+          <path d="M3333 -200V527H3624Q3784 527 3784 366V160Q3784 0 3624 0H3463V-200ZM3463 113H3616Q3654 113 3654 150V376Q3654 414 3616 414H3463Z"/>
+          <g fill="#49df8a">
+            <path d="M3926 0V690H4260Q4427 690 4427 524V390Q4427 225 4260 225H4062V0ZM4062 347H4256Q4291 347 4291 383V532Q4291 568 4256 568H4062Z"/>
+            <path d="M4540 0V690H4874Q5041 690 5041 524V410Q5041 285 4945 255L5061 29L5045 0H4929L4804 245H4676V0ZM4676 367H4870Q4905 367 4905 403V532Q4905 568 4870 568H4676Z"/>
+          </g>
+        </g>
+      </svg>
+    </a>
+    <nav class="toplinks" aria-label="Primary">
+      <a class="nav-optional" href="#uses">Uses</a>
+      <a class="nav-optional" href="#how">How it works</a>
+      <a class="nav-optional" href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a class="nav-optional" href="#hardware">Hardware</a>
+      <a class="nav-cta" href="https://github.com/winedarksea/MinimapPR">GitHub</a>
+    </nav>
+  </div>
 </header>
 
+<main id="main">
+
 <section class="hero">
-  <div class="radar-scope" aria-hidden="true"></div>
-  <div class="wrap">
-    <h1>Realtime environmental awareness: <span>distributed sound localization</span> + classification + common operating picture.</h1>
-    <p class="sub">Self-hosted. Point a mic array (or several, PPS/GPS-synced) at the world and get a live map of what's making noise, where it is, and whether you should care.</p>
-    <div class="cta-row">
-      <div class="install-copy">
-        <code id="install-oneliner">curl -LsSf https://minimappr.com/install.sh | sh</code>
-        <button type="button" onclick="copyInstall()" id="copy-btn">Copy</button>
+  <div class="wrap hero-grid">
+    <div>
+      <span class="eyebrow"><span class="live-dot" aria-hidden="true"></span>Self-hosted &middot; open source</span>
+      <h1>A live map of what's making noise, <em>and where.</em></h1>
+      <p class="lede">MinimapPR listens through one microphone array or several, works out where each sound came from, names it, and tracks it on a map in your browser. Everything runs on your own hardware.</p>
+
+      <div class="hero-install">
+        <div class="hero-install-head">
+          <span>Install with one command</span>
+          <div class="os-switch" role="group" aria-label="Operating system">
+            <button type="button" data-os="unix" aria-pressed="true">macOS / Linux</button>
+            <button type="button" data-os="windows" aria-pressed="false">Windows</button>
+          </div>
+        </div>
+        <div class="command" data-os-command>
+          <code id="hero-install-command">curl -LsSf https://minimappr.com/install.sh | sh</code>
+          <button type="button" class="copy-button" data-copy="hero-install-command">Copy</button>
+        </div>
+        <div class="hero-links">
+          <a href="#install">Try it without hardware &darr;</a>
+          <a href="https://github.com/winedarksea/MinimapPR">View the source on GitHub</a>
+        </div>
       </div>
-      <a class="btn-secondary" href="https://github.com/winedarksea/MinimapPR">
-        View on GitHub
-      </a>
+
+      <p class="hero-promise">No cloud service, no account, no telemetry. Your audio stays on your network.</p>
+    </div>
+
+    <figure>
+      <div class="scene" role="img" aria-label="Illustration of the MinimapPR map: three listening nodes, a tracked Barred Owl and a tracked coyote each drawn with an uncertainty ellipse, and a bearing wedge toward speech.">
+        <svg viewBox="0 0 500 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <defs>
+            <pattern id="scene-grid" width="25" height="25" patternUnits="userSpaceOnUse">
+              <path d="M25 0H0V25" fill="none" stroke="#9ecaff" stroke-opacity=".05"/>
+            </pattern>
+            <linearGradient id="scene-wedge" gradientUnits="userSpaceOnUse" x1="345" y1="305" x2="470" y2="325">
+              <stop stop-color="#9fcbff" stop-opacity=".42"/>
+              <stop offset="1" stop-color="#9fcbff" stop-opacity=".03"/>
+            </linearGradient>
+          </defs>
+
+          <!-- muted terrain: woodland, pond, lane -->
+          <path d="M-10 78C50 52 120 86 185 52S300 20 372-10H-10Z" fill="#7edc8f" fill-opacity=".055"/>
+          <path d="M372 410C392 356 446 346 510 318V410Z" fill="#9ecaff" fill-opacity=".07"/>
+          <path d="M-10 352C88 318 170 348 262 300S420 214 510 204" fill="none" stroke="#fff" stroke-opacity=".055" stroke-width="8" stroke-linecap="round"/>
+          <rect width="500" height="400" fill="url(#scene-grid)"/>
+
+          <!-- range rings around the array node -->
+          <g fill="none" stroke="#9ecaff" stroke-opacity=".1">
+            <circle cx="215" cy="240" r="70"/>
+            <circle cx="215" cy="240" r="140"/>
+            <circle cx="215" cy="240" r="210"/>
+          </g>
+
+          <!-- node baselines and bearings to the owl -->
+          <path d="M215 240L345 305L105 315Z" fill="none" stroke="#9fcbff" stroke-opacity=".3" stroke-dasharray="3 5"/>
+          <g stroke="#7edc8f" stroke-opacity=".2" stroke-dasharray="2 6">
+            <path d="M215 240L335 120"/>
+            <path d="M345 305L335 120"/>
+            <path d="M105 315L335 120"/>
+          </g>
+
+          <!-- bearing-only wedge toward speech -->
+          <path d="M345 305L470 288A128 128 0 0 1 462 356Z" fill="url(#scene-wedge)" stroke="#9fcbff" stroke-opacity=".35"/>
+
+          <!-- owl track -->
+          <g>
+            <circle class="ripple" cx="335" cy="120" r="44" fill="none" stroke="#7edc8f" stroke-width="1.5"/>
+            <circle class="ripple late" cx="335" cy="120" r="44" fill="none" stroke="#7edc8f" stroke-width="1.5"/>
+            <ellipse cx="335" cy="120" rx="34" ry="17" transform="rotate(-24 335 120)" fill="#7edc8f" fill-opacity=".13" stroke="#7edc8f" stroke-opacity=".75"/>
+            <g fill="#7edc8f">
+              <circle cx="394" cy="160" r="2" opacity=".22"/>
+              <circle cx="379" cy="149" r="2" opacity=".36"/>
+              <circle cx="364" cy="138" r="2" opacity=".52"/>
+              <circle cx="350" cy="129" r="2" opacity=".72"/>
+            </g>
+            <path d="M335 120L312 105" stroke="#7edc8f" stroke-width="1.5"/>
+            <circle cx="335" cy="120" r="5.5" fill="#7edc8f" stroke="#0b0f15" stroke-width="2"/>
+          </g>
+
+          <!-- coyote track (alerting) -->
+          <g>
+            <circle class="ripple" cx="100" cy="165" r="50" fill="none" stroke="#ffbf4a" stroke-width="1.5"/>
+            <ellipse cx="100" cy="165" rx="40" ry="22" transform="rotate(18 100 165)" fill="#ffbf4a" fill-opacity=".12" stroke="#ffbf4a" stroke-opacity=".8"/>
+            <g fill="#ffbf4a">
+              <circle cx="52" cy="212" r="2" opacity=".22"/>
+              <circle cx="63" cy="200" r="2" opacity=".36"/>
+              <circle cx="75" cy="188" r="2" opacity=".52"/>
+              <circle cx="87" cy="177" r="2" opacity=".72"/>
+            </g>
+            <path d="M100 165L120 147" stroke="#ffbf4a" stroke-width="1.5"/>
+            <circle cx="100" cy="165" r="5.5" fill="#ffbf4a" stroke="#0b0f15" stroke-width="2"/>
+          </g>
+
+          <!-- nodes -->
+          <g fill="#0b0f15" stroke="#9fcbff" stroke-width="2">
+            <rect x="207" y="232" width="16" height="16" rx="2.5" transform="rotate(45 215 240)"/>
+            <rect x="338" y="298" width="14" height="14" rx="2.5" transform="rotate(45 345 305)"/>
+            <rect x="98" y="308" width="14" height="14" rx="2.5" transform="rotate(45 105 315)"/>
+          </g>
+          <g fill="#9fcbff">
+            <circle cx="215" cy="240" r="3"/>
+            <circle cx="345" cy="305" r="2.5"/>
+            <circle cx="105" cy="315" r="2.5"/>
+          </g>
+          <g class="node-name" text-anchor="middle">
+            <text x="215" y="268">tetra-01</text>
+            <text x="345" y="331">point-02</text>
+            <text x="105" y="341">point-03</text>
+          </g>
+        </svg>
+
+        <div class="scene-hud" aria-hidden="true">
+          <span class="chip is-ok"><i></i>Live</span>
+          <span class="chip">3 nodes &middot; 3 tracks</span>
+        </div>
+        <span class="chip is-ok" style="left:50%; top:13%;" aria-hidden="true"><i></i>Barred Owl <b>87%</b></span>
+        <span class="chip is-warn" style="left:5%; top:23%;" aria-hidden="true"><i></i>Coyote <b>alert</b></span>
+        <span class="chip is-info" style="right:4%; top:60%;" aria-hidden="true"><i></i>Speech <b>bearing</b></span>
+      </div>
+      <p class="scene-caption">Illustration.</p>
+    </figure>
+  </div>
+</section>
+
+<section id="uses" class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Uses</span>
+      <h2>Anywhere "what was that, and where?" is the question</h2>
+    </div>
+    <div class="use-cases">
+      <article class="use-case" style="--accent: var(--ok);">
+        <h3>Birds and wildlife</h3>
+        <p>BirdNET names the species. MinimapPR places each call on the map as a tracked animal, so you see where the owl is as well as that there is one. Review the day and export an eBird-shaped checklist.</p>
+        <ul><li>Species ID</li><li>Located calls</li><li>Daily activity</li></ul>
+      </article>
+      <article class="use-case" style="--accent: var(--warn);">
+        <h3>Property and perimeter</h3>
+        <p>Rules for coyotes, gunshots, drones, perimeter intrusion and a spoken "help me" ship enabled. Draw zones to quiet the expected sounds and alert on the rest, and let a PTZ camera turn to look.</p>
+        <ul><li>Alert rules</li><li>Zones</li><li>Camera slew</li></ul>
+      </article>
+      <article class="use-case" style="--accent: var(--info);">
+        <h3>Recording and research</h3>
+        <p>Export a scene as ambisonic or IAMF spatial audio and listen back to it in space. Confirm or reject detections, promote confirmed clips to training data, and replay captures as a regression test.</p>
+        <ul><li>Spatial audio</li><li>Review loop</li><li>Replay</li></ul>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">How it works</span>
+      <h2>From microphone to map</h2>
+      <p>The same pipeline runs for a single array on a desk and for a field of synced nodes.</p>
+    </div>
+    <ol class="steps">
+      <li>
+        <h3>Listen</h3>
+        <p>Nodes stream timestamped audio to your server over Wi-Fi. One four-microphone array is enough to start.</p>
+      </li>
+      <li>
+        <h3>Locate</h3>
+        <p>Arrival-time differences between microphones place the sound. One array localizes on its own; GPS/PPS-synced nodes localize together.</p>
+      </li>
+      <li>
+        <h3>Identify</h3>
+        <p>The located sound is classified: BirdNET for bird species, YAMNet for 521 everyday sounds, speech-to-text for words.</p>
+      </li>
+      <li>
+        <h3>Track</h3>
+        <p>Detections join into tracks over time. Each one is drawn with its uncertainty instead of as a falsely precise dot.</p>
+      </li>
+      <li>
+        <h3>Act</h3>
+        <p>Rules you write turn tracks into alerts, Home Assistant state, or a camera that swings round to look.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section id="app" class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">The app</span>
+      <h2>One browser tab is the whole interface</h2>
+    </div>
+
+    <div class="showcase">
+      <div class="showcase-text">
+        <h3>Map, tracks, detections and alerts together</h3>
+        <p>The map fills the screen. Nodes, tracks, the live detection feed, alerts, zones and speech transcripts dock around it, and selecting any of them highlights it on the map.</p>
+        <p>Start <code>minimappr</code> and open <code>127.0.0.1:8080</code>; this is the layout you get.</p>
+      </div>
+      <figure>
+        <div class="window">
+          <div class="window-bar"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span>127.0.0.1:8080/cop</span></div>
+          <div class="app-illustration">
+            <svg viewBox="0 0 1200 720" role="img" aria-labelledby="cop-illustration-title">
+              <title id="cop-illustration-title">Illustration of the MinimapPR map view: a nodes panel on the left, a dark map with three tracked sounds, a zone and a camera's field of view in the middle, and tracks and alerts panels on the right.</title>
+              <defs>
+                <pattern id="cop-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                  <path d="M40 0H0V40" fill="none" stroke="#9ecaff" stroke-opacity=".045"/>
+                </pattern>
+                <linearGradient id="cop-speech-wedge" gradientUnits="userSpaceOnUse" x1="760" y1="520" x2="900" y2="600">
+                  <stop stop-color="#9fcbff" stop-opacity=".4"/>
+                  <stop offset="1" stop-color="#9fcbff" stop-opacity=".03"/>
+                </linearGradient>
+                <linearGradient id="cop-camera-fov" gradientUnits="userSpaceOnUse" x1="380" y1="650" x2="520" y2="520">
+                  <stop stop-color="#f0883e" stop-opacity=".32"/>
+                  <stop offset="1" stop-color="#f0883e" stop-opacity=".04"/>
+                </linearGradient>
+              </defs>
+
+              <!-- map -->
+              <rect width="1200" height="720" fill="#0d1117"/>
+              <path d="M300 44C380 120 430 90 520 150S690 140 760 44Z" fill="#7edc8f" fill-opacity=".05"/>
+              <path d="M300 300C340 260 400 250 450 290S470 380 410 390 300 360 300 300Z" fill="#7edc8f" fill-opacity=".04"/>
+              <path d="M790 720C800 650 850 620 910 600V720Z" fill="#9ecaff" fill-opacity=".07"/>
+              <path d="M300 470C420 430 520 470 640 400S820 300 910 250" fill="none" stroke="#fff" stroke-opacity=".05" stroke-width="10" stroke-linecap="round"/>
+              <rect y="44" width="1200" height="676" fill="url(#cop-grid)"/>
+              <g fill="none" stroke="#9ecaff" stroke-opacity=".09">
+                <circle cx="600" cy="420" r="110"/>
+                <circle cx="600" cy="420" r="220"/>
+              </g>
+
+              <!-- zone -->
+              <path d="M462 470L590 452L622 560L540 618L452 590Z" fill="#ffbf4a" fill-opacity=".05" stroke="#ffbf4a" stroke-opacity=".6" stroke-dasharray="6 5"/>
+              <text class="ill-zone" x="468" y="608">BACK FIELD</text>
+
+              <!-- camera field of view, slewed onto the coyote -->
+              <path d="M380 650L543.1 552.5A190 190 0 0 0 489.3 494.6Z" fill="url(#cop-camera-fov)" stroke="#f0883e" stroke-opacity=".45"/>
+
+              <!-- bearing-only speech -->
+              <path d="M760 520L901 571.3A150 150 0 0 0 874.9 616.4Z" fill="url(#cop-speech-wedge)" stroke="#9fcbff" stroke-opacity=".35"/>
+
+              <!-- node baselines -->
+              <path d="M600 420L760 520L450 560Z" fill="none" stroke="#9fcbff" stroke-opacity=".25" stroke-dasharray="3 6"/>
+
+              <!-- coasting cardinal -->
+              <ellipse cx="400" cy="250" rx="34" ry="22" fill="#a8adb7" fill-opacity=".05" stroke="#a8adb7" stroke-opacity=".55" stroke-dasharray="4 4"/>
+              <circle cx="400" cy="250" r="5" fill="#a8adb7" stroke="#0d1117" stroke-width="2"/>
+
+              <!-- owl -->
+              <circle class="ripple" cx="720" cy="230" r="48" fill="none" stroke="#7edc8f" stroke-width="1.5"/>
+              <ellipse cx="720" cy="230" rx="38" ry="18" transform="rotate(-22 720 230)" fill="#7edc8f" fill-opacity=".12" stroke="#7edc8f" stroke-opacity=".75"/>
+              <g fill="#7edc8f"><circle cx="782" cy="268" r="2.2" opacity=".25"/><circle cx="766" cy="258" r="2.2" opacity=".4"/><circle cx="750" cy="248" r="2.2" opacity=".55"/><circle cx="735" cy="239" r="2.2" opacity=".75"/></g>
+              <path d="M720 230L694 214" stroke="#7edc8f" stroke-width="1.6"/>
+              <circle cx="720" cy="230" r="6" fill="#7edc8f" stroke="#0d1117" stroke-width="2"/>
+
+              <!-- coyote, alerting inside the zone -->
+              <circle class="ripple" cx="530" cy="525" r="52" fill="none" stroke="#ffbf4a" stroke-width="1.5"/>
+              <ellipse cx="530" cy="525" rx="34" ry="20" transform="rotate(16 530 525)" fill="#ffbf4a" fill-opacity=".12" stroke="#ffbf4a" stroke-opacity=".8"/>
+              <g fill="#ffbf4a"><circle cx="478" cy="566" r="2.2" opacity=".25"/><circle cx="491" cy="555" r="2.2" opacity=".4"/><circle cx="504" cy="545" r="2.2" opacity=".55"/><circle cx="517" cy="535" r="2.2" opacity=".75"/></g>
+              <path d="M530 525L551 508" stroke="#ffbf4a" stroke-width="1.6"/>
+              <circle cx="530" cy="525" r="6" fill="#ffbf4a" stroke="#0d1117" stroke-width="2"/>
+
+              <!-- nodes and camera -->
+              <g fill="#0d1117" stroke="#9fcbff" stroke-width="2">
+                <rect x="591" y="411" width="18" height="18" rx="3" transform="rotate(45 600 420)"/>
+                <rect x="752" y="512" width="16" height="16" rx="3" transform="rotate(45 760 520)"/>
+                <rect x="442" y="552" width="16" height="16" rx="3" transform="rotate(45 450 560)"/>
+              </g>
+              <g fill="#9fcbff"><circle cx="600" cy="420" r="3.2"/><circle cx="760" cy="520" r="2.6"/><circle cx="450" cy="560" r="2.6"/></g>
+              <rect x="370" y="642" width="20" height="16" rx="4" fill="#0d1117" stroke="#f0883e" stroke-width="2"/>
+              <circle cx="380" cy="650" r="3" fill="#f0883e"/>
+              <g class="ill-mono ill-muted" text-anchor="middle">
+                <text x="600" y="452">tetra-01</text>
+                <text x="760" y="550">point-02</text>
+                <text x="450" y="590">point-03</text>
+                <text x="380" y="676">ptz-01</text>
+              </g>
+
+              <!-- map labels -->
+              <g class="ill-chip">
+                <rect x="644" y="160" width="132" height="26" rx="6"/>
+                <circle cx="658" cy="173" r="4" fill="#7edc8f"/>
+                <text x="668" y="177.5">Barred Owl <tspan class="ill-mono ill-muted" dx="4">87%</tspan></text>
+              </g>
+              <g class="ill-chip ill-chip-warn">
+                <rect x="560" y="572" width="110" height="26" rx="6"/>
+                <circle cx="574" cy="585" r="4" fill="#ffbf4a"/>
+                <text x="584" y="589.5">Coyote <tspan class="ill-mono ill-muted" dx="4">74%</tspan></text>
+              </g>
+              <g class="ill-chip ill-chip-dim">
+                <rect x="330" y="196" width="140" height="26" rx="6"/>
+                <circle cx="344" cy="209" r="4" fill="#a8adb7"/>
+                <text x="354" y="213.5">N. Cardinal <tspan class="ill-mono ill-muted" dx="4">coast</tspan></text>
+              </g>
+              <g class="ill-chip">
+                <rect x="770" y="630" width="120" height="26" rx="6"/>
+                <circle cx="784" cy="643" r="4" fill="#9fcbff"/>
+                <text x="794" y="647.5">Speech <tspan class="ill-mono ill-muted" dx="4">bearing</tspan></text>
+              </g>
+
+              <!-- app bar -->
+              <rect width="1200" height="44" fill="#161b22"/>
+              <path d="M0 44.5H1200" stroke="#30363d"/>
+              <circle cx="24" cy="22" r="10" fill="#0d1117" stroke="#248656" stroke-width="1.5"/>
+              <circle cx="24" cy="22" r="5" fill="none" stroke="#248656"/>
+              <circle cx="24" cy="22" r="2" fill="#64f298"/>
+              <text class="ill-strong" x="42" y="27">Minimap<tspan fill="#49df8a">PR</tspan></text>
+              <rect x="146" y="10" width="62" height="24" rx="12" fill="#222832"/>
+              <g class="ill-nav">
+                <text x="164" y="26.5" fill="#e2e5ea">COP</text>
+                <text x="228" y="26.5">Analysis</text>
+                <text x="306" y="26.5">Audio</text>
+                <text x="368" y="26.5">Settings</text>
+              </g>
+              <rect x="1032" y="12" width="58" height="20" rx="10" fill="#00531f"/>
+              <circle cx="1046" cy="22" r="3.5" fill="#7edc8f"/>
+              <text class="ill-badge" x="1055" y="26" fill="#a0f2b0">LIVE</text>
+              <text class="ill-mono" x="1104" y="26.5" fill="#e2e5ea">05:42:17</text>
+
+              <!-- nodes panel -->
+              <g class="ill-panel">
+                <rect x="12" y="56" width="268" height="250" rx="10"/>
+              </g>
+              <text class="ill-heading" x="28" y="83">NODES</text>
+              <circle cx="260" cy="79" r="9" fill="#134783"/><text class="ill-count" x="260" y="83" text-anchor="middle">3</text>
+              <path d="M12 98.5H280" stroke="#30363d"/>
+              <g class="ill-node-row">
+                <text class="ill-mono ill-strong-mono" x="28" y="126">tetra-01</text>
+                <rect x="206" y="112" width="58" height="18" rx="9" fill="#00531f"/><text class="ill-badge" x="235" y="125" text-anchor="middle" fill="#a0f2b0">ONLINE</text>
+                <text class="ill-small ill-muted" x="28" y="147">4 mics · GPS locked · 3D</text>
+                <path d="M28 166.5H264" stroke="#30363d"/>
+                <text class="ill-mono ill-strong-mono" x="28" y="194">point-02</text>
+                <rect x="206" y="180" width="58" height="18" rx="9" fill="#00531f"/><text class="ill-badge" x="235" y="193" text-anchor="middle" fill="#a0f2b0">ONLINE</text>
+                <text class="ill-small ill-muted" x="28" y="215">1 mic · GPS locked</text>
+                <path d="M28 234.5H264" stroke="#30363d"/>
+                <text class="ill-mono ill-strong-mono" x="28" y="262">point-03</text>
+                <rect x="206" y="248" width="58" height="18" rx="9" fill="#00531f"/><text class="ill-badge" x="235" y="261" text-anchor="middle" fill="#a0f2b0">ONLINE</text>
+                <text class="ill-small ill-muted" x="28" y="283">1 mic · GPS locked</text>
+              </g>
+
+              <!-- tracks panel -->
+              <g class="ill-panel">
+                <rect x="920" y="56" width="268" height="200" rx="10"/>
+              </g>
+              <text class="ill-heading" x="936" y="83">TRACKS</text>
+              <circle cx="1168" cy="79" r="9" fill="#134783"/><text class="ill-count" x="1168" y="83" text-anchor="middle">3</text>
+              <path d="M920 98.5H1188" stroke="#30363d"/>
+              <g>
+                <rect x="936" y="114" width="40" height="18" rx="5" fill="#00531f"/><text class="ill-badge" x="956" y="127" text-anchor="middle" fill="#a0f2b0">CFM</text>
+                <text class="ill-row" x="986" y="128">Barred Owl</text>
+                <text class="ill-mono ill-muted" x="1172" y="128" text-anchor="end">87%</text>
+                <rect x="936" y="160" width="40" height="18" rx="5" fill="#00531f"/><text class="ill-badge" x="956" y="173" text-anchor="middle" fill="#a0f2b0">CFM</text>
+                <text class="ill-row" x="986" y="174">Coyote</text>
+                <text class="ill-mono ill-muted" x="1172" y="174" text-anchor="end">74%</text>
+                <rect x="936" y="206" width="40" height="18" rx="5" fill="#5e3d00"/><text class="ill-badge" x="956" y="219" text-anchor="middle" fill="#ffdfa8">CST</text>
+                <text class="ill-row" x="986" y="220">Northern Cardinal</text>
+                <text class="ill-mono ill-muted" x="1172" y="220" text-anchor="end">68%</text>
+              </g>
+
+              <!-- alerts panel -->
+              <g class="ill-panel">
+                <rect x="920" y="268" width="268" height="168" rx="10"/>
+              </g>
+              <text class="ill-heading" x="936" y="295">ALERTS</text>
+              <circle cx="1168" cy="291" r="9" fill="#5e3d00"/><text class="ill-count" x="1168" y="295" text-anchor="middle" fill="#ffdfa8">1</text>
+              <path d="M920 310.5H1188" stroke="#30363d"/>
+              <rect x="936" y="324" width="236" height="96" rx="8" fill="#1a2029" stroke="#5e3d00"/>
+              <rect x="936" y="324" width="4" height="96" rx="2" fill="#ffbf4a"/>
+              <text class="ill-row ill-strong" x="952" y="348">Coyote in Back field</text>
+              <text class="ill-small ill-muted" x="952" y="368">coyote rule · 74% · 42 s ago</text>
+              <rect x="952" y="382" width="52" height="24" rx="6" fill="none" stroke="#555c68"/>
+              <text class="ill-small" x="978" y="398" text-anchor="middle" fill="#e2e5ea">Ack</text>
+              <rect x="1012" y="382" width="104" height="24" rx="6" fill="none" stroke="#555c68"/>
+              <text class="ill-small" x="1064" y="398" text-anchor="middle" fill="#e2e5ea">Slew camera</text>
+
+              <!-- collapsed panels -->
+              <g class="ill-panel">
+                <rect x="920" y="448" width="268" height="44" rx="10"/>
+                <rect x="920" y="504" width="268" height="44" rx="10"/>
+              </g>
+              <text class="ill-heading" x="936" y="475">DETECTIONS</text>
+              <circle cx="1168" cy="471" r="9" fill="#134783"/><text class="ill-count" x="1168" y="475" text-anchor="middle">24</text>
+              <text class="ill-heading" x="936" y="531">SPEECH</text>
+              <circle cx="1168" cy="527" r="9" fill="#134783"/><text class="ill-count" x="1168" y="531" text-anchor="middle">1</text>
+            </svg>
+          </div>
+        </div>
+        <figcaption>Illustration of the map view: the layout and symbols match the app, and the tracks, positions and alert are example data.</figcaption>
+      </figure>
+    </div>
+
+    <div class="showcase">
+      <div class="showcase-text">
+        <h3>See the pipeline you are actually running</h3>
+        <p>Settings &rarr; Pipeline draws the live processing graph, from each node through gates, localization, beamforming and classifiers to tracking and rules, with every stage's configuration attached.</p>
+        <p>Most settings are editable live in the UI, and rules hot-reload without a restart.</p>
+      </div>
+      <figure>
+        <div class="window">
+          <div class="window-bar"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span>127.0.0.1:8080/settings/pipeline</span></div>
+          <a href="/assets/pipeline.webp" aria-label="Open the pipeline view screenshot at full size">
+            <img src="/assets/pipeline.webp" width="1440" height="860" loading="lazy" decoding="async"
+                 alt="Screenshot of the Pipeline Flow view: a graph of processing stages in columns labelled Sources, Preprocess, Gates, Localization, Beamform, Classifiers, Tracking, and Rules and Alerts.">
+          </a>
+        </div>
+        <figcaption>Real screenshot of Settings &rarr; Pipeline, with the built-in simulator's two nodes connected.</figcaption>
+      </figure>
     </div>
   </div>
 </section>
 
 <section id="features">
-  <h2 class="section-title">Primary features</h2>
-  <p class="section-sub">One binary. A browser tab. Everything below runs locally on your hardware.</p>
-  <div class="grid">
-    <div class="card">
-      <div class="icon">◎</div>
-      <h3>Live common operating picture</h3>
-      <p>Full-bleed map, filtered live websocket feed, entity symbology, and uncertainty ellipses on every localized track.</p>
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Features</span>
+      <h2>What installs with it</h2>
+      <p>All of this is in the open-source package and runs locally.</p>
     </div>
-    <div class="card">
-      <div class="icon">▦</div>
-      <h3>Single node or synced array</h3>
-      <p>Run one node standalone, or scale to a PPS/GPS-synced array with cross-node SRP-PHAT fusion and multi-server federation.</p>
-    </div>
-    <div class="card">
-      <div class="icon">♪</div>
-      <h3>BirdNET species ID + localization</h3>
-      <p>Identify bird species by call and place them on the map — not just a classification, a located, tracked entity.</p>
-    </div>
-    <div class="card">
-      <div class="icon">✎</div>
-      <h3>Speech-to-text with keyword alerting</h3>
-      <p>Transcribe speech in range and fire alerts on matched keywords, with the triggering snippet attached as evidence.</p>
-    </div>
-    <div class="card">
-      <div class="icon">⚑</div>
-      <h3>Configurable classifier alerting</h3>
-      <p>Coyote detection ships as a default rule out-of-the-box; drones, gunshots, and anything else are supported via classifier labels plus your own rules.</p>
-    </div>
-    <div class="card">
-      <div class="icon">◉</div>
-      <h3>Ambisonics / IAMF spatial audio</h3>
-      <p>Offline studio render pipeline exports spatial recordings to IAMF/MP4 for post-hoc listening and review.</p>
+    <div class="features">
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>
+        <h3>A map that shows its uncertainty</h3>
+        <p>Uncertainty ellipses, velocity leaders, a coverage overlay, zone polygons, a sortable track table and a live detection feed.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M11 6.8 6 16.2M13 6.8l5 9.4M7 18h10"/></svg>
+        <h3>One node or a synced array</h3>
+        <p>Start with a single array. Add nodes for networked time-difference localization, cross-node beamforming and multi-server federation.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9M10 20a2.2 2.2 0 0 0 4 0"/></svg>
+        <h3>Alert rules you control</h3>
+        <p>Conditions on class, confidence, zone, time and environment. Coyote, gunshot, drone, intrusion and keyword rules are included to start from.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></svg>
+        <h3>Speech keywords</h3>
+        <p>Speech in range is transcribed on your machine. Matched keywords raise an alert with the triggering audio snippet attached.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5z"/><path d="M12 12v8M4 8.5l8 3.5 8-3.5" opacity=".6"/></svg>
+        <h3>Zones and exclusions</h3>
+        <p>Draw polygons to suppress expected sounds inside them, or to alert only on sounds from them. Each zone reports occupancy and sound level.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="m16 10.5 5-3v9l-5-3"/></svg>
+        <h3>Camera slew-to-track</h3>
+        <p>An ONVIF PTZ camera points itself at a located sound, so the picture follows the noise.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V20H4z"/><path d="M10 20v-5h4v5"/></svg>
+        <h3>Home Assistant</h3>
+        <p>Zone occupancy, sound level, detections and node health over MQTT with auto-discovery. New, and not yet tested against a live Home Assistant instance.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>
+        <h3>Spatial audio export</h3>
+        <p>Render a recorded scene offline to ambisonic or IAMF MP4 and go back to listen to it spatially.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h3l2.5-6 4 12 3-9 1.5 3H21"/></svg>
+        <h3>Built for patchy links</h3>
+        <p>Nodes buffer through network drops, localization degrades gracefully as nodes fall away, and retention tiers clean up old data automatically.</p>
+      </div>
     </div>
   </div>
 </section>
 
-<section class="alt">
-  <h2 class="section-title">Also included</h2>
-  <div class="grid secondary">
-    <div class="card">
-      <div class="icon">⌖</div>
-      <h3>PTZ camera integration</h3>
-      <p>ONVIF slew-to-track: point a PTZ camera at a localized sound event automatically.</p>
+<section id="install" class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Install</span>
+      <h2>Running in three commands, no hardware required</h2>
+      <p>The installer sets up <a href="https://docs.astral.sh/uv/">uv</a> and uses it to install MinimapPR, so there is no Python environment to manage.</p>
     </div>
-    <div class="card">
-      <div class="icon">▨</div>
-      <h3>BLE device localization</h3>
-      <p>RSSI multilateration to place Bluetooth devices on the same operating picture as audio tracks.</p>
+
+    <div class="install-grid">
+      <ol class="install-steps">
+        <li>
+          <div class="install-step-head">
+            <h3>Install</h3>
+            <div class="os-switch" role="group" aria-label="Operating system">
+              <button type="button" data-os="unix" aria-pressed="true">macOS / Linux</button>
+              <button type="button" data-os="windows" aria-pressed="false">Windows</button>
+            </div>
+          </div>
+          <div class="command" data-os-command>
+            <code id="install-command">curl -LsSf https://minimappr.com/install.sh | sh</code>
+            <button type="button" class="copy-button quiet" data-copy="install-command">Copy</button>
+          </div>
+          <p>It asks whether to add a desktop shortcut and whether to launch straight away.</p>
+        </li>
+        <li>
+          <div class="install-step-head"><h3>Run</h3></div>
+          <div class="command">
+            <code id="run-command">minimappr</code>
+            <button type="button" class="copy-button quiet" data-copy="run-command">Copy</button>
+          </div>
+          <p>Then open <code>http://127.0.0.1:8080</code>. That page is the entire UI.</p>
+        </li>
+        <li>
+          <div class="install-step-head"><h3>Try the simulator</h3></div>
+          <div class="command">
+            <code id="demo-command">minimappr-demo --server http://127.0.0.1:8080</code>
+            <button type="button" class="copy-button quiet" data-copy="demo-command">Copy</button>
+          </div>
+          <p>In a second terminal. Two simulated nodes appear on the map and start producing detections and tracks, so you can explore before building anything.</p>
+        </li>
+      </ol>
+
+      <aside class="install-aside" aria-label="Install options">
+        <h3>Options</h3>
+        <dl>
+          <div>
+            <dt>Smaller install</dt>
+            <dd><span>Skip the BirdNET, ONVIF and MQTT extras:</span><br>
+              <code data-os-text="base">curl -LsSf https://minimappr.com/install.sh | sh -s -- --base</code></dd>
+          </div>
+          <div>
+            <dt>With pip</dt>
+            <dd><code>pip install "minimappr[full]"</code><br><span>Python 3.11 to 3.13. TensorFlow is about a 500 MB download.</span></dd>
+          </div>
+          <div>
+            <dt>Uninstall</dt>
+            <dd><code>uv tool uninstall minimappr</code></dd>
+          </div>
+          <div>
+            <dt>Real nodes</dt>
+            <dd><span>Flashing and site setup are covered in the</span> <a href="https://github.com/winedarksea/MinimapPR#quick-start">README quick start</a>.</dd>
+          </div>
+        </dl>
+      </aside>
     </div>
-    <div class="card">
-      <div class="icon">≈</div>
-      <h3>Environmental sensing</h3>
-      <p>Per-node temperature/humidity sensing feeds live speed-of-sound correction for tighter localization.</p>
-    </div>
-  </div>
-</section>
-
-<section id="install" class="install-section">
-  <h2 class="section-title">Install</h2>
-  <p class="section-sub">Installs <a href="https://astral.sh/uv">uv</a>, then <code class="mono">uv tool install</code>'s MinimapPR. Cross-platform, no manual Python setup.</p>
-
-  <div class="tabs">
-    <button type="button" class="tab active" onclick="showTab('unix')" id="tab-unix">macOS / Linux</button>
-    <button type="button" class="tab" onclick="showTab('win')" id="tab-win">Windows</button>
-  </div>
-
-  <div class="install-block" id="block-unix">
-    <pre><code>curl -LsSf https://minimappr.com/install.sh | sh</code></pre>
-  </div>
-  <div class="install-block" id="block-win" hidden>
-    <pre><code>irm https://minimappr.com/install.ps1 | iex</code></pre>
-  </div>
-
-  <div class="install-notes">
-    The installer prompts to add a desktop shortcut and to launch MinimapPR now. Once running,
-    the UI is at <code>http://127.0.0.1:8080</code>. To install without the BirdNET/YAMNet/ONVIF
-    extras, pass <code>--base</code> to <code>install.sh</code>. Start it any time with
-    <code>minimappr</code>; uninstall with <code>uv tool uninstall minimappr</code>.
   </div>
 </section>
 
 <section id="hardware">
-  <h2 class="section-title">Nodes &amp; hardware</h2>
-  <div class="hw-card">
-    <span class="badge">Coming soon</span>
-    <h3>Sirith tetrahedral array</h3>
-    <p>
-      MinimapPR's reference node design is a 4-mic tetrahedral array (PPS-synced for
-      multi-node fusion). A full node build/setup tutorial is on the way — in the meantime,
-      see the
-      <a href="https://github.com/winedarksea/MinimapPR/blob/main/firmware/README.md">firmware README</a>
-      and
-      <a href="https://github.com/winedarksea/MinimapPR/blob/main/firmware/nodes/sirith_tetrahedral/include/node_config.h">node_config.h</a>
-      for node settings.
-    </p>
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Hardware</span>
+      <h2>Nodes to listen with</h2>
+      <p>The server runs on a laptop, a mini PC or a Raspberry Pi 5. Nodes are small microcontroller boards with microphones.</p>
+    </div>
+    <div class="hardware">
+      <article class="hw">
+        <span class="badge soon">Build guide coming soon</span>
+        <h3>Sirith tetrahedral array</h3>
+        <p>The reference node: four microphones on a 50 mm tetrahedron. One of these localizes in 3D on its own, and several synced by GPS/PPS localize together.</p>
+        <p>Until the build tutorial is out, see the <a href="https://github.com/winedarksea/MinimapPR/blob/main/firmware/README.md">firmware README</a> and <a href="https://github.com/winedarksea/MinimapPR/blob/main/firmware/nodes/sirith_tetrahedral/include/node_config.h">node_config.h</a>.</p>
+      </article>
+      <article class="hw">
+        <span class="badge works">Firmware available</span>
+        <h3>Point node</h3>
+        <p>A single-microphone, ESP32-style node. Spread several around a site with GPS/PPS timestamps and they localize as a network.</p>
+        <p>Reference firmware is in <a href="https://github.com/winedarksea/MinimapPR/tree/main/firmware/nodes/point_single_mic">firmware/nodes/point_single_mic</a>.</p>
+      </article>
+      <article class="hw upcoming">
+        <span class="badge">In development</span>
+        <h3>Phone field app</h3>
+        <p>An Android app that turns a few phones into a temporary listening mesh for locating birds in the field, with no fixed nodes to set up.</p>
+        <p>Not released yet.</p>
+      </article>
+    </div>
   </div>
 </section>
 
+</main>
+
 <footer>
-  <div class="footlinks">
-    <a href="https://github.com/winedarksea/MinimapPR">GitHub</a>
-    <a href="https://pypi.org/project/minimappr/">PyPI</a>
-    <a href="https://github.com/winedarksea/MinimapPR/blob/main/LICENSE">GPL-3.0</a>
+  <div class="wrap">
+    <div>MinimapPR (Minimap Probabilistic Reckoning). Self-hosted, open source, GPL-3.0.</div>
+    <nav class="footlinks" aria-label="Footer">
+      <a href="https://github.com/winedarksea/MinimapPR">GitHub</a>
+      <a href="https://github.com/winedarksea/MinimapPR#readme">Docs</a>
+      <a href="https://pypi.org/project/minimappr/">PyPI</a>
+      <a href="https://github.com/winedarksea/MinimapPR/blob/main/LICENSE">License</a>
+    </nav>
   </div>
-  <div>MinimapPR — self-hosted, open source.</div>
 </footer>
 
 <script>
-  function copyInstall() {
-    var text = document.getElementById('install-oneliner').textContent;
-    navigator.clipboard.writeText(text).then(function () {
-      var btn = document.getElementById('copy-btn');
-      var prev = btn.textContent;
-      btn.textContent = 'Copied';
-      setTimeout(function () { btn.textContent = prev; }, 1500);
+  (function () {
+    var COMMANDS_BY_OS = {
+      unix: {
+        install: 'curl -LsSf https://minimappr.com/install.sh | sh',
+        base: 'curl -LsSf https://minimappr.com/install.sh | sh -s -- --base'
+      },
+      windows: {
+        install: 'irm https://minimappr.com/install.ps1 | iex',
+        base: '$env:MINIMAPPR_INSTALL_BASE = "1"; irm https://minimappr.com/install.ps1 | iex'
+      }
+    };
+    var COPIED_LABEL_MILLISECONDS = 1500;
+
+    function selectOperatingSystem(os) {
+      var commands = COMMANDS_BY_OS[os];
+      document.getElementById('hero-install-command').textContent = commands.install;
+      document.getElementById('install-command').textContent = commands.install;
+      document.querySelectorAll('[data-os-text="base"]').forEach(function (element) {
+        element.textContent = commands.base;
+      });
+      document.querySelectorAll('[data-os-command]').forEach(function (element) {
+        element.classList.toggle('powershell', os === 'windows');
+      });
+      document.querySelectorAll('.os-switch button').forEach(function (button) {
+        button.setAttribute('aria-pressed', String(button.dataset.os === os));
+      });
+    }
+
+    document.querySelectorAll('.os-switch button').forEach(function (button) {
+      button.addEventListener('click', function () { selectOperatingSystem(button.dataset.os); });
     });
-  }
-  function showTab(which) {
-    var isUnix = which === 'unix';
-    document.getElementById('block-unix').hidden = !isUnix;
-    document.getElementById('block-win').hidden = isUnix;
-    document.getElementById('tab-unix').classList.toggle('active', isUnix);
-    document.getElementById('tab-win').classList.toggle('active', !isUnix);
-    document.getElementById('install-oneliner').textContent = isUnix
-      ? 'curl -LsSf https://minimappr.com/install.sh | sh'
-      : 'irm https://minimappr.com/install.ps1 | iex';
-  }
+
+    document.querySelectorAll('[data-copy]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var source = document.getElementById(button.dataset.copy);
+        var showCopied = function () {
+          button.textContent = 'Copied';
+          setTimeout(function () { button.textContent = 'Copy'; }, COPIED_LABEL_MILLISECONDS);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(source.textContent).then(showCopied, function () { selectText(source); });
+        } else {
+          selectText(source);
+        }
+      });
+    });
+
+    // Clipboard API is unavailable on insecure origins; selecting the command lets the visitor copy by hand.
+    function selectText(element) {
+      var range = document.createRange();
+      range.selectNodeContents(element);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+
+    if (/Win/i.test(navigator.userAgent)) selectOperatingSystem('windows');
+
+    // On phones the illustration scrolls sideways; open it on the map's centre, where the tracks are.
+    document.querySelectorAll('.app-illustration').forEach(function (scroller) {
+      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+    });
+  })();
 </script>
 
 </body>
