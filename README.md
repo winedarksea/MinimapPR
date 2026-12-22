@@ -17,7 +17,7 @@ mic array(s) ──▶ ingest ──▶ localize (TDOA/SRP-PHAT) ──▶ class
 ```
 
 > **Status:** beta (`0.3.0`). The core pipeline, UI, and integrations are implemented and tested;
-> interfaces still move between releases. See [TODO.md](TODO.md) for the full implementation status.
+> interfaces still move between releases. See [TODO.md](TODO.md) for open work and the roadmap.
 
 ---
 
@@ -479,7 +479,7 @@ must be registered in both `core/pipeline_graph.py` and `core/config_groups.py`.
 - [docs/distributed_localization_verification.md](docs/distributed_localization_verification.md) — multi-node accuracy
 - [docs/dev_recipes.md](docs/dev_recipes.md) — Rust-vs-Python ingest comparison, drone-head training commands
 - [BETA_SETUP.md](BETA_SETUP.md) — tested end-to-end deployment path
-- [TODO.md](TODO.md) — implementation status and roadmap
+- [TODO.md](TODO.md) — open work and roadmap
 
 ---
 
@@ -631,7 +631,7 @@ Groundwork is in place for:
 - richer COP layers (advanced zones, alerting policies, coverage planning)
 - multi-hypothesis tracking and JPDA association
 
-See [TODO.md](TODO.md) for per-item status.
+See [TODO.md](TODO.md) for the open items.
 
 ## License
 
