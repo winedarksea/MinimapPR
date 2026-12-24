@@ -51,10 +51,10 @@ def _resolve_label_category(
     operator-configured category if one exists, else BirdNET's own vocabulary
     category (``core/birdnet_label_categories.py``).
 
-    Why provenance wins (Field Mode S gate): the name heuristics are substring
-    matches, so "scarlet tanager" / "northern cardinal" ("car") read as vehicle
-    and "common firecrest" ("fire") as security, silently keeping those birds out
-    of every wildlife-scoped stage (perched tracker, species log-odds, entity
+    Why provenance wins (Field Mode S gate): the name heuristics do not know most
+    species ("scarlet tanager" is unknown to them, and was a vehicle, from "car",
+    while they matched substrings), which would silently keep those birds out of
+    every wildlife-scoped stage (perched tracker, species log-odds, entity
     reporting, rules). Learned label rows are not "configured": they persist past
     heuristic answers and would re-impose them on every start.
 

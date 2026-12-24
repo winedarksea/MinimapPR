@@ -38,6 +38,7 @@ from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.calibration.pipeline import CalibrationPipeline
 from minimappr.recording_render.pipeline import IamfPipeline
 from minimappr.recording_render.rerender_seam import register_recording_rerender_handler
+from minimappr.core.label_category_correction import correct_persisted_name_fallback_label_categories
 from minimappr.core.localization_dispatch import build_localizer_from_settings
 from minimappr.core.site_origin import load_or_resolve_site_origin
 from minimappr.core.cluster_registry import ClusterRegistry
@@ -52,6 +53,7 @@ from minimappr.storage.db import Storage
 
 
 logger = logging.getLogger(__name__)
+MAX_LOGGED_CORRECTED_LABEL_NAMES = 20
 
 
 def _apply_settings_site_origin_resolution(settings: Settings, resolved_site_origin) -> None:
@@ -532,6 +534,16 @@ async def _start_combined_runtime_background_tasks(
     task_handles = _CombinedRuntimeTaskHandles()
     _register_capture_rerender_handler(app)
     environment_provider.bootstrap(await storage.list_latest_environment_per_node(limit=1024))
+    # Before start(), which loads the labels table into the taxonomy.
+    corrected_label_names = await correct_persisted_name_fallback_label_categories(
+        storage, fusion_node.taxonomy_provider
+    )
+    if corrected_label_names:
+        logger.info(
+            "Re-filed %d labels the old substring name match put in the wrong category: %s",
+            len(corrected_label_names),
+            "; ".join(corrected_label_names[:MAX_LOGGED_CORRECTED_LABEL_NAMES]),
+        )
     await fusion_node.start()
     await federation.start()
 

@@ -1,8 +1,8 @@
 """Taxonomy categories implied by BirdNET's own vocabulary (v2.4 and V3).
 
-BirdNET labels are species names, and the substring name heuristics in
-``core/taxonomy.py`` misread them ("scarlet tanager" contains "car" -> vehicle,
-"common firecrest" contains "fire" -> security). Model provenance is the
+BirdNET labels are species names, which the name heuristics in
+``core/taxonomy.py`` mostly do not know ("scarlet tanager" -> unknown) and used
+to misread as substrings ("car" -> vehicle). Model provenance is the
 reliable signal: every BirdNET species label is wildlife. Each model also has a
 handful of non-species sound classes, which get an explicit category here
 rather than whatever a substring happens to match.

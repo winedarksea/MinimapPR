@@ -1433,6 +1433,9 @@ class Storage(
         external_label_id: str | None = None,
         created_ns: int,
     ) -> LabelId:
+        """Insert or re-file a label. Classifiers call this per detection, so a row an
+        operator reviewed keeps ``source='review'`` while its category stands: the
+        start-up label corrections must be able to tell it from a guess."""
         db = self._require_db()
         label_id = f"lbl-{_slugify(name)[:48]}"
         async with self._write_guard():
@@ -1446,7 +1449,10 @@ class Storage(
                 ON CONFLICT(name) DO UPDATE SET
                     category=excluded.category,
                     parent_label_id=COALESCE(excluded.parent_label_id, labels.parent_label_id),
-                    source=excluded.source,
+                    source=CASE
+                        WHEN labels.source = 'review' AND lower(excluded.category) = lower(labels.category) THEN labels.source
+                        ELSE excluded.source
+                    END,
                     external_taxonomy=COALESCE(excluded.external_taxonomy, labels.external_taxonomy),
                     external_label_id=COALESCE(excluded.external_label_id, labels.external_label_id)
                 """,
@@ -2690,6 +2696,20 @@ class Storage(
         db = self._require_db()
         rows = await (await db.execute("SELECT * FROM labels ORDER BY name ASC")).fetchall()
         return [dict(row) for row in rows]
+
+    async def list_reviewed_label_categories(self) -> set[tuple[str, str]]:
+        """Distinct (label, category) pairs operators gave in detection reviews. The category
+        is free text there, so it is lower-cased to compare with the labels table."""
+        db = self._require_db()
+        rows = await (
+            await db.execute(
+                """
+                SELECT DISTINCT review_label, lower(trim(review_label_category)) AS category FROM detections
+                WHERE review_label IS NOT NULL AND review_label_category IS NOT NULL
+                """
+            )
+        ).fetchall()
+        return {(row["review_label"], row["category"]) for row in rows}
 
     async def list_alerts(
         self,

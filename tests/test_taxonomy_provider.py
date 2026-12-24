@@ -123,9 +123,10 @@ def test_birdnet_species_with_vehicle_or_security_substrings_resolve_to_wildlife
     from minimappr.core.classification import _resolve_label_category
 
     provider = RuntimeTaxonomyProvider()
-    # "car" / "fire" substrings made these vehicle / security, keeping the birds
-    # out of the wildlife-scoped tracker, entity and rule stages.
-    assert provider.category_for_label("northern cardinal") == "vehicle"
+    # "car" / "fire" substrings once made these vehicle / security; the name alone
+    # still cannot say wildlife, which kept the birds out of the wildlife-scoped
+    # tracker, entity and rule stages.
+    assert provider.category_for_label("northern cardinal") == "unknown"
     for label, raw in (
         ("northern cardinal", "Cardinalis cardinalis_Northern Cardinal"),
         ("scarlet tanager", "Piranga olivacea_Scarlet Tanager"),

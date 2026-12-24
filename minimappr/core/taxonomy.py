@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from minimappr.core.aerial_track_category import AERIAL_LABEL_CATEGORY, is_aerial_label_name
+from minimappr.core.label_name_category_words import category_for_label_name_words
 from minimappr.interfaces import TaxonomyProvider
 
 _logger = logging.getLogger(__name__)
@@ -34,21 +35,10 @@ DEFAULT_CATEGORY_TO_IFF = {
 
 
 def _heuristic_category_for_name(label: str, *, aerial_category_enabled: bool = False) -> str:
-    value = label.strip().lower()
-    # Ahead of the vehicle tokens: "aircraft engine" is aerial, not a ground vehicle.
-    if aerial_category_enabled and is_aerial_label_name(value):
+    # Ahead of the vehicle words: "aircraft engine" is aerial, not a ground vehicle.
+    if aerial_category_enabled and is_aerial_label_name(label):
         return AERIAL_LABEL_CATEGORY
-    if any(token in value for token in ("bird", "wild", "animal", "canid", "feline", "dog", "cat", "hawk", "coyote")):
-        return "wildlife"
-    if any(token in value for token in ("speech", "voice", "shout", "scream", "human", "talk")):
-        return "human"
-    if any(token in value for token in ("engine", "machine", "car", "truck", "vehicle", "drone", "aircraft")):
-        return "vehicle"
-    # "siren" spelled out: the former "sir" prefix matched any label containing
-    # those three letters (e.g. a node named "sirith") and mislabelled it security.
-    if any(token in value for token in ("gun", "glass", "alarm", "fire", "explosion", "impulse", "siren")):
-        return "security"
-    return "unknown"
+    return category_for_label_name_words(label)
 
 
 class RuntimeTaxonomyProvider(TaxonomyProvider):
