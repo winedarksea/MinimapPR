@@ -34,6 +34,8 @@ class CalibrationNodePlacementRecord:
     # Written whenever the node row states an orientation (identity spelled
     # out), so "identity" and "never recorded" stay distinguishable.
     body_to_world_quaternion_wxyz: list[float] | None
+    # Operator placement (near_ground / elevated) the solves used; planar nodes only.
+    mount_height: str | None = None
 
     def manifest_fields(self) -> dict[str, Any]:
         return {
@@ -42,6 +44,7 @@ class CalibrationNodePlacementRecord:
             "position_source": self.position_source,
             "position_std_m": self.position_std_m,
             "body_to_world_quaternion_wxyz": self.body_to_world_quaternion_wxyz,
+            "mount_height": self.mount_height,
         }
 
 
@@ -87,6 +90,7 @@ def calibration_node_placement_record(
     )
     placement = snapshot.node_placements.get(node_id)
     quaternion = _row_quaternion(node_row)
+    mount_height = placement.mount_height if placement is not None else None
     if placement is not None and placement.position_m is not None:
         position_m = [float(axis) for axis in placement.position_m]
         return CalibrationNodePlacementRecord(
@@ -95,6 +99,7 @@ def calibration_node_placement_record(
             position_source=placement.placement_source,
             position_std_m=placement.position_std_m,
             body_to_world_quaternion_wxyz=quaternion,
+            mount_height=mount_height,
         )
     position_m, position_geo = _reported_position(node_row, coordinate_frame)
     position_source = (
@@ -108,4 +113,5 @@ def calibration_node_placement_record(
         position_source=position_source if position_m is not None else None,
         position_std_m=None,
         body_to_world_quaternion_wxyz=quaternion,
+        mount_height=mount_height,
     )

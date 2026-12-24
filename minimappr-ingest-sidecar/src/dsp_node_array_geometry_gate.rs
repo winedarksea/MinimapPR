@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::srp_phat::HalfSpace;
+use minimappr_core::localization_sensor_entry::NodeMountHeight;
 
 /// Largest mic array the spatial pipeline (SRP-PHAT / GCC-PHAT / render_mvdr)
 /// runs on. Sirith Planar (5 mics) fits; anything larger takes the omni fallback.
@@ -23,7 +24,7 @@ pub(crate) const LARGE_ARRAY_REASON_GEOMETRY_UNUSABLE: &str =
 pub(crate) struct ValidatedNodeArray {
     /// One body-frame offset per decoded channel, in channel order.
     pub(crate) body_offsets_m: Vec<[f32; 3]>,
-    /// Coplanar up/down declaration; only applied to single-node solves.
+    /// Coplanar array's world-up / world-down side; only applied to single-node solves.
     pub(crate) half_space: HalfSpace,
 }
 
@@ -46,17 +47,24 @@ pub(crate) fn validate_node_array_geometry(
     node: Option<&serde_json::Value>,
     channel_count: usize,
 ) -> NodeArrayGeometryVerdict {
-    validate_node_array_geometry_with_offsets(node, channel_count, None, HalfSpace::Upper)
+    validate_node_array_geometry_with_overrides(node, channel_count, NodeArrayOverrides::default(), HalfSpace::Upper)
 }
 
-/// As [`validate_node_array_geometry`], with `operator_offsets_m` (pushed
-/// `sensor_offsets_m`, already count-checked) standing in for the packet's
-/// offsets, so the gate judges the array the solve will use.
+/// What the operator's pushed placement says about a node's own array.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NodeArrayOverrides<'a> {
+    /// Body offsets that stand in for the packet's (already count-checked).
+    pub(crate) sensor_offsets_m: Option<&'a [[f64; 3]]>,
+    pub(crate) mount_height: Option<NodeMountHeight>,
+}
+
+/// As [`validate_node_array_geometry`], with the operator's `overrides`
+/// applied, so the gate judges the array the solve will use.
 /// `planar_half_space_default` is `localization_planar_half_space`.
-pub(crate) fn validate_node_array_geometry_with_offsets(
+pub(crate) fn validate_node_array_geometry_with_overrides(
     node: Option<&serde_json::Value>,
     channel_count: usize,
-    operator_offsets_m: Option<&[[f64; 3]]>,
+    overrides: NodeArrayOverrides<'_>,
     planar_half_space_default: HalfSpace,
 ) -> NodeArrayGeometryVerdict {
     if channel_count > MAX_SPATIAL_CHANNELS {
@@ -64,7 +72,7 @@ pub(crate) fn validate_node_array_geometry_with_offsets(
             reason: LARGE_ARRAY_REASON_EXCEEDS_MAX_CHANNELS,
         };
     }
-    let body_offsets_m = match operator_offsets_m {
+    let body_offsets_m = match overrides.sensor_offsets_m {
         Some(offsets_m) => offsets_m.iter().map(|offset| offset.map(|axis| axis as f32)).collect(),
         None => node_body_offsets_for_channel_count(node, channel_count),
     };
@@ -77,7 +85,7 @@ pub(crate) fn validate_node_array_geometry_with_offsets(
     match (usable, channel_count > TETRA_CHANNEL_COUNT) {
         (true, _) => NodeArrayGeometryVerdict::Usable(ValidatedNodeArray {
             body_offsets_m,
-            half_space: half_space_from_node(node, planar_half_space_default),
+            half_space: node_half_space(node, overrides.mount_height, planar_half_space_default),
         }),
         (false, true) => NodeArrayGeometryVerdict::LargeArrayOmniFallback {
             reason: LARGE_ARRAY_REASON_GEOMETRY_UNUSABLE,
@@ -121,22 +129,33 @@ fn node_body_offsets_for_channel_count(
     }
 }
 
-/// `node.half_space` ("upper" | "lower" | "none"); absent (firmware packets
-/// never send it) means `planar_half_space_default` for a `sirith_planar`
-/// node and no constraint otherwise, as Python's `core/planar_half_space.py`.
-fn half_space_from_node(
+/// Precedence, as Python's `core/planar_half_space.py`: the operator's placement
+/// (a `sirith_planar` node only), `node.half_space` ("upper" | "lower" | "none";
+/// firmware packets never send it), then `planar_half_space_default` for a
+/// `sirith_planar` node and no constraint for any other.
+fn node_half_space(
     node: Option<&serde_json::Value>,
+    mount_height: Option<NodeMountHeight>,
     planar_half_space_default: HalfSpace,
 ) -> HalfSpace {
     let Some(node) = node else {
         return HalfSpace::None;
     };
+    let is_planar_node =
+        node.get("node_type").and_then(serde_json::Value::as_str) == Some(SIRITH_PLANAR_NODE_TYPE);
+    if let Some(mount_height) = mount_height.filter(|_| is_planar_node) {
+        return match mount_height {
+            NodeMountHeight::NearGround => HalfSpace::Upper,
+            NodeMountHeight::Elevated => HalfSpace::Lower,
+        };
+    }
     if let Some(declared) = node.get("half_space").and_then(serde_json::Value::as_str) {
         return HalfSpace::from_wire_str(declared);
     }
-    match node.get("node_type").and_then(serde_json::Value::as_str) {
-        Some(SIRITH_PLANAR_NODE_TYPE) => planar_half_space_default,
-        _ => HalfSpace::None,
+    if is_planar_node {
+        planar_half_space_default
+    } else {
+        HalfSpace::None
     }
 }
 
@@ -223,7 +242,7 @@ mod tests {
             node
         };
         let half_space = |node: &serde_json::Value, default: HalfSpace| {
-            match validate_node_array_geometry_with_offsets(Some(node), 5, None, default) {
+            match validate_node_array_geometry_with_overrides(Some(node), 5, NodeArrayOverrides::default(), default) {
                 NodeArrayGeometryVerdict::Usable(array) => array.half_space,
                 other => panic!("planar node unusable: {other:?}"),
             }
@@ -233,9 +252,36 @@ mod tests {
         assert_eq!(half_space(&planar(Some("none")), HalfSpace::Lower), HalfSpace::None);
         assert_eq!(half_space(&planar(Some("lower")), HalfSpace::Upper), HalfSpace::Lower);
         let tetra = serde_json::json!({ "node_type": "sirith_tetra" });
-        match validate_node_array_geometry_with_offsets(Some(&tetra), 4, None, HalfSpace::Upper) {
+        match validate_node_array_geometry_with_overrides(Some(&tetra), 4, NodeArrayOverrides::default(), HalfSpace::Upper) {
             NodeArrayGeometryVerdict::Usable(array) => assert_eq!(array.half_space, HalfSpace::None),
             other => panic!("tetra unusable: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn operator_placement_wins_over_the_packet_and_the_default_on_planar_nodes_only() {
+        use NodeMountHeight::{Elevated, NearGround};
+        let half_space = |node_type: &str, declared: Option<&str>, mount_height, default| {
+            let mut node = serde_json::json!({
+                "node_type": node_type,
+                "sensor_offsets_m": SIRITH_PLANAR_MIC_OFFSETS_M,
+            });
+            if let Some(declared) = declared {
+                node["half_space"] = declared.into();
+            }
+            let overrides = NodeArrayOverrides { sensor_offsets_m: None, mount_height };
+            match validate_node_array_geometry_with_overrides(Some(&node), 5, overrides, default) {
+                NodeArrayGeometryVerdict::Usable(array) => array.half_space,
+                other => panic!("array unusable: {other:?}"),
+            }
+        };
+        for default in [HalfSpace::Upper, HalfSpace::Lower, HalfSpace::None] {
+            for declared in [None, Some("upper"), Some("lower"), Some("none")] {
+                assert_eq!(half_space("sirith_planar", declared, Some(NearGround), default), HalfSpace::Upper);
+                assert_eq!(half_space("sirith_planar", declared, Some(Elevated), default), HalfSpace::Lower);
+            }
+            assert_eq!(half_space("sirith_planar", None, None, default), default);
+            assert_eq!(half_space("array", None, Some(Elevated), default), HalfSpace::None);
         }
     }
 }

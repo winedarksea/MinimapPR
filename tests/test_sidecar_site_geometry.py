@@ -183,6 +183,17 @@ def test_orientation_override_alone_pushes_an_orientation_only_placement() -> No
     )
 
 
+def test_an_orientation_override_of_zero_is_sent_as_an_explicit_rotation() -> None:
+    # A sidecar that reads "no quaternion" as "no orientation" would keep the packet's,
+    # and refuse an entry holding nothing else.
+    snapshot = _snapshot([node_row("n", overrides={"orientation": {"yaw_deg": 0.0}}, orientation={})])
+    assert snapshot.to_push_body(1)["node_placements"]["n"] == {
+        "placement_source": PLACEMENT_SOURCE_OPERATOR_OVERRIDE,
+        "body_to_world_quaternion_wxyz": [1.0, 0.0, 0.0, 0.0],
+        "operator_orientation_override": True,
+    }
+
+
 def test_a_stationary_estimate_carries_the_orientation_override_instead() -> None:
     estimate_geo = FLAT_FRAME.local_to_geo((10.0, 20.0, 0.0))
     snapshot = _snapshot(

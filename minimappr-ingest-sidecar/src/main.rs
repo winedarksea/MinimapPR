@@ -741,6 +741,8 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .as_ref()
             .map_or(1.0, |coverage| coverage.pair_weight(ch_a, ch_b) as f32)
     };
+    // Optional: the coplanar up/down constraint ("upper" | "lower"); absent = none.
+    let half_space = srp_phat::HalfSpace::from_wire_str(value["half_space"].as_str().unwrap_or_default());
     // Compute-only wall time (excludes JSON parse/print) for the Python-vs-Rust
     // scorecard. `compute_repeats` (default 1) re-runs the solve so the
     // scorecard can time warm calls; the output is the last run's.
@@ -751,6 +753,7 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let compute_started = std::time::Instant::now();
         let mut solve_config = srp_phat::SrpPhatConfig::default();
         solve_config.band_policy = band_policy;
+        solve_config.half_space = half_space;
         evaluation = Some(srp_phat::estimate_tetrahedral_steering_with_solve_constraints(
             &windows,
             &active_channels,
@@ -813,6 +816,7 @@ fn run_srp_oracle() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "compute_seconds": compute_seconds,
         "compute_seconds_runs": compute_seconds_runs,
         "resolved_algorithm": evaluation.localization.resolved_algorithm,
+        "half_space_applied": evaluation.localization.half_space_applied,
     });
     println!("{}", serde_json::to_string(&output)?);
     Ok(())

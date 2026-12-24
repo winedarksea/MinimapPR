@@ -181,6 +181,7 @@ pub fn height_constrained_localization(
                 residual_rms_seconds: f32::INFINITY,
                 sound_speed_mps,
                 dominant_frequency_hz: None,
+                half_space_applied: false,
             }
         }
         _ => SrpPhatLocalization::without_fix(

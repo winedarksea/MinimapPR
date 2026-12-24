@@ -14,9 +14,8 @@
 use std::sync::Arc;
 
 use minimappr_core::localization_sensor_entry::{
-    CoordinateFrameKind, CoordinateProjection, GeodeticOrigin, NodePlacementSource,
-    SensorPositionSource,
-    SiteGeometryPush, SiteGeometryPushAcknowledgement, SolveCoordinateFrame, SolveExclusionReason,
+    CoordinateFrameKind, CoordinateProjection, GeodeticOrigin, NodePlacement, NodePlacementSource,
+    SensorPositionSource, SiteGeometryPush, SiteGeometryPushAcknowledgement, SolveCoordinateFrame, SolveExclusionReason,
 };
 use minimappr_core::node_temperature_override::{
     solve_temperature_override_c, NODE_OVERRIDE_TEMPERATURE_MAX_C, NODE_OVERRIDE_TEMPERATURE_MIN_C,
@@ -283,8 +282,7 @@ impl SiteGeometryState {
         if let SiteGeometryFrame::Pushed { push, .. } = &self.frame {
             if let Some(placement) = push.node_placements.get(node_id) {
                 let orientation = pushed_orientation_without_baked_heading(
-                    placement.body_to_world_quaternion_wxyz,
-                    placement.operator_orientation_override,
+                    placement,
                     operator_offsets_apply,
                     reported_fix,
                     &policy,
@@ -391,8 +389,7 @@ pub fn effective_reported_fix(
 /// replace the baked ones, so with them nothing is undone (Python
 /// `effective_node_spec`).
 fn pushed_orientation_without_baked_heading(
-    pushed_orientation: Option<[f64; 4]>,
-    operator_orientation_override: bool,
+    placement: &NodePlacement,
     operator_sensor_offsets: bool,
     reported_fix: Option<&ReportedNodeFix>,
     policy: &ReportedPositionFixPolicy,
@@ -400,9 +397,10 @@ fn pushed_orientation_without_baked_heading(
     let baked_heading_deg = reported_fix
         .and_then(|fix| fix.position_fix_section.as_ref())
         .and_then(|section| section.baked_heading_deg);
+    let pushed_orientation = placement.pinned_body_to_world_quaternion_wxyz();
     match (pushed_orientation, baked_heading_deg) {
         (Some(orientation), Some(heading_deg))
-            if policy.enabled && operator_orientation_override && !operator_sensor_offsets =>
+            if policy.enabled && placement.operator_orientation_override && !operator_sensor_offsets =>
         {
             Some(compose_body_to_world_quaternions_wxyz(
                 orientation,
@@ -443,7 +441,20 @@ pub fn reported_node_fix_from_node_context(node: &serde_json::Value) -> Option<R
         }
         _ => SensorPositionSource::ReportedGps,
     };
-    let reported_body_to_world_quaternion_wxyz = node
+    Some(ReportedNodeFix {
+        lat_deg,
+        lon_deg,
+        alt_m,
+        position_source,
+        reported_accuracy_m: None,
+        reported_body_to_world_quaternion_wxyz: reported_body_to_world_quaternion_wxyz(node),
+        position_fix_section: position_fix_section_from_node_context(node),
+    })
+}
+
+/// `node.orientation` as a rotation; `None` when the packet states none.
+fn reported_body_to_world_quaternion_wxyz(node: &serde_json::Value) -> Option<[f64; 4]> {
+    node
         .get("orientation")
         .filter(|orientation| orientation.is_object())
         .map(|orientation| {
@@ -458,16 +469,7 @@ pub fn reported_node_fix_from_node_context(node: &serde_json::Value) -> Option<R
                 angle_deg("pitch_deg"),
                 angle_deg("roll_deg"),
             )
-        });
-    Some(ReportedNodeFix {
-        lat_deg,
-        lon_deg,
-        alt_m,
-        position_source,
-        reported_accuracy_m: None,
-        reported_body_to_world_quaternion_wxyz,
-        position_fix_section: position_fix_section_from_node_context(node),
-    })
+        })
 }
 
 #[cfg(test)]

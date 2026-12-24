@@ -52,6 +52,7 @@ fn push_with_placements(
                         operator_orientation_override: false,
                         sensor_offsets_m: None,
                         sensor_polarity: None,
+                        mount_height: None,
                     },
                 )
             })
@@ -317,6 +318,7 @@ fn orientation_only_placement_keeps_gps_position_and_pins_the_rotation() {
             operator_orientation_override: false,
             sensor_offsets_m: None,
             sensor_polarity: None,
+            mount_height: None,
         },
     );
     let mut state = SiteGeometryState::from_push(push).unwrap();

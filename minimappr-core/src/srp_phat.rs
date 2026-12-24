@@ -52,6 +52,10 @@ mod srp_phat_geometry_cache;
 mod srp_phat_near_field;
 #[path = "srp_phat_degradation.rs"]
 mod srp_phat_degradation;
+#[path = "srp_phat_half_space_plane.rs"]
+mod srp_phat_half_space_plane;
+pub use srp_phat_half_space_plane::WORLD_UP_DIRECTION;
+use srp_phat_half_space_plane::SolveHalfSpace;
 #[path = "srp_phat_minimum_channels.rs"]
 mod srp_phat_minimum_channels;
 pub use srp_phat_minimum_channels::{
@@ -84,9 +88,9 @@ const FAR_FIELD_RANGE_CONVERGENCE_TOLERANCE_M: f32 = 0.05;
 /// Coplanar-array up/down constraint. A planar array's TDOA geometry is
 /// mirror-symmetric across its own plane, so without an external constraint
 /// the near-field grid search wastes half its points (and the solver is
-/// ambiguous) on the side of the array nothing can physically occupy. Only
-/// the z-axis case (a horizontal array plane) is implemented; a pitched or
-/// rolled planar array would need its rotated normal, not the raw z-axis.
+/// ambiguous) on the side of the array nothing can physically occupy. `Upper` /
+/// `Lower` are world up / down whatever the mount's tilt; how that is applied to
+/// a tilted or vertical plane: `srp_phat_half_space_plane.rs`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HalfSpace {
     Upper,
@@ -210,6 +214,9 @@ pub struct SrpPhatConfig {
     /// Coplanar array up/down constraint; `HalfSpace::None` (default) leaves
     /// the search unconstrained.
     pub half_space: HalfSpace,
+    /// Up in the frame of the mic positions; differs from the default +z only
+    /// for a solve in the frame of a board that is not level.
+    pub half_space_up_direction: [f32; 3],
     /// Cross-clock pairs search this far past `baseline / c`
     /// (`pair_search_window`); applied only with `channel_clock_offsets`.
     pub cross_node_clock_search_margin: CrossNodeClockSearchMargin,
@@ -239,6 +246,7 @@ impl Default for SrpPhatConfig {
             range_prior_m: None,
             range_prior_std_m: None,
             half_space: HalfSpace::None,
+            half_space_up_direction: WORLD_UP_DIRECTION,
             cross_node_clock_search_margin: CrossNodeClockSearchMargin::default(),
             cone_radial_std_floor_m: crate::range_projection::CONE_RADIAL_STD_FLOOR_M as f32,
             search_height_above_mics_m: 0.0,
@@ -271,6 +279,10 @@ pub struct SrpPhatLocalization {
     /// resolution falls with wavelength).
     #[serde(default)]
     pub dominant_frequency_hz: Option<f32>,
+    /// The half-space ruled out the mirror image of `position_m` across a planar
+    /// array's own plane; false when both images fit it (or neither).
+    #[serde(default)]
+    pub half_space_applied: bool,
 }
 
 /// The localization plus the pair TDOAs it was fitted to.
@@ -301,6 +313,7 @@ impl SrpPhatLocalization {
             residual_rms_seconds: f32::INFINITY,
             sound_speed_mps,
             dominant_frequency_hz: None,
+            half_space_applied: false,
         }
     }
 
@@ -485,6 +498,14 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
     let admitted_pair_filter = constraints.admitted_pair_filter;
     let mut ordered_channels = active_channels.to_vec();
     ordered_channels.sort_unstable();
+    let requested_half_space = config.half_space;
+    let half_space = SolveHalfSpace::resolve(
+        &ordered_channels,
+        mic_positions_m,
+        requested_half_space,
+        config.half_space_up_direction,
+    );
+    let config = SrpPhatConfig { half_space: half_space.grid_clamp(), ..config };
 
     let pair_front_ends = ChannelPairFrontEnds::resolve(
         config.band_policy,
@@ -523,7 +544,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         &ordered_channels,
         mic_positions_m,
         constraints.array_index_by_channel,
-        config.half_space,
+        requested_half_space,
     );
     if ordered_channels.len() < minimum_channels {
         return SrpPhatEvaluation {
@@ -632,12 +653,21 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
         far_field_candidate,
         centroid(&ordered_channels, mic_positions_m),
     );
-    let Some(mut candidate) = selected_candidate else {
+    let Some(candidate) = selected_candidate else {
         return SrpPhatEvaluation {
             localization: degraded_localization(SrpPhatDegradation::EmptyGrid, sound_speed_mps),
             pair_tdoas,
         };
     };
+    let (mut candidate, half_space_applied) = half_space.fold(candidate);
+    // Three channels solve a planar array only because the half-space supplies
+    // the side; when it did not, they are as short as without one.
+    if !half_space_applied && ordered_channels.len() < GENERAL_ARRAY_MINIMUM_SOLVING_CHANNELS {
+        return SrpPhatEvaluation {
+            localization: degraded_localization(SrpPhatDegradation::PartialArray, sound_speed_mps),
+            pair_tdoas,
+        };
+    }
     if measured_tdoa.len() < POINT_DETERMINING_REFERENCE_TDOAS {
         candidate = underdetermined_bearing_candidate(
             candidate,
@@ -697,9 +727,9 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
     }
     // After observability, like the terms above. The mirror widens the error
     // along the reflection (the plane normal: height for a level layout, tilted
-    // with the plane). A half-space constraint (D7) already picks the side, so
-    // the twin it rules out is not added back.
-    let mirror_covariance_m2 = if config.half_space == HalfSpace::None {
+    // with the plane). A half-space constraint (D7) that picked the side ruled
+    // the twin out, so it is not added back.
+    let mirror_covariance_m2 = if !half_space_applied {
         srp_plane_mirror_covariance_m2(&SrpMirrorInputs {
             position_m: candidate.position_m,
             reference_channel,
@@ -730,6 +760,7 @@ pub fn estimate_tetrahedral_steering_with_geometry_cache(
             residual_rms_seconds: candidate.residual_rms_seconds,
             sound_speed_mps,
             dominant_frequency_hz: Some(reference_dominant_frequency_hz),
+            half_space_applied,
         },
         pair_tdoas,
     }

@@ -83,6 +83,7 @@ pub(super) fn solve_srp_phat(payload: &ComputePayload) -> SrpPhatEvaluation {
     srp_config.range_prior_m = range_prior_m;
     srp_config.range_prior_std_m = range_prior_std_m;
     srp_config.half_space = payload.sensor_layout.solve_half_space(solve_channels);
+    srp_config.half_space_up_direction = payload.sensor_layout.up_direction;
     srp_config.reference_channel_floor = solve_reference_channel_floor(payload, solve_channels);
     srp_config.cross_node_clock_search_margin = CrossNodeClockSearchMargin {
         clock_margin_sigma: payload.config.localization_solve.localization_cross_node_clock_margin_sigma,

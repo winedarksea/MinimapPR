@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from minimappr.core import gcc_phat_quality
+from minimappr.core.array_half_space_fold import half_space_fold
 from minimappr.core.gcc_phat_upsampling import upsampled_circular_correlation
 from minimappr.core.pair_search_window import CrossNodeClockSearchMargin, pair_search_max_tau_seconds
 from minimappr.core.localization_band_policy import (
@@ -410,6 +411,7 @@ class LocalizationEngine:
             sensor_ids=sensor_ids,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
         )
+        fold = half_space_fold([sensor_positions[sensor_id] for sensor_id in sensor_ids], half_space)
         try:
             solve = solve_cartesian_tdoa(
                 sensor_positions={sensor_id: sensor_positions[sensor_id] for sensor_id in sensor_ids},
@@ -430,46 +432,23 @@ class LocalizationEngine:
                 node_position_uncertainty=_node_position_uncertainty(
                     sensor_ids, sensor_node_ids, node_position_std_m
                 ),
-                # A half-space constraint (D7, below) picks the side: the twin it
-                # rules out must not widen the covariance as well.
-                plane_mirror_covariance_enabled=half_space not in ("upper", "lower"),
+                # The twin the fold below rules out must not widen the covariance as well.
+                plane_mirror_ruled_out=None if fold is None else fold.rules_out_one_image,
                 sensor_node_ids=sensor_node_ids,
                 cone_radial_std_floor_m=self.cone_radial_std_floor_m,
                 network_curvature_guard_enabled=self.network_curvature_guard_enabled,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc
-        if half_space in ("upper", "lower"):
-            from dataclasses import replace
-
-            from minimappr.spatial_audio.geometry import (
-                reflect_covariance_into_half_space,
-                reflect_position_into_half_space,
-            )
-
-            plane_z_m = float(
-                np.mean([sensor_positions[sensor_id][2] for sensor_id in sensor_ids])
-            )
-            reflected_position = reflect_position_into_half_space(
-                solve.position_m, plane_z_m, half_space
-            )
-            was_reflected = not np.allclose(reflected_position, solve.position_m)
-            if was_reflected:
-                solve = replace(
-                    solve,
-                    position_m=reflected_position,
-                    covariance_m2=reflect_covariance_into_half_space(
-                        solve.covariance_m2, was_reflected
-                    ),
-                )
+        half_space_applied = fold is not None and fold.rules_out_one_image(solve.position_m)
+        if fold is not None:
+            solve = fold.fold_solve(solve)
         result = localization_result_from_cartesian_solve(
             solve=solve,
             reference_sensor=reference_sensor,
             reference_tdoa_s=reference_tdoa_s,
         )
-        if half_space in ("upper", "lower"):
-            result = result.model_copy(update={"half_space_applied": True})
-        result = result.model_copy(update=polarity_check_update(pair_stats))
+        result = result.model_copy(update={"half_space_applied": half_space_applied, **polarity_check_update(pair_stats)})
         if sensor_node_ids is not None:
             result = result.model_copy(
                 update={

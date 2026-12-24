@@ -17,6 +17,8 @@ section 10. The snapshot is the solve geometry Rust uses ahead of raw packet GPS
   sent only when they cover every reported channel, the rule the Python
   registry applies (``node_override_application``), so both paths solve on
   the same array. A node without them gets the same wire entry as before.
+- the operator's ``mount_height`` of a planar node, on the same terms: on the
+  entry the node gets, or on one of its own;
 - ``node_temperature_overrides_c``: each node's operator air temperature
   (``NodeOverrides.temperature_c``), independent of placement, for the shared
   per-solve rule (``core/node_temperature_override.py``,
@@ -53,7 +55,11 @@ from minimappr.core.node_registry import (
     operator_override_position_m,
     operator_override_position_std_m,
 )
-from minimappr.core.sensor_world_position import body_to_world_quaternion_wxyz
+from minimappr.core.planar_half_space import applicable_mount_height
+from minimappr.core.sensor_world_position import (
+    IDENTITY_BODY_TO_WORLD_QUATERNION_WXYZ,
+    body_to_world_quaternion_wxyz,
+)
 from minimappr.models import GeoPoint, NodeOrientation, NodeOverrides
 
 logger = logging.getLogger(__name__)
@@ -82,24 +88,41 @@ class SiteNodePlacement:
     sensor_offsets_m: tuple[tuple[float, float, float], ...] | None = None
     # Per-channel +1 / -1 with at least one -1; None leaves the audio as sent.
     sensor_polarity: tuple[int, ...] | None = None
+    # Operator placement of a planar array (near_ground / elevated); None keeps
+    # the node's own half_space, else the site default.
+    mount_height: str | None = None
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {"placement_source": self.placement_source}
         if self.position_m is not None:
             wire["position_m"] = list(self.position_m)
             wire["position_std_m"] = self.position_std_m
-        # Key omitted means identity in the contract.
+        # Keys omitted mean no rotation pinned and not an override in the contract.
         if self.body_to_world_quaternion_wxyz is not None:
             wire["body_to_world_quaternion_wxyz"] = list(self.body_to_world_quaternion_wxyz)
-        # Key omitted means false in the contract.
         if self.operator_orientation_override:
             wire["operator_orientation_override"] = True
+            # An override of zero is a rotation too: sidecars that see only the flag
+            # keep the packet's orientation, or refuse the entry as empty.
+            wire.setdefault("body_to_world_quaternion_wxyz", list(IDENTITY_BODY_TO_WORLD_QUATERNION_WXYZ))
         # Keys omitted mean the packet's offsets and unflipped audio.
         if self.sensor_offsets_m is not None:
             wire["sensor_offsets_m"] = [list(offset) for offset in self.sensor_offsets_m]
         if self.sensor_polarity is not None:
             wire["sensor_polarity"] = list(self.sensor_polarity)
+        if self.mount_height is not None:
+            wire["mount_height"] = self.mount_height
+            if not self._has_content_older_sidecars_know():
+                # A sidecar built before mount_height refuses an entry it reads as
+                # empty, and at launch that refusal stops it. One +1 is a no-op.
+                wire["sensor_polarity"] = [1]
         return wire
+
+    def _has_content_older_sidecars_know(self) -> bool:
+        return any(
+            value is not None
+            for value in (self.position_m, self.body_to_world_quaternion_wxyz, self.sensor_offsets_m, self.sensor_polarity)
+        ) or self.operator_orientation_override
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +189,7 @@ class SiteGeometrySnapshot:
                 or placement.operator_orientation_override != previous_placement.operator_orientation_override
                 or placement.sensor_offsets_m != previous_placement.sensor_offsets_m
                 or placement.sensor_polarity != previous_placement.sensor_polarity
+                or placement.mount_height != previous_placement.mount_height
             ):
                 return True
             if placement.placement_source == PLACEMENT_SOURCE_OPERATOR_OVERRIDE or placement.position_m is None:
@@ -258,33 +282,50 @@ def _orientation_only_placement(node_row: Mapping[str, Any]) -> SiteNodePlacemen
     )
 
 
+def _applicable_channel_overrides(
+    node_id: object, overrides: NodeOverrides, reported_channel_count: int
+) -> dict[str, Any]:
+    """The offset and polarity overrides that cover every reported channel."""
+    for name, entered in (("sensor_offsets_m", overrides.sensor_offsets_m), ("sensor_polarity", overrides.sensor_polarity)):
+        if entered is not None and len(entered) != reported_channel_count:
+            logger.warning(
+                "Site geometry: not pushing %s override for node %s: %d entries for %d reported channels",
+                name,
+                node_id,
+                len(entered),
+                reported_channel_count,
+            )
+    offsets = applicable_sensor_offsets_override(overrides, reported_channel_count)
+    polarity = applicable_sensor_polarity_override(overrides, reported_channel_count)
+    applicable: dict[str, Any] = {}
+    if offsets is not None:
+        applicable["sensor_offsets_m"] = tuple(offsets)
+    if polarity is not None:
+        applicable["sensor_polarity"] = polarity
+    return applicable
+
+
 def _with_array_overrides(
     node_row: Mapping[str, Any], placement: SiteNodePlacement | None
 ) -> SiteNodePlacement | None:
-    """``placement`` carrying the node's applicable offset / polarity overrides.
+    """``placement`` carrying the node's applicable offset, polarity and mount-height overrides.
 
     A node with array overrides but no placement gets an entry of its own
     (no position, no rotation): Rust keeps its GPS and reported orientation.
     """
     overrides = _node_overrides(node_row)
     reported_offsets = node_row.get("reported_sensor_offsets_m")
-    if overrides is None or not isinstance(reported_offsets, list):
+    if overrides is None:
         return placement
-    reported_channel_count = len(reported_offsets)
-    offsets = applicable_sensor_offsets_override(overrides, reported_channel_count)
-    polarity = applicable_sensor_polarity_override(overrides, reported_channel_count)
-    for name, entered in (("sensor_offsets_m", overrides.sensor_offsets_m), ("sensor_polarity", overrides.sensor_polarity)):
-        if entered is not None and len(entered) != reported_channel_count:
-            logger.warning(
-                "Site geometry: not pushing %s override for node %s: %d entries for %d reported channels",
-                name,
-                node_row.get("id"),
-                len(entered),
-                reported_channel_count,
-            )
-    if offsets is None and polarity is None:
+    array_overrides: dict[str, Any] = {}
+    # Placement says nothing about channels, so it needs no reported count.
+    mount_height = applicable_mount_height(overrides, node_row.get("node_type"))
+    if mount_height is not None:
+        array_overrides["mount_height"] = mount_height
+    if isinstance(reported_offsets, list):
+        array_overrides.update(_applicable_channel_overrides(node_row.get("id"), overrides, len(reported_offsets)))
+    if not array_overrides:
         return placement
-    array_overrides = {"sensor_offsets_m": None if offsets is None else tuple(offsets), "sensor_polarity": polarity}
     if placement is None:
         return SiteNodePlacement(
             position_m=None,

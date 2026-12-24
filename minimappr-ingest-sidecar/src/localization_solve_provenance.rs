@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::{
     dsp_worker::{ComputePayload, NodeClockAssessments, PairTdoa, SolveSensorLayout},
     manifests::{DspManifest, LocalizationManifestPayload, PairTdoaDiagnostic},
-    srp_phat::{HalfSpace, SrpPhatLocalization},
+    srp_phat::SrpPhatLocalization,
 };
 
 /// A steering vector shorter than this carries no direction.
@@ -198,8 +198,7 @@ pub(crate) fn localization_manifest_payload(
         effective_band_hz,
         dominant_frequency_hz: localization.dominant_frequency_hz,
         received_level_dbfs,
-        half_space_applied: layout.solve_half_space(payload.pair_admission.solve_sensor_indices())
-            != HalfSpace::None,
+        half_space_applied: localization.half_space_applied,
         pair_tdoas,
         solve_provenance: Some(build_solve_provenance(
             layout,

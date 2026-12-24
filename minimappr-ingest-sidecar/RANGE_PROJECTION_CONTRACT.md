@@ -138,29 +138,57 @@ emitted position and mode.
 
 A coplanar array (e.g. the 5-mic Sirith Planar node) cannot resolve which side of
 its own plane a source sits on: the TDOA measurements are identical for a source and
-its mirror image reflected across the array plane. `NodeSpec.half_space`
-(`"upper"` | `"lower"` | `"none"`, default `"upper"` for planar nodes, `"none"`
-otherwise) disambiguates which side is physically valid, and both engines report
-whether the constraint was actually applied to this estimate via
-`half_space_applied`:
+its mirror image reflected across the array plane. A half-space (`"upper"` |
+`"lower"` | `"none"`) says which side is physically valid. The first of these that
+is set wins, in both engines (`core/planar_half_space.py`,
+`dsp_node_array_geometry_gate.rs`):
 
-- **Rust** (`minimappr-core/src/srp_phat.rs`): `SrpPhatConfig::half_space` clamps the near-field
-  grid's z-bound to the array's own mean-z plane in `grid_from_bounds` before the
-  search runs (`HalfSpace::Upper`/`Lower` restrict; `HalfSpace::None`, the tetra
-  default, is a no-op). `half_space_applied` on `LocalizationManifestPayload` is set
-  whenever `half_space != HalfSpace::None` for that manifest — it reflects
-  configuration, not whether the estimate actually landed off-plane.
-- **Python** (`core/localization.py::LocalizationEngine.localize`): the
-  unconstrained Cartesian solve is free to converge on either mirror image;
-  `spatial_audio/geometry.py::reflect_position_into_half_space` mirrors the
-  solved position (and `reflect_covariance_into_half_space` the covariance's
-  xz/yz cross terms) back across the array's mean-z plane when it lands on the
-  wrong side. `LocalizationResult.half_space_applied` is `True` whenever
-  `half_space` was `"upper"`/`"lower"` for the call (regardless of whether a
-  reflection was actually needed).
-- Only the z-axis case (a horizontal array plane) is implemented in both engines.
-  A pitched or rolled planar node needs the array's rotated normal, not the raw
-  z-axis — tracked as a follow-up (plan risk #5).
+1. the operator's Placement, `NodeOverrides.mount_height` (`near_ground` = `upper`,
+   `elevated` = `lower`), for a `sirith_planar` node only;
+2. `half_space` declared by the node (firmware packets never declare one);
+3. `localization_planar_half_space` (default `"upper"`), for a `sirith_planar` node only.
+
+Any other node has none, and it is used only when one node solves alone.
+
+**For operators:** set Placement on every elevated planar board. Without it the board
+follows the site default (`localization_planar_half_space`, `upper`), so sounds below
+an elevated board are reported above it. This now holds on Python direct ingest too,
+where a planar node without a declared side used to be solved unconstrained.
+
+`upper` / `lower` mean the source is above / below the **horizontal through the
+array**, whatever the board's yaw, tilt or roll; a board mounted upside down keeps
+`near_ground` = sound from above. Its orientation must still be entered, because
+flipping the board mirrors the azimuth. The array plane is taken from the solve's
+sensor positions. What the side does depends on where the solve and its mirror image
+across that plane lie:
+
+| Board and images | What is done | `half_space_applied` |
+|---|---|---|
+| Within 1.25° of level, or not a plane | One image is above, one below: Rust clamps the near-field grid at the mean mic height; Python reflects z | `true` |
+| Tilted, exactly one image on the kept side | That image (position, direction and covariance) is the result; no mirror covariance | `true` |
+| Tilted, both images on the kept side, or neither | The solve stands as an unconstrained one: the solver's own pick, with the mirror covariance | `false` |
+
+An image up to 2° past the horizontal counts as on the kept side. A 5 cm array's
+elevation is no better than that, and ruling out the wrong image is a confident error
+of up to 180°. The steeper the board, the fewer sources the side decides: a
+wall-mounted board's two images are equally high, so it never does.
+
+Both engines report through `half_space_applied` whether the side decided this
+estimate, not whether one was configured:
+
+- **Rust** (`minimappr-core/src/srp_phat.rs`): on a level board `SrpPhatConfig::half_space`
+  clamps the near-field grid's z-bound to the array's own mean-z plane in
+  `grid_from_bounds` before the search runs (`HalfSpace::None`, the tetra default, is a
+  no-op); on a tilted one `srp_phat_half_space_plane.rs` compares the two images after an
+  unclamped search. A node-local solve runs in the node's body frame, so the registry
+  passes it which way is up there (`half_space_up_direction`). Three active channels
+  solve a planar array only when the side decides; otherwise the solve degrades to
+  `srp_phat_degraded_partial_array`, as without a half-space.
+- **Python** (`core/localization.py::LocalizationEngine.localize`; the SRP, MUSIC and
+  ESPRIT localizers in `core/advanced_localization.py`): the unconstrained Cartesian
+  solve is free to converge on either mirror image; `core/array_half_space_fold.py`
+  then picks the image, and the solver leaves the mirror covariance out only when it did.
+- `tests/fixtures/half_space_fold_parity_cases.json` pins the two, horizon margin included.
 - Multi-node bearing fusion (`core/multi_node_bearing_fusion.py`) needs no
   separate half-space logic: `BearingObservation.direction` is derived from the
   already-corrected single-node position (`fusion_node.py`), so the elevation

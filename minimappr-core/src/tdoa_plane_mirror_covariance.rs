@@ -71,13 +71,13 @@ pub fn common_arrival_offsets<K: Ord>(
 }
 
 /// The sensors' principal axes, narrowest first, and the RMS spread (m) along each.
-struct LayoutAxes {
-    centroid_m: Vector3<f64>,
+pub(crate) struct LayoutAxes {
+    pub(crate) centroid_m: Vector3<f64>,
     rms_spread_m: [f64; 3],
-    axes: [Vector3<f64>; 3],
+    pub(crate) axes: [Vector3<f64>; 3],
 }
 
-fn layout_axes(sensor_positions_m: &[Vector3<f64>]) -> LayoutAxes {
+pub(crate) fn layout_axes(sensor_positions_m: &[Vector3<f64>]) -> LayoutAxes {
     let count = sensor_positions_m.len() as f64;
     let centroid_m = sensor_positions_m.iter().fold(Vector3::zeros(), |sum, sensor| sum + sensor) / count;
     let scatter = sensor_positions_m.iter().fold(Matrix3::zeros(), |sum, sensor| {

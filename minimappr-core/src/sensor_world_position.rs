@@ -8,6 +8,9 @@
 //! `[cos(psi/2), 0, 0, sin(psi/2)]`. The convention matches the reference
 //! Python implementation in the MinimapPR repository.
 
+/// Body axes aligned with the world's.
+pub const IDENTITY_BODY_TO_WORLD_QUATERNION_WXYZ: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
+
 /// World position of one sensor. `None` rotation is identity. The quaternion
 /// need not be exactly unit length (it is normalised), but must be finite and
 /// non-zero; pushes are validated for that before they reach a solve.

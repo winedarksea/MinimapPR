@@ -3,6 +3,7 @@
 //! before the live poll populates the shared `nodes` signal.
 
 use super::audio_pipeline::AudioPipelineSection;
+use super::placement::{placement_applies, PlacementField};
 use super::{capability_tone, patch_node};
 use crate::api::{arm_ptz_node, disarm_ptz_node};
 use crate::panels::ptz_view::PtzLiveView;
@@ -417,6 +418,10 @@ fn LocationSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
                     <button class="btn-sm" disabled=!position_pinned on:click=unpin_position>"Unpin"</button>
                 </div>
             </div>
+
+            {placement_applies(node.node_type.as_deref()).then(|| view! {
+                <PlacementField node_id=node.id.clone() overrides=node.overrides.clone() reload=reload />
+            })}
 
             <div class="node-field-block">
                 <div class="node-field-head">

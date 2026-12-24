@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::srp_phat::HalfSpace;
+use crate::srp_phat::{HalfSpace, WORLD_UP_DIRECTION};
 pub(crate) use minimappr_core::localization_sensor_entry::NodeLocalRoutingReason;
 use minimappr_core::localization_sensor_entry::{
     ExcludedSensor, SolveBufferScope, SolveCoordinateFrame, SolveExclusionReason, SolveSensorEntry,
@@ -33,6 +33,8 @@ pub(crate) struct SolveSensorLayout {
     /// The reporting node's rate; every active sensor runs at it.
     pub(crate) solve_sample_rate_hz: u32,
     half_space_by_node: BTreeMap<String, HalfSpace>,
+    /// Up in this layout's coordinate frame.
+    pub(crate) up_direction: [f32; 3],
 }
 
 /// Everything the registry knows when it snapshots one layout.
@@ -74,7 +76,13 @@ impl SolveSensorLayout {
             excluded_sensors,
             solve_sample_rate_hz: parts.solve_sample_rate_hz,
             half_space_by_node: parts.half_space_by_node,
+            up_direction: WORLD_UP_DIRECTION,
         }
+    }
+
+    pub(crate) fn with_up_direction(mut self, up_direction: [f32; 3]) -> Self {
+        self.up_direction = up_direction;
+        self
     }
 
     pub(crate) fn sensor_count(&self) -> usize {
@@ -118,7 +126,7 @@ impl SolveSensorLayout {
     }
 
     /// The coplanar up/down prior only holds when every active sensor is on
-    /// the node that declared it; a cross-node solve has no shared plane.
+    /// the node it is set for; a cross-node solve has no shared plane.
     pub(crate) fn solve_half_space(&self, active_sensor_indices: &[usize]) -> HalfSpace {
         let mut active_nodes = active_sensor_indices
             .iter()

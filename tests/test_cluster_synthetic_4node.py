@@ -96,11 +96,11 @@ async def test_4node_square_cluster_recovers_known_source() -> None:
     # mics are coplanar (z = 2.0), so z = 2 - h and z = 2 + h fit every TDOA
     # with bit-identical cost and the unconstrained solve picks a mirror by
     # floating-point tie-break (it flipped when the pair-quality weights
-    # changed). This checks the solver given the correct half-space for a
-    # ceiling mount ("lower"). Production takes NodeSpec.half_space, else
-    # (SIRITH_PLANAR) Settings.localization_planar_half_space, default
-    # "upper"; with "upper" this scene recovers z = 2.63 (0.93 m error), so
-    # a ceiling mount must set "lower".
+    # changed). This checks only the solver given a half-space, for a
+    # ceiling ("lower"; "upper" recovers z = 2.63, 0.93 m off). Production never
+    # gives this scene one: the four mics are four single-mic nodes, and a
+    # half-space (Placement, or localization_planar_half_space) applies only to
+    # one planar node solving alone.
     dispatcher = LocalizationDispatcher()
     result = dispatcher.localize(
         sensor_positions=sensor_positions,

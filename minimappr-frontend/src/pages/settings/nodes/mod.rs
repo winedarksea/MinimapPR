@@ -3,6 +3,7 @@
 
 mod audio_pipeline;
 mod detail;
+mod placement;
 mod wizard;
 
 pub use detail::NodeDetailView;

@@ -158,6 +158,7 @@ impl FixtureNode {
             operator_orientation_override: false,
             sensor_offsets_m: None,
             sensor_polarity: None,
+            mount_height: None,
         }
     }
 }

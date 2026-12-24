@@ -50,12 +50,13 @@ pub fn validate_site_geometry_push(push: &SiteGeometryPush) -> Result<(), SiteGe
                     "position_std_m without position_m has nothing to describe".to_string(),
                 ));
             }
-            None if placement.body_to_world_quaternion_wxyz.is_none()
+            None if placement.pinned_body_to_world_quaternion_wxyz().is_none()
                 && !array_overrides::has_array_overrides(placement) =>
             {
                 return Err(invalid(
                     "a placement needs position_m, body_to_world_quaternion_wxyz, \
-                     sensor_offsets_m or sensor_polarity"
+                     operator_orientation_override, \
+                     sensor_offsets_m, sensor_polarity or mount_height"
                         .to_string(),
                 ));
             }

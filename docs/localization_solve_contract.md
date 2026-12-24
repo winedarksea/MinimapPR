@@ -680,10 +680,11 @@ sidecar startup.
 | `node_placements.*.position_m` | `[x, y, z]`, optional | Node origin (the point its body offsets are measured from). Omitted = orientation-only placement (below). |
 | `node_placements.*.position_std_m` | number, optional | 1-sigma accuracy of `position_m`; only with `position_m`. |
 | `node_placements.*.placement_source` | `operator_override` \| `stationary_estimate` | Becomes the sensors' `position_source` (when `position_m` is set). |
-| `node_placements.*.body_to_world_quaternion_wxyz` | `[w, x, y, z]`, optional | Body -> world rotation; key omitted = identity. |
-| `node_placements.*.operator_orientation_override` | bool, optional | `true` when the rotation is an operator orientation override (key omitted = `false`). With `reported_position_fix_enabled`, Rust first undoes the `baked_heading_deg` the packet's `0x0080 position_fix` section reports, so the heading is not applied twice (plan 4I). |
+| `node_placements.*.body_to_world_quaternion_wxyz` | `[w, x, y, z]`, optional | Body -> world rotation; key omitted = identity in an entry with a position or with `operator_orientation_override`, else the packet's reported orientation. Python spells an operator override of zero out as `[1, 0, 0, 0]`. |
+| `node_placements.*.operator_orientation_override` | bool, optional | `true` when the rotation is an operator orientation override (key omitted = `false`). Alone it is a valid entry and means level: the identity replaces the packet's orientation. With `reported_position_fix_enabled`, Rust first undoes the `baked_heading_deg` the packet's `0x0080 position_fix` section reports, so the heading is not applied twice (plan 4I). |
 | `node_placements.*.sensor_offsets_m` | `[[x, y, z], ...]`, optional | Operator body-frame mic offsets in channel order (`overrides.sensor_offsets_m`); they replace the packet's `node.sensor_offsets_m` before the node's array gate, routing and placement. Applied only when the count equals the packet's channel count, else the packet's offsets stay. With it, no baked heading is undone (the offsets are not the firmware's). Key omitted = the packet's offsets. |
 | `node_placements.*.sensor_polarity` | `[1 \| -1, ...]`, optional | Per-channel polarity (`overrides.sensor_polarity`); a `-1` channel's samples are negated at ingest, before preprocessing, the buffers and the `raw_audio_frame` Python receives. Applied only at a matching channel count. Python sends it only when at least one entry is `-1`. Key omitted = no channel flipped. |
+| `node_placements.*.mount_height` | `near_ground` \| `elevated`, optional | Where the operator says a planar array hangs (`overrides.mount_height`): `near_ground` means sound comes from above the horizontal through the array, `elevated` from below; on a tilted board it decides only between images on opposite sides (`RANGE_PROJECTION_CONTRACT.md`, D7). An elevated board needs it: unset, both ingest paths use the site default `upper`. Wins over the packet's `node.half_space` and `localization_planar_half_space`, for a `sirith_planar` node only; like them it acts only on a solve of one node alone. Python sends it for planar nodes only. Key omitted = unset. |
 | `node_temperature_overrides_c` | object keyed by `node_id`, optional | Operator air temperature (°C, finite, -40..60) per node, independent of placement. A solve whose eligible sensors all belong to overridden nodes uses the mean of those overrides as its temperature (humidity unchanged); otherwise the environment reading stands. Shared fixture `tests/fixtures/node_temperature_override_cases.json`. Key omitted = none. |
 
 **Orientation-only placement**: an entry with `body_to_world_quaternion_wxyz`
@@ -694,16 +695,18 @@ a settled stationary estimate; packets carry no reliable orientation, so
 without it the override never reached Rust. The sensors' `position_source` is
 then `reported_gps` (or the node is untrusted, as with no entry at all).
 
-**Array-overrides-only placement**: an entry with `sensor_offsets_m` and/or
-`sensor_polarity` but neither `position_m` nor a quaternion is valid. It
-changes only the node's array (offsets, polarity); position and rotation
+**Array-overrides-only placement**: an entry with any of `sensor_offsets_m`,
+`sensor_polarity` and `mount_height` but neither `position_m` nor a quaternion
+is valid. It changes only the node's array (offsets, polarity, side); position and rotation
 resolve exactly as with no entry (reported GPS, reported orientation, or
-untrusted). On any other entry the two keys ride alongside. Python sends each
-key only when it covers every channel the node reported
+untrusted). On any other entry these keys ride alongside. Python sends the
+first two only when each covers every channel the node reported
 (`reported_sensor_offsets_m`), the same rule its registry applies
 (`core/node_override_application.py`), so both ingest paths solve on the same
-array; a node without either override gets the same entry, byte for byte, as
-before these keys existed.
+array; a node without these overrides gets the same entry, byte for byte, as
+before the keys existed. An entry holding only `mount_height` also carries
+`sensor_polarity: [1]`, a no-op: a sidecar built before `mount_height` ignores
+that key and would refuse the entry (and the launch) as empty.
 
 Semantics: the body is a **full snapshot**. A node missing from
 `node_placements` loses any earlier pushed placement and falls back to GPS.
@@ -724,7 +727,8 @@ than the applied one (an equal revision is accepted as a full replace), body
 `invalid_site_geometry`: empty `site_frame_id`, origin out of range,
 non-finite `position_m`, negative `position_std_m`, zero or non-finite
 quaternion, an entry with none of `position_m`, a quaternion,
-`sensor_offsets_m` or `sensor_polarity`, empty or non-finite
+`sensor_offsets_m`, `sensor_polarity` or `mount_height`, an unknown
+`mount_height`, empty or non-finite
 `sensor_offsets_m`, an empty `sensor_polarity` or one with an entry other
 than 1 / -1, or
 `position_std_m` without `position_m`). The revision is held in sidecar memory only, so a Python process

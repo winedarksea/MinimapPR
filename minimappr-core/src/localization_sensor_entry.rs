@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::detector_families::DetectorFamily;
+use crate::sensor_world_position::IDENTITY_BODY_TO_WORLD_QUATERNION_WXYZ;
 
 /// Bumped on any incompatible change to [`SolveProvenance`]. 2 added the
 /// detector-family attempt kinds, `detector_family` and `onset_cluster`
@@ -376,6 +377,15 @@ impl NodePlacementSource {
     }
 }
 
+/// Operator placement of a planar array: near the ground it hears what is
+/// above it, elevated what is below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeMountHeight {
+    NearGround,
+    Elevated,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodePlacement {
     /// Node origin in site ENU metres about `site_origin`. Absent = an
@@ -388,7 +398,8 @@ pub struct NodePlacement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_std_m: Option<f64>,
     pub placement_source: NodePlacementSource,
-    /// Body -> world rotation (w, x, y, z); absent means identity. Sensor world
+    /// Body -> world rotation (w, x, y, z); absent means identity (see
+    /// `pinned_body_to_world_quaternion_wxyz` for an entry without a position). Sensor world
     /// position = position_m + R * sensor_offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_to_world_quaternion_wxyz: Option<[f64; 4]>,
@@ -406,6 +417,20 @@ pub struct NodePlacement {
     /// samples are negated at ingest. Absent = no channel flipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensor_polarity: Option<Vec<i8>>,
+    /// Where the operator says a planar array hangs (`overrides.mount_height`);
+    /// wins over the packet's `half_space` and the site default. Absent = unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount_height: Option<NodeMountHeight>,
+}
+
+impl NodePlacement {
+    /// The rotation this placement pins, or `None` when it leaves the node's own
+    /// report in force. An operator override without a quaternion is the
+    /// identity ("this board is level"), not an absent orientation.
+    pub fn pinned_body_to_world_quaternion_wxyz(&self) -> Option<[f64; 4]> {
+        self.body_to_world_quaternion_wxyz
+            .or(self.operator_orientation_override.then_some(IDENTITY_BODY_TO_WORLD_QUATERNION_WXYZ))
+    }
 }
 
 /// `POST /api/v1/dsp/geometry` body and `MINIMAPPR_SITE_GEOMETRY_JSON` value.

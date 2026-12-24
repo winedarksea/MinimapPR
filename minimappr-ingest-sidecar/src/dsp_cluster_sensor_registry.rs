@@ -94,11 +94,14 @@ impl ClusterSensorRegistry {
             .and_then(|context| context.get("node"));
         // Operator offsets (pushed `sensor_offsets_m`) stand in for the packet's
         // at the array gate, so gate, routing and placement see one array.
-        let operator_offsets_m = site_geometry.operator_sensor_offsets_m(node_id, request.channel_count);
-        let array = match validate_node_array_geometry_with_offsets(
+        let overrides = NodeArrayOverrides {
+            sensor_offsets_m: site_geometry.operator_sensor_offsets_m(node_id, request.channel_count),
+            mount_height: site_geometry.operator_mount_height(node_id),
+        };
+        let array = match validate_node_array_geometry_with_overrides(
             node,
             request.channel_count,
-            operator_offsets_m,
+            overrides,
             self.planar_half_space_default,
         ) {
             NodeArrayGeometryVerdict::LargeArrayOmniFallback { reason } => {
@@ -138,7 +141,11 @@ impl ClusterSensorRegistry {
                 reason = reason.as_str(),
                 "node solves node-local"
             );
-            self.route_node_local(request, node_id, array.as_ref(), reason)
+            // Up in body axes: the rotation's world-z row.
+            let [_, _, up_in_body_frame] = site_geometry
+                .node_body_to_world_rotation(node_id, node, request.channel_count);
+            let up_direction = up_in_body_frame.map(|axis| axis as f32);
+            self.route_node_local(request, node_id, array.as_ref(), up_direction, reason)
         });
         NodeRoutingOutcome {
             route,
@@ -345,6 +352,7 @@ impl ClusterSensorRegistry {
         request: &NodeRoutingRequest,
         node_id: &str,
         array: Option<&ValidatedNodeArray>,
+        up_direction: [f32; 3],
         reason: NodeLocalRoutingReason,
     ) -> SensorRoute {
         let buffer_key = request.stream_key.to_string();
@@ -353,6 +361,7 @@ impl ClusterSensorRegistry {
             .entry(buffer_key.clone())
             .or_insert_with(|| BufferSensorSet::new(SolveBufferScope::NodeLocal, None));
         let changed = observe_node_body_sensors(set, request, node_id, array);
+        set.up_direction = up_direction;
         if changed {
             set.layout_revision = issue_layout_revision(&mut self.last_issued_layout_revision);
         }
@@ -429,3 +438,7 @@ mod dsp_cluster_sensor_registry_tests;
 #[cfg(test)]
 #[path = "dsp_cluster_sensor_registry_geometry_tests.rs"]
 mod dsp_cluster_sensor_registry_geometry_tests;
+
+#[cfg(test)]
+#[path = "dsp_cluster_sensor_registry_mount_height_tests.rs"]
+mod dsp_cluster_sensor_registry_mount_height_tests;

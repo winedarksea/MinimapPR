@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::srp_phat::HalfSpace;
+use crate::srp_phat::{HalfSpace, WORLD_UP_DIRECTION};
 use minimappr_core::localization_sensor_entry::{
     CoordinateFrameKind, NodeTimeQuality, SensorPositionSource, SolveBufferScope,
     SolveCoordinateFrame, SolveSensorEntry,
@@ -36,6 +36,8 @@ pub(crate) struct BufferSensorSet {
     pub(crate) cluster_id: Option<String>,
     pub(crate) sensors: BTreeMap<SensorOrderKey, RegisteredSensor>,
     pub(crate) half_space_by_node: BTreeMap<String, HalfSpace>,
+    /// Up in the frame the positions are in; not +z in a tilted board's body frame.
+    pub(crate) up_direction: [f32; 3],
     /// Automatic-cluster sets only: what re-places each member per route.
     pub(crate) automatic_members: BTreeMap<String, AutomaticClusterMember>,
     /// Frame the positions were last expressed in; a change (geometry push,
@@ -51,6 +53,7 @@ impl BufferSensorSet {
             cluster_id,
             sensors: BTreeMap::new(),
             half_space_by_node: BTreeMap::new(),
+            up_direction: WORLD_UP_DIRECTION,
             automatic_members: BTreeMap::new(),
             coordinate_frame: None,
             layout_revision: 0,
@@ -274,7 +277,8 @@ pub(crate) fn snapshot_route(
         half_space_by_node: set.half_space_by_node.clone(),
         geometry_unusable_node_id: context.geometry_unusable_node_id,
         max_solve_sensors: context.max_solve_sensors,
-    });
+    })
+    .with_up_direction(set.up_direction);
     SensorRoute {
         buffer_key,
         buffer_sensor_ids: Arc::new(buffer_sensor_ids),

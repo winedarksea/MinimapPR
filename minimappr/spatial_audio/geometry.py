@@ -137,10 +137,8 @@ def reflect_position_into_half_space(
     A coplanar array's TDOA measurements are mirror-symmetric across its own
     plane, so an unconstrained solve is equally satisfied by the true position
     and its reflection; ``half_space`` (``"upper"``/``"lower"``/``None``)
-    disambiguates which side is physically valid. Only the z-axis case (a
-    horizontal array plane) is implemented — a pitched/rolled planar node
-    needs the array's rotated normal, not the raw z-axis (tracked as a
-    follow-up, see plan risk #5).
+    disambiguates which side is physically valid. For a level array plane;
+    ``core/array_half_space_fold.py`` handles a tilted one.
     """
     position = np.asarray(position_m, dtype=np.float64).reshape(3).copy()
     if half_space == "upper" and position[2] < plane_z_m:

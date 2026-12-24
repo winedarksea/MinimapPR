@@ -25,6 +25,7 @@ from minimappr.core.timeline_discipline import TimelineDisciplinePolicy
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.localization_dispatch import build_localizer_from_settings
+from minimappr.core.node_override_application import effective_node_spec
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
@@ -33,6 +34,7 @@ from minimappr.models import (
     EnvironmentSampleIn,
     GeoPoint,
     IngestFrameRequest,
+    NodeOverrides,
     NodeSpec,
     NodeType,
     TimeQuality,
@@ -126,15 +128,27 @@ async def build_fusion_for_bundle(
     return fusion, storage, settings
 
 
+_TETRA_CHANNEL_COUNT = 4
+
+
+def _node_type_from_manifest(node: dict, channel_count: int) -> NodeType:
+    recorded_node_type = node.get("node_type")
+    if recorded_node_type:
+        return NodeType(recorded_node_type)
+    # Older bundles record none; only the tetra's four mics tell its board.
+    if channel_count == _TETRA_CHANNEL_COUNT:
+        return NodeType.SIRITH_TETRA
+    return NodeType.POINT if channel_count == 1 else NodeType.ARRAY
+
+
 def _node_spec_from_manifest(node: dict) -> NodeSpec:
     offsets = [tuple(offset) for offset in (node.get("sensor_offsets_m") or [])]
     if not offsets:
         offsets = [(0.0, 0.0, 0.0)] * len(node["channel_sensor_ids"])
-    node_type = NodeType.SIRITH_TETRA if len(offsets) == 4 else NodeType.POINT
     position_geo = node.get("position_geo")
-    return NodeSpec(
+    spec = NodeSpec(
         id=node["node_id"],
-        node_type=node_type,
+        node_type=_node_type_from_manifest(node, len(offsets)),
         position_m=tuple(node["position_m"]) if node.get("position_m") else None,
         position_geo=GeoPoint(**position_geo) if position_geo else None,
         sensor_offsets_m=offsets,
@@ -142,6 +156,8 @@ def _node_spec_from_manifest(node: dict) -> NodeSpec:
         capabilities=["audio", "array_localization"],
         metadata={},
     )
+    # The manifest's position, orientation and offsets already carry the operator's overrides.
+    return effective_node_spec(spec, NodeOverrides(mount_height=node.get("mount_height")), None)
 
 
 def _split_channels_into_frames(

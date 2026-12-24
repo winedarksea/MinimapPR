@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -273,6 +273,7 @@ def solve_cartesian_tdoa(
     minimum_near_field_range_apertures: float = DEFAULT_MINIMUM_NEAR_FIELD_RANGE_APERTURES,
     clock_offset_uncertainty: SensorClockOffsetUncertainty | None = None,
     plane_mirror_covariance_enabled: bool = True,
+    plane_mirror_ruled_out: Callable[[np.ndarray], bool] | None = None,
     sensor_node_ids: Mapping[str, str] | None = None,
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
     network_curvature_guard_enabled: bool = False,
@@ -284,7 +285,9 @@ def solve_cartesian_tdoa(
     stated clock offset) adds the cross-pair correlation of shared clocks that
     the independent pair weights leave out; ``plane_mirror_covariance_enabled``
     adds the flat-layout mirror solution's spread
-    (``core/cartesian_supplementary_covariance.py``). ``far_field_max_range_m``
+    (``core/cartesian_supplementary_covariance.py``) unless
+    ``plane_mirror_ruled_out`` says of the solved position that something the
+    solver does not know excludes its mirror image. ``far_field_max_range_m``
     bounds the radial range search (``radial_range_refinement.py``); ``None`` leaves it unbounded.
     ``curvature_evidence_timing_floor_seconds`` and
     ``minimum_near_field_range_apertures`` tune the compact-array collapse guard
@@ -616,7 +619,8 @@ def solve_cartesian_tdoa(
         effective_time_std_s=effective_time_std_s,
         node_position_uncertainty=node_position_uncertainty,
         clock_offset_uncertainty=clock_offset_uncertainty,
-        plane_mirror_enabled=plane_mirror_covariance_enabled,
+        plane_mirror_enabled=plane_mirror_covariance_enabled
+        and not (plane_mirror_ruled_out is not None and plane_mirror_ruled_out(best_position)),
     )
     radial_axis = (best_position - centroid_m) / max(solved_range_m, EPSILON)
     if radial_refinement_std_m is not None:

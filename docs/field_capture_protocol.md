@@ -32,7 +32,7 @@ per-frame timing table and a manifest entry. Ground truth is entered separately
 | Member | What the protocol needs from it |
 |---|---|
 | `manifest.json` `site` | origin and `coordinate_mode` (section 3) |
-| `manifest.json` `nodes[]` | `node_type`, `position_m` / `position_geo`, `position_source`, `position_std_m`, `sensor_offsets_m`, `orientation` and/or `body_to_world_quaternion_wxyz`, `sample_rate_hz`, optional `cluster_id` (section 4) |
+| `manifest.json` `nodes[]` | `node_type`, `position_m` / `position_geo`, `position_source`, `position_std_m`, `sensor_offsets_m`, `orientation` and/or `body_to_world_quaternion_wxyz`, `sample_rate_hz`, optional `cluster_id` and `mount_height` (section 4) |
 | `frame_timing/{node_id}.json` | one entry per firmware frame: packet timestamp, `time_quality`, sequence (section 5) |
 | `audio/{node_id}.wav` | PCM16, channel *i* = `channel_sensor_ids[i]` |
 | `ground_truth.json` | events with positions, times, labels; optional `geometry.position_std_m` (section 7) |
@@ -150,7 +150,13 @@ if you write both by hand, they must agree (`node_orientation_conflict`).
 Level the array with a bubble level; one degree of tilt on a planar array is a
 degree of elevation error. A planar array cannot tell a source above its plane
 from one mirrored below it; mount it so the sources of interest are on one
-side, and include at least one source well off the plane.
+side, and include at least one source well off the plane. Enter which side as the
+node's Placement: `{"overrides": {"mount_height": "near_ground"}}` when sound comes
+from above it, `"elevated"` when it comes from below. An elevated board needs it set:
+without it the node follows the site default `upper` and its sounds are reported above
+it, also when Python ingests the node directly. On a tilted board the side settles only
+the sounds whose mirror image across the board lies on the other side of the horizontal;
+the rest stay marked as ambiguous.
 
 ### 4.3 Mixed node types and clusters
 

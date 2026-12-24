@@ -12,6 +12,7 @@ fn placement() -> NodePlacement {
         operator_orientation_override: false,
         sensor_offsets_m: None,
         sensor_polarity: None,
+        mount_height: None,
     }
 }
 
@@ -90,4 +91,28 @@ fn flipped_channel_mask_follows_the_count_rule_and_caps_at_64_channels() {
         ..placement()
     })
     .is_err());
+}
+
+#[test]
+fn a_mount_height_alone_is_a_valid_placement_and_an_unknown_one_is_refused() {
+    let from_wire = |mount_height: &str| {
+        serde_json::from_value::<NodePlacement>(
+            serde_json::json!({"placement_source": "operator_override", "mount_height": mount_height}),
+        )
+    };
+    for (wire, parsed) in [("near_ground", NodeMountHeight::NearGround), ("elevated", NodeMountHeight::Elevated)] {
+        let placement = from_wire(wire).unwrap();
+        let state = pushed(placement).unwrap();
+        assert_eq!(state.operator_mount_height("n"), Some(parsed));
+        assert_eq!(state.operator_mount_height("other"), None);
+    }
+    assert!(from_wire("ceiling").is_err());
+}
+
+#[test]
+fn an_identity_orientation_override_alone_is_a_valid_placement() {
+    let state = pushed(NodePlacement { operator_orientation_override: true, ..placement() }).unwrap();
+    let upside_down = serde_json::json!({"orientation": {"yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 180.0}});
+    let level = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    assert_eq!(state.node_body_to_world_rotation("n", Some(&upside_down), 5), level);
 }

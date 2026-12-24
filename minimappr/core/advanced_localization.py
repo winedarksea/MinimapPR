@@ -7,6 +7,7 @@ from typing import Callable
 
 import numpy as np
 
+from minimappr.core.array_half_space_fold import array_is_planar, half_space_fold
 from minimappr.core.cartesian_tdoa import (
     BEARING_OBSERVED_OBS_FACTOR_FLOOR,
     localization_result_from_cartesian_solve,
@@ -101,6 +102,7 @@ def _localize_cartesian(
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
     cross_node_tdoa_enabled: bool = False,
     cross_node_clock_search_margin: CrossNodeClockSearchMargin = CrossNodeClockSearchMargin(),
+    half_space: str | None = None,
 ) -> LocalizationResult:
     sensor_ids = sorted(sensor_id for sensor_id in sensor_positions if sensor_id in sensor_windows)
     if len(sensor_ids) < 4:
@@ -190,6 +192,9 @@ def _localize_cartesian(
         sensor_ids=sensor_ids,
         cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
     )
+    solve_positions_m = [sensor_positions[sensor_id] for sensor_id in sensor_ids]
+    # A volumetric array tells up from down itself.
+    fold = half_space_fold(solve_positions_m, half_space) if array_is_planar(solve_positions_m) else None
     try:
         solve = solve_cartesian_tdoa(
             sensor_positions={sensor_id: sensor_positions[sensor_id] for sensor_id in sensor_ids},
@@ -210,14 +215,19 @@ def _localize_cartesian(
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             sensor_node_ids=sensor_node_ids,
             cone_radial_std_floor_m=cone_radial_std_floor_m,
+            # A twin the fold below rules out must not widen the covariance as well.
+            plane_mirror_ruled_out=None if fold is None else fold.rules_out_one_image,
         )
     except (ValueError, np.linalg.LinAlgError) as exc:
         raise LocalizationError(str(exc)) from exc
+    half_space_applied = fold is not None and fold.rules_out_one_image(solve.position_m)
+    if fold is not None:
+        solve = fold.fold_solve(solve)
     result = localization_result_from_cartesian_solve(
         solve=solve,
         reference_sensor=reference_sensor,
         reference_tdoa_s=reference_tdoa_s,
-    ).model_copy(update=polarity_check_update(pair_stats))
+    ).model_copy(update={"half_space_applied": half_space_applied, **polarity_check_update(pair_stats)})
     # Node-blind solve: no pair can be shown cross-node, so the counter stays
     # None ("not measured"); naming untrusted sensors without node ids raises
     # (cross_node_pair_admitted fails closed).
@@ -276,6 +286,7 @@ class SRPPhatLocalizer:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        half_space: str | None = None,
     ) -> LocalizationResult:
         return _localize_cartesian(
             sensor_positions=sensor_positions,
@@ -300,6 +311,7 @@ class SRPPhatLocalizer:
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
+            half_space=half_space,
         )
 
 
@@ -344,6 +356,7 @@ class MusicLocalizer:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        half_space: str | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -389,6 +402,7 @@ class MusicLocalizer:
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
+            half_space=half_space,
         )
 
 
@@ -430,6 +444,7 @@ class EspritLocalizer:
         sensor_gain_offsets_db: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        half_space: str | None = None,
     ) -> LocalizationResult:
         def estimate_bearing_prior(
             estimator_sensor_positions: dict[str, np.ndarray],
@@ -472,4 +487,5 @@ class EspritLocalizer:
             cross_node_tdoa_enabled=self.cross_node_tdoa_enabled,
             cross_node_clock_search_margin=self.cross_node_clock_search_margin,
             sensor_pair_coverage=sensor_pair_coverage,
+            half_space=half_space,
         )

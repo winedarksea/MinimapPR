@@ -17,6 +17,8 @@ from numpy.typing import NDArray
 from minimappr.models import NodeOrientation, Vec3
 from minimappr.spatial_audio.geometry import orientation_rotation_matrix
 
+IDENTITY_BODY_TO_WORLD_QUATERNION_WXYZ = (1.0, 0.0, 0.0, 0.0)
+
 
 def node_orientation_is_identity(orientation: NodeOrientation | None) -> bool:
     if orientation is None:

@@ -235,6 +235,11 @@ class NodeOverrides(BaseModel):
     # (core/sensor_polarity.py flags one). Applied only when the count matches
     # the reported channel count.
     sensor_polarity: list[int] | None = Field(default=None, min_length=1)
+    # Where a planar array hangs, which says which side of its plane sound comes
+    # from: near_ground = above, elevated = below (core/planar_half_space.py).
+    # Wins over the node's own half_space and the site default (upper, so an
+    # elevated board needs it set).
+    mount_height: Literal["near_ground", "elevated"] | None = None
     mobility: Literal["stationary", "mobile"] | None = None
     # Absent means the server derives the filter from mobility: KDE for fixed
     # installations and Kalman for mobile nodes.

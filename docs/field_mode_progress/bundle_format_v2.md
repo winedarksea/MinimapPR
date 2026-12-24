@@ -61,14 +61,14 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
   live bundles; synthetic bundles may use any epoch as long as audio and ground
   truth agree). Sample `n` of a node's WAV is at
   `audio_start_time_ns + n / sample_rate_hz` seconds.
-- **Node type.** 4 `sensor_offsets_m` → tetrahedral node; otherwise a point node.
+- **Node type.** `node_type` when recorded; without it, 4 `sensor_offsets_m` are a
+  tetrahedral node, 1 a point node and any other count a generic array.
   Offsets are metres in the node body frame (rotated by `orientation`).
 - A node whose `node_id` is some event's `source_node_id` is a ground-truth
   reference node and is excluded from replay by default.
 - **Optional node keys (E4).** `node_type` (a `NodeType` value; the binary
-  replay needs it, the in-process replay still infers from the offset count)
-  and `frame_timing_file` (§2.1). Both are written by calibration capture;
-  older bundles lack them and stay valid.
+  replay needs it) and `frame_timing_file` (§2.1). Both are written by calibration
+  capture; older bundles lack them and stay valid.
 - **Optional survey keys (E9, `docs/field_capture_protocol.md`).**
   `position_source` (`operator_override`, `stationary_estimate`,
   `reported_gps` or `fallback_static`: where `position_m` came from, with the
@@ -79,6 +79,9 @@ all additions are optional and default to v1 behaviour. Unknown keys are ignored
   cluster). Calibration capture writes the first three;
   `minimappr/calibration/bundle_validation.py` checks them. Replay does not
   read them yet.
+- **Optional `mount_height`.** `near_ground` or `elevated`, the operator's
+  Placement of a planar node at capture (`null` = not set). The in-process replay
+  solves on that side; without the key it uses `localization_planar_half_space`.
 
 ### 2.1 Per-frame timing (`frame_timing/{node_id}.json`)
 

@@ -100,6 +100,24 @@ def test_node_override_patch_requests_a_push(monkeypatch, tmp_path, recording_pu
     assert recording_publisher.stopped
 
 
+def test_mount_height_patch_is_stored_pushed_and_cleared(monkeypatch, tmp_path, recording_publisher) -> None:
+    _configure_managed_rust_sidecar_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        _register_offline_node(client, "planar")
+        response = client.patch("/api/v1/nodes/planar", json={"overrides": {"mount_height": "elevated"}})
+        assert response.status_code == 200, response.text
+        client.patch("/api/v1/nodes/planar", json={"overrides": {"position_m": [1.0, 2.0, 3.0]}})
+        # A later patch of another field keeps it.
+        assert client.get("/api/v1/nodes/planar").json()["overrides"]["mount_height"] == "elevated"
+        client.patch("/api/v1/nodes/planar", json={"clear_overrides": ["mount_height"]})
+        assert client.get("/api/v1/nodes/planar").json()["overrides"].get("mount_height") is None
+        assert recording_publisher.requested_reasons == [PUSH_REASON_NODE_OVERRIDE_CHANGED] * 3
+
+        response = client.patch("/api/v1/nodes/planar", json={"overrides": {"mount_height": "ceiling"}})
+        assert response.status_code == 422, response.text
+        assert len(recording_publisher.requested_reasons) == 3
+
+
 def test_non_finite_override_is_rejected_at_the_api(monkeypatch, tmp_path, recording_publisher) -> None:
     # Starlette parses NaN/Infinity; Rust would refuse the geometry at launch.
     _configure_managed_rust_sidecar_env(monkeypatch, tmp_path)
@@ -265,6 +283,35 @@ def test_real_sidecar_accepts_the_launch_geometry_body(tmp_path: Path) -> None:
 
     with running_rust_sidecar(tmp_path, extra_env={SITE_GEOMETRY_LAUNCH_ENVIRONMENT_VARIABLE: launch_json}) as (port, _):
         assert http_json(port, "/healthz")["status"] == "ok"
+
+
+def test_real_sidecar_accepts_an_orientation_override_of_zero(tmp_path: Path) -> None:
+    """An operator's "level" is the only content of its entry; refusing it would
+    lose the whole push, and at launch the sidecar."""
+    from tests.rust_sidecar_e2e_helpers import http_json, running_rust_sidecar
+    from tests.site_geometry_fixtures import node_row
+    from minimappr.sidecar_site_geometry import build_site_geometry_snapshot
+
+    snapshot = build_site_geometry_snapshot(
+        node_rows=[node_row("planar-a", overrides={"orientation": {"yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0}})],
+        estimator_states_by_node_id={},
+        coordinate_frame=LocalCoordinateFrame(origin=SITE_ORIGIN, mode="geodetic"),
+    )
+
+    def push(port: int, body: dict) -> int:
+        headers = {"Content-Type": "application/json"}
+        acknowledgement = http_json(
+            port, "/api/v1/dsp/geometry", method="POST", body=json.dumps(body).encode(), headers=headers
+        )
+        return acknowledgement["applied_geometry_push_revision"]
+
+    launch_json = json.dumps(snapshot.to_push_body(1))
+    with running_rust_sidecar(tmp_path, extra_env={SITE_GEOMETRY_LAUNCH_ENVIRONMENT_VARIABLE: launch_json}) as (port, _):
+        assert push(port, snapshot.to_push_body(2)) == 2
+        # The spelling an older server sends: the flag, no quaternion.
+        flag_only = snapshot.to_push_body(3)
+        flag_only["node_placements"]["planar-a"].pop("body_to_world_quaternion_wxyz", None)
+        assert push(port, flag_only) == 3
 
 
 def test_real_sidecar_reads_the_launch_geometry_env(tmp_path: Path) -> None:

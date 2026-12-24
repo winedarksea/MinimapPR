@@ -68,6 +68,7 @@ fn placement(
         operator_orientation_override,
         sensor_offsets_m: None,
         sensor_polarity: None,
+        mount_height: None,
     }
 }
 
@@ -272,6 +273,26 @@ fn orientation_only_override_also_derotates() {
             baked_heading_derotation_quaternion_wxyz(90.0)
         ))
     );
+}
+
+#[test]
+fn an_identity_orientation_override_is_not_read_as_no_orientation() {
+    let baked_heading_deg = 120.5;
+    let reported_orientation = body_to_world_quaternion_wxyz_from_yaw_pitch_roll_deg(0.0, 0.0, 180.0);
+    let enabled = ReportedPositionFixPolicy { enabled: true, ..ReportedPositionFixPolicy::default() };
+    for (position_m, baked) in [(None, false), (None, true), (Some([1.0, 2.0, 3.0]), true)] {
+        let mut identity_override = placement(NodePlacementSource::OperatorOverride, None, None, true);
+        identity_override.position_m = position_m;
+        let mut state = pushed_state(Some(identity_override)).with_reported_position_fix_policy(enabled);
+        let mut fix = fix_with_baked_heading(baked_heading_deg);
+        fix.reported_body_to_world_quaternion_wxyz = Some(reported_orientation);
+        if !baked {
+            fix.position_fix_section.as_mut().unwrap().baked_heading_deg = None;
+        }
+        let expected = if baked { baked_heading_derotation_quaternion_wxyz(baked_heading_deg) } else { [1.0, 0.0, 0.0, 0.0] };
+        let orientation = placed_orientation(state.resolve_node_placement(NODE_ID, Some(&fix)));
+        assert_eq!(orientation, Some(expected), "position {position_m:?} baked {baked}");
+    }
 }
 
 #[test]

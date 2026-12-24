@@ -266,27 +266,31 @@ def test_onset_single_array_path_leaves_the_twin_to_height_resolution(monkeypatc
     assert seen["plane_mirror_covariance_enabled"] is False
 
 
-@pytest.mark.parametrize(("half_space", "mirror_enabled"), [("upper", False), ("lower", False), (None, True)])
+@pytest.mark.parametrize(
+    ("half_space", "wall_mounted", "mirror_enabled"),
+    [("upper", False, False), ("lower", False, False), (None, False, True), ("upper", True, True)],
+)
 def test_half_space_constraint_owns_a_planar_arrays_twin(
-    monkeypatch: pytest.MonkeyPatch, half_space: str | None, mirror_enabled: bool
+    monkeypatch: pytest.MonkeyPatch, half_space: str | None, wall_mounted: bool, mirror_enabled: bool
 ) -> None:
-    """A half-space-constrained planar node (D7) already picks the side; the solver adds no mirror then."""
+    """A half-space (D7) that picked the side leaves no mirror term; one that could not pick does."""
     from minimappr.core import cartesian_tdoa
     from minimappr.core.localization import LocalizationEngine
     from tests.helpers import synthesize_delayed_array_channels
 
-    offsets_m = ((0.018, 0.018, 0.0), (-0.018, 0.018, 0.0), (-0.018, -0.018, 0.0), (0.018, -0.018, 0.0), (0.0, 0.0, 0.0))
+    level_offsets_m = ((0.018, 0.018, 0.0), (-0.018, 0.018, 0.0), (-0.018, -0.018, 0.0), (0.018, -0.018, 0.0), (0.0, 0.0, 0.0))
+    offsets_m = tuple((z, y, -x) for x, y, z in level_offsets_m) if wall_mounted else level_offsets_m
     channels = synthesize_delayed_array_channels(
         np.random.default_rng(7).standard_normal(4096), SAMPLE_RATE_HZ, source_position_m=(0.5, 0.3, 1.5), sensor_offsets_m=offsets_m
     )
     seen: list[bool] = []
-    real_solve = cartesian_tdoa.solve_cartesian_tdoa
+    real_terms = cartesian_tdoa.cartesian_supplementary_covariance_m2
 
     def spy(**kwargs):
-        seen.append(kwargs["plane_mirror_covariance_enabled"])
-        return real_solve(**kwargs)
+        seen.append(kwargs["plane_mirror_enabled"])
+        return real_terms(**kwargs)
 
-    monkeypatch.setattr(cartesian_tdoa, "solve_cartesian_tdoa", spy)
+    monkeypatch.setattr(cartesian_tdoa, "cartesian_supplementary_covariance_m2", spy)
     LocalizationEngine(max_tau_s=0.02, interp_factor=4).localize(
         sensor_positions={f"mic{i}": np.asarray(offset) for i, offset in enumerate(offsets_m)},
         sensor_windows={f"mic{i}": channels[i] for i in range(len(offsets_m))},

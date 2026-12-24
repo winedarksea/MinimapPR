@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.planar_half_space import HALF_SPACE_BY_MOUNT_HEIGHT, applicable_mount_height
 from minimappr.core.reported_position_fix import derotate_sensor_offsets_by_baked_heading
 from minimappr.models import NodeOrientation, NodeOverrides, NodeSpec, Vec3
 
@@ -150,6 +151,9 @@ def effective_node_spec(
                 len(override.sensor_offsets_m),
                 len(reported_spec.sensor_offsets_m),
             )
+    mount_height = applicable_mount_height(override, reported_spec.node_type)
+    if mount_height is not None:
+        update["half_space"] = HALF_SPACE_BY_MOUNT_HEIGHT[mount_height]
     if override.mobility is not None:
         update["mobility"] = override.mobility
     if override.capabilities is not None:

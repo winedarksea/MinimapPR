@@ -56,6 +56,7 @@ fn geometry_push_replaces_every_member_in_the_site_frame_and_bumps_the_revision(
                         operator_orientation_override: false,
                         sensor_offsets_m: None,
                         sensor_polarity: None,
+                        mount_height: None,
                     },
                 ),
                 (
@@ -68,6 +69,7 @@ fn geometry_push_replaces_every_member_in_the_site_frame_and_bumps_the_revision(
                         operator_orientation_override: false,
                         sensor_offsets_m: None,
                         sensor_polarity: None,
+                        mount_height: None,
                     },
                 ),
             ],
@@ -213,6 +215,7 @@ fn array_override_placement(offsets_m: Vec<[f64; 3]>) -> NodePlacement {
         operator_orientation_override: false,
         sensor_offsets_m: Some(offsets_m),
         sensor_polarity: None,
+        mount_height: None,
     }
 }
 
