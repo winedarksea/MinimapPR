@@ -37,6 +37,9 @@ class LcmvExtractorTuning:
     target_activity_guard_ms: float = 50.0
     # Interferers closer than this to the target are not nulled (too_close_to_target).
     min_null_angular_separation_deg: float = 5.0
+    # A source that must be nulled (a talker the capture policy skipped) needs more: 3 degrees of
+    # direction error leaves about -6 dB at 6 degrees from the target, -17 dB at 20 (modelled, not measured).
+    min_must_null_angular_separation_deg: float = 20.0
     # Below this the 5 cm tetra cannot separate directions; distortionless constraint only.
     explicit_null_min_frequency_hz: float = 300.0
     # A planned null counts as applied only if the solved weights respond at most this much to its
@@ -51,6 +54,8 @@ class LcmvExtractorTuning:
             raise ValueError("frames_per_block must be > 0 and min_target_silent_frames >= 0")
         if self.target_activity_guard_ms < 0.0 or self.min_null_angular_separation_deg < 0.0:
             raise ValueError("guard and separation must be >= 0")
+        if self.min_must_null_angular_separation_deg < self.min_null_angular_separation_deg:
+            raise ValueError("min_must_null_angular_separation_deg must be >= min_null_angular_separation_deg")
         if self.applied_null_max_response_db >= 0.0:
             raise ValueError("applied_null_max_response_db must be < 0")
         if self.speed_of_sound_mps <= 0.0:

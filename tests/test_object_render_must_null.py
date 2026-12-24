@@ -87,6 +87,17 @@ def test_must_null_source_is_nulled_through_gaps_in_its_activity() -> None:
     assert stem.every_output_frame_nulled_source_ids == ("z",)
 
 
+@pytest.mark.parametrize(("separation_deg", "is_nulled"), [(19.0, False), (21.0, True)])
+def test_must_null_source_near_the_target_is_not_nulled(separation_deg: float, is_nulled: bool) -> None:
+    """Close to the target, a small direction error leaves the talker audible: the row must drop."""
+    sources = [_source("t", 0.0, VOICED), _source("z", separation_deg)]
+    stem = _target_stem(sources)
+    assert stem.every_output_frame_nulled_source_ids == (("z",) if is_nulled else ())
+    assert [drop.reason for drop in stem.dropped_nulls] == ([] if is_nulled else [DroppedNullReason.TOO_CLOSE_TO_TARGET])
+    # Ordinary interferers keep the smaller limit: a weak null is still better than none.
+    assert _target_stem(sources, must_null=frozenset()).nulled_source_ids == ("z",)
+
+
 def test_must_null_source_passing_the_target_is_not_an_every_frame_null() -> None:
     static = _source("z", 90.0)
     crossing = replace(

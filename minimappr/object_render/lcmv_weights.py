@@ -13,8 +13,9 @@ Null planning (per frame, explicit and reported):
 * Remaining candidates are ranked once per target by how many target-active
   frames they overlap (ties by source id) so the null set is stable over time;
   candidates beyond ``max_nulls`` are dropped (``null_budget_exceeded``).
-* Must-null sources rank before all others and are candidates in every output
-  frame, whatever their tracked activity says.
+* Must-null sources rank before all others, are candidates in every output
+  frame, whatever their tracked activity says, and must stand
+  ``min_must_null_angular_separation_deg`` away from the target.
 * Below ``explicit_null_min_frequency_hz`` the 5 cm aperture cannot separate
   directions (steering vectors nearly collinear, white-noise gain explodes), so
   only the distortionless constraint is applied there; adaptive suppression
@@ -126,6 +127,7 @@ def plan_target_nulls(
     max_nulls: int,
     min_null_angular_separation_deg: float,
     must_null_source_ids: frozenset[str] = frozenset(),
+    min_must_null_angular_separation_deg: float = 0.0,
 ) -> TargetNullPlan:
     """``active_frames`` (S, T); ``output_frames`` (T,) frames the target stem is computed in;
     ``positions_per_frame`` (S, T, 3) centroid-relative source positions."""
@@ -149,7 +151,10 @@ def plan_target_nulls(
         [angular_separation_deg(positions_per_frame[target_index], positions_per_frame[index]) for index in ranked],
         axis=1,
     )
-    too_close = candidate & (separation < min_null_angular_separation_deg)
+    minimum_separation_deg = np.where(
+        must_null, max(min_must_null_angular_separation_deg, min_null_angular_separation_deg), min_null_angular_separation_deg
+    )
+    too_close = candidate & (separation < minimum_separation_deg)
     eligible = candidate & ~too_close
     nulled = eligible & (np.cumsum(eligible, axis=1) <= max_nulls)
     over_budget = eligible & ~nulled

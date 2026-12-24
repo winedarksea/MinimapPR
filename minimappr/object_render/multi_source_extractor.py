@@ -244,6 +244,7 @@ class LcmvMultiSourceExtractor:
                 max_nulls=max_nulls,
                 min_null_angular_separation_deg=self._tuning.min_null_angular_separation_deg,
                 must_null_source_ids=must_null_source_ids,
+                min_must_null_angular_separation_deg=self._tuning.min_must_null_angular_separation_deg,
             )
             postfilter = FloorLimitedWienerPostfilter(
                 noise_covariance=covariance.covariance,
