@@ -54,6 +54,11 @@ CATEGORY_WORDS: tuple[tuple[str, frozenset[str]], ...] = (
         ),
     ),
 )
+# Words that mean something else together than in the category order above: "machine" alone is a vehicle.
+CATEGORY_WORD_GROUPS: tuple[tuple[str, frozenset[str]], ...] = (
+    ("security", frozenset({"machine", "gun"})),
+    ("security", frozenset({"machine", "guns"})),
+)
 # English joins any qualifier onto "bird" (hummingbird, blackbird, tailorbird).
 WILDLIFE_WORD_ENDINGS = ("bird", "birds")
 
@@ -71,6 +76,9 @@ def category_for_label_name_words(label: str) -> str:
     words = words_in_label_name(label)
     if any(word.endswith(WILDLIFE_WORD_ENDINGS) for word in words):
         return "wildlife"
+    for category, word_group in CATEGORY_WORD_GROUPS:
+        if word_group <= words:
+            return category
     for category, category_words in CATEGORY_WORDS:
         if not category_words.isdisjoint(words):
             return category

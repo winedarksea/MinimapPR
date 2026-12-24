@@ -16,6 +16,7 @@ OLD_FALLBACK_ROWS = {
     "Carnatic music": ("vehicle", "yamnet"),
     "Shuffling cards": ("vehicle", "routing"),
     "Pizzicato": ("wildlife", "yamnet"),
+    "Machine gun": ("vehicle", "yamnet"),
     "Chewing, mastication": ("wildlife", "yamnet"),
 }
 UNTOUCHED_ROWS = {
@@ -61,7 +62,7 @@ async def test_only_rows_filed_by_the_old_fallback_are_corrected_and_a_second_ru
         assert sorted(corrected) == sorted(OLD_FALLBACK_ROWS)
         stored = await _stored_rows(storage)
         for name, (_, source) in OLD_FALLBACK_ROWS.items():
-            assert stored[name] == ("unknown", source)
+            assert stored[name] == ("security" if name == "Machine gun" else "unknown", source)
         assert {name: stored[name] for name in UNTOUCHED_ROWS} == UNTOUCHED_ROWS
         after = {row["name"]: row for row in await storage.list_labels()}
         for name, row in before.items():
@@ -160,7 +161,7 @@ async def test_combined_runtime_corrects_labels_before_the_fusion_node_loads_the
                 settings=None,
                 storage=storage,
             )
-        assert {category for category, _ in categories_seen_by_fusion_node.values()} == {"unknown"}
+        assert {category for category, _ in categories_seen_by_fusion_node.values()} == {"unknown", "security"}
     finally:
         await storage.close()
 

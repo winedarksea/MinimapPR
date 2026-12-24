@@ -33,12 +33,12 @@ YAMNET_LABELS_BY_NAME_CATEGORY: dict[str, frozenset[str]] = {
         "Police car (siren)", "Fire engine, fire truck (siren)", "Railroad car, train wagon", "Aircraft",
         "Aircraft engine", "Jet engine", "Fixed-wing aircraft, airplane", "Engine",
         "Light engine (high frequency)", "Medium engine (mid frequency)", "Heavy engine (low frequency)",
-        "Engine knocking", "Engine starting", "Drum machine", "Sewing machine", "Machine gun",
+        "Engine knocking", "Engine starting", "Drum machine", "Sewing machine",
     }),
     "security": frozenset({
         "Fire", "Ambulance (siren)", "Alarm", "Alarm clock", "Siren", "Civil defense siren",
         "Smoke detector, smoke alarm", "Fire alarm", "Explosion", "Gunshot, gunfire", "Artillery fire",
-        "Cap gun", "Fireworks", "Firecracker", "Glass",
+        "Cap gun", "Machine gun", "Fireworks", "Firecracker", "Glass",
     }),
 }
 
@@ -92,6 +92,7 @@ def test_every_yamnet_label_resolves_to_its_reviewed_category() -> None:
         ("gray catbird", "wildlife"),
         ("red-tailed hawk", "wildlife"),
         ("machine_hum", "vehicle"),
+        ("machine_guns", "security"),
         ("car_horn", "vehicle"),
         ("cars", "vehicle"),
         ("engine_idling", "vehicle"),
