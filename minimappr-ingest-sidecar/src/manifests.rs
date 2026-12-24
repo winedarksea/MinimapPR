@@ -302,7 +302,9 @@ impl ManifestStore {
         // Phase 2: sort by mtime (oldest first), keep only the first `limit` entries,
         // then read only those files. This prevents the O(N) content-read death spiral
         // when a large backlog accumulates.
-        file_mtimes.sort_unstable_by_key(|(mtime, _)| *mtime);
+        // Files written within one filesystem clock tick share an mtime; ties fall back
+        // to the name (journal names sort by epoch, then sequence), not directory order.
+        file_mtimes.sort_unstable();
         file_mtimes.truncate(limit);
 
         let mut manifests = Vec::with_capacity(file_mtimes.len());
