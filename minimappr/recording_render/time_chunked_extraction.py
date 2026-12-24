@@ -198,6 +198,8 @@ def _merged_stem(trajectory, accumulator: _SourceAccumulator, node_id, sample_ra
             nulled_source_ids=tuple(dict.fromkeys(i for s in summaries for i in s.nulled_source_ids)),
             dropped_nulls=tuple(d for s in summaries for d in s.dropped_nulls),
             gain_notes=(note,) + tuple(dict.fromkeys(n for s in summaries for n in s.gain_notes)),
+            every_output_frame_nulled_source_ids=_nulled_in_every_output_frame_of_every_chunk(summaries),
+            contributing_output_frame_count=_total_contributing_output_frames(summaries),
         )
     stem = ExtractedStem(
         source_id=trajectory.source_id,
@@ -210,8 +212,24 @@ def _merged_stem(trajectory, accumulator: _SourceAccumulator, node_id, sample_ra
         nulled_source_ids=summary.nulled_source_ids,
         dropped_nulls=summary.dropped_nulls,
         gain_notes=summary.gain_notes,
+        every_output_frame_nulled_source_ids=summary.every_output_frame_nulled_source_ids,
     )
     return stem, summary
+
+
+def _nulled_in_every_output_frame_of_every_chunk(summaries: list[StemExtractionSummary]) -> tuple[str, ...]:
+    # A chunk that added no samples to the stem has no frames to null. A chunk that does not report
+    # its frame count (None) may have added some, so it stays in and its empty list vetoes.
+    contributing = [s for s in summaries if s.contributing_output_frame_count != 0]
+    if not contributing:
+        return ()
+    nulled_everywhere = set.intersection(*(set(s.every_output_frame_nulled_source_ids) for s in contributing))
+    return tuple(i for i in contributing[0].every_output_frame_nulled_source_ids if i in nulled_everywhere)
+
+
+def _total_contributing_output_frames(summaries: list[StemExtractionSummary]) -> int | None:
+    counts = [s.contributing_output_frame_count for s in summaries]
+    return None if None in counts else sum(counts)
 
 
 def _raised_cosine_fade_in(length: int) -> NDArray[np.float32]:

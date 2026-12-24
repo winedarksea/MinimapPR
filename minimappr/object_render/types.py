@@ -154,11 +154,19 @@ class ExtractedStem:
     # Human-readable notes on gain decisions (post-filter floor hits, clipping
     # guards); persisted verbatim into the manifest.
     gain_notes: tuple[str, ...] = ()
+    # See ``StemExtractionSummary``.
+    every_output_frame_nulled_source_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class StemExtractionSummary:
-    """Manifest row for one stem (no audio)."""
+    """Manifest row for one stem (no audio).
+
+    ``nulled_source_ids`` lists sources nulled in at least one frame.
+    ``every_output_frame_nulled_source_ids`` lists those whose null held in every
+    frame that contributes to the stem's samples. Its default means "not shown to
+    be nulled": an extractor that does not report it (the Rust sidecar) claims nothing.
+    """
 
     source_id: str
     covariance_tier: CovarianceTier
@@ -168,6 +176,9 @@ class StemExtractionSummary:
     nulled_source_ids: tuple[str, ...]
     dropped_nulls: tuple[DroppedNull, ...]
     gain_notes: tuple[str, ...] = ()
+    every_output_frame_nulled_source_ids: tuple[str, ...] = ()
+    # Frames the every-frame check covered; 0 = the stem is silent, None = not reported.
+    contributing_output_frame_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

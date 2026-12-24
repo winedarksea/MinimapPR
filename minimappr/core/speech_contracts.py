@@ -110,8 +110,8 @@ class ExtractedSpeechAudio:
     start_ns: int
     method: SpeechExtractionMethod
     notes: tuple[str, ...] = ()
-    # Track ids this extraction actively nulled (LCMV); () for methods that null
-    # nothing. The pipeline only stores a row when every policy-skipped talker
+    # Track ids this extraction nulled in every output frame (LCMV); () for methods
+    # that null nothing. The pipeline only stores a row when every policy-skipped talker
     # overlapping the utterance is in here (privacy, see speech_utterance_pipeline).
     nulled_track_ids: tuple[str, ...] = ()
 

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -33,6 +34,7 @@ from minimappr.object_render.rust_sidecar_extractor_client import (
     RustSidecarUnavailableError,
     multi_source_extractor_for_backend,
 )
+from minimappr.object_render.types import ExtractionReport
 from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M
 from tests.object_render_rust_parity_fixtures import (
     FIXTURE_DIRECTORY,
@@ -111,6 +113,14 @@ def _python_reference_result():
     return result, signals, trajectories, config, tuning
 
 
+def _as_reported_by_the_sidecar(report: ExtractionReport) -> ExtractionReport:
+    """The sidecar does not report every-frame nulls, so its client must claim none (all else is equal)."""
+    stems = tuple(
+        replace(stem, every_output_frame_nulled_source_ids=(), contributing_output_frame_count=None) for stem in report.stems
+    )
+    return replace(report, stems=stems)
+
+
 def _golden_sidecar_transport(requests: list[dict]) -> httpx.MockTransport:
     """Answers like the sidecar with the golden report/stems (Python-produced, Rust-verified)."""
     metadata = _scene_metadata()
@@ -152,7 +162,7 @@ def test_client_sends_the_golden_inputs_and_rebuilds_the_python_report():
     assert payload["sources"] == [
         {"source_id": source["source_id"], "sample_spans": source["sample_spans"]} for source in metadata["sources"]
     ]
-    assert result.report == reference.report
+    assert result.report == _as_reported_by_the_sidecar(reference.report)
     for stem, reference_stem in zip(result.stems, reference.stems):
         assert (stem.source_id, stem.covariance_tier, stem.nulled_source_ids, stem.dropped_nulls, stem.gain_notes) == (
             reference_stem.source_id,
@@ -214,7 +224,7 @@ def test_real_sidecar_matches_the_python_extractor(tmp_path: Path):
     reference, signals, trajectories, config, tuning = _python_reference_result()
     with running_rust_sidecar(tmp_path) as (port, _spool_dir):
         result = _extract(_rust_extractor(config, tuning, None, url=f"http://127.0.0.1:{port}"), signals, trajectories)
-    assert result.report == reference.report
+    assert result.report == _as_reported_by_the_sidecar(reference.report)
     for stem, reference_stem in zip(result.stems, reference.stems):
         assert stem.gain_notes == reference_stem.gain_notes
         assert _error_to_signal_db(stem.samples, reference_stem.samples) < STEM_PARITY_ERROR_TOLERANCE_DB

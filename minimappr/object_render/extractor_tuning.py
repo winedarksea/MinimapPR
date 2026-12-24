@@ -39,6 +39,9 @@ class LcmvExtractorTuning:
     min_null_angular_separation_deg: float = 5.0
     # Below this the 5 cm tetra cannot separate directions; distortionless constraint only.
     explicit_null_min_frequency_hz: float = 300.0
+    # A planned null counts as applied only if the solved weights respond at most this much to its
+    # direction (target = 0 dB): far above the rounding error of a sound solve, far below audible.
+    applied_null_max_response_db: float = -60.0
     # Recursive smoothing time constant of the post-filter output power.
     postfilter_power_smoothing_ms: float = 15.0
     speed_of_sound_mps: float = SPEED_OF_SOUND_MPS
@@ -48,6 +51,8 @@ class LcmvExtractorTuning:
             raise ValueError("frames_per_block must be > 0 and min_target_silent_frames >= 0")
         if self.target_activity_guard_ms < 0.0 or self.min_null_angular_separation_deg < 0.0:
             raise ValueError("guard and separation must be >= 0")
+        if self.applied_null_max_response_db >= 0.0:
+            raise ValueError("applied_null_max_response_db must be < 0")
         if self.speed_of_sound_mps <= 0.0:
             raise ValueError("speed_of_sound_mps must be > 0")
 

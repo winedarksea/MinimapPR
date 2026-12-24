@@ -122,9 +122,11 @@ time = packet audio time in ns.
 - `SourceTrajectory(source_id, track_id | None, node_id, origin, samples, activity_intervals, label=None, label_category=None)`
 - `DroppedNull(interferer_source_id, reason, angular_separation_deg, affected_frame_count)`
 - `ExtractedStem(source_id, track_id, node_id, samples: float32[n], sample_rate_hz, start_time_ns, covariance_tier,
-  nulled_source_ids, dropped_nulls, gain_notes=())`
+  nulled_source_ids, dropped_nulls, gain_notes=(), every_output_frame_nulled_source_ids=())`
 - `StemExtractionSummary(source_id, covariance_tier, target_silent_frame_count, target_active_frame_count,
-  diagonal_loading_trace_relative, nulled_source_ids, dropped_nulls, gain_notes=())`
+  diagonal_loading_trace_relative, nulled_source_ids, dropped_nulls, gain_notes=(),
+  every_output_frame_nulled_source_ids=(), contributing_output_frame_count=None)`; `nulled_source_ids` = in at least one
+  frame, `every_output_frame_nulled_source_ids` = in every frame that reaches the stem (Python extractor only)
 - `ExtractionReport(node_id, sample_rate_hz, stft_size, stft_hop, stems, residual_bed_mic_domain, notes=())`
 - `ExtractionResult(stems, residual_microphone_signals: float32[channels, n], report)`
 - `RecordingRenderRequest(session_id, listener_node_id, node_ids, start_time_ns, end_time_ns, raw_store_path,
@@ -287,8 +289,9 @@ Zone membership for the policy: attributed track position (`track_position` tier
 (`node_bearing` / `node_only`). Fan-out privacy rule (S5 review): every policy-skipped track overlapping the
 utterance, including tracks below `speech_attribution_min_overlap_fraction` (no row of their own,
 `SpeechTrackAttributionSet.sub_threshold_attributions`), must be in each kept row's
-`ExtractedSpeechAudio.nulled_track_ids` (only `lcmv_beam` nulls; it nulls policy-skipped interferers over the
-whole clip), else that row is dropped too (`rows_skipped_policy_skipped_talker_not_nulled`). With
+`ExtractedSpeechAudio.nulled_track_ids` (only `lcmv_beam` nulls; policy-skipped interferers get the first nulls, over
+the whole clip, and are listed only when nulled in every output frame), else that row is dropped too
+(`rows_skipped_policy_skipped_talker_not_nulled`). With
 `clearest_channel` or `delay_and_sum_beam`, a skipped talker therefore suppresses the whole utterance.
 Label-category gate (Wave 3): `SpeechTrackActivityCandidate.label_category` (live track / stored intervals);
 only tracks whose category is in `SpeechTrackAttributionConfig.speech_attributable_label_categories`

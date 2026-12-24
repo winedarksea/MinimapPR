@@ -49,7 +49,7 @@ def isolated_extractor_registry(monkeypatch):
     monkeypatch.setattr(speech_extraction, "_SPEECH_EXTRACTOR_BUILDERS", dict(speech_extraction._SPEECH_EXTRACTOR_BUILDERS))
 
 
-def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None):
+def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None, zones=ZONES):
     settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **{"stt_enabled": True, **(settings_overrides or {})})
     buffer = StubPinnedBuffer({sensor_id: 0.1 * (index + 1) for index, sensor_id in enumerate(SENSOR_IDS)})
     engine = StubSpeechToTextEngine()
@@ -60,7 +60,7 @@ def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None):
 
     pipeline = SpeechUtterancePipeline(
         speech_config_provider=settings.speech_config,
-        attributor=build_attributor(settings=settings, tracks=tracks, zone_boxes=ZONES),
+        attributor=build_attributor(settings=settings, tracks=tracks, zone_boxes=zones),
         extractor_resolver=CachingSpeechExtractorResolver(
             SpeechExtractorBuildContext(audio_fetcher=PinnedBufferClipAudioFetcher(buffer))
         ),
@@ -145,6 +145,54 @@ async def test_policy_applies_per_track_when_lcmv_nulls_the_denied_talker(storag
     assert [row["track_id"] for row in await _rows(storage)] == ["trk-east"]
     assert len(engine.calls) == 1
     assert pipeline.counters()["policy_skip_deny_zone"] == 1
+
+
+async def _rows_with_denied_talkers(storage, tmp_path, denied_positions, *, allowed_positions=()):
+    """LCMV pipeline run: trk-east plus the named talkers, everyone in ``denied_positions`` in a deny zone."""
+    zones = {
+        f"zone-{track_id}": (x - 0.02, x + 0.02, y - 0.02, y + 0.02) for track_id, (x, y, _z) in denied_positions.items()
+    }
+    tracks = [TWO_TALKERS[0]]
+    tracks += [make_track(track_id, position_m=position) for track_id, position in (*denied_positions.items(), *allowed_positions)]
+    pipeline, _, engine, _, settings = _pipeline(
+        storage=storage,
+        tmp_path=tmp_path,
+        tracks=tracks,
+        zones=zones,
+        settings_overrides={"speech_capture_deny_zone_ids": ",".join(zones), "speech_extraction_method": "lcmv_beam"},
+    )
+    _register_beams(settings)
+    await pipeline.process_utterance_rows(_utterance())
+    return {row["track_id"] for row in await _rows(storage)}, pipeline.counters(), engine
+
+
+async def test_denied_talker_ranked_last_of_four_is_nulled_so_the_other_rows_are_kept(
+    storage, tmp_path, isolated_extractor_registry
+):
+    allowed = (("trk-a", (-3.0, 0.5, 3.0)), ("trk-b", (0.5, -3.0, 0.5)), ("trk-c", (0.0, 0.5, 5.0)))
+    kept, counters, _ = await _rows_with_denied_talkers(
+        storage, tmp_path, {"trk-z": (0.0, 3.0, 1.5)}, allowed_positions=allowed
+    )
+    assert kept == {"trk-east", "trk-a", "trk-b", "trk-c"}
+    assert "rows_skipped_policy_skipped_talker_not_nulled" not in counters
+
+
+@pytest.mark.parametrize(
+    "denied_positions",
+    [
+        pytest.param(
+            {"trk-a": (-3.0, 0.5, 3.0), "trk-b": (0.5, -3.0, 0.5), "trk-c": (0.0, 0.5, 5.0), "trk-z": (0.0, 3.0, 1.5)},
+            id="more_denied_talkers_than_nulls",
+        ),
+        pytest.param({"trk-z": (3.0, 0.1, 1.5)}, id="denied_talker_too_close_to_the_target"),
+    ],
+)
+async def test_row_is_dropped_when_a_denied_talker_cannot_be_nulled(
+    storage, tmp_path, isolated_extractor_registry, denied_positions
+):
+    kept, counters, engine = await _rows_with_denied_talkers(storage, tmp_path, denied_positions)
+    assert kept == set() and engine.calls == []
+    assert counters["rows_skipped_policy_skipped_talker_not_nulled"] == 1
 
 
 async def test_sub_threshold_deny_zone_talker_still_blocks_unnulled_rows(storage, tmp_path):

@@ -32,7 +32,12 @@ from minimappr.object_render.activity_frames import (
     source_activity_frames,
 )
 from minimappr.object_render.extractor_tuning import LcmvExtractorTuning
-from minimappr.object_render.lcmv_weights import TargetNullPlan, lcmv_weights_for_constraints, plan_target_nulls
+from minimappr.object_render.lcmv_weights import (
+    TargetNullPlan,
+    lcmv_weights_for_constraints,
+    null_constraints_hold,
+    plan_target_nulls,
+)
 from minimappr.object_render.mic_domain_residual import StemReprojectionInput, microphone_domain_residual
 from minimappr.object_render.noise_covariance import (
     NoiseCovarianceAccumulator,
@@ -65,9 +70,18 @@ class _TargetState:
     index: int
     activity: SourceActivityFrames
     output_frames: NDArray[np.bool_]
+    # The ``output_frames`` that reach a delivered sample: they cover a real clip sample the
+    # activity gate lets through. Frames meeting the target only in the STFT padding do not.
+    contributing_frames: NDArray[np.bool_]
     covariance: NoiseCovarianceEstimate
     null_plan: TargetNullPlan
+    # Shaped as ``null_plan.nulled_frames``. Starts False and is set by the filter pass once a
+    # frame's solved weights are seen to hold the null, so a frame it missed counts as not nulled.
+    applied_null_frames: NDArray[np.bool_]
     postfilter: FloorLimitedWienerPostfilter
+
+    def every_output_frame_nulled_source_indices(self) -> tuple[int, ...]:
+        return self.null_plan.source_indices_nulled_in_all(self.contributing_frames, self.applied_null_frames)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -99,7 +113,10 @@ class LcmvMultiSourceExtractor:
         start_time_ns: int,
         microphone_positions_node_local_m: NDArray[np.float64],
         trajectories: tuple[SourceTrajectory, ...],
+        must_null_source_ids: frozenset[str] = frozenset(),
     ) -> ExtractionResult:
+        """``must_null_source_ids`` get the first nulls of every other source's stem, over the whole
+        stem; ``every_output_frame_nulled_source_ids`` says for which of them that succeeded."""
         return self.extract_with_components(
             node_id=node_id,
             microphone_signals=microphone_signals,
@@ -108,6 +125,7 @@ class LcmvMultiSourceExtractor:
             microphone_positions_node_local_m=microphone_positions_node_local_m,
             trajectories=trajectories,
             component_microphone_signals={},
+            must_null_source_ids=must_null_source_ids,
         ).result
 
     def extract_with_components(
@@ -120,6 +138,7 @@ class LcmvMultiSourceExtractor:
         microphone_positions_node_local_m: NDArray[np.float64],
         trajectories: tuple[SourceTrajectory, ...],
         component_microphone_signals: Mapping[str, NDArray[np.floating]],
+        must_null_source_ids: frozenset[str] = frozenset(),
     ) -> ComponentExtraction:
         signals = np.asarray(microphone_signals)
         geometry = ArraySteeringGeometry(
@@ -127,7 +146,7 @@ class LcmvMultiSourceExtractor:
             np.fft.rfftfreq(self._config.stft_size, d=1.0 / float(sample_rate_hz)),
             self._tuning.speed_of_sound_mps,
         )
-        _validate_inputs(node_id, signals, geometry, trajectories, component_microphone_signals)
+        _validate_inputs(node_id, signals, geometry, trajectories, component_microphone_signals, must_null_source_ids)
         grid = StftFrameGrid(self._config.stft_size, self._config.stft_hop, int(signals.shape[1]))
         source_ids = tuple(trajectory.source_id for trajectory in trajectories)
         positions_per_frame = self._positions_per_frame(trajectories, grid, start_time_ns, sample_rate_hz)
@@ -139,7 +158,9 @@ class LcmvMultiSourceExtractor:
             )
             for trajectory in trajectories
         ]
-        targets = self._prepare_targets(signals, grid, geometry, activities, positions_per_frame, source_ids, fade_samples, sample_rate_hz)
+        targets = self._prepare_targets(
+            signals, grid, geometry, activities, positions_per_frame, source_ids, fade_samples, sample_rate_hz, must_null_source_ids
+        )
         # Key "" is the capture itself; other keys are optional known components.
         inputs = {"": signals, **dict(component_microphone_signals)}
         stem_buffers = {name: np.zeros((len(targets), grid.sample_count), dtype=np.float32) for name in inputs}
@@ -180,12 +201,18 @@ class LcmvMultiSourceExtractor:
         return np.stack([source_positions_at_times(trajectory, frame_times_ns) for trajectory in trajectories])
 
     def _prepare_targets(
-        self, signals, grid, geometry, activities, positions_per_frame, source_ids, fade_samples, sample_rate_hz
+        self, signals, grid, geometry, activities, positions_per_frame, source_ids, fade_samples, sample_rate_hz, must_null_source_ids
     ) -> list[_TargetState]:
-        output_frames = [
-            frames_overlapping_sample_spans(grid, activity.sample_spans + np.array([-fade_samples, fade_samples]))
-            for activity in activities
+        faded_spans = [activity.sample_spans + np.array([-fade_samples, fade_samples]) for activity in activities]
+        output_frames = [frames_overlapping_sample_spans(grid, spans) for spans in faded_spans]
+        contributing_frames = [
+            frames_overlapping_sample_spans(grid, np.clip(spans, 0, grid.sample_count)) for spans in faded_spans
         ]
+        max_nulls = self._config.max_nulls
+        if must_null_source_ids:
+            # M capsules satisfy at most M constraints, one of them the target's. One null too many
+            # breaks all of them, so ordinary sources must not push the count over.
+            max_nulls = min(max_nulls, geometry.channel_count - 1)
         accumulators = [NoiseCovarianceAccumulator(grid.bin_count, geometry.channel_count) for _ in activities]
         for first_frame, block_frame_count in iterate_frame_blocks(grid, self._tuning.frames_per_block):
             frames = slice(first_frame, first_frame + block_frame_count)
@@ -214,15 +241,27 @@ class LcmvMultiSourceExtractor:
                 active_frames=active_matrix,
                 output_frames=output_frames[index],
                 positions_per_frame=positions_per_frame,
-                max_nulls=self._config.max_nulls,
+                max_nulls=max_nulls,
                 min_null_angular_separation_deg=self._tuning.min_null_angular_separation_deg,
+                must_null_source_ids=must_null_source_ids,
             )
             postfilter = FloorLimitedWienerPostfilter(
                 noise_covariance=covariance.covariance,
                 floor_db=self._config.postfilter_floor_db,
                 smoothing_coefficient=smoothing,
             )
-            targets.append(_TargetState(index, activity, output_frames[index], covariance, null_plan, postfilter))
+            targets.append(
+                _TargetState(
+                    index=index,
+                    activity=activity,
+                    output_frames=output_frames[index],
+                    contributing_frames=contributing_frames[index],
+                    covariance=covariance,
+                    null_plan=null_plan,
+                    applied_null_frames=np.zeros_like(null_plan.nulled_frames),
+                    postfilter=postfilter,
+                )
+            )
         return targets
 
     def _filter_pass(self, inputs, stem_buffers, grid, geometry, targets, positions_per_frame) -> None:
@@ -249,7 +288,8 @@ class LcmvMultiSourceExtractor:
                     )
 
     def _block_weights(self, target, frames, output_mask, geometry, positions_per_frame, null_enabled_bins):
-        """Weights (frames, bins, M) for one block; zero outside ``output_mask``.
+        """Weights (frames, bins, M) for one block; zero outside ``output_mask``. Records in
+        ``target.applied_null_frames`` which planned nulls these weights hold.
 
         Frames sharing an identical constraint set (static sources) are solved once.
         """
@@ -270,6 +310,7 @@ class LcmvMultiSourceExtractor:
         )
         inverse = np.asarray(inverse).reshape(-1)
         group_weights = np.zeros((unique_descriptors.shape[0],) + weights.shape[1:], dtype=np.complex128)
+        group_applied_nulls = np.zeros((unique_descriptors.shape[0], ranked.size), dtype=bool)
         group_frames = frame_offsets[first_offsets]
         null_counts = nulled[group_frames].sum(axis=1)
         for null_count in np.unique(null_counts):
@@ -284,7 +325,12 @@ class LcmvMultiSourceExtractor:
             group_weights[groups] = lcmv_weights_for_constraints(
                 target.covariance.loaded_inverse, steering, null_enabled_bins
             )
+            if null_count > 0:
+                group_applied_nulls[groups[:, None], np.stack(null_columns)] = null_constraints_hold(
+                    group_weights[groups], steering, null_enabled_bins, self._tuning.applied_null_max_response_db
+                )
         weights[frame_offsets] = group_weights[inverse]
+        target.applied_null_frames[frames.start + frame_offsets] = group_applied_nulls[inverse]
         return weights
 
     def _apply_activity_gates(self, stem_buffers, targets, grid, fade_samples) -> None:
@@ -308,6 +354,7 @@ class LcmvMultiSourceExtractor:
             nulled_source_ids=tuple(source_ids[index] for index in target.null_plan.nulled_source_indices()),
             dropped_nulls=target.null_plan.dropped_nulls,
             gain_notes=self._gain_notes(target),
+            every_output_frame_nulled_source_ids=_every_output_frame_nulled_source_ids(target, source_ids),
         )
 
     def _gain_notes(self, target: _TargetState) -> tuple[str, ...]:
@@ -323,6 +370,8 @@ class LcmvMultiSourceExtractor:
             nulled_source_ids=tuple(source_ids[index] for index in target.null_plan.nulled_source_indices()),
             dropped_nulls=target.null_plan.dropped_nulls,
             gain_notes=self._gain_notes(target),
+            every_output_frame_nulled_source_ids=_every_output_frame_nulled_source_ids(target, source_ids),
+            contributing_output_frame_count=int(np.count_nonzero(target.contributing_frames)),
         )
 
     def _report_notes(self, source_count: int) -> tuple[str, ...]:
@@ -336,7 +385,11 @@ class LcmvMultiSourceExtractor:
         )
 
 
-def _validate_inputs(node_id, signals, geometry, trajectories, components) -> None:
+def _every_output_frame_nulled_source_ids(target: _TargetState, source_ids: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(source_ids[index] for index in target.every_output_frame_nulled_source_indices())
+
+
+def _validate_inputs(node_id, signals, geometry, trajectories, components, must_null_source_ids) -> None:
     if signals.ndim != 2 or signals.shape[0] != geometry.channel_count:
         raise ValueError(f"microphone_signals must be ({geometry.channel_count}, samples), got {signals.shape}")
     source_ids = [trajectory.source_id for trajectory in trajectories]
@@ -345,6 +398,9 @@ def _validate_inputs(node_id, signals, geometry, trajectories, components) -> No
     foreign = [trajectory.source_id for trajectory in trajectories if trajectory.node_id != node_id]
     if foreign:
         raise ValueError(f"trajectories {foreign} are not in node {node_id!r}'s local frame")
+    unknown = sorted(must_null_source_ids - set(source_ids))
+    if unknown:
+        raise ValueError(f"must_null_source_ids {unknown} have no trajectory")
     for name, component in components.items():
         if name == "" or np.shape(component) != signals.shape:
             raise ValueError(f"component {name!r} must be non-empty-named with shape {signals.shape}")

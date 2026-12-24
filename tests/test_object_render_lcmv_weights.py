@@ -9,8 +9,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from minimappr.object_render.extractor_tuning import default_object_extraction_config
-from minimappr.object_render.lcmv_weights import lcmv_weights_for_constraints
+from minimappr.object_render.extractor_tuning import LcmvExtractorTuning, default_object_extraction_config
+from minimappr.object_render.lcmv_weights import lcmv_weights_for_constraints, null_constraints_hold
 from minimappr.object_render.noise_covariance import apply_trace_relative_loading
 from minimappr.object_render.steering_vectors import near_field_steering_vectors
 from minimappr.spatial_audio.geometry import SPEED_OF_SOUND_MPS
@@ -84,6 +84,26 @@ def test_mvdr_bins_keep_unit_gain_without_explicit_nulls() -> None:
         inverse, np.stack([target, interferer], axis=-1)[None], np.zeros(GATE_FREQUENCIES_HZ.size, bool)
     )[0]
     np.testing.assert_allclose(_response_db(weights, target), 0.0, atol=1e-9)
+
+
+def test_null_counts_as_applied_only_when_the_weights_hold_it() -> None:
+    target, interferer = _steering(source_position(0.0, 0.0, 10.0)), _steering(source_position(60.0, 0.0, 10.0))
+    constraints = np.stack([target, interferer], axis=-1)[None]
+    inverse = np.broadcast_to(np.eye(4, dtype=complex), (GATE_FREQUENCIES_HZ.size, 4, 4))
+    every_bin, no_bin = np.ones(GATE_FREQUENCIES_HZ.size, bool), np.zeros(GATE_FREQUENCIES_HZ.size, bool)
+    limit_db = LcmvExtractorTuning().applied_null_max_response_db
+
+    def holds(weights, bins=every_bin) -> bool:
+        return bool(null_constraints_hold(weights, constraints, bins, limit_db)[0, 0])
+
+    nulling = lcmv_weights_for_constraints(inverse, constraints, every_bin)
+    assert holds(nulling)
+    assert not holds(nulling, no_bin)  # no bin asked for the null
+    assert not holds(lcmv_weights_for_constraints(inverse, constraints, no_bin))
+    for broken_value in (np.nan, 1.0):
+        one_bad_bin = nulling.copy()
+        one_bad_bin[0, 2, 0] = broken_value
+        assert not holds(one_bad_bin)
 
 
 def _draw_capsule_mismatch(rng: np.random.Generator) -> dict:

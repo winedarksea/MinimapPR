@@ -68,8 +68,8 @@ class SpeechExtractionScene:
     target: TrackAttribution
     interferers: tuple[TrackAttribution, ...] = ()
     activity_intervals_by_track_id: Mapping[str, tuple[ActivityInterval, ...]] = field(default_factory=dict)
-    # Interferers the capture policy skipped: nulled over the whole clip, not
-    # just their tracked activity, so track-activity gaps cannot leak them.
+    # Interferers the capture policy skipped: nulled before all others and over the
+    # whole clip, not just their tracked activity, so activity gaps cannot leak them.
     must_null_track_ids: frozenset[str] = frozenset()
 
 
@@ -202,7 +202,7 @@ class _SteeredSpeechExtractorBase:
     def _extract_blocking(
         self, utterance, scene, clip, geometry, config
     ) -> tuple[NDArray[np.float32], tuple[str, ...], tuple[str, ...]]:
-        """Returns (samples, notes, nulled track ids)."""
+        """Returns (samples, notes, ids of tracks nulled in every output frame)."""
         raise NotImplementedError
 
     @staticmethod
@@ -280,15 +280,21 @@ class LcmvBeamSpeechExtractor(_SteeredSpeechExtractorBase):
             start_time_ns=clip.start_ns,
             microphone_positions_node_local_m=geometry.microphone_positions_node_local_m,
             trajectories=tuple(trajectories),
+            must_null_source_ids=frozenset(
+                trajectory.source_id for trajectory in trajectories[1:] if trajectory.track_id in scene.must_null_track_ids
+            ),
         )
         summary = result.report.stems[0]
         notes.insert(
             0,
             f"lcmv:{scene.target.tier.value} covariance_tier={summary.covariance_tier.value} "
             f"nulled={','.join(summary.nulled_source_ids) or '-'} "
+            f"nulled_every_frame={','.join(summary.every_output_frame_nulled_source_ids) or '-'} "
             f"dropped_nulls={','.join(f'{item.interferer_source_id}:{item.reason.value}' for item in summary.dropped_nulls) or '-'}",
         )
-        nulled_source_ids = set(summary.nulled_source_ids)
+        # The pipeline keeps a clip with a policy-skipped talker on the strength of this list, so one
+        # frame without the null keeps the talker off it.
+        nulled_source_ids = set(summary.every_output_frame_nulled_source_ids)
         nulled_track_ids = tuple(
             trajectory.track_id
             for trajectory in trajectories[1:]
