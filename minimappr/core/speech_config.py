@@ -9,7 +9,9 @@ when the utterance has one, else on the reporting node's position. With
 ``deny_listed_zones`` an utterance in any deny zone is dropped before STT (no
 STT call, no row, no file); with ``allow_listed_zones_only`` only utterances
 inside an allow zone are captured. ``speech_capture_unzoned_action`` decides
-utterances that fall in no zone at all.
+utterances that fall in no zone at all. A possible talker whose range was not measured
+is also skipped when the sector it could be in (``speech_capture_bearing_*``) touches
+a deny zone, or is not entirely inside the allow zones in allow-list mode.
 """
 
 from __future__ import annotations
@@ -46,6 +48,17 @@ DEFAULT_SPEECH_CAPTURE_POLICY = SPEECH_CAPTURE_POLICY_DENY_LISTED_ZONES
 DEFAULT_SPEECH_CAPTURE_DENY_ZONE_IDS = ""
 DEFAULT_SPEECH_CAPTURE_ALLOW_ZONE_IDS = ""
 DEFAULT_SPEECH_CAPTURE_UNZONED_ACTION = SPEECH_UNZONED_ACTION_CAPTURE
+DEFAULT_SPEECH_CAPTURE_BEARING_RANGE_M = 10.0
+DEFAULT_SPEECH_CAPTURE_BEARING_HALF_ANGLE_DEG = 20.0
+# Localization and its label run behind the speech scanner by about a second.
+DEFAULT_SPEECH_CAPTURE_DIRECTION_SETTLE_SECONDS = 2.0
+MAX_DIRECTION_SETTLE_SECONDS = 10.0
+# Beyond this the sector's zone coordinates lose their stated accuracy
+# (``speech_bearing_zone_evidence.ZONE_COORDINATE_ERROR_M``).
+MAX_BEARING_RANGE_M = 100.0
+MIN_BEARING_HALF_ANGLE_DEG = 1.0
+# A 90 degree cone around any bearing contains the vertical: the sector is a full circle.
+MAX_BEARING_HALF_ANGLE_DEG = 90.0
 DEFAULT_SPEECH_EXTRACTION_METHOD = "clearest_channel"
 DEFAULT_STT_ENGINE = "moonshine"
 DEFAULT_STT_LANGUAGE = "en"
@@ -98,6 +111,18 @@ SPEECH_SETTING_SPECS: tuple[SettingSpec, ...] = (
         "capture | skip for utterances located in no zone.",
     ),
     SettingSpec(
+        "speech_capture_bearing_range_m", float, DEFAULT_SPEECH_CAPTURE_BEARING_RANGE_M, True,
+        "How far along its bearing a talker without a known position may be (zone lists).",
+    ),
+    SettingSpec(
+        "speech_capture_bearing_half_angle_deg", float, DEFAULT_SPEECH_CAPTURE_BEARING_HALF_ANGLE_DEG, True,
+        "How far either side of its bearing such a talker may be; 90 = every direction.",
+    ),
+    SettingSpec(
+        "speech_capture_direction_settle_seconds", float, DEFAULT_SPEECH_CAPTURE_DIRECTION_SETTLE_SECONDS, True,
+        "With zone rules: wait this long after an utterance for solves that say where it came from.",
+    ),
+    SettingSpec(
         "speech_extraction_method", str, DEFAULT_SPEECH_EXTRACTION_METHOD, True,
         "clearest_channel | delay_and_sum_beam | lcmv_beam (beams need a track or bearing).",
     ),
@@ -134,6 +159,19 @@ class SpeechCapturePolicyConfig:
     deny_zone_ids: frozenset[str]
     allow_zone_ids: frozenset[str]
     unzoned_action: str
+    bearing_range_m: float = DEFAULT_SPEECH_CAPTURE_BEARING_RANGE_M
+    bearing_half_angle_deg: float = DEFAULT_SPEECH_CAPTURE_BEARING_HALF_ANGLE_DEG
+    direction_settle_seconds: float = DEFAULT_SPEECH_CAPTURE_DIRECTION_SETTLE_SECONDS
+
+    @property
+    def zones_restrict_capture(self) -> bool:
+        """Whether it matters where a talker without a known position could be."""
+        return bool(self.deny_zone_ids) or self.policy == SPEECH_CAPTURE_POLICY_ALLOW_LISTED_ZONES_ONLY
+
+    @property
+    def depends_on_position(self) -> bool:
+        """Whether a talker's position can change the decision at all."""
+        return self.zones_restrict_capture or self.unzoned_action == SPEECH_UNZONED_ACTION_SKIP
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +215,9 @@ def speech_config_from_settings(settings) -> SpeechConfig:
                 parse_comma_separated_names(settings.speech_capture_allow_zone_ids, lowercase=False)
             ),
             unzoned_action=str(settings.speech_capture_unzoned_action).strip().lower(),
+            bearing_range_m=float(settings.speech_capture_bearing_range_m),
+            bearing_half_angle_deg=float(settings.speech_capture_bearing_half_angle_deg),
+            direction_settle_seconds=float(settings.speech_capture_direction_settle_seconds),
         ),
         extraction_method=str(settings.speech_extraction_method).strip().lower(),
         stt_engine=str(settings.stt_engine).strip().lower(),
@@ -215,6 +256,16 @@ def speech_setting_errors(values) -> list[str]:
     for key in ("speech_vad_threshold", "speech_attribution_min_overlap_fraction"):
         if not 0.0 < getattr(values, key) <= 1.0:
             errors.append(f"{key}: must be in (0, 1]")
+    if not 0.0 < getattr(values, "speech_capture_bearing_range_m") <= MAX_BEARING_RANGE_M:
+        errors.append(f"speech_capture_bearing_range_m: must be in (0, {MAX_BEARING_RANGE_M:g}]")
+    half_angle_deg = getattr(values, "speech_capture_bearing_half_angle_deg")
+    if not MIN_BEARING_HALF_ANGLE_DEG <= half_angle_deg <= MAX_BEARING_HALF_ANGLE_DEG:
+        errors.append(
+            "speech_capture_bearing_half_angle_deg: must be in "
+            f"[{MIN_BEARING_HALF_ANGLE_DEG:g}, {MAX_BEARING_HALF_ANGLE_DEG:g}]"
+        )
+    if not 0.0 <= getattr(values, "speech_capture_direction_settle_seconds") <= MAX_DIRECTION_SETTLE_SECONDS:
+        errors.append(f"speech_capture_direction_settle_seconds: must be in [0, {MAX_DIRECTION_SETTLE_SECONDS:g}]")
     if getattr(values, "speech_vad_max_utterance_ms") < getattr(values, "speech_vad_min_utterance_ms"):
         errors.append("speech_vad_max_utterance_ms: must be >= speech_vad_min_utterance_ms")
     for key, allowed in (

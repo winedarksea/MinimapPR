@@ -12,12 +12,14 @@ one audio-time window:
   speech pipeline runs seconds behind live, so the live snapshot still covers it.
 
 A position is "solved" only when its ``capability_tier`` is in
-``positioned_capability_tiers`` and (stored points) its ``range_projection_mode``
-is observable; otherwise it is a placeholder along the bearing ray (prior /
-far-field range), which the attributor turns into a bearing from the node
-instead of a zone-test position: a fabricated range must never decide a
-capture-policy zone. Live ``TrackState`` carries no range mode, so a live
-position is judged by tier alone (the stored source comes first and wins).
+``positioned_capability_tiers`` and its range was measured; otherwise it is a
+placeholder along a ray (prior / far-field range), which the attributor turns
+into a direction instead of a zone-test position: a fabricated range must never
+decide a capture-policy zone. A stored point says so itself
+(``range_projection_mode``). Live ``TrackState`` does not, so the live source asks
+the recent solves the track was built from (``RecentSolveMemory``). When they
+disagree or are gone, the position is reported with ``range_doubtful`` set and
+both readings of it are tested.
 
 Each candidate carries the track's ``label_category`` (live track, or the stored
 intervals' categories via :func:`merged_label_category`) so the attributor can
@@ -26,11 +28,12 @@ keep speech off non-speech tracks.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from minimappr.core.range_projection import range_mode_is_unobservable
+from minimappr.core.recent_solve_memory import RecentSolveMemory
 from minimappr.core.source_trajectory import SourceTrajectoryQuery
 from minimappr.object_render.types import ActivityInterval
 
@@ -73,6 +76,8 @@ class SpeechTrackActivityCandidate:
     activity_source: str
     # Taxonomy category of the track's label (None = the source did not say).
     label_category: str | None = None
+    # The range was not measured, or may not have been: the talker may be anywhere around the node.
+    range_doubtful: bool = False
 
 
 def merged_label_category(categories: Iterable[str | None]) -> str | None:
@@ -137,6 +142,7 @@ class StoredTrackActivitySource:
         )
         midpoint_ns = (start_ns + end_ns) // 2
         nearest_geometry_by_track: dict[str, tuple[int, Vector3 | None, Vector3 | None]] = {}
+        tracks_with_unmeasured_range: set[str] = set()
         for point in points:
             position, ray_point = _split_position(
                 (point.x_m, point.y_m, point.z_m),
@@ -144,10 +150,12 @@ class StoredTrackActivitySource:
                 self._config,
                 range_observed=not range_mode_is_unobservable(point.range_projection_mode),
             )
-            # A ray placeholder lies on the reporting node's bearing ray; seen from
-            # another node it points nowhere meaningful, so only this node's count.
-            if position is None and point.reporting_node_id not in (None, node_id):
-                continue
+            if position is None:
+                tracks_with_unmeasured_range.add(point.track_id)
+                # A ray placeholder lies on the reporting node's bearing ray; seen from
+                # another node it points nowhere meaningful, so only this node's count.
+                if point.reporting_node_id not in (None, node_id):
+                    continue
             distance_ns = abs(point.time_ns - midpoint_ns)
             current = nearest_geometry_by_track.get(point.track_id)
             if current is None or distance_ns < current[0]:
@@ -163,6 +171,7 @@ class StoredTrackActivitySource:
                     bearing_ray_point_site_m=ray_point,
                     activity_source=self.source_name,
                     label_category=merged_label_category(categories_by_track[track_id]),
+                    range_doubtful=position is None and track_id in tracks_with_unmeasured_range,
                 )
             )
         return candidates
@@ -171,8 +180,15 @@ class StoredTrackActivitySource:
 class LiveTrackManagerActivitySource:
     source_name = ACTIVITY_SOURCE_LIVE_TRACKS
 
-    def __init__(self, *, track_manager: Any, config: SpeechTrackActivitySourceConfig = SpeechTrackActivitySourceConfig()) -> None:
+    def __init__(
+        self,
+        *,
+        track_manager: Any,
+        recent_solves_getter: Callable[[], RecentSolveMemory | None],
+        config: SpeechTrackActivitySourceConfig = SpeechTrackActivitySourceConfig(),
+    ) -> None:
         self._track_manager = track_manager
+        self._recent_solves_getter = recent_solves_getter
         self._config = config
 
     async def candidates(self, *, node_id: str, start_ns: int, end_ns: int) -> list[SpeechTrackActivityCandidate]:
@@ -186,7 +202,10 @@ class LiveTrackManagerActivitySource:
             if not interval.overlaps(start_ns, end_ns):
                 continue
             position = tuple(float(value) for value in track.position_m)
-            solved, ray_point = _split_position(position, track.capability_tier, self._config)
+            some_measured, some_unmeasured = self._ranges_behind_position(track.id, start_ns=start_ns)
+            solved, ray_point = _split_position(
+                position, track.capability_tier, self._config, range_observed=some_measured or not some_unmeasured
+            )
             candidates.append(
                 SpeechTrackActivityCandidate(
                     track_id=track.id,
@@ -195,6 +214,19 @@ class LiveTrackManagerActivitySource:
                     bearing_ray_point_site_m=ray_point,
                     activity_source=self.source_name,
                     label_category=merged_label_category((track.label_category,)),
+                    range_doubtful=solved is None or some_unmeasured or not some_measured,
                 )
             )
         return sorted(candidates, key=lambda candidate: candidate.track_id)
+
+    def _ranges_behind_position(self, track_id: str, *, start_ns: int) -> tuple[bool, bool]:
+        """Whether any solve behind the track's current position measured its range, and whether
+        any did not: those since shortly before the utterance, else the latest. Neither = unknown."""
+        recent_solves = self._recent_solves_getter()
+        solves = recent_solves.solves_of_track(track_id) if recent_solves is not None else []
+        margin_ns = int(self._config.trajectory_point_search_margin_seconds * NANOSECONDS_PER_SECOND)
+        behind_position = [solve for solve in solves if solve.last_time_ns >= start_ns - margin_ns] or solves[-1:]
+        return (
+            any(solve.range_observed for solve in behind_position),
+            any(not solve.range_observed for solve in behind_position),
+        )

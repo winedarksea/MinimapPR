@@ -26,6 +26,7 @@ from typing import Awaitable, Callable, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from minimappr.core.speech_bearing_zone_evidence import SpeechBearingZoneEvidence
 from minimappr.models import TranscriptRecord
 
 # Transcript ids (and the retained audio file stem, ``<id>.wav``) start with this;
@@ -36,7 +37,8 @@ TRANSCRIPT_ID_PREFIX = "txt-"
 class AttributionTier(StrEnum):
     # The utterance overlaps an active track with a position: zone from the track.
     TRACK_POSITION = "track_position"
-    # No positioned track, but the node has a bearing for it: zone unknown beyond the node.
+    # No positioned track, but the node has a bearing for it: zone ids are the node's, and
+    # ``bearing_zone_evidence`` says which zones the talker could be in.
     NODE_BEARING = "node_bearing"
     # Only the node is known: zone from the node position.
     NODE_ONLY = "node_only"
@@ -53,6 +55,13 @@ class CapturePolicyAction(StrEnum):
     SKIP_DENY_ZONE = "skip_deny_zone"
     SKIP_NOT_IN_ALLOW_ZONE = "skip_not_in_allow_zone"
     SKIP_UNZONED = "skip_unzoned"
+    # Only the talker's direction is known (``SpeechBearingZoneEvidence``):
+    # it could be in a deny zone,
+    SKIP_BEARING_TOUCHES_DENY_ZONE = "skip_bearing_touches_deny_zone"
+    # it could be outside the allow zones,
+    SKIP_BEARING_NOT_INSIDE_ALLOW_ZONES = "skip_bearing_not_inside_allow_zones"
+    # or the node's position is unknown, so it could be anywhere.
+    SKIP_BEARING_UNPLACED = "skip_bearing_unplaced"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +99,8 @@ class TrackAttribution:
     bearing_elevation_deg: float | None = None
     # Share of the utterance the attributed track was active for.
     overlap_fraction: float | None = None
+    # Where a possible talker whose range was not measured could be. Can only add capture-policy skips.
+    bearing_zone_evidence: SpeechBearingZoneEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)

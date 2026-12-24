@@ -278,6 +278,9 @@ await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_traje
 | `speech_capture_policy` | str | `deny_listed_zones` | yes | or `allow_listed_zones_only`. |
 | `speech_capture_deny_zone_ids` / `speech_capture_allow_zone_ids` | str (comma list, case kept) | "" | yes | Zone id lists. |
 | `speech_capture_unzoned_action` | str | `capture` | yes | or `skip` for utterances in no zone. |
+| `speech_capture_bearing_range_m` | float | 10.0 | yes | How far along its bearing a talker without a position may be, (0, 100]. |
+| `speech_capture_bearing_half_angle_deg` | float | 20.0 | yes | How far either side of it, [1, 90]; 90 = every direction. |
+| `speech_capture_direction_settle_seconds` | float | 2.0 | yes | With zone rules: wait this long after an utterance for its solves, [0, 10]. |
 | `speech_extraction_method` | str | `clearest_channel` | yes | `clearest_channel \| delay_and_sum_beam \| lcmv_beam`. |
 | `stt_engine` | str | `moonshine` | no | `STT_ENGINES = {"moonshine"}` (S2 extends with its engines). |
 | `stt_language` | str | `en` | yes | Language hint. |
@@ -285,21 +288,83 @@ await storage.delete_source_trajectories_older_than(cutoff_ns) -> {"source_traje
 | `speech_conversation_gap_seconds` | float | 10.0 | yes | Same-zone utterances closer than this share a `conversation_id` (S5). |
 
 Zone membership for the policy: attributed track position (`track_position` tier: a solve whose tier is
-`full_3d`/`2d` and, for stored points, whose `range_projection_mode` is observable), else the node position
-(`node_bearing` / `node_only`). Fan-out privacy rule (S5 review): every policy-skipped track overlapping the
+`full_3d`/`2d` and whose range was measured), else the node position (`node_bearing` / `node_only`). Stored points say
+whether the range was measured (`range_projection_mode`). A live track does not, so the solves it was built from are
+looked up in `RecentSolveMemory` (`core/recent_solve_memory.py`): the last 4096 localized solves, in memory only, filled
+by `PositionObservationPipeline` for both the Rust and the Python path. Zones are read from storage once for each judgement
+(`core/speech_current_zone_matcher.py`), not from the app's `ZoneMatcher`, which keeps them for 5 s.
+
+Bearing sector: speech that may come from a talker of unmeasured range must also pass a test of where around the node
+that talker could be (`core/speech_bearing_zone_evidence.py`, carried on `TrackAttribution.bearing_zone_evidence`). It
+is skipped when the sector touches a deny zone (`skip_bearing_touches_deny_zone`), or in `allow_listed_zones_only` when
+the sector is not entirely inside the union of the allow zones (`skip_bearing_not_inside_allow_zones`). The sector can
+only add skips. Three sources feed it:
+- One array's far solve (`range_asymptotic`, `range_boundary`, weak range observability) gives a direction and starts no
+  track. Every such solve within 2 s of the voiced span that this node took part in becomes an
+  `untracked_direction_attribution`, unless its label cannot speak or its track is already attributed
+  (`core/speech_untracked_directions.py`). A solve without a label counts as a talker. The sector runs along the ray, in
+  site axes, and ignores the placeholder distance. Only the sector judges it: `speech_capture_unzoned_action` does not
+  apply, and a node inside a deny zone blocks because the sector starts there. A talker with a measured position in the
+  same direction does not clear it, because a second person may stand in front of or behind the first.
+- A track at a placeholder position (`range_bearing_projected`, a far solve over several arrays) gets the full circle
+  around the node: its ray starts between the arrays, so from this node the placeholder can lie in another direction
+  than the talker. Its position is not used for zones.
+- A live track whose solves disagree, or are no longer in the memory, may or may not be at its position. Both the
+  zones at that position and the full circle are tested, and either can skip it.
+
+A solve with a measured position that is on no attributed track (held back, ambiguous, not started, on a hidden track) is
+collected in the same way, but judged by all the zone rules at its position, like a track heard only briefly.
+Without any zone rule (no deny zone, no allow-list mode, unzoned speech captured) neither kind of solve is collected.
+
+Tracks with a measured position and tracks of another category are judged as before. The half-angle is that of a cone,
+so the sector widens with elevation and becomes the full circle once the cone contains the vertical (70 degrees up or
+down by default). It is also the full circle when the ray starts more than 0.5 m (or the array radius, if larger) from
+the node, or is shorter than that. When the node's position is unknown, the talker is skipped (`skip_bearing_unplaced`)
+if any deny zone is listed or allow-list mode is on. Each action is counted in the pipeline status as `policy_<action>`,
+skipped directions also as `policy_skipped_untracked_directions`; `attributor_stats` counts `untracked_directions`,
+`bearing_zone_sector_full_circle` and `bearing_zone_sector_unplaced`.
+
+Late solves: when a deny zone is listed, allow-list mode is on or unzoned speech is skipped, an utterance is not judged
+until `speech_capture_direction_settle_seconds` after it ended. Each row is judged again just before it is transcribed
+and just before it is stored. A solve, a label or a zone edit that arrives in between can drop the row
+(`rows_skipped_after_late_evidence`). So can an edited setting: these judgements require that both the settings the
+utterance started with and the current ones permit the row, each with the sector of its own range and half-angle.
+Deleting or moving a zone takes effect immediately, including for an utterance in progress; only the settings are also
+judged as they were at the start. What arrives after the row is stored changes nothing.
+`attributor_stats` counts every judgement.
+
+Limits of the bearing sector:
+- A bearing that is wrong by more than the half-angle can miss a deny zone, and so can a talker beyond the range.
+- Walls are ignored: a deny zone behind a wall still blocks.
+- A solve or track labelled as a sound that cannot speak (a bird, a vehicle) gets no sector, so a talker mislabelled
+  that way is only judged at the node, or at the track's position.
+- Speech with no direction at all still uses the node position. That includes a solve the server or sidecar rejected
+  (low confidence, implausible range): it is reported at the node and its direction is lost.
+- A steady unlabelled sound towards a deny zone blocks speech at that node until it gets a label.
+- A lone talker with a measured position loses its row when one of its own weaker solves gave only a direction and that
+  sector touches a deny zone (in allow-list mode: is not entirely inside the allow zones). `lcmv_beam` does not help
+  there, because it cannot null the direction it listens to.
+- `lcmv_beam` nulls a skipped direction at its bearing, not over the whole sector.
+- An unlabelled sound or another person at a position in a deny zone blocks for 2 s before and after it is heard.
+- In allow-list mode little far speech is captured indoors, because the whole sector must be inside.
+  Overlap neighbouring allow zones slightly: a gap between them inside the sector blocks.
+
+Fan-out privacy rule (S5 review): every policy-skipped track overlapping the
 utterance, including tracks below `speech_attribution_min_overlap_fraction` (no row of their own,
-`SpeechTrackAttributionSet.sub_threshold_attributions`), must be in each kept row's
+`SpeechTrackAttributionSet.sub_threshold_attributions`) and directions without a track
+(`untracked_direction_attributions`), must be in each kept row's
 `ExtractedSpeechAudio.nulled_track_ids` (only `lcmv_beam` nulls; policy-skipped interferers get the first nulls, over
-the whole clip, and are listed only when nulled in every output frame), else that row is dropped too
+the whole clip, and are listed only when nulled in every output frame, which needs 20° or more between the talker and the target), else that row is dropped too
 (`rows_skipped_policy_skipped_talker_not_nulled`). With
-`clearest_channel` or `delay_and_sum_beam`, a skipped talker therefore suppresses the whole utterance.
+`clearest_channel` or `delay_and_sum_beam`, a skipped talker therefore suppresses the whole utterance. So does one
+judged by the full circle, with any method: its direction is not known, so no null can be aimed at it.
 Label-category gate (Wave 3): `SpeechTrackActivityCandidate.label_category` (live track / stored intervals);
 only tracks whose category is in `SpeechTrackAttributionConfig.speech_attributable_label_categories`
 (`speech`, `human`, `person`, `unknown`; None counts as unknown) get rows or policy decisions. Others (a piano)
 go to `SpeechTrackAttributionSet.non_speech_interferer_attributions`: no row, but extraction nulls them. Accessor:
 `Settings.speech_config() -> SpeechConfig(enabled, vad: SpeechVadConfig, audio_retention_enabled,
 audio_retention_seconds, audio_dir, capture_policy: SpeechCapturePolicyConfig(policy, deny_zone_ids,
-allow_zone_ids, unzoned_action), extraction_method, stt_engine, stt_language, stt_model_id, stt_model_cache_dir,
+allow_zone_ids, unzoned_action, bearing_range_m, bearing_half_angle_deg, direction_settle_seconds), extraction_method, stt_engine, stt_language, stt_model_id, stt_model_cache_dir,
 attribution_min_overlap_fraction, conversation_gap_seconds, transcript_retention_seconds)`;
 `SpeechVadConfig(scanner_enabled, model_path, poll_interval_seconds, threshold, min_utterance_ms,
 max_utterance_ms, pre_roll_ms, post_roll_ms)`. Vocabularies: `SPEECH_CAPTURE_POLICIES`,
@@ -341,12 +406,13 @@ Retention: `run_recording_objects_retention` clears speech audio (summary key `s
 
 - Enums: `AttributionTier{track_position,node_bearing,node_only}`,
   `SpeechExtractionMethod{clearest_channel,delay_and_sum_beam,lcmv_beam}`,
-  `CapturePolicyAction{capture,skip_deny_zone,skip_not_in_allow_zone,skip_unzoned}`.
+  `CapturePolicyAction{capture,skip_deny_zone,skip_not_in_allow_zone,skip_unzoned,skip_bearing_touches_deny_zone,
+  skip_bearing_not_inside_allow_zones,skip_bearing_unplaced}`.
 - `VadSegment(start_ns, end_ns, peak_speech_probability)`
 - `SpeechUtterance(utterance_id, node_id, sensor_ids, utterance_start_ns, utterance_end_ns, clip_start_ns,
   clip_end_ns, peak_speech_probability, buffer_pin_id=None)`
 - `TrackAttribution(tier, track_id, zone_ids, position_m, bearing_azimuth_deg=None, bearing_elevation_deg=None,
-  overlap_fraction=None)`
+  overlap_fraction=None, bearing_zone_evidence=None)`
 - `CapturePolicyDecision(action, matched_zone_ids, reason)`, `.capture -> bool`
 - `ExtractedSpeechAudio(samples: float32, sample_rate_hz, start_ns, method, notes=())`
 - `WordTiming(word, start_ns, end_ns, confidence=None)`

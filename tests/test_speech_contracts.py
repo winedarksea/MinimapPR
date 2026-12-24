@@ -66,6 +66,7 @@ def test_defaults_and_vocabulary() -> None:
     assert settings.stt_enabled is False
     config = settings.speech_config()
     assert config.enabled is False and config.audio_retention_enabled is False
+    assert (config.capture_policy.bearing_range_m, config.capture_policy.bearing_half_angle_deg) == (10.0, 20.0)
     assert SPEECH_EXTRACTION_METHODS == {method.value for method in SpeechExtractionMethod}
     assert CapturePolicyDecision(CapturePolicyAction.CAPTURE, (), "no zone").capture
 
@@ -83,6 +84,15 @@ def test_zone_lists_keep_case() -> None:
         ("stt_engine", "whisper"),
         ("speech_vad_threshold", 0.0),
         ("speech_vad_max_utterance_ms", 10.0),
+        ("speech_capture_bearing_range_m", 0.0),
+        ("speech_capture_bearing_range_m", 100.1),
+        ("speech_capture_bearing_range_m", float("nan")),
+        ("speech_capture_bearing_half_angle_deg", 0.0),
+        ("speech_capture_bearing_half_angle_deg", 90.1),
+        ("speech_capture_bearing_half_angle_deg", float("nan")),
+        ("speech_capture_direction_settle_seconds", -0.1),
+        ("speech_capture_direction_settle_seconds", 10.1),
+        ("speech_capture_direction_settle_seconds", float("nan")),
     ],
 )
 def test_invalid_values_rejected(key, value) -> None:

@@ -18,9 +18,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 from minimappr.api.rust_localization_solve_contract import EVENT_TRIGGERED_ATTEMPT_KINDS
+from minimappr.core.handoff_spatial_status import LOCALIZATION_SOLVE_BEARING_FEATURE_KEY
 from minimappr.core.localization_provenance import LOCALIZATION_SOLVE_FEATURE_KEY
 from minimappr.core.localized_render_handoff_hooks import SOLVE_ORIGIN_PYTHON_INGEST
+from minimappr.core.range_projection import range_mode_is_unobservable
 from minimappr.models import spatial_display_mode_for_detection
 
 if TYPE_CHECKING:
@@ -57,6 +61,15 @@ class PositionObservation:
     event_triggered: bool
     # How the solve resolved range (``core/range_projection.py``); None when untagged.
     range_projection_mode: str | None = None
+    contributing_sensor_ids: tuple[str, ...] = ()
+    # Where the solve's ray starts (contributing-sensor centroid); None when the product does not say.
+    ray_origin_m: tuple[float, float, float] | None = None
+
+    @property
+    def range_observed(self) -> bool:
+        """False when ``position_m`` is only a placeholder on the solve's ray, including the
+        projected positions the tracker does accept."""
+        return self.tracker_eligible and not range_mode_is_unobservable(self.range_projection_mode)
 
     @property
     def tracker_eligible(self) -> bool:
@@ -87,6 +100,24 @@ def _solve_is_event_triggered(*, solve_origin: str, attempt_kind: str | None) ->
     if attempt_kind is not None:
         return attempt_kind in _EVENT_TRIGGERED_ATTEMPT_KIND_VALUES
     return solve_origin == SOLVE_ORIGIN_PYTHON_INGEST
+
+
+def _solve_ray_origin_m(localized_product: "LocalizedCandidate") -> tuple[float, float, float] | None:
+    # Rust products state the origin; a Python-ingest solve projects from its selected sensors' centroid.
+    bearing = localized_product.extra_classification_features.get(LOCALIZATION_SOLVE_BEARING_FEATURE_KEY)
+    if isinstance(bearing, dict) and bearing.get("origin_position_m") is not None:
+        origin = bearing["origin_position_m"]
+    else:
+        positions = [
+            localized_product.selected_positions[sensor_id]
+            for sensor_id in localized_product.selected_sensor_ids
+            if sensor_id in localized_product.selected_positions
+        ]
+        if not positions:
+            return None
+        origin = np.mean(np.asarray(positions, dtype=np.float64), axis=0)
+    x, y, z = (float(value) for value in origin)
+    return (x, y, z)
 
 
 def position_observation_from_localized_product(
@@ -131,4 +162,6 @@ def position_observation_from_localized_product(
         attempt_kind=attempt_kind,
         event_triggered=_solve_is_event_triggered(solve_origin=solve_origin, attempt_kind=attempt_kind),
         range_projection_mode=branch.localization_range_projection_mode,
+        contributing_sensor_ids=tuple(localized_product.selected_sensor_ids),
+        ray_origin_m=_solve_ray_origin_m(localized_product),
     )

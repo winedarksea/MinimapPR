@@ -9,6 +9,15 @@ Precedence (privacy first):
    policy is switched to ``allow_listed_zones_only``.
 2. An utterance located in no zone follows ``speech_capture_unzoned_action``.
 3. ``allow_listed_zones_only`` requires at least one allow-listed zone.
+4. A possible talker whose range was not measured passed 1-3 on the *node's*
+   position (or a doubtful one of its own), which says little about where it
+   stands. It is then also skipped when the sector it could be in touches a deny
+   zone, or (``allow_listed_zones_only``) is not entirely inside the allow zones.
+   This step can only turn a capture into a skip.
+
+A direction that is on no track is judged by step 4 alone (``decide_direction``). Its
+sector starts at the node, so a node in a deny zone still blocks; the node being in no
+zone says nothing about the talker.
 """
 
 from __future__ import annotations
@@ -27,7 +36,8 @@ from minimappr.core.speech_contracts import CapturePolicyAction, CapturePolicyDe
 
 class ZoneListSpeechCapturePolicy:
     """Zone deny/allow lists over ``attribution.zone_ids`` (which already reflect
-    the attributed track position, else the node position)."""
+    the attributed track position, else the node position), then over the bearing
+    sector of a talker without a position."""
 
     def __init__(self, config: SpeechCapturePolicyConfig) -> None:
         if config.policy not in (SPEECH_CAPTURE_POLICY_DENY_LISTED_ZONES, SPEECH_CAPTURE_POLICY_ALLOW_LISTED_ZONES_ONLY):
@@ -37,6 +47,46 @@ class ZoneListSpeechCapturePolicy:
         self._config = config
 
     def decide(self, attribution: TrackAttribution) -> CapturePolicyDecision:
+        decision = self._decide_by_zone_ids(attribution)
+        if not decision.capture:
+            return decision
+        return self._bearing_skip(attribution) or decision
+
+    def decide_direction(self, attribution: TrackAttribution) -> CapturePolicyDecision:
+        """For a possible talker that is only a direction, with no track and no position of its own."""
+        return self._bearing_skip(attribution) or CapturePolicyDecision(
+            action=CapturePolicyAction.CAPTURE,
+            matched_zone_ids=(),
+            reason=f"nothing along the bearing forbids capture ({attribution.tier.value})",
+        )
+
+    def _bearing_skip(self, attribution: TrackAttribution) -> CapturePolicyDecision | None:
+        evidence = attribution.bearing_zone_evidence
+        only_allow_zones = self._config.policy == SPEECH_CAPTURE_POLICY_ALLOW_LISTED_ZONES_ONLY
+        if evidence is None or not self._config.zones_restrict_capture:
+            return None
+        if evidence.sector is None:
+            return CapturePolicyDecision(
+                action=CapturePolicyAction.SKIP_BEARING_UNPLACED,
+                matched_zone_ids=(),
+                reason=f"talker known only by direction and the bearing cannot be placed on the map ({attribution.tier.value})",
+            )
+        touched_zone_ids = evidence.zone_ids_touched(self._config.deny_zone_ids)
+        if touched_zone_ids:
+            return CapturePolicyDecision(
+                action=CapturePolicyAction.SKIP_BEARING_TOUCHES_DENY_ZONE,
+                matched_zone_ids=touched_zone_ids,
+                reason=f"bearing reaches deny-listed zone(s) {list(touched_zone_ids)} ({attribution.tier.value})",
+            )
+        if only_allow_zones and not evidence.is_fully_inside(self._config.allow_zone_ids):
+            return CapturePolicyDecision(
+                action=CapturePolicyAction.SKIP_BEARING_NOT_INSIDE_ALLOW_ZONES,
+                matched_zone_ids=(),
+                reason=f"bearing is not entirely inside the allow-listed zones ({attribution.tier.value})",
+            )
+        return None
+
+    def _decide_by_zone_ids(self, attribution: TrackAttribution) -> CapturePolicyDecision:
         zone_ids = tuple(attribution.zone_ids)
         denied_zone_ids = tuple(zone_id for zone_id in zone_ids if zone_id in self._config.deny_zone_ids)
         if denied_zone_ids:

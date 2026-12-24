@@ -52,6 +52,7 @@ from minimappr.core.position_observation_event_solve_hold import (
     fix_may_wait_for_label,
     settle_held_event_solves,
 )
+from minimappr.core.recent_solve_memory import RecentSolveMemory
 from minimappr.core.source_trajectory import (
     NOOP_REASON_DISABLED,
     NoOpSourceTrajectoryRecorder,
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
     from minimappr.models import TrackState
 
 logger = logging.getLogger(__name__)
+LOCALIZED_REPORTING_MODALITY = "localized"
 
 
 class PositionObservationPipeline(ClassifiedSolveResolutionMixin):
@@ -105,6 +107,8 @@ class PositionObservationPipeline(ClassifiedSolveResolutionMixin):
         # Evicted solves whose fix family may not start a track: the observation is
         # gone with the entry, so the track-start denial is remembered alongside.
         self._evicted_solves_denied_track_start: set[str] = set()
+        # Every solve with a direction, trackable or not (read by speech attribution).
+        self.recent_solves = RecentSolveMemory()
         self._drain_task: asyncio.Task | None = None
         self._held_event_solves = HeldEventSolvesAwaitingRender()
 
@@ -122,9 +126,12 @@ class PositionObservationPipeline(ClassifiedSolveResolutionMixin):
             localized_product, reporting_modality=reporting_modality, solve_origin=solve_origin
         )
         metrics.position_observations_received += 1
+        # An omni result sits at the node itself: no direction.
+        if observation is not None and observation.reporting_modality == LOCALIZED_REPORTING_MODALITY:
+            self.recent_solves.remember(observation)
         if observation is None or not observation.tracker_eligible:
             # Not a trackable fix; its classification keeps the pre-P5 path
-            # (partial binding at most), so nothing is recorded.
+            # (partial binding at most), so the tracker and ledger never see it.
             metrics.position_observations_not_tracker_eligible += 1
             return
         if not self._tracker_has_two_step_api():
@@ -255,6 +262,7 @@ class PositionObservationPipeline(ClassifiedSolveResolutionMixin):
         entry.state = SolveLedgerState.APPLIED
         entry.track_id = outcome.track_id
         entry.started_track = outcome.started_track
+        self.recent_solves.note_track(entry.observation.solve_id, outcome.track_id)
         metrics.position_observations_applied += 1
         self.trajectory_recorder.record_applied_solve(observation=entry.observation, track_id=outcome.track_id)
         self._publish_live_track(outcome.track_id)
@@ -399,6 +407,7 @@ class PositionObservationPipeline(ClassifiedSolveResolutionMixin):
         track = await self._resolve_track_for_classified_solve(solve_id, classified_update_kwargs)
         record_classified_track_activity(self.trajectory_recorder, track, classified_update_kwargs)
         if track is not None:
+            self.recent_solves.note_track(solve_id, track.id)
             # The label may have revealed or re-labelled it: publish without waiting for the next fix.
             self._publish_live_track(track.id)
         return track

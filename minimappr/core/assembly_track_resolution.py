@@ -94,6 +94,7 @@ async def resolve_detection_track(
 ) -> TrackResolution:
     field_mode = getattr(tracker, "field_mode", None)
     below_display = detection_is_below_display_threshold(classification_features)
+    _note_solve_label(position_observations, solve_id, label_category, classification_features)
     resolution = TrackResolution(track=None, below_display_threshold=below_display)
     classified_update_kwargs = _classified_update_kwargs(
         field_mode=field_mode,
@@ -179,6 +180,17 @@ async def resolve_detection_track(
     return resolution
 
 
+def _note_solve_label(
+    position_observations: "PositionObservationPipeline | None",
+    solve_id: str | None,
+    label_category: str,
+    classification_features: dict[str, Any],
+) -> None:
+    # A sub-display label is too weak to say that the source was not a talker.
+    if position_observations is not None and not detection_is_below_display_threshold(classification_features):
+        position_observations.recent_solves.note_label_category(solve_id, label_category)
+
+
 def _finds_nothing_trackable(field_mode: Any, label_category: str, below_display: bool) -> bool:
     belief_applies = field_mode is not None and field_mode.belief_applies(label_category)
     return below_display and not belief_applies
@@ -245,7 +257,12 @@ async def label_observed_solve_track_without_report(
     solve: labels (and reveals) the track the position moved, resolves a held
     fix, or makes the label-aware update of a fix that never reached a track.
     Solves the pipeline never observed keep the pre-P5 behaviour: no tracker work."""
-    if position_observations is None or not position_observations.knows_solve(solve_id):
+    if position_observations is None:
+        return
+    if not position_observations.knows_solve(solve_id):
+        _note_solve_label(
+            position_observations, solve_id, resolve_kwargs["label_category"], resolve_kwargs["classification_features"]
+        )
         return
     await resolve_detection_track(
         tracker=tracker,

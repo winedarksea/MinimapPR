@@ -177,6 +177,36 @@ async def test_one_solve_updates_the_tracker_once_when_event_and_covering_render
     assert metrics.position_observation_labels_attached == 2
 
 
+async def test_every_localized_solve_is_remembered_with_the_track_it_reached() -> None:
+    tracker, metrics = TrackManager(Settings()), FusionMetrics()
+    pipeline = _pipeline(tracker, metrics)
+    applied = _localized_product(candidate_id="evt-applied", position_m=(5.0, 5.0, 1.0))
+    # A scheduled render may not start a track, but its classification may.
+    scheduled = _localized_product(
+        candidate_id="rust-scheduled", position_m=(80.0, 0.0, 1.0), solve_id="scheduled", attempt_kind=SCHEDULED_RENDER_ATTEMPT_KIND
+    )
+    far = _localized_product(candidate_id="evt-far", position_m=(0.0, 50.0, 1.0))
+    far.localization_branch.localization_range_projection_mode = "range_asymptotic"
+    omni = _localized_product(candidate_id="evt-omni", position_m=(0.0, 0.0, 1.0))
+    for product in (applied, scheduled, far):
+        await _observe(pipeline, product, SOLVE_ORIGIN_PYTHON_INGEST)
+    await pipeline.observe_localized_solve(
+        localized_product=omni, reporting_modality="omni", solve_origin=SOLVE_ORIGIN_PYTHON_INGEST
+    )
+    await pipeline.drain()
+
+    def remembered() -> dict:
+        solves = pipeline.recent_solves.solves_near(start_ns=T0_NS, end_ns=T0_NS, margin_ns=0)
+        return {solve.solve_id: (solve.track_id, solve.range_observed) for solve in solves}
+
+    [hidden] = await tracker.snapshot(include_hidden=True)
+    assert remembered() == {"evt-applied": (hidden.id, True), "scheduled": (None, True), "evt-far": (None, False)}
+    started = await pipeline.track_for_classified_solve(
+        solve_id="scheduled", classified_update_kwargs=_classified_kwargs((80.0, 0.0, 1.0))
+    )
+    assert remembered()["scheduled"] == (started.id, True)
+
+
 async def test_two_same_label_callers_in_one_cluster_at_the_same_time_both_update() -> None:
     tracker, metrics = TrackManager(Settings()), FusionMetrics()
     pipeline = _pipeline(tracker, metrics)

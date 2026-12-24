@@ -9,11 +9,13 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from minimappr.core.position_observation import PositionObservation
+from minimappr.core.recent_solve_memory import RecentSolveMemory
 from minimappr.core.speech_node_array_geometry import RegistrySpeechNodeArrayGeometryProvider
 from minimappr.core.speech_node_only_attribution import NodeOnlySpeechTrackAttributor
 from minimappr.core.speech_track_activity_sources import LiveTrackManagerActivitySource
 from minimappr.core.speech_track_attribution import TrackOverlapSpeechTrackAttributor
-from minimappr.models import NodeOrientation, TrackState
+from minimappr.models import NodeOrientation, TrackState, spatial_display_mode_for_detection
 
 NS_PER_SECOND = 1_000_000_000
 SPEED_OF_SOUND_MPS = 343.0
@@ -66,6 +68,15 @@ class BoxZoneMatcher:
             if x_min <= lat <= x_max and y_min <= lon <= y_max
         ]
 
+    async def read(self):
+        return self
+
+    def zone_polygons_geo(self):
+        return [
+            (zone_id, [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]])
+            for zone_id, (x_min, x_max, y_min, y_max) in sorted(self.boxes.items())
+        ]
+
 
 class StubTrackManager:
     def __init__(self, tracks: list[TrackState] | None = None) -> None:
@@ -98,12 +109,71 @@ def make_track(
     )
 
 
-def build_attributor(*, settings, tracks=(), zone_boxes=None, registry=None, extra_sources=()):
+def make_solve(
+    solve_id: str,
+    position_m,
+    *,
+    range_mode: str = "range_asymptotic",
+    ray_origin_m=tuple(NODE_POSITION_M),
+    node_id: str = NODE_ID,
+    sensor_ids=SENSOR_IDS,
+    time_s: float = 10.5,
+    range_observability: float | None = None,
+) -> PositionObservation:
+    """What ``PositionObservationPipeline`` sees of one solve; by default one array's far solve."""
+    time_ns = int(time_s * NS_PER_SECOND)
+    return PositionObservation(
+        solve_id=solve_id,
+        solve_origin="test",
+        reporting_node_id=node_id,
+        cluster_id=None,
+        event_time_ns=time_ns,
+        window_center_time_ns=time_ns,
+        position_m=tuple(position_m),
+        position_covariance_m2=None,
+        reporting_modality="localized",
+        spatial_display_mode=spatial_display_mode_for_detection(
+            reporting_modality="localized",
+            feature_summary={
+                "localization_range_projection_mode": range_mode,
+                "localization_range_observability": range_observability,
+            },
+        ),
+        capability_tier="full_3d",
+        contributing_sensor_count=len(sensor_ids),
+        attempt_kind=None,
+        event_triggered=True,
+        range_projection_mode=range_mode,
+        contributing_sensor_ids=tuple(sensor_ids),
+        ray_origin_m=ray_origin_m,
+    )
+
+
+def remember_track_solve(memory: RecentSolveMemory, track: TrackState, *, range_mode: str = "range_refined") -> None:
+    """One solve behind ``track``'s current position."""
+    solve = make_solve(
+        f"solve-of-{track.id}", track.position_m, range_mode=range_mode, time_s=track.last_seen_ns / NS_PER_SECOND
+    )
+    memory.remember(solve)
+    memory.note_track(solve.solve_id, track.id)
+
+
+def build_attributor(*, settings, tracks=(), zone_boxes=None, registry=None, extra_sources=(), recent_solves=None):
+    """Without ``recent_solves``, every live track's position counts as measured."""
+    if recent_solves is None:
+        recent_solves = RecentSolveMemory()
+        for track in tracks:
+            remember_track_solve(recent_solves, track)
     registry = registry or StubNodeRegistry()
     zone_matcher = BoxZoneMatcher(dict(zone_boxes or {}))
     frame = IdentityCoordinateFrame()
     return TrackOverlapSpeechTrackAttributor(
-        activity_sources=(*extra_sources, LiveTrackManagerActivitySource(track_manager=StubTrackManager(list(tracks)))),
+        activity_sources=(
+            *extra_sources,
+            LiveTrackManagerActivitySource(
+                track_manager=StubTrackManager(list(tracks)), recent_solves_getter=lambda: recent_solves
+            ),
+        ),
         node_geometry_provider=RegistrySpeechNodeArrayGeometryProvider(registry=registry),
         node_only_attributor=NodeOnlySpeechTrackAttributor(
             registry=registry, coordinate_frame_getter=lambda: frame, zone_matcher=zone_matcher
@@ -111,6 +181,7 @@ def build_attributor(*, settings, tracks=(), zone_boxes=None, registry=None, ext
         zone_matcher=zone_matcher,
         coordinate_frame_getter=lambda: frame,
         speech_config_provider=settings.speech_config,
+        recent_solves_getter=lambda: recent_solves,
     )
 
 

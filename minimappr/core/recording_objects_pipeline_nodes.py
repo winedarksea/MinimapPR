@@ -119,6 +119,17 @@ def _add_speech_pipeline_node(*, settings, add_node, add_edge, make_param, audio
             make_param("VAD scanner", speech_config.vad.scanner_enabled, "speech_vad_scanner_enabled"),
             make_param("VAD threshold", speech_config.vad.threshold, "speech_vad_threshold"),
             make_param("Capture policy", speech_config.capture_policy.policy, "speech_capture_policy"),
+            make_param("Bearing zone range (m)", speech_config.capture_policy.bearing_range_m, "speech_capture_bearing_range_m"),
+            make_param(
+                "Bearing zone half-angle (deg)",
+                speech_config.capture_policy.bearing_half_angle_deg,
+                "speech_capture_bearing_half_angle_deg",
+            ),
+            make_param(
+                "Wait for direction (s)",
+                speech_config.capture_policy.direction_settle_seconds,
+                "speech_capture_direction_settle_seconds",
+            ),
             make_param("Keep audio", speech_config.audio_retention_enabled, "speech_audio_retention_enabled"),
             make_param("Extraction", speech_config.extraction_method, "speech_extraction_method"),
             make_param("STT engine", speech_config.stt_engine, "stt_engine"),

@@ -1,15 +1,20 @@
 """VAD-scanner utterance pipeline (C3 ``SpeechPipeline``, kind ``vad_utterance``).
 
     scanner (S1, own task) --submit_utterance--> bounded queue (drop-oldest, counted)
-      -> worker: attribute (one attribution per overlapping track, S5)
+      -> worker: [zone rules set: wait until the utterance is old enough for its solves
+         to have arrived] -> attribute (one attribution per overlapping track, S5)
          -> per attribution: capture policy -> [skip: no STT/row/file for it]
          -> privacy: a skipped talker (incl. sub-threshold and non-speech-category
-            overlaps) must be in every kept row's ``nulled_track_ids`` (only LCMV
-            nulls), else the row is dropped too (counted)
+            overlaps, and directions no track stands for) must be in every kept row's
+            ``nulled_track_ids`` (only LCMV nulls), else the row is dropped too (counted)
          -> per captured attribution: extract from the pinned buffer window,
             steered at its track with the utterance's other tracks as
             interferers (pin released after the last extraction)
-         -> per extraction: STT in a worker thread -> conversation id (S5)
+         -> per extraction: [zone rules set: judge again; a solve, a setting or a zone
+            that changed since may drop the row]
+            -> STT in a worker thread
+            -> [zone rules set: judge again, as before STT]
+            -> conversation id (S5)
             -> optional audio file (retention on only)
             -> TranscriptRecord -> Storage.insert_transcript_record -> consumers
 
@@ -47,8 +52,9 @@ from minimappr.classifiers.speech_to_text_engines import (
     checked_speech_to_text_result,
 )
 from minimappr.core.speech_beam_extractors import SceneAwareSpeechExtractor, SpeechExtractionScene
+from minimappr.core.speech_capture_judgement import SpeechCaptureJudgement, judge_speech_capture
 from minimappr.core.speech_capture_policy import ZoneListSpeechCapturePolicy, decide_speech_audio_retention
-from minimappr.core.speech_config import SpeechConfig
+from minimappr.core.speech_config import SpeechCapturePolicyConfig, SpeechConfig
 from minimappr.core.speech_conversation_grouping import ConversationRowKey, SpeechConversationGrouper
 from minimappr.core.speech_contracts import (
     TRANSCRIPT_ID_PREFIX,
@@ -279,54 +285,37 @@ class SpeechUtterancePipeline:
             return ()
         extractions: list[tuple[TrackAttribution, ExtractedSpeechAudio]] = []
         try:
-            attribution_set = await self._attribute(utterance)
+            await self._wait_for_solves_to_settle(utterance, speech_config)
+            attribution_set = await self._attribute(utterance, speech_config.capture_policy)
             if attribution_set is None:
                 return ()
-            policy = ZoneListSpeechCapturePolicy(speech_config.capture_policy)
-            captured: list[TrackAttribution] = []
-            for attribution in attribution_set.attributions:
-                decision = policy.decide(attribution)
-                if decision.capture:
-                    captured.append(attribution)
-                else:
-                    self._record_skip(utterance, decision)
-            # A skipped talker is still audible in every other row's clip: its track id must
-            # be nulled by that row's extraction (LCMV) or the row is dropped too (a no-track
-            # node_only row nulls nothing). Row-less tracks the policy would skip count too: a
-            # sub-threshold talker, or a non-speech-category track (maybe a mislabelled talker).
-            skipped_rows = [attribution for attribution in attribution_set.attributions if attribution not in captured]
-            row_less_skipped = []
-            for key, row_less in (
-                ("sub_threshold_talkers", attribution_set.sub_threshold_attributions),
-                ("non_speech_interferers", attribution_set.non_speech_interferer_attributions),
-            ):
-                skipped = [item for item in row_less if not policy.decide(item).capture]
-                if skipped:
-                    self._counters[f"policy_skipped_{key}"] += len(skipped)
-                row_less_skipped.extend(skipped)
-            policy_skipped_track_ids = frozenset(
-                item.track_id for item in (*skipped_rows, *row_less_skipped) if item.track_id is not None
-            )
+            judgement = await self._judge(attribution_set, speech_config.capture_policy)
+            for decision in judgement.skip_decisions:
+                self._record_skip(utterance, decision)
+            for key, count in judgement.row_less_skip_counts.items():
+                self._counters[f"policy_skipped_{key}"] += count
             if len(attribution_set.attributions) > 1:
                 self._counters["utterances_fanned_out"] += 1
             all_tracks = (*attribution_set.attributions, *attribution_set.sub_threshold_attributions)
             all_tracks += attribution_set.non_speech_interferer_attributions
-            for attribution in captured:
+            # Only the skipped directions: a null nobody needs costs the target.
+            all_tracks += judgement.skipped_untracked_directions
+            for attribution in judgement.captured:
                 scene = SpeechExtractionScene(
                     target=attribution,
                     interferers=tuple(other for other in all_tracks if other is not attribution),
                     activity_intervals_by_track_id=attribution_set.activity_intervals_by_track_id,
-                    must_null_track_ids=policy_skipped_track_ids,
+                    must_null_track_ids=judgement.must_null_track_ids,
                 )
                 extracted = await self._extract(utterance, scene, speech_config)
                 if extracted is None:
                     continue
-                if not policy_skipped_track_ids.issubset(extracted.nulled_track_ids):
+                unnulled = judgement.unnulled_track_ids(extracted.nulled_track_ids)
+                if unnulled:
                     self._counters["rows_skipped_policy_skipped_talker_not_nulled"] += 1
-                    unnulled = sorted(policy_skipped_track_ids - set(extracted.nulled_track_ids))
                     logger.debug(
                         "speech utterance %s row for track %s dropped: policy-skipped talkers %s not nulled by %s",
-                        utterance.utterance_id, attribution.track_id, unnulled, extracted.method.value,
+                        utterance.utterance_id, attribution.track_id, sorted(unnulled), extracted.method.value,
                     )
                     continue
                 extractions.append((attribution, extracted))
@@ -335,19 +324,64 @@ class SpeechUtterancePipeline:
             self._release_pin(utterance)
         transcript_ids = []
         for attribution, extracted in extractions:
+            if not await self._still_permitted(utterance, attribution, extracted, speech_config.capture_policy):
+                continue
             stt_result = await self._transcribe(utterance, extracted, speech_config)
             if stt_result is None:
+                continue
+            # Transcription takes long enough for a late solve or label, and a stored row is not taken back.
+            if not await self._still_permitted(utterance, attribution, extracted, speech_config.capture_policy):
                 continue
             transcript_id = await self._persist_and_publish(utterance, attribution, extracted, stt_result, speech_config)
             if transcript_id is not None:
                 transcript_ids.append(transcript_id)
         return tuple(transcript_ids)
 
-    async def _attribute(self, utterance: SpeechUtterance) -> SpeechTrackAttributionSet | None:
+    async def _wait_for_solves_to_settle(self, utterance: SpeechUtterance, speech_config: SpeechConfig) -> None:
+        capture_policy = speech_config.capture_policy
+        if not capture_policy.depends_on_position:
+            return
+        age_seconds = (self._wall_clock_ns() - utterance.utterance_end_ns) / NANOSECONDS_PER_SECOND
+        # Packet time may run ahead of this host's clock: never wait longer than the setting.
+        remaining_seconds = min(capture_policy.direction_settle_seconds - age_seconds, capture_policy.direction_settle_seconds)
+        if remaining_seconds > 0.0:
+            await asyncio.sleep(remaining_seconds)
+
+    async def _judge(
+        self, attribution_set: SpeechTrackAttributionSet, capture_policy: SpeechCapturePolicyConfig
+    ) -> SpeechCaptureJudgement:
+        return await asyncio.to_thread(judge_speech_capture, ZoneListSpeechCapturePolicy(capture_policy), attribution_set)
+
+    async def _still_permitted(
+        self,
+        utterance: SpeechUtterance,
+        attribution: TrackAttribution,
+        extracted: ExtractedSpeechAudio,
+        starting_policy: SpeechCapturePolicyConfig,
+    ) -> bool:
+        """Judge the row again on what is known now. The rules may have been edited since the
+        utterance was taken up: both the starting and the current ones must permit it, each with
+        the bearing sector of its own range and half-angle."""
+        for policy in {starting_policy, self._speech_config_provider().capture_policy}:
+            if not policy.depends_on_position:
+                continue
+            attribution_set = await self._attribute(utterance, policy)
+            if attribution_set is not None:
+                judgement = await self._judge(attribution_set, policy)
+                if judgement.permits_row(attribution.track_id, extracted.nulled_track_ids):
+                    continue
+            self._counters["rows_skipped_after_late_evidence"] += 1
+            logger.debug("speech utterance %s row for track %s dropped when judged again", utterance.utterance_id, attribution.track_id)
+            return False
+        return True
+
+    async def _attribute(
+        self, utterance: SpeechUtterance, capture_policy: SpeechCapturePolicyConfig
+    ) -> SpeechTrackAttributionSet | None:
         try:
             attribute_all = getattr(self._attributor, "attribute_all", None)
             if attribute_all is not None:
-                return await attribute_all(utterance)
+                return await attribute_all(utterance, capture_policy=capture_policy)
             attribution = await self._attributor.attribute(utterance)
             return SpeechTrackAttributionSet(utterance_id=utterance.utterance_id, attributions=(attribution,))
         except Exception:  # noqa: BLE001

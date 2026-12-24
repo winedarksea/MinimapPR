@@ -14,6 +14,7 @@ from tests.speech_attribution_test_helpers import (
     NODE_ID,
     NS_PER_SECOND,
     SENSOR_IDS,
+    BoxZoneMatcher,
     StubNodeRegistry,
     build_attributor,
     make_track,
@@ -147,6 +148,9 @@ async def test_stored_source_uses_nearest_point_and_beats_live_position():
 
 
 class _EmptyTrajectoryStorage:
+    async def list_zones(self):
+        return [{"id": zone_id, "polygon_geo": polygon} for zone_id, polygon in BoxZoneMatcher(dict(ZONES)).zone_polygons_geo()]
+
     async def query_track_activity_intervals(self, *, start_ns, end_ns, track_ids=None, limit=None):
         return []
 
@@ -158,15 +162,18 @@ async def test_host_wiring_builds_stored_then_live_sources():
     from types import SimpleNamespace
 
     from minimappr.core.speech_track_attribution import build_track_overlap_speech_attributor
-    from tests.speech_attribution_test_helpers import BoxZoneMatcher, IdentityCoordinateFrame, StubTrackManager
+    from minimappr.core.recent_solve_memory import RecentSolveMemory
+    from tests.speech_attribution_test_helpers import IdentityCoordinateFrame, StubTrackManager, remember_track_solve
 
+    recent_solves = RecentSolveMemory()
+    remember_track_solve(recent_solves, make_track("trk-east"))
     host = SimpleNamespace(
         storage=_EmptyTrajectoryStorage(),
         tracker=StubTrackManager([make_track("trk-east")]),
         registry=StubNodeRegistry(),
-        zone_matcher=BoxZoneMatcher(dict(ZONES)),
         coordinate_frame=IdentityCoordinateFrame(),
         settings=Settings(),
+        _position_observations=lambda: SimpleNamespace(recent_solves=recent_solves),
     )
     attributor = build_track_overlap_speech_attributor(host)
     attribution = await attributor.attribute(_utterance())
@@ -175,6 +182,7 @@ async def test_host_wiring_builds_stored_then_live_sources():
         "trk-east",
         ("zone-east",),
     )
+    assert attribution.bearing_zone_evidence is None  # the host's recent solves say it was measured
 
 
 async def test_stored_unobservable_range_point_is_a_bearing_not_a_zone_position():
@@ -202,6 +210,8 @@ async def test_another_nodes_bearing_ray_point_is_not_used_for_this_nodes_bearin
     attributor = build_attributor(settings=Settings(), zone_boxes=ZONES, extra_sources=(StoredTrackActivitySource(trajectory_query=query),))
     (attribution,) = (await attributor.attribute_all(_utterance())).attributions
     assert (attribution.tier, attribution.track_id, attribution.bearing_azimuth_deg) == (AttributionTier.NODE_ONLY, "trk-1", None)
+    # It is a far talker all the same: it may be anywhere around this node.
+    assert attribution.bearing_zone_evidence.sector.half_angle_rad is None
 
 
 async def test_non_speech_category_track_is_an_interferer_not_a_row():

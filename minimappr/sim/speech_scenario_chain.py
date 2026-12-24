@@ -109,6 +109,12 @@ class _NoZoneMatcher:
     async def match_geo_point(self, lat: float, lon: float, now_ns=None):
         return []
 
+    def zone_polygons_geo(self):
+        return []
+
+    async def read(self):
+        return self
+
 
 class GroundTruthTrackActivitySource:
     """One track per scene source, active where the source is: a talker's voiced spans merged
@@ -173,8 +179,8 @@ class AttributionRecordingAttributor:
     async def attribute(self, utterance: SpeechUtterance) -> TrackAttribution:
         return (await self.attribute_all(utterance)).attributions[0]
 
-    async def attribute_all(self, utterance: SpeechUtterance) -> SpeechTrackAttributionSet:
-        attribution_set = await self._inner.attribute_all(utterance)
+    async def attribute_all(self, utterance: SpeechUtterance, **kwargs: Any) -> SpeechTrackAttributionSet:
+        attribution_set = await self._inner.attribute_all(utterance, **kwargs)
         self.attribution_sets.append((utterance, attribution_set))
         return attribution_set
 
@@ -227,6 +233,7 @@ def build_scene_attributor(
         zone_matcher=zone_matcher,
         coordinate_frame_getter=lambda: frame,
         speech_config_provider=settings.speech_config,
+        recent_solves_getter=lambda: None,
     )
 
 

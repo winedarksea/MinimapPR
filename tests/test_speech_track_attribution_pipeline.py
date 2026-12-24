@@ -12,6 +12,7 @@ import pytest
 
 from minimappr.config import Settings
 from minimappr.core import speech_extraction
+from minimappr.core.recent_solve_memory import RecentSolveMemory
 from minimappr.core.speech_beam_extractors import SpeechBeamExtractorDependencies, register_speech_beam_extractors
 from minimappr.core.speech_contracts import TranscriptQuery
 from minimappr.core.speech_extraction import (
@@ -28,7 +29,9 @@ from tests.speech_attribution_test_helpers import (
     SENSOR_IDS,
     StubNodeRegistry,
     build_attributor,
+    make_solve,
     make_track,
+    remember_track_solve,
 )
 from tests.speech_pipeline_test_helpers import StubPinnedBuffer, StubSpeechToTextEngine, make_utterance
 
@@ -49,7 +52,7 @@ def isolated_extractor_registry(monkeypatch):
     monkeypatch.setattr(speech_extraction, "_SPEECH_EXTRACTOR_BUILDERS", dict(speech_extraction._SPEECH_EXTRACTOR_BUILDERS))
 
 
-def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None, zones=ZONES):
+def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None, zones=ZONES, recent_solves=None):
     settings = Settings(speech_audio_dir=tmp_path / "speech_audio", **{"stt_enabled": True, **(settings_overrides or {})})
     buffer = StubPinnedBuffer({sensor_id: 0.1 * (index + 1) for index, sensor_id in enumerate(SENSOR_IDS)})
     engine = StubSpeechToTextEngine()
@@ -60,7 +63,7 @@ def _pipeline(*, storage, tmp_path, tracks=(), settings_overrides=None, zones=ZO
 
     pipeline = SpeechUtterancePipeline(
         speech_config_provider=settings.speech_config,
-        attributor=build_attributor(settings=settings, tracks=tracks, zone_boxes=zones),
+        attributor=build_attributor(settings=settings, tracks=tracks, zone_boxes=zones, recent_solves=recent_solves),
         extractor_resolver=CachingSpeechExtractorResolver(
             SpeechExtractorBuildContext(audio_fetcher=PinnedBufferClipAudioFetcher(buffer))
         ),
@@ -235,6 +238,114 @@ async def test_non_speech_track_outside_deny_zones_does_not_block_rows(storage, 
     assert len(await pipeline.process_utterance_rows(_utterance())) == 1
     assert [row["track_id"] for row in await _rows(storage)] == ["trk-east"]
     assert "policy_skipped_non_speech_interferers" not in pipeline.counters()
+
+
+# Two arrays 60 m apart solve a far talker: a visible full_3d track on a placeholder 50 m out,
+# on a ray that starts between the arrays.
+PLACEHOLDER_M = (30.0, -50.0, 1.5)
+
+
+def _projected(track_id="trk-far", **kwargs):
+    return make_track(track_id, position_m=PLACEHOLDER_M, **kwargs)
+
+
+def _solves(*, measured=(), projected=()):
+    memory = RecentSolveMemory()
+    for track in measured:
+        remember_track_solve(memory, track)
+    for track in projected:
+        remember_track_solve(memory, track, range_mode="range_bearing_projected")
+    return memory
+
+
+@pytest.mark.parametrize("extraction_method", ["clearest_channel", "lcmv_beam"])
+async def test_far_talker_of_several_arrays_is_blocked_by_a_deny_zone_on_any_side(
+    storage, tmp_path, isolated_extractor_registry, extraction_method
+):
+    # From this node the placeholder points away from the zone, but the talker may be in it. Nor
+    # can LCMV null a talker whose direction is not known, so the other talker's row goes too.
+    far = _projected()
+    pipeline, buffer, engine, _, settings = _pipeline(
+        storage=storage,
+        tmp_path=tmp_path,
+        tracks=(TWO_TALKERS[0], far),
+        recent_solves=_solves(measured=TWO_TALKERS[:1], projected=[far]),
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north", "speech_extraction_method": extraction_method},
+    )
+    _register_beams(settings)
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert await _rows(storage) == () and engine.calls == []
+    assert pipeline.counters()["policy_skip_bearing_touches_deny_zone"] == 1
+    assert pipeline.counters()["rows_skipped_policy_skipped_talker_not_nulled"] == 1
+    assert buffer.unpinned == ["pin-utt-1"]
+
+
+async def test_far_talker_of_several_arrays_is_recorded_when_no_deny_zone_is_near(storage, tmp_path):
+    # The placeholder itself lies in a deny zone, but nothing says the talker does.
+    far, zones = _projected(), {"zone-placeholder": (29.0, 31.0, -51.0, -49.0)}
+    pipeline, _, _, _, _ = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=(far,), recent_solves=_solves(projected=[far]), zones=zones,
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-placeholder"},
+    )
+    assert len(await pipeline.process_utterance_rows(_utterance())) == 1
+    (row,) = await _rows(storage)
+    assert row["track_id"] == "trk-far" and row["attribution_tier"] == "node_bearing"
+
+
+async def test_brief_far_talker_blocks_unnulled_rows(storage, tmp_path):
+    brief = _projected(first_seen_ns=0, last_seen_ns=int(9.2 * NS_PER_SECOND))
+    pipeline, _, engine, _, _ = _pipeline(
+        storage=storage,
+        tmp_path=tmp_path,
+        tracks=(TWO_TALKERS[0], brief),
+        recent_solves=_solves(measured=TWO_TALKERS[:1], projected=[brief]),
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north"},
+    )
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert engine.calls == []
+    assert pipeline.counters()["policy_skipped_sub_threshold_talkers"] == 1
+
+
+async def test_far_bird_near_a_deny_zone_does_not_block_speech(storage, tmp_path):
+    bird = _projected(label="robin", label_category="wildlife")
+    pipeline, _, _, _, _ = _pipeline(
+        storage=storage,
+        tmp_path=tmp_path,
+        tracks=(TWO_TALKERS[0], bird),
+        recent_solves=_solves(measured=TWO_TALKERS[:1], projected=[bird]),
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north"},
+    )
+    assert len(await pipeline.process_utterance_rows(_utterance())) == 1
+    assert [row["track_id"] for row in await _rows(storage)] == ["trk-east"]
+
+
+@pytest.mark.parametrize("known_solves", ["none", "one measured, one not"])
+@pytest.mark.parametrize(
+    ("deny_zone", "action"),
+    [("zone-east", "policy_skip_deny_zone"), ("zone-north", "policy_skip_bearing_touches_deny_zone")],
+)
+async def test_live_position_of_doubtful_range_is_tested_both_ways(storage, tmp_path, known_solves, deny_zone, action):
+    # In zone-east if the position is right; if it is a placeholder, zone-north is as likely.
+    track, memory = TWO_TALKERS[0], RecentSolveMemory()
+    if known_solves != "none":
+        remember_track_solve(memory, track)
+        projected = make_solve("projected", PLACEHOLDER_M, range_mode="range_bearing_projected", time_s=10.0)
+        memory.remember(projected)
+        memory.note_track("projected", track.id)
+    pipeline, _, _, _, _ = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=(track,), recent_solves=memory,
+        settings_overrides={"speech_capture_deny_zone_ids": deny_zone},
+    )
+    assert await pipeline.process_utterance_rows(_utterance()) == ()
+    assert pipeline.counters()[action] == 1
+
+
+async def test_measured_live_position_is_judged_at_that_position_alone(storage, tmp_path):
+    pipeline, _, _, _, _ = _pipeline(
+        storage=storage, tmp_path=tmp_path, tracks=TWO_TALKERS[:1], recent_solves=_solves(measured=TWO_TALKERS[:1]),
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north,zone-node"},
+    )
+    assert len(await pipeline.process_utterance_rows(_utterance())) == 1
 
 
 async def test_steered_method_extracts_each_row_towards_its_track(storage, tmp_path, isolated_extractor_registry):

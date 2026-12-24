@@ -2327,6 +2327,9 @@ class Settings:
     speech_capture_deny_zone_ids: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_DENY_ZONE_IDS
     speech_capture_allow_zone_ids: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_ALLOW_ZONE_IDS
     speech_capture_unzoned_action: str = speech_defaults.DEFAULT_SPEECH_CAPTURE_UNZONED_ACTION
+    speech_capture_bearing_range_m: float = speech_defaults.DEFAULT_SPEECH_CAPTURE_BEARING_RANGE_M
+    speech_capture_bearing_half_angle_deg: float = speech_defaults.DEFAULT_SPEECH_CAPTURE_BEARING_HALF_ANGLE_DEG
+    speech_capture_direction_settle_seconds: float = speech_defaults.DEFAULT_SPEECH_CAPTURE_DIRECTION_SETTLE_SECONDS
     speech_extraction_method: str = speech_defaults.DEFAULT_SPEECH_EXTRACTION_METHOD
     stt_engine: str = speech_defaults.DEFAULT_STT_ENGINE
     stt_language: str = speech_defaults.DEFAULT_STT_LANGUAGE
