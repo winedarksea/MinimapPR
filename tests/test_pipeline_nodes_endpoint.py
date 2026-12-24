@@ -51,6 +51,15 @@ class TestGetPipelineNodes:
             # No frames have been ingested, so no nodes tracked yet.
             assert resp.json()["nodes"] == []
 
+    def test_rules_stage_reports_the_absorbed_call_queue(self, monkeypatch, tmp_path):
+        _configure_env(monkeypatch, tmp_path)
+        monkeypatch.setenv("MINIMAPPR_FUSION_RULES_QUEUE_SIZE", "7")
+        with TestClient(app) as client:
+            client.patch("/api/v1/pipeline/nodes/node-a/audio", json={"hp_hz": 80.0})  # lists the node
+            (node,) = client.get("/api/v1/pipeline/nodes").json()["nodes"]
+            (rules_stage,) = [stage for stage in node["stages"] if stage["name"] == "rules"]
+            assert (rules_stage["queue_depth"], rules_stage["queue_max"]) == (0, 7)
+
 
 # ---------------------------------------------------------------------------
 # PATCH /api/v1/pipeline/nodes/{node_id}/audio

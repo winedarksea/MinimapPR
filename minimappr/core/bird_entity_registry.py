@@ -68,6 +68,8 @@ class BirdEntityChange:
     kind: BirdEntityChangeKind
     entity: BirdEntityRecord
     previous_state: BirdEntitySpatialState | None = None
+    # The entity now stands on this observation's own fix, not on a better one it already had.
+    uses_observed_fix: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +222,7 @@ class BirdEntityRegistry:
             created = self._create(observation, estimate)
             if fix_sample is not None:
                 remember_fix(created, fix_sample, self._config)
-            return BirdEntityChange(kind="created", entity=created)
+            return BirdEntityChange(kind="created", entity=created, uses_observed_fix=created.is_spatial)
         if fix_sample is not None:
             remember_fix(entity, fix_sample, self._config)
         previous_state = entity.state
@@ -235,12 +237,15 @@ class BirdEntityRegistry:
         if entity.canonical_detection_id is None:
             entity.canonical_detection_id = observation.detection_id
         self._apply_species(entity, observation)
+        uses_observed_fix = False
         if ENTITY_STATE_RANK[estimate.state] >= ENTITY_STATE_RANK[entity.state]:
             self._apply_estimate(entity, estimate, observation.event_time_ns)
+            # The estimate may be the track's position while the detection only gave a bearing.
+            uses_observed_fix = fix_sample is not None or entity.state == ENTITY_STATE_DIRECTION_KNOWN
         if entity.state != previous_state:
             entity.last_state_change_ns = observation.event_time_ns
-            return BirdEntityChange(kind="state_changed", entity=entity, previous_state=previous_state)
-        return BirdEntityChange(kind="updated", entity=entity, previous_state=previous_state)
+        return BirdEntityChange(kind="updated" if entity.state == previous_state else "state_changed", entity=entity,
+                                previous_state=previous_state, uses_observed_fix=uses_observed_fix)
 
     def _entity_for_track_if_same_species(
         self, observation: BirdEntityObservation, fix_sample: EntityFixSample | None

@@ -5,16 +5,25 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, get_args
 
 from minimappr.core.rule_action_handlers import LoggingRuleActionHandler, WebsocketRuleActionHandler  # noqa: F401 - re-exported
-from minimappr.interfaces import ActionDescriptor, RuleEngine, RuleEvaluationResult
+from minimappr.interfaces import (
+    RULE_ALREADY_USED_UP_REASON,
+    RULE_COOLDOWN_REASON,
+    ActionDescriptor,
+    RuleEngine,
+    RuleEvaluationResult,
+)
 from minimappr.models import DetectionEvent, TrackState, TranscriptRecord
 
 
 logger = logging.getLogger(__name__)
+
+KNOWN_REPORTING_MODALITIES = frozenset(get_args(DetectionEvent.model_fields["reporting_modality"].annotation))
 
 
 def _as_set(value: Any) -> set[str]:
@@ -74,6 +83,23 @@ class RuleCondition:
         if self.min_confidence is not None:
             out["min_confidence"] = self.min_confidence
         return out
+
+
+def reporting_modality_errors(rules: list[RuleDef], *, saved_rules: list[dict[str, Any]]) -> list[str]:
+    """Unknown modalities, which would make a rule never fire.
+
+    Values the saved file already holds pass: every save sends all rules, so
+    refusing an old one would block edits to the others.
+    """
+    accepted = set(KNOWN_REPORTING_MODALITIES)
+    for saved in saved_rules:
+        accepted |= _as_set(saved["when"]["reporting_modalities"])
+    known = ", ".join(sorted(KNOWN_REPORTING_MODALITIES))
+    return [
+        f"rules[{index}] ({rule.rule_id}): unknown reporting_modalities {sorted(unknown)}; use {known}"
+        for index, rule in enumerate(rules)
+        if (unknown := rule.condition.reporting_modalities - accepted)
+    ]
 
 
 @dataclass(slots=True)
@@ -209,6 +235,7 @@ class ConfigRuleEngine(RuleEngine):
         *,
         detection: DetectionEvent | None = None,
         track: TrackState | None = None,
+        used_up_rule_ids: Collection[str] = (),
     ) -> list[RuleEvaluationResult]:
         self.reload()
         now_ns = time.time_ns()
@@ -222,6 +249,13 @@ class ConfigRuleEngine(RuleEngine):
                 continue
             if rule.scope == "track" and track is None:
                 continue
+            if rule.rule_id in used_up_rule_ids:
+                # Before the cooldown: repeats of one animal must not restart it
+                # and silence the next animal.
+                out.append(
+                    RuleEvaluationResult(rule_id=rule.rule_id, matched=False, reason=RULE_ALREADY_USED_UP_REASON)
+                )
+                continue
 
             match, reason = _matches(rule, detection=detection, track=track)
             if not match:
@@ -232,7 +266,7 @@ class ConfigRuleEngine(RuleEngine):
                 key = rule.rule_id
                 last = self._last_fire_ns.get(key)
                 if last is not None and now_ns - last < int(rule.cooldown_seconds * 1_000_000_000):
-                    out.append(RuleEvaluationResult(rule_id=rule.rule_id, matched=False, reason="cooldown"))
+                    out.append(RuleEvaluationResult(rule_id=rule.rule_id, matched=False, reason=RULE_COOLDOWN_REASON))
                     continue
                 self._last_fire_ns[key] = now_ns
 
@@ -275,7 +309,7 @@ class ConfigRuleEngine(RuleEngine):
                 key = rule.rule_id
                 last = self._last_fire_ns.get(key)
                 if last is not None and now_ns - last < int(rule.cooldown_seconds * 1_000_000_000):
-                    out.append(RuleEvaluationResult(rule_id=rule.rule_id, matched=False, reason="cooldown"))
+                    out.append(RuleEvaluationResult(rule_id=rule.rule_id, matched=False, reason=RULE_COOLDOWN_REASON))
                     continue
                 self._last_fire_ns[key] = now_ns
 

@@ -137,6 +137,12 @@ class ZoneMatcher:
         now_ns: int | None = None,
     ) -> tuple[bool, list[str]]:
         await self.refresh_if_due(now_ns=now_ns)
+        return self.loaded_detection_policies(zone_ids=zone_ids, label=label, label_category=label_category)
+
+    def loaded_detection_policies(
+        self, *, zone_ids: list[str], label: str, label_category: str
+    ) -> tuple[bool, list[str]]:
+        """``evaluate_detection_policies`` on the zones already loaded: no await, no refresh."""
         label_key = label.strip().lower()
         category_key = label_category.strip().lower()
         zone_set = {zone_id.strip().lower() for zone_id in zone_ids}

@@ -206,3 +206,25 @@ def test_geometry_helpers() -> None:
         max_half_width_deg=45.0, sigma_multiplier=2.0,
     )
     assert fan.half_width_deg == 15.0 and fan.range_min_m is None
+
+
+def test_a_change_says_whether_the_entity_uses_the_observed_fix() -> None:
+    registry = sequential_registry()
+    track = track_state()
+    observations = [
+        observation(at_s=0, track=track),
+        # The track still pins the entity down, but this detection only gave a bearing.
+        observation(at_s=1, track=track, mode="bearing_only"),
+        observation(at_s=2, mode="bearing_only"),
+        observation(at_s=3, covariance_m2=LOOSE_COVARIANCE_M2),
+        observation(at_s=4),
+    ]
+    changes = [registry.observe(item, preferred_entity_id="ent-1") for item in observations]
+    assert {change.entity.state for change in changes} == {"pinpointed"}
+    assert [change.uses_observed_fix for change in changes] == [True, False, False, False, True]
+
+
+def test_a_better_bearing_replaces_the_bearing_an_entity_uses() -> None:
+    registry = sequential_registry()
+    changes = [registry.observe(observation(at_s=at_s, mode="bearing_only")) for at_s in (0, 1)]
+    assert [change.uses_observed_fix for change in changes] == [True, True]

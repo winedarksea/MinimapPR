@@ -3,6 +3,9 @@ use crate::components::form_row::FormRow;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+mod localization_choice;
+use localization_choice::LocalizationChoiceField;
+
 fn parse_csv(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -415,7 +418,7 @@ fn RuleEditor(rules: RwSignal<Vec<RuleModel>>, index: usize) -> impl IntoView {
             <div class="compact-form-grid rules-condition-grid">
                 <CsvField rules=rules index=index field="label_categories" label="Label categories" />
                 <CsvField rules=rules index=index field="labels" label="Labels" />
-                <CsvField rules=rules index=index field="reporting_modalities" label="Reporting modalities" />
+                <LocalizationChoiceField rules=rules index=index />
                 <CsvField rules=rules index=index field="zone_ids" label="Zone IDs" />
                 <CsvField rules=rules index=index field="track_statuses" label="Track statuses" />
                 <CsvField rules=rules index=index field="source_types" label="Source types" />
@@ -459,7 +462,6 @@ fn CsvField(
             match field {
                 "label_categories" => join_csv(&rule.when.label_categories),
                 "labels" => join_csv(&rule.when.labels),
-                "reporting_modalities" => join_csv(&rule.when.reporting_modalities),
                 "zone_ids" => join_csv(&rule.when.zone_ids),
                 "track_statuses" => join_csv(&rule.when.track_statuses),
                 "source_types" => join_csv(&rule.when.source_types),
@@ -475,7 +477,6 @@ fn CsvField(
                 match field {
                     "label_categories" => rule.when.label_categories = parsed,
                     "labels" => rule.when.labels = parsed,
-                    "reporting_modalities" => rule.when.reporting_modalities = parsed,
                     "zone_ids" => rule.when.zone_ids = parsed,
                     "track_statuses" => rule.when.track_statuses = parsed,
                     "source_types" => rule.when.source_types = parsed,

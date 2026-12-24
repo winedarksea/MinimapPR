@@ -154,3 +154,40 @@ def test_rules_api_round_trips_transcript_rule(monkeypatch: pytest.MonkeyPatch, 
         assert response.status_code == 200
         assert response.json()["rules"][0]["scope"] == "transcript"
         assert response.json()["rules"][0]["when"]["transcript_contains"] == ["help me"]
+
+
+def _rule_with_modalities(rule_id: str, modalities: list[str]) -> dict:
+    rule = _sample_rule(rule_id)
+    rule["when"]["reporting_modalities"] = modalities
+    return rule
+
+
+@pytest.mark.parametrize("modalities", [[], ["localized"], ["omni"], ["localized", "omni"]])
+def test_put_rules_keeps_known_reporting_modalities(monkeypatch, tmp_path: Path, modalities: list[str]) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        response = client.put("/api/v1/rules", json={"rules": [_rule_with_modalities("r", modalities)]})
+        assert response.status_code == 200
+        assert client.get("/api/v1/rules").json()["rules"][0]["when"]["reporting_modalities"] == modalities
+
+
+def test_put_rules_rejects_a_new_unknown_reporting_modality(monkeypatch, tmp_path: Path) -> None:
+    rules_path = _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        response = client.put("/api/v1/rules", json={"rules": [_rule_with_modalities("typo", ["localised"])]})
+    assert response.status_code == 422
+    assert "typo" in response.text and "localised" in response.text
+    assert not rules_path.exists()
+
+
+def test_a_saved_unknown_reporting_modality_survives_open_and_save(monkeypatch, tmp_path: Path) -> None:
+    rules_path = _configure_env(monkeypatch, tmp_path)
+    old_rule = _rule_with_modalities("old", ["bearing_only", "localized"])
+    rules_path.write_text(json.dumps({"rules": [old_rule]}), encoding="utf-8")
+    with TestClient(app) as client:
+        opened = client.get("/api/v1/rules")
+        assert opened.status_code == 200
+        saved = client.put("/api/v1/rules", json={"rules": opened.json()["rules"]})
+        assert saved.status_code == 200
+        assert saved.json()["rules"] == opened.json()["rules"]
+        assert saved.json()["rules"][0]["when"]["reporting_modalities"] == ["bearing_only", "localized"]

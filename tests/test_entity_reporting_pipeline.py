@@ -19,6 +19,7 @@ from minimappr.core.notification_grace_window import NotificationGraceWindow
 from minimappr.core.reporting_fusion import ReportingFusionPolicy
 from minimappr.core.tracking import TrackManager
 from minimappr.core.zones import ZoneMatcher
+from minimappr.interfaces import RuleEvaluationResult
 from minimappr.models import DetectionEvent, GeoPoint, NodeSpec, NodeType
 from minimappr.storage.db import Storage
 from tests.bird_entity_helpers import (
@@ -35,13 +36,29 @@ GRACE_SECONDS = 0.05
 GRACE_WAIT_SECONDS = 0.2
 
 
+MATCH_ALL_RULE = "match_all"
+
+
 class RecordingRulesEngine:
+    """One rule that matches every detection; records the ones it fires on."""
+
     def __init__(self) -> None:
         self.evaluated: list[tuple[str, str]] = []
 
-    async def evaluate(self, *, detection, track):
+    async def evaluate(self, *, detection, track, used_up_rule_ids=()):
+        if MATCH_ALL_RULE in used_up_rule_ids:
+            return []
         self.evaluated.append((detection.id, detection.reporting_modality))
-        return []
+        return [RuleEvaluationResult(rule_id=MATCH_ALL_RULE, matched=True)]
+
+
+def _match_all_callback(fired: list[str]):
+    async def fire(_entity_id, detection, _track, used_up_rule_ids: set[str]) -> None:
+        if MATCH_ALL_RULE not in used_up_rule_ids:
+            used_up_rule_ids.add(MATCH_ALL_RULE)
+            fired.append(detection)
+
+    return fire
 
 
 def _detection(det_id: str, *, at_s: float, modality: str, node_id: str = "node-a",
@@ -172,15 +189,13 @@ async def test_never_localized_fires_unlocalized_after_grace(tmp_path: Path) -> 
 
 async def test_zero_grace_fires_immediately_and_expiry_cancels_pending(tmp_path: Path) -> None:
     fired: list[str] = []
+    fire = _match_all_callback(fired)
 
-    async def fire(detection, track):
-        fired.append(detection)
-
-    immediate = NotificationGraceWindow(grace_seconds=0.0, fire_rules=fire)
+    immediate = NotificationGraceWindow(grace_seconds=0.0, evaluate_call=fire)
     await immediate.hold_or_fire("ent-1", "det-a", None)
     assert fired == ["det-a"]
 
-    held = NotificationGraceWindow(grace_seconds=GRACE_SECONDS, fire_rules=fire)
+    held = NotificationGraceWindow(grace_seconds=GRACE_SECONDS, evaluate_call=fire)
     await held.hold_or_fire("ent-2", "det-b", None)
     held.forget("ent-2")  # entity expired before the window ended
     await asyncio.sleep(GRACE_WAIT_SECONDS)
@@ -272,11 +287,9 @@ async def test_maintenance_emits_state_changes_and_expiry(tmp_path: Path) -> Non
 
 async def test_grace_window_stop_flushes_held_notifications_exactly_once() -> None:
     fired: list[str] = []
+    fire = _match_all_callback(fired)
 
-    async def fire(detection, track):
-        fired.append(detection)
-
-    window = NotificationGraceWindow(grace_seconds=60.0, fire_rules=fire)
+    window = NotificationGraceWindow(grace_seconds=60.0, evaluate_call=fire)
     await window.hold_or_fire("ent-held", "det-held", None)
     assert fired == [] and window.is_pending("ent-held")
     await window.stop()  # shutdown must not drop the pending alert
@@ -292,12 +305,12 @@ async def test_grace_window_stop_waits_for_in_flight_fire() -> None:
     release_fire = asyncio.Event()
     fired: list[str] = []
 
-    async def slow_fire(detection, track):
+    async def slow_fire(_entity_id, detection, _track, _used_up_rule_ids):
         fire_started.set()
         await release_fire.wait()
         fired.append(detection)
 
-    window = NotificationGraceWindow(grace_seconds=GRACE_SECONDS, fire_rules=slow_fire)
+    window = NotificationGraceWindow(grace_seconds=GRACE_SECONDS, evaluate_call=slow_fire)
     await window.hold_or_fire("ent-slow", "det-slow", None)
     await asyncio.wait_for(fire_started.wait(), timeout=2.0)
     stop_task = asyncio.create_task(window.stop())

@@ -145,6 +145,8 @@ def _fusion_pipeline_busy(fusion) -> bool:
     """
     if fusion is None:
         return False
+    if fusion.absorbed_call_rules is not None and fusion.absorbed_call_rules.busy:
+        return True
     queues = (fusion._localization_queue, fusion._classification_queue, fusion._rules_queue)
     return any(getattr(queue, "_unfinished_tasks", 0) > 0 for queue in queues)
 
@@ -175,6 +177,8 @@ async def drain_fusion_queues(fusion, timeout_seconds: float = QUEUE_DRAIN_TIMEO
     # Closeout B2: siblings parked for window label reconciliation reach rules only on release.
     await asyncio.wait_for(fusion.release_pending_window_reconciliation(), timeout=timeout_seconds)
     await asyncio.wait_for(fusion._rules_queue.join(), timeout=timeout_seconds)
+    if fusion.absorbed_call_rules is not None:
+        await asyncio.wait_for(fusion.absorbed_call_rules.join(), timeout=timeout_seconds)
 
 
 async def replay_and_score_scenario(

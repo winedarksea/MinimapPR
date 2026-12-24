@@ -187,7 +187,7 @@ from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo_restriction import excludes_audio_ingest
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
-from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts
+from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts, reporting_modality_errors
 from minimappr.core.site_origin import (
     SOURCE_GPS_ANCHOR,
     SOURCE_PERSISTED,
@@ -3591,7 +3591,8 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
     state = _require_state(request)
     settings: Settings = state.settings
 
-    canonical_rules: list[dict[str, Any]] = []
+    config_path = settings.rules_config_path
+    parsed_rules: list[RuleDef] = []
     errors: list[str] = []
     for index, rule_model in enumerate(payload.rules):
         raw_rule = rule_model.model_dump(mode="json")
@@ -3599,11 +3600,13 @@ async def put_rules_config(payload: RulesConfigUpdate, request: Request) -> Rule
         if parsed is None:
             errors.append(f"rules[{index}]: invalid rule")
         else:
-            canonical_rules.append(parsed.to_dict())
+            parsed_rules.append(parsed)
+    saved_rules, _source = _rules_config_payload_from_file(config_path)
+    errors.extend(reporting_modality_errors(parsed_rules, saved_rules=saved_rules))
     if errors:
         raise HTTPException(status_code=422, detail=errors)
+    canonical_rules = [rule.to_dict() for rule in parsed_rules]
 
-    config_path = settings.rules_config_path
     config_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = config_path.with_name(f".{config_path.name}.tmp")
     tmp_path.write_text(
@@ -3876,6 +3879,7 @@ async def get_pipeline_nodes(request: Request) -> PipelineNodesResponse:
             "localization": (fusion_node._localization_queue.qsize(), fusion_node._localization_queue.maxsize),
             "classification": (fusion_node._classification_queue.qsize(), fusion_node._classification_queue.maxsize),
             "rules": (fusion_node._rules_queue.qsize(), fusion_node._rules_queue.maxsize),
+            "absorbed_call_rules": fusion_node.absorbed_call_queue_depth_and_max(),
         }
 
     def _lag(stage: str) -> float | None:
@@ -3888,6 +3892,7 @@ async def get_pipeline_nodes(request: Request) -> PipelineNodesResponse:
     loc_q, loc_max = queue_sizes.get("localization", (0, 0))
     cls_q, cls_max = queue_sizes.get("classification", (0, 0))
     rls_q, rls_max = queue_sizes.get("rules", (0, 0))
+    absorbed_q, absorbed_max = queue_sizes.get("absorbed_call_rules", (0, 0))
     stages = [
         PipelineStageView(
             name="ingest",
@@ -3927,6 +3932,8 @@ async def get_pipeline_nodes(request: Request) -> PipelineNodesResponse:
             count_in=m.detections_emitted if m else 0,
             count_out=m.detections_emitted if m else 0,
             drops=0,
+            queue_depth=absorbed_q,
+            queue_max=absorbed_max,
         ),
     ]
 

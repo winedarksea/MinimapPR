@@ -5,11 +5,13 @@ rules workers):
 
 1. ``decide`` (pre-assembly, instead of ``ReportingFusionPolicy.decide``) for
    detections whose category ``applies_to``; absorbed bouts emit an entity
-   event and never reach rules.
+   event and no detection. ``on_call_absorbed`` still shows them to the alert
+   rules.
 2. ``on_detection_surfaced`` (rules stage, after every existing surfacing
    filter — zone suppression, hidden/sub-display, unknown/0.0) observes the
-   detection into its entity, emits the entity event and decides whether rules
-   fire now, after the grace window, or not at all (already notified).
+   detection into its entity, emits the entity event and shows it to the alert
+   rules now or after the grace window. Each rule alerts once per entity.
+   ``_evaluate_call`` is the one place that decides how a rule sees a call.
 3. ``list_entities`` for ``GET /api/v1/entities``.
 
 A maintenance task expires entities and steps them back (track expiry,
@@ -26,7 +28,7 @@ from typing import Any, Awaitable, Callable
 
 from minimappr.core.assembly_track_resolution import resolve_detection_track
 from minimappr.core.bird_entity_absorption_geometry import forget_fixes_since
-from minimappr.core.bird_entity_model import Vec3
+from minimappr.core.bird_entity_model import BirdEntityRecord, Vec3
 from minimappr.core.bird_entity_projection import bird_entity_event_payload, bird_entity_to_model
 from minimappr.core.bird_entity_registry import (
     BirdEntityChange,
@@ -35,7 +37,8 @@ from minimappr.core.bird_entity_registry import (
 )
 from minimappr.core.entity_reporting_config import EntityReportingConfig
 from minimappr.core.entity_reporting_policy import EntityReportingPolicy
-from minimappr.core.notification_grace_window import FireRulesCallback, NotificationGraceWindow
+from minimappr.core.entity_rule_evidence import call_located_by_report
+from minimappr.core.notification_grace_window import NotificationGraceWindow
 from minimappr.core.reporting_fusion import ReportingDecision
 from minimappr.core.track_perched_relocation import RelocationRevert
 from minimappr.models import BirdEntityListResponse, DetectionEvent, TrackState
@@ -43,6 +46,9 @@ from minimappr.models import BirdEntityListResponse, DetectionEvent, TrackState
 _logger = logging.getLogger(__name__)
 
 LiveCallback = Callable[[dict], Awaitable[None]]
+# (detection, track, used-up rule ids): see ``notification_grace_window.EvaluateCallCallback``.
+FireRulesCallback = Callable[[DetectionEvent, TrackState | None, set[str]], Awaitable[None]]
+ZoneSuppressionCheck = Callable[[DetectionEvent], bool]
 
 
 class EntityReportingCoordinator:
@@ -59,8 +65,13 @@ class EntityReportingCoordinator:
         canonical_label: Callable[[str], str] | None = None,
         wall_clock_ns: Callable[[], int] = time.time_ns,
         registry: BirdEntityRegistry | None = None,
+        suppressed_by_zone: ZoneSuppressionCheck | None = None,
     ) -> None:
         self._config = config
+        self._fire_rules = fire_rules
+        self._suppressed_by_zone = suppressed_by_zone or (lambda detection: False)
+        # The latest surfaced fix per entity: where its unlocalized calls are placed for rules.
+        self._located_report_by_entity_id: dict[str, DetectionEvent] = {}
         self._node_registry = node_registry
         self._tracker = tracker
         self._live_callback = live_callback
@@ -72,7 +83,7 @@ class EntityReportingCoordinator:
             storage=storage, registry=self.registry, canonical_label=self._canonical_label
         )
         self.grace_window = NotificationGraceWindow(
-            grace_seconds=config.notification_grace_seconds, fire_rules=fire_rules
+            grace_seconds=config.notification_grace_seconds, evaluate_call=self._evaluate_call
         )
         self._last_event_time_ns: int | None = None
         self._wall_ns_at_last_event: int = 0
@@ -180,7 +191,7 @@ class EntityReportingCoordinator:
         track: TrackState | None,
         entity_id: str | None,
     ) -> None:
-        """Observe a surfaced detection; fire rules once per entity (grace-aware)."""
+        """Observe a surfaced detection and show it to the alert rules (grace-aware)."""
         self._note_event_time(detection.timestamp_ns)
         node_positions = await self._node_positions()
         observation = BirdEntityObservation(
@@ -197,16 +208,55 @@ class EntityReportingCoordinator:
             track=track,
         )
         change = self.registry.observe(observation, preferred_entity_id=entity_id)
-        await self._emit(change)
         entity = change.entity
+        if change.uses_observed_fix and _is_localized(detection):
+            self._located_report_by_entity_id[entity.entity_id] = detection
+        await self._emit(change)
+        await self._show_to_rules(entity, detection, track)
+
+    async def on_call_absorbed(self, *, detection: DetectionEvent, track: TrackState | None, entity_id: str) -> None:
+        """An absorbed call can still be the first one a rule accepts (louder, or a new label)."""
+        entity = self.registry.get(entity_id)
+        if entity is None:
+            return
+        # Only the entity's own track is known to be stored, which an alert row needs.
+        entity_track = track if track is not None and track.id == entity.track_id else None
+        if _is_localized(detection):
+            # Bearing evidence: absorbed because the animal's own fix is the better one.
+            detection = self._at_known_position(entity, detection)
+        await self._show_to_rules(entity, detection, entity_track)
+
+    async def _show_to_rules(self, entity: BirdEntityRecord, call: DetectionEvent, track: TrackState | None) -> None:
         grace = self.grace_window
-        if entity.is_spatial:
-            if grace.is_pending(entity.entity_id):
-                await grace.release_for_spatial(entity.entity_id, detection, track)
-            else:
-                await grace.notify_now(entity.entity_id, detection, track)
-        else:
-            await grace.hold_or_fire(entity.entity_id, detection, track)
+        placed = call if _is_localized(call) else self._at_known_position(entity, call)
+        if not (entity.is_spatial and _is_localized(placed)):
+            await grace.hold_or_fire(entity.entity_id, call, track)
+        elif not await grace.release_for_spatial(entity.entity_id, call, track):
+            await grace.notify_now(entity.entity_id, call, track)
+
+    async def _evaluate_call(
+        self, entity_id: str, call: DetectionEvent, track: TrackState | None, used_up_rule_ids: set[str]
+    ) -> None:
+        """Show one call to the rules as its animal stands now.
+
+        Calls of one entity arrive from several tasks. Nothing is awaited between
+        reading the entity and evaluating, so no other call can come in between
+        and no lock is needed that a slow alert action could hold.
+        """
+        entity = self.registry.get(entity_id)
+        if entity is not None and not _is_localized(call):
+            call = self._at_known_position(entity, call)
+        # Checked here because the call may have moved into another zone, or carry
+        # another label than the report whose zone check already passed.
+        if self._suppressed_by_zone(call):
+            return
+        await self._fire_rules(call, track, used_up_rule_ids)
+
+    def _at_known_position(self, entity: BirdEntityRecord, call: DetectionEvent) -> DetectionEvent:
+        report = self._located_report_by_entity_id.get(entity.entity_id)
+        if report is None or not entity.is_spatial:
+            return call
+        return call_located_by_report(call=call, report=report)
 
     async def maintain_once(self, now_ns: int | None = None) -> list[BirdEntityChange]:
         if now_ns is None:
@@ -221,7 +271,12 @@ class EntityReportingCoordinator:
             if change.kind == "expired":
                 self.grace_window.forget(change.entity.entity_id)
             await self._emit(change)
-        self.grace_window.retain_only({entity.entity_id for entity in self.registry.entities()})
+        live_entities = self.registry.entities()
+        self.grace_window.retain_only({entity.entity_id for entity in live_entities})
+        # An entity that stepped back lost its position; a later one needs a new fix.
+        located_entity_ids = {entity.entity_id for entity in live_entities if entity.is_spatial}
+        for entity_id in self._located_report_by_entity_id.keys() - located_entity_ids:
+            del self._located_report_by_entity_id[entity_id]
         return changes
 
     async def list_entities(self) -> BirdEntityListResponse:
@@ -247,8 +302,12 @@ class EntityReportingCoordinator:
         """The track's post-hop fixes were another bird: release them from its entity
         so they no longer contradict this bird's own fixes (concurrency check)."""
         entity = self.registry.entity_for_track(revert.track_id)
-        if entity is not None:
-            self.relocation_revert_fixes_released += forget_fixes_since(entity, revert.hop_time_ns)
+        if entity is None:
+            return
+        self.relocation_revert_fixes_released += forget_fixes_since(entity, revert.hop_time_ns)
+        report = self._located_report_by_entity_id.get(entity.entity_id)
+        if report is not None and report.timestamp_ns >= revert.hop_time_ns:
+            del self._located_report_by_entity_id[entity.entity_id]
 
     def _note_event_time(self, event_time_ns: int) -> None:
         if self._last_event_time_ns is None or event_time_ns >= self._last_event_time_ns:
@@ -280,6 +339,10 @@ class EntityReportingCoordinator:
         await self._live_callback(payload)
 
 
+def _is_localized(detection: DetectionEvent) -> bool:
+    return detection.reporting_modality == "localized"
+
+
 def build_entity_reporting_coordinator(
     *,
     settings: Any,
@@ -290,6 +353,7 @@ def build_entity_reporting_coordinator(
     coordinate_frame_getter: Callable[[], Any],
     fire_rules: FireRulesCallback,
     taxonomy_provider: Any = None,
+    suppressed_by_zone: ZoneSuppressionCheck | None = None,
 ) -> EntityReportingCoordinator | None:
     """None unless ``entity_reporting_enabled`` is literally True (flag off = legacy path)."""
     if getattr(settings, "entity_reporting_enabled", False) is not True:
@@ -304,4 +368,5 @@ def build_entity_reporting_coordinator(
         coordinate_frame_getter=coordinate_frame_getter,
         fire_rules=fire_rules,
         canonical_label=(lambda label: str(resolver(label))) if callable(resolver) else None,
+        suppressed_by_zone=suppressed_by_zone,
     )

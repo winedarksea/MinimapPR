@@ -168,6 +168,7 @@ from minimappr.core.report_window_sibling_cluster_policy import (
 from minimappr.core.reporting_fusion import ReportingFusionPolicy
 from minimappr.core.time_bound_label_fanout import python_direct_time_bound_classification
 from minimappr.core.detector_family_settings import python_direct_score_pooling_request
+from minimappr.core.absorbed_call_rules import AbsorbedCallRuleQueue
 from minimappr.core.entity_reporting_coordinator import build_entity_reporting_coordinator  # Field Mode W3-entity
 from minimappr.core.retention import RetentionPolicy
 # --- Field Mode W3-birdnet-cutover ---
@@ -571,6 +572,14 @@ class FusionNode:
             coordinate_frame_getter=lambda: self.coordinate_frame,
             fire_rules=self._evaluate_and_dispatch_rules,
             taxonomy_provider=self.taxonomy_provider,
+            suppressed_by_zone=self._suppressed_by_loaded_zones,
+        )
+        self.absorbed_call_rules = (
+            AbsorbedCallRuleQueue(
+                self, entity_reporting=self.entity_reporting, max_queued_calls=self.fusion_config.rules_queue_size
+            )
+            if self.entity_reporting is not None
+            else None
         )
         # --- end Field Mode W3-entity ---
         self._action_handlers = action_handlers or {
@@ -835,6 +844,7 @@ class FusionNode:
         await self._start_omni_scanner()
         if self.entity_reporting is not None:  # Field Mode W3-entity
             await self.entity_reporting.start()
+            self.absorbed_call_rules.start()
         await self.speech_pipeline.start()  # speech contract (C3)
         self._started = True
 
@@ -938,16 +948,36 @@ class FusionNode:
 
         self._stopping = True
         self._started = False
+        # Bound shutdown wait time so lifespan teardown cannot hang indefinitely
+        # if in-flight work stalls inside an external backend.
+        join_timeout_s = 5.0
+        try:
+            await self._stop_pipeline_stages(join_timeout_s)
+        finally:
+            # Also when the caller's own time limit cancels the stages above:
+            # calls still held in the grace window would be lost alerts.
+            if self.entity_reporting is not None:  # Field Mode W3-entity
+                await self._stop_entity_reporting(join_timeout_s)
+            self._stopping = False
 
+    async def _stop_entity_reporting(self, join_timeout_s: float) -> None:
+        try:
+            await self.absorbed_call_rules.stop(drain_timeout_seconds=join_timeout_s)
+        except asyncio.TimeoutError:
+            self._last_error = "Timeout waiting for absorbed calls to reach the alert rules during shutdown"
+        finally:
+            try:
+                await asyncio.wait_for(self.entity_reporting.stop(), timeout=join_timeout_s)
+            except asyncio.TimeoutError:
+                self._last_error = "Timeout waiting for held calls to reach the alert rules during shutdown"
+
+    async def _stop_pipeline_stages(self, join_timeout_s: float) -> None:
         if self._omni_scanner is not None:
             try:
                 await self._omni_scanner.stop()
             finally:
                 self._omni_scanner = None
 
-        # Bound shutdown wait time so lifespan teardown cannot hang indefinitely
-        # if in-flight work stalls inside an external backend.
-        join_timeout_s = 5.0
         try:
             # aclose awaits the VAD scanner stop (releases buffer pins) and the cancelled workers.
             await asyncio.wait_for(self.speech_pipeline.aclose(), timeout=join_timeout_s)
@@ -1002,9 +1032,6 @@ class FusionNode:
         self._localization_workers.clear()
         self._classification_workers.clear()
         self._rules_workers.clear()
-        if self.entity_reporting is not None:  # Field Mode W3-entity
-            await self.entity_reporting.stop()
-        self._stopping = False
 
     # ------------------------------------------------------------------
     # Ingest — delegates to IngestProcessor
@@ -1261,7 +1288,12 @@ class FusionNode:
     # Status & housekeeping
     # ------------------------------------------------------------------
 
+    def absorbed_call_queue_depth_and_max(self) -> tuple[int, int]:
+        absorbed = self.absorbed_call_rules
+        return (absorbed.queued_call_count, absorbed.max_queued_calls) if absorbed is not None else (0, 0)
+
     async def status(self) -> dict[str, Any]:
+        absorbed_call_rules_depth, absorbed_call_rules_max = self.absorbed_call_queue_depth_and_max()
         nodes = await self.registry.list_nodes()
         now_ns = time.time_ns()
         realtime = self._realtime_tracker.snapshot(now_ns=now_ns)
@@ -1290,6 +1322,8 @@ class FusionNode:
                 "localization_max": self._localization_queue.maxsize,
                 "classification_max": self._classification_queue.maxsize,
                 "rules_max": self._rules_queue.maxsize,
+                "absorbed_call_rules_depth": absorbed_call_rules_depth,
+                "absorbed_call_rules_max": absorbed_call_rules_max,
             },
             "workers": {
                 "configured": max(1, self.fusion_config.worker_count),
@@ -3086,19 +3120,20 @@ class FusionNode:
         decision_is_entity_routed = self.entity_reporting is not None and self.entity_reporting.applies_to(
             classified.label_category
         )
+        spatial_display_mode = spatial_display_mode_for_detection(
+            reporting_modality=reporting_modality,
+            feature_summary={
+                "localization_range_projection_mode": localization_range_projection_mode,
+                "localization_range_observability": localization_range_observability,
+            },
+        )
         if decision_is_entity_routed:
             decision = await self.entity_reporting.decide(
                 event_time_ns=product.candidate.event_time_ns,
                 source_node_id=source_node_id,
                 label=classified.classification.label,
                 reporting_modality=reporting_modality,
-                spatial_display_mode=spatial_display_mode_for_detection(
-                    reporting_modality=reporting_modality,
-                    feature_summary={
-                        "localization_range_projection_mode": localization_range_projection_mode,
-                        "localization_range_observability": localization_range_observability,
-                    },
-                ),
+                spatial_display_mode=spatial_display_mode,
                 branch_details=branch_details,
                 localization_position_m=localization_position_m,
                 below_display_threshold=detection_is_below_display_threshold(classified.classification.features),
@@ -3149,8 +3184,20 @@ class FusionNode:
             )
             if decision.entity_id is not None and self.entity_reporting is not None:
                 # Field Mode W3-entity: absorbed bout still feeds partial binding.
-                await self.entity_reporting.feed_absorbed_bout_to_tracker(
+                absorbed_track = await self.entity_reporting.feed_absorbed_bout_to_tracker(
                     entity_id=decision.entity_id, **classification_tracker_feed
+                )
+                await self.absorbed_call_rules.submit(
+                    product=product,
+                    classified=classified,
+                    report=existing_detection,
+                    entity_id=decision.entity_id,
+                    track=absorbed_track,
+                    source_node_id=source_node_id,
+                    reporting_modality=reporting_modality,
+                    spatial_display_mode=spatial_display_mode,
+                    position_m=localization_position_m,
+                    position_covariance_m2=localization_position_covariance_m2,
                 )
             else:
                 await self._label_track_of_unreported_classification(classification_tracker_feed)
@@ -3413,7 +3460,7 @@ class FusionNode:
         self._metrics.last_detection_emission_ns = time.time_ns()
         self._realtime_tracker.record_completed(event_time_ns=product.event_time_ns)
 
-        # --- Field Mode W3-entity --- rules fire once per entity (grace-aware).
+        # --- Field Mode W3-entity --- each rule fires once per entity (grace-aware).
         if self.entity_reporting is not None and self.entity_reporting.applies_to(detection.label_category):
             await self.entity_reporting.on_detection_surfaced(
                 detection=detection, track=track, entity_id=product.entity_id
@@ -3422,18 +3469,42 @@ class FusionNode:
         # --- end Field Mode W3-entity ---
         await self._evaluate_and_dispatch_rules(detection, track)
 
-    async def _evaluate_and_dispatch_rules(self, detection: DetectionEvent, track: TrackState | None) -> None:
-        evaluations = await self.rules_engine.evaluate(detection=detection, track=track)
+    async def _evaluate_and_dispatch_rules(
+        self, detection: DetectionEvent, track: TrackState | None, used_up_rule_ids: set[str] | None = None
+    ) -> None:
+        """``used_up_rule_ids``: rules already done with this detection's entity; None = no entity."""
+        if used_up_rule_ids is None:
+            used_up_rule_ids = set()
+        evaluations = await self.rules_engine.evaluate(
+            detection=detection, track=track, used_up_rule_ids=frozenset(used_up_rule_ids)
+        )
+        # Marked before the first dispatch: a slow or failing action must not
+        # leave a rule open for the entity's next call.
+        evaluations = [item for item in evaluations if item.uses_up_rule and item.rule_id not in used_up_rule_ids]
+        used_up_rule_ids.update(item.rule_id for item in evaluations)
+        dispatch_errors: list[Exception] = []
         for evaluation in evaluations:
             if not evaluation.matched:
                 continue
             for descriptor in evaluation.descriptors:
-                await self._dispatch_rule_action(
-                    descriptor=descriptor,
-                    rule_id=evaluation.rule_id,
-                    detection=detection,
-                    track=track,
-                )
+                try:
+                    await self._dispatch_rule_action(
+                        descriptor=descriptor,
+                        rule_id=evaluation.rule_id,
+                        detection=detection,
+                        track=track,
+                    )
+                except Exception as exc:  # noqa: BLE001 - raised below; the other marked rules get no second chance
+                    logger.exception("alert rule %s failed to dispatch", evaluation.rule_id)
+                    dispatch_errors.append(exc)
+        if dispatch_errors:
+            raise dispatch_errors[0]
+
+    def _suppressed_by_loaded_zones(self, detection: DetectionEvent) -> bool:
+        suppressed, _reasons = self.zone_matcher.loaded_detection_policies(
+            zone_ids=detection.zone_ids, label=detection.label, label_category=detection.label_category
+        )
+        return suppressed
 
     async def _dispatch_rule_action(
         self,

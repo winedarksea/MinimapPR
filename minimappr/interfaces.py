@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, AsyncContextManager, Mapping, Protocol, runtime_checkable
 
@@ -50,12 +51,21 @@ class ActionDescriptor:
     payload: dict[str, Any] = field(default_factory=dict)
 
 
+RULE_COOLDOWN_REASON = "cooldown"
+RULE_ALREADY_USED_UP_REASON = "already_used_up"
+
+
 @dataclass(slots=True)
 class RuleEvaluationResult:
     rule_id: str
     matched: bool
     descriptors: list[ActionDescriptor] = field(default_factory=list)
     reason: str | None = None
+
+    @property
+    def uses_up_rule(self) -> bool:
+        """The rule is done with this animal: it fired, or only its cooldown held it back."""
+        return self.matched or self.reason == RULE_COOLDOWN_REASON
 
 
 @runtime_checkable
@@ -554,5 +564,7 @@ class RuleEngine(Protocol):
         *,
         detection: DetectionEvent | None = None,
         track: TrackState | None = None,
+        used_up_rule_ids: Collection[str] = (),
     ) -> list[RuleEvaluationResult]:
+        """``used_up_rule_ids`` are skipped without touching their cooldowns."""
         ...

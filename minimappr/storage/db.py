@@ -2864,13 +2864,19 @@ class Storage(
         db = self._require_db()
         final_id = alert_id or f"alr-{uuid.uuid4().hex[:16]}"
         async with self._write_guard():
+            # The linked row may already be cleaned up: store no link, as ON DELETE SET NULL would.
             await db.execute(
                 """
                 INSERT INTO alerts (
                     id, timestamp_ns, rule_id, detection_id, track_id,
                     destination, priority, status, updated_ns, payload_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (
+                    ?, ?, ?,
+                    (SELECT id FROM detections WHERE id = ?),
+                    (SELECT id FROM tracks WHERE id = ?),
+                    ?, ?, ?, ?, ?
+                )
                 """,
                 (
                     final_id,
