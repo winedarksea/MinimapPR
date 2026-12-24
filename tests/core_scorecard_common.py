@@ -25,9 +25,10 @@ from pathlib import Path
 import numpy as np
 
 from minimappr.sim.rust_build_artifacts import REPOSITORY_ROOT, build_rust_sidecar_binary
+from minimappr.utils.platform_compatibility import executable_file_name
 
 LANGUAGES = ("python", "rust")
-RELEASE_SIDECAR_PATH = REPOSITORY_ROOT / "target" / "release" / "minimappr-ingest-sidecar"
+RELEASE_SIDECAR_PATH = REPOSITORY_ROOT / "target" / "release" / executable_file_name("minimappr-ingest-sidecar")
 # A fit whose RMS residual exceeds this many raw sample periods did not reach
 # the data: neither solver exposes a convergence flag, so both get this proxy.
 NON_CONVERGENCE_RESIDUAL_SAMPLE_PERIODS = 10.0

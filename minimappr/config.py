@@ -64,6 +64,7 @@ from minimappr.core.position_observation_config import (
     DEFAULT_POSITION_OBSERVATION_SOLVE_ID_MEMORY_MAX_ENTRIES,
     DEFAULT_POSITION_OBSERVATION_SOLVE_LEDGER_MAX_ENTRIES,
 )
+from minimappr.utils.platform_compatibility import executable_file_name
 
 if TYPE_CHECKING:
     from minimappr.core.effectors.registry import EffectorManagerConfig
@@ -72,6 +73,7 @@ if TYPE_CHECKING:
 
 _config_logger = logging.getLogger(__name__)
 
+DEFAULT_INGEST_SIDECAR_BINARY_PATH = f"dist/{executable_file_name('minimappr-ingest-sidecar')}"
 DEFAULT_RULES_CONFIG_PATH = Path("data/rules.json")
 DEFAULT_BIRDNET_HYBRID_RULES_CONFIG_PATH = Path("data/rules_birdnet_hybrid_production.json")
 
@@ -1123,7 +1125,7 @@ class Settings:
     ingest_consumer_name: str = "python-ingest"
     direct_ingest_enabled: bool = True
     ingest_sidecar_enabled: bool = True
-    ingest_sidecar_binary_path: Path = Path("dist/minimappr-ingest-sidecar")
+    ingest_sidecar_binary_path: Path = Path(DEFAULT_INGEST_SIDECAR_BINARY_PATH)
     ingest_sidecar_port: int = 8081
     ingest_sidecar_memory_only_live_path: bool = True
     ingest_sidecar_total_journal_budget_bytes: int = 268_435_456
@@ -3183,7 +3185,7 @@ class Settings:
             direct_ingest_enabled=_env_bool("MINIMAPPR_DIRECT_INGEST_ENABLED", True),
             ingest_sidecar_enabled=_env_bool("MINIMAPPR_INGEST_SIDECAR_ENABLED", True),
             ingest_sidecar_binary_path=Path(
-                _env_str("MINIMAPPR_INGEST_SIDECAR_BINARY_PATH", "dist/minimappr-ingest-sidecar")
+                _env_str("MINIMAPPR_INGEST_SIDECAR_BINARY_PATH", DEFAULT_INGEST_SIDECAR_BINARY_PATH)
             ),
             ingest_sidecar_port=ingest_port,
             ingest_sidecar_memory_only_live_path=_env_bool(

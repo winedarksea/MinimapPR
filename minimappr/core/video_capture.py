@@ -13,6 +13,7 @@ Platform codec priority:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import platform
@@ -24,6 +25,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+
+from minimappr.utils.platform_compatibility import FORCE_KILL_SIGNAL
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +144,9 @@ class VideoCapture:
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._stderr_tail: list[str] = []
         self._use_process_groups = os.name == "posix"
+        # Windows terminate() is a hard kill that would lose the MP4 moov atom, so
+        # ffmpeg is asked to finish with its interactive "q" instead.
+        self._quit_over_stdin = os.name == "nt"
 
     async def start(self) -> None:
         """Spawn ffmpeg and wait until the first frame timestamp is available."""
@@ -155,6 +161,8 @@ class VideoCapture:
             "stdout": asyncio.subprocess.DEVNULL,
             "stderr": asyncio.subprocess.PIPE,
         }
+        if self._quit_over_stdin:
+            subprocess_kwargs["stdin"] = asyncio.subprocess.PIPE
         if self._use_process_groups:
             # The libcamera path shells into a pipeline; isolating the session
             # lets stop() terminate the whole capture tree instead of only the
@@ -189,19 +197,24 @@ class VideoCapture:
             self._first_frame_pts_ns = self._process_start_ns
 
     async def stop(self) -> VideoCaptureResult:
-        """Send SIGTERM to cleanly finalise the MP4 moov atom and wait."""
+        """Ask ffmpeg to stop (SIGTERM; "q" on Windows) so it finalises the MP4 moov atom, and wait."""
         if self._process is None:
             raise VideoCaptureError("capture is not running")
 
         proc = self._process
-        logger.info("stopping video capture (SIGTERM)")
-        self._signal_capture_tree(proc, signal.SIGTERM)
+        logger.info("stopping video capture")
+        if self._quit_over_stdin and proc.stdin is not None:
+            with contextlib.suppress(ConnectionError):  # already exited
+                proc.stdin.write(b"q")
+                await proc.stdin.drain()
+        else:
+            self._signal_capture_tree(proc, signal.SIGTERM)
 
         try:
             await asyncio.wait_for(proc.wait(), timeout=15.0)
         except asyncio.TimeoutError:
-            logger.warning("ffmpeg did not exit after SIGTERM; sending SIGKILL")
-            self._signal_capture_tree(proc, signal.SIGKILL)
+            logger.warning("ffmpeg did not exit when asked; killing it")
+            self._signal_capture_tree(proc, FORCE_KILL_SIGNAL)
             await proc.wait()
 
         if self._reader_task is not None:
@@ -244,7 +257,7 @@ class VideoCapture:
                 )
 
         try:
-            if sig == signal.SIGKILL:
+            if sig == FORCE_KILL_SIGNAL:
                 proc.kill()
             else:
                 proc.terminate()

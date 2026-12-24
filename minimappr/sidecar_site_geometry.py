@@ -110,7 +110,8 @@ class SiteGeometrySnapshot:
     site_origin: GeoPoint
     projection: str
     node_placements: Mapping[str, SiteNodePlacement]
-    node_temperature_overrides_c: Mapping[str, float] = MappingProxyType({})
+    # A factory: Python 3.11 rejects an unhashable mappingproxy as a plain default.
+    node_temperature_overrides_c: Mapping[str, float] = dataclasses.field(default_factory=lambda: MappingProxyType({}))
 
     def to_push_body(self, geometry_push_revision: int) -> dict[str, object]:
         body: dict[str, object] = {

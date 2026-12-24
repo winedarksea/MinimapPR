@@ -260,7 +260,7 @@ async def test_wait_for_ingest_sidecar_ready_kills_process_tree_when_terminate_i
     with pytest.raises(RuntimeError, match="did not become ready"):
         await main._wait_for_ingest_sidecar_ready(process, port=18081, timeout_seconds=0.0, poll_interval_seconds=0.0)
 
-    assert signals == [ingest_sidecar_runtime.signal.SIGKILL]
+    assert signals == [ingest_sidecar_runtime.FORCE_KILL_SIGNAL]
 
 
 @pytest.mark.asyncio

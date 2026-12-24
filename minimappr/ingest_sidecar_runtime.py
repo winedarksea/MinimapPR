@@ -21,7 +21,12 @@ import urllib.request
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from minimappr.config import IngestSidecarProcessConfig, IngestSidecarStartupConfig, Settings
+from minimappr.config import (
+    DEFAULT_INGEST_SIDECAR_BINARY_PATH,
+    IngestSidecarProcessConfig,
+    IngestSidecarStartupConfig,
+    Settings,
+)
 from minimappr.core.continuous_classifier_clip_settings import sidecar_continuous_classifier_clip_environment
 from minimappr.core.detector_family_settings import sidecar_detector_family_environment
 from minimappr.core.faint_continuous_detection_settings import sidecar_faint_continuous_detection_environment
@@ -34,6 +39,7 @@ from minimappr.core.localization_band_policy import (
 from minimappr.core.onset_clustering_sidecar_forwarding import onset_clustering_sidecar_environment
 from minimappr.core.planar_half_space import DEFAULT_PLANAR_HALF_SPACE
 from minimappr.core.localization_pair_coverage import PairCoveragePolicy
+from minimappr.utils.platform_compatibility import FORCE_KILL_SIGNAL
 from minimappr.core.localization_overhaul_config import (
     DEFAULT_MIN_LOCALIZATION_CONFIDENCE,
     RUST_FORWARDED_LOCALIZATION_SETTING_KEYS,
@@ -98,7 +104,7 @@ def ingest_sidecar_process_config(settings) -> IngestSidecarProcessConfig:
         return process_config_factory()
     sidecar_port = int(getattr(settings, "ingest_sidecar_port", getattr(settings, "ingest_port", 8081)))
     return IngestSidecarProcessConfig(
-        binary_path=Path(getattr(settings, "ingest_sidecar_binary_path", "dist/minimappr-ingest-sidecar")),
+        binary_path=Path(getattr(settings, "ingest_sidecar_binary_path", DEFAULT_INGEST_SIDECAR_BINARY_PATH)),
         spool_dir=Path(getattr(settings, "ingest_spool_dir")),
         consumer_name=str(getattr(settings, "ingest_consumer_name", "python-ingest")),
         ingest_port=int(getattr(settings, "ingest_port", sidecar_port)),
@@ -633,7 +639,7 @@ async def shutdown_managed_ingest_sidecar(
         await asyncio.wait_for(current_sidecar.wait(), timeout=shutdown_timeout_seconds)
     except asyncio.TimeoutError:
         logger.warning("Ingest sidecar did not exit cleanly; sending SIGKILL")
-        _signal_ingest_sidecar_process_tree(current_sidecar, signal.SIGKILL, logger=logger)
+        _signal_ingest_sidecar_process_tree(current_sidecar, FORCE_KILL_SIGNAL, logger=logger)
         await current_sidecar.wait()
 
 
@@ -650,7 +656,7 @@ def _signal_ingest_sidecar_process_tree(process, sig: signal.Signals, *, logger)
                 "Failed to signal ingest sidecar process group; signaling the leader only: %s",
                 exc,
             )
-    if sig == signal.SIGKILL:
+    if sig == FORCE_KILL_SIGNAL:
         process.kill()
     else:
         process.terminate()
@@ -729,7 +735,7 @@ async def _stop_unready_ingest_sidecar(process: "asyncio.subprocess.Process") ->
         await asyncio.wait_for(process.wait(), timeout=UNREADY_SIDECAR_TERMINATE_GRACE_SECONDS)
     except asyncio.TimeoutError:
         # Startup may already have spawned the classifier helper tree (own session): kill all of it.
-        _signal_ingest_sidecar_process_tree(process, signal.SIGKILL, logger=_runtime_logger)
+        _signal_ingest_sidecar_process_tree(process, FORCE_KILL_SIGNAL, logger=_runtime_logger)
         await process.wait()
 
 

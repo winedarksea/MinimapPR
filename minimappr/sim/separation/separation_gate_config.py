@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from minimappr.sim.separation.separation_metrics import BandLimitConfig, SeparationMetricConfig
+from minimappr.utils.platform_compatibility import executable_file_name
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 SEPARATION_SCENARIO_DIRECTORY = REPOSITORY_ROOT / "minimappr-sim" / "scenarios" / "separation"
@@ -18,7 +19,7 @@ COMMITTED_SCOREBOARD_BASELINE_PATH = REPOSITORY_ROOT / "tests" / "data" / "separ
 # Git-ignored (``data/*``): rendered bundles keyed by scenario hash.
 DEFAULT_RENDER_CACHE_DIRECTORY = REPOSITORY_ROOT / "data" / "sim_cache" / "separation_scenes"
 SIM_BINARY_ENVIRONMENT_VARIABLE = "MINIMAPPR_SIM_BINARY"
-DEFAULT_SIM_BINARY_PATH = REPOSITORY_ROOT / "target" / "release" / "minimappr-sim"
+DEFAULT_SIM_BINARY_PATH = REPOSITORY_ROOT / "target" / "release" / executable_file_name("minimappr-sim")
 
 
 @dataclass(frozen=True)

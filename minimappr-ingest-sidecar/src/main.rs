@@ -1402,12 +1402,19 @@ fn capture_routes() -> Router<AppState> {
 }
 
 async fn shutdown_signal(accepting_ingest: Arc<AtomicBool>) {
-    use tokio::signal::unix::{signal, SignalKind};
-    let mut sigterm = signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {},
-        _ = sigterm.recv() => {},
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = sigterm.recv() => {},
+        }
     }
+    // Windows has no SIGTERM: a parent's terminate() is a hard kill, so only
+    // Ctrl+C reaches the graceful drain.
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
     accepting_ingest.store(false, Ordering::Release);
     info!("shutdown signal received; rejecting new ingest and draining in-flight work");
 }

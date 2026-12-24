@@ -31,11 +31,12 @@ from minimappr.calibration.bundle import CalibrationBundle, load_bundle
 from minimappr.calibration.ground_truth_events import validate_ground_truth_payload
 from minimappr.sim.replay import build_fusion_for_bundle, evaluate_bundle, replay_bundle
 from minimappr.sim.synthetic_entity_scenarios import DominantFrequencySpeciesClassifier
+from minimappr.utils.platform_compatibility import executable_file_name
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_DIRECTORY = REPO_ROOT / "minimappr-sim" / "scenarios"
 SIM_BINARY_ENV = "MINIMAPPR_SIM_BINARY"
-DEFAULT_SIM_BINARY = REPO_ROOT / "target" / "release" / "minimappr-sim"
+DEFAULT_SIM_BINARY = REPO_ROOT / "target" / "release" / executable_file_name("minimappr-sim")
 RENDER_TIMEOUT_SECONDS = 120
 DETECTION_SETTLE_SECONDS = 3.0
 DETECTION_DEADLINE_SECONDS = 60.0

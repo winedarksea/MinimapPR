@@ -160,41 +160,49 @@ class IamfPipeline(SidecarRenderClientMixin):
         end_ns = record.end_time_ns
         scratch_dir = work_dir / RENDER_SCRATCH_DIRECTORY_NAME
         try:
-            if not record.include_iamf:
-                await self._run_ambisonics_only(record, start_ns, end_ns)
-                return None
-            config = self._object_recording_config_provider()
-            audio, time_quality = await load_session_listener_audio(
-                record, self._multi_sensor_buffer, start_ns, end_ns, scratch_dir=scratch_dir
-            )
-            listener = await render_node_inputs(self._db, audio, time_quality)
-            other_nodes: list[RenderNodeInputs] = []
-            if record.render_audio_source == CaptureRenderAudioSource.RAW_STORE.value and record.raw_store_path:
-                other_nodes = await load_other_raw_store_nodes(
-                    self._db, record.raw_store_path, listener_raw_node_id=audio.node_id, node_ids=None,
-                    start_time_ns=start_ns, end_time_ns=end_ns, scratch_dir=scratch_dir,
-                )
-            request = RecordingRenderRequest(
-                session_id=record.session_id,
-                listener_node_id=listener.node_id,
-                node_ids=(audio.node_id, *(node.audio.node_id for node in other_nodes)),
-                start_time_ns=start_ns,
-                end_time_ns=end_ns,
-                raw_store_path=record.raw_store_path,
-                work_dir=work_dir,
-                export_formats=config.export_formats,
-                render_backend=config.render_backend,
-                config=config,
-            )
-            outcome = await self._render(request, listener, other_nodes, work_dir / OBJECT_EXPORTS_DIRECTORY_NAME)
-            apply_render_result_to_session_record(record, outcome.result)
-            _apply_legacy_artifact_paths(record, outcome)
-            await register_session_artifact(self._db, record, {})
-            _raise_if_nothing_rendered(outcome.result, config.export_formats)
-            logger.info("[%s] object render complete (%d objects)", record.session_id[:8], outcome.result.object_count)
-            return outcome
+            return await self._render_session(record, start_ns, end_ns, scratch_dir)
         finally:
-            await asyncio.to_thread(shutil.rmtree, scratch_dir, ignore_errors=True)  # GB-sized memmaps
+            await asyncio.to_thread(_remove_render_scratch, scratch_dir)
+
+    # The render bodies are separate methods so their locals, which hold the scratch
+    # memmaps open, are gone when the caller deletes the files (Windows refuses otherwise).
+    async def _render_session(
+        self, record: CaptureSessionRecord, start_ns: int, end_ns: int, scratch_dir: Path
+    ) -> ObjectRecordingRenderOutcome | None:
+        work_dir = record.work_dir
+        if not record.include_iamf:
+            await self._run_ambisonics_only(record, start_ns, end_ns)
+            return None
+        config = self._object_recording_config_provider()
+        audio, time_quality = await load_session_listener_audio(
+            record, self._multi_sensor_buffer, start_ns, end_ns, scratch_dir=scratch_dir
+        )
+        listener = await render_node_inputs(self._db, audio, time_quality)
+        other_nodes: list[RenderNodeInputs] = []
+        if record.render_audio_source == CaptureRenderAudioSource.RAW_STORE.value and record.raw_store_path:
+            other_nodes = await load_other_raw_store_nodes(
+                self._db, record.raw_store_path, listener_raw_node_id=audio.node_id, node_ids=None,
+                start_time_ns=start_ns, end_time_ns=end_ns, scratch_dir=scratch_dir,
+            )
+        request = RecordingRenderRequest(
+            session_id=record.session_id,
+            listener_node_id=listener.node_id,
+            node_ids=(audio.node_id, *(node.audio.node_id for node in other_nodes)),
+            start_time_ns=start_ns,
+            end_time_ns=end_ns,
+            raw_store_path=record.raw_store_path,
+            work_dir=work_dir,
+            export_formats=config.export_formats,
+            render_backend=config.render_backend,
+            config=config,
+        )
+        outcome = await self._render(request, listener, other_nodes, work_dir / OBJECT_EXPORTS_DIRECTORY_NAME)
+        apply_render_result_to_session_record(record, outcome.result)
+        _apply_legacy_artifact_paths(record, outcome)
+        await register_session_artifact(self._db, record, {})
+        _raise_if_nothing_rendered(outcome.result, config.export_formats)
+        logger.info("[%s] object render complete (%d objects)", record.session_id[:8], outcome.result.object_count)
+        return outcome
 
     async def rerender(self, request: RecordingRenderRequest) -> RecordingRenderResult:
         """Re-render handler (R12 seam): every node's audio from the session's raw store."""
@@ -202,25 +210,28 @@ class IamfPipeline(SidecarRenderClientMixin):
             raise ValueError(f"session {request.session_id} has no raw store to re-render from")
         scratch_dir = request.work_dir / RENDER_SCRATCH_DIRECTORY_NAME
         try:
-            listener_raw_node_id = resolve_raw_store_node_id(request.raw_store_path, request.listener_node_id)
-            audio, time_quality = await asyncio.to_thread(
-                read_node_audio_from_raw_store, request.raw_store_path, listener_raw_node_id,
-                start_time_ns=request.start_time_ns, end_time_ns=request.end_time_ns, scratch_dir=scratch_dir,
-            )
-            listener = await render_node_inputs(self._db, audio, time_quality)
-            other_nodes = await load_other_raw_store_nodes(
-                self._db, request.raw_store_path, listener_raw_node_id=listener_raw_node_id,
-                node_ids=tuple(request.node_ids), start_time_ns=request.start_time_ns,
-                end_time_ns=request.end_time_ns, scratch_dir=scratch_dir,
-            )
-            previous_manifest, previous_dir = await self._previous_manifest(request.session_id)
-            outcome = await self._render(
-                request, listener, other_nodes, request.work_dir / OBJECT_EXPORTS_DIRECTORY_NAME,
-                previous_manifest=previous_manifest, previous_manifest_dir=previous_dir,
-            )
-            return outcome.result
+            return await self._rerender_from_raw_store(request, scratch_dir)
         finally:
-            await asyncio.to_thread(shutil.rmtree, scratch_dir, ignore_errors=True)  # GB-sized memmaps
+            await asyncio.to_thread(_remove_render_scratch, scratch_dir)
+
+    async def _rerender_from_raw_store(self, request: RecordingRenderRequest, scratch_dir: Path) -> RecordingRenderResult:
+        listener_raw_node_id = resolve_raw_store_node_id(request.raw_store_path, request.listener_node_id)
+        audio, time_quality = await asyncio.to_thread(
+            read_node_audio_from_raw_store, request.raw_store_path, listener_raw_node_id,
+            start_time_ns=request.start_time_ns, end_time_ns=request.end_time_ns, scratch_dir=scratch_dir,
+        )
+        listener = await render_node_inputs(self._db, audio, time_quality)
+        other_nodes = await load_other_raw_store_nodes(
+            self._db, request.raw_store_path, listener_raw_node_id=listener_raw_node_id,
+            node_ids=tuple(request.node_ids), start_time_ns=request.start_time_ns,
+            end_time_ns=request.end_time_ns, scratch_dir=scratch_dir,
+        )
+        previous_manifest, previous_dir = await self._previous_manifest(request.session_id)
+        outcome = await self._render(
+            request, listener, other_nodes, request.work_dir / OBJECT_EXPORTS_DIRECTORY_NAME,
+            previous_manifest=previous_manifest, previous_manifest_dir=previous_dir,
+        )
+        return outcome.result
 
     def render(self, request: RecordingRenderRequest) -> RecordingRenderResult:
         """C1 ``RecordingRenderer`` (blocking): for callers without an event loop, e.g. a CLI.
@@ -320,3 +331,10 @@ def _raise_if_nothing_rendered(result: RecordingRenderResult, export_formats: tu
         raise ObjectRecordingNothingRenderedError(
             "every export failed: " + "; ".join(f"{a.export_format}: {a.error}" for a in rendered)
         )
+
+
+def _remove_render_scratch(scratch_dir: Path) -> None:
+    """Delete the GB-sized scratch memmaps; say so when some are still there."""
+    shutil.rmtree(scratch_dir, ignore_errors=True)
+    if scratch_dir.exists():
+        logger.warning("render scratch %s could not be fully removed", scratch_dir)

@@ -140,6 +140,9 @@ class MoonshineTranscriber:
                 repo_id=model_id,
                 cache_dir=str(cache_dir) if cache_dir is not None else None,
                 local_files_only=local_files_only,
+                # One worker: huggingface_hub marks symlinks supported before testing them, so on
+                # Windows parallel downloads skip its copy fallback and fail (WinError 1314).
+                max_workers=1,
                 allow_patterns=[
                     "config.json",
                     "generation_config.json",

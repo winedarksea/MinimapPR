@@ -26,10 +26,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from minimappr.utils.platform_compatibility import executable_file_name
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 FIELD_AUDIO_DIRECTORY = REPOSITORY_ROOT / "tests" / "fixtures" / "field_audio"
 FIELD_AUDIO_MANIFEST_PATH = FIELD_AUDIO_DIRECTORY / "manifest.toml"
-DEFAULT_SIM_BINARY_PATH = REPOSITORY_ROOT / "target" / "release" / "minimappr-sim"
+DEFAULT_SIM_BINARY_PATH = REPOSITORY_ROOT / "target" / "release" / executable_file_name("minimappr-sim")
 
 SIM_SAMPLE_RATE_HZ = 48_000
 SIM_SITE = {

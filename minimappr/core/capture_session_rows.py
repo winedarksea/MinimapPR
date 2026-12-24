@@ -69,17 +69,19 @@ def capture_session_record_from_row(row: dict) -> CaptureSessionRecord:
     )
 
 
-def _ignore_already_gone(function, path, exc: BaseException) -> None:
+def _ignore_already_gone(function, path, exc_info) -> None:
     """``rmtree`` error handler: a concurrent delete is fine, anything else raises."""
-    if isinstance(exc, FileNotFoundError):
+    error = exc_info[1]
+    if isinstance(error, FileNotFoundError):
         return
-    raise exc
+    raise error
 
 
 def _remove_tree(path: Path) -> None:
     # No ignore_errors: callers delete the row only after its files are gone, so
     # a failure must raise to keep the row (and the path) for a later retry.
-    shutil.rmtree(path, onexc=_ignore_already_gone)
+    # ``onerror``, not ``onexc``: the latter needs Python 3.12 and we support 3.11.
+    shutil.rmtree(path, onerror=_ignore_already_gone)
 
 
 def delete_capture_session_rendered_files(row: dict) -> None:

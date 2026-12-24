@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import os
 import platform
-import resource
 import shutil
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource
+except ImportError:  # Windows: process CPU/RSS figures are simply left out
+    resource = None
 
 
 def collect(db_path: Path | str | None = None, start_ns: int | None = None) -> dict[str, Any]:

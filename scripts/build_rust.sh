@@ -40,8 +40,10 @@ if [[ "$BUILD_SIDECAR" -eq 1 ]]; then
   cd "$REPO_ROOT"
   cargo build --release --package minimappr-ingest-sidecar --bin minimappr-ingest-sidecar
   TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  SIDECAR_FILE=minimappr-ingest-sidecar
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) SIDECAR_FILE="$SIDECAR_FILE.exe" ;; esac
   mkdir -p "$REPO_ROOT/dist"
-  cp "$TARGET_DIR/release/minimappr-ingest-sidecar" "$REPO_ROOT/dist/minimappr-ingest-sidecar"
-  echo "Ingest sidecar built -> $REPO_ROOT/dist/minimappr-ingest-sidecar"
-  ls -lh "$REPO_ROOT/dist/minimappr-ingest-sidecar"
+  cp "$TARGET_DIR/release/$SIDECAR_FILE" "$REPO_ROOT/dist/$SIDECAR_FILE"
+  echo "Ingest sidecar built -> $REPO_ROOT/dist/$SIDECAR_FILE"
+  ls -lh "$REPO_ROOT/dist/$SIDECAR_FILE"
 fi

@@ -29,7 +29,7 @@ under that trainer).
 
 from __future__ import annotations
 
-import fcntl
+import contextlib
 import hashlib
 import logging
 import os
@@ -47,6 +47,7 @@ from minimappr.classifiers.yamnet import (
 )
 from minimappr.classifiers.yamnet_model import load_bundled_yamnet_model
 from minimappr.audio_processing.profiles import AudioProcessingProfile
+from minimappr.training.shared_file_lock import lock_shared, try_lock_exclusive
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +229,7 @@ def _acquire_shared_generation_lock(generation_dir: Path) -> int:
             fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
         except FileNotFoundError:
             continue  # a pruner removed the directory after our mkdir: recreate it
-        fcntl.flock(fd, fcntl.LOCK_SH)
+        lock_shared(fd)
         try:
             if os.stat(lock_path).st_ino == os.fstat(fd).st_ino:
                 return fd
@@ -242,7 +243,7 @@ def _prune_generation_if_idle(generation_dir: Path, idle_before: float) -> int:
     # blocks on it, then sees the inode replaced and re-creates its generation cleanly.
     lock_fd = os.open(generation_dir / GENERATION_LOCK_FILE_NAME, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try_lock_exclusive(lock_fd)
     except BlockingIOError:
         os.close(lock_fd)
         logger.info("Embedding-cache generation %s is open in another trainer; not pruned", generation_dir.name)
@@ -258,6 +259,21 @@ def _prune_generation_if_idle(generation_dir: Path, idle_before: float) -> int:
         return freed_bytes
     finally:
         os.close(lock_fd)
+        if os.name == "nt":
+            _remove_emptied_generation(generation_dir)
+
+
+def _remove_emptied_generation(generation_dir: Path) -> None:
+    """Finish a prune on Windows, where our own open lock file blocked ``rmtree``.
+
+    Safe after releasing the lock: Windows refuses to delete the lock file while
+    another trainer has it open, and ``rmdir`` only removes an empty directory.
+    """
+    if any(entry.name != GENERATION_LOCK_FILE_NAME for entry in generation_dir.iterdir()):
+        return
+    with contextlib.suppress(OSError):
+        (generation_dir / GENERATION_LOCK_FILE_NAME).unlink()
+        generation_dir.rmdir()
 
 
 __all__ = ["YamnetEmbedder", "EmbeddingCache", "file_content_hash", "EMBEDDING_DIM"]

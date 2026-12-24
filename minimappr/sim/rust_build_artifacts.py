@@ -24,13 +24,15 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from minimappr.utils.platform_compatibility import executable_file_name
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SIDECAR_PACKAGE_NAME = "minimappr-ingest-sidecar"
 SIDECAR_BINARY_NAME = "minimappr-ingest-sidecar"
 SIDECAR_BINARY_ENVIRONMENT_VARIABLE = "MINIMAPPR_USE_CASE_GATE_SIDECAR_BINARY"
 SIM_PACKAGE_NAME = "minimappr-sim"
 SIM_BINARY_ENVIRONMENT_VARIABLE = "MINIMAPPR_SIM_BINARY"
-DEFAULT_SIM_BINARY_PATH = REPOSITORY_ROOT / "target" / "release" / "minimappr-sim"
+DEFAULT_SIM_BINARY_PATH = REPOSITORY_ROOT / "target" / "release" / executable_file_name("minimappr-sim")
 SIM_CARGO_BUILD_TIMEOUT_SECONDS = 1800
 
 
