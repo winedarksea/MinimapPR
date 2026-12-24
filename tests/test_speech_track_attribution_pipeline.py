@@ -219,8 +219,10 @@ async def test_mislabelled_non_speech_track_in_deny_zone_blocks_the_node_only_ro
     # A deny-zone talker whose track is labelled "vehicle" gets no row of its own; the
     # no-track node_only row (node zone not denied) would carry its words, so it is dropped.
     mislabelled = make_track("trk-north", position_m=(0.0, 3.0, 1.5), label="engine", label_category="vehicle")
+    # The short range keeps the zone clear of the node_only row itself, whose talker has no direction.
     pipeline, buffer, engine, _, _ = _pipeline(
-        storage=storage, tmp_path=tmp_path, tracks=(mislabelled,), settings_overrides={"speech_capture_deny_zone_ids": "zone-north"}
+        storage=storage, tmp_path=tmp_path, tracks=(mislabelled,),
+        settings_overrides={"speech_capture_deny_zone_ids": "zone-north", "speech_capture_bearing_range_m": 1.5},
     )
     assert await pipeline.process_utterance_rows(_utterance()) == ()
     assert await _rows(storage) == () and engine.calls == []

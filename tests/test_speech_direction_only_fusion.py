@@ -186,6 +186,9 @@ async def test_far_talker_away_from_the_deny_zone_is_recorded(fusion, deliver_so
     assert await _transcribed_rows(fusion) == 1
 
 
-async def test_speech_without_any_solve_still_uses_the_node_position(fusion):
+async def test_speech_without_any_solve_is_not_recorded_near_a_deny_zone(fusion):
     await _hear_talker(fusion, NORTH)
+    assert await _transcribed_rows(fusion) == 0
+    assert fusion.speech_pipeline.counters()["policy_skip_unknown_direction_near_deny_zone"] == 1
+    fusion.settings.speech_capture_bearing_range_m = 4.0  # the zone starts 5 m away
     assert await _transcribed_rows(fusion) == 1

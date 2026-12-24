@@ -358,9 +358,20 @@ async def test_only_possible_talkers_carry_bearing_evidence(category, has_eviden
     assert (attribution.bearing_zone_evidence is not None) is has_evidence
 
 
-async def test_positioned_and_directionless_speech_carry_no_bearing_evidence():
-    utterance = make_utterance(node_id=NODE_ID, sensor_ids=SENSOR_IDS)
-    positioned = await build_attributor(settings=Settings(), tracks=[make_track("trk")]).attribute(utterance)
-    no_track = await build_attributor(settings=Settings()).attribute(utterance)
+@pytest.mark.parametrize("deny_zone_ids", ["", "restroom"])
+async def test_positioned_speech_carries_no_bearing_evidence_and_directionless_speech_only_with_zone_rules(deny_zone_ids):
+    utterance, settings = make_utterance(node_id=NODE_ID, sensor_ids=SENSOR_IDS), Settings(speech_capture_deny_zone_ids=deny_zone_ids)
+    positioned = await build_attributor(settings=settings, tracks=[make_track("trk")]).attribute(utterance)
+    no_track = await build_attributor(settings=settings).attribute(utterance)
     assert positioned.tier is AttributionTier.TRACK_POSITION and positioned.bearing_zone_evidence is None
-    assert no_track.track_id is None and no_track.bearing_zone_evidence is None
+    assert no_track.track_id is None and (no_track.bearing_zone_evidence is not None) is bool(deny_zone_ids)
+
+
+async def test_directionless_speech_at_a_node_of_unknown_position_is_judged_as_before():
+    registry = StubNodeRegistry()
+    registry.descriptors = []
+    settings = Settings(speech_capture_deny_zone_ids="restroom")
+    attribution = await build_attributor(settings=settings, registry=registry).attribute(
+        make_utterance(node_id=NODE_ID, sensor_ids=SENSOR_IDS)
+    )
+    assert attribution.position_m is None and attribution.bearing_zone_evidence is None

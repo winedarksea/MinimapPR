@@ -62,6 +62,11 @@ class CapturePolicyAction(StrEnum):
     SKIP_BEARING_NOT_INSIDE_ALLOW_ZONES = "skip_bearing_not_inside_allow_zones"
     # or the node's position is unknown, so it could be anywhere.
     SKIP_BEARING_UNPLACED = "skip_bearing_unplaced"
+    # Not even the talker's direction is known, so anywhere around the node counts:
+    # a deny zone is within the bearing range,
+    SKIP_UNKNOWN_DIRECTION_NEAR_DENY_ZONE = "skip_unknown_direction_near_deny_zone"
+    # or the allow zones do not cover all of it.
+    SKIP_UNKNOWN_DIRECTION_NOT_INSIDE_ALLOW_ZONES = "skip_unknown_direction_not_inside_allow_zones"
 
 
 @dataclass(frozen=True, slots=True)

@@ -298,7 +298,7 @@ Bearing sector: speech that may come from a talker of unmeasured range must also
 that talker could be (`core/speech_bearing_zone_evidence.py`, carried on `TrackAttribution.bearing_zone_evidence`). It
 is skipped when the sector touches a deny zone (`skip_bearing_touches_deny_zone`), or in `allow_listed_zones_only` when
 the sector is not entirely inside the union of the allow zones (`skip_bearing_not_inside_allow_zones`). The sector can
-only add skips. Three sources feed it:
+only add skips. Four sources feed it:
 - One array's far solve (`range_asymptotic`, `range_boundary`, weak range observability) gives a direction and starts no
   track. Every such solve within 2 s of the voiced span that this node took part in becomes an
   `untracked_direction_attribution`, unless its label cannot speak or its track is already attributed
@@ -311,6 +311,12 @@ only add skips. Three sources feed it:
   than the talker. Its position is not used for zones.
 - A live track whose solves disagree, or are no longer in the memory, may or may not be at its position. Both the
   zones at that position and the full circle are tested, and either can skip it.
+- Speech with no direction at all gets the full circle, because its talker may be anywhere around the node. It is
+  skipped as `skip_unknown_direction_near_deny_zone` when a deny zone is within `speech_capture_bearing_range_m`, or as
+  `skip_unknown_direction_not_inside_allow_zones` when the allow zones do not cover the whole circle. "No direction"
+  means that no solve within 2 s points anywhere and that no track with a position or a bearing covers at least
+  `speech_attribution_min_overlap_fraction` of the speech. A shorter track does not count, nor does a bird's: most of
+  the speech is not theirs. Nodes with no deny zone in range are not affected, nor are nodes of unknown position.
 
 A solve with a measured position that is on no attributed track (held back, ambiguous, not started, on a hidden track) is
 collected in the same way, but judged by all the zone rules at its position, like a track heard only briefly.
@@ -322,7 +328,7 @@ down by default). It is also the full circle when the ray starts more than 0.5 m
 the node, or is shorter than that. When the node's position is unknown, the talker is skipped (`skip_bearing_unplaced`)
 if any deny zone is listed or allow-list mode is on. Each action is counted in the pipeline status as `policy_<action>`,
 skipped directions also as `policy_skipped_untracked_directions`; `attributor_stats` counts `untracked_directions`,
-`bearing_zone_sector_full_circle` and `bearing_zone_sector_unplaced`.
+`utterances_without_direction`, `bearing_zone_sector_full_circle` and `bearing_zone_sector_unplaced`.
 
 Late solves: when a deny zone is listed, allow-list mode is on or unzoned speech is skipped, an utterance is not judged
 until `speech_capture_direction_settle_seconds` after it ended. Each row is judged again just before it is transcribed
@@ -330,23 +336,26 @@ and just before it is stored. A solve, a label or a zone edit that arrives in be
 (`rows_skipped_after_late_evidence`). So can an edited setting: these judgements require that both the settings the
 utterance started with and the current ones permit the row, each with the sector of its own range and half-angle.
 Deleting or moving a zone takes effect immediately, including for an utterance in progress; only the settings are also
-judged as they were at the start. What arrives after the row is stored changes nothing.
+judged as they were at the start. Speech skipped for lack of a direction stays skipped if a solve arrives later. What arrives after the row is stored changes nothing.
 `attributor_stats` counts every judgement.
 
 Limits of the bearing sector:
 - A bearing that is wrong by more than the half-angle can miss a deny zone, and so can a talker beyond the range.
 - Walls are ignored: a deny zone behind a wall still blocks.
 - A solve or track labelled as a sound that cannot speak (a bird, a vehicle) gets no sector, so a talker mislabelled
-  that way is only judged at the node, or at the track's position.
-- Speech with no direction at all still uses the node position. That includes a solve the server or sidecar rejected
-  (low confidence, implausible range): it is reported at the node and its direction is lost.
+  that way is judged at the track's position, or as speech with no direction.
+- Speech with no direction is lost near a deny zone wherever its talker stood. Noise makes this common, because fewer
+  sounds are localized. A solve the server or sidecar rejected (low confidence, implausible range) gives no direction.
+- One known direction is enough: other speech in the same utterance that gave no solve is not noticed. The direction
+  may also come from an unlabelled sound within 2 s of the speech that was not the talker.
 - A steady unlabelled sound towards a deny zone blocks speech at that node until it gets a label.
 - A lone talker with a measured position loses its row when one of its own weaker solves gave only a direction and that
   sector touches a deny zone (in allow-list mode: is not entirely inside the allow zones). `lcmv_beam` does not help
   there, because it cannot null the direction it listens to.
 - `lcmv_beam` nulls a skipped direction at its bearing, not over the whole sector.
 - An unlabelled sound or another person at a position in a deny zone blocks for 2 s before and after it is heard.
-- In allow-list mode little far speech is captured indoors, because the whole sector must be inside.
+- In allow-list mode little far speech is captured indoors, because the whole sector must be inside. Speech with no
+  direction is captured only if the allow zones cover the whole circle around the node.
   Overlap neighbouring allow zones slightly: a gap between them inside the sector blocks.
 
 Fan-out privacy rule (S5 review): every policy-skipped track overlapping the

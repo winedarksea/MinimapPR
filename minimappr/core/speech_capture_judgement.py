@@ -33,6 +33,9 @@ class SpeechCaptureJudgement:
         return self.must_null_track_ids - (frozenset(nulled_track_ids) - self.unlocatable_track_ids)
 
     def permits_row(self, track_id: str | None, nulled_track_ids: Collection[str]) -> bool:
+        if None in self.skipped_row_track_ids:
+            # The speech is no longer any track's, and was skipped as such: its earlier row goes too.
+            return False
         return track_id not in self.skipped_row_track_ids and not self.unnulled_track_ids(nulled_track_ids)
 
 

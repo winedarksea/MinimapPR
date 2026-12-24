@@ -15,6 +15,10 @@ Precedence (privacy first):
    zone, or (``allow_listed_zones_only``) is not entirely inside the allow zones.
    This step can only turn a capture into a skip.
 
+5. Speech without any direction (no track accounts for it, no solve points anywhere)
+   passed 1-3 on the node's position as well. The talker may be anywhere around the
+   node, so step 4 applies to the full circle, with its own two skip actions.
+
 A direction that is on no track is judged by step 4 alone (``decide_direction``). Its
 sector starts at the node, so a node in a deny zone still blocks; the node being in no
 zone says nothing about the talker.
@@ -72,17 +76,25 @@ class ZoneListSpeechCapturePolicy:
                 reason=f"talker known only by direction and the bearing cannot be placed on the map ({attribution.tier.value})",
             )
         touched_zone_ids = evidence.zone_ids_touched(self._config.deny_zone_ids)
+        if evidence.utterance_has_direction:
+            touches_deny_zone = CapturePolicyAction.SKIP_BEARING_TOUCHES_DENY_ZONE
+            not_inside_allow_zones = CapturePolicyAction.SKIP_BEARING_NOT_INSIDE_ALLOW_ZONES
+            talker_area = "bearing"
+        else:
+            touches_deny_zone = CapturePolicyAction.SKIP_UNKNOWN_DIRECTION_NEAR_DENY_ZONE
+            not_inside_allow_zones = CapturePolicyAction.SKIP_UNKNOWN_DIRECTION_NOT_INSIDE_ALLOW_ZONES
+            talker_area = "talker of unknown direction: the area around the node"
         if touched_zone_ids:
             return CapturePolicyDecision(
-                action=CapturePolicyAction.SKIP_BEARING_TOUCHES_DENY_ZONE,
+                action=touches_deny_zone,
                 matched_zone_ids=touched_zone_ids,
-                reason=f"bearing reaches deny-listed zone(s) {list(touched_zone_ids)} ({attribution.tier.value})",
+                reason=f"{talker_area} reaches deny-listed zone(s) {list(touched_zone_ids)} ({attribution.tier.value})",
             )
         if only_allow_zones and not evidence.is_fully_inside(self._config.allow_zone_ids):
             return CapturePolicyDecision(
-                action=CapturePolicyAction.SKIP_BEARING_NOT_INSIDE_ALLOW_ZONES,
+                action=not_inside_allow_zones,
                 matched_zone_ids=(),
-                reason=f"bearing is not entirely inside the allow-listed zones ({attribution.tier.value})",
+                reason=f"{talker_area} is not entirely inside the allow-listed zones ({attribution.tier.value})",
             )
         return None
 

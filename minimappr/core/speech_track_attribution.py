@@ -20,6 +20,7 @@ instead (``speech_untracked_directions.py``) as an ``untracked_direction_attribu
 no row, but the capture policy judges the sector along it. The sector is built in site
 axes, so it holds on a rotated node and without a known orientation. A solve that did
 measure its range but is on no attributed track is judged at its position the same way.
+Speech that none of this places (``direction_is_unknown`` below) carries the full circle too.
 
 Only tracks whose label category can speak (``SpeechTrackAttributionConfig``:
 speech/human/person, or unknown/unlabelled) get rows; an overlapping track of
@@ -37,7 +38,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
@@ -243,8 +244,15 @@ class TrackOverlapSpeechTrackAttributor:
         # Nothing but the zone rules uses these solves.
         untracked_solves = self._untracked_talker_solves(utterance, activities) if capture_policy.depends_on_position else []
         geometry = await self._node_geometry(utterance) if activities or untracked_solves else None
+        direction_is_unknown = (
+            capture_policy.zones_restrict_capture
+            and node_attribution.position_m is not None
+            and not untracked_solves
+            # A brief track or a bird does not count: the speech, or most of it, is not theirs.
+            and not any(activity.range_doubtful or activity.position_site_m is not None for _, activity in qualifying)
+        )
         surroundings = None
-        if untracked_solves or any(activity.range_doubtful for activity in activities):
+        if direction_is_unknown or untracked_solves or any(activity.range_doubtful for activity in activities):
             surroundings = self._node_zone_surroundings(node_attribution, geometry, zones, capture_policy)
 
         async def attributions_for(ranked: list[tuple[float, _MergedTrackActivity]]) -> tuple[TrackAttribution, ...]:
@@ -272,9 +280,14 @@ class TrackOverlapSpeechTrackAttributor:
             self._counters.update(f"tier_{attribution.tier.value}" for attribution in attributions)
         else:
             self._counters[f"tier_{AttributionTier.NODE_ONLY.value}_no_track"] += 1
+            attributions = (node_attribution,)
+        if direction_is_unknown:
+            self._counters["utterances_without_direction"] += 1
+            anywhere = replace(self._counted(surroundings.evidence_all_around()), utterance_has_direction=False)
+            attributions = tuple(replace(attribution, bearing_zone_evidence=anywhere) for attribution in attributions)
         return SpeechTrackAttributionSet(
             utterance_id=utterance.utterance_id,
-            attributions=attributions or (node_attribution,),
+            attributions=attributions,
             activity_intervals_by_track_id=intervals_by_track_id,
             sub_threshold_attributions=sub_threshold_attributions,
             non_speech_interferer_attributions=non_speech_attributions,

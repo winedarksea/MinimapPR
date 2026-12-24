@@ -53,6 +53,9 @@ class SpeechBearingZoneEvidence:
 
     sector: HorizontalSector | None
     zone_outlines: tuple[ZoneOutline, ...] = field(default=(), repr=False)
+    # False when no track or solve says anything about where the speech came from. The sector is
+    # then the full circle; this only tells the two causes of a full circle apart in the reason.
+    utterance_has_direction: bool = True
 
     @property
     def has_direction(self) -> bool:

@@ -112,7 +112,7 @@ SPEECH_SETTING_SPECS: tuple[SettingSpec, ...] = (
     ),
     SettingSpec(
         "speech_capture_bearing_range_m", float, DEFAULT_SPEECH_CAPTURE_BEARING_RANGE_M, True,
-        "How far along its bearing a talker without a known position may be (zone lists).",
+        "How far from the node a talker without a known position may be (zone lists).",
     ),
     SettingSpec(
         "speech_capture_bearing_half_angle_deg", float, DEFAULT_SPEECH_CAPTURE_BEARING_HALF_ANGLE_DEG, True,

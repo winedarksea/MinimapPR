@@ -48,6 +48,8 @@ from tests.speech_pipeline_test_helpers import (
 ZONES = {"zone-node": (-1.0, 1.0, -1.0, 1.0), "zone-north": (-1.0, 1.0, 2.0, 4.0)}
 FAR_NORTH, FAR_SOUTH, FAR_EAST = (0.0, 50.0, 1.5), (0.0, -50.0, 1.5), (50.0, 0.0, 1.5)
 DENY_NORTH = {"speech_capture_deny_zone_ids": "zone-north"}
+# The talker, heard from a side without a deny zone. Speech with no direction at all would be blocked.
+KNOWN_TALKER = make_solve("known-talker", FAR_SOUTH)
 UTTERANCE_END_NS = 11 * NS_PER_SECOND  # make_utterance: 10 s to 11 s
 
 
@@ -157,7 +159,9 @@ async def test_allow_list_needs_every_direction_inside(run):
     [((), True), (("unknown",), True), (("human",), True), (("wildlife",), False), (("wildlife", "human"), True)],
 )
 async def test_only_a_label_that_cannot_speak_clears_a_direction(run, labels, blocks):
-    kept, _ = await run(_memory(make_solve("s", FAR_NORTH), labels=labels))
+    memory = _memory(make_solve("s", FAR_NORTH), labels=labels)
+    memory.remember(KNOWN_TALKER)
+    kept, _ = await run(memory)
     assert kept == ([] if blocks else [None])
 
 
@@ -208,6 +212,7 @@ async def test_measured_talker_does_not_explain_a_direction_that_reaches_a_deny_
 )
 async def test_measured_solve_without_a_track_is_judged_at_its_position(run, position_m, labels, overrides, blocks):
     memory = _memory(make_solve("s", position_m, range_mode="range_refined"), labels=labels)
+    memory.remember(KNOWN_TALKER)
     kept, counters = await run(memory, **overrides)
     assert kept == ([] if blocks else [None])
     assert counters.get("policy_skipped_untracked_directions", 0) == int(blocks)
@@ -261,8 +266,10 @@ async def test_track_without_a_position_does_not_hide_its_far_solve_or_its_doubt
     memory.note_track("s", "trk")
     kept, counters = await run(memory, extra_sources=(_ActivityOnly(),))
     assert kept == [] and counters["policy_skip_bearing_touches_deny_zone"] == 1
-    without_solve, _ = await run(_memory(), extra_sources=(_ActivityOnly(),))
-    assert without_solve == (["trk"] if ray_point is None else [])
+    without_solve, counters = await run(_memory(), extra_sources=(_ActivityOnly(),))
+    assert without_solve == []
+    reason = "unknown_direction_near" if ray_point is None else "bearing_touches"
+    assert counters[f"policy_skip_{reason}_deny_zone"] == 1
 
 
 async def test_measured_track_stays_measured_when_its_solves_are_older_than_the_utterance(run):
@@ -277,6 +284,7 @@ async def test_solve_named_as_speech_counts_although_its_track_is_named_a_bird(r
     for labels, expected in (((), [None]), (("human",), [None])):
         memory = _memory(make_solve("s", FAR_NORTH), labels=labels)
         memory.note_track("s", "trk")
+        memory.remember(KNOWN_TALKER)
         kept, counters = await run(memory, tracks=[bird])
         assert kept == expected  # the first run's row; the second adds none
     assert counters["policy_skipped_untracked_directions"] == 1
@@ -286,7 +294,11 @@ async def test_solves_of_other_nodes_and_other_times_do_not_count(run):
     elsewhere = make_solve("other-node", FAR_NORTH, node_id="node-b", sensor_ids=("node-b:ch0",))
     before = make_solve("before", FAR_NORTH, time_s=7.9)
     after = make_solve("after", FAR_NORTH, time_s=13.1)
-    assert (await run(_memory(elsewhere, before, after)))[0] == [None]
+    assert (await run(_memory(elsewhere, before, after, KNOWN_TALKER)))[0] == [None]
+    # Nor do they say where the talker is.
+    without_talker = _memory(*(make_solve(solve.solve_id, FAR_SOUTH, time_s=time_s) for solve, time_s in ((before, 7.9), (after, 13.1))))
+    _, counters = await run(without_talker)
+    assert counters["policy_skip_unknown_direction_near_deny_zone"] == 1
 
 
 async def test_solve_shared_with_another_array_blocks_on_any_side(run):
@@ -296,6 +308,87 @@ async def test_solve_shared_with_another_array_blocks_on_any_side(run):
         range_mode="range_bearing_projected", ray_origin_m=(30.0, 0.0, 1.5),
     )
     assert (await run(_memory(shared)))[0] == []
+
+
+# -- no direction at all --------------------------------------------------------------
+
+BLOCKED_NEAR_DENY_ZONE = "policy_skip_unknown_direction_near_deny_zone"
+BIRD = make_track("trk", position_m=(3.0, 0.0, 1.5), label="robin", label_category="wildlife")
+BRIEF_TALKER = make_track("trk", position_m=(3.0, 0.0, 1.5), first_seen_ns=0, last_seen_ns=int(9.2 * NS_PER_SECOND))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "blocked_by"),
+    [
+        pytest.param({}, BLOCKED_NEAR_DENY_ZONE, id="deny_zone_in_range"),
+        pytest.param({"speech_capture_bearing_range_m": 1.9}, None, id="deny_zone_out_of_range"),
+        pytest.param({"speech_capture_deny_zone_ids": ""}, None, id="no_zone_rule"),
+        pytest.param({"speech_capture_deny_zone_ids": "not-stored"}, None, id="deny_zone_does_not_exist"),
+        pytest.param({"speech_capture_deny_zone_ids": "zone-node"}, "policy_skip_deny_zone", id="node_in_the_deny_zone"),
+        pytest.param(
+            {"speech_capture_policy": "allow_listed_zones_only", "speech_capture_allow_zone_ids": "zone-node"},
+            BLOCKED_NEAR_DENY_ZONE, id="deny_zone_wins_over_allow_list",
+        ),
+        pytest.param(
+            {
+                "speech_capture_policy": "allow_listed_zones_only", "speech_capture_allow_zone_ids": "zone-node",
+                "speech_capture_deny_zone_ids": "",
+            },
+            "policy_skip_unknown_direction_not_inside_allow_zones", id="allow_zone_smaller_than_the_range",
+        ),
+        pytest.param(
+            {
+                "speech_capture_policy": "allow_listed_zones_only", "speech_capture_allow_zone_ids": "zone-node",
+                "speech_capture_deny_zone_ids": "", "speech_capture_bearing_range_m": 0.9,
+            },
+            None, id="allow_zone_covers_the_range",
+        ),
+    ],
+)
+async def test_speech_without_a_direction_may_be_anywhere_in_range(run, overrides, blocked_by):
+    engine = StubSpeechToTextEngine()
+    kept, counters = await run(_memory(), engine=engine, **overrides)
+    assert kept == ([] if blocked_by else [None])
+    assert {key for key in counters if key.startswith("policy_skip_")} == ({blocked_by} if blocked_by else set())
+    assert len(engine.calls) == len(kept)
+
+
+@pytest.mark.parametrize("track", [pytest.param(BIRD, id="bird"), pytest.param(BRIEF_TALKER, id="talker_heard_only_briefly")])
+async def test_track_that_does_not_account_for_the_speech_gives_it_no_direction(run, track):
+    kept, counters = await run(_memory(), tracks=[track])
+    assert kept == [] and counters[BLOCKED_NEAR_DENY_ZONE] == 1
+    # As before where no deny zone is in range.
+    assert (await run(_memory(), tracks=[track], speech_capture_bearing_range_m=1.9))[0] == [None]
+
+
+async def test_talker_with_a_direction_leaves_other_speech_unnoticed(run):
+    # Known limit: nothing says that part of the speech came from elsewhere.
+    talker = make_track("trk", position_m=(3.0, 0.0, 1.5))
+    assert (await run(_memory(), tracks=[talker]))[0] == ["trk"]
+
+
+async def test_direction_that_arrives_during_the_settle_wait_can_clear_the_speech(run, waits):
+    memory = _memory()
+    waits.on_wait = lambda: memory.remember(KNOWN_TALKER)
+    assert (await run(memory, wall_clock_ns=lambda: UTTERANCE_END_NS))[0] == [None]
+
+
+async def test_row_is_dropped_when_its_only_direction_turns_out_to_be_a_bird(run):
+    memory = _memory(KNOWN_TALKER)
+    kept, counters = await run(
+        memory, during_transcription=lambda _: memory.note_label_category(KNOWN_TALKER.solve_id, "wildlife")
+    )
+    assert kept == [] and counters["rows_skipped_after_late_evidence"] == 1
+
+
+async def test_track_row_is_dropped_when_its_track_turns_out_to_be_a_bird(run):
+    tracks = [make_track("trk", position_m=(3.0, 0.0, 1.5))]
+
+    def _relabel(_):
+        tracks[0].label, tracks[0].label_category = "robin", "wildlife"
+
+    kept, counters = await run(_memory(), tracks=tracks, during_transcription=_relabel)
+    assert kept == [] and counters["rows_skipped_after_late_evidence"] == 1
 
 
 # -- timing ---------------------------------------------------------------------------
@@ -319,7 +412,7 @@ def waits(monkeypatch):
 
 
 async def test_solve_and_label_that_arrive_just_after_the_utterance_are_waited_for(run, waits):
-    memory = _memory()
+    memory = _memory(KNOWN_TALKER)
     waits.on_wait = lambda: memory.remember(make_solve("late", FAR_NORTH))
     just_ended = {"wall_clock_ns": lambda: UTTERANCE_END_NS + NS_PER_SECOND // 2}
     assert (await run(memory, **just_ended))[0] == []
@@ -341,12 +434,12 @@ async def test_solve_and_label_that_arrive_just_after_the_utterance_are_waited_f
     ],
 )
 async def test_settle_wait_is_bounded_and_only_when_position_matters(run, waits, overrides, clock_ns, expected):
-    assert (await run(_memory(), wall_clock_ns=lambda: clock_ns, **overrides))[0] == [None]
+    assert (await run(_memory(KNOWN_TALKER), wall_clock_ns=lambda: clock_ns, **overrides))[0] == [None]
     assert waits == expected
 
 
 async def test_solve_that_arrives_during_transcription_still_blocks_the_row(run):
-    memory = _memory()
+    memory = _memory(KNOWN_TALKER)
     kept, counters = await run(memory, during_transcription=lambda _: memory.remember(make_solve("late", FAR_NORTH)))
     assert kept == [] and counters["rows_skipped_after_late_evidence"] == 1
 
@@ -372,7 +465,7 @@ async def test_audio_already_known_to_be_denied_is_not_transcribed(run):
     ],
 )
 async def test_last_judgement_needs_both_the_starting_and_the_current_settings(run, before, after):
-    memory = _memory()
+    memory = _memory(KNOWN_TALKER)
 
     def _meanwhile(settings):
         memory.remember(make_solve("late", FAR_NORTH))
@@ -399,7 +492,7 @@ async def test_starting_and_current_settings_each_judge_their_own_wedge(run, wai
     # 40 degrees east of north, 13 degrees from the nearest corner of zone-north.
     direction = make_solve("s", (50.0 * math.sin(math.radians(40.0)), 50.0 * math.cos(math.radians(40.0)), 1.5))
     settings = Settings(stt_enabled=True, **DENY_NORTH, **{key: before})
-    memory = _memory()
+    memory = _memory(KNOWN_TALKER)
 
     def _edit_and_hear(*_):
         memory.remember(direction)
@@ -418,7 +511,9 @@ async def test_row_is_dropped_when_the_zones_cannot_be_read_for_its_last_judgeme
     async def _fail(*_):
         raise RuntimeError("database is locked")
 
-    kept, counters = await run(_memory(), during_transcription=lambda _: monkeypatch.setattr(BoxZoneMatcher, "read", _fail))
+    kept, counters = await run(
+        _memory(KNOWN_TALKER), during_transcription=lambda _: monkeypatch.setattr(BoxZoneMatcher, "read", _fail)
+    )
     assert kept == [] and counters["rows_skipped_after_late_evidence"] == counters["attribution_failures"] == 1
 
 
