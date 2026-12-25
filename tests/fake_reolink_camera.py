@@ -21,6 +21,7 @@ class FakeReolinkCamera:
         self.commands: list[tuple[str, dict[str, Any]]] = []
         self.still_count = 0
         self.stops_to_refuse = 0
+        self.stills_to_refuse = 0
         self.hang = False
         self.ai_config: dict[str, Any] = {"aiTrack": 1, "bSmartTrack": 0, "trackType": {"people": 1}}
         self.patrols: list[dict[str, Any]] = [{"id": 0, "enable": 0, "running": 0}]
@@ -43,6 +44,9 @@ class FakeReolinkCamera:
             return _error(command, -6, "please login first")
         if command == "Snap":
             self.still_count += 1
+            if self.stills_to_refuse > 0:
+                self.stills_to_refuse -= 1
+                return httpx.Response(404)
             return httpx.Response(200, content=FAKE_REDUCED_JPEG if "width" in query else FAKE_FULL_JPEG)
         parameters = json.loads(request.content)[0]["param"]
         self.commands.append((command, parameters))

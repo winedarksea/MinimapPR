@@ -55,6 +55,10 @@ class ReolinkHttpConfig:
     stop_attempts: int = 3
     # Renew before the lease ends, so a move never starts on a dying token.
     login_renewal_margin_seconds: float = 120.0
+    # The camera answers about one still request in twenty with an empty 404;
+    # asking again shortly after works.
+    still_attempts: int = 3
+    still_retry_delay_seconds: float = 0.15
     min_speed: int = 1
     max_speed: int = 64
 
@@ -152,6 +156,8 @@ class ReolinkHttpClient:
         except (httpx.HTTPError, httpx.InvalidURL, RuntimeError):
             # RuntimeError: the client was closed by a concurrent detach.
             raise ReolinkCameraError("unreachable") from None
+        if response.status_code == 404:
+            raise ReolinkCameraError("camera_busy")
         if response.status_code != 200:
             raise ReolinkCameraError("bad_response")
         return response
@@ -240,6 +246,16 @@ class ReolinkHttpClient:
 
     async def still_jpeg(self, *, width: int | None = None, height: int | None = None) -> bytes:
         """One JPEG frame, full resolution unless a size is given."""
+        for attempt in range(1, self._config.still_attempts + 1):
+            try:
+                return await self._still_with_login_renewal(width, height)
+            except ReolinkCameraError as exc:
+                if exc.reason != "camera_busy" or attempt == self._config.still_attempts:
+                    raise
+            await asyncio.sleep(self._config.still_retry_delay_seconds)
+        raise ReolinkCameraError("camera_busy")
+
+    async def _still_with_login_renewal(self, width: int | None, height: int | None) -> bytes:
         token = await self._current_token(rejected_token=None)
         try:
             return await self._fetch_still(token, width, height)

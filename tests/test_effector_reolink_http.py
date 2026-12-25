@@ -58,6 +58,18 @@ async def test_expired_login_recovers_for_commands_and_stills() -> None:
 
 
 @pytest.mark.asyncio
+async def test_still_is_retried_when_the_camera_is_busy() -> None:
+    camera = FakeReolinkCamera()
+    client = _client(camera, still_retry_delay_seconds=0.0)
+    camera.stills_to_refuse = 2
+    assert await client.still_jpeg() == FAKE_FULL_JPEG
+    camera.stills_to_refuse = 3
+    with pytest.raises(ReolinkCameraError) as busy:
+        await client.still_jpeg()
+    assert busy.value.reason == "camera_busy"
+
+
+@pytest.mark.asyncio
 async def test_concurrent_requests_share_one_renewed_login() -> None:
     camera = FakeReolinkCamera()
     client = _client(camera)

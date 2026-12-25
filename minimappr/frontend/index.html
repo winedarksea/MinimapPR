@@ -29,7 +29,7 @@
   <link rel="stylesheet" href="/page-recording-e9eb8b4d026708dd.css" integrity="sha384-WhVPXljKvBc4l3hzuekRxDIyOW40DV307a04ENzW25/WpVZDSGJtBsWL4q1mOH6V"/>
   <link rel="stylesheet" href="/page-recording-objects-5a74df172cb64291.css" integrity="sha384-C9xSepcG572KEQ8Pou7zl5p7FjMyozG5j/USM2A9GzuJ0Mz89qY49wkA1/XZp/P9"/>
   <link rel="stylesheet" href="/page-pipeline-22e31c0cd0f6f5b3.css" integrity="sha384-/6c37CM22ClPA3aLEAzLp3SQRGXArq9yuwQ78xsgtK6TkpN8qiy2BTiXaY6YSxpG"/>
-  <link rel="stylesheet" href="/page-nodes-87ad7d41299b61e8.css" integrity="sha384-aNl9xsOHP9ronf2FO8p5lJQA6WSqeoLXzWSK2vXX1AHiwfIoBYN9RD3kgq/enyA3"/>
+  <link rel="stylesheet" href="/page-nodes-6613cf07e659ef25.css" integrity="sha384-mAvvWQ958YVfEY1XvSbmYJVmtpnIxnTbh2Sj1ok/ti4d+qU2JGVrCGBugRkCaS5G"/>
   <link rel="stylesheet" href="/page-settings-9a64c020af2484bf.css" integrity="sha384-WW866YB925E6Ql9SUOMiay6N9i8owwNKta2UgyW3/COchW3Fb7ySp0InaGSBJBl/"/>
   <link rel="stylesheet" href="/page-compact-7eafb1b267d416e8.css" integrity="sha384-Bm1mepV2LQaboTSckGeOEhkm9KdESUkHU3fq+Y1XzrCfUfi/SkdcAVbYUtoC6O/I"/>
   
@@ -38,14 +38,14 @@
   
   
 <script type="module">
-import init, * as bindings from '/minimappr-frontend-c0ddc61c68cc85ee.js';
+import init, * as bindings from '/minimappr-frontend-48ba8b1d9eba5ecb.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/minimappr-frontend-ffb4a57f0761bb94_bg.wasm' });
+    wasm = await init({ module_or_path: '/minimappr-frontend-d6c9faca6e789a73_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -86,7 +86,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       line-height: 1;
     }
   </style>
-<link rel="modulepreload" href="/minimappr-frontend-c0ddc61c68cc85ee.js" crossorigin="anonymous" integrity="sha384-JdDLGQPfX20tWtYBkq5uOq0qqTj9auVX0KGfTNqhfItINTatOhYvDvnAqJz+pMWS"><link rel="preload" href="/minimappr-frontend-ffb4a57f0761bb94_bg.wasm" crossorigin="anonymous" integrity="sha384-EAx8DtJUQ0EQ4JOS62sbdh7F1WNPPbSDim1mXOw7B9w19mCGEb56/7Zmr931svxN" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/minimappr-frontend-48ba8b1d9eba5ecb.js" crossorigin="anonymous" integrity="sha384-fC1mWIV0PF3aEExQvuqTG9nR7OvVG7ZDfCxmYV9mABaefeMexKryldi/HN2F+ZX4"><link rel="preload" href="/minimappr-frontend-d6c9faca6e789a73_bg.wasm" crossorigin="anonymous" integrity="sha384-wwOK9qmK5ooxaGdycFJAHM5zO8GXnuADta6Uh79YrZkxCbotH9ow01lxxx4TgV2q" as="fetch" type="application/wasm"></head>
 <body>
   <script src="maplibre-interop.js"></script>
   <script src="audio-interop.js"></script>
