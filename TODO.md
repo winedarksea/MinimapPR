@@ -71,7 +71,7 @@ Gate results: `docs/use_case_gate_results.md`, `docs/point_network_bakeoff.md`. 
 - [ ] **Capsule mismatch** — simulated nulls are optimistic (17–21 dB explicit null under ±1 dB / ±5° / ±2 mm mismatch). Needs a two-loudspeaker test and capsule calibration. The speech privacy null depends on this: it is modelled, not measured, and nothing below 300 Hz is nulled.
 - [ ] **Bluefin A4 trial-flags window** — needs streaming nodes (`docs/field_mode_progress/bluefin_live_trial.md`).
 - [ ] **Replay a surveyed session** — a speaker session with a rotated array, a position override and a node reboot. Compare deployed and replayed geometry, pairs, range status and truth uncertainty.
-- [ ] **Data to collect** — distant gunshots (YAMNet labelling is untested on real ones), more coyote, and at least two field recordings per bird species for the "find similar" evaluation. Outdoor bird recordings would also settle intra-array PHAT-β 0.5 vs 0.7.
+- [ ] **Data to collect** — distant gunshots (YAMNet labelling is untested on real ones), more coyote, and at least two field recordings per bird species for the "find similar" evaluation. Outdoor bird recordings would also settle intra-array PHAT-β 0.5 vs 0.7. Record them at measured directions: in simulation 0.5 with a 200 Hz floor cuts the median bearing error by 14 % but makes gunshots about 30 % worse, so 0.7 and 50 Hz stay (`docs/point_network_bakeoff.md`, "Band floor and PHAT weighting").
 
 ### Quiet-machine runs
 

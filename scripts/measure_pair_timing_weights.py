@@ -381,7 +381,10 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool)
         )
         return result
 
-    paths = {"planar": planar, "height": height} if len(sensor_ids) == 3 else {"direct": direct, "sidecar": sidecar}
+    paths = {"direct": direct, "sidecar": sidecar}
+    if len(sensor_ids) == 3:
+        three_nodes = len(set(scene.sensor_node_ids.values())) == 3
+        paths = {"planar": planar, "height": height} if three_nodes else {"planar": planar}
     rows = []
     for path, solve in paths.items():
         for name, points in curves.items():

@@ -24,6 +24,7 @@ from minimappr.core.localization_event_timing import CrossNodeGeometry, EventTim
 from minimappr.core.sound_speed import speed_of_sound_mps
 from minimappr.sim.long_range_ladder_config import SyntheticSourceConfig
 from minimappr.sim.long_range_ladder_sources import synthetic_impulse
+from tests import outdoor_scene_sounds
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
 from tests.range_matrix_cells import PLANAR_SENSOR_OFFSETS_BODY_M
 
@@ -49,6 +50,8 @@ class Layout:
 # Ranges are from the layout's centroid. "far" is where range is weak or gone.
 LAYOUTS: dict[str, Layout] = {
     "tetra": Layout((_TETRA,), 0.0, {"near": (2, 15), "mid": (15, 120), "far": (120, 1000)}),
+    # The live node solves in the plane without its weak top microphone.
+    "tetra, 3 mics": Layout((tuple(_TETRA[channel] for channel in (0, 1, 3)),), 0.0, {"near": (2, 15), "mid": (15, 120), "far": (120, 1000)}),
     "planar": Layout((_PLANAR,), 0.0, {"near": (2, 15), "mid": (15, 120), "far": (120, 1000)}),
     "tetra x3, 12 m": Layout((_TETRA,) * 3, 12.0, {"near": (2, 8), "mid": (8, 60), "far": (60, 1000)}),
     "tetra + 3 points, 40 m": Layout((_TETRA, _POINT, _POINT, _POINT), 40.0, {"near": (3, 20), "mid": (20, 120), "far": (120, 1000)}),
@@ -92,6 +95,10 @@ class SceneSpec:
     range_band: str
     snr_band: str
     seed: int
+    # None draws one of ``SOURCE_KINDS``; otherwise that kind or one of ``outdoor_scene_sounds``.
+    source_kind: str | None = None
+    # "white", or an ``outdoor_scene_sounds.NOISE_KINDS`` background.
+    noise_kind: str = "white"
 
 
 @dataclass
@@ -142,6 +149,8 @@ def _owl_hoot(rng: np.random.Generator) -> np.ndarray:
 
 
 def source_waveform(kind: str, rng: np.random.Generator) -> np.ndarray:
+    if kind in outdoor_scene_sounds.SOURCES:
+        return _faded(outdoor_scene_sounds.SOURCES[kind](SAMPLE_RATE_HZ, rng), 0.03)
     if kind == "owl":
         return _owl_hoot(rng)
     if kind == "impulse":
@@ -220,6 +229,14 @@ def _noise(positions: np.ndarray, node_index: np.ndarray, samples: int, rng: np.
     return noise
 
 
+def _band_rms(noise: np.ndarray, band_hz: tuple[float, float]) -> float:
+    """Median over the microphones of the noise RMS inside the band."""
+    frequencies_hz = np.fft.rfftfreq(noise.shape[1], 1.0 / SAMPLE_RATE_HZ)
+    kept = (frequencies_hz >= band_hz[0]) & (frequencies_hz <= band_hz[1])
+    power = 2.0 * np.sum(np.abs(np.fft.rfft(noise, axis=1)[:, kept]) ** 2, axis=1) / noise.shape[1] ** 2
+    return float(np.sqrt(np.median(power)))
+
+
 def _paths(source_m: np.ndarray, centroid_m: np.ndarray, echoes: bool, rng: np.random.Generator) -> list[tuple[np.ndarray, float]]:
     """(image position, amplitude at 1 m) per path, the direct one first."""
     paths = [(source_m, 1.0)]
@@ -241,7 +258,7 @@ def _paths(source_m: np.ndarray, centroid_m: np.ndarray, echoes: bool, rng: np.r
 def draw_scene(spec: SceneSpec) -> PairWeightScene:
     rng = np.random.default_rng([spec.seed, *map(ord, spec.layout + spec.range_band + spec.snr_band)])
     layout = LAYOUTS[spec.layout]
-    source_kind = str(rng.choice(SOURCE_KINDS))
+    source_kind = str(rng.choice(SOURCE_KINDS)) if spec.source_kind is None else spec.source_kind
     echoes = bool(rng.random() < 0.5)
     nodes_m = _node_positions(layout, rng)
     clock_class = "gps" if len(nodes_m) == 1 else str(rng.choice(CLOCK_CLASSES, p=CLOCK_CLASS_PROBABILITIES))
@@ -301,8 +318,14 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
                 direct_levels[index] = np.sqrt(np.mean(direct**2))
         received[index] = np.fft.irfft(waveform_spectrum * transfer, n=fft_length)[lead_samples : lead_samples + samples]
 
-    noise = _noise(positions_m, nodes_of_sensors, samples, rng)
-    noise_in_band_rms = np.sqrt(2.0 * (min(band_hz[1], SAMPLE_RATE_HZ / 2) - band_hz[0]) / (SAMPLE_RATE_HZ / 2))
+    if spec.noise_kind == "white":
+        noise = _noise(positions_m, nodes_of_sensors, samples, rng)
+        noise_in_band_rms = np.sqrt(2.0 * (min(band_hz[1], SAMPLE_RATE_HZ / 2) - band_hz[0]) / (SAMPLE_RATE_HZ / 2))
+    else:
+        noise = outdoor_scene_sounds.background(
+            spec.noise_kind, positions_m, nodes_of_sensors, samples, SAMPLE_RATE_HZ, SOUND_SPEED_MPS, rng
+        )
+        noise_in_band_rms = _band_rms(noise, band_hz)
     nearest_snr_db = float(rng.uniform(*SNR_BANDS_DB[spec.snr_band]))
     level = 10.0 ** (nearest_snr_db / 20.0) * noise_in_band_rms / float(direct_levels.max())
     received = received * level + noise

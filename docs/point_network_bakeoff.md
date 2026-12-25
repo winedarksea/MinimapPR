@@ -665,6 +665,45 @@ To repeat: `scripts/measure_pair_timing_weights.py solve --baseline-outlier-scal
 planar solve also has a scale of 1 s; it was left alone because three microphones give it as many unknowns as delays, so
 there is no misfit to limit.
 
+## Band floor and PHAT weighting in low-frequency noise (2026-12-25)
+
+**Decision: the 50 Hz floor and the PHAT exponent 0.7 stay.** A flatter weighting (0.5) with a higher floor points
+better on calls, above all coyotes, but worse on impulses such as gunshots, and the rule set beforehand allows no source
+type to get more than 10 % worse. Tool: `scripts/measure_bearing_band.py`.
+
+The scenes have known directions: one small tetra, or its three good microphones solved in the plane as on the live
+node; sources at 15-120 m; faint, medium and strong levels; and noise shaped after eight recordings of the outdoor node
+(`tests/outdoor_scene_sounds.py`): traffic about 30 dB louder at 60 Hz than at 3 kHz and coherent between microphones,
+with or without wind. 30 settings (floor 50-400 Hz, exponent 0.5-1.0) were compared on development seeds. Four of
+them were scored on fresh seeds, 2,430 scenes per layout. Ratios are new over old bearing error, with 95 % intervals.
+
+| 200 Hz and 0.5, fresh seeds | median | p90 | coyote median | impulse median | impulse p90 |
+|---|---|---|---|---|---|
+| tetra, Python | 35.5° → 30.7° (0.86 [0.82, 0.91]) | 0.99 [0.98, 1.00] | 0.61 | **1.33** (1.8° → 2.4°) | **1.55** |
+| tetra, Python solve on Rust delays | 36.0° → 30.9° (0.86 [0.81, 0.90]) | 0.99 [0.98, 1.00] | 0.60 | **1.31** (1.7° → 2.3°) | **1.30** |
+| tetra, Rust SRP | 35.5° → 28.9° (0.81 [0.78, 0.88]) | 0.99 [0.98, 1.00] | 0.60 | **1.34** (3.1° → 4.1°) | **1.13** |
+| three microphones, Python | 50.7° → 47.0° (0.93 [0.89, 0.97]) | 0.99 [0.98, 1.00] | 0.70 | **1.24** (8.8° → 11.0°) | 1.07 |
+
+The other three failed the same way: 200 Hz and 0.6, 300 Hz and 0.5, 400 Hz and 0.5 each made impulses or drones 17-46 %
+worse in the median on every path. On the development seeds, raising the floor alone (0.7 kept) changed the tetra's median
+by -1 to +12 % and its p90 by at most 2 %; an exponent of 1.0 made the median 37-52 % worse. A p90 near 150° means the worst
+tenth of the scenes points anywhere, whatever the setting: no band choice repairs a call buried in traffic noise. Low owls
+and distant howls (220-450 Hz) stay near 90° median error on this 5 cm array.
+
+**Between nodes** (324 scenes per layout, sources out to 2 km; too few to decide on). 200 Hz and 0.5 cut the median bearing
+error of five point nodes over 200 m to 0.71-0.79 of today's, significantly, with position unchanged (0.93-0.99 on the
+three paths). For three tetras 12 m apart nothing was significant and single source types got more than 10 % worse. A 1 km
+network was not measured.
+
+**Recordings: consistency only.** The saved live clips are mono beams, so no bearing can be solved again from them. The eight
+four-channel recordings have no known direction; they show only how far the bearing jumps between neighbouring windows (329
+pairs, intervals over recordings). With three microphones the median jump is 10.7° today and 8.5° with a 300 Hz floor
+(change -3.6° to +3.0°). With all four it is 6.9° today, 5.9° with 300 Hz (-1.4° to +2.8°) and 8.6° with exponent 0.5
+(+0.5° to +5.0°). A steady bearing can be steadily wrong: traffic is steady too.
+
+**What would change it.** Weighting by source: 0.5 for calls, 0.7 for impulses. The band is chosen before the sound is
+classified, so this needs a cue the trigger already has, such as the impulse detector's.
+
 ## What would change the verdict
 
 - The repaired front end shipped as the band split (above); production now
