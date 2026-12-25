@@ -11,16 +11,15 @@ from __future__ import annotations
 import os
 import re
 import signal
-import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 import pytest
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+from tests.server_process_support import free_port, is_healthy, process_group_exists, server_environment, wait_until
+
 STARTUP_TIMEOUT_SECONDS = 90.0
 SHUTDOWN_TIMEOUT_SECONDS = 40.0
 PROBE_TIMEOUT_SECONDS = 15.0
@@ -46,29 +45,6 @@ if "MINIMAPPR_TEST_PROBE_TRIGGER" in os.environ:
 """
 
 
-def free_port() -> int:
-    with socket.socket() as port_probe:
-        port_probe.bind(("127.0.0.1", 0))
-        return port_probe.getsockname()[1]
-
-
-def is_healthy(port: int) -> bool:
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as response:
-            return response.status == 200
-    except OSError:
-        return False
-
-
-def wait_until(condition, timeout_seconds: float) -> bool:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.1)
-    return condition()
-
-
 def run_server_with_probe(tmp_path: Path, mode: str, extra_environment: dict[str, str] | None = None) -> str:
     """Start the server in ``mode``, probe it, stop it with SIGTERM; returns the redirected log."""
     port, ingest_port = free_port(), free_port()
@@ -77,20 +53,10 @@ def run_server_with_probe(tmp_path: Path, mode: str, extra_environment: dict[str
     (injected_modules / "sitecustomize.py").write_text(PROBE_SITECUSTOMIZE)
     trigger = tmp_path / "probe.trigger"
     environment = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join([str(injected_modules), str(REPOSITORY_ROOT), os.environ.get("PYTHONPATH", "")]),
+        **server_environment(tmp_path, port, python_path=(injected_modules,)),
         "MINIMAPPR_TEST_PROBE_TRIGGER": str(trigger),
-        "MINIMAPPR_HOST": "127.0.0.1",
-        "MINIMAPPR_PORT": str(port),
-        "MINIMAPPR_INGEST_HOST": "127.0.0.1",
-        "MINIMAPPR_DB_PATH": str(tmp_path / "server.db"),
-        "MINIMAPPR_FEDERATION_ENABLED": "false",
-        "MINIMAPPR_INGEST_SIDECAR_ENABLED": "false",
-        "MINIMAPPR_INGEST_BACKEND": "python",
         **(extra_environment or {}),
     }
-    environment.pop("MINIMAPPR_PROCESS_ROLE", None)
-    environment.pop("MINIMAPPR_INGEST_PORT", None)
     command = [sys.executable, "-m", "minimappr"]
     ready_ports, expected_processes = [port], 1
     if mode == "split":
@@ -137,14 +103,6 @@ def run_server_with_probe(tmp_path: Path, mode: str, extra_environment: dict[str
         if process.poll() is None:
             process.wait(timeout=5)
     return log_path.read_text()
-
-
-def process_group_exists(group_id: int) -> bool:
-    try:
-        os.killpg(group_id, 0)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses POSIX process groups")
