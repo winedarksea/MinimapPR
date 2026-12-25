@@ -315,8 +315,11 @@ class Simulation:
     async def _reboot_during_backlog(self) -> None:
         await self._link_outage()
         await self.advance(self.random.choice((0.1, 0.5, 1.0)))
-        if self.open_break is not None and abs(self._unsent_seconds() - _JITTER_SECONDS) < 1e-3:
-            await self.advance(1.0)  # On the limit, rounding would decide.
+        if self.open_break is not None:
+            lasted_seconds = self.open_break.end_seconds - self.open_break.start_seconds
+            over_limits = (self._unsent_seconds() - _JITTER_SECONDS, lasted_seconds - _OUTAGE_MIN_SECONDS)
+            if any(abs(over_limit) < 1e-3 for over_limit in over_limits):
+                await self._catch_up()  # On a limit, rounding would decide.
         await self._reboot()
 
     async def _server_restart(self) -> None:

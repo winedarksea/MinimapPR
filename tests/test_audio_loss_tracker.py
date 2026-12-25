@@ -408,3 +408,29 @@ def test_a_reboot_after_everything_arrived_does_not_revive_the_silence_before(cl
     withdrawn, reboot = _run_on(node, tracker)
     assert withdrawn == OutageWithdrawn(node.node_id, started.outage_id)
     assert reboot.node_restarted and reboot.window.duration_seconds() == pytest.approx(6.1)
+
+
+def test_a_second_outage_during_the_backlog_lengthens_the_first(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    held = node.capture_seconds(3.0)
+    node.capture_seconds(30.0)
+    for frame in sent_now(clock, held[:10]):
+        tracker.observe(frame)
+    node.capture_seconds(30.0)
+    (loss,) = _run_on(node, tracker)
+    assert loss.lost_seconds == pytest.approx(62.0)
+    assert loss.window.duration_seconds() == pytest.approx(63.1)
+
+
+def test_a_reboot_right_after_the_backlog_does_not_make_it_a_loss(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    held = node.capture_seconds(4.0)
+    clock.seconds += 0.2  # All but the last moment arrived.
+    for frame in sent_now(clock, held):
+        tracker.observe(frame)
+    clock.seconds += 6.0
+    node.reboot(boot_session="boot-2", boot_id=78)
+    (reboot,) = _run_on(node, tracker)
+    assert reboot.node_restarted and reboot.window.duration_seconds() == pytest.approx(6.1)

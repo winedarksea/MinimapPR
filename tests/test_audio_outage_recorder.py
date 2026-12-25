@@ -604,3 +604,25 @@ async def test_trouble_after_a_restart_without_loss_is_not_the_restarts(open_sto
         assert lasted_seconds == pytest.approx(seconds, abs=batch_seconds + 0.01)
         assert not outage.server_was_stopped
     await third.stop(5.0)
+
+
+async def test_a_backlog_that_trickles_in_after_a_restart_is_not_live_audio(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=18)
+    await first.stop(5.0)
+    held = node.capture_seconds(4.0)
+    node.capture_seconds(20.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    for frame in held:  # A quarter as fast as it was captured, while live audio is dropped.
+        node.capture_seconds(0.4)
+        frame.received_ns = clock.wall_ns()
+        second.observe(frame)
+    await _run_on(node, second)
+    (outage,) = await _outages(storage)
+    assert outage.lost_seconds == pytest.approx(20.0 + 16.0)
+    assert outage.server_was_stopped and not outage.times_uncertain
+    await second.stop(5.0)
