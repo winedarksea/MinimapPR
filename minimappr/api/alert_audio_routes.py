@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 
 from minimappr.audio_processing.wav_serving import level_report_headers, listening_wav_bytes
 from minimappr.storage.evidence_clip_queries import (
@@ -67,9 +67,15 @@ async def get_alert_audio(
         "Content-Disposition": f'{"attachment" if download else "inline"}; filename="{file_name}"',
         AUDIO_SOURCE_HEADER: source,
     }
-    if level == "canonical":
-        return FileResponse(path=audio_file, media_type="audio/wav", headers=headers)
-    wav_bytes, report = await asyncio.to_thread(
-        listening_wav_bytes, audio_file, settings.audio_processing_config_path
-    )
-    return Response(content=wav_bytes, media_type="audio/wav", headers={**headers, **level_report_headers(report)})
+    try:
+        # Read here, not by a ``FileResponse``: cleanup may delete the file until it is open.
+        if level == "canonical":
+            wav_bytes = await asyncio.to_thread(audio_file.read_bytes)
+        else:
+            wav_bytes, report = await asyncio.to_thread(
+                listening_wav_bytes, audio_file, settings.audio_processing_config_path
+            )
+            headers.update(level_report_headers(report))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Audio file no longer exists") from None
+    return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
