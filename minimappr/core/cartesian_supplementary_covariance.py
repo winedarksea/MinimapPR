@@ -40,12 +40,17 @@ def cartesian_supplementary_covariance_m2(
     node_position_uncertainty: NodePositionUncertainty | None,
     clock_offset_uncertainty: SensorClockOffsetUncertainty | None,
     plane_mirror_enabled: bool,
+    clock_correlation_enabled: bool = True,
 ) -> np.ndarray | None:
-    """Sum of the enabled terms (m^2), or ``None`` when none applies."""
+    """Sum of the enabled terms (m^2), or ``None`` when none applies.
+
+    The clock term subtracts the pair clock variance the base covariance holds, so
+    alone it is indefinite: disable it where the base is not the pairs' own covariance.
+    """
     if not measurements:
         return None
     total_m2: np.ndarray | None = None
-    if clock_offset_uncertainty is not None:
+    if clock_offset_uncertainty is not None and clock_correlation_enabled:
         clock_term_m2 = pair_measurement_clock_correlation_covariance_m2(
             position_m=position_m,
             sensor_positions=sensor_positions,

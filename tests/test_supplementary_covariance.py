@@ -21,7 +21,9 @@ from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncerta
 from minimappr.core.node_position_covariance import WeightedTdoaRow
 from minimappr.core.pair_timing_uncertainty import inverse_variance_pair_weight
 from minimappr.core.plane_mirror_covariance import CommonArrivalOffset, plane_mirror_covariance_m2
-from minimappr.core.tdoa_measurements import PairTdoaMeasurement
+from minimappr.core.range_projection import RANGE_ASYMPTOTIC, RANGE_BEARING_PROJECTED
+from minimappr.core.tdoa_measurements import PairTdoaMeasurement, solve_reference_tdoas
+from tests.outlier_error_scenes import OutlierSceneSpec, draw_outlier_scene
 from tests.supplementary_covariance_parity_cases import FIXTURE_PATH, build_fixture
 
 SOUND_SPEED_MPS = 343.0
@@ -240,6 +242,34 @@ def test_total_covariance_with_both_terms_is_positive_semidefinite(layout_name: 
             clock_offset_std_s=dict.fromkeys(sensor_ids, NTP_OFFSET_STD_S),
         ),
     )
+    eigenvalues = np.linalg.eigvalsh(solve.covariance_m2)
+    assert eigenvalues.min() >= -1e-9 * eigenvalues.max(), eigenvalues
+
+
+# The first two end as a cone, the last as a bearing with a capped axis.
+@pytest.mark.parametrize(
+    ("diameter_m", "clock", "environment", "seed"),
+    [(30, "holdover", "exact", 301), (100, "ntp", "all", 320), (1000, "ntp", "all", 323)],
+)
+def test_a_bearing_region_stays_positive_semidefinite_with_stated_clocks(
+    diameter_m: int, clock: str, environment: str, seed: int
+) -> None:
+    """The clock term takes back what the pair covariance already holds, but a bearing's
+    cone or cap has replaced that one: the difference alone reached variances of -5e13 m^2."""
+    scene = draw_outlier_scene(OutlierSceneSpec("5 points", diameter_m, clock, environment, wrong_peak_rate=0.25, seed=seed))
+    sensor_ids = sorted(scene.sensor_positions)
+    solve = solve_cartesian_tdoa(
+        sensor_positions=scene.sensor_positions, measurements=scene.measurements, sound_speed_mps=SOUND_SPEED_MPS,
+        sample_rate_hz=SAMPLE_RATE_HZ, interpolation_factor=INTERPOLATION_FACTOR, reference_sensor=sensor_ids[0],
+        reference_tdoa_s=solve_reference_tdoas(
+            measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
+        ),
+        sensor_node_ids=scene.sensor_node_ids, far_field_max_range_m=5000.0, tdoa_outlier_scale_seconds=1.0e-4,
+        clock_offset_uncertainty=SensorClockOffsetUncertainty.from_sensor_clock_offset_std(
+            sensor_node_ids=scene.sensor_node_ids, sensor_clock_offset_std_s=scene.sensor_clock_std_s
+        ),
+    )
+    assert solve.range_projection_mode in {RANGE_ASYMPTOTIC, RANGE_BEARING_PROJECTED}
     eigenvalues = np.linalg.eigvalsh(solve.covariance_m2)
     assert eigenvalues.min() >= -1e-9 * eigenvalues.max(), eigenvalues
 

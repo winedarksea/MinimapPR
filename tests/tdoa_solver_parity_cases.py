@@ -31,6 +31,7 @@ from minimappr.core.multi_node_bearing_fusion import BearingObservation, fuse_be
 from minimappr.core.spatial_constraints import AmplitudeRatioConstraint, SpatialBearingConstraint
 from minimappr.core.subspace_bearing import BearingPrior
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, solve_reference_tdoas
+from minimappr.core.clock_correlation_covariance import SensorClockOffsetUncertainty
 from minimappr.core.node_position_covariance import NodePositionUncertainty
 from minimappr.core.tdoa_outlier_refit import DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION, DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
 from tests.outlier_error_scenes import OutlierSceneSpec, draw_outlier_scene
@@ -352,6 +353,12 @@ def build_cases() -> list[dict]:
             )
             for seed in (639, 1277)
         ),
+        # Stated clocks: a bearing's cone gets no clock term. (Well-conditioned on purpose: where the kept
+        # pairs are rank-deficient, rounding alone decides between a cone and a capped axis.)
+        _outlier_scene_case(
+            OutlierSceneSpec("5 points", 30, "gps+ntp", "exact", wrong_peak_rate=0.1, seed=322), far_field_max_range_m=5000.0, **refit,
+            clock_offset_std_s={"node-0": 1.0e-6, "node-1": 2.0e-3, "node-2": 1.0e-6, "node-3": 2.0e-3, "node-4": 1.0e-6},
+        ),
     ]
     return cases
 
@@ -432,6 +439,11 @@ def run_python_case(case: dict) -> dict:
         node_position_uncertainty=(
             NodePositionUncertainty(case["sensor_node_ids"], case["node_position_std_m"])
             if "node_position_std_m" in case
+            else None
+        ),
+        clock_offset_uncertainty=(
+            SensorClockOffsetUncertainty(case["sensor_node_ids"], case["clock_offset_std_s"])
+            if "clock_offset_std_s" in case
             else None
         ),
         network_curvature_guard_enabled=case.get("network_curvature_guard_enabled", False),

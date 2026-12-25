@@ -668,21 +668,6 @@ def solve_cartesian_tdoa(
             sound_speed_mps=sound_speed_mps,
             uncertainty=node_position_uncertainty,
         )
-    supplementary_term_m2 = cartesian_supplementary_covariance_m2(
-        position_m=best_position,
-        sensor_positions=sensor_positions,
-        measurements=informative_measurements,
-        constraint_jacobian=jacobian[len(informative_measurements) :],
-        reference_sensor=reference_sensor,
-        reference_tdoa_s=reference_tdoa_s,
-        sound_speed_mps=sound_speed_mps,
-        sample_time_std_s=sample_time_std_s,
-        effective_time_std_s=effective_time_std_s,
-        node_position_uncertainty=node_position_uncertainty,
-        clock_offset_uncertainty=clock_offset_uncertainty,
-        plane_mirror_enabled=plane_mirror_covariance_enabled
-        and not (plane_mirror_ruled_out is not None and plane_mirror_ruled_out(best_position)),
-    )
     radial_axis = (best_position - centroid_m) / max(solved_range_m, EPSILON)
     if radial_refinement_std_m is not None:
         radial_variance_m2 = float(radial_axis @ covariance_m2 @ radial_axis)
@@ -792,6 +777,25 @@ def solve_cartesian_tdoa(
     # observability and turn a bearing into a range claim.
     if node_position_term_m2 is not None:
         covariance_m2 = covariance_m2 + node_position_term_m2
+    # A cone or a capped axis is not the pair covariance the clock term corrects. Plain least
+    # squares has the same flaw; there it is left as it was (TODO.md).
+    base_is_pair_covariance = not bearing_cone_applied and bool(np.all(jacobian_singular_values > EPSILON))
+    supplementary_term_m2 = cartesian_supplementary_covariance_m2(
+        position_m=best_position,
+        sensor_positions=sensor_positions,
+        measurements=informative_measurements,
+        constraint_jacobian=jacobian[len(informative_measurements) :],
+        reference_sensor=reference_sensor,
+        reference_tdoa_s=reference_tdoa_s,
+        sound_speed_mps=sound_speed_mps,
+        sample_time_std_s=sample_time_std_s,
+        effective_time_std_s=effective_time_std_s,
+        node_position_uncertainty=node_position_uncertainty,
+        clock_offset_uncertainty=clock_offset_uncertainty,
+        clock_correlation_enabled=base_is_pair_covariance or tdoa_outlier_scale_seconds <= 0.0,
+        plane_mirror_enabled=plane_mirror_covariance_enabled
+        and not (plane_mirror_ruled_out is not None and plane_mirror_ruled_out(best_position)),
+    )
     if supplementary_term_m2 is not None:
         covariance_m2 = covariance_m2 + supplementary_term_m2
     return CartesianTdoaSolve(
