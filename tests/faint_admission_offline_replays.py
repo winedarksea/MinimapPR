@@ -120,7 +120,7 @@ def replay_omni_scans(
         omni_scan_interval_seconds=settings.omni_scan_interval_seconds,
         omni_scan_window_seconds=settings.omni_scan_window_seconds,
         omni_scan_min_rms=settings.omni_scan_min_rms,
-        omni_scan_min_new_audio_seconds=settings.omni_scan_min_new_audio_seconds,
+        omni_scan_shortest_clip_seconds=settings.omni_scan_shortest_clip_seconds,
         omni_scan_clearest_channel_gate_enabled=clearest_channel_gate,
     )
     node = NodeSpec(id="omni-replay", node_type=NodeType.SIRITH_TETRA, position_m=(0.0, 0.0, 0.0), sensor_offsets_m=[(0.0, 0.0, 0.0)] * len(sensor_ids))

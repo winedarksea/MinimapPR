@@ -79,7 +79,7 @@ class _Settings:
     omni_scan_window_seconds = 15.0
     omni_scan_min_rms = 0.01
     # The stub windows are 1 s long, some with gaps.
-    omni_scan_min_new_audio_seconds = 0.5
+    omni_scan_shortest_clip_seconds = 0.5
     omni_scan_clearest_channel_gate_enabled = False
 
 

@@ -72,7 +72,7 @@ CONFIG_PATCH_ALLOWLIST: dict[str, type] = {
     "omni_scan_interval_seconds": float,
     "omni_scan_window_seconds": float,
     "omni_scan_min_rms": float,
-    "omni_scan_min_new_audio_seconds": float,
+    "omni_scan_shortest_clip_seconds": float,
     "omni_scan_clearest_channel_gate_enabled": bool,
     "min_localization_confidence": float,
     "localization_min_reportable_confidence": float,

@@ -141,7 +141,7 @@ class ContinuousOmniScanner:
         self._window_seconds = max(0.5, float(settings.omni_scan_window_seconds))
         self._read_policy = OmniScanReadPolicy(
             minimum_new_audio_seconds=min(
-                max(0.0, float(settings.omni_scan_min_new_audio_seconds)),
+                max(0.0, float(settings.omni_scan_shortest_clip_seconds)),
                 MAX_MINIMUM_NEW_AUDIO_SHARE * min(self._interval_seconds, self._window_seconds),
             ),
             normal_overlap_seconds=max(0.0, self._window_seconds - self._interval_seconds),

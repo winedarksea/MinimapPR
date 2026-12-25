@@ -40,7 +40,7 @@ windows and RMS-gates that mix before inference. The default minimum RMS is
 amplitude scale while retaining the SNR benefit for coherent sources.
 Audio is scanned once: a node that has sent nothing new is skipped, and around an
 outage only the new part is scanned, in a clip of at least
-`MINIMAPPR_OMNI_SCAN_MIN_NEW_AUDIO_SECONDS` (default `3.0`, capped at half the scan
+`MINIMAPPR_OMNI_SCAN_SHORTEST_CLIP_SECONDS` (default `3.0`, capped at half the scan
 interval and half the window). `t3t4_alarm` needs 12-15 s, so it still gets the whole
 window, and reports an alarm only if new audio is part of it.
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`

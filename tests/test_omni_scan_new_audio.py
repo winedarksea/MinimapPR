@@ -33,7 +33,7 @@ class _ScanSettings:
     omni_scan_window_seconds: float = 21.0
     omni_scan_min_rms: float = 0.001
     omni_scan_clearest_channel_gate_enabled: bool = False
-    omni_scan_min_new_audio_seconds: float = 3.0
+    omni_scan_shortest_clip_seconds: float = 3.0
 
 
 @dataclass
@@ -403,4 +403,4 @@ async def test_a_scanner_restart_does_not_reread_a_stopped_stream(tmp_path, monk
 @pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
 def test_the_minimum_of_new_audio_must_be_a_usable_number(value: float) -> None:
     with pytest.raises(ValueError, match="OMNI_SCAN_MIN_NEW_AUDIO"):
-        Settings(omni_scan_min_new_audio_seconds=value)
+        Settings(omni_scan_shortest_clip_seconds=value)
