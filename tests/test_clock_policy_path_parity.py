@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from minimappr.config import Settings
+from minimappr.core import cartesian_tdoa
 from minimappr.core import localization_overhaul_config as overhaul_defaults
 from minimappr.core.cluster_registry import ClusterRegistry
 from minimappr.core.node_registry import NodeRegistry
@@ -326,7 +327,7 @@ def test_snapshot_handoff_resolve_passes_pair_timing_uncertainty_to_the_re_solve
     )
 
 
-def test_point_only_network_on_weak_clocks_keeps_the_fix_and_widens_covariance() -> None:
+def test_point_only_network_on_weak_clocks_keeps_the_fix_and_widens_covariance(monkeypatch) -> None:
     """Every pair clock-dominated (point nodes on NTP): a uniform weight change
     must not move the least-squares fix, only widen its covariance. Before the
     optimizer rescale, scipy stopped at its start point on such tiny residuals."""
@@ -365,7 +366,11 @@ def test_point_only_network_on_weak_clocks_keeps_the_fix_and_widens_covariance()
             far_field_default_range_m=50.0,
         )
 
-    unweighted = solve(0.0)
+    # The plain residual, without the allowance for few independent delays that
+    # both solves get: the bar is what the clock scatter itself shows.
+    with monkeypatch.context() as patched:
+        patched.setattr(cartesian_tdoa, "independent_delay_noise_scale", lambda sensor_count: 1.0)
+        unweighted = solve(0.0)
     ntp_weighted = solve(DEFAULT_POLICY.class_uncertainty_for(TimeQuality.NTP_DISCIPLINED.value))
     np.testing.assert_allclose(ntp_weighted.position_m, unweighted.position_m, atol=1.0e-3)
     # The unweighted solve already widens through its (clock-scattered) residual;

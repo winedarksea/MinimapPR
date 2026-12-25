@@ -74,6 +74,16 @@ pub struct CartesianFinalizationInputs<'request> {
     pub final_jacobian: DMatrix<f64>,
 }
 
+/// Factor from pair-residual RMS to timing standard deviation. `M` microphones
+/// give only `M - 1` independent delays and the position uses up three, so
+/// averaging over every pair understates the noise. Four microphones count as
+/// one spare delay to stay finite. Mirrors `independent_delay_scale.py`.
+pub fn independent_delay_noise_scale(sensor_count: usize) -> f64 {
+    let independent_delays = sensor_count.saturating_sub(1).max(1);
+    let spare_delays = independent_delays.saturating_sub(SPATIAL_DIMENSIONS).max(1);
+    (independent_delays as f64 / spare_delays as f64).sqrt()
+}
+
 /// Pad with zero rows up to 3 so the SVD always yields a full 3×3 `Vᵀ`
 /// (zero rows add zero singular values and do not change the others).
 fn padded_to_three_rows(jacobian: &DMatrix<f64>) -> DMatrix<f64> {

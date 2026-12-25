@@ -630,8 +630,9 @@ bad pairs also shrinks the region. The next section separates the two.
 
 ### Retry with a region that ignores the curve (2026-12-25)
 
-**Decision: still not shipped. The region was the problem, but with it fixed the curve no longer lowers p90 error.** The
-outlier step below had already taken most of the curve's gain. The solver is unchanged.
+**Decision: the region change ships, the curve still does not.** The region was the problem, but with it fixed the curve no
+longer lowers p90 error: the outlier step below had already taken most of its gain. Shipped, in Python and Rust: the residual
+RMS behind the stated region is multiplied by the M factor below. Positions, range modes and weights do not change.
 
 What was tried, on top of the outlier step:
 
@@ -667,8 +668,8 @@ the sidecar median going from 60 to 72 m. The typical error does fall by 5-8 %, 
 | site errors, direct | 0.586 → 0.640 | [+0.042, +0.068] | 64.8 → 86.9 m |
 | the same, sidecar delays | 0.537 → 0.615 | [+0.063, +0.092] | 55.4 → 81.0 m |
 
-It was not shipped either, because the rule asked for smaller errors and this changes none. It is still well short of 95 %,
-and part of its gain is simply a region 35-50 % wider. With today's weights only the M factor has an effect.
+It does not meet the rule, which asked for smaller errors, and ships as a separate decision, because the old regions claimed
+too much certainty. It is still well short of 95 %, and part of its gain is simply a region 35-50 % wider. With today's weights only the M factor has an effect.
 
 **The region change alone on E8** (Rust solver, 600 fresh scenes, 474 calls fixed): coverage 0.865 → 0.888
 [+0.011, +0.038]. No position moved, no fix was lost, and no call that was covered before stopped being covered. The median

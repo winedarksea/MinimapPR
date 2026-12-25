@@ -19,7 +19,7 @@ use nalgebra::{DMatrix, DVector, Vector3};
 
 use super::canopy_height_prior::CanopyHeightPrior;
 use super::cartesian_initial_positions::{array_aperture_m, initial_positions};
-use super::cartesian_solve_quality::{finalize_cartesian_solution, CartesianFinalizationInputs};
+use super::cartesian_solve_quality::{independent_delay_noise_scale, finalize_cartesian_solution, CartesianFinalizationInputs};
 use super::far_field_model_selection::{
     curvature_evidence_timing_noise_std_seconds, far_field_alternative_if_curvature_unsupported,
     CompactArrayGuardSettings, FarFieldGuardInputs,
@@ -583,6 +583,18 @@ pub fn solve_cartesian_tdoa(
     let mut final_jacobian = observability_jacobian(request, &best_position, sample_time_std_s);
     if let Some((refit_model, _)) = &outlier_refit {
         refit_model.clear_left_out_rows(&mut final_jacobian);
+    }
+    if has_tdoa_measurements {
+        // Only the stated region: the range decisions above and the confidence
+        // keep the plain RMS, so no position or range mode depends on this.
+        let region_time_std_s = (residual_rms_s
+            * independent_delay_noise_scale(request.sensor_positions.len()))
+        .max(sample_time_std_s);
+        if range_projection_mode == RANGE_REFINED {
+            radial_refinement_std_m = radial_refinement_std_m
+                .map(|radial_std_m| radial_std_m * region_time_std_s / effective_time_std_s);
+        }
+        effective_time_std_s = region_time_std_s;
     }
     finalize_cartesian_solution(&CartesianFinalizationInputs {
         request,
