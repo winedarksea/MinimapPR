@@ -44,14 +44,19 @@ class AudioOutageView(BaseModel):
     server_end_ns: int | None  # None: ongoing, or the end was not seen.
     capture_start_ns: int
     capture_end_ns: int | None
-    # Time without uploads; for an ongoing outage, so far.
+    # Until uploads ran steadily again; for an ongoing outage, so far.
     silent_seconds: float | None
     # None: ongoing, or not measurable (the node restarted or its end was not seen).
     lost_seconds: float | None
     # Zero with audio lost: the node itself failed to capture it.
     lost_frames: int | None
     node_restarted: bool
+    # The server stopping began it.
     server_was_stopped: bool
+    # A server stop during it, whatever began it.
+    server_stopped_ns: int | None
+    # After a server was killed, lost_seconds may be too high by this much.
+    start_uncertain_seconds: float
     # None: not watched for the whole outage.
     server_longest_stall_seconds: float | None
     server_stalled_seconds: float | None

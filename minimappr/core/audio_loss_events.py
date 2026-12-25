@@ -34,7 +34,7 @@ class ObservedFrame:
 
 @dataclass(frozen=True, slots=True)
 class StreamPosition:
-    """Where a stream stood when it stopped: enough to measure the loss after a server restart."""
+    """Where a stream stands: enough to measure the loss after a server restart."""
 
     source: PositionSource
     next_position: int
@@ -57,10 +57,27 @@ class LossWindow:
     monotonic_end_seconds: float | None = None
     capture_end_ns: int | None = None
     after_diagnostics: dict[str, Any] | None = None
+    # When a server first stopped during the break, if one did.
+    server_stopped_ns: int | None = None
+    # A killed server may have received audio for this much longer than it saved.
+    start_uncertain_seconds: float = 0.0
 
     def duration_seconds(self) -> float:
         end = self.monotonic_end_seconds
         return 0.0 if end is None else end - self.monotonic_start_seconds
+
+
+@dataclass(frozen=True, slots=True)
+class SavedStream:
+    """What the next process needs to carry on with a stream."""
+
+    node_id: str
+    last_audio_ns: int
+    capture_end_ns: int
+    diagnostics: dict[str, Any] | None
+    position: StreamPosition
+    server_stopped_ns: int | None = None
+    start_uncertain_seconds: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +87,7 @@ class OutageStarted:
     node_id: str
     outage_id: str
     window: LossWindow
-    position: StreamPosition
+    # The server stopping began it; a stop later on shows only in the window.
     server_was_stopped: bool
 
 

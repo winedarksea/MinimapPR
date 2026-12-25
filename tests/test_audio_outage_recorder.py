@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -18,12 +21,32 @@ from tests.audio_outage_fixtures import NOON_NS, ManualClock, SimulatedNode
 DAY_START_NS = NOON_NS - NOON_NS % NANOSECONDS_PER_DAY
 
 
+@pytest.fixture
+async def open_storage(tmp_path: Path):
+    """Opens databases and closes them whatever happens: an open one keeps pytest from exiting."""
+    opened: list[Storage] = []
+
+    async def _open(name: str, *node_ids: str, last_seen_ns: int = 1) -> Storage:
+        storage = Storage(tmp_path / name)
+        opened.append(storage)
+        await _prepare(storage, *node_ids, last_seen_ns=last_seen_ns)
+        return storage
+
+    yield _open
+    for storage in opened:
+        await storage.close()
+
+
 async def _open_storage(path: Path, *node_ids: str, last_seen_ns: int = 1) -> Storage:
     storage = Storage(path)
+    await _prepare(storage, *node_ids, last_seen_ns=last_seen_ns)
+    return storage
+
+
+async def _prepare(storage: Storage, *node_ids: str, last_seen_ns: int) -> None:
     await storage.initialize()
     for node_id in node_ids:
         await _save_node(storage, node_id, last_seen_ns=last_seen_ns)
-    return storage
 
 
 async def _save_node(storage: Storage, node_id: str, *, last_seen_ns: int) -> None:
@@ -59,10 +82,9 @@ async def _daily(storage: Storage):
     return await storage.list_daily_audio_loss(node_id=None, since_ns=0)
 
 
-@pytest.mark.asyncio
-async def test_outages_get_a_record_and_short_gaps_only_count(tmp_path: Path) -> None:
+async def test_outages_get_a_record_and_short_gaps_only_count(open_storage) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a")
+    storage = await open_storage("a.db", "node-a")
     recorder, node = _recorder(storage, clock), SimulatedNode(clock)
     monitor = EventLoopStallMonitor(monotonic_seconds=clock.monotonic)
     recorder.set_event_loop_stall_monitor(monitor)
@@ -77,7 +99,7 @@ async def test_outages_get_a_record_and_short_gaps_only_count(tmp_path: Path) ->
 
     (outage,) = await _outages(storage)
     assert outage.lost_seconds == pytest.approx(4.0)
-    assert (outage.is_open, outage.resume, outage.lost_frames) == (False, None, 40)
+    assert (outage.is_open, outage.lost_frames) == (False, 40)
     assert outage.server_longest_stall_seconds == pytest.approx(0.7)
     assert outage.node_state_before == {
         "runner_publish_timeout_failures": 4, "transport_health": {"wifi_rssi_dbm": -61, "boot_id": 77},
@@ -89,13 +111,11 @@ async def test_outages_get_a_record_and_short_gaps_only_count(tmp_path: Path) ->
     assert totals.lost_seconds == pytest.approx(4.5)
     assert (totals.outage_count, totals.short_gap_count) == (1, 1)
     assert totals.short_gap_lost_seconds == pytest.approx(0.5)
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_an_ongoing_outage_is_visible_and_becomes_one_record(tmp_path: Path) -> None:
+async def test_an_ongoing_outage_is_visible_and_becomes_one_record(open_storage) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a")
+    storage = await open_storage("a.db", "node-a")
     recorder, node = _recorder(storage, clock), SimulatedNode(clock)
     node.stream(recorder.observe, 1.0)
     node.capture_seconds(30.0)
@@ -108,14 +128,12 @@ async def test_an_ongoing_outage_is_visible_and_becomes_one_record(tmp_path: Pat
     (ended,) = await _outages(storage)
     assert (ended.id, ended.is_open) == (ongoing.id, False)
     assert ended.lost_seconds == pytest.approx(30.0)
-    await storage.close()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("reboots", [False, True])
-async def test_a_server_restart_is_one_record_that_blames_the_server(tmp_path: Path, reboots: bool) -> None:
+async def test_a_server_restart_is_one_record_that_blames_the_server(open_storage, reboots: bool) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a", last_seen_ns=clock.wall_ns())
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
     first, node = _recorder(storage, clock), SimulatedNode(clock)
     await first.start()
     node.stream(first.observe, 5.0)
@@ -135,13 +153,11 @@ async def test_a_server_restart_is_one_record_that_blames_the_server(tmp_path: P
     assert outage.lost_seconds == (None if reboots else pytest.approx(40.0))
     assert outage.server_longest_stall_seconds is None  # Nobody was watching.
     await second.stop(5.0)
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_a_server_stop_during_an_outage_is_marked_on_its_record(tmp_path: Path) -> None:
+async def test_a_server_stop_during_an_outage_is_marked_on_its_record(open_storage) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a")
+    storage = await open_storage("a.db", "node-a")
     first, node = _recorder(storage, clock), SimulatedNode(clock)
     await first.start()
     node.stream(first.observe, 1.0)
@@ -154,15 +170,15 @@ async def test_a_server_stop_during_an_outage_is_marked_on_its_record(tmp_path: 
     await second.start()
     await _run_on(node, second)
     (ended,) = await _outages(storage)
-    assert (ended.id, ended.server_was_stopped, ended.is_open) == (ongoing.id, True, False)
+    # The node was gone first: the stop is on record, but not as what began it.
+    assert (ended.id, ended.server_was_stopped, ended.is_open) == (ongoing.id, False, False)
+    assert ended.server_stopped_ns == pytest.approx(ongoing.server_start_ns + 20 * NANOSECONDS_PER_SECOND, abs=1000)
     await second.stop(5.0)
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_an_outage_left_open_by_a_killed_server_is_not_stretched_to_now(tmp_path: Path) -> None:
+async def test_an_outage_left_open_by_a_killed_server_is_not_stretched_to_now(open_storage) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a")
+    storage = await open_storage("a.db", "node-a")
     first, node = _recorder(storage, clock), SimulatedNode(clock)
     node.stream(first.observe, 1.0)
     node.capture_seconds(11.0)
@@ -177,13 +193,11 @@ async def test_an_outage_left_open_by_a_killed_server_is_not_stretched_to_now(tm
     (outage,) = await _outages(storage)
     assert (outage.is_open, outage.lost_seconds, outage.server_end_ns) == (False, None, None)
     await second.stop(5.0)
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_a_flapping_link_cannot_fill_the_table(tmp_path: Path) -> None:
+async def test_a_flapping_link_cannot_fill_the_table(open_storage) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a")
+    storage = await open_storage("a.db", "node-a")
     recorder, node = _recorder(storage, clock, records_per_node_per_day=3), SimulatedNode(clock)
     for _ in range(8):
         node.stream(recorder.observe, 1.0)
@@ -196,14 +210,12 @@ async def test_a_flapping_link_cannot_fill_the_table(tmp_path: Path) -> None:
     ((_, _, totals),) = await _daily(storage)
     assert (totals.outage_count, totals.outages_without_record) == (8, 5)
     assert totals.lost_seconds == pytest.approx(8 * 3.0 + 20.0)
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_an_outage_over_midnight_is_divided_between_the_days(tmp_path: Path) -> None:
+async def test_an_outage_over_midnight_is_divided_between_the_days(open_storage) -> None:
     clock = ManualClock()
     clock.wall_offset_ns += 43_200 * NANOSECONDS_PER_SECOND - 101 * NANOSECONDS_PER_SECOND
-    storage = await _open_storage(tmp_path / "a.db", "node-a")
+    storage = await open_storage("a.db", "node-a")
     recorder, node = _recorder(storage, clock), SimulatedNode(clock)
     node.stream(recorder.observe, 1.0)
     node.capture_seconds(400.0)
@@ -213,14 +225,12 @@ async def test_an_outage_over_midnight_is_divided_between_the_days(tmp_path: Pat
     assert oldest[2].lost_seconds == pytest.approx(100.0, abs=0.1)
     assert newest[2].lost_seconds == pytest.approx(300.0, abs=0.1)
     assert (oldest[2].outage_count, newest[2].outage_count) == (1, 0)
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_a_failed_write_is_retried_and_counted_once(tmp_path: Path) -> None:
+async def test_a_failed_write_is_retried_and_counted_once(open_storage, tmp_path: Path) -> None:
     clock = ManualClock()
     path = tmp_path / "a.db"
-    storage = await _open_storage(path, "node-a")
+    storage = await open_storage(path.name, "node-a")
     recorder, node = _recorder(storage, clock), SimulatedNode(clock)
     other_process = sqlite3.connect(path, isolation_level=None)
     other_process.execute("BEGIN IMMEDIATE")
@@ -235,13 +245,11 @@ async def test_a_failed_write_is_retried_and_counted_once(tmp_path: Path) -> Non
     assert (totals.outage_count, totals.lost_seconds) == (1, pytest.approx(3.0))
     assert recorder.snapshot()["nodes_with_unsaved_changes"] == 0
     other_process.close()
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_a_deleted_node_takes_its_records_and_blocks_nobody(tmp_path: Path) -> None:
+async def test_a_deleted_node_takes_its_records_and_blocks_nobody(open_storage) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a", "node-b")
+    storage = await open_storage("a.db", "node-a", "node-b")
     recorder = _recorder(storage, clock)
     gone, kept = SimulatedNode(clock), SimulatedNode(clock, node_id="node-b")
     for node in (gone, kept):
@@ -253,13 +261,11 @@ async def test_a_deleted_node_takes_its_records_and_blocks_nobody(tmp_path: Path
     assert {row.node_id for row in await _outages(storage)} == {"node-b"}
     await storage.delete_node("node-b")
     assert await _outages(storage) == [] and await _daily(storage) == []
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_housekeeping_expires_records_but_keeps_an_ongoing_outage(tmp_path: Path) -> None:
+async def test_housekeeping_expires_records_but_keeps_an_ongoing_outage(open_storage, tmp_path: Path) -> None:
     clock = ManualClock()
-    storage = await _open_storage(tmp_path / "a.db", "node-a", "node-b")
+    storage = await open_storage("a.db", "node-a", "node-b")
     recorder = _recorder(storage, clock)
     ended, away = SimulatedNode(clock), SimulatedNode(clock, node_id="node-b")
     away.stream(recorder.observe, 1.0)
@@ -280,17 +286,147 @@ async def test_housekeeping_expires_records_but_keeps_an_ongoing_outage(tmp_path
     late = await service.run_housekeeping_cycle(now_ns=clock.wall_ns() + 92 * NANOSECONDS_PER_DAY)
     assert late["retention_cleanup"]["audio_outages"] == late["retention_cleanup"]["audio_loss_daily"] == 1
     assert [(row.node_id, row.is_open) for row in await _outages(storage)] == [("node-b", True)]
-    await storage.close()
 
 
-@pytest.mark.asyncio
-async def test_an_existing_database_gains_the_tables_and_keeps_its_rows(tmp_path: Path) -> None:
-    storage = await _open_storage(tmp_path / "old.db", "node-a")
+async def test_an_existing_database_gains_the_tables_and_keeps_its_rows(open_storage, tmp_path: Path) -> None:
+    storage = await open_storage("old.db", "node-a")
     await storage.close()
     with sqlite3.connect(tmp_path / "old.db") as connection:
         connection.execute("DROP TABLE audio_outages")
         connection.execute("DROP TABLE audio_loss_daily")
-    storage = await _open_storage(tmp_path / "old.db")
+    storage = await open_storage("old.db")
     assert await _outages(storage) == []
     assert (await storage.count_nodes_by_status(now_ns=2, degraded_after_seconds=1, offline_after_seconds=2))
-    await storage.close()
+
+
+async def _kill(recorder: AudioOutageRecorder) -> None:
+    """The process dies: nothing more is settled or saved."""
+    task, recorder._sweep_task = recorder._sweep_task, None
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+async def test_a_killed_server_leaves_its_restart_on_record(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=18)
+    last_heard_ns = clock.wall_ns()
+    await _save_node(storage, "node-a", last_seen_ns=last_heard_ns)
+    await _kill(first)
+
+    node.capture_seconds(40.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    await _run_on(node, second, seconds=75)
+
+    (outage,) = await _outages(storage)
+    assert outage.server_was_stopped and not outage.is_open
+    # What came after the last save is counted as lost; the record says how much that can be.
+    assert outage.start_uncertain_seconds == 5.0
+    assert 40.0 <= outage.lost_seconds <= 45.1
+    assert 0 <= last_heard_ns - outage.server_start_ns <= 5.1 * NANOSECONDS_PER_SECOND
+    ((_, _, totals),) = await _daily(storage)
+    assert (totals.outage_count, totals.lost_seconds) == (1, pytest.approx(outage.lost_seconds))
+    await second.stop(5.0)
+
+
+@pytest.mark.parametrize("killed", [False, True])
+async def test_a_node_gone_for_days_is_not_blamed_on_a_later_server_stop(open_storage, killed: bool) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a")
+    node = SimulatedNode(clock)
+    first = _recorder(storage, clock)
+    await first.start()
+    node.stream(first.observe, 5.0)
+    left_ns = clock.wall_ns()
+    clock.seconds += 3 * 86_400
+    node.samples += 3 * 86_400 * 16_000
+    await first.sweep()
+    stopped_ns = clock.wall_ns()
+    await (_kill(first) if killed else first.stop(5.0))
+    for _ in range(2):  # A second stop does not replace the first.
+        node.capture_seconds(60.0)
+        server = _recorder(storage, clock)
+        await server.start()
+        await server.sweep()
+        (outage,) = await _outages(storage)
+        assert outage.is_open and not outage.server_was_stopped
+        assert (outage.server_start_ns, outage.server_stopped_ns) == (left_ns, stopped_ns)
+        await server.stop(5.0)
+    server = _recorder(storage, clock)
+    await server.start()
+    await _run_on(node, server)
+    (outage,) = await _outages(storage)
+    assert (outage.server_was_stopped, outage.server_stopped_ns) == (False, stopped_ns)
+    assert outage.lost_seconds == pytest.approx(3 * 86_400 + 120.0)
+    assert outage.start_uncertain_seconds == 0.0
+    await server.stop(5.0)
+
+
+async def test_another_server_in_between_is_not_counted_as_loss(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a")
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    node.stream(first.observe, 5.0)
+    await first.stop(5.0)
+    node.capture_seconds(86_400.0 / 100)  # Received by a version that keeps no such records.
+    await _save_node(storage, "node-a", last_seen_ns=clock.wall_ns())
+    second = _recorder(storage, clock)
+    await second.start()
+    await _run_on(node, second)
+    assert await _outages(storage) == []
+    await second.stop(5.0)
+
+
+async def test_the_record_limit_survives_restarts_and_restart_losses_still_count(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a")
+    node = SimulatedNode(clock)
+    for _ in range(3):
+        recorder = _recorder(storage, clock, records_per_node_per_day=2)
+        await recorder.start()
+        for _ in range(3):
+            node.stream(recorder.observe, 1.0)
+            node.capture_seconds(3.0)
+            await recorder.sweep()
+        await _run_on(node, recorder)
+        await recorder.stop(5.0)
+        node.capture_seconds(20.0)
+    recorder = _recorder(storage, clock, records_per_node_per_day=2)
+    await recorder.start()
+    await _run_on(node, recorder)
+    await recorder.stop(5.0)
+    assert len(await _outages(storage)) == 2
+    ((_, _, totals),) = await _daily(storage)
+    assert (totals.outage_count, totals.outages_without_record) == (12, 10)
+    assert totals.lost_seconds == pytest.approx(9 * 3.0 + 3 * 20.0)
+
+
+async def test_a_forgotten_node_is_not_reported_as_silent(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a")
+    recorder, node = _recorder(storage, clock), SimulatedNode(clock)
+    node.stream(recorder.observe, 1.0)
+    recorder.forget_node("node-a")
+    clock.seconds += 60.0
+    await recorder.sweep()
+    assert await _outages(storage) == []
+
+
+async def test_saving_gives_way_at_once_while_another_process_writes(open_storage, tmp_path: Path) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a")
+    recorder, node = _recorder(storage, clock), SimulatedNode(clock)
+    node.stream(recorder.observe, 1.0)
+    clock.seconds += 11.0
+    with contextlib.closing(sqlite3.connect(tmp_path / "a.db", isolation_level=None)) as other_process:
+        other_process.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        await recorder.sweep()
+        # Ingest writes queue behind this one; SQLite's own wait would be 5 s.
+        assert time.monotonic() - started < 2.0
+        assert recorder.snapshot()["failed_writes"] >= 1

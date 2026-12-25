@@ -156,7 +156,8 @@ def test_a_straggler_from_before_the_reboot_is_not_another_reboot(clock, tracker
     node.reboot(boot_session="boot-2", boot_id=78)
     node.stream(tracker.observe, 1.0)
     tracker.observe(straggler)
-    assert len(_run_on(node, tracker)) == 1
+    node.capture_seconds(3.0)  # Right after it: only measurable if the new stream still stands.
+    assert [event.lost_seconds for event in _run_on(node, tracker)] == [None, pytest.approx(3.0)]
 
 
 @pytest.mark.parametrize("bits", [16, 32])
@@ -265,3 +266,68 @@ def test_audio_the_node_never_captured_has_no_missing_frames(clock, tracker) -> 
     node.sequence = sequence
     (loss,) = _run_on(node, tracker)
     assert (loss.lost_seconds, loss.lost_frames) == (pytest.approx(3.0), 0)
+
+
+@pytest.mark.parametrize("second_pause_seconds", [0.6, 1.5])
+def test_uploads_that_falter_again_do_not_hide_the_outage(clock, tracker, second_pause_seconds) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    last_heard_ns, last_heard_seconds = clock.wall_ns(), clock.seconds
+    held = node.capture_seconds(0.4)
+    node.capture_seconds(30.0)
+    for frame in sent_now(clock, held):
+        tracker.observe(frame)
+    node.capture_seconds(second_pause_seconds)
+
+    (loss,) = _run_on(node, tracker)
+
+    assert loss.lost_seconds == pytest.approx(30.0 + second_pause_seconds, abs=0.11)
+    assert loss.window.server_start_ns == last_heard_ns
+    assert loss.window.monotonic_start_seconds == pytest.approx(last_heard_seconds)
+    assert loss.window.duration_seconds() >= 30.0
+
+
+@pytest.mark.parametrize("backlog_seconds", [3.0, 9.0])
+def test_a_backlog_that_drains_slowly_still_belongs_to_its_outage(clock, tracker, backlog_seconds) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    last_heard_ns = clock.wall_ns()
+    held = node.capture_seconds(backlog_seconds)
+    lost = node.capture_seconds(30.0)
+    resumed_ns = clock.wall_ns()
+    for frame in held:  # As slowly as it was captured, while live audio is dropped.
+        lost.append(node.capture())
+        tracker.observe(*sent_now(clock, [frame]))
+
+    (loss,) = _run_on(node, tracker)
+
+    assert loss.lost_frames == len(lost)
+    assert loss.window.server_start_ns == last_heard_ns
+    assert loss.window.server_end_ns == pytest.approx(resumed_ns, abs=0.11 * NANOSECONDS_PER_SECOND)
+
+
+def test_a_gap_after_the_backlog_is_through_is_not_blamed_on_the_old_pause(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    held = node.capture_seconds(1.5)
+    for frame in sent_now(clock, held):
+        tracker.observe(frame)
+    node.stream(tracker.observe, 1.0)
+    # The node keeps sending but loses audio before sending it.
+    node.samples += 3 * 16_000
+    (loss,) = _run_on(node, tracker)
+    assert loss.lost_seconds == pytest.approx(3.0)
+    assert loss.window.duration_seconds() == pytest.approx(0.0)
+
+
+def test_regular_slow_uploads_never_grow_into_one_long_pause(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    for index in range(200):
+        batch = node.capture_seconds(1.0)
+        clock.seconds += 0.05 if index % 2 else -0.05  # Upload times jitter.
+        for frame in sent_now(clock, batch):
+            tracker.observe(frame)
+    node.capture_seconds(4.0)
+    (loss,) = _run_on(node, tracker)
+    assert loss.lost_seconds == pytest.approx(4.0)
+    assert loss.window.duration_seconds() < 6.0

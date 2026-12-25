@@ -6,26 +6,31 @@ gaps are final, looks up whether this server was stalled at the time, and writes
 A failed write is kept and tried again: storage tends to be blocked exactly when
 audio is lost. What can wait is bounded by the record limit per node and day;
 past it an outage still counts in the daily totals.
+
+Every few seconds the task also saves where each stream stands and that the
+server is alive. The next start resumes from that, so audio lost to a restart is
+counted even when the server was killed.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from minimappr.core.audio_loss_events import (
     NANOSECONDS_PER_SECOND,
     LossEvent,
     LossSettled,
-    LossWindow,
     OutageStarted,
     OutageWithdrawn,
     PositionSource,
+    SavedStream,
     StreamPosition,
 )
 from minimappr.core.audio_loss_tracker import AudioLossTracker, AudioLossTrackerConfig
@@ -36,6 +41,7 @@ from minimappr.storage.audio_outage_store import (
     AudioLossChanges,
     AudioLossTotals,
     AudioOutageRow,
+    AudioStreamRow,
 )
 
 _logger = logging.getLogger(__name__)
@@ -49,6 +55,9 @@ class AudioOutageRecorderConfig:
     sweep_interval_seconds: float = 1.0
     # A lossy link loses frames all the time; records are written at once, totals this often.
     totals_write_interval_seconds: float = 60.0
+    # Also how much a killed server can overstate the loss of its restart. Each
+    # node's own row is refreshed as often.
+    streams_save_interval_seconds: float = 5.0
 
 
 class AudioOutageRecorder:
@@ -69,7 +78,10 @@ class AudioOutageRecorder:
         self._pending_by_node: dict[str, AudioLossChanges] = {}
         # Outages with a row, saved or waiting, that will change once more.
         self._open_record_ids: set[str] = set()
-        self._records_today_by_node: dict[str, tuple[int, int]] = {}
+        self._record_counts_by_node_and_day: dict[tuple[str, int], int] = {}
+        # Last audio of each stream as saved; a stream is written when it moved on.
+        self._saved_audio_ns_by_node: dict[str, int] = {}
+        self._streams_saved_seconds = -math.inf
         self._totals_written_seconds = monotonic_seconds()
         self._failed_writes = 0
         self._last_write_failed = False
@@ -87,7 +99,7 @@ class AudioOutageRecorder:
         """The node's row, and with it its records, was deleted."""
         self._tracker.forget_node(node_id)
         self._pending_by_node.pop(node_id, None)
-        self._records_today_by_node.pop(node_id, None)
+        self._saved_audio_ns_by_node.pop(node_id, None)
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -95,14 +107,14 @@ class AudioOutageRecorder:
         if self._sweep_task is not None or not hasattr(self._storage, "save_audio_loss_changes"):
             return
         try:
-            await self._resume_open_outages()
+            await self._resume_streams()
         except Exception:  # noqa: BLE001 - records must not keep the server from starting
-            _logger.exception("Could not read the open audio outages; they stay open")
+            _logger.exception("Could not read the saved audio streams; the loss of this restart is not recorded")
         self._stop_requested.clear()
         self._sweep_task = asyncio.create_task(self._sweep_until_stopped(), name="audio-outage-recorder")
 
     async def stop(self, timeout_seconds: float) -> bool:
-        """Save everything, with each live stream left as an open outage. False: gave up."""
+        """Save everything, including where each stream stands. False: gave up."""
         task, self._sweep_task = self._sweep_task, None
         if task is None:
             return True
@@ -115,7 +127,7 @@ class AudioOutageRecorder:
                     self._apply(event)
                 while True:
                     await self._write_pending(include_totals=True)
-                    if not self._pending_by_node:
+                    if not self._pending_by_node and await self._save_streams(stopping=True):
                         return True
                     await asyncio.sleep(self._config.sweep_interval_seconds)
         except TimeoutError:
@@ -145,6 +157,9 @@ class AudioOutageRecorder:
         if totals_due:
             self._totals_written_seconds = now
         await self._write_pending(include_totals=totals_due)
+        if now - self._streams_saved_seconds >= self._config.streams_save_interval_seconds:
+            if await self._save_streams(stopping=False):
+                self._streams_saved_seconds = now
 
     # -- from events to rows ------------------------------------------------
 
@@ -185,7 +200,7 @@ class AudioOutageRecorder:
             _seconds_text(row.lost_seconds),
             window.duration_seconds(),
             _seconds_text(row.server_longest_stall_seconds),
-            ", server was stopped" if row.server_was_stopped else ", node restarted" if row.node_restarted else "",
+            ", began with a server stop" if row.server_was_stopped else ", node restarted" if row.node_restarted else "",
         )
 
     def _ended_row(self, event: LossSettled) -> AudioOutageRow:
@@ -204,22 +219,26 @@ class AudioOutageRecorder:
             lost_frames=event.lost_frames,
             node_restarted=event.node_restarted,
             server_was_stopped=event.server_was_stopped,
+            server_stopped_ns=window.server_stopped_ns,
+            start_uncertain_seconds=window.start_uncertain_seconds,
             server_longest_stall_seconds=None if stalls is None else stalls.longest_seconds,
             server_stalled_seconds=None if stalls is None else stalls.total_seconds,
             node_state_before=node_link_snapshot(window.before_diagnostics),
             node_state_after=node_link_snapshot(window.after_diagnostics),
-            resume=None,
             is_open=False,
         )
 
     def _may_record(self, node_id: str, server_start_ns: int) -> bool:
-        day = _day_start_ns(server_start_ns)
-        counted_day, count = self._records_today_by_node.get(node_id, (day, 0))
-        if counted_day != day:
-            count = 0
+        key = (node_id, _day_start_ns(server_start_ns))
+        counts = self._record_counts_by_node_and_day
+        count = counts.get(key, 0)
         if count >= self._config.records_per_node_per_day:
             return False
-        self._records_today_by_node[node_id] = (day, count + 1)
+        if key not in counts:
+            oldest_day = _counted_days_start_ns(self._wall_clock_ns())
+            for old_key in [old_key for old_key in counts if old_key[1] < oldest_day]:
+                del counts[old_key]
+        counts[key] = count + 1
         return True
 
     def _pending(self, node_id: str) -> AudioLossChanges:
@@ -231,73 +250,130 @@ class AudioOutageRecorder:
     # -- storage ------------------------------------------------------------
 
     async def _write_pending(self, *, include_totals: bool) -> None:
-        for node_id, waiting in list(self._pending_by_node.items()):
-            if not waiting.outages and not include_totals:
+        # One writer at a time, and only it adds changes, so none can be added to
+        # an entry while it is being saved: it stays until it is.
+        for node_id, changes in list(self._pending_by_node.items()):
+            if not changes.outages and not include_totals:
                 continue
-            changes = self._pending_by_node.pop(node_id, None)
-            if changes is None:
-                continue  # Forgotten while another node was being saved.
             try:
                 await self._storage.save_audio_loss_changes(node_id, changes)
             except sqlite3.IntegrityError as exc:
                 # The node's row was deleted; its records would have gone with it.
                 _logger.info("Dropped audio loss records of deleted node %s: %s", node_id, exc)
             except Exception as exc:  # noqa: BLE001 - kept for the next sweep
-                self._failed_writes += 1
-                self._keep_for_retry(node_id, changes)
-                if not self._last_write_failed:
-                    _logger.warning("Saving audio loss records failed, will retry: %s", exc)
-                self._last_write_failed = True
+                self._note_failed_write(exc)
                 return
             self._last_write_failed = False
+            self._pending_by_node.pop(node_id, None)
 
-    def _keep_for_retry(self, node_id: str, changes: AudioLossChanges) -> None:
-        newer = self._pending_by_node.get(node_id)
-        if newer is not None:
-            changes.outages.update(newer.outages)
-            for day_start_ns, totals in newer.totals_by_day.items():
-                changes.totals_by_day.setdefault(day_start_ns, AudioLossTotals()).add(totals)
-        self._pending_by_node[node_id] = changes
+    async def _save_streams(self, *, stopping: bool) -> bool:
+        saved_audio_ns = self._saved_audio_ns_by_node
+        streams = {stream.node_id: stream for stream in self._tracker.streams_to_save()}
+        moved = [stream for node_id, stream in streams.items() if saved_audio_ns.get(node_id) != stream.last_audio_ns]
+        ended = [node_id for node_id in saved_audio_ns if node_id not in streams]
+        if not streams and not ended:
+            return True
+        try:
+            await self._storage.save_audio_streams(
+                [_stream_row(stream) for stream in moved],
+                ended_node_ids=ended,
+                server_alive_ns=self._wall_clock_ns(),
+                stopped_cleanly=stopping,
+            )
+        except Exception as exc:  # noqa: BLE001 - tried again on the next sweep
+            self._note_failed_write(exc)
+            return False
+        self._last_write_failed = False
+        for node_id in ended:
+            saved_audio_ns.pop(node_id, None)
+        saved_audio_ns.update((stream.node_id, stream.last_audio_ns) for stream in moved)
+        return True
 
-    async def _resume_open_outages(self) -> None:
-        open_outages = await self._storage.list_open_audio_outages()
-        newest_id_by_node = {row.node_id: row.id for row, _ in open_outages}
-        window_ns = int(self._config.tracker.late_audio_window_seconds * NANOSECONDS_PER_SECOND)
-        for row, node_last_seen_ns in open_outages:
-            # Heard from since, by a server that keeps no such records or one that
-            # died before it closed this: when the outage ended is unknown.
-            end_was_missed = node_last_seen_ns > row.server_start_ns + window_ns
-            if row.resume is None or end_was_missed or newest_id_by_node[row.node_id] != row.id:
-                row.is_open, row.resume = False, None
-                self._pending(row.node_id).outages[row.id] = row
-                totals = self._totals(row.node_id, _day_start_ns(row.server_start_ns))
-                totals.outage_count += 1
-                totals.outages_with_unknown_loss += 1
+    def _note_failed_write(self, error: Exception) -> None:
+        self._failed_writes += 1
+        if not self._last_write_failed:
+            _logger.warning("Saving audio loss records failed, will retry: %s", error)
+        self._last_write_failed = True
+
+    async def _resume_streams(self) -> None:
+        now_ns = self._wall_clock_ns()
+        counted_since_ns = _counted_days_start_ns(now_ns)
+        self._record_counts_by_node_and_day = await self._storage.count_audio_outages_by_day(since_ns=counted_since_ns)
+        open_outages = {row.id: row for row in await self._storage.list_open_audio_outages()}
+        server = await self._storage.last_audio_server_run()
+        for row in await self._storage.list_audio_streams() if server is not None else ():
+            self._saved_audio_ns_by_node[row.node_id] = row.last_audio_ns
+            # Heard from after this server's last sign of life: another one, without
+            # these records, ran in between, so what was lost since is unknown.
+            unseen_after_ns = server.alive_ns + _nanoseconds(
+                self._config.streams_save_interval_seconds + self._config.tracker.late_audio_window_seconds
+            )
+            if row.node_last_seen_ns > unseen_after_ns:
                 continue
-            # Whatever began it, this server was away for part of it.
-            row.server_was_stopped = True
-            self._pending(row.node_id).outages[row.id] = row
-            self._open_record_ids.add(row.id)
-            self._tracker.resume_outage(self._started_event(row))
+            outage = next(
+                (
+                    outage
+                    for outage in open_outages.values()
+                    if outage.node_id == row.node_id and outage.server_start_ns == row.last_audio_ns
+                ),
+                None,
+            )
+            stream = self._stream_after_server_stop(row, server.alive_ns, stopped_cleanly=server.stopped_cleanly)
+            if outage is not None:
+                del open_outages[outage.id]
+                self._open_record_ids.add(outage.id)
+                outage.server_stopped_ns = stream.server_stopped_ns
+                self._pending(row.node_id).outages[outage.id] = outage
+            # Saved again although it did not move: the stop is new.
+            self._saved_audio_ns_by_node[row.node_id] = -1
+            self._tracker.resume_stream(
+                stream,
+                silent_seconds=max(0, now_ns - row.last_audio_ns) / NANOSECONDS_PER_SECOND,
+                open_outage_id=None if outage is None else outage.id,
+            )
+        for outage in open_outages.values():
+            # The node came back, but the server died before it could settle this.
+            outage.is_open = False
+            self._pending(outage.node_id).outages[outage.id] = outage
+            totals = self._totals(outage.node_id, _day_start_ns(outage.server_start_ns))
+            totals.outage_count += 1
+            totals.outages_with_unknown_loss += 1
 
-    def _started_event(self, row: AudioOutageRow) -> OutageStarted:
-        silent_seconds = max(0, self._wall_clock_ns() - row.server_start_ns) / NANOSECONDS_PER_SECOND
-        return OutageStarted(
+    def _stream_after_server_stop(
+        self, row: AudioStreamRow, server_alive_ns: int, *, stopped_cleanly: bool
+    ) -> SavedStream:
+        server_stopped_ns, start_uncertain_seconds = row.server_stopped_ns, row.start_uncertain_seconds
+        if server_stopped_ns is None:  # Otherwise an even earlier stop is already on it.
+            server_stopped_ns = server_alive_ns
+            was_streaming = server_alive_ns - row.last_audio_ns < _nanoseconds(
+                self._config.tracker.late_audio_window_seconds
+            )
+            if was_streaming and not stopped_cleanly:
+                start_uncertain_seconds = self._config.streams_save_interval_seconds
+        return SavedStream(
             node_id=row.node_id,
-            outage_id=row.id,
-            window=LossWindow(
-                server_start_ns=row.server_start_ns,
-                monotonic_start_seconds=self._monotonic_seconds() - silent_seconds,
-                capture_start_ns=row.capture_start_ns,
-                before_diagnostics=row.node_state_before,
-            ),
-            position=StreamPosition(**{**row.resume, "source": PositionSource(row.resume["source"])}),
-            server_was_stopped=True,
+            last_audio_ns=row.last_audio_ns,
+            capture_end_ns=row.capture_end_ns,
+            diagnostics=row.node_state,
+            position=StreamPosition(**{**row.position, "source": PositionSource(row.position["source"])}),
+            server_stopped_ns=server_stopped_ns,
+            start_uncertain_seconds=start_uncertain_seconds,
         )
 
 
+def _stream_row(stream: SavedStream) -> AudioStreamRow:
+    return AudioStreamRow(
+        node_id=stream.node_id,
+        last_audio_ns=stream.last_audio_ns,
+        capture_end_ns=stream.capture_end_ns,
+        position={**asdict(stream.position), "source": stream.position.source.value},
+        node_state=node_link_snapshot(stream.diagnostics),
+        server_stopped_ns=stream.server_stopped_ns,
+        start_uncertain_seconds=stream.start_uncertain_seconds,
+    )
+
+
 def _open_row(event: OutageStarted) -> AudioOutageRow:
-    position = event.position
     return AudioOutageRow(
         id=event.outage_id,
         node_id=event.node_id,
@@ -309,25 +385,27 @@ def _open_row(event: OutageStarted) -> AudioOutageRow:
         lost_frames=None,
         node_restarted=False,
         server_was_stopped=event.server_was_stopped,
+        server_stopped_ns=event.window.server_stopped_ns,
+        start_uncertain_seconds=event.window.start_uncertain_seconds,
         server_longest_stall_seconds=None,
         server_stalled_seconds=None,
         node_state_before=node_link_snapshot(event.window.before_diagnostics),
         node_state_after=None,
-        resume={
-            "source": position.source.value,
-            "next_position": position.next_position,
-            "units_per_second": position.units_per_second,
-            "wrap_modulus": position.wrap_modulus,
-            "last_sequence": position.last_sequence,
-            "boot_session": position.boot_session,
-            "boot_id": position.boot_id,
-        },
         is_open=True,
     )
 
 
 def _day_start_ns(time_ns: int) -> int:
     return time_ns - time_ns % NANOSECONDS_PER_DAY
+
+
+def _counted_days_start_ns(now_ns: int) -> int:
+    """Records are counted for yesterday too: an outage over midnight settles today."""
+    return _day_start_ns(now_ns) - NANOSECONDS_PER_DAY
+
+
+def _nanoseconds(seconds: float) -> int:
+    return int(seconds * NANOSECONDS_PER_SECOND)
 
 
 def _fractions_by_day(start_ns: int, end_ns: int | None) -> list[tuple[int, float]]:
