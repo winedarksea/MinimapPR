@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from minimappr.storage import node_artifact_queries, node_registry_sync_queries
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
+from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin, alert_audio_view
 from minimappr.storage.housekeeping_indexes import ensure_housekeeping_indexes
 from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.like_pattern import json_string_member_like_patterns
@@ -125,6 +126,7 @@ class Storage(
     SourceTrajectoryStoreMixin,
     TranscriptStoreMixin,
     DetectionEmbeddingStoreMixin,
+    EvidenceClipStoreMixin,
 ):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -676,6 +678,7 @@ class Storage(
         await self._ensure_detection_embeddings_table()  # find-similar retrieval
         await self._ensure_columns("transcripts", TRANSCRIPT_ATTRIBUTION_COLUMNS)  # speech contract (C3)
         await self._ensure_transcript_query_indexes()  # speech contract (C3)
+        await self._ensure_evidence_clip_schema()
         await ensure_detection_foreign_key_indexes(db)
         await ensure_housekeeping_indexes(db)
         await self._deduplicate_reporting_window_canonicals()
@@ -2767,11 +2770,13 @@ class Storage(
             )
         ).fetchall()
         result: list[dict] = []
+        now_ns = time.time_ns()
         for row in rows:
             item = dict(row)
             item["payload"] = _json_loads(item.pop("payload_json"), {})
             if "updated_ns" not in item or item["updated_ns"] is None:
                 item["updated_ns"] = item["timestamp_ns"]
+            item.update(alert_audio_view(item, now_ns=now_ns))
             result.append(item)
         return result
 
@@ -2892,6 +2897,7 @@ class Storage(
         status: str,
         payload: dict[str, Any] | None = None,
         alert_id: str | None = None,
+        evidence_status: str | None = None,
     ) -> str:
         db = self._require_db()
         final_id = alert_id or f"alr-{uuid.uuid4().hex[:16]}"
@@ -2901,13 +2907,13 @@ class Storage(
                 """
                 INSERT INTO alerts (
                     id, timestamp_ns, rule_id, detection_id, track_id,
-                    destination, priority, status, updated_ns, payload_json
+                    destination, priority, status, updated_ns, payload_json, evidence_status
                 )
                 VALUES (
                     ?, ?, ?,
                     (SELECT id FROM detections WHERE id = ?),
                     (SELECT id FROM tracks WHERE id = ?),
-                    ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -2921,6 +2927,7 @@ class Storage(
                     status,
                     timestamp_ns,
                     _json_dumps(payload or {}),
+                    evidence_status,
                 ),
             )
             await self._commit_if_needed(db)

@@ -232,6 +232,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
     ),
     "object_recording": ("iamf_ambi_profile",),
     "speech": ("speech_audio_dir",),
+    "evidence_clips": ("evidence_clip_dir",),
     "storage_retention": (
         "db_path",
         "snippet_dir",

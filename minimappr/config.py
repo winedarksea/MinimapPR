@@ -25,6 +25,7 @@ from minimappr.core.entity_reporting_config import (
 # --- end Field Mode W3-entity ---
 from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
 from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import evidence_clip_config as evidence_clip_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
@@ -2366,6 +2367,13 @@ class Settings:
     speech_conversation_gap_seconds: float = speech_defaults.DEFAULT_SPEECH_CONVERSATION_GAP_SECONDS
     # --- end speech contract ---
 
+    # Alert evidence. Meanings: core/evidence_clip_config.py. None: "evidence" beside ``snippet_dir``.
+    evidence_clip_dir: Path | None = None
+    alert_evidence_clips_per_day: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_CLIPS_PER_DAY
+    alert_evidence_retention_seconds: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_RETENTION_SECONDS
+    evidence_clip_max_pending: int = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_PENDING
+    evidence_clip_max_held_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES
+
     node_audio_overrides: dict = field(default_factory=dict)
 
     # Persisted UI-set overrides file (sparse YAML). See settings_store.py.
@@ -2386,6 +2394,8 @@ class Settings:
         self.birdnet_v3_labels_path = Path(self.birdnet_v3_labels_path)
         self.birdnet_model_version = str(self.birdnet_model_version).strip()
         self.speech_audio_dir = Path(self.speech_audio_dir)
+        # Beside the snippets, so moving those to a larger disk moves the evidence too.
+        self.evidence_clip_dir = Path(self.evidence_clip_dir or self.snippet_dir.parent / "evidence")
         self.effector_snapshot_dir = Path(self.effector_snapshot_dir)
         self.large_artifact_dir = Path(self.large_artifact_dir)
         self.map_overlay_dir = Path(self.map_overlay_dir)
@@ -3579,6 +3589,7 @@ class Settings:
             ),
             stt_trigger_min_confidence=_env_float("MINIMAPPR_STT_TRIGGER_MIN_CONFIDENCE", 0.5),
             speech_audio_dir=Path(_env_str("MINIMAPPR_SPEECH_AUDIO_DIR", "data/speech")),
+            evidence_clip_dir=_env_str("MINIMAPPR_EVIDENCE_CLIP_DIR", "") or None,
             transcript_retention_seconds=_env_float(
                 "MINIMAPPR_TRANSCRIPT_RETENTION_SECONDS", 604_800.0
             ),
@@ -4836,6 +4847,9 @@ class Settings:
 
     def speech_config(self) -> SpeechConfig:  # speech contract (C3)
         return speech_config_from_settings(self)
+
+    def evidence_clip_config(self) -> evidence_clip_defaults.EvidenceClipConfig:
+        return evidence_clip_defaults.evidence_clip_config_from_settings(self)
 
     def fusion_config(self) -> FusionConfig:
         return FusionConfig(

@@ -322,6 +322,7 @@ class StorageBackend(Protocol):
         status: str,
         payload: dict[str, Any] | None = None,
         alert_id: str | None = None,
+        evidence_status: str | None = None,
     ) -> str:
         ...
 
