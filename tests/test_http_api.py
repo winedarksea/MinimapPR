@@ -60,6 +60,7 @@ def _binary_frame(
     sequence: int,
     start_sample_index: int,
     sample_rate_hz: int = 16000,
+    queue_overflows: int = 0,
 ) -> bytes:
     channels, samples_per_channel = samples.shape
     end_sample_index = start_sample_index + samples_per_channel
@@ -91,7 +92,7 @@ def _binary_frame(
     payload += struct.pack("<Q", 0)
     payload += struct.pack("<Q", 0)
     payload += struct.pack("<I", 1)
-    payload += struct.pack("<Q", 0)
+    payload += struct.pack("<Q", queue_overflows)
     payload += struct.pack("<i", 200)
     payload += struct.pack("<Q", 2500)
     payload += struct.pack("<B", 6)

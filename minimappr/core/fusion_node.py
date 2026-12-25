@@ -618,6 +618,7 @@ class FusionNode:
             node_position_kde_rejection_streak_reset=settings.node_position_kde_rejection_streak_reset,
             node_position_kde_sample_interval_seconds=settings.node_position_kde_sample_interval_seconds,
             node_position_kde_sample_count_cap=settings.node_position_kde_sample_count_cap,
+            pending_bit_report_limit=settings.ingest_pending_bit_report_limit,
             gps_2d_altitude_mode=getattr(settings, "gps_2d_altitude_mode", "site_origin"),
             # Field Mode W3-attribution: noise-floor-relative trigger (None = absolute gate only).
             # The impulse family (plan 2A) needs its short-block sub-decision even
@@ -1324,6 +1325,10 @@ class FusionNode:
         metrics.localization_excluded_sensor_recent_counts_by_sensor = recent_by_sensor
         metrics.localization_excluded_sensor_recent_counts_by_reason = counts_by_reason(recent_by_sensor)
         metrics.localization_excluded_sensor_recent_window_seconds = ledger.recent_window_seconds
+
+    def queue_bit_report(self, report: dict[str, Any]) -> None:
+        """Save a BIT report raised on the audio path without waiting for storage."""
+        self._ingest_processor.queue_bit_report(report)
 
     def observe_firmware_runner_stats(
         self,

@@ -184,6 +184,7 @@ class IngestProcessor:
         node_position_kde_sample_interval_seconds: float = 1.0,
         node_position_kde_sample_count_cap: int = 4096,
         position_fix_monotonic_clock: Callable[[], float] = time.monotonic,
+        pending_bit_report_limit: int = 256,
         gps_2d_altitude_mode: str = "site_origin",
         relative_trigger: NoiseFloorRelativeTrigger | None = None,
         relative_trigger_short_block_seconds: float | None = None,
@@ -240,7 +241,7 @@ class IngestProcessor:
         )
         self._buffer = buffer
         self._storage = storage
-        self._metadata_writer = IngestMetadataWriter(storage)
+        self._metadata_writer = IngestMetadataWriter(storage, pending_bit_report_limit=pending_bit_report_limit)
         self._coordinate_frame = coordinate_frame
         self._preprocessor_factory = preprocessor_factory
         self._live_ingest_state = live_ingest_state or LiveIngestState()
@@ -461,8 +462,11 @@ class IngestProcessor:
     def metadata_writer_snapshot(self) -> dict[str, int]:
         return self._metadata_writer.snapshot()
 
+    def queue_bit_report(self, report: dict[str, Any]) -> None:
+        self._metadata_writer.queue_bit_report(report)
+
     async def drain_background_writes(self, timeout_seconds: float) -> bool:
-        """Save node refreshes and environment entries still waiting for storage."""
+        """Save node refreshes, environment entries and BIT reports still waiting for storage."""
         return await self._metadata_writer.drain(timeout_seconds)
 
     def position_estimator_diagnostics(self, node_id: str) -> dict[str, Any]:

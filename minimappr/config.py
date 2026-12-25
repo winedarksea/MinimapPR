@@ -1075,6 +1075,10 @@ class Settings:
     # below ingest_request_timeout_seconds so this wait, not the route's
     # wait_for, decides the outcome.
     ingest_retransmit_in_flight_wait_seconds: float = 2.0
+    # Node overflow/recovery reports waiting for storage; past this the oldest is
+    # dropped. A node raises at most one per upload, so 256 covers a storage
+    # block far longer than any housekeeping pass.
+    ingest_pending_bit_report_limit: int = 256
     # How often a split ``process_role=ingest`` process re-reads operator node
     # overrides (orientation, sensor offsets, position) from the shared DB, so a
     # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
