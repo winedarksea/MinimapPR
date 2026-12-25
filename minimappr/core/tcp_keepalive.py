@@ -5,6 +5,10 @@ a connection, gives up and loses the reset packet therefore leaves a socket that
 stays open until the server runs out of file descriptors. TCP keepalive makes
 the kernel probe quiet peers. A live peer's TCP stack answers however slowly its
 application sends, so this never limits slow clients.
+
+Probes only run on a quiet connection. If the peer vanishes while response data is
+unacknowledged, the kernel's retransmission limit closes it instead (about 15
+minutes by default on Linux).
 """
 
 from __future__ import annotations
