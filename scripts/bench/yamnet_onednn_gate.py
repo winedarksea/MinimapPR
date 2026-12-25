@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Compare YAMNet with TensorFlow's oneDNN option on and off: memory, scores and time per clip.
+"""Compare YAMNet with TensorFlow's oneDNN option on, off, and on with fixed clip lengths.
 
-The best setting depends on the processor, so rerun this on the target machine
-while it is quiet. Runs alternate (on, off, off, on, ...) in fresh processes,
-because TensorFlow reads the option only while loading.
+Measures generated code, scores, wall time and CPU time. The best setting
+depends on the processor, so rerun this on the target machine while it is quiet.
+Variants alternate in fresh processes, because TensorFlow reads the option only
+while loading. The gate judges ``off``; ``fixed`` is a comparison only.
 
-    python scripts/bench/yamnet_onednn_gate.py --pairs 8
+    python scripts/bench/yamnet_clip_length_weights.py live.db > weights.json
+    python scripts/bench/yamnet_onednn_gate.py --clip-weights weights.json --output gate.json
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Semaphore
 
 import numpy as np
 
@@ -26,11 +29,20 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
 ONEDNN_OPTION = "TF_ENABLE_ONEDNN_OPTS"
+ONEDNN_VALUE_BY_VARIANT = {"on": "1", "off": "0", "fixed": "1"}
+BASELINE_VARIANT = "on"
 SAMPLE_RATE_HZ = 16_000
-CLIP_LENGTH_COUNT = 32
-SHORTEST_CLIP_SECONDS = 0.96
-SECONDS_PER_EXTRA_PATCH = 0.48
-SERVER_CLIP_SECONDS = (30.0, 60.0)
+# YAMNet pads a clip to 0.975 s plus whole 0.48 s hops, and scores one patch per hop.
+FIRST_PATCH_SAMPLES = 15_600
+PATCH_HOP_SAMPLES = 7_680
+SHORT_PATCH_COUNTS = tuple(range(1, 33))
+THIRTY_SECONDS_PATCHES = 62
+SIXTY_SECONDS_PATCHES = 124
+PATCH_COUNTS = (*SHORT_PATCH_COUNTS, THIRTY_SECONDS_PATCHES, SIXTY_SECONDS_PATCHES)
+# "fixed" pads to the next of these: about 3, 15, 30 and 60 s.
+FIXED_PATCH_COUNTS = (6, 30, THIRTY_SECONDS_PATCHES, SIXTY_SECONDS_PATCHES)
+# The server's clips are almost all 30 s, so that length needs the best estimate.
+EXTRA_THIRTY_SECOND_REPEATS = 3
 # The server's to_thread pool; oneDNN keeps generated code per thread.
 CALLER_THREADS = 20
 CONCURRENT_CLASSIFICATIONS = 2
@@ -43,13 +55,41 @@ MAX_TIME_RATIO = 1.10
 BOOTSTRAP_RESAMPLES = 4000
 
 
+def patches_for_samples(sample_count: int) -> int:
+    return 1 + max(0, -(-(sample_count - FIRST_PATCH_SAMPLES) // PATCH_HOP_SAMPLES))
+
+
+def samples_for_patches(patch_count: int) -> int:
+    return FIRST_PATCH_SAMPLES + (patch_count - 1) * PATCH_HOP_SAMPLES
+
+
+def pad_to_fixed_lengths(model):
+    """Zero-pad after conditioning and drop the patches the clip alone would not have.
+
+    YAMNet scores each patch from its own samples and pads with zeros itself,
+    so the kept patches see exactly what they see without the padding.
+    """
+
+    def padded_model(waveform: np.ndarray):
+        patch_count = patches_for_samples(waveform.size)
+        fixed_count = next((count for count in FIXED_PATCH_COUNTS if count >= patch_count), None)
+        if fixed_count is None:
+            return model(waveform)
+        padded = np.zeros(samples_for_patches(fixed_count), dtype=np.float32)
+        padded[: waveform.size] = waveform
+        scores, embeddings, spectrogram = model(padded)
+        return scores[:patch_count], embeddings[:patch_count], spectrogram
+
+    return padded_model
+
+
 def build_clips() -> list[np.ndarray]:
-    """Loud, faint, tonal and near-silent clips, one per length, then the server's long ones."""
+    """Loud, faint, tonal and near-silent clips, one per patch count, most ending inside a patch."""
     random = np.random.default_rng(1)
-    seconds = [SHORTEST_CLIP_SECONDS + SECONDS_PER_EXTRA_PATCH * extra for extra in range(CLIP_LENGTH_COUNT)]
     clips = []
-    for index, duration in enumerate([*seconds, *SERVER_CLIP_SECONDS]):
-        times = np.arange(int(duration * SAMPLE_RATE_HZ)) / SAMPLE_RATE_HZ
+    for index, patch_count in enumerate(PATCH_COUNTS):
+        sample_count = samples_for_patches(patch_count) - int(random.integers(0, PATCH_HOP_SAMPLES - 1))
+        times = np.arange(sample_count) / SAMPLE_RATE_HZ
         noise = random.normal(0.0, 1.0, times.size)
         chirps = np.sin(2 * np.pi * (3000 * times + 200 * np.sin(2 * np.pi * 7 * times))) * (np.sin(2 * np.pi * times) > 0.3)
         clip = (
@@ -63,21 +103,23 @@ def build_clips() -> list[np.ndarray]:
     return clips
 
 
-def run_child(output_path: Path, rounds: int) -> None:
+def load_classifier(variant: str):
     from minimappr.classifiers.yamnet import YAMNetClassifier
-    from minimappr.core.process_memory import read_process_memory
 
     classifier = YAMNetClassifier(min_confidence=0.0)
-    clips = build_clips()
-    classifier.classify(clips[0], SAMPLE_RATE_HZ)
-    executable_before = read_process_memory()["anonymous_executable_mapped_bytes"]
+    if variant == "fixed":
+        classifier._model = pad_to_fixed_lengths(classifier._model)
+    return classifier
 
-    model = classifier._model
-    pooled_scores: list[np.ndarray] = []
+
+def run_timing_child(variant: str, output_path: Path, rounds: int) -> None:
+    classifier = load_classifier(variant)
+    clips = build_clips()
+    model, frame_scores = classifier._model, []
 
     def recording_model(waveform: np.ndarray):
         outputs = model(waveform)
-        pooled_scores.append(outputs[0].numpy().mean(axis=0))
+        frame_scores.append(outputs[0].numpy())
         return outputs
 
     def classify_timed(clip: np.ndarray) -> tuple[float, float]:
@@ -86,100 +128,181 @@ def run_child(output_path: Path, rounds: int) -> None:
         return time.perf_counter() - wall_start, time.process_time() - cpu_start
 
     classifier._model = recording_model
-    first_visit = [classify_timed(clip) for clip in clips]
+    for clip in clips:  # also warms every length up
+        classifier.classify(clip, SAMPLE_RATE_HZ)
     classifier._model = model
-    repeats = [[classify_timed(clip) for clip in clips] for _ in range(rounds)]
+    thirty_seconds_clip = clips[PATCH_COUNTS.index(THIRTY_SECONDS_PATCHES)]
+    repeats, thirty_seconds_repeats = [], []
+    for _ in range(rounds):
+        repeats.append([classify_timed(clip) for clip in clips])
+        thirty_seconds_repeats += [classify_timed(thirty_seconds_clip) for _ in range(EXTRA_THIRTY_SECOND_REPEATS)]
+    timings = np.median(np.array(repeats), axis=0)
+    timings[PATCH_COUNTS.index(THIRTY_SECONDS_PATCHES)] = np.median(np.array(thirty_seconds_repeats), axis=0)
+    assert [scores.shape[0] for scores in frame_scores] == list(PATCH_COUNTS)
+    np.savez(
+        output_path,
+        timings=timings,
+        pooled_scores=np.stack([scores.mean(axis=0) for scores in frame_scores]),
+        frame_scores=np.concatenate(frame_scores),
+    )
 
-    # Memory last: the thread pool would disturb the timings above.
+
+def run_memory_child(variant: str, output_path: Path) -> None:
+    """Every caller thread sees every length, as the server's threads eventually do."""
+    from minimappr.core.process_memory import read_process_memory
+
+    classifier = load_classifier(variant)
+    clips = build_clips()
+    before = read_process_memory()["anonymous_executable_mapped_bytes"]
+    all_threads_running, running = Barrier(CALLER_THREADS), Semaphore(CONCURRENT_CLASSIFICATIONS)
+
     def classify_all(_: int) -> None:
-        for clip in clips[:CLIP_LENGTH_COUNT]:
-            classifier.classify(clip, SAMPLE_RATE_HZ)
+        all_threads_running.wait()  # otherwise a free thread would take another's turn
+        for clip in clips:
+            with running:
+                classifier.classify(clip, SAMPLE_RATE_HZ)
 
-    concurrent_start = time.perf_counter()
-    for _ in range(CALLER_THREADS // CONCURRENT_CLASSIFICATIONS):
-        with ThreadPoolExecutor(CONCURRENT_CLASSIFICATIONS) as pool:
-            list(pool.map(classify_all, range(CONCURRENT_CLASSIFICATIONS)))
-    concurrent_seconds = time.perf_counter() - concurrent_start
+    with ThreadPoolExecutor(CALLER_THREADS) as pool:
+        list(pool.map(classify_all, range(CALLER_THREADS)))
     memory = read_process_memory()
     np.savez(
         output_path,
-        pooled_scores=np.stack(pooled_scores),
-        first_visit=np.array(first_visit),
-        repeats=np.median(np.array(repeats), axis=0),
-        concurrent_seconds=concurrent_seconds,
-        executable_growth=memory["anonymous_executable_mapped_bytes"] - executable_before,
+        executable_growth=memory["anonymous_executable_mapped_bytes"] - before,
         resident=memory["resident_bytes"],
     )
 
 
-def ratio_with_interval(off: np.ndarray, on: np.ndarray) -> dict[str, float]:
-    """Median off/on ratio over run pairs with a 95 % bootstrap interval."""
-    ratios = off / on
+def ratio_with_interval(variant: np.ndarray, baseline: np.ndarray) -> dict[str, float]:
+    """Median ratio over run pairs with a 95 % bootstrap interval."""
+    ratios = variant / baseline
     random = np.random.default_rng(0)
     medians = np.median(random.choice(ratios, (BOOTSTRAP_RESAMPLES, ratios.size)), axis=1)
     low, high = np.percentile(medians, [2.5, 97.5])
     return {"ratio": round(float(np.median(ratios)), 3), "low": round(float(low), 3), "high": round(float(high), 3)}
 
 
-def summarise(runs: dict[str, list[dict[str, np.ndarray]]]) -> dict[str, object]:
-    def per_run(option: str, value) -> np.ndarray:
-        return np.array([float(value(run)) for run in runs[option]])
+def weights_per_measured_length(clip_weights: dict[str, float]) -> np.ndarray:
+    """Give each real clip length to the nearest measured one, as shares of all clips."""
+    weights = np.zeros(len(PATCH_COUNTS))
+    for patch_count, clip_count in clip_weights.items():
+        weights[int(np.argmin(np.abs(np.array(PATCH_COUNTS) - int(patch_count))))] += clip_count
+    return weights / weights.sum()
 
-    def compare(value) -> dict[str, float]:
-        return ratio_with_interval(per_run("0", value), per_run("1", value))
 
-    short_clips = slice(0, CLIP_LENGTH_COUNT)
-    timings = {
-        "wall_repeat_1_to_16s": compare(lambda run: run["repeats"][short_clips, 0].sum()),
-        "wall_first_visit_1_to_16s": compare(lambda run: run["first_visit"][short_clips, 0].sum()),
-        "cpu_repeat_1_to_16s": compare(lambda run: run["repeats"][short_clips, 1].sum()),
-        "wall_two_at_once_1_to_16s": compare(lambda run: run["concurrent_seconds"]),
+def compare_times(timings: dict[str, np.ndarray], variant: str, weights: np.ndarray | None) -> dict[str, object]:
+    """Ratios to oneDNN on. ``timings`` is runs x lengths x (wall, cpu) seconds."""
+    short = np.array([count in SHORT_PATCH_COUNTS for count in PATCH_COUNTS], dtype=float)
+    mixes = {
+        "1_to_16s": short,
+        "30s": np.array([count == THIRTY_SECONDS_PATCHES for count in PATCH_COUNTS], dtype=float),
+        "60s": np.array([count == SIXTY_SECONDS_PATCHES for count in PATCH_COUNTS], dtype=float),
     }
-    for index, seconds in enumerate(SERVER_CLIP_SECONDS, start=CLIP_LENGTH_COUNT):
-        timings[f"wall_repeat_{seconds:g}s"] = compare(lambda run, i=index: run["repeats"][i, 0])
-        timings[f"cpu_repeat_{seconds:g}s"] = compare(lambda run, i=index: run["repeats"][i, 1])
-    per_length = np.median([off["repeats"][:, 0] / on["repeats"][:, 0] for off, on in zip(runs["0"], runs["1"])], axis=0)
-    on_scores, off_scores = runs["1"][0]["pooled_scores"], runs["0"][0]["pooled_scores"]
-    score_difference = float(np.abs(on_scores - off_scores).max())
-    executable_growth = {option: int(per_run(option, lambda run: run["executable_growth"]).max()) for option in runs}
+    if weights is not None:
+        mixes["real_clip_mix"] = weights
+    comparison: dict[str, object] = {}
+    for column, kind in enumerate(("wall", "cpu")):
+        for name, mix in mixes.items():
+            seconds = {key: timings[key][:, :, column] @ mix for key in (variant, BASELINE_VARIANT)}
+            comparison[f"{kind}_{name}"] = {
+                **ratio_with_interval(seconds[variant], seconds[BASELINE_VARIANT]),
+                "seconds_per_mix": round(float(np.median(seconds[variant])), 4),
+                "baseline_seconds_per_mix": round(float(np.median(seconds[BASELINE_VARIANT])), 4),
+            }
+    return comparison
+
+
+def judge(summary: dict[str, dict]) -> dict[str, bool]:
+    """The gate for oneDNN off. Real clip lengths decide the time limits when they are known."""
+    off = summary["off"]
+    names = [name for name in off["time_ratio_to_on"] if name.endswith("real_clip_mix")] or list(off["time_ratio_to_on"])
+
+    def within_limit(kind: str) -> bool:
+        return all(off["time_ratio_to_on"][name]["high"] <= MAX_TIME_RATIO for name in names if name.startswith(kind))
+
     return {
-        "off_over_on_time": timings,
-        "slowest_single_length_ratio": round(float(per_length.max()), 3),
-        "max_pooled_score_difference": score_difference,
-        "same_top_class": bool((on_scores.argmax(axis=1) == off_scores.argmax(axis=1)).all()),
-        "executable_growth_mib": {option: value / 2**20 for option, value in executable_growth.items()},
-        "resident_mib": {option: round(float(np.median(per_run(option, lambda run: run["resident"]))) / 2**20) for option in runs},
-        "passed": {
-            "memory_flat": executable_growth["0"] < MAX_EXECUTABLE_GROWTH_BYTES,
-            "scores_match": score_difference < MAX_POOLED_SCORE_DIFFERENCE,
-            "wall_time": all(value["high"] <= MAX_TIME_RATIO for name, value in timings.items() if name.startswith("wall")),
-        },
+        "memory_flat": off["executable_growth_bytes"] < MAX_EXECUTABLE_GROWTH_BYTES,
+        "scores_match": off["max_pooled_score_difference"] < MAX_POOLED_SCORE_DIFFERENCE,
+        "wall_time": within_limit("wall"),
+        "cpu_time": within_limit("cpu"),
     }
+
+
+def run_variants(pairs: int, rounds: int, weights: np.ndarray | None) -> dict[str, dict]:
+    variants = list(ONEDNN_VALUE_BY_VARIANT)
+    timing_runs: dict[str, list[dict[str, np.ndarray]]] = {variant: [] for variant in variants}
+    memory_runs: dict[str, dict[str, np.ndarray]] = {}
+    with tempfile.TemporaryDirectory(prefix="yamnet-onednn-") as work_directory:
+
+        def run_child(mode: str, variant: str) -> dict[str, np.ndarray]:
+            output_path = Path(work_directory) / "child.npz"
+            command = [sys.executable, __file__, "--child", mode, variant, str(output_path), "--rounds", str(rounds)]
+            environment = {**os.environ, ONEDNN_OPTION: ONEDNN_VALUE_BY_VARIANT[variant]}
+            completed = subprocess.run(command, env=environment, capture_output=True, text=True)
+            if completed.returncode != 0:
+                raise RuntimeError(f"{mode} run of {variant} failed:\n{completed.stderr[-3000:]}")
+            with np.load(output_path) as arrays:
+                return {name: arrays[name] for name in arrays.files}
+
+        for pair_index in range(pairs):
+            # Rotate and reverse, so no variant keeps one place in the order.
+            order = variants[pair_index % 3 :] + variants[: pair_index % 3]
+            for variant in order if pair_index % 2 == 0 else reversed(order):
+                timing_runs[variant].append(run_child("timing", variant))
+        for variant in variants:
+            memory_runs[variant] = run_child("memory", variant)
+
+    timings = {variant: np.stack([run["timings"] for run in runs]) for variant, runs in timing_runs.items()}
+    baseline = timing_runs[BASELINE_VARIANT][0]
+    summary: dict[str, dict] = {}
+    for variant in variants:
+        scores = timing_runs[variant][0]
+        summary[variant] = {
+            "executable_growth_bytes": int(memory_runs[variant]["executable_growth"]),
+            "resident_bytes": int(memory_runs[variant]["resident"]),
+            "max_pooled_score_difference": float(np.abs(scores["pooled_scores"] - baseline["pooled_scores"]).max()),
+            "max_frame_score_difference": float(np.abs(scores["frame_scores"] - baseline["frame_scores"]).max()),
+            "same_top_class": bool(
+                (scores["pooled_scores"].argmax(axis=1) == baseline["pooled_scores"].argmax(axis=1)).all()
+            ),
+        }
+        if variant != BASELINE_VARIANT:
+            summary[variant]["time_ratio_to_on"] = compare_times(timings, variant, weights)
+    return summary
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pairs", type=int, default=8)
-    parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--child-output", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--pairs", type=int, default=9)
+    parser.add_argument("--rounds", type=int, default=4)
+    parser.add_argument("--clip-weights", type=Path, help="JSON object: patch count -> number of clips")
+    parser.add_argument("--output", type=Path, help="write the result here as JSON")
+    parser.add_argument("--child", nargs=3, metavar=("MODE", "VARIANT", "OUTPUT"), help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.child_output is not None:
-        run_child(args.child_output, args.rounds)
+    if args.child is not None:
+        mode, variant, output_path = args.child
+        if mode == "timing":
+            run_timing_child(variant, Path(output_path), args.rounds)
+        else:
+            run_memory_child(variant, Path(output_path))
         return
 
-    runs: dict[str, list[dict[str, np.ndarray]]] = {"0": [], "1": []}
-    with tempfile.TemporaryDirectory(prefix="yamnet-onednn-") as work_directory:
-        for pair_index in range(args.pairs):
-            for option in ("1", "0") if pair_index % 2 == 0 else ("0", "1"):
-                output_path = Path(work_directory) / f"{pair_index}-{option}.npz"
-                command = [sys.executable, __file__, "--rounds", str(args.rounds), "--child-output", str(output_path)]
-                subprocess.run(command, check=True, env={**os.environ, ONEDNN_OPTION: option}, stderr=subprocess.DEVNULL)
-                with np.load(output_path) as arrays:
-                    runs[option].append({name: arrays[name] for name in arrays.files})
-    summary = summarise(runs)
-    summary["load_average"] = os.getloadavg()
-    print(json.dumps(summary, indent=2))
-    sys.exit(0 if all(summary["passed"].values()) else 1)
+    clip_weights = json.loads(args.clip_weights.read_text(encoding="utf-8")) if args.clip_weights else None
+    weights = weights_per_measured_length(clip_weights) if clip_weights else None
+    load_before = os.getloadavg()
+    summary = run_variants(args.pairs, args.rounds, weights)
+    result = {
+        "pairs": args.pairs,
+        "cpu_count": os.cpu_count(),
+        "load_average_before": load_before,
+        "load_average_after": os.getloadavg(),
+        "variants": summary,
+        "passed": judge(summary),
+    }
+    text = json.dumps(result, indent=2)
+    if args.output:
+        args.output.write_text(text + "\n", encoding="utf-8")
+    print(text)
+    sys.exit(0 if all(result["passed"].values()) else 1)
 
 
 if __name__ == "__main__":
