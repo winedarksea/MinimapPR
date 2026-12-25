@@ -550,6 +550,7 @@ async def _start_combined_runtime_background_tasks(
     await federation.start()
 
     app.state.event_loop_stall_monitor = EventLoopStallMonitor()
+    fusion_node.set_event_loop_stall_monitor(app.state.event_loop_stall_monitor)
     task_handles.event_loop_stall_monitor_task = asyncio.create_task(
         app.state.event_loop_stall_monitor.run_forever()
     )

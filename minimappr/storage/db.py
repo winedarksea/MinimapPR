@@ -18,6 +18,7 @@ import aiosqlite
 from pydantic import ValidationError
 
 from minimappr.storage import node_artifact_queries, node_registry_sync_queries
+from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
 from minimappr.storage.housekeeping_indexes import ensure_housekeeping_indexes
@@ -125,6 +126,7 @@ class Storage(
     SourceTrajectoryStoreMixin,
     TranscriptStoreMixin,
     DetectionEmbeddingStoreMixin,
+    AudioOutageStoreMixin,
 ):
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
@@ -678,6 +680,7 @@ class Storage(
         await self._ensure_transcript_query_indexes()  # speech contract (C3)
         await ensure_detection_foreign_key_indexes(db)
         await ensure_housekeeping_indexes(db)
+        await ensure_audio_outage_tables(db)
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
         await self._migrate_effectors_into_nodes()

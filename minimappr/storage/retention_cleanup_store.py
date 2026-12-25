@@ -19,6 +19,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.detection_owned_files import (
     FileUnlinkOutcome,
     collect_detection_owned_file_paths,
@@ -40,6 +41,14 @@ _OPERATIONAL_TTL_PREDICATES: tuple[tuple[str, str, str], ...] = (
     ("alerts", "alerts", "timestamp_ns <= ?"),
     ("environment", "environment", "timestamp_ns <= ?"),
     ("dropped_tracks", "tracks", "status = 'dropped' AND last_seen_ns <= ?"),
+    # Open outages stay: at most one per node, and it says the node is still gone.
+    (
+        "audio_outages",
+        "audio_outages",
+        "NOT is_open AND server_start_ns <= ?1 AND COALESCE(server_end_ns, server_start_ns) <= ?1",
+    ),
+    # By the end of the day, so a day is not cut short.
+    ("audio_loss_daily", "audio_loss_daily", f"day_start_ns <= ? - {NANOSECONDS_PER_DAY}"),
 )
 # Deleting these rows also deletes files.
 _TABLES_OWNING_FILES = frozenset({"detections", "large_artifacts"})
@@ -240,6 +249,8 @@ class RetentionCleanupStoreMixin(PolicyRetentionPassMixin):
             "alerts": 0,
             "environment": 0,
             "dropped_tracks": 0,
+            "audio_outages": 0,
+            "audio_loss_daily": 0,
             "file_delete_errors": 0,
         }
         operational_ttls = operational_ttls_seconds or {}
