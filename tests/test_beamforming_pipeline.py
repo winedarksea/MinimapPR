@@ -648,7 +648,9 @@ async def test_full_pipeline_localize_beamform_preprocess_classify_chain(tmp_pat
     )
     await fusion.start()
 
-    channels = np.random.default_rng(123).normal(0.0, 0.02, size=(4, 1024)).astype(np.float32)
+    # One sound on every microphone (plus a little noise of their own), or the trigger holds it back.
+    rng = np.random.default_rng(123)
+    channels = (rng.normal(0.0, 0.02, size=1024) + rng.normal(0.0, 0.002, size=(4, 1024))).astype(np.float32)
     request = IngestFrameRequest(
         node=NodeSpec(
             id="pipeline-test-array",

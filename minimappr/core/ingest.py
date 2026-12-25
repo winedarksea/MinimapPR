@@ -36,9 +36,11 @@ from minimappr.core.ingest_relative_trigger import (
 )
 from minimappr.core.ingest_trigger_funnel_counters import (
     IngestTriggerFunnelCounters,
+    TriggerRejectionReason,
     broadband_opened_kind,
     frame_trigger_rejection_reason,
 )
+from minimappr.core.ingest_same_sound_gate import SameSoundTriggerGate
 from minimappr.core.ingest_same_event_gate import IngestTrigger, SameEventTriggerGate, default_same_event_gate
 from minimappr.core.live_ingest_state import FrameIdentity, LiveIngestState
 from minimappr.core.sensor_level_tracker import (
@@ -46,6 +48,7 @@ from minimappr.core.sensor_level_tracker import (
     SensorLevelTracker,
     measure_frame_channel_levels,
 )
+from minimappr.core.wide_array_solve_window import WideArraySolveWindow
 from minimappr.core.node_override_application import sensor_polarity_signs_for_frame
 from minimappr.core.node_registry import NodeRegistry
 from minimappr.core.node_position_estimator import StationaryKdeState, compute_stationary_kde
@@ -118,6 +121,8 @@ class IngestResult:
     detector_family_opening: DetectorFamilyTriggerOpening | None = None
     # Provenance attempt kind of a family solve (None: the broadband trigger).
     attempt_kind: str | None = None
+    # Set on a wide array: the solve window, centred on ``event_time_ns``.
+    wide_array_solve_window: WideArraySolveWindow | None = None
 
 
 class EnvironmentUpdater:
@@ -192,11 +197,14 @@ class IngestProcessor:
         timeline_residual_gate_excludes_cross_node_pairs: bool = True,
         reported_position_fix_policy: ReportedPositionFixPolicy | None = None,
         sensor_level_tracker: SensorLevelTracker | None = None,
+        same_sound_gate: SameSoundTriggerGate | None = None,
     ) -> None:
         self._localization_config = localization_config
         # Per-channel floor + clipping for the solve's participation gate
         # (core/localization_sensor_participation.py); None = not tracked.
         self._sensor_level_tracker = sensor_level_tracker
+        # None: a loud frame triggers whether or not its microphones agree.
+        self._same_sound_gate = same_sound_gate
         # Field Mode W3-attribution: optional noise-floor-relative trigger, OR'd with trigger_rms.
         # Also built for the impulse family alone (plan 2A), which then opens on its
         # short-block sub-decision while the broadband trigger ignores the floor.
@@ -466,6 +474,8 @@ class IngestProcessor:
             self._sensor_level_tracker.forget_sensors(sensor_ids)
         if self._detector_family_dispatcher is not None:
             self._detector_family_dispatcher.forget_node(node_id)
+        if self._same_sound_gate is not None:
+            self._same_sound_gate.forget_node(node_id)
 
     async def process_frame(
         self,
@@ -787,11 +797,8 @@ class IngestProcessor:
             time_quality=frame.time_quality.value,
         )
 
-        # Same relative-trigger math as the sidecar's (parity goldens) but not the
-        # same default: the sidecar's is on, trigger_noise_floor_relative_enabled is
-        # off, so direct ingest admits on absolute trigger_rms only. Kept off: it
-        # raises rain false triggers (1 h replay 20/h -> 73/h steady, +6 at startup).
-        # Other intentional differences: the
+        # Same relative-trigger math as the sidecar's (parity goldens) and the same
+        # defaults. Intentional differences: the
         # floor here follows each 20 ms frame, the sidecar's each upload segment
         # (finer: admits sub-upload chips, costs more rain triggers); floor
         # time constants come from Settings (sidecar: core defaults, equal
@@ -830,15 +837,39 @@ class IngestProcessor:
             short_block_or_enabled=self._short_block_opens_broadband,
         )
         broadband_level_open = frame_energy >= self._localization_config.trigger_rms or relatively_loud
-        triggered = False
-        if (
-            not buffer_uses_receipt_time
-            and broadband_level_open
-            and not self._same_event_gate.is_same_event_as_last(trigger)
-        ):
-            # Don't commit here — the caller decides whether the trigger was
-            # actually accepted (enqueue succeeded). Call ``confirm_trigger()``.
-            triggered = True
+        broadband_kind = (
+            broadband_opened_kind(frame_energy=frame_energy, trigger_rms=self._localization_config.trigger_rms)
+            if broadband_level_open
+            else None
+        )
+        same_sound_rejection: TriggerRejectionReason | None = None
+        wide_array_window: WideArraySolveWindow | None = None
+        if buffer_uses_receipt_time:
+            broadband_kind = None
+        elif self._same_sound_gate is not None:
+            verdict = await self._same_sound_gate.judge_frame(
+                node_id=normalized_node.id,
+                channels=processed,
+                sample_rate_hz=frame.sample_rate_hz,
+                sensor_offsets_m=normalized_node.sensor_offsets_m,
+                level_kind=broadband_kind,
+                trigger=trigger,
+                frame_end_ns=center_time_ns + half_window_ns,
+                is_same_event=self._same_event_gate.is_same_event_as_last,
+            )
+            broadband_kind, same_sound_rejection = None, verdict.rejection
+            if verdict.opened is not None:
+                # On a wide array the frame the call began in may be an earlier one.
+                broadband_kind, trigger = verdict.opened.kind, verdict.opened.trigger
+                wide_array_window = verdict.solve_window
+                center_time_ns = (
+                    trigger.event_time_ns if wide_array_window is None else wide_array_window.center_time_ns
+                )
+        elif self._same_event_gate.is_same_event_as_last(trigger):
+            broadband_kind = None
+        # Don't commit here — the caller decides whether the trigger was
+        # actually accepted (enqueue succeeded). Call ``confirm_trigger()``.
+        triggered = broadband_kind is not None
         response_triggered = triggered
         attempt_kind: str | None = None
         detector_family_opening: DetectorFamilyTriggerOpening | None = None
@@ -861,6 +892,7 @@ class IngestProcessor:
             triggered = True
             attempt_kind = detector_family_opening.attempt_kind
             center_time_ns = detector_family_opening.candidate.event_time_ns
+            wide_array_window = None
             if detector_family_opening.trigger is None:
                 # A cadence fix (plan 2D, exact cadence): holds the broadband
                 # trigger off for its cooldown like the sidecar's dispatch commit,
@@ -876,18 +908,14 @@ class IngestProcessor:
                 response_triggered = True
 
         if triggered:
-            self._trigger_funnel.record_trigger_opened(
-                attempt_kind
-                or broadband_opened_kind(
-                    frame_energy=frame_energy, trigger_rms=self._localization_config.trigger_rms
-                )
-            )
+            self._trigger_funnel.record_trigger_opened(attempt_kind or broadband_kind)
         else:
             self._trigger_funnel.record_trigger_rejected(
                 frame_trigger_rejection_reason(
                     buffer_uses_receipt_time=buffer_uses_receipt_time,
                     broadband_level_open=broadband_level_open,
                     relative_trigger_warming_up=relative_trigger_warming_up,
+                    same_sound_rejection=same_sound_rejection,
                 )
             )
 
@@ -927,6 +955,7 @@ class IngestProcessor:
             trigger=trigger if triggered else None,
             detector_family_opening=detector_family_opening,
             attempt_kind=attempt_kind,
+            wide_array_solve_window=wide_array_window,
         )
 
     def _frame_trigger_levels(

@@ -168,6 +168,8 @@ RUST_FORWARDED_LOCALIZATION_SETTING_KEYS: tuple[str, ...] = (
     "localization_trigger_noise_floor_relative_db",
     "localization_trigger_short_block_excess_enabled",
     "localization_trigger_short_block_seconds",
+    "localization_trigger_median_channel_level_enabled",
+    "localization_trigger_cross_channel_similarity_enabled",
     "localization_solver_floor_relative_db",
     "localization_sensor_registry_stale_seconds",
     "localization_coverage_delivery_margin_seconds",

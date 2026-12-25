@@ -24,6 +24,11 @@ class TriggerRejectionReason(StrEnum):
     BELOW_GATE = "below_gate"
     RELATIVE_TRIGGER_WARM_UP = "relative_trigger_warm_up"
     SAME_EVENT = "same_event"
+    # Loud enough, but the node's microphones did not hear the same sound.
+    DIFFERENT_SOUNDS = "different_sounds"
+    # Loud enough, but at most one of the node's three or more microphones is
+    # alive: a broken node, not rejected noise.
+    FEWER_THAN_TWO_LIVE_MICROPHONES = "fewer_than_two_live_microphones"
     # Python only: the buffer's timeline is server receipt time, which TDOA cannot use.
     RECEIPT_TIME_BUFFER = "receipt_time_buffer"
 
@@ -44,6 +49,7 @@ def frame_trigger_rejection_reason(
     buffer_uses_receipt_time: bool,
     broadband_level_open: bool,
     relative_trigger_warming_up: bool,
+    same_sound_rejection: TriggerRejectionReason | None = None,
 ) -> TriggerRejectionReason:
     """The rejection reason of a frame no trigger opened on, in gate order."""
     if buffer_uses_receipt_time:
@@ -52,6 +58,8 @@ def frame_trigger_rejection_reason(
         if relative_trigger_warming_up:
             return TriggerRejectionReason.RELATIVE_TRIGGER_WARM_UP
         return TriggerRejectionReason.BELOW_GATE
+    if same_sound_rejection is not None:
+        return same_sound_rejection
     return TriggerRejectionReason.SAME_EVENT
 
 

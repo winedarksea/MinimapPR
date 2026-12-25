@@ -159,6 +159,7 @@ def test_faint_call_admission_sweep(monkeypatch, tmp_path: Path):
                     relative_trigger_config=replace(
                         settings.relative_trigger_config(), median_channel_level=candidate.median_channel_level
                     ),
+                    same_sound_check=candidate.same_sound_check,
                 )
             )
     scene = funnel_scene()

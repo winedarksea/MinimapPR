@@ -326,7 +326,7 @@ backends):
 | `localization_impulse_family_enabled` | 2 | sidecar passes (chips 0.75, 2 shots localized + clipped, startup FT 6); Python chips 0.75 but single shot 0 in the review runs and rain scene 180/h vs 60 | off |
 | `localization_sustained_narrowband_family_enabled` | 2 | sidecar howl xnode 1.0 (0.5 in some reruns), rain 0; Python howl 0.75, rain 60 (= baseline) but bearings 74 deg off | off |
 | `localization_continuous_source_cadence_enabled` | 2 | drone gate: no track on either backend; the cadence is not yet gated against bird chorus | off |
-| `trigger_noise_floor_relative_enabled` (Python) | 2 | own bar met (69 % / 73.8 per h), but rain scene 180/h and it regresses `test_single_tetra_overlap_labels_both_birds` | off |
+| `trigger_noise_floor_relative_enabled` (Python) | 2 | own bar met (69 % / 73.8 per h), but rain scene 180/h and it regresses `test_single_tetra_overlap_labels_both_birds` | off (**on** since 2026-12-24 with the same-sound check, see [faint_call_admission_results.md](faint_call_admission_results.md)) |
 | `multi_node_bearing_fusion_enabled` | 2 | km triangle identical with and without (no measurable gain) | off |
 | `live_track_publishing_enabled`, `live_track_provisional_tracks_visible_enabled`, `tracking_aerial_category_enabled`, `tracking_two_point_velocity_initialization_enabled`, `tracking_speed_aware_association_gate_enabled`, `classifier_continuous_clip_enabled` | 3 | drone bar (first track <= 2 s, median update <= 0.75 s, one track at 25 m/s) missed on both backends: sidecar 0 tracks, Python first track 11–42 s on fast_close only | off |
 | `localization_timeline_rate_fit_enabled` | 4 | drift bar met on both languages (section above) | **on** |

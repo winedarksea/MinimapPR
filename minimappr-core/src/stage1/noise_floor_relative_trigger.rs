@@ -97,6 +97,16 @@ fn mean_square(samples: &[f32]) -> f64 {
     samples.iter().map(|sample| f64::from(*sample) * f64::from(*sample)).sum::<f64>() / samples.len() as f64
 }
 
+/// The lower middle of per-channel levels (2 channels: the weaker; 4: the
+/// second weakest), so one channel's transient cannot move it. 0 when empty.
+pub fn median_channel_level(mut channel_levels: Vec<f64>) -> f64 {
+    if channel_levels.is_empty() {
+        return 0.0;
+    }
+    let lower_middle = (channel_levels.len() - 1) / 2;
+    *channel_levels.select_nth_unstable_by(lower_middle, f64::total_cmp).1
+}
+
 /// Largest RMS over any channel's non-overlapping `block_seconds` blocks.
 /// Blocks start at sample 0; a remainder is covered by one extra block ending
 /// at the last sample, so every block has full length (equal noise variance).

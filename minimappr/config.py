@@ -1651,7 +1651,7 @@ class Settings:
     localization_collinear_mirror_max_aspect_ratio: float = 0.2
     # Ingest: also trigger when a frame stands this far above the node's own tracked floor
     # (OR with the absolute trigger_rms gate), so faint distant birds open windows.
-    trigger_noise_floor_relative_enabled: bool = False
+    trigger_noise_floor_relative_enabled: bool = True
     trigger_noise_floor_relative_snr_db: float = overhaul_defaults.DEFAULT_NOISE_FLOOR_RELATIVE_TRIGGER_SNR_DB
     # Floor tracker: slow rise (a call barely lifts it) ...
     trigger_noise_floor_rise_seconds: float = 20.0
@@ -1670,9 +1670,13 @@ class Settings:
     # trigger_rms gate keeps the strongest channel. Rain replay: 73/h -> 20/h
     # (docs/faint_call_admission_results.md). Also moves the floor the impulse family's
     # short-block test is judged against whenever that family is on, even with the relative
-    # trigger off. Python direct ingest only, read at startup (restart required); the Rust
-    # sidecar's relative trigger ignores this key and keeps the strongest channel.
-    trigger_noise_floor_median_channel_level_enabled: bool = False
+    # trigger off. Python direct ingest only, read at startup (restart required); the
+    # sidecar's key is localization_trigger_median_channel_level_enabled.
+    trigger_noise_floor_median_channel_level_enabled: bool = True
+    # A frame loud enough to trigger must also be the same sound on the node's microphones
+    # (core/cross_channel_similarity.py), so self-noise and rain clicks open no solve. Applies
+    # to the absolute and the relative trigger; nodes with one or two microphones are not checked.
+    trigger_cross_channel_similarity_enabled: bool = True
     # Relative trigger also judges each frame's loudest short block (OR), so a call
     # shorter than a frame is not diluted by the frame's quiet remainder.
     trigger_short_block_excess_enabled: bool = False
@@ -2060,6 +2064,10 @@ class Settings:
     localization_trigger_noise_floor_relative_db: float = overhaul_defaults.DEFAULT_NOISE_FLOOR_RELATIVE_TRIGGER_SNR_DB
     localization_trigger_short_block_excess_enabled: bool = False
     localization_trigger_short_block_seconds: float = overhaul_defaults.DEFAULT_TRIGGER_SHORT_BLOCK_SECONDS
+    # Sidecar twins of trigger_noise_floor_median_channel_level_enabled and
+    # trigger_cross_channel_similarity_enabled.
+    localization_trigger_median_channel_level_enabled: bool = True
+    localization_trigger_cross_channel_similarity_enabled: bool = True
     localization_solver_floor_relative_db: float = overhaul_defaults.DEFAULT_LOCALIZATION_SOLVER_FLOOR_RELATIVE_DB
     localization_sensor_registry_stale_seconds: float = (
         overhaul_defaults.DEFAULT_LOCALIZATION_SENSOR_REGISTRY_STALE_SECONDS
@@ -3751,7 +3759,7 @@ class Settings:
             localization_collinear_mirror_max_aspect_ratio=_env_float(
                 "MINIMAPPR_LOCALIZATION_COLLINEAR_MIRROR_MAX_ASPECT_RATIO", 0.2
             ),
-            trigger_noise_floor_relative_enabled=_env_bool("MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED", False),
+            trigger_noise_floor_relative_enabled=_env_bool("MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED", True),
             trigger_noise_floor_relative_snr_db=_env_float(
                 "MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_SNR_DB",
                 overhaul_defaults.DEFAULT_NOISE_FLOOR_RELATIVE_TRIGGER_SNR_DB,
@@ -3764,7 +3772,10 @@ class Settings:
                 "MINIMAPPR_TRIGGER_NOISE_FLOOR_FLUCTUATION_MULTIPLIER", 1.5
             ),
             trigger_noise_floor_median_channel_level_enabled=_env_bool(
-                "MINIMAPPR_TRIGGER_NOISE_FLOOR_MEDIAN_CHANNEL_LEVEL_ENABLED", False
+                "MINIMAPPR_TRIGGER_NOISE_FLOOR_MEDIAN_CHANNEL_LEVEL_ENABLED", True
+            ),
+            trigger_cross_channel_similarity_enabled=_env_bool(
+                "MINIMAPPR_TRIGGER_CROSS_CHANNEL_SIMILARITY_ENABLED", True
             ),
             trigger_short_block_excess_enabled=_env_bool("MINIMAPPR_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED", False),
             trigger_short_block_seconds=_env_float(
@@ -4119,6 +4130,12 @@ class Settings:
             localization_trigger_short_block_seconds=_env_float(
                 "MINIMAPPR_LOCALIZATION_TRIGGER_SHORT_BLOCK_SECONDS",
                 overhaul_defaults.DEFAULT_TRIGGER_SHORT_BLOCK_SECONDS,
+            ),
+            localization_trigger_median_channel_level_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_TRIGGER_MEDIAN_CHANNEL_LEVEL_ENABLED", True
+            ),
+            localization_trigger_cross_channel_similarity_enabled=_env_bool(
+                "MINIMAPPR_LOCALIZATION_TRIGGER_CROSS_CHANNEL_SIMILARITY_ENABLED", True
             ),
             localization_solver_floor_relative_db=_env_float(
                 "MINIMAPPR_LOCALIZATION_SOLVER_FLOOR_RELATIVE_DB",

@@ -218,8 +218,9 @@ async def test_fusion_node_ingest_and_status(tmp_path: Path) -> None:
         metadata={},
     )
 
+    # One sound on every microphone (plus a little noise of their own), or the trigger holds it back.
     rng = np.random.default_rng(11)
-    channels_first = rng.normal(0.0, 0.2, size=(4, 1024)).astype(np.float32)
+    channels_first = (rng.normal(0.0, 0.2, size=1024) + rng.normal(0.0, 0.02, size=(4, 1024))).astype(np.float32)
 
     request = IngestFrameRequest(
         node=node,

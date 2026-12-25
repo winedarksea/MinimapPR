@@ -142,6 +142,14 @@ def _node_spec() -> NodeSpec:
     )
 
 
+def _with_shared_sound(channels: np.ndarray) -> np.ndarray:
+    """Most tests send a constant level, whose sign picks the stub label. A
+    constant is no sound: the same-sound trigger check needs a varying one that
+    every microphone hears."""
+    shared_sound = 0.02 * np.random.default_rng(3).standard_normal(channels.shape[1])
+    return (channels + shared_sound).astype(np.float32)
+
+
 async def _ingest(fusion: FusionNode, *, start_time_ns: int, channels: np.ndarray) -> None:
     response = await fusion.ingest(
         IngestFrameRequest(
@@ -151,7 +159,7 @@ async def _ingest(fusion: FusionNode, *, start_time_ns: int, channels: np.ndarra
                 "sample_rate_hz": 16000,
                 "channels": int(channels.shape[0]),
                 "encoding": "pcm16le",
-                "samples_b64": encode_pcm16le_b64(channels),
+                "samples_b64": encode_pcm16le_b64(_with_shared_sound(channels)),
                 "sequence": int(start_time_ns % 1000),
             },
         )

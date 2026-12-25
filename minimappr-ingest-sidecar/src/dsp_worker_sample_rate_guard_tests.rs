@@ -72,8 +72,13 @@ async fn cluster_frame_manifest(
         (u64::from(sample_rate_hz) * FRAME_DURATION_NS / 1_000_000_000) as usize;
     let start_time_ns = STREAM_START_NS + frame_index as u64 * FRAME_DURATION_NS;
     let start_sample_index = (frame_index * samples_per_frame) as u64;
+    // One sound on every microphone plus a little noise of their own: a trigger needs them to agree.
+    let sound = noise(samples_per_frame, (frame_index * 8) as u32 + 1);
     let channels: Vec<Vec<f32>> = (0..channel_count)
-        .map(|channel| noise(samples_per_frame, (frame_index * 8 + channel + 1) as u32))
+        .map(|channel| {
+            let own_noise = noise(samples_per_frame, (frame_index * 8 + channel + 2) as u32);
+            sound.iter().zip(own_noise).map(|(shared, own)| 0.9 * shared + 0.1 * own).collect()
+        })
         .collect();
     let payload = serde_json::json!({
         "node": {"id": node_id},

@@ -298,3 +298,45 @@ async fn long_baseline_event_solve_reads_the_cross_node_span_and_recovers_its_la
         &[&near, &far],
     );
 }
+
+/// Quiet ambience, then `loud_frames` of the same independent noise far over
+/// the floor: loud on every microphone, but no shared sound.
+async fn loud_independent_noise_session(similarity_enabled: bool) -> Vec<DspManifest> {
+    let mut config = quiet_site_config(true);
+    config
+        .localization_solve
+        .localization_trigger_cross_channel_similarity_enabled = similarity_enabled;
+    let node = FixtureNode::tetra("tetra-quiet", [0.0, 0.0, 1.5]);
+    let mut harness = RaceHarness::new(config).await;
+    for frame_index in 0..QUIET_FRAMES + CALL_FRAMES {
+        let mut channels = ambience(frame_index, node.channel_count());
+        if frame_index >= QUIET_FRAMES {
+            channels.iter_mut().flatten().for_each(|sample| *sample *= FAINT_CALL_RMS / QUIET_SITE_NOISE_RMS);
+        }
+        harness.advance_clock_ms(FIXTURE_FRAME_DURATION_NS / 1_000_000);
+        let manifest = fixture_frame_manifest_from_channels(
+            harness.storage_root(),
+            &node,
+            frame_index,
+            &channels,
+            &FixtureClusterGeometry::AutomaticGps,
+        )
+        .await;
+        harness.deliver_manifest(manifest).await;
+    }
+    drain_published_manifests(&mut harness.events)
+}
+
+#[tokio::test]
+async fn loud_noise_that_differs_on_every_microphone_opens_no_solve_and_a_faint_call_still_does() {
+    assert!(!event_attempt_kinds(&loud_independent_noise_session(false).await).is_empty());
+    assert_eq!(event_attempt_kinds(&loud_independent_noise_session(true).await), vec![]);
+
+    let mut config = quiet_site_config(true);
+    config
+        .localization_solve
+        .localization_trigger_cross_channel_similarity_enabled = true;
+    let (during_ambience, during_call) = quiet_site_session(config, 0).await;
+    assert_eq!(event_attempt_kinds(&during_ambience), vec![]);
+    assert!(!event_attempt_kinds(&during_call).is_empty());
+}

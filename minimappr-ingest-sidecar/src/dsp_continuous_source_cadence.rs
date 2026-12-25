@@ -75,7 +75,7 @@ pub(crate) fn continuous_source_trigger_open_evidence(
     absolute_rms_gate: f32,
     evidence: &LocalizationTriggerEvidence<'_>,
 ) -> bool {
-    if evidence.node_frame_relatively_loud || absolute_rms_gate <= 0.0 {
+    if evidence.frame.node_frame.relatively_loud || absolute_rms_gate <= 0.0 {
         return true;
     }
     evidence

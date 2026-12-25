@@ -37,7 +37,7 @@ fn settled_trigger() -> LocalizationEventTrigger {
         let quiet = frame_with_onset(frame, FRAME_SAMPLES, 0.0);
         assert!(
             !trigger
-                .observe_node_frame(NODE, &quiet, SAMPLE_RATE_HZ)
+                .observe_node_frame(NODE, &quiet, SAMPLE_RATE_HZ, 0.0)
                 .relatively_loud
         );
     }
@@ -53,6 +53,7 @@ fn onset_late_in_the_trigger_frame_is_located_to_a_block() {
         NODE,
         &frame_with_onset(9_001, onset_sample, 3.0e-3),
         SAMPLE_RATE_HZ,
+        0.0,
     );
     assert!(node_frame.relatively_loud);
     let onset_seconds = node_frame.onset_offset_seconds.unwrap();
@@ -61,6 +62,84 @@ fn onset_late_in_the_trigger_frame_is_located_to_a_block() {
         (onset_seconds - true_onset_seconds).abs() <= ONSET_SCAN_BLOCK_SECONDS,
         "{onset_seconds}"
     );
+}
+
+/// Ambient noise, and a 12 ms tone at each microphone's arrival (and level).
+fn tone_crossing_the_array(arrivals: [usize; 4], tone_rms: [f32; 4]) -> Vec<Vec<f32>> {
+    const TONE_SAMPLES: usize = 576;
+    let mut channels = frame_with_onset(9_002, FRAME_SAMPLES, 0.0);
+    for ((channel, arrival), rms) in channels.iter_mut().zip(arrivals).zip(tone_rms) {
+        let tone = frame_with_onset(0, 0, rms).swap_remove(0);
+        channel[arrival..arrival + TONE_SAMPLES].copy_from_slice(&tone[..TONE_SAMPLES]);
+    }
+    channels
+}
+
+fn wide_array_onset_samples(channels: &[Vec<f32>], array_crossing_seconds: f64) -> f64 {
+    let level_rms = 4.0 * f64::from(NOISE_RMS);
+    event_onset_offset_seconds(channels, SAMPLE_RATE_HZ, level_rms, NodeLevelChannel::Median, array_crossing_seconds)
+        .unwrap()
+        * f64::from(SAMPLE_RATE_HZ)
+}
+
+/// 6 m between the microphones.
+const WIDE_CROSSING_SECONDS: f64 = 0.02;
+
+#[test]
+fn the_onset_on_a_wide_array_is_no_later_than_the_first_microphones_arrival() {
+    // The first microphone reached is the quietest or the loudest. In the third
+    // case no moment is loud on three of them; in the last the others hear it
+    // only after the whole crossing time, just before a block ends.
+    let every_arrivals = [
+        [1_000, 1_696, 1_749, 1_811],
+        [1_811, 1_000, 1_749, 1_696],
+        [1_000, 1_300, 1_960, 1_610],
+        [1_198, 2_158, 2_158, 2_158],
+    ];
+    for arrivals in every_arrivals {
+        let first_arrival = arrivals.into_iter().min().unwrap() as f64;
+        for tone_rms in [[3.0e-3; 4], [1.0e-3, 3.0e-3, 3.0e-3, 3.0e-3], [3.0e-2, 3.0e-3, 3.0e-3, 3.0e-3]] {
+            let onset = wide_array_onset_samples(&tone_crossing_the_array(arrivals, tone_rms), WIDE_CROSSING_SECONDS);
+            // The crossing time and two blocks before it at the earliest.
+            assert!((first_arrival - 960.0 - 480.0..=first_arrival).contains(&onset), "{arrivals:?} {tone_rms:?}: {onset}");
+        }
+    }
+}
+
+#[test]
+fn an_arrival_in_the_frame_before_puts_the_onset_before_this_frame() {
+    let arrivals_after_the_first = [0, 10, 50];
+    let mut channels = tone_crossing_the_array([2_000; 4], [3.0e-3; 4]);
+    let quiet = frame_with_onset(9_003, FRAME_SAMPLES, 0.0);
+    channels[0].clone_from(&quiet[0]);
+    for (channel, arrival) in channels[1..].iter_mut().zip(arrivals_after_the_first) {
+        channel.rotate_left(2_000 - arrival);
+    }
+    // The first microphone heard it 14.5 ms (696 samples) before the frame.
+    assert!(wide_array_onset_samples(&channels, WIDE_CROSSING_SECONDS) <= -696.0);
+}
+
+#[test]
+fn a_click_on_one_microphone_before_the_call_does_not_take_its_onset() {
+    let call = |arrivals: [usize; 4]| tone_crossing_the_array(arrivals, [3.0e-3; 4]);
+    let with_click = |mut channels: Vec<Vec<f32>>, click_sample: usize| {
+        channels[3][click_sample..click_sample + 240].copy_from_slice(&frame_with_onset(0, 0, 0.1)[0][..240]);
+        channels
+    };
+    // A small array: 10 ms before the call.
+    let small = call([3_000, 3_002, 3_003, 3_001]);
+    assert_eq!(
+        wide_array_onset_samples(&with_click(small.clone(), 2_520), 0.0),
+        wide_array_onset_samples(&small, 0.0)
+    );
+    let wide = call([3_000, 3_696, 3_749, 3_811]);
+    let without_click = wide_array_onset_samples(&wide, WIDE_CROSSING_SECONDS);
+    // Longer before the call than a sound needs to cross the array.
+    assert_eq!(wide_array_onset_samples(&with_click(wide.clone(), 1_440), WIDE_CROSSING_SECONDS), without_click);
+    // Within that time the click could be the call's own arrival: the window
+    // may start earlier, by less than the crossing time it is longer.
+    let onset = wide_array_onset_samples(&with_click(wide, 2_640), WIDE_CROSSING_SECONDS);
+    assert!((without_click - 960.0..=without_click).contains(&onset), "{onset} against {without_click}");
 }
 
 #[test]
@@ -72,6 +151,7 @@ fn triggered_window_starts_at_the_onset_instead_of_ending_at_the_frame() {
         onset_offset_seconds: Some(0.0915),
         impulse_onset_offset_seconds: None,
         frame_seconds: 0.1,
+        array_crossing_seconds: 0.0,
         relative_trigger_warming_up: false,
     };
     let center = event_window_center_time_ns(
@@ -104,6 +184,7 @@ fn triggered_window_starts_at_the_onset_instead_of_ending_at_the_frame() {
             onset_offset_seconds: None,
             impulse_onset_offset_seconds: None,
             frame_seconds: 0.1,
+            array_crossing_seconds: 0.0,
             relative_trigger_warming_up: false,
         },
         frame_end_ns,

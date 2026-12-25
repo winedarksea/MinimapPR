@@ -16,10 +16,14 @@ not opens an impulse trigger under the family's own cooldown; the broadband
 trigger wins a frame where both open (the sidecar's precedence). Startup and
 steady counts include both sources; ``startup_impulse_false_triggers`` /
 ``steady_impulse_false_triggers`` break out the family's share.
+
+With ``same_sound_check`` the live ``SameSoundTriggerGate`` judges every
+broadband trigger, as ingest does.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 
@@ -33,7 +37,10 @@ from minimappr.core.ingest_relative_trigger import (
     broadband_relatively_loud,
     peak_short_block_rms,
 )
+from minimappr.core.ingest_same_sound_gate import SameSoundTriggerGate
+from minimappr.core.ingest_trigger_funnel_counters import broadband_opened_kind
 from minimappr.sim.synthetic_noise_backgrounds import DEFAULT_SAMPLE_RATE_HZ, Background, render_background
+from minimappr.spatial_audio.geometry import SIRITH_MIC_POSITIONS_M
 from minimappr.utils.audio import trigger_rms
 
 PCM16_FULL_SCALE = 32768.0
@@ -91,6 +98,8 @@ def replay_python_trigger_on_noise(
     relative_trigger_config: RelativeTriggerConfig | None = None,
     short_block_seconds: float | None = None,
     impulse_family: ImpulseFamilyParameters | None = None,
+    same_sound_check: bool = False,
+    sensor_offsets_m: np.ndarray = SIRITH_MIC_POSITIONS_M,
 ) -> TriggerNoiseReplayResult:
     """The ``IngestProcessor`` decision per frame: absolute gate OR the
     relative trigger, then a plain cooldown (one node, so the geometry-aware
@@ -118,6 +127,10 @@ def replay_python_trigger_on_noise(
     startup = steady = startup_impulse = steady_impulse = 0
     frame_index = 0
     decision_seconds = 0.0
+    same_sound_gate = SameSoundTriggerGate() if same_sound_check else None
+    if same_sound_gate is not None and len(sensor_offsets_m) != channel_count:
+        raise ValueError(f"{len(sensor_offsets_m)} sensor offsets for {channel_count} channels")
+    event_loop = asyncio.new_event_loop()
     for _ in range(int(np.ceil(replay_seconds / NOISE_REPLAY_CHUNK_SECONDS))):
         chunk = pcm16_received(render_background(background, channel_count, chunk_samples, rng, sample_rate_hz=sample_rate_hz))
         for local_frame in range(frames_per_chunk):
@@ -136,10 +149,31 @@ def replay_python_trigger_on_noise(
             frame_start_seconds = frame_index * frame_seconds
             frame_end_seconds = frame_start_seconds + frame_seconds
             in_startup = frame_start_seconds < NOISE_REPLAY_STARTUP_SECONDS
-            if (frame_energy >= settings.trigger_rms or relatively_loud) and (
-                frame_start_seconds - last_trigger_seconds >= settings.trigger_cooldown_seconds
-            ):
-                last_trigger_seconds = frame_start_seconds
+            trigger_seconds = frame_start_seconds
+            in_cooldown = trigger_seconds - last_trigger_seconds < settings.trigger_cooldown_seconds
+            broadband_opens = frame_energy >= settings.trigger_rms or relatively_loud
+            if same_sound_gate is not None:
+                verdict = event_loop.run_until_complete(
+                    same_sound_gate.judge_frame(
+                        node_id="noise",
+                        channels=frame,
+                        sample_rate_hz=sample_rate_hz,
+                        sensor_offsets_m=sensor_offsets_m,
+                        level_kind=(
+                            broadband_opened_kind(frame_energy=frame_energy, trigger_rms=settings.trigger_rms)
+                            if broadband_opens
+                            else None
+                        ),
+                        trigger=frame_start_seconds,
+                        frame_end_ns=round(frame_end_seconds * 1e9),
+                        is_same_event=lambda seconds: seconds - last_trigger_seconds < settings.trigger_cooldown_seconds,
+                    )
+                )
+                broadband_opens = verdict.opened is not None
+                if verdict.opened is not None:
+                    trigger_seconds, in_cooldown = verdict.opened.trigger, False
+            if broadband_opens and not in_cooldown:
+                last_trigger_seconds = trigger_seconds
                 if in_startup:
                     startup += 1
                 else:
@@ -157,6 +191,8 @@ def replay_python_trigger_on_noise(
                     steady += 1
                     steady_impulse += 1
             frame_index += 1
+    event_loop.run_until_complete(event_loop.shutdown_default_executor())
+    event_loop.close()
     return TriggerNoiseReplayResult(
         candidate=candidate,
         background=background.name,

@@ -50,8 +50,7 @@ fn impulse_config(enabled: bool) -> DspWorkerConfig {
 fn evidence_for<'frame>(windows: &'frame [Vec<f32>], layout: &'frame SolveSensorLayout) -> LocalizationTriggerEvidence<'frame> {
     LocalizationTriggerEvidence {
         windows,
-        node_frame_relatively_loud: false,
-        node_frame_relative_trigger_warming_up: false,
+        frame: TriggerFrame::default(),
         layout,
         sound_speed_mps: SOUND_SPEED_MPS,
     }
@@ -141,6 +140,7 @@ async fn family_sequences_match_the_python_reference() {
                     onset_offset_seconds: None,
                     impulse_onset_offset_seconds: onset_offset_seconds,
                     frame_seconds,
+                    array_crossing_seconds: 0.0,
                     relative_trigger_warming_up: false,
                 },
                 frame_end_ns,
@@ -201,7 +201,7 @@ async fn settled_worker(config: DspWorkerConfig) -> (DspWorker, tempfile::TempDi
     for frame in 0..250 {
         worker
             .localization_trigger
-            .observe_node_frame(NODE, &quiet_frame(frame), FIXTURE_SAMPLE_RATE_HZ);
+            .observe_node_frame(NODE, &quiet_frame(frame), FIXTURE_SAMPLE_RATE_HZ, 0.0);
     }
     (worker, storage)
 }
@@ -214,7 +214,7 @@ async fn a_chip_the_frame_dilutes_opens_an_impulse_at_its_onset() {
     let frame = chip_frame(9_001, 160);
     let node_frame = worker
         .localization_trigger
-        .observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ);
+        .observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ, 0.0);
     // The 20 ms frame mean dilutes the chip below the frame bar.
     assert!(!node_frame.relatively_loud);
     // The block onset places impulse windows only; broadband keeps none.
@@ -240,7 +240,7 @@ async fn the_family_cooldown_holds_a_second_chip_and_releases_after_it() {
     worker.commit_localization_trigger(&family_key, first_ns, NODE);
     let opening_at = |worker: &mut DspWorker, audio_end_ns: u128, seed: u32| {
         let frame = chip_frame(seed, 80);
-        worker.localization_trigger.observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ);
+        worker.localization_trigger.observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ, 0.0);
         worker.impulse_family_trigger_opening(&gate_key, audio_end_ns, evidence_for(&frame, &layout))
     };
     // 0.1 s later: inside the 0.2 s built-in cooldown.
@@ -257,12 +257,12 @@ async fn a_loud_frame_belongs_to_the_broadband_trigger_and_a_disabled_family_kee
     let layout = tetra_nodes_layout(&[(NODE, [0.0, 0.0, 0.0])]);
     let gate_key = dispatch_gate_key("buffer", FIXTURE_SAMPLE_RATE_HZ);
     let loud: Vec<Vec<f32>> = (0..4).map(|channel| white_noise(77 + channel, FRAME_SAMPLES, QUIET_NOISE_RMS * 10.0)).collect();
-    worker.localization_trigger.observe_node_frame(NODE, &loud, FIXTURE_SAMPLE_RATE_HZ);
+    worker.localization_trigger.observe_node_frame(NODE, &loud, FIXTURE_SAMPLE_RATE_HZ, 0.0);
     assert_eq!(worker.impulse_family_trigger_opening(&gate_key, 1, evidence_for(&loud, &layout)), None);
 
     let (mut disabled, _storage) = settled_worker(impulse_config(false)).await;
     let frame = chip_frame(9_001, 160);
-    let node_frame = disabled.localization_trigger.observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ);
+    let node_frame = disabled.localization_trigger.observe_node_frame(NODE, &frame, FIXTURE_SAMPLE_RATE_HZ, 0.0);
     assert_eq!(node_frame.onset_offset_seconds, None);
     assert_eq!(node_frame.impulse_onset_offset_seconds, None);
     assert_eq!(disabled.localization_trigger.take_impulse_frame_evidence(NODE), None);
@@ -276,6 +276,7 @@ fn onset_centred_places_the_tight_window_on_the_onset_and_broadband_is_unchanged
         onset_offset_seconds: Some(0.005),
         impulse_onset_offset_seconds: Some(0.005),
         frame_seconds: 0.02,
+        array_crossing_seconds: 0.0,
         relative_trigger_warming_up: false,
     };
     let frame_end_ns: i128 = 10_000_000_000;
@@ -337,6 +338,7 @@ fn an_impulse_block_onset_does_not_move_an_absolute_or_cadence_window() {
         onset_offset_seconds: None,
         impulse_onset_offset_seconds: Some(0.005),
         frame_seconds: 0.02,
+        array_crossing_seconds: 0.0,
         relative_trigger_warming_up: false,
     };
     let frame_end_ns: i128 = 10_000_000_000;

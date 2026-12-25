@@ -72,9 +72,17 @@ def modelled_relative_trigger_parameters(backend: IngestBackend, settings: Setti
             python_config,
             enabled=bool(settings.localization_trigger_noise_floor_relative_enabled),
             snr_db=float(settings.localization_trigger_noise_floor_relative_db),
+            median_channel_level=bool(settings.localization_trigger_median_channel_level_enabled),
         )
         return sidecar_config, float(settings.localization_trigger_short_block_seconds)
     return python_config, float(settings.trigger_short_block_seconds)
+
+
+def modelled_same_sound_check(backend: IngestBackend, settings: Settings) -> bool:
+    """Whether the backend also requires the microphones to agree before it triggers."""
+    if backend is IngestBackend.RUST_SIDECAR:
+        return bool(settings.localization_trigger_cross_channel_similarity_enabled)
+    return bool(settings.trigger_cross_channel_similarity_enabled)
 
 
 def modelled_impulse_family(settings: Settings, short_block_seconds: float) -> ImpulseFamilyParameters | None:
@@ -95,6 +103,7 @@ def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, re
         "offline_impulse_family_modelled": impulse_family is not None,
         "offline_relative_trigger_snr_db_modelled": relative_trigger_config.snr_db,
         "offline_short_block_seconds_modelled": short_block_seconds,
+        "offline_same_sound_check_modelled": modelled_same_sound_check(backend, settings),
     }
     for background in (QUIET_BACKGROUND, RAIN_BACKGROUND):
         replay = replay_python_trigger_on_noise(
@@ -107,6 +116,7 @@ def offline_trigger_noise_metrics(backend: IngestBackend, settings: Settings, re
             relative_trigger_config=relative_trigger_config,
             short_block_seconds=short_block_seconds,
             impulse_family=impulse_family,
+            same_sound_check=modelled_same_sound_check(backend, settings),
         )
         metrics[f"offline_{background.name}_steady_false_triggers_per_hour"] = replay.steady_false_triggers_per_hour
         metrics[f"offline_{background.name}_steady_broadband_false_triggers_per_hour"] = (

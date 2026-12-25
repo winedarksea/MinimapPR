@@ -276,6 +276,8 @@ def build_pipeline_graph(
                             suffix=" s blocks",
                         )
                     )
+            if settings.trigger_cross_channel_similarity_enabled:
+                gate_params.append(_param("Same sound on every mic", "required", "trigger_cross_channel_similarity_enabled"))
             # --- end Field Mode W3-attribution ---
             if omni_min_rms is not None:
                 gate_params.append(_param("Omni min RMS", float(omni_min_rms)))
@@ -839,6 +841,8 @@ _LOCALIZATION_OVERHAUL_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
     ("Sidecar trigger over floor", "localization_trigger_noise_floor_relative_db", " dB"),
     ("Sidecar short-block excess", "localization_trigger_short_block_excess_enabled", ""),
     ("Sidecar short block", "localization_trigger_short_block_seconds", " s"),
+    ("Sidecar relative level from median channel", "localization_trigger_median_channel_level_enabled", ""),
+    ("Sidecar same sound on every mic", "localization_trigger_cross_channel_similarity_enabled", ""),
 )
 # Compact-array near-field collapse guard (core/far_field_model_selection.py).
 _COMPACT_ARRAY_COLLAPSE_GUARD_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (

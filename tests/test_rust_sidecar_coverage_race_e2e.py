@@ -91,10 +91,12 @@ def _cadence_localizations(payloads: list[dict]) -> list[dict]:
 
 def _replay_with_node_b_one_frame_late(coverage_wait_enabled: bool, tmp_path: Path) -> tuple[list[dict], dict]:
     rng = np.random.default_rng(SIGNAL_SEED)
+    # One sound on every microphone plus a little noise of their own: a trigger needs them to agree.
+    sound = rng.standard_normal(FRAME_COUNT * FRAME_SAMPLES)
     channels_by_node = {
-        node_id: (SIGNAL_AMPLITUDE * rng.standard_normal((TETRA_CHANNEL_COUNT, FRAME_COUNT * FRAME_SAMPLES))).astype(
-            np.float32
-        )
+        node_id: (
+            SIGNAL_AMPLITUDE * (sound + 0.1 * rng.standard_normal((TETRA_CHANNEL_COUNT, FRAME_COUNT * FRAME_SAMPLES)))
+        ).astype(np.float32)
         for node_id in NODE_IDS
     }
     start_time_ns = time.time_ns()

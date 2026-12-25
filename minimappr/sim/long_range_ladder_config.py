@@ -8,7 +8,7 @@ Where the criteria numbers come from (``docs/faint_call_admission_results.md``,
 - 69 %: direct ingest with ``trigger_noise_floor_relative_enabled``, quiet
   site, calls admitted (``direct_relative`` / quiet, admitted column);
 - 77/h: offline 20-minute replay of the trigger decision on the rain
-  background (steady false triggers per hour, ``sidecar_default`` and
+  background (steady false triggers per hour, ``sidecar_relative`` and
   ``direct_relative``);
 - chips 6/8: sidecar with short-block excess, quiet site, 12 ms chips admitted;
 - 6 startup false triggers in 30 s: the same offline replay's first 30 s in

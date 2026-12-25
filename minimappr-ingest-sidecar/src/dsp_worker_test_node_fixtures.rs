@@ -44,6 +44,8 @@ pub(super) struct FixtureNode {
     pub(super) array_kind: FixtureArrayKind,
     pub(super) site_position_m: [f64; 3],
     pub(super) yaw_deg: f64,
+    /// Tetra only: enlarges the Sirith array.
+    array_scale: f32,
 }
 
 impl FixtureNode {
@@ -58,6 +60,15 @@ impl FixtureNode {
 
     pub(super) fn tetra(node_id: &str, site_position_m: [f64; 3]) -> Self {
         Self::new(node_id, FixtureArrayKind::SirithTetra, site_position_m, 0.0)
+    }
+
+    /// The Sirith tetra enlarged to `edge_m` between microphones.
+    pub(super) fn wide_tetra(node_id: &str, site_position_m: [f64; 3], edge_m: f32) -> Self {
+        const SIRITH_TETRA_EDGE_M: f32 = 0.05;
+        Self {
+            array_scale: edge_m / SIRITH_TETRA_EDGE_M,
+            ..Self::tetra(node_id, site_position_m)
+        }
     }
 
     pub(super) fn point(node_id: &str, site_position_m: [f64; 3]) -> Self {
@@ -75,13 +86,17 @@ impl FixtureNode {
             array_kind,
             site_position_m,
             yaw_deg,
+            array_scale: 1.0,
         }
     }
 
     pub(super) fn body_offsets_m(&self) -> Vec<[f32; 3]> {
         match self.array_kind {
             FixtureArrayKind::SirithPlanar => SIRITH_PLANAR_MIC_OFFSETS_M.to_vec(),
-            FixtureArrayKind::SirithTetra => SIRITH_MIC_POSITIONS_M.to_vec(),
+            FixtureArrayKind::SirithTetra => SIRITH_MIC_POSITIONS_M
+                .iter()
+                .map(|position| position.map(|axis| axis * self.array_scale))
+                .collect(),
             FixtureArrayKind::Point => vec![[0.0, 0.0, 0.0]],
         }
     }
@@ -341,9 +356,24 @@ async fn fixture_manifest_with_channels(
     channels: Vec<Vec<f32>>,
     geometry: &FixtureClusterGeometry,
 ) -> DspManifest {
+    let frame_duration_ns = FIXTURE_FRAME_DURATION_NS;
+    fixture_manifest_of_duration(storage_root, node, frame_index, frame_duration_ns, sample_rate_hz, channels, geometry)
+        .await
+}
+
+/// Frame `frame_index` of a stream of `frame_duration_ns` uploads.
+pub(super) async fn fixture_manifest_of_duration(
+    storage_root: &std::path::Path,
+    node: &FixtureNode,
+    frame_index: usize,
+    frame_duration_ns: u64,
+    sample_rate_hz: u32,
+    channels: Vec<Vec<f32>>,
+    geometry: &FixtureClusterGeometry,
+) -> DspManifest {
     let frame_index_u64 = frame_index as u64;
     let samples_per_frame = channels.first().map_or(0, Vec::len) as u64;
-    let start_time_ns = FIXTURE_STREAM_START_NS + frame_index_u64 * FIXTURE_FRAME_DURATION_NS;
+    let start_time_ns = FIXTURE_STREAM_START_NS + frame_index_u64 * frame_duration_ns;
     let start_sample_index = frame_index_u64 * samples_per_frame;
     let node_json = node.node_context_json();
     let payload = serde_json::json!({
@@ -352,7 +382,7 @@ async fn fixture_manifest_with_channels(
             "frame": {
                 "start_time_ns": start_time_ns,
                 "utc_start_ns": start_time_ns,
-                "utc_end_ns": start_time_ns + FIXTURE_FRAME_DURATION_NS,
+                "utc_end_ns": start_time_ns + frame_duration_ns,
                 "start_sample_index": start_sample_index,
                 "end_sample_index": start_sample_index + samples_per_frame,
                 "sample_rate_hz": sample_rate_hz,

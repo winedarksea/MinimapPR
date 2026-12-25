@@ -47,8 +47,9 @@ Each unit's details are in `TODO.md`, with commit SHAs. Numbers are in `docs/poi
 - `localization_height_constrained_enabled` (+ `_source_z_min_m`, `_z_max_m`, `_max_radial_std_fraction`, `_max_bearing_std_deg`): the three-point-node height-constrained solve (C2). Keep it off until 3-node radial coverage is calibrated (0.43 on E8). It needs nodes to state `position_std_m`.
 - `localization_clock_pair_weighting_enabled`: SRP cross-node pairs weighted by clock variance (C3). It still needs a gate run with a simulated wrong step.
 - `association_gate_scales_with_covariance_enabled`, `localization_bearing_cone_far_field_envelope_enabled` (C7): evaluate against the full ladder and the E6 long scenes.
+- **Changed 2026-12-24:** the next two keys are now on by default, with `trigger_cross_channel_similarity_enabled` and the sidecar's `localization_trigger_median_channel_level_enabled` and `localization_trigger_cross_channel_similarity_enabled`. See [faint_call_admission_results.md](faint_call_admission_results.md).
 - `trigger_noise_floor_median_channel_level_enabled` (C9): Python direct ingest only. **On mini250, which runs the relative trigger (owner decision 2026-12-08), set this to `true`.** Offline: rain 92 % admitted at the absolute gate's own 20/h false-trigger rate. It also moves the impulse family's floor.
-- `trigger_noise_floor_relative_enabled` stays off: the two-bird overlap scene fails on window timing, not rain.
+- `trigger_noise_floor_relative_enabled` stayed off in this release: the two-bird overlap scene fails with it, because onset detection depends on where its window starts.
 
 ## After restarting
 

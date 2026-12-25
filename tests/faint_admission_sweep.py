@@ -91,42 +91,57 @@ class AdmissionCandidate:
     # The relative trigger follows the median channel (C9 rain-robust level); the offline
     # noise replay needs it explicitly because it builds its trigger from Settings().
     median_channel_level: bool = False
+    # Loud frames must also be the same sound on every microphone (core/cross_channel_similarity.py).
+    same_sound_check: bool = False
+
+
+def _trigger_environment(
+    ingest_backend: str, *, relative: bool, median_channel: bool, same_sound: bool, short_block: bool = False
+) -> dict[str, str]:
+    """Every trigger flag, so a candidate means the same whatever the shipped defaults are."""
+    prefix = "MINIMAPPR_LOCALIZATION_TRIGGER" if ingest_backend == INGEST_BACKEND_RUST_SIDECAR else "MINIMAPPR_TRIGGER"
+    median_key = "MEDIAN" if ingest_backend == INGEST_BACKEND_RUST_SIDECAR else "NOISE_FLOOR_MEDIAN"
+    flags = {
+        f"{prefix}_NOISE_FLOOR_RELATIVE_ENABLED": relative,
+        f"{prefix}_{median_key}_CHANNEL_LEVEL_ENABLED": median_channel,
+        f"{prefix}_CROSS_CHANNEL_SIMILARITY_ENABLED": same_sound,
+        f"{prefix}_SHORT_BLOCK_EXCESS_ENABLED": short_block,
+    }
+    return {key: str(enabled).lower() for key, enabled in flags.items()}
+
+
+def _candidate(
+    name: str,
+    ingest_backend: str,
+    *,
+    relative: bool = True,
+    median_channel: bool = False,
+    same_sound: bool = False,
+    short_block: bool = False,
+) -> AdmissionCandidate:
+    return AdmissionCandidate(
+        name,
+        ingest_backend,
+        _trigger_environment(
+            ingest_backend, relative=relative, median_channel=median_channel, same_sound=same_sound, short_block=short_block
+        ),
+        relative_trigger_enabled=relative,
+        short_block_enabled=short_block,
+        median_channel_level=median_channel,
+        same_sound_check=same_sound,
+    )
 
 
 ADMISSION_CANDIDATES = (
-    # Shipped defaults: the sidecar's relative trigger is on, direct ingest's is off.
-    AdmissionCandidate("sidecar_default", INGEST_BACKEND_RUST_SIDECAR, relative_trigger_enabled=True),
-    AdmissionCandidate(
-        "sidecar_short_block",
-        INGEST_BACKEND_RUST_SIDECAR,
-        {"MINIMAPPR_LOCALIZATION_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED": "true"},
-        relative_trigger_enabled=True,
-        short_block_enabled=True,
-    ),
-    AdmissionCandidate("direct_default", INGEST_BACKEND_PYTHON_DIRECT),
-    AdmissionCandidate(
-        "direct_relative",
-        INGEST_BACKEND_PYTHON_DIRECT,
-        {"MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED": "true"},
-        relative_trigger_enabled=True,
-    ),
-    AdmissionCandidate(
-        "direct_relative_short_block",
-        INGEST_BACKEND_PYTHON_DIRECT,
-        {"MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED": "true", "MINIMAPPR_TRIGGER_SHORT_BLOCK_EXCESS_ENABLED": "true"},
-        relative_trigger_enabled=True,
-        short_block_enabled=True,
-    ),
-    AdmissionCandidate(
-        "direct_relative_median_channel",
-        INGEST_BACKEND_PYTHON_DIRECT,
-        {
-            "MINIMAPPR_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED": "true",
-            "MINIMAPPR_TRIGGER_NOISE_FLOOR_MEDIAN_CHANNEL_LEVEL_ENABLED": "true",
-        },
-        relative_trigger_enabled=True,
-        median_channel_level=True,
-    ),
+    # The shipped trigger on each backend, then what each part of it adds.
+    _candidate("sidecar_same_sound", INGEST_BACKEND_RUST_SIDECAR, median_channel=True, same_sound=True),
+    _candidate("sidecar_relative", INGEST_BACKEND_RUST_SIDECAR),
+    _candidate("sidecar_short_block", INGEST_BACKEND_RUST_SIDECAR, short_block=True),
+    _candidate("direct_same_sound", INGEST_BACKEND_PYTHON_DIRECT, median_channel=True, same_sound=True),
+    _candidate("direct_absolute", INGEST_BACKEND_PYTHON_DIRECT, relative=False),
+    _candidate("direct_relative", INGEST_BACKEND_PYTHON_DIRECT),
+    _candidate("direct_relative_short_block", INGEST_BACKEND_PYTHON_DIRECT, short_block=True),
+    _candidate("direct_relative_median_channel", INGEST_BACKEND_PYTHON_DIRECT, median_channel=True),
 )
 
 

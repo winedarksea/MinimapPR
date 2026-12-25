@@ -33,6 +33,12 @@ pub(crate) enum TriggerRejectionReason {
     RelativeTriggerWarmUp,
     /// Within the geometry-aware same-event window of the last dispatched trigger.
     SameEvent,
+    /// Loud enough, but the reporter's microphones did not hear the same sound
+    /// (`dsp_same_sound_gate.rs`).
+    DifferentSounds,
+    /// Loud enough, but at most one of the reporter's three or more microphones
+    /// is alive: a broken node, not rejected noise.
+    FewerThanTwoLiveMicrophones,
     /// The level gate opened but the buffer's localization cadence was closed.
     CadenceClosed,
     /// Fewer solve-eligible sensors than SRP needs (point node): no trigger is evaluated.
@@ -40,10 +46,12 @@ pub(crate) enum TriggerRejectionReason {
 }
 
 impl TriggerRejectionReason {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::BelowGate,
         Self::RelativeTriggerWarmUp,
         Self::SameEvent,
+        Self::DifferentSounds,
+        Self::FewerThanTwoLiveMicrophones,
         Self::CadenceClosed,
         Self::SinglePointNode,
     ];
@@ -53,6 +61,8 @@ impl TriggerRejectionReason {
             Self::BelowGate => "below_gate",
             Self::RelativeTriggerWarmUp => "relative_trigger_warm_up",
             Self::SameEvent => "same_event",
+            Self::DifferentSounds => "different_sounds",
+            Self::FewerThanTwoLiveMicrophones => "fewer_than_two_live_microphones",
             Self::CadenceClosed => "cadence_closed",
             Self::SinglePointNode => "single_point_node",
         }

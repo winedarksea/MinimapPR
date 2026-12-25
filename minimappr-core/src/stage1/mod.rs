@@ -14,6 +14,8 @@ pub mod band_history;
 pub mod configuration;
 // Use-case plan 2B (pre-declared by 0A): Stage 1 configuration at any sample rate.
 pub mod configuration_at_sample_rate;
+// Whether a node's microphones hear the same sound (trigger noise rejection).
+pub mod cross_channel_similarity;
 pub mod detector;
 // Review round package 12: Birds and low-band detectors side by side.
 pub mod detector_bank;

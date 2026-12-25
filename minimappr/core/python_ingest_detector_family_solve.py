@@ -68,7 +68,10 @@ def family_node_local_window_seconds(candidate: EventCandidate, default_window_s
     family's own window (impulse 0.04 s, continuous source 0.25 s), so its
     cross-node padding and coverage cap follow that window as the sidecar's
     ``derived_event_timing_for_node_local_window`` does; else the global one
-    (broadband, and a sustained call, whose span replaces the window)."""
+    (broadband, and a sustained call, whose span replaces the window). A
+    broadband trigger on a wide array brings its own."""
+    if candidate.wide_array_solve_window is not None:
+        return candidate.wide_array_solve_window.window_seconds
     opening = candidate.detector_family_opening
     if opening is None or opening.candidate.span_start_ns is not None:
         return default_window_seconds

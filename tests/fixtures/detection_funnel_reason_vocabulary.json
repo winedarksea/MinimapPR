@@ -11,6 +11,8 @@
     "below_gate": ["rust", "python"],
     "relative_trigger_warm_up": ["rust", "python"],
     "same_event": ["rust", "python"],
+    "different_sounds": ["rust", "python"],
+    "fewer_than_two_live_microphones": ["rust", "python"],
     "cadence_closed": ["rust"],
     "single_point_node": ["rust"],
     "receipt_time_buffer": ["python"]

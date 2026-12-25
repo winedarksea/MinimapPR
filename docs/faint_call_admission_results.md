@@ -1,13 +1,14 @@
 # Faint-call admission: both ingest backends, two candidates
 
-Review item F (faint-call admission). This is a measurement only: every default is unchanged. The two candidates sit behind new settings that default to off.
+Review item F (faint-call admission). It began as a measurement with every default unchanged. Since 2026-12-24 the relative trigger, the median-channel level and the same-sound check are on by default in both ingest backends (see "Same-sound check" below). The short-block and clearest-channel settings are still off.
 
 ## Recommendation
 
 | setting | today | recommended | why |
 |---|---|---|---|
-| `trigger_noise_floor_relative_enabled` (direct ingest) | off | **on** | Quiet site: admission goes from 0% to 69% of calls with no false triggers. In rain it costs the same 77/h steady false triggers that the sidecar already runs with by default. This also gives both backends the same semantics. **Wave 4: held off.** A 1 h offline replay gives steady rain false triggers of 20/h with it off and 73/h with it on, plus 6 in the first 30 s. The 161/h app figure is 2 triggers in 45 s of exposure. |
-| `trigger_noise_floor_median_channel_level_enabled` (direct ingest, C9) | off | **on together with the relative trigger** | The relative trigger follows the median channel's frame RMS instead of the strongest channel's. Rain false triggers fall to the absolute gate's own rate, and quiet admission is unchanged. With the relative trigger off it still changes one thing: when `localization_impulse_family_enabled` is on, the impulse family's short-block test is judged against the median-channel floor (see C9 below). Python direct ingest only and read at startup (restart required). The Rust sidecar ignores this key. See "C9: rain-robust relative trigger" below. |
+| `trigger_noise_floor_relative_enabled` (direct ingest) | **on** since 2026-12-24 | **on** | Quiet site: admission goes from 0% to 69% of calls with no false triggers. In rain it costs the same 77/h steady false triggers that the sidecar already runs with by default. This also gives both backends the same semantics. **Wave 4: held off.** A 1 h offline replay gives steady rain false triggers of 20/h with it off and 73/h with it on, plus 6 in the first 30 s. The 161/h app figure is 2 triggers in 45 s of exposure. **Now on**, together with the median-channel level and the same-sound check, which removes those rain triggers. |
+| `trigger_noise_floor_median_channel_level_enabled` (direct ingest, C9) | **on** since 2026-12-24 | **on together with the relative trigger** | The relative trigger follows the median channel's frame RMS instead of the strongest channel's. Rain false triggers fall to the absolute gate's own rate, and quiet admission is unchanged. With the relative trigger off it still changes one thing: when `localization_impulse_family_enabled` is on, the impulse family's short-block test is judged against the median-channel floor (see C9 below). Read at startup (restart required). The sidecar has its own key, `localization_trigger_median_channel_level_enabled`, also on. If the median channel is dead (one of 2 microphones, two of 4), the median is taken over the live ones, so the node still hears faint calls. See "C9: rain-robust relative trigger" below. |
+| `trigger_cross_channel_similarity_enabled` / `localization_trigger_cross_channel_similarity_enabled` | **on** since 2026-12-24 | **on** | A trigger opens only when the microphones hear the same sound. It removes the noise triggers of nodes with 3 or more microphones. Without echo it lost none of 8,724 simulated calls on healthy nodes. Nodes with 1 or 2 microphones are not checked. See "Same-sound check" below. |
 | `trigger_short_block_excess_enabled` / `localization_trigger_short_block_excess_enabled` | off | **on, after a warm-up fix** | Sidecar, quiet site: admitted rises from 50% to 73% and solved from 46% to 65%. Chips admitted go from 1/8 to 6/8, and straddling chips from 0/4 to 3/4. Steady false triggers rise only 77 to 83/h in rain. The catch is startup: the block fluctuation term starts at 0 dB and converges on a 20 s time constant, so rain produces a burst (19 vs 6 false triggers in the first 30 s). Seed or warm up `mean_short_block_excess_db` before turning it on. |
 | `omni_scan_clearest_channel_gate_enabled` | off | **off** | No call was classified in either mode at any scan phase. The binding limit is the absolute `omni_scan_min_rms = 0.001` over a 21 s window, not the channel mean. The clearest channel is only about 3 dB above the mean. A gate relative to the floor is the follow-up worth measuring. |
 | `omni_scan_noise_floor_relative_enabled` | off | **on (done, wave 4)** | Calls classified go from 0/26 to 15-20/26 per scan phase on both quiet and rain, which is every call a 21 s scan window fully contains. Scans passing with no call: 0. Over 30 min of rain-only noise, 22 scans/h pass, and the real omni chain labels every one `unknown` at confidence 0, so it costs classifier CPU but adds no false detections. Until wave 4 the sweep replay never passed this gate's config to the scanner, so its 0/26 measured only the absolute gate. |
@@ -57,9 +58,99 @@ Impulse family: `fusion_node` builds the relative trigger whenever `localization
 
 (Solved for direct ingest is 62-65% in this run, against 4-12% in the 2026-11-26 run below, because solver fixes landed in between. The sidecar rows of this run are in the sweep's own markdown output.)
 
-**Decision: `trigger_noise_floor_relative_enabled` stays off; the median-channel level ships default-off.** Admission and rain both pass the bar: quiet holds at 69%, and rain false triggers equal the absolute gate's own rate. `tests/test_onset_attribution_scenarios.py::test_single_tetra_overlap_labels_both_birds` still fails with the relative trigger on, with or without the median channel. Recall is 0.5 and label accuracy 0.75, because the first robin call is lost. This failure has nothing to do with rain or the floor. In that scene the calls are loud (65 dB over a 30 dB ambient). The relative trigger fires on the robin's first 43 ms frame (-52 dB, just under the scene's `trigger_rms` 0.003), one frame before the absolute gate would. The trigger and attribution windows then sit one frame earlier, and the first robin call drops out of the reporting window. Fixing that is a matter for onset attribution and window placement, and the earlier trigger is correct behaviour. Once that is solved, both flags can flip together.
+**Decision (2026-12-12): both keys stayed off** because `tests/test_onset_attribution_scenarios.py::test_single_tetra_overlap_labels_both_birds` fails with the relative trigger on, with or without the median channel (recall 0.5, label accuracy 0.75: the first robin call is lost). Admission and rain both passed the bar.
 
-**Sidecar.** The sidecar's relative trigger (`dsp_localization_trigger.rs` `observe_node_frame`) also takes the strongest channel's RMS, and it runs at 77/h in rain. The same median-channel level would likely cut its rain rate the same way. Port it (with a parity golden) when the Python flag flips. Until then the sidecar ignores `trigger_noise_floor_median_channel_level_enabled`: the key is Python-only, read at startup (restart required) and not forwarded to the sidecar. The floor and decision math are unchanged, so the existing parity goldens still hold, and only the caller's level input differs.
+**Decision (2026-12-24): both keys are on**, with the same-sound check. The overlap test runs once per trigger: it passes with the absolute trigger and is a strict expected failure with the relative trigger.
+
+**Why the overlap test fails.** An earlier version of this page blamed the reporting window. That was wrong. `detect_onsets` (`minimappr/core/onset_detection.py`) depends on where its window starts. The relative trigger fires on the robin's first 43 ms frame, one frame before the absolute gate, so the window starts earlier and is mostly silent. The spread of the onset strength is then zero or tiny. When it is zero, a fallback lets only the strongest onset pass. When it is tiny, every flicker passes and the limit of four onset clusters drops a bird. The absolute trigger has the same weakness: shifting its window by up to 60 ms breaks 5 of 9 positions. The fix belongs in onset detection, not in the trigger.
+
+**Sidecar.** The sidecar's relative trigger used the strongest channel's RMS and ran at 77/h in rain. It now takes the same median-channel level as direct ingest, under its own key `localization_trigger_median_channel_level_enabled`.
+
+## Same-sound check (2026-12-24)
+
+A frame that is loud enough to trigger must also be the same sound on the node's microphones. Self-noise and rain clicks are independent per microphone, a real sound reaches all of them. The check is in `minimappr/core/cross_channel_similarity.py` with its twin in `minimappr-core/src/stage1/cross_channel_similarity.rs`, and it applies to the absolute and the relative trigger.
+
+**Score.** The peak normalized cross-correlation of each microphone pair, over the lags the pair's spacing allows, in three bands. Any band may pass. With 4 or more live microphones three must agree, with 2 or 3 live ones two must agree. Each frame gets one judgement, on 80 ms of audio (plus the crossing time on arrays wider than about 60 cm). A longer upload is judged at its loudest part.
+
+**Wide arrays.** On an array wider than about 60 cm the last microphones may hear a call only after the loud frame has ended. The frame then waits for the time a sound needs to cross the array. Later audio does not count for it, and a packet gap or clock step drops it. The trigger keeps the time of the loud frame. The solve window is longer by the crossing time, so it holds the call on every microphone. Smaller arrays keep their window.
+
+| band | two agree | three of four | three of five to eight |
+|---|---|---|---|
+| low, 100-500 Hz | .90 / .95 / .97 | .62 / .77 / .90 | .80 / .85 / .90 |
+| high, 1-8 kHz | .48 / .56 / .62 | .28 / .32 / .43 | .33 / .38 / .45 |
+| wide, 100 Hz-16 kHz | .36 / .40 / .48 | .20 / .23 / .28 | .25 / .28 / .32 |
+
+The three values per cell are for arrays whose longest pair lag is up to 0.5 ms, 4 ms and 20 ms (about 15 cm, 1.2 m and 6 m). They are the highest score of 4 h of rain plus a margin. The thinnest margin is 1.08x, in the low band. The high and wide bands have at least 1.26x.
+
+**Which nodes.** Nodes with 1 or 2 microphones are not checked: on 2 microphones, echo 6 dB stronger than the direct sound hid about 5.5 % of calls. A microphone is dead when its RMS is at or under 1e-5 (digital silence). A node with 3 or more microphones and only one live does not trigger, because one channel alone is no agreement and looks just like a fault. The funnel counts it as `fewer_than_two_live_microphones`, apart from `different_sounds`.
+
+**Noise triggers.** 4 h per cell, 4 microphones unless noted.
+
+Per hour, before (each backend's old default) and after. After is 0 in every cell.
+
+| backend | node | upload | white, before | rain, before | quiet, before | after, all three |
+|---|---|---|---|---|---|---|
+| direct ingest | 4 microphones | 20 ms | 4,343 | 14 | 0 | **0** |
+| sidecar | 4 microphones | 20 ms | 4,490 | 74 | 0 | **0** |
+| sidecar | 4 microphones | 80 ms | 4,470 | 0.8 | 0 | **0** |
+| sidecar | 4 microphones | 112 ms | 3,985 | 0.3 | 0 | **0** |
+| sidecar | 4 microphones | 320 ms | 3,665 | 0.3 | 0 | **0** |
+| sidecar | 4 microphones | 1 s | 3,371 | 0 | 0 | **0** |
+| sidecar | 4 microphones, one dead | 20 ms | 4,474 | 91 | 0 | **0** |
+| sidecar | 4 microphones, two dead | 20 ms | 4,430 | 138 | 0 | **0** |
+
+Direct ingest also gave 0 after the change at 112 ms, 320 ms and 1 s, with one and two dead microphones (rain and white), with 3 microphones 6 m apart, and with 8 microphones 1.2 m apart (rain only). The highest score in any of these runs was 0.85 of its threshold.
+
+**Calls lost by the check.** Simulated calls of 8 to 30 dB in-band SNR that the level test admits.
+
+| node | echo | background | calls | lost |
+|---|---|---|---|---|
+| healthy, 3 to 8 microphones, 5 cm to 6 m | none | quiet and rain | 8,724 | 0 |
+| one dead microphone | none | quiet | 2,858 | 0 |
+| one dead microphone | none | rain | 15,142 | 3 (0.02 %) |
+| two dead microphones of four | none | quiet | 1,727 | 0 |
+| two dead microphones of four | none | rain | 2,215 | 1 (0.05 %) |
+| 4 microphones, 5 cm, 1 m and 6 m | as strong as the direct sound | quiet and rain | 4,304 | 0 |
+| 3 microphones, 5 cm; 8 microphones, 15 cm | as strong | quiet and rain | 2,971 | 0 |
+| 3 microphones, 6 m | as strong | quiet and rain | 1,375 | 7 (0.5 %) |
+| 4 microphones, 5 cm | 6 dB stronger | quiet and rain | 1,823 | 1 (0.1 %) |
+| 3 microphones, 5 cm | 6 dB stronger | quiet and rain | 1,814 | 7 (0.4 %) |
+
+An earlier run with other seeds lost 0 of 15,432 calls without echo, dead microphones included, and 8 of 1,811 (4 microphones) and 7 of 1,788 (3 microphones) in the strongest echo. The four losses with dead microphones are faint calls (8 to 16 dB) during rain. In the ones looked at in detail, drops on two microphones at once made the frame loud, not the call. In uploads of 112 ms and 320 ms, 4,871 calls without echo lost none, and 5,044 with echo as strong as the direct sound lost 5 (0.1 %).
+
+**Nodes with 2 microphones.** Not checked, so noise still triggers them.
+
+4 h each, 5 cm apart, real default classifiers, direct ingest. "Visible" is a detection the user would see.
+
+| noise | triggers per hour | visible detections in 4 h |
+|---|---|---|
+| quiet | 0 | 0 |
+| rain | 99 | 0 |
+| white | 4,183 | 0 |
+| steady pink | 4,500 | 2 (red-breasted nuthatch 0.40, northern saw-whet owl 0.41) |
+
+The absolute trigger alone caused the white and pink triggers, both visible detections, and 9 of the 99 per hour in rain. The noise texture filter marks both detections as noise but does not hide them, by decision. The sidecar replay gives 44 triggers per hour in rain with 20 ms uploads and 0.3 with 80 ms ones.
+
+**Full-app sweep** (same calls as "Results" below, `MINIMAPPR_ENABLE_FAINT_ADMISSION_SWEEP=1`, 2026-12-24). It ran before the last fixes to long uploads, wide arrays and dead microphones, and was not repeated.
+
+| candidate | background | admitted | solved | classified | stored localized | false trig/h (offline, 20 min steady) | offline startup false |
+|---|---|---|---|---|---|---|---|
+| direct_absolute (old default) | quiet | 0% | 0% | 0% | 0% | 0 | 0 |
+| direct_relative_median_channel | quiet | 69% | 65% | 69% | 69% | 0 | 0 |
+| **direct_same_sound (default)** | quiet | **69%** | **65%** | 69% | 69% | 0 | 0 |
+| sidecar_relative (old default) | quiet | 50% | 50% | 58% | 58% | 0 | 0 |
+| **sidecar_same_sound (default)** | quiet | **50%** | **50%** | 58% | 58% | 0 | 0 |
+| direct_absolute (old default) | rain | 46% | 46% | 46% | 46% | 28 | 0 |
+| direct_relative_median_channel | rain | 92% | 88% | 92% | 92% | 28 | 0 |
+| **direct_same_sound (default)** | rain | **92%** | **85%** | 92% | 92% | **0** | 0 |
+| sidecar_relative (old default) | rain | 46% | 46% | 58% | 58% | 77 | 6 |
+| **sidecar_same_sound (default)** | rain | **54%** | **54%** | 62% | 62% | **0** | 0 |
+
+**Limits.**
+
+- Strong echo loses calls (table above). That was accepted for nodes with 3 or more microphones.
+- A broken microphone that still makes noise above 1e-5 counts as live. With two of those on a 4-microphone node, the median level follows a broken one, so faint calls can be missed.
+- A sound that really is shared, such as wind shaking the whole node or a hum in the supply, passes the check.
 
 ## Results
 

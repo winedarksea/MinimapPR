@@ -639,7 +639,9 @@ async def test_fusion_node_beamformed_classification_is_authoritative(tmp_path: 
     )
     await fusion.start()
 
-    channels = np.random.default_rng(404).normal(0.0, 0.03, size=(4, 1024)).astype(np.float32)
+    # One sound on every microphone (plus a little noise of their own), or the trigger holds it back.
+    rng = np.random.default_rng(404)
+    channels = (rng.normal(0.0, 0.03, size=1024) + rng.normal(0.0, 0.003, size=(4, 1024))).astype(np.float32)
     request = IngestFrameRequest(
         node=NodeSpec(
             id="phase2-array",

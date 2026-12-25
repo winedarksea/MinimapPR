@@ -1,7 +1,7 @@
 """C9: the relative trigger can follow the median channel's frame level
 (``trigger_noise_floor_median_channel_level_enabled``) so independent
 per-microphone raindrop clicks stop triggering while a source heard on every
-microphone still does. Off by default: strongest-channel behaviour unchanged."""
+microphone still does. Off: the strongest channel, as before."""
 
 from __future__ import annotations
 
@@ -66,14 +66,43 @@ def test_one_channel_transient_cannot_move_the_level_on_two_or_three_channels() 
         assert median_channel_rms(clicked) == pytest.approx(median_channel_rms(quiet))
 
 
+DIGITAL_SILENCE = 0.0
+FLICKERING_LAST_BIT = 5e-6
+
+
+@pytest.mark.parametrize("dead", [DIGITAL_SILENCE, FLICKERING_LAST_BIT])
+@pytest.mark.parametrize(
+    ("live_levels", "dead_count", "expected_rms"),
+    [
+        # The median channel is live: a dead one counts as the weakest, so the node stays as sensitive
+        # as its weakest live microphone and a faint call in rain is not lost.
+        ([3e-4, 1e-4, 2e-4], 1, 1e-4),  # one of four
+        ([2e-4, 1e-4], 1, 1e-4),  # one of three
+        ([1e-4, 10e-4, 3e-4, 2e-4], 0, 2e-4),  # healthy nodes: the plain lower middle
+        ([1e-4, 10e-4, 2e-4], 0, 2e-4),
+        ([2e-4, 1e-4], 0, 1e-4),
+        # The median channel is dead: the level would stay at 0 and mute the node.
+        ([2e-4, 1e-4], 2, 1e-4),  # two of four
+        ([1e-4], 1, 1e-4),  # one of two
+        ([1e-4], 3, 1e-4),
+    ],
+)
+def test_dead_channels_are_left_out_only_when_the_median_is_one(
+    live_levels: list[float], dead_count: int, expected_rms: float, dead: float
+) -> None:
+    alternating = np.where(np.arange(FRAME_SAMPLES) % 2, 1.0, -1.0)
+    frame = np.asarray([dead] * dead_count + live_levels)[:, None] * alternating
+    assert median_channel_rms(frame) == pytest.approx(expected_rms)
+
+
 def test_median_channel_rms_edge_cases() -> None:
     assert median_channel_rms(np.zeros((0, 10))) == 0.0
     with pytest.raises(ValueError):
         median_channel_rms(np.ones(10))
 
 
-def test_default_level_is_the_callers_strongest_channel() -> None:
-    assert Settings().trigger_noise_floor_median_channel_level_enabled is False
+def test_level_is_the_callers_strongest_channel_when_switched_off() -> None:
+    assert Settings().trigger_noise_floor_median_channel_level_enabled is True
     frame = np.ones((CHANNEL_COUNT, FRAME_SAMPLES))
     assert _trigger(median_channel=False).frame_level_rms(frame, 0.123) == 0.123
 

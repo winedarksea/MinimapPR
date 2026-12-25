@@ -1,5 +1,5 @@
 """Noise-floor-relative ingest trigger (Field Mode W3-attribution, flag
-``trigger_noise_floor_relative_enabled``; default off = absolute gate only).
+``trigger_noise_floor_relative_enabled``, default on; off = absolute gate only).
 
 The absolute ``trigger_rms`` gate decides whether a faint distant bird ever
 opens a localization window: a call 10 dB over a quiet site's floor can sit
@@ -38,7 +38,7 @@ cold-start rain triggers (gate rain scene 600 -> 180/h) but halved the
 sidecar's fixes on a drone flying past right after start (Wave 2 review, 7 -> 3).
 
 Median-channel level (``trigger_noise_floor_median_channel_level_enabled``,
-default off): rain is a steady floor plus independent per-microphone drop
+default on): rain is a steady floor plus independent per-microphone drop
 clicks, so the strongest channel's frame RMS has a heavy upper tail (1 h
 replay: 99.99th percentile 12 dB over the 30th) that the mean-excess
 allowance underestimates, and the trigger fired 73/h against 20/h for the
@@ -66,6 +66,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from minimappr.config import RelativeTriggerConfig
+from minimappr.core.cross_channel_similarity import live_channel_indices
 from minimappr.core.short_block_excess_decision import (
     ShortBlockExcessDecision,
     bootstrapped_excess_smoothing,
@@ -140,15 +141,25 @@ def median_channel_rms(channels_first: np.ndarray) -> float:
     """RMS of the median channel, the lower middle one for an even count (2
     channels: the weaker; 4: the second weakest), so one channel's transient
     cannot move it. Averaging the two middle mean squares would let a +20 dB
-    click on one of two mics lift the level 17 dB."""
+    click on one of two mics lift the level 17 dB.
+
+    If that channel is dead (one of two, two of four), the median is taken over
+    the live ones: the level would stay at 0 and no call could rise above it. A
+    dead channel that is not the median stays in, as the weakest: leaving it
+    out moves the median up one microphone and loses faint calls in rain."""
     if channels_first.ndim != 2:
         raise ValueError("Expected channels-first array")
-    channel_count = channels_first.shape[0]
-    if channel_count == 0 or channels_first.shape[1] == 0:
+    if channels_first.shape[0] == 0 or channels_first.shape[1] == 0:
         return 0.0
     mean_squares = np.mean(np.square(channels_first, dtype=np.float64), axis=1)
-    lower_middle_index = (channel_count - 1) // 2
-    return float(math.sqrt(float(np.partition(mean_squares, lower_middle_index)[lower_middle_index])))
+    live = live_channel_indices(channels_first)
+    if live.size and _lower_middle_index(mean_squares) not in live:
+        mean_squares = mean_squares[live]
+    return float(math.sqrt(float(mean_squares[_lower_middle_index(mean_squares)])))
+
+
+def _lower_middle_index(levels: np.ndarray) -> int:
+    return int(np.argsort(levels, kind="stable")[(levels.size - 1) // 2])
 
 
 class NoiseFloorRelativeTrigger:

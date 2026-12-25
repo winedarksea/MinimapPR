@@ -180,8 +180,10 @@ fn open_evidence_is_the_broadband_level_condition_without_the_cooldown() {
             gate,
             &LocalizationTriggerEvidence {
                 windows,
-                node_frame_relatively_loud: relatively_loud,
-                node_frame_relative_trigger_warming_up: false,
+                frame: TriggerFrame {
+                    node_frame: NodeFrameTrigger { relatively_loud, ..NodeFrameTrigger::default() },
+                    ..TriggerFrame::default()
+                },
                 layout: &layout,
                 sound_speed_mps: 343.0,
             },

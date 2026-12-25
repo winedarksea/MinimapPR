@@ -84,10 +84,12 @@ from minimappr.core.ingest_relative_trigger import NoiseFloorRelativeTrigger  # 
 from minimappr.core.localization_sensor_participation import (
     finalize_solve_sensor_selection,
     select_participating_sensors,
+    triggering_node_sensor_ids,
 )
 from minimappr.core.sensor_level_tracker import SensorLevelTracker
 from minimappr.core.sensor_participation_settings import sensor_participation_config_from_settings
 from minimappr.core.ingest_same_event_gate import same_event_gate_from_settings
+from minimappr.core.ingest_same_sound_gate import SameSoundTriggerGate
 from minimappr.core.ingest_detector_family_adapters import build_python_ingest_detector_family_dispatcher
 from minimappr.core.ingest_node_state_reset import NodeTriggerStateResetTracker
 from minimappr.core.python_ingest_continuous_classifier_clip import (
@@ -651,6 +653,11 @@ class FusionNode:
             timeline_residual_gate_excludes_cross_node_pairs=not settings.localization_clock_pair_weighting_enabled,
             reported_position_fix_policy=ReportedPositionFixPolicy.from_settings(settings),
             sensor_level_tracker=self._sensor_level_tracker,
+            same_sound_gate=(
+                SameSoundTriggerGate(solve_window_seconds=settings.localization_window_seconds)
+                if settings.trigger_cross_channel_similarity_enabled
+                else None
+            ),
         )
         self._classification_orchestrator = ClassificationOrchestrator(
             classifier=classifier,
@@ -1883,6 +1890,8 @@ class FusionNode:
         timeout_s = required_coverage_deadline_seconds(
             self.localization_config.localization_buffer_wait_max_seconds, event_timing, node_local_window_seconds
         )
+        if candidate.wide_array_solve_window is not None:
+            timeout_s += candidate.wide_array_solve_window.awaited_frame_seconds
         min_localization_sensors = max(2, int(self.localization_config.min_sensors_for_2d))
         # Wait for the per-node sensor buffers to actually cover the requested
         # window before asking for it. The legacy fixed 40 ms grace-sleep
@@ -1989,6 +1998,13 @@ class FusionNode:
             set(participation.own_floor_admitted_ids).intersection(selected_ids)
         )
         self._metrics.localization_sensor_clipping_excluded_count += clipping_excluded_count
+        if not selected_ids:
+            selected_ids = triggering_node_sensor_ids(
+                decision=participation,
+                energies=energies,
+                sensor_node_ids=await self.registry.sensor_node_ids(sorted(energies)),
+                triggering_node_id=candidate.source_node_id,
+            )
         if len(selected_ids) < 1:
             self._record_silent_drop(
                 stage="localization",
@@ -3900,6 +3916,7 @@ class FusionNode:
             enqueued_ns=enqueued_ns,
             attempt_kind=result.attempt_kind,
             detector_family_opening=result.detector_family_opening,
+            wide_array_solve_window=result.wide_array_solve_window,
         )
         if await self._enqueue_stage(self._localization_queue, candidate):
             if result.trigger is not None:

@@ -76,6 +76,12 @@ pub struct LocalizationSolveConfig {
     /// so a call shorter than a frame is not diluted by its quiet remainder.
     pub localization_trigger_short_block_excess_enabled: bool,
     pub localization_trigger_short_block_seconds: f64,
+    /// The relative trigger's floor and decision follow the median channel, so
+    /// a raindrop on one microphone does not lift them.
+    pub localization_trigger_median_channel_level_enabled: bool,
+    /// A frame loud enough to trigger must also be the same sound on the
+    /// reporting node's microphones (`dsp_same_sound_gate.rs`).
+    pub localization_trigger_cross_channel_similarity_enabled: bool,
     /// Reference-channel RMS floor relative to the node's tracked noise floor.
     /// Kept under the relative trigger's margin so a window the trigger admits
     /// is not then rejected by the solver.
@@ -153,6 +159,8 @@ impl Default for LocalizationSolveConfig {
             localization_trigger_noise_floor_relative_db: 8.0,
             localization_trigger_short_block_excess_enabled: false,
             localization_trigger_short_block_seconds: 0.005,
+            localization_trigger_median_channel_level_enabled: true,
+            localization_trigger_cross_channel_similarity_enabled: true,
             localization_solver_floor_relative_db: 3.0,
             localization_sensor_registry_stale_seconds: 120.0,
             localization_coverage_delivery_margin_seconds: 1.0,
@@ -335,6 +343,22 @@ pub struct LocalizationSolveArgs {
 
     #[arg(
         long,
+        env = "MINIMAPPR_LOCALIZATION_TRIGGER_MEDIAN_CHANNEL_LEVEL_ENABLED",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    localization_trigger_median_channel_level_enabled: bool,
+
+    #[arg(
+        long,
+        env = "MINIMAPPR_LOCALIZATION_TRIGGER_CROSS_CHANNEL_SIMILARITY_ENABLED",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    localization_trigger_cross_channel_similarity_enabled: bool,
+
+    #[arg(
+        long,
         env = "MINIMAPPR_LOCALIZATION_TRIGGER_SHORT_BLOCK_SECONDS",
         default_value_t = 0.005
     )]
@@ -493,6 +517,10 @@ impl LocalizationSolveArgs {
             localization_trigger_short_block_excess_enabled: self
                 .localization_trigger_short_block_excess_enabled,
             localization_trigger_short_block_seconds: self.localization_trigger_short_block_seconds,
+            localization_trigger_median_channel_level_enabled: self
+                .localization_trigger_median_channel_level_enabled,
+            localization_trigger_cross_channel_similarity_enabled: self
+                .localization_trigger_cross_channel_similarity_enabled,
             localization_solver_floor_relative_db: self.localization_solver_floor_relative_db,
             localization_sensor_registry_stale_seconds: self
                 .localization_sensor_registry_stale_seconds,

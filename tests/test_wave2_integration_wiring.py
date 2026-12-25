@@ -109,6 +109,13 @@ def _noise(seed: int, rms: float) -> np.ndarray:
     return np.random.default_rng(seed).normal(0.0, rms, size=(4, FRAME_SAMPLES)).astype(np.float32)
 
 
+def _shared_sound(seed: int, rms: float) -> np.ndarray:
+    """One sound on every microphone plus a little noise of their own; a trigger
+    needs the microphones to agree."""
+    sound = np.random.default_rng(10_000 + seed).normal(0.0, rms, size=FRAME_SAMPLES)
+    return (sound + _noise(seed, 0.1 * rms)).astype(np.float32)
+
+
 async def _ingest(fusion: FusionNode, frame_index: int, samples: np.ndarray):
     return await fusion.ingest(
         IngestFrameRequest(
@@ -172,7 +179,7 @@ async def test_an_open_source_solves_on_the_exact_cadence_after_one_event_fix(tm
         tmp_path, localization_continuous_source_cadence_enabled=True, trigger_rms=0.001, trigger_cooldown_seconds=0.8
     )
     try:
-        responses = [await _ingest(fusion, index, _noise(index, 0.05)) for index in range(48)]  # ~3 s
+        responses = [await _ingest(fusion, index, _shared_sound(index, 0.05)) for index in range(48)]  # ~3 s
         candidates = _drain_queued_candidates(fusion)
         event_fixes = [candidate for candidate in candidates if candidate.attempt_kind is None]
         cadence_fixes = [candidate for candidate in candidates if candidate_is_continuous_source_cadence(candidate)]
@@ -192,7 +199,8 @@ async def test_default_settings_build_no_family_dispatcher(tmp_path: Path) -> No
     fusion, storage = await _fusion(tmp_path)
     try:
         assert fusion._ingest_processor._detector_family_dispatcher is None
-        assert fusion._ingest_processor._relative_trigger is None
+        assert fusion._ingest_processor._relative_trigger is not None
+        assert fusion._ingest_processor._same_sound_gate is not None
     finally:
         await storage.close()
 

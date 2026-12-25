@@ -67,7 +67,7 @@ value can be JSON `null`.
 | `excluded_pairs` | array | `{sensor_index_a, sensor_index_b, reason}` for each pair left out (section 6). |
 | `node_timing` | array | Clock evidence per contributing node (section 7). |
 | `window_center_time_ns` | integer | Packet-derived centre of the solve window, ns since the Unix epoch. This is the stored observation time; never substitute receipt time. |
-| `window_seconds` | number | Solve window length, centred on `window_center_time_ns`: the node-local window, or for an event solve across nodes more than ~half a node-local window of lag apart, the cross-node event span (twice the max cross-node lag, derived from the layout's node geometry and bounded by the safety bound and buffer length; section 12). |
+| `window_seconds` | number | Solve window length, centred on `window_center_time_ns`: the node-local window (for an event on an array wider than about 60 cm, plus the time a sound needs to cross it), or for an event solve across nodes more than ~half a node-local window of lag apart, the cross-node event span (twice the max cross-node lag, derived from the layout's node geometry and bounded by the safety bound and buffer length; section 12). |
 | `solve_sample_rate_hz` | integer | Rate of the solve buffer. |
 | `detector_family` | enum string | Detector family whose trigger opened the solve (section 3.8). Schema 2; absent (schema 1) = `broadband`. |
 | `onset_cluster` | object | Only on an `onset_cluster` solve: which cluster of which onset analysis window (section 9.1). Omitted otherwise (absent = none). |
@@ -798,6 +798,8 @@ must equal the Python `Settings` defaults.
 | `MINIMAPPR_LOCALIZATION_CLOCK_PAIR_WEIGHTING_ENABLED` | bool (`true`/`false`) | `false` |
 | `MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_ENABLED` | bool (`true`/`false`) | `true` |
 | `MINIMAPPR_LOCALIZATION_TRIGGER_NOISE_FLOOR_RELATIVE_DB` | float | `8.0` |
+| `MINIMAPPR_LOCALIZATION_TRIGGER_MEDIAN_CHANNEL_LEVEL_ENABLED` | bool (`true`/`false`) | `true` |
+| `MINIMAPPR_LOCALIZATION_TRIGGER_CROSS_CHANNEL_SIMILARITY_ENABLED` | bool (`true`/`false`) | `true` |
 | `MINIMAPPR_LOCALIZATION_SOLVER_FLOOR_RELATIVE_DB` | float | `3.0` |
 | `MINIMAPPR_LOCALIZATION_SENSOR_REGISTRY_STALE_SECONDS` | float | `120.0` |
 | `MINIMAPPR_LOCALIZATION_COVERAGE_DELIVERY_MARGIN_SECONDS` | float | `1.0` |
@@ -973,6 +975,8 @@ Reason maps omit zero counts on both paths (absent = 0).
 | trigger opened | `event_trigger_*`, `continuous_source_cadence` | yes | yes | The `solve_provenance.attempt_kind` string. Sidecar counts at dispatch (or park); Python when the frame triggers (a full queue is `triggers_dropped_queue_full`). |
 | trigger rejected | `below_gate` | yes | yes | Neither the absolute RMS gate nor the relative trigger cleared. |
 | | `relative_trigger_warm_up` | yes | yes | As `below_gate`, while the node's relative floor was still warming up (relative trigger on). |
+| | `different_sounds` | yes | yes | Loud enough, but the node's microphones did not hear the same sound (noise). |
+| | `fewer_than_two_live_microphones` | yes | yes | Loud enough, but at most one of the node's three or more microphones is alive: a broken node, not noise. |
 | | `same_event` | yes | yes | Inside the geometry-aware same-event window of the last trigger. |
 | | `cadence_closed` | yes | no | Level opened but the buffer's localization cadence was closed (Python has no separate cadence). |
 | | `single_point_node` | yes | no | Buffer has < 4 solve-eligible sensors; no trigger is evaluated (omni render). |

@@ -24,7 +24,7 @@ from minimappr.core.ingest_trigger_funnel_counters import (
     frame_trigger_rejection_reason,
 )
 from minimappr.config import Settings
-from tests.test_wave2_integration_wiring import QUIET_NOISE_RMS, _fusion, _ingest, _noise
+from tests.test_wave2_integration_wiring import QUIET_NOISE_RMS, _fusion, _ingest, _noise, _shared_sound
 
 VOCABULARY_PATH = Path(__file__).parent / "fixtures" / "detection_funnel_reason_vocabulary.json"
 # ~2.6 s of 64 ms frames: past the relative floor's 1 s warm-up.
@@ -86,7 +86,7 @@ async def test_python_ingest_counts_every_frame_in_the_trigger_funnel(tmp_path: 
     try:
         for frame_index in range(QUIET_FRAMES):
             await _ingest(fusion, frame_index, _noise(frame_index, QUIET_NOISE_RMS))
-        call = _noise(QUIET_FRAMES, LOUD_CALL_GAIN * QUIET_NOISE_RMS)
+        call = _shared_sound(QUIET_FRAMES, LOUD_CALL_GAIN * QUIET_NOISE_RMS)
         assert (await _ingest(fusion, QUIET_FRAMES, call)).triggered is True
         assert (await _ingest(fusion, QUIET_FRAMES + 1, call)).triggered is False
         funnel = fusion._ingest_processor.trigger_funnel_snapshot()

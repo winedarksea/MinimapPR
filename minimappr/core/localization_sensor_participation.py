@@ -170,6 +170,24 @@ def finalize_solve_sensor_selection(
     return selected, sum(1 for sensor_id in without_exclusion if sensor_id in decision.clipping_fault_ids)
 
 
+def triggering_node_sensor_ids(
+    *,
+    decision: SensorParticipationDecision,
+    energies: Mapping[str, float],
+    sensor_node_ids: Mapping[str, str],
+    triggering_node_id: str,
+) -> list[str]:
+    """The covered sensors of the node that triggered, for when no sensor clears
+    the array-wide bar and too few are covered for the under-selection fallback.
+    The trigger already judged that node against its own floor, so a faint call
+    on a one-microphone node still reaches the classifier."""
+    return [
+        sensor_id
+        for sensor_id in energies
+        if sensor_node_ids.get(sensor_id) == triggering_node_id and sensor_id not in decision.clipping_fault_ids
+    ]
+
+
 def _apply_override_and_fallback(
     gate_selected: list[str],
     pool: list[str],
@@ -241,5 +259,6 @@ __all__ = [
     "SensorParticipationDecision",
     "finalize_solve_sensor_selection",
     "select_participating_sensors",
+    "triggering_node_sensor_ids",
     "window_block_mean_squares",
 ]

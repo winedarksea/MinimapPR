@@ -77,6 +77,8 @@ mod dsp_event_classifier_clip;
 mod dsp_impulse_detector_family;
 #[path = "dsp_localization_trigger.rs"]
 mod dsp_localization_trigger;
+#[path = "dsp_same_sound_gate.rs"]
+mod dsp_same_sound_gate;
 #[path = "dsp_manifest_buffering.rs"]
 mod dsp_manifest_buffering;
 #[path = "dsp_owned_manifest_audio.rs"]
@@ -846,6 +848,9 @@ mod dsp_worker_sample_rate_guard_tests;
 #[cfg(test)]
 #[path = "dsp_worker_localization_trigger_tests.rs"]
 mod dsp_worker_localization_trigger_tests;
+#[cfg(test)]
+#[path = "dsp_worker_wide_array_trigger_tests.rs"]
+mod dsp_worker_wide_array_trigger_tests;
 #[cfg(test)]
 #[path = "dsp_worker_km_span_tests.rs"]
 mod dsp_worker_km_span_tests;

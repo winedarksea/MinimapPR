@@ -19,6 +19,7 @@ from minimappr.models import DetectionEvent, TimeQuality, TrackState
 if TYPE_CHECKING:
     from minimappr.classifiers.score_pooling import ClassifierScorePoolingRequest
     from minimappr.core.ingest_detector_families import DetectorFamilyTriggerOpening
+    from minimappr.core.wide_array_solve_window import WideArraySolveWindow
 
 
 @dataclass(slots=True)
@@ -42,6 +43,8 @@ class EventCandidate:
     # The detector family that opened this solve (plans 2A/2C/2D): its solve
     # window, event clip and pooling (core/python_ingest_detector_family_solve.py).
     detector_family_opening: "DetectorFamilyTriggerOpening | None" = None
+    # A broadband trigger on a wide array (core/wide_array_solve_window.py); None: the global window.
+    wide_array_solve_window: "WideArraySolveWindow | None" = None
 
 
 @dataclass(slots=True)

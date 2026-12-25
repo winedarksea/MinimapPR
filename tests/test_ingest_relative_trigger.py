@@ -56,8 +56,12 @@ def test_digital_silence_does_not_make_bit_noise_loud() -> None:
     assert not trigger.observe("a", 5e-6, FRAME_SECONDS)
 
 
-def test_relative_trigger_defaults_off() -> None:
-    assert Settings().trigger_noise_floor_relative_enabled is False
+def test_relative_trigger_and_same_sound_check_default_on() -> None:
+    settings = Settings()
+    assert settings.trigger_noise_floor_relative_enabled is True
+    assert settings.trigger_cross_channel_similarity_enabled is True
+    assert settings.localization_trigger_median_channel_level_enabled is True
+    assert settings.localization_trigger_cross_channel_similarity_enabled is True
 
 
 def _feed_gusty_noise(trigger, *, envelope_std_db: float, seconds: float = 300.0, call_every_frames: int = 0):

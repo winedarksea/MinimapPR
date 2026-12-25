@@ -1521,31 +1521,29 @@ async fn mixed_clustered_tetrahedral_and_point_manifests_share_one_localization_
         ("point-node:ch0".to_string(), [1.0, 1.0, 3.5]),
     ];
 
-    let tetra_payload = store_forward_payload_with_channel_count(1_000_000_000, 0, 1, 4);
-    let tetra_manifest = raw_manifest_for_payload_with_metadata(
-        tmp.path(),
-        "manifest-mixed-tetra",
-        "seg-mixed-tetra",
-        "tetra-node__audio_main__0001",
-        tetra_payload,
-        Some("cluster-mixed".to_string()),
-        Some(cluster_sensor_positions.clone()),
-    )
-    .await;
-    worker.process_one(tetra_manifest, 1).await;
-
-    let point_payload = store_forward_payload_with_channel_count(1_000_000_000, 0, 2, 1);
-    let point_manifest = raw_manifest_for_payload_with_metadata(
-        tmp.path(),
-        "manifest-mixed-point",
-        "seg-mixed-point",
-        "point-node__audio_main__0002",
-        point_payload,
-        Some("cluster-mixed".to_string()),
-        Some(cluster_sensor_positions.clone()),
-    )
-    .await;
-    worker.process_one(point_manifest, 1).await;
+    // The second frame completes the first one's solve window, which on a 2 m
+    // array outlasts the frame by the time a sound needs to cross it.
+    for frame in 0..2_u64 {
+        for (node, channel_count, stream) in [("tetra", 4, 1_u64), ("point", 1, 2)] {
+            let payload = store_forward_payload_with_channel_count(
+                1_000_000_000 + frame * 32_000_000,
+                frame * 512,
+                stream + 2 * frame,
+                channel_count,
+            );
+            let manifest = raw_manifest_for_payload_with_metadata(
+                tmp.path(),
+                &format!("manifest-mixed-{node}-{frame}"),
+                &format!("seg-mixed-{node}-{frame}"),
+                &format!("{node}-node__audio_main__{stream:04}"),
+                payload,
+                Some("cluster-mixed".to_string()),
+                Some(cluster_sensor_positions.clone()),
+            )
+            .await;
+            worker.process_one(manifest, 1).await;
+        }
+    }
 
     let events = drain_published_manifests(&mut dsp_result_rx);
     let mixed_cluster_localizations: Vec<_> = events

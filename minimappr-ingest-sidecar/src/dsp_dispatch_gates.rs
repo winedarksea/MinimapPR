@@ -1,6 +1,7 @@
 //! Dispatch decisions for a buffered manifest: cadence/cooldown/render
 //! gates and the `ComputePayload` they produce.
 
+use super::dsp_same_sound_gate::array_crossing_seconds;
 use super::*;
 use crate::dsp_detection_funnel_counters::{record_detection_funnel, TriggerRejectionReason};
 
@@ -8,6 +9,9 @@ pub(super) struct BufferedManifestTimingGates {
     /// The gate that opened an event solve on this frame (cooldown and
     /// cadence open); not yet committed.
     pub(super) event_trigger: Option<LocalizationTriggerSource>,
+    /// The frame that trigger is placed on and committed under: this one, or
+    /// on a wide array the earlier one its sound began in.
+    pub(super) event_frame: TriggerFrame,
     pub(super) on_localization_cadence: bool,
     pub(super) on_heartbeat_cadence: bool,
     pub(super) run_classifier_render: bool,
@@ -126,10 +130,14 @@ impl DspWorker {
     ) -> BufferedManifestTimingGates {
         // A buffer that cannot solve has no event trigger; its node stays
         // visible through the heartbeat cadence.
+        let mut event_frame = trigger_evidence.frame;
         let (event_trigger, broadband_rejection) = if layout_can_solve {
             let broadband_outcome =
-                self.localization_trigger_opening(gate_key, audio_end_ns, trigger_evidence);
-            let broadband_trigger = broadband_outcome.ok();
+                self.localization_trigger_opening(gate_key, trigger_evidence);
+            let broadband_trigger = broadband_outcome.ok().map(|opened| opened.source);
+            if let Ok(opened) = broadband_outcome {
+                event_frame = opened.frame;
+            }
             // Each enabled family sees every frame (its detector keeps state);
             // the broadband trigger, then earlier families, win a tie.
             let family_policies = &self.config.detector_families.policies;
@@ -194,6 +202,7 @@ impl DspWorker {
             on_localization_cadence || self.should_emit_heartbeat(gate_key, audio_end_ns);
         BufferedManifestTimingGates {
             event_trigger,
+            event_frame,
             on_localization_cadence,
             on_heartbeat_cadence,
             run_classifier_render,
@@ -232,6 +241,13 @@ impl DspWorker {
             &owned.sensor_layout.reporting_node_id,
             &owned.decoded.channels,
             owned.sr,
+            array_crossing_seconds(&owned.sensor_layout),
+        );
+        self.localization_trigger.observe_node_audio(
+            &owned.decoded.channels,
+            owned.sr,
+            &owned.sensor_layout,
+            buffered.end_ns,
         );
         if let Some(buffers) = self.buffers.get(&owned.buffer_key) {
             self.deferred_localizations
@@ -383,8 +399,12 @@ impl DspWorker {
             pending_backlog_depth,
             LocalizationTriggerEvidence {
                 windows: &windows,
-                node_frame_relatively_loud: node_frame.relatively_loud,
-                node_frame_relative_trigger_warming_up: node_frame.relative_trigger_warming_up,
+                frame: TriggerFrame {
+                    audio_end_ns: buffered.audio_end_ns,
+                    end_time_ns: buffered.end_ns,
+                    buffered_center_time_ns: buffered.localization_center_time_ns,
+                    node_frame,
+                },
                 layout: &owned.sensor_layout,
                 sound_speed_mps: owned.effective_sound_speed_mps,
             },
@@ -422,11 +442,12 @@ impl DspWorker {
                 event_timing.event_span_seconds = sustained_window.window_seconds;
                 (event_timing, sustained_window.window_seconds)
             } else {
+                let event_frame = timing_gates.event_frame;
                 let event_window = family_event_solve_window_placement(
                     timing_gates.event_trigger,
-                    node_frame,
-                    buffered.end_ns,
-                    buffered.localization_center_time_ns,
+                    event_frame.node_frame,
+                    event_frame.end_time_ns,
+                    event_frame.buffered_center_time_ns,
                     &self.config,
                     self.deferred_localizations.is_enabled(),
                 );
@@ -538,7 +559,7 @@ impl DspWorker {
             // (`broadband`: the plain gate key, as before).
             self.commit_localization_trigger(
                 &detector_family_gate_key(&gate_key, trigger.detector_family()),
-                buffered.audio_end_ns,
+                timing_gates.event_frame.audio_end_ns,
                 &owned.sensor_layout.reporting_node_id,
             );
             if trigger == LocalizationTriggerSource::ContinuousSourceCadence {

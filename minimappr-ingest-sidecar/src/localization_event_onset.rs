@@ -21,8 +21,17 @@
 //! arrived (the event span grows around this centre for cross-node layouts).
 //! With the wait off nothing later can be read, so the window stays on the
 //! newest audio.
+//!
+//! On a wide array the onset is the earliest moment the first microphone can
+//! have heard the event: the arrival at the microphone that makes the median
+//! loud, less the crossing time. The window then grows by the crossing time,
+//! so it holds the event on every microphone. Taking the first loud channel
+//! instead would follow a raindrop on one microphone, and would miss a first
+//! arrival that fell in the previous frame.
 
 use super::*;
+use minimappr_core::stage1::cross_channel_similarity::channel_is_live;
+use minimappr_core::stage1::noise_floor_relative_trigger::median_channel_level;
 
 /// Onset resolution: short enough to place a call's attack within a few
 /// milliseconds of an 80 ms window, long enough (80 samples at 16 kHz) for a
@@ -30,16 +39,60 @@ use super::*;
 const ONSET_SCAN_BLOCK_SECONDS: f64 = 0.005;
 const NANOSECONDS_PER_SECOND_F64: f64 = 1_000_000_000.0;
 
-/// Seconds from the frame's first sample to the first block whose strongest
-/// channel reaches `level_rms`; `None` for an empty frame.
+/// How a node's channels combine into the one level its trigger follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodeLevelChannel {
+    Strongest,
+    /// Lower middle channel: a raindrop on one microphone cannot lift it.
+    Median,
+}
+
+impl NodeLevelChannel {
+    /// The channels of a frame the level is taken over: all, or the live ones
+    /// if the median channel itself is dead (one of two, two of four), where
+    /// the level would stay at 0 and no call could rise above it. A dead
+    /// channel that is not the median stays in, as the weakest: leaving it out
+    /// moves the median up one microphone and loses faint calls in rain.
+    pub(crate) fn followed_channels(self, channels: &[Vec<f32>]) -> Vec<&[f32]> {
+        let mut by_level: Vec<&[f32]> = channels.iter().map(Vec::as_slice).collect();
+        if self == Self::Strongest || by_level.is_empty() {
+            return by_level;
+        }
+        by_level.sort_by(|first, second| window_rms(first).total_cmp(&window_rms(second)));
+        let median_is_live = channel_is_live(by_level[(by_level.len() - 1) / 2]);
+        if !median_is_live && by_level.iter().any(|channel| channel_is_live(channel)) {
+            by_level.retain(|channel| channel_is_live(channel));
+        }
+        by_level
+    }
+
+    pub(crate) fn level(self, channel_levels: impl Iterator<Item = f64>) -> f64 {
+        match self {
+            Self::Strongest => channel_levels.fold(0.0, f64::max),
+            Self::Median => median_channel_level(channel_levels.collect()),
+        }
+    }
+}
+
+/// Seconds from the frame's first sample to the first block whose
+/// `level_channel` level reaches `level_rms`; `None` for an empty frame.
+///
+/// `array_crossing_seconds` (0 for a small array): the median microphone is
+/// loud only once the sound has reached most of the others, so each channel
+/// counts at its loudest within the crossing time ahead (one block more, as an
+/// arrival inside a block may first show in the next). That is no later than
+/// the first arrival and may lie before the frame (negative).
 ///
 /// A frame that cleared `level_rms` as a whole has at least one block at or
 /// above it (its mean square is the blocks' length-weighted mean), so the
-/// loudest block answers only when float rounding hides that block.
+/// loudest block answers only when float rounding (or, for the median, a
+/// different middle channel per block) hides that block.
 pub(crate) fn event_onset_offset_seconds(
     channels: &[Vec<f32>],
     sample_rate_hz: u32,
     level_rms: f64,
+    level_channel: NodeLevelChannel,
+    array_crossing_seconds: f64,
 ) -> Option<f64> {
     let frame_samples = channels.iter().map(Vec::len).max().unwrap_or(0);
     if frame_samples == 0 || sample_rate_hz == 0 {
@@ -47,24 +100,32 @@ pub(crate) fn event_onset_offset_seconds(
     }
     let block_samples =
         ((ONSET_SCAN_BLOCK_SECONDS * f64::from(sample_rate_hz)).round() as usize).max(1);
+    let block_rms_by_channel: Vec<Vec<f64>> = level_channel
+        .followed_channels(channels)
+        .into_iter()
+        .map(|channel| channel.chunks(block_samples).map(|block| f64::from(window_rms(block))).collect())
+        .collect();
+    let blocks_ahead = if level_channel == NodeLevelChannel::Median && array_crossing_seconds > 0.0 {
+        (array_crossing_seconds * f64::from(sample_rate_hz) / block_samples as f64).ceil() as usize + 1
+    } else {
+        0
+    };
     let mut loudest_block: Option<(usize, f64)> = None;
-    for block_start in (0..frame_samples).step_by(block_samples) {
-        let block_rms = channels
-            .iter()
-            .filter_map(|channel| {
-                let block_end = (block_start + block_samples).min(channel.len());
-                (block_start < block_end)
-                    .then(|| f64::from(window_rms(&channel[block_start..block_end])))
-            })
-            .fold(0.0, f64::max);
-        if block_rms >= level_rms {
-            return Some(block_start as f64 / f64::from(sample_rate_hz));
+    // `last_block` counts from the frame's first block; the onset lies `blocks_ahead` before it.
+    let onset_block = (0..frame_samples.div_ceil(block_samples) + blocks_ahead).find(|&last_block| {
+        let level = level_channel.level(block_rms_by_channel.iter().filter_map(|blocks| {
+            blocks
+                .get(last_block.saturating_sub(blocks_ahead)..blocks.len().min(last_block + 1))
+                .and_then(|ahead| ahead.iter().copied().reduce(f64::max))
+        }));
+        if loudest_block.map_or(true, |(_, loudest)| level > loudest) {
+            loudest_block = Some((last_block, level));
         }
-        if loudest_block.map_or(true, |(_, loudest_rms)| block_rms > loudest_rms) {
-            loudest_block = Some((block_start, block_rms));
-        }
-    }
-    loudest_block.map(|(block_start, _)| block_start as f64 / f64::from(sample_rate_hz))
+        level >= level_rms
+    });
+    onset_block.or(loudest_block.map(|(last_block, _)| last_block)).map(|last_block| {
+        (last_block as f64 - blocks_ahead as f64) * block_samples as f64 / f64::from(sample_rate_hz)
+    })
 }
 
 /// Centre of the event solve's node-local window: `onset .. onset + window`
@@ -112,6 +173,10 @@ pub(crate) struct EventSolveWindowPlacement {
 /// coverage wait off, the window keeps the buffered placement at the family's
 /// length (the newest audio is all that can be read). A tight window keeps a
 /// short transient from being diluted by noise in the solve.
+///
+/// A broadband event on a wide array gets the crossing time on top: after the
+/// onset, which is the earliest first arrival, or with no onset after the
+/// frame the first microphone was loud in.
 pub(crate) fn family_event_solve_window_placement(
     trigger: Option<LocalizationTriggerSource>,
     node_frame: NodeFrameTrigger,
@@ -137,6 +202,16 @@ pub(crate) fn family_event_solve_window_placement(
             window_seconds,
         };
     }
+    let crossing_seconds = if family == DetectorFamily::Broadband && trigger.is_some() && coverage_wait_enabled {
+        node_frame.array_crossing_seconds
+    } else {
+        0.0
+    };
+    let with_crossing_time = |placement: EventSolveWindowPlacement| EventSolveWindowPlacement {
+        center_time_ns: placement.center_time_ns
+            + (0.5 * crossing_seconds * NANOSECONDS_PER_SECOND_F64).round() as i128,
+        window_seconds: placement.window_seconds + crossing_seconds,
+    };
     let family_onset_offset_seconds = if family == DetectorFamily::Impulse {
         node_frame.impulse_onset_offset_seconds
     } else {
@@ -147,20 +222,20 @@ pub(crate) fn family_event_solve_window_placement(
         family_onset_offset_seconds,
         coverage_wait_enabled,
     ) else {
-        return buffered;
+        return with_crossing_time(buffered);
     };
     let Some(onset_to_center_seconds) =
         onset_to_solve_center_seconds(policy.solve_span_policy, window_seconds)
     else {
-        return buffered;
+        return with_crossing_time(buffered);
     };
     let seconds_from_frame_end_to_center =
         node_frame.frame_seconds - onset_offset_seconds - onset_to_center_seconds;
-    EventSolveWindowPlacement {
+    with_crossing_time(EventSolveWindowPlacement {
         center_time_ns: frame_end_time_ns
             - (seconds_from_frame_end_to_center * NANOSECONDS_PER_SECOND_F64).round() as i128,
         window_seconds,
-    }
+    })
 }
 
 impl DspWorker {
