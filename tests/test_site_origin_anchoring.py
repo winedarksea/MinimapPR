@@ -48,6 +48,7 @@ def _kde_processor(origin: GeoPoint, storage=None):
     processor._persisted_node_ids = set()
     processor._position_filter_by_node = {}
     processor._kde_evaluation_tasks = {}
+    processor._kde_checkpoint_tasks = {}
     processor._last_trusted_altitude_m = {}
     processor._kde_reservoir_capacity = 2048
     processor._kde_warmup_fixes = 30

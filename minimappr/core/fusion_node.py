@@ -1002,6 +1002,8 @@ class FusionNode:
         self._localization_workers.clear()
         self._classification_workers.clear()
         self._rules_workers.clear()
+        if not await self._ingest_processor.drain_background_writes(join_timeout_s):
+            self._last_error = "Timeout saving pending node metadata during shutdown"
         if self.entity_reporting is not None:  # Field Mode W3-entity
             await self.entity_reporting.stop()
         self._stopping = False
@@ -1299,6 +1301,7 @@ class FusionNode:
             },
             "last_trigger_ns": self._ingest_processor.last_trigger_ns,
             "trigger_funnel": self._ingest_processor.trigger_funnel_snapshot(),
+            "ingest_metadata_writer": self._ingest_processor.metadata_writer_snapshot(),
             "last_error": self._last_error,
             "registered_nodes": len(nodes),
             "metrics": asdict(self._metrics),
