@@ -38,14 +38,14 @@
   
   
 <script type="module">
-import init, * as bindings from '/minimappr-frontend-2901628b266758e5.js';
+import init, * as bindings from '/minimappr-frontend-d89b627c08a48035.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/minimappr-frontend-0115237f7eacd7d5_bg.wasm' });
+    wasm = await init({ module_or_path: '/minimappr-frontend-242aec57e45d9ca9_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -86,7 +86,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       line-height: 1;
     }
   </style>
-<link rel="modulepreload" href="/minimappr-frontend-2901628b266758e5.js" crossorigin="anonymous" integrity="sha384-53M50Q/VBivbCDyYRh7nfRFyynoQIza2Kdrsf0jE1Nt25PKp3NFGLjZOdiuCl3F9"><link rel="preload" href="/minimappr-frontend-0115237f7eacd7d5_bg.wasm" crossorigin="anonymous" integrity="sha384-KwBgf4KA+ft2bpyakuvst4u9vWDwYD3qMcj8rM/NLqEkth/J/euIULga20DhNLsK" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/minimappr-frontend-d89b627c08a48035.js" crossorigin="anonymous" integrity="sha384-a436z/rUGKk9UyFavWcCpbzlzTYf9U0QxvMtGIX8Dqos9AW4HJ23VSS+bbmtO/Gn"><link rel="preload" href="/minimappr-frontend-242aec57e45d9ca9_bg.wasm" crossorigin="anonymous" integrity="sha384-hQyC1pH9v6QTumQbVs5fCr9v2jdQ/JUH88kPoz/TyfvHv/oKf4msAPuQlEMUAibE" as="fetch" type="application/wasm"></head>
 <body>
   <script src="maplibre-interop.js"></script>
   <script src="audio-interop.js"></script>
