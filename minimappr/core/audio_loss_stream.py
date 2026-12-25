@@ -81,13 +81,16 @@ class NodeStream:
     # A node sends what it still holds first, however long that takes, so until
     # the stream reaches that position any gap belongs to this break. Infinite
     # after a server restart: only the wall clock says how long that took, and it
-    # may have been changed, so the positions must show when the backlog is through.
+    # may have been changed. There the lag below shows when the backlog is through.
     pause: LossWindow | None = None
     pause_start_position: int = 0
     pause_end_position: float = 0.0
-    # How far uploads trail live audio (offset unknown) at best, and since when.
-    least_behind_seconds: float = math.inf
-    least_behind_since_seconds: float = 0.0
+    # Since a server restart: the least that arrivals trailed the positions (offset
+    # unknown), since when, and what it would be had the break lasted as long as
+    # the wall clock says.
+    least_lag_seconds: float = math.inf
+    least_lag_since_seconds: float = 0.0
+    wall_clock_lag_seconds: float | None = None
     # Since when only positions far behind the newest have arrived.
     far_behind_since_seconds: float | None = None
     gaps: list[MissingAudio] | None = None

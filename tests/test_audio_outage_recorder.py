@@ -563,3 +563,44 @@ async def test_a_deleted_node_does_not_keep_the_other_streams_from_being_saved(o
     await recorder.sweep()
     assert [row.node_id for row in await storage.list_audio_streams()] == ["node-b"]
     assert recorder.snapshot()["failed_writes"] == 0
+
+
+@pytest.mark.parametrize("batch_seconds", [0.1, 1.0])
+async def test_trouble_after_a_restart_without_loss_is_not_the_restarts(open_storage, batch_seconds) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    node = SimulatedNode(clock)
+
+    async def stream(recorder: AudioOutageRecorder, seconds: float, batch: float = batch_seconds) -> None:
+        for _ in range(round(seconds / batch)):
+            for frame in node.capture_seconds(batch):
+                frame.received_ns = clock.wall_ns()
+                recorder.observe(frame)
+            await recorder.sweep()
+
+    first = _recorder(storage, clock)
+    await first.start()
+    await stream(first, 18.0)
+    await first.stop(5.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    await stream(second, 5.0)
+    node.capture_seconds(30.0)
+    await stream(second, 12.0)
+    await second.stop(5.0)
+    third = _recorder(storage, clock)
+    await third.start()
+    await stream(third, 3.0)
+    for _ in range(20):  # The link stalls again and again, but everything arrives.
+        await stream(third, 3.0, batch=3.0)
+        await stream(third, 5.0)
+    node.samples += 3 * 16_000  # Lost inside the node.
+    await stream(third, 75.0)
+
+    inside, link = await _outages(storage)
+    for outage, lost_seconds, seconds in ((link, 30.0, 30.0 + batch_seconds), (inside, 3.0, 0.0)):
+        assert outage.lost_seconds == pytest.approx(lost_seconds)
+        lasted_seconds = (outage.server_end_ns - outage.server_start_ns) / NANOSECONDS_PER_SECOND
+        assert lasted_seconds == pytest.approx(seconds, abs=batch_seconds + 0.01)
+        assert not outage.server_was_stopped
+    await third.stop(5.0)

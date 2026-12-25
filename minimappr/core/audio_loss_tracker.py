@@ -59,6 +59,8 @@ class AudioLossTrackerConfig:
     late_audio_window_seconds: float = 10.0
     # Pause between uploads that marks a break in the connection.
     arrival_pause_seconds: float = 0.5
+    # After a server restart, this long without gaining on live audio means live.
+    steady_uploads_seconds: float = 2.0
     # With only capture times to go by, how much more than the server waited can be
     # missing (what a node buffers). Anything above it is a clock step.
     clock_step_slack_seconds: float = 1.0
@@ -128,7 +130,7 @@ class AudioLossTracker:
         stream.diagnostics = frame.timing_diagnostics
         stream.far_behind_since_seconds = None
         if stream.pause_end_position == math.inf:
-            self._note_backlog_progress(stream, now)
+            self._note_lag_after_server_restart(stream, now)
 
     def _note_arrival(self, stream: NodeStream, frame: ObservedFrame, now: float) -> None:
         paused_seconds = now - stream.last_arrival_monotonic_seconds
@@ -148,8 +150,7 @@ class AudioLossTracker:
     def _note_pause(self, stream: NodeStream, frame: ObservedFrame, now: float) -> None:
         # Uploads that stop again before the backlog is through are the same break.
         # Less than one pause's worth of backlog is only jitter.
-        jitter = self._config.arrival_pause_seconds * stream.units_per_second
-        same_break = self._pause_behind_backlog(stream, jitter=jitter) is not None
+        same_break = self._pause_behind_backlog(stream, jitter=self._jitter(stream)) is not None
         if same_break:
             if stream.far_behind_since_seconds is not None:
                 return  # Frames that move nothing forward say nothing about the backlog.
@@ -159,21 +160,33 @@ class AudioLossTracker:
             stream.pause = window_since_last_arrival(stream)
             stream.pause_start_position = stream.next_position
             stream.pause_end_position = 0.0 if stream.server_stopped_ns is None else math.inf
+            if stream.server_stopped_ns is not None:
+                stream.least_lag_seconds = math.inf
+                stream.wall_clock_lag_seconds = (
+                    stream.last_arrival_monotonic_seconds - stream.next_position / stream.units_per_second
+                )
         end_window(stream.pause, frame, now)
-        stream.least_behind_seconds = math.inf
         if stream.pause_end_position != math.inf:
             stream.pause_end_position = (
                 stream.pause_start_position + stream.pause.duration_seconds() * stream.units_per_second
             )
 
-    def _note_backlog_progress(self, stream: NodeStream, now: float) -> None:
-        """After a server restart: uploads that stop catching up have caught up."""
-        behind_seconds = now - stream.next_position / stream.units_per_second
-        if behind_seconds < stream.least_behind_seconds - self._config.arrival_pause_seconds:
-            stream.least_behind_seconds = behind_seconds
-            stream.least_behind_since_seconds = now
-        elif now - stream.least_behind_since_seconds > self._config.late_audio_window_seconds:
+    def _note_lag_after_server_restart(self, stream: NodeStream, now: float) -> None:
+        """A backlog is sent faster than live audio. Two frames some time apart that
+        arrived equally late show that it is through, whatever stalled in between."""
+        lag_seconds = now - stream.next_position / stream.units_per_second
+        jitter_seconds = self._config.arrival_pause_seconds
+        if lag_seconds < stream.least_lag_seconds - jitter_seconds:
+            stream.least_lag_seconds = lag_seconds
+            stream.least_lag_since_seconds = now
+        elif (
+            lag_seconds <= stream.least_lag_seconds + jitter_seconds
+            and now - stream.least_lag_since_seconds >= self._config.steady_uploads_seconds
+        ):
             stream.pause_end_position = stream.next_position
+
+    def _jitter(self, stream: NodeStream) -> float:
+        return self._config.arrival_pause_seconds * stream.units_per_second
 
     @staticmethod
     def _pause_behind_backlog(stream: NodeStream, *, jitter: float = 0.0) -> LossWindow | None:
@@ -215,13 +228,6 @@ class AudioLossTracker:
                 capture_end_ns=frame.capture_start_ns,
                 after_diagnostics=frame.timing_diagnostics,
             )
-            if stream.pause_end_position == math.inf:
-                # The backlog ends here, and the positions tell how long the break was.
-                stream.pause_end_position = start
-                elapsed_seconds = (start - stream.pause_start_position) / stream.units_per_second
-                clock_error_seconds = now - pause.monotonic_start_seconds - elapsed_seconds
-                if abs(clock_error_seconds) > self._config.late_audio_window_seconds:
-                    window.times_uncertain = True
         else:
             # The node kept sending, so it lost this before sending.
             window = LossWindow(
@@ -283,7 +289,7 @@ class AudioLossTracker:
         reported = stream.reported_silence
         # An earlier break whose backlog never got through is an outage of its own:
         # what it lost beyond that backlog went unseen.
-        pause = self._pause_behind_backlog(stream)
+        pause = self._pause_behind_backlog(stream, jitter=self._jitter(stream))
         if reported is not None and reported.silence is not None:
             if pause is None:
                 self._events.append(OutageWithdrawn(frame.node_id, reported.outage_id))
@@ -423,6 +429,11 @@ class AudioLossTracker:
             stream.reported_silence = None
             self._events.append(OutageWithdrawn(node_id, reported.outage_id))
 
+    def _check_wall_clock(self, stream: NodeStream, window: LossWindow) -> None:
+        """Live again, the stream shows how long the server was really gone."""
+        clock_error_seconds = stream.least_lag_seconds - stream.wall_clock_lag_seconds
+        window.times_uncertain = abs(clock_error_seconds) > self._config.outage_min_seconds
+
     def _began_with_server_stop(self, window: LossWindow) -> bool:
         """The node was still being heard when the server went away."""
         if window.server_stopped_ns is None:
@@ -436,6 +447,8 @@ class AudioLossTracker:
             gap = stream.gaps.pop(0)
             lost_seconds = gap.lost_seconds()
             is_outage = lost_seconds > self._config.outage_min_seconds
+            if gap.window.server_stopped_ns is not None:
+                self._check_wall_clock(stream, gap.window)
             if gap.reported_as_ongoing and not is_outage:
                 self._events.append(OutageWithdrawn(node_id, gap.outage_id))
             if lost_seconds > 0:
