@@ -17,7 +17,7 @@ from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.models import NodeSpec, NodeType
 from minimappr.storage.audio_outage_store import NANOSECONDS_PER_DAY
 from minimappr.storage.db import Storage
-from tests.audio_outage_fixtures import NOON_NS, ManualClock, SimulatedNode
+from tests.audio_outage_fixtures import NOON_NS, ManualClock, SimulatedNode, sent_now
 
 DAY_START_NS = NOON_NS - NOON_NS % NANOSECONDS_PER_DAY
 
@@ -789,3 +789,22 @@ async def test_an_unreadable_stream_costs_no_other_node_its_restart_record(open_
     bad.stream(second.observe, 1.0)
     await second.stop(5.0)
     assert len(await storage.list_audio_streams()) == 2
+
+
+async def test_audio_received_in_the_moment_of_a_save_is_not_lost_to_the_restart(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    node.stream(first.observe, 5.0)
+    *batch, last = sent_now(clock, node.capture_seconds(1.0))
+    for frame in batch:
+        first.observe(frame)
+    await first._save_streams(stopping=False)
+    first.observe(last)
+    await first.stop(5.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    await _run_on(node, second, seconds=75)
+    assert await _daily(storage) == []
+    await second.stop(5.0)

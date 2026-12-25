@@ -84,8 +84,9 @@ class AudioOutageRecorder:
         # Outages with a row, saved or waiting, that will change once more.
         self._open_record_ids: set[str] = set()
         self._record_counts_by_node_and_day: dict[tuple[str, int], int] = {}
-        # Last audio of each stream as saved; a stream is written when it moved on.
-        self._saved_audio_ns_by_node: dict[str, int] = {}
+        # Last audio of each stream as saved, and up to which position; a stream is
+        # written when it moved on. The time alone is the same for a whole upload.
+        self._saved_audio_by_node: dict[str, tuple[int, int] | None] = {}
         self._streams_saved_seconds = -math.inf
         self._totals_written_seconds = monotonic_seconds()
         self._failed_writes = 0
@@ -109,7 +110,7 @@ class AudioOutageRecorder:
         """The node's row, and with it its records, was deleted."""
         self._tracker.forget_node(node_id)
         self._pending_by_node.pop(node_id, None)
-        self._saved_audio_ns_by_node.pop(node_id, None)
+        self._saved_audio_by_node.pop(node_id, None)
 
     # -- lifecycle ----------------------------------------------------------
 
@@ -296,14 +297,15 @@ class AudioOutageRecorder:
         self._waiting_limit_logged = False
 
     async def _save_streams(self, *, stopping: bool) -> bool:
-        saved_audio_ns = self._saved_audio_ns_by_node
+        saved_audio = self._saved_audio_by_node
         streams = self._tracker.streams()
+        newest_audio = {node_id: (stream.last_arrival_ns, stream.next_position) for node_id, stream in streams.items()}
         moved = [
             AudioStreamRow(node_id, stream.last_arrival_ns, saved_stream(stream, node_link_snapshot))
             for node_id, stream in streams.items()
-            if saved_audio_ns.get(node_id) != stream.last_arrival_ns
+            if saved_audio.get(node_id) != newest_audio[node_id]
         ]
-        ended = [node_id for node_id in saved_audio_ns if node_id not in streams]
+        ended = [node_id for node_id in saved_audio if node_id not in streams]
         if not streams and not ended:
             return True
         try:
@@ -317,8 +319,8 @@ class AudioOutageRecorder:
             return False
         self._last_write_failed = False
         for node_id in ended:
-            saved_audio_ns.pop(node_id, None)
-        saved_audio_ns.update((stream.node_id, stream.last_audio_ns) for stream in moved)
+            saved_audio.pop(node_id, None)
+        saved_audio.update(newest_audio)
         return True
 
     def _note_failed_write(self, error: Exception) -> None:
@@ -335,7 +337,7 @@ class AudioOutageRecorder:
         server = await self._storage.last_audio_server_run()
         same_host_boot = server is not None and server.host_boot_id == self._host_boot_id is not None
         for row in await self._storage.list_audio_streams() if server is not None else ():
-            self._saved_audio_ns_by_node[row.node_id] = row.last_audio_ns
+            self._saved_audio_by_node[row.node_id] = None
             # Heard from after this server's last sign of life: another one, without
             # these records, ran in between, so what was lost since is unknown.
             unseen_after_ns = server.alive_ns + _nanoseconds(
@@ -359,8 +361,6 @@ class AudioOutageRecorder:
             stream.host_restarted = stream.host_restarted or not same_host_boot
             self._mark_server_stop(stream, server)
             self._resume_outages(row, stream, open_outages)
-            # Saved again although it did not move: the stop is new.
-            self._saved_audio_ns_by_node[row.node_id] = -1
             self._tracker.resume_stream(row.node_id, stream)
         for outage in open_outages.values():
             # The node came back, but the server died before it could settle this.
