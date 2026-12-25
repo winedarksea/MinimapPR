@@ -1129,6 +1129,8 @@ class RuleActionModel(BaseModel):
 class RuleConditionModel(BaseModel):
     label_categories: list[str] = Field(default_factory=list)
     labels: list[str] = Field(default_factory=list)
+    # Any of "localized" (direction or position), "position_only", "omni" (not
+    # localized); empty accepts all. See core/rule_localization_choice.py.
     reporting_modalities: list[str] = Field(default_factory=list)
     zone_ids: list[str] = Field(default_factory=list)
     track_statuses: list[str] = Field(default_factory=list)

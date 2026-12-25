@@ -15,6 +15,7 @@ from minimappr.models import PipelineStageKind, PipelineStageStatus
 OBJECT_RECORDING_NODE_ID = "rec:site:object_render"
 TRAJECTORY_RECORDER_NODE_ID = "track:site:trajectory_recorder"
 SPEECH_PIPELINE_NODE_ID = "cls:site:speech_pipeline"
+ALERT_EVIDENCE_NODE_ID = "alert:site:evidence_clips"
 
 
 def _health(fusion_available: bool) -> str:
@@ -148,6 +149,39 @@ def _add_speech_pipeline_node(*, settings, add_node, add_edge, make_param, audio
     )
 
 
+def _add_alert_evidence_node(*, settings, add_node, add_edge, make_param, rules_node_id, fusion_available) -> None:
+    enabled = settings.alert_evidence_clips_per_day > 0
+    add_node(
+        id=ALERT_EVIDENCE_NODE_ID,
+        stage=PipelineStageKind.ALERT,
+        column="alert",
+        lane="site",
+        title="Alert Evidence",
+        subtitle="audio of the call that alerted",
+        modality="audio",
+        enabled=enabled,
+        params=[
+            make_param("Clips per day", settings.alert_evidence_clips_per_day, "alert_evidence_clips_per_day"),
+            make_param(
+                "Retention", settings.alert_evidence_retention_seconds, "alert_evidence_retention_seconds", suffix=" s"
+            ),
+            make_param("Max waiting", settings.evidence_clip_max_pending, "evidence_clip_max_pending"),
+            make_param(
+                "Held audio limit",
+                settings.evidence_clip_max_held_megabytes,
+                "evidence_clip_max_held_megabytes",
+                suffix=" MB",
+            ),
+            make_param(
+                "Min free disk", settings.evidence_clip_min_free_megabytes, "evidence_clip_min_free_megabytes", suffix=" MB"
+            ),
+        ],
+        status=PipelineStageStatus(health=_health(fusion_available) if enabled else "off"),
+        link="/settings/config#evidence_clips",
+    )
+    add_edge(rules_node_id, ALERT_EVIDENCE_NODE_ID, kind="alert", label="evidence", active=enabled)
+
+
 def add_recording_objects_pipeline_nodes(
     *,
     settings,
@@ -156,6 +190,7 @@ def add_recording_objects_pipeline_nodes(
     make_param: Callable[..., Any],
     audio_source_node_ids: Iterable[str],
     track_node_id: str,
+    rules_node_id: str,
     fusion_available: bool,
 ) -> None:
     audio_source_node_ids = list(audio_source_node_ids)
@@ -181,5 +216,13 @@ def add_recording_objects_pipeline_nodes(
         add_edge=add_edge,
         make_param=make_param,
         audio_source_node_ids=audio_source_node_ids,
+        fusion_available=fusion_available,
+    )
+    _add_alert_evidence_node(
+        settings=settings,
+        add_node=add_node,
+        add_edge=add_edge,
+        make_param=make_param,
+        rules_node_id=rules_node_id,
         fusion_available=fusion_available,
     )

@@ -1,15 +1,20 @@
-//! The "alert when localized?" choice, stored as the rule's `reporting_modalities`.
+//! How well a sound must be placed for a rule to alert, stored as the rule's `reporting_modalities`.
 
 use crate::api::RuleModel;
 use leptos::prelude::*;
 
+/// Also matches a bearing without a range, so it is the "direction or position" choice.
 const LOCALIZED_MODALITY: &str = "localized";
+const POSITION_ONLY_MODALITY: &str = "position_only";
 const NOT_LOCALIZED_MODALITY: &str = "omni";
+const POSITION_ONLY_NOTE: &str =
+    "Rarely fires on a site with one node: a single node usually gives only a direction.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LocalizationChoice {
     Any,
-    LocalizedOnly,
+    DirectionOrPosition,
+    PositionOnly,
     NotLocalizedOnly,
     /// A saved list the other choices cannot express. Kept until another one is picked.
     AsSaved,
@@ -19,7 +24,8 @@ impl LocalizationChoice {
     fn from_modalities(modalities: &[String]) -> Self {
         match modalities {
             [] => Self::Any,
-            [only] if only == LOCALIZED_MODALITY => Self::LocalizedOnly,
+            [only] if only == LOCALIZED_MODALITY => Self::DirectionOrPosition,
+            [only] if only == POSITION_ONLY_MODALITY => Self::PositionOnly,
             [only] if only == NOT_LOCALIZED_MODALITY => Self::NotLocalizedOnly,
             _ => Self::AsSaved,
         }
@@ -28,7 +34,8 @@ impl LocalizationChoice {
     fn option_value(self) -> &'static str {
         match self {
             Self::Any => "any",
-            Self::LocalizedOnly => "localized_only",
+            Self::DirectionOrPosition => "direction_or_position",
+            Self::PositionOnly => "position_only",
             Self::NotLocalizedOnly => "not_localized_only",
             Self::AsSaved => "as_saved",
         }
@@ -38,8 +45,10 @@ impl LocalizationChoice {
     fn modalities_for_option(value: &str) -> Option<Vec<String>> {
         if value == Self::Any.option_value() {
             Some(Vec::new())
-        } else if value == Self::LocalizedOnly.option_value() {
+        } else if value == Self::DirectionOrPosition.option_value() {
             Some(vec![LOCALIZED_MODALITY.to_string()])
+        } else if value == Self::PositionOnly.option_value() {
+            Some(vec![POSITION_ONLY_MODALITY.to_string()])
         } else if value == Self::NotLocalizedOnly.option_value() {
             Some(vec![NOT_LOCALIZED_MODALITY.to_string()])
         } else {
@@ -85,7 +94,8 @@ pub fn LocalizationChoiceField(rules: RwSignal<Vec<RuleModel>>, index: usize) ->
                 }
             >
                 {option(LocalizationChoice::Any, "Any".to_string())}
-                {option(LocalizationChoice::LocalizedOnly, "Only when localized".to_string())}
+                {option(LocalizationChoice::DirectionOrPosition, "Direction or position".to_string())}
+                {option(LocalizationChoice::PositionOnly, "Position only".to_string())}
                 {option(LocalizationChoice::NotLocalizedOnly, "Only when not localized".to_string())}
                 {move || {
                     let saved = modalities();
@@ -93,6 +103,10 @@ pub fn LocalizationChoiceField(rules: RwSignal<Vec<RuleModel>>, index: usize) ->
                         .then(|| option(LocalizationChoice::AsSaved, format!("As saved: {}", saved.join(", "))))
                 }}
             </select>
+            {move || {
+                (LocalizationChoice::from_modalities(&modalities()) == LocalizationChoice::PositionOnly)
+                    .then(|| view! { <small class="muted">{POSITION_ONLY_NOTE}</small> })
+            }}
         </label>
     }
 }
@@ -109,7 +123,11 @@ mod tests {
     fn each_choice_stores_a_list_that_reads_back_as_itself() {
         for (choice, stored) in [
             (LocalizationChoice::Any, list(&[])),
-            (LocalizationChoice::LocalizedOnly, list(&["localized"])),
+            (
+                LocalizationChoice::DirectionOrPosition,
+                list(&["localized"]),
+            ),
+            (LocalizationChoice::PositionOnly, list(&["position_only"])),
             (LocalizationChoice::NotLocalizedOnly, list(&["omni"])),
         ] {
             let modalities = LocalizationChoice::modalities_for_option(choice.option_value());

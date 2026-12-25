@@ -146,6 +146,7 @@ from minimappr.core.localization_uncertainty import (
 from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistry
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
+from minimappr.core.pipeline_drop_summary import ORDINARY_DROP_REASONS, PipelineDropSummary
 from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
 from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
@@ -171,6 +172,8 @@ from minimappr.core.reporting_fusion import ReportingFusionPolicy
 from minimappr.core.time_bound_label_fanout import python_direct_time_bound_classification
 from minimappr.core.detector_family_settings import python_direct_score_pooling_request
 from minimappr.core.absorbed_call_rules import AbsorbedCallRuleQueue
+from minimappr.core.alert_evidence import EVIDENCE_PAYLOAD_KEY, AlertEvidenceRecorder
+from minimappr.core.heard_call_evidence import HeardCallEvidence
 from minimappr.core.entity_reporting_coordinator import build_entity_reporting_coordinator  # Field Mode W3-entity
 from minimappr.core.retention import RetentionPolicy
 # --- Field Mode W3-birdnet-cutover ---
@@ -584,6 +587,7 @@ class FusionNode:
             else None
         )
         # --- end Field Mode W3-entity ---
+        self.alert_evidence = AlertEvidenceRecorder(self)
         self._action_handlers = action_handlers or {
             "cop": WebsocketRuleActionHandler(live_callback),
             "log": LoggingRuleActionHandler(),
@@ -792,6 +796,7 @@ class FusionNode:
         self._backpressure_warning_interval_seconds = 5.0
         self._drop_warning_last_logged_s: dict[tuple[str, str], float] = {}
         self._drop_warning_interval_seconds = 10.0
+        self._ordinary_drop_summary = PipelineDropSummary(settings.pipeline_drop_summary_interval_seconds)
         self._degraded_audio_warning_last_logged_s: dict[str, float] = {}
         self._degraded_audio_warning_interval_seconds = 10.0
         self._last_error: str | None = None
@@ -968,6 +973,9 @@ class FusionNode:
             # calls still held in the grace window would be lost alerts.
             if self.entity_reporting is not None:  # Field Mode W3-entity
                 await self._stop_entity_reporting(join_timeout_s)
+            self._ordinary_drop_summary.log_now()
+            # Last: every stage above can still raise an alert.
+            await self.alert_evidence.clips.drain(join_timeout_s)
             self._stopping = False
 
     async def _stop_entity_reporting(self, join_timeout_s: float) -> None:
@@ -1337,6 +1345,7 @@ class FusionNode:
                 "absorbed_call_rules_depth": absorbed_call_rules_depth,
                 "absorbed_call_rules_max": absorbed_call_rules_max,
             },
+            "alert_evidence": self.alert_evidence.snapshot(),
             "workers": {
                 "configured": max(1, self.fusion_config.worker_count),
                 "localization_running": sum(1 for task in self._localization_workers if not task.done()),
@@ -1434,6 +1443,7 @@ class FusionNode:
         self._ingest_processor._preprocessor_factory.set_node_override(node_id, override)
 
     async def housekeeping_tick(self, now_ns: int) -> None:
+        self._ordinary_drop_summary.log_if_due()
         await self.zone_matcher.refresh_if_due(now_ns=now_ns)
         await self._refresh_taxonomy(now_ns=now_ns)
         tracks = await self.tracker.snapshot(now_ns=now_ns)
@@ -3224,6 +3234,7 @@ class FusionNode:
                     spatial_display_mode=spatial_display_mode,
                     position_m=localization_position_m,
                     position_covariance_m2=localization_position_covariance_m2,
+                    audio_quality=audio_quality,
                 )
             else:
                 await self._label_track_of_unreported_classification(classification_tracker_feed)
@@ -3330,6 +3341,16 @@ class FusionNode:
             pipeline_item_id=assembly.detection.id,
             event_time_ns=assembly.detection.timestamp_ns,
             entity_id=decision.entity_id,
+            evidence=self.alert_evidence.capture(
+                product=product,
+                classified=classified,
+                reporting_modality=reporting_modality,
+                spatial_display_mode=spatial_display_mode,
+                position_m=localization_position_m,
+                source_node_id=source_node_id,
+                audio_quality=audio_quality,
+                suppressed_by_zone=assembly.suppressed_by_zone,
+            ),
         )
 
     def _position_observations(self):
@@ -3489,16 +3510,23 @@ class FusionNode:
         # --- Field Mode W3-entity --- each rule fires once per entity (grace-aware).
         if self.entity_reporting is not None and self.entity_reporting.applies_to(detection.label_category):
             await self.entity_reporting.on_detection_surfaced(
-                detection=detection, track=track, entity_id=product.entity_id
+                detection=detection, track=track, entity_id=product.entity_id, evidence=product.evidence
             )
             return
         # --- end Field Mode W3-entity ---
-        await self._evaluate_and_dispatch_rules(detection, track)
+        await self._evaluate_and_dispatch_rules(detection, track, evidence=product.evidence)
 
     async def _evaluate_and_dispatch_rules(
-        self, detection: DetectionEvent, track: TrackState | None, used_up_rule_ids: set[str] | None = None
+        self,
+        detection: DetectionEvent,
+        track: TrackState | None,
+        used_up_rule_ids: set[str] | None = None,
+        evidence: HeardCallEvidence | None = None,
     ) -> None:
-        """``used_up_rule_ids``: rules already done with this detection's entity; None = no entity."""
+        """``used_up_rule_ids``: rules already done with this detection's entity; None = no entity.
+
+        ``evidence`` is the evaluated call's own, whatever the detection's row holds by now.
+        """
         if used_up_rule_ids is None:
             used_up_rule_ids = set()
         evaluations = await self.rules_engine.evaluate(
@@ -3509,6 +3537,7 @@ class FusionNode:
         evaluations = [item for item in evaluations if item.uses_up_rule and item.rule_id not in used_up_rule_ids]
         used_up_rule_ids.update(item.rule_id for item in evaluations)
         dispatch_errors: list[Exception] = []
+        alert_ids: list[str] = []
         for evaluation in evaluations:
             if not evaluation.matched:
                 continue
@@ -3519,10 +3548,14 @@ class FusionNode:
                         rule_id=evaluation.rule_id,
                         detection=detection,
                         track=track,
+                        evidence=evidence,
+                        raised_alert_ids=alert_ids,
                     )
                 except Exception as exc:  # noqa: BLE001 - raised below; the other marked rules get no second chance
                     logger.exception("alert rule %s failed to dispatch", evaluation.rule_id)
                     dispatch_errors.append(exc)
+        if evidence is not None:
+            await self.alert_evidence.save_for_alerts(evidence, alert_ids=alert_ids, detection_id=detection.id)
         if dispatch_errors:
             raise dispatch_errors[0]
 
@@ -3539,7 +3572,10 @@ class FusionNode:
         rule_id: str,
         detection: DetectionEvent | None,
         track: TrackState | None,
+        evidence: HeardCallEvidence | None = None,
+        raised_alert_ids: list[str] | None = None,
     ) -> None:
+        """``raised_alert_ids`` gets the new alert's id even if its action then fails."""
         timestamp_ns = time.time_ns()
         payload = {
             "action_type": descriptor.action_type,
@@ -3547,6 +3583,8 @@ class FusionNode:
             "priority": descriptor.priority,
             "payload": descriptor.payload,
         }
+        if evidence is not None:
+            payload[EVIDENCE_PAYLOAD_KEY] = evidence.snapshot
         alert_id = await self.storage.insert_alert(
             timestamp_ns=timestamp_ns,
             rule_id=rule_id,
@@ -3556,7 +3594,10 @@ class FusionNode:
             priority=descriptor.priority,
             status="sent",
             payload=payload,
+            evidence_status=self.alert_evidence.initial_status(evidence) if evidence is not None else None,
         )
+        if raised_alert_ids is not None:
+            raised_alert_ids.append(alert_id)
         handler = self._action_handlers.get(descriptor.destination)
         if handler is None:
             handler = self._action_handlers.get("log")
@@ -4048,7 +4089,7 @@ class FusionNode:
         event_time_ns: int | None = None,
         **extras: Any,
     ) -> None:
-        """Count and rate-limit-log a silent stage drop.
+        """Count a silent stage drop, and log it: ordinary ones as periodic counts, others rate-limited.
 
         A "silent drop" is a stage exit that produces no downstream item but is
         not a timeout or raised exception — historically these were invisible
@@ -4059,6 +4100,8 @@ class FusionNode:
             return
         counters: dict[str, int] = getattr(self._metrics, field_name)
         counters[reason] = counters.get(reason, 0) + 1
+        if reason in ORDINARY_DROP_REASONS and not self._ordinary_drop_summary.count(stage, reason):
+            return
 
         rate_key = (stage, reason)
         now_s = time.monotonic()

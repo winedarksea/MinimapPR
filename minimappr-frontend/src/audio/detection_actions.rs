@@ -10,7 +10,7 @@ pub fn detection_audio_url(event_id: &str) -> String {
     )
 }
 
-fn play_detection_audio(url: &str) {
+pub fn play_audio_url(url: &str) {
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -35,11 +35,14 @@ pub fn audio_analysis_href(event_id: &str) -> String {
     format!("/audio/d/{}", js_sys::encode_uri_component(event_id))
 }
 
-pub fn download_detection(event_id: &str) {
-    let url = detection_audio_download_url(event_id);
+pub fn open_audio_download(url: &str) {
     if let Some(window) = web_sys::window() {
-        let _ = window.open_with_url(&url);
+        let _ = window.open_with_url(url);
     }
+}
+
+pub fn download_detection(event_id: &str) {
+    open_audio_download(&detection_audio_download_url(event_id));
 }
 
 #[component]
@@ -59,7 +62,7 @@ pub fn DetectionAudioActions(event_id: String) -> impl IntoView {
             class="play-btn"
             title="Play detection audio"
             on:click=move |_| {
-                play_detection_audio(&detection_audio_url(&play_eid));
+                play_audio_url(&detection_audio_url(&play_eid));
             }
         >
             "▶"

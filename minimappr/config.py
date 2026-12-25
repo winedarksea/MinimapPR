@@ -25,6 +25,7 @@ from minimappr.core.entity_reporting_config import (
 # --- end Field Mode W3-entity ---
 from minimappr.core import continuous_classifier_clip_settings as continuous_classifier_clip_defaults
 from minimappr.core import detector_family_settings as detector_family_defaults
+from minimappr.core import evidence_clip_config as evidence_clip_defaults
 from minimappr.core import faint_continuous_detection_settings as faint_continuous_defaults
 from minimappr.core import far_field_model_selection as far_field_model_selection_defaults
 from minimappr.core import fast_target_tracking_settings as fast_target_tracking_defaults
@@ -1079,6 +1080,17 @@ def _load_federation_peers(*, raw_json: str | None, config_path: Path) -> tuple[
 @dataclass(slots=True)
 class Settings:
     process_role: str = "combined"
+    # Log output (core/logging_setup.py). The plain log goes to stderr; with a
+    # directory set, each process also writes its own rotating minimappr-<role>.log
+    # there, so at most (backups + 1) x max bytes per process stay on disk.
+    log_level: str = "INFO"
+    log_file_dir: str = ""
+    log_file_max_bytes: int = 20_000_000
+    log_file_backup_count: int = 5
+    # Lines kept while the disk is slow; more than this are dropped and counted.
+    log_queue_capacity_lines: int = 10_000
+    # Ordinary pipeline drops are logged as counts this often (core/pipeline_drop_summary.py).
+    pipeline_drop_summary_interval_seconds: float = 300.0
     host: str = "0.0.0.0"
     port: int = 8080
     # Client connections (core/tcp_keepalive.py): after this much silence the kernel
@@ -2366,6 +2378,14 @@ class Settings:
     speech_conversation_gap_seconds: float = speech_defaults.DEFAULT_SPEECH_CONVERSATION_GAP_SECONDS
     # --- end speech contract ---
 
+    # Alert evidence. Meanings: core/evidence_clip_config.py. None: "evidence" beside ``snippet_dir``.
+    evidence_clip_dir: Path | None = None
+    alert_evidence_clips_per_day: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_CLIPS_PER_DAY
+    alert_evidence_retention_seconds: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_RETENTION_SECONDS
+    evidence_clip_max_pending: int = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_PENDING
+    evidence_clip_max_held_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES
+    evidence_clip_min_free_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MIN_FREE_MEGABYTES
+
     node_audio_overrides: dict = field(default_factory=dict)
 
     # Persisted UI-set overrides file (sparse YAML). See settings_store.py.
@@ -2386,6 +2406,8 @@ class Settings:
         self.birdnet_v3_labels_path = Path(self.birdnet_v3_labels_path)
         self.birdnet_model_version = str(self.birdnet_model_version).strip()
         self.speech_audio_dir = Path(self.speech_audio_dir)
+        # Beside the snippets, so moving those to a larger disk moves the evidence too.
+        self.evidence_clip_dir = Path(self.evidence_clip_dir or self.snippet_dir.parent / "evidence")
         self.effector_snapshot_dir = Path(self.effector_snapshot_dir)
         self.large_artifact_dir = Path(self.large_artifact_dir)
         self.map_overlay_dir = Path(self.map_overlay_dir)
@@ -2405,6 +2427,16 @@ class Settings:
         if not (0.0 <= self.min_localization_confidence <= 1.0):
             raise ValueError("MINIMAPPR_MIN_LOCALIZATION_CONFIDENCE must be in [0,1]")
         self.process_role = self.process_role.strip().lower() or "combined"
+        self.log_level = self.log_level.strip().upper()
+        if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("MINIMAPPR_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        if self.log_file_max_bytes < 1 or self.log_file_backup_count < 1:
+            # Zero of either would switch rotation off and let the file grow without limit.
+            raise ValueError("MINIMAPPR_LOG_FILE_MAX_BYTES and MINIMAPPR_LOG_FILE_BACKUP_COUNT must be >= 1")
+        if self.log_queue_capacity_lines < 1:
+            raise ValueError("MINIMAPPR_LOG_QUEUE_CAPACITY_LINES must be >= 1")
+        if self.pipeline_drop_summary_interval_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_PIPELINE_DROP_SUMMARY_INTERVAL_SECONDS must be > 0")
         if self.process_role not in {"combined", "api", "ingest"}:
             raise ValueError("MINIMAPPR_PROCESS_ROLE must be one of combined/api/ingest")
         self.ingest_backend = self.ingest_backend.strip().lower() or "python"
@@ -3193,6 +3225,14 @@ class Settings:
             ingest_backend = ingest_backend_raw
         kwargs: dict[str, object] = dict(
             process_role=_env_str("MINIMAPPR_PROCESS_ROLE", "combined"),
+            log_level=_env_str("MINIMAPPR_LOG_LEVEL", "INFO"),
+            log_file_dir=_env_str("MINIMAPPR_LOG_FILE_DIR", ""),
+            log_file_max_bytes=_env_int("MINIMAPPR_LOG_FILE_MAX_BYTES", 20_000_000),
+            log_file_backup_count=_env_int("MINIMAPPR_LOG_FILE_BACKUP_COUNT", 5),
+            log_queue_capacity_lines=_env_int("MINIMAPPR_LOG_QUEUE_CAPACITY_LINES", 10_000),
+            pipeline_drop_summary_interval_seconds=_env_float(
+                "MINIMAPPR_PIPELINE_DROP_SUMMARY_INTERVAL_SECONDS", 300.0
+            ),
             host=_env_str("MINIMAPPR_HOST", "0.0.0.0"),
             port=_env_int("MINIMAPPR_PORT", 8080),
             tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
@@ -3579,6 +3619,7 @@ class Settings:
             ),
             stt_trigger_min_confidence=_env_float("MINIMAPPR_STT_TRIGGER_MIN_CONFIDENCE", 0.5),
             speech_audio_dir=Path(_env_str("MINIMAPPR_SPEECH_AUDIO_DIR", "data/speech")),
+            evidence_clip_dir=_env_str("MINIMAPPR_EVIDENCE_CLIP_DIR", "") or None,
             transcript_retention_seconds=_env_float(
                 "MINIMAPPR_TRANSCRIPT_RETENTION_SECONDS", 604_800.0
             ),
@@ -4836,6 +4877,9 @@ class Settings:
 
     def speech_config(self) -> SpeechConfig:  # speech contract (C3)
         return speech_config_from_settings(self)
+
+    def evidence_clip_config(self) -> evidence_clip_defaults.EvidenceClipConfig:
+        return evidence_clip_defaults.evidence_clip_config_from_settings(self)
 
     def fusion_config(self) -> FusionConfig:
         return FusionConfig(

@@ -28,6 +28,11 @@ class SpeechCaptureJudgement:
     unlocatable_track_ids: frozenset[str]
     row_less_skip_counts: Counter[str] = field(default_factory=Counter)
 
+    @property
+    def skips_anyone(self) -> bool:
+        """Some talker in this audio may not be recorded, with or without a row of its own."""
+        return bool(self.skip_decisions or self.must_null_track_ids or self.unlocatable_track_ids)
+
     def unnulled_track_ids(self, nulled_track_ids: Collection[str]) -> frozenset[str]:
         """Skipped talkers a row that nulled these still carries."""
         return self.must_null_track_ids - (frozenset(nulled_track_ids) - self.unlocatable_track_ids)

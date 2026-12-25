@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from minimappr.main import _build_hass_state_snapshot_provider, app
-from tests.hass_helpers import build_test_bridge, node, snapshot, static_snapshot_provider, zone
+from tests.hass_helpers import RecordingMqttTransport, build_test_bridge, node, snapshot, static_snapshot_provider, zone
 
 STATUS_URL = "/api/v1/integrations/hass/status"
 REPUBLISH_URL = "/api/v1/integrations/hass/republish-discovery"
@@ -90,8 +90,6 @@ async def test_status_returns_the_full_field_set_with_a_bound_bridge(
 
 @pytest.mark.asyncio
 async def test_status_surfaces_the_last_connect_error(monkeypatch, tmp_path: Path) -> None:
-    from tests.hass_helpers import RecordingMqttTransport
-
     _configure_env(monkeypatch, tmp_path)
     bridge, _ = build_test_bridge(
         tmp_path, monkeypatch, transport=RecordingMqttTransport(fail_connect_times=1)
@@ -315,10 +313,16 @@ def test_an_unconfigured_bridge_is_still_bound_and_reports_disabled(
         assert client.get(STATUS_URL).json()["connection_state"] == "disabled"
 
 
-def test_the_bridge_is_teed_into_the_live_event_hub(monkeypatch, tmp_path: Path) -> None:
+def test_the_running_bridge_is_teed_into_the_live_event_hub(monkeypatch, tmp_path: Path) -> None:
     """Without this subscription the bridge never sees a detection at all, and
     nothing else in the system would report the omission."""
     _configure_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MINIMAPPR_HASS_ENABLED", "true")
+    monkeypatch.setenv("MINIMAPPR_HASS_MQTT_HOST", "broker.test")
+    monkeypatch.setenv("MINIMAPPR_HASS_DISCOVERY_LEDGER_PATH", str(tmp_path / "ledger.json"))
+    monkeypatch.setattr(
+        "minimappr.core.hass.bridge._build_transport", lambda _config: RecordingMqttTransport()
+    )
     with TestClient(app) as client:
         assert "hass_bridge" in app.state.live_hub.subscriber_names()
 

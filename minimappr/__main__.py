@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -24,8 +26,13 @@ except ImportError:
 
 from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
+from minimappr.core.logging_setup import LoggingOptions, configure_process_logging
+from minimappr.core.sigterm_cleanup import cleanup_on_sigterm
 from minimappr.core.tcp_keepalive import TcpKeepaliveOptions, uvicorn_http_protocol
 from minimappr.storage.db import Storage
+
+logger = logging.getLogger("minimappr.launcher")  # __name__ is "__main__" here
+_INGEST_PORT_CHECK_TIMEOUT_SECONDS = 1.0
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -116,6 +123,7 @@ def _run_server(*, no_sidecar: bool = False) -> None:
     if _should_supervise_python_ingest(settings):
         _run_split_python_server(settings)
         return
+    configure_process_logging(LoggingOptions.from_settings(settings))
     uvicorn.run(
         "minimappr.main:app",
         host=settings.host,
@@ -123,6 +131,7 @@ def _run_server(*, no_sidecar: bool = False) -> None:
         # High-frequency ingest frames would flood the access log; application
         # code emits periodic summaries instead via IngestProcessor.
         access_log=False,
+        log_config=None,  # core/logging_setup.py formats uvicorn's lines too
         http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
     )
 
@@ -138,25 +147,53 @@ def _should_supervise_python_ingest(settings: Settings) -> bool:
 
 
 def _run_split_python_server(settings: Settings) -> None:
-    ingest_process = _start_python_ingest_process(settings)
+    # This process becomes the API server; the ingest process it starts sets up its own log.
+    configure_process_logging(LoggingOptions.from_settings(settings, process_role="api"))
+    _refuse_to_start_when_ingest_port_answers(settings)
     previous_process_role = os.environ.get("MINIMAPPR_PROCESS_ROLE")
     previous_direct_ingest = os.environ.get("MINIMAPPR_DIRECT_INGEST_ENABLED")
+    ingest_process: subprocess.Popen | None = None
+    with cleanup_on_sigterm() as sigterm:
+        try:
+            with sigterm.deferred():
+                ingest_process = _start_python_ingest_process(settings)
+            _wait_for_python_ingest_ready(ingest_process, settings=settings)
+            os.environ["MINIMAPPR_PROCESS_ROLE"] = "api"
+            os.environ["MINIMAPPR_INGEST_BACKEND"] = "python"
+            os.environ["MINIMAPPR_DIRECT_INGEST_ENABLED"] = "false"
+            uvicorn.run(
+                "minimappr.main:app",
+                host=settings.host,
+                port=settings.port,
+                access_log=False,
+                log_config=None,  # core/logging_setup.py formats uvicorn's lines too
+                http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
+            )
+        finally:
+            _restore_env("MINIMAPPR_PROCESS_ROLE", previous_process_role)
+            _restore_env("MINIMAPPR_DIRECT_INGEST_ENABLED", previous_direct_ingest)
+            if ingest_process is not None:
+                _stop_python_ingest_process(ingest_process)
+
+
+def _local_ingest_host(settings: Settings) -> str:
+    return "127.0.0.1" if settings.ingest_host in {"0.0.0.0", "::", ""} else settings.ingest_host
+
+
+def _refuse_to_start_when_ingest_port_answers(settings: Settings) -> None:
+    """Otherwise the readiness check would accept the other process as our own ingest."""
     try:
-        _wait_for_python_ingest_ready(ingest_process, settings=settings)
-        os.environ["MINIMAPPR_PROCESS_ROLE"] = "api"
-        os.environ["MINIMAPPR_INGEST_BACKEND"] = "python"
-        os.environ["MINIMAPPR_DIRECT_INGEST_ENABLED"] = "false"
-        uvicorn.run(
-            "minimappr.main:app",
-            host=settings.host,
-            port=settings.port,
-            access_log=False,
-            http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
-        )
-    finally:
-        _restore_env("MINIMAPPR_PROCESS_ROLE", previous_process_role)
-        _restore_env("MINIMAPPR_DIRECT_INGEST_ENABLED", previous_direct_ingest)
-        _stop_python_ingest_process(ingest_process)
+        socket.create_connection(
+            (_local_ingest_host(settings), settings.ingest_port), timeout=_INGEST_PORT_CHECK_TIMEOUT_SECONDS
+        ).close()
+    except OSError:
+        return
+    logger.error(
+        "Port %d is already in use, probably by the ingest process of a server that was killed. "
+        "Stop that process, or set MINIMAPPR_INGEST_PORT to another port, then start again.",
+        settings.ingest_port,
+    )
+    raise SystemExit(1)
 
 
 def _start_python_ingest_process(settings: Settings) -> subprocess.Popen:
@@ -169,11 +206,7 @@ def _start_python_ingest_process(settings: Settings) -> subprocess.Popen:
         "MINIMAPPR_INGEST_PORT": str(settings.ingest_port),
         "MINIMAPPR_INGEST_HOST": settings.ingest_host,
     }
-    print(
-        "Starting MinimapPR Python ingest process on "
-        f"{settings.ingest_host}:{settings.ingest_port}",
-        flush=True,
-    )
+    logger.info("Starting MinimapPR Python ingest process on %s:%d", settings.ingest_host, settings.ingest_port)
     return subprocess.Popen([sys.executable, "-m", "minimappr", "ingest"], env=env)
 
 
@@ -185,10 +218,7 @@ def _wait_for_python_ingest_ready(
     poll_interval_seconds: float = 0.2,
 ) -> None:
     deadline = time.monotonic() + timeout_seconds
-    health_host = settings.ingest_host
-    if health_host in {"0.0.0.0", "::", ""}:
-        health_host = "127.0.0.1"
-    health_url = f"http://{health_host}:{settings.ingest_port}/health"
+    health_url = f"http://{_local_ingest_host(settings)}:{settings.ingest_port}/health"
     while True:
         if process.poll() is not None:
             raise RuntimeError(
@@ -213,13 +243,17 @@ def _wait_for_python_ingest_ready(
 def _stop_python_ingest_process(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
-    print("Stopping MinimapPR Python ingest process", flush=True)
+    logger.info("Stopping MinimapPR Python ingest process")
     process.terminate()
     try:
         process.wait(timeout=15.0)
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5.0)
+    except BaseException:
+        # A second Ctrl+C or SIGTERM while waiting: leave now, but not without the child.
+        process.kill()
+        raise
 
 
 def _restore_env(key: str, previous_value: str | None) -> None:
@@ -231,11 +265,13 @@ def _restore_env(key: str, previous_value: str | None) -> None:
 
 def _run_ingest_server() -> None:
     settings = Settings.from_env()
+    configure_process_logging(LoggingOptions.from_settings(settings))
     uvicorn.run(
         "minimappr.main:app",
         host=settings.ingest_host,
         port=settings.ingest_port,
         access_log=False,
+        log_config=None,  # core/logging_setup.py formats uvicorn's lines too
         http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
     )
 
