@@ -326,6 +326,20 @@ static constexpr uint32_t kAudioQueueSlotsAuto = detail::clampU32(
     kAudioQueueSlotsWant < kAudioQueueSlotsFit ? kAudioQueueSlotsWant : kAudioQueueSlotsFit,
     4u, 96u);
 
+// Queue slots on top of what the RAM ceiling allows, 16 ms each. Every slot comes
+// straight out of the 43-62 KiB of heap measured free with BLE on (2026-11-23),
+// and at least ~34 KiB must stay free for lwIP/btstack bursts. Raise this only
+// after reading heap_free_bytes on /api/v1/stats on real hardware with BLE on;
+// a map file cannot show it, because the queue and both stacks use the heap.
+#ifndef MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS
+#define MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS 0
+#endif
+static constexpr uint32_t kExtraAudioQueueSlots = MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS;
+static constexpr uint32_t kMaxExtraAudioQueueSlots = 6;
+static_assert(
+    MMPR_NODECFG_EXTRA_AUDIO_QUEUE_SLOTS >= 0 && kExtraAudioQueueSlots <= kMaxExtraAudioQueueSlots,
+    "more than 6 extra audio queue slots leaves too little heap for Wi-Fi and BLE");
+
 // HTTP timeout: time to push one batch at the floor goodput, doubled plus a
 // setup allowance, but never below kHttpTimeoutFloorMs. A timeout tcp_abort()s
 // the connection; set below lwIP's RTO floor (~3 * 2 * TCP_TMR_INTERVAL = 1.5 s
@@ -348,7 +362,7 @@ static constexpr uint32_t kAudioRingFrames = kAudioRingFramesAuto;
 #ifdef MMPR_NODECFG_AUDIO_QUEUE_SLOTS
 static constexpr size_t kAudioQueueSlots = MMPR_NODECFG_AUDIO_QUEUE_SLOTS;
 #else
-static constexpr size_t kAudioQueueSlots = kAudioQueueSlotsAuto;
+static constexpr size_t kAudioQueueSlots = kAudioQueueSlotsAuto + kExtraAudioQueueSlots;
 #endif
 #ifdef MMPR_NODECFG_PUBLISH_BATCH_FRAMES
 static constexpr size_t kPublishBatchFrames = MMPR_NODECFG_PUBLISH_BATCH_FRAMES;
@@ -744,7 +758,8 @@ static_assert(
          (static_cast<size_t>(kAudioQueueSlots) +
           (kPublishBatchFrames < static_cast<size_t>(kAudioQueueSlots)
                ? kPublishBatchFrames
-               : static_cast<size_t>(kAudioQueueSlots)))) <= kAudioBufferRamCeiling,
+               : static_cast<size_t>(kAudioQueueSlots)))) <=
+        kAudioBufferRamCeiling + (kExtraAudioQueueSlots * kDerivPacketSlotBytes),
     "audio ring + queue + active batch budget exceeds kAudioBufferRamCeiling");
 
 }  // namespace nodecfg
