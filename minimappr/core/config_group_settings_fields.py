@@ -263,6 +263,9 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
     "system": (
         "host",
         "port",
+        "tcp_keepalive_idle_seconds",
+        "tcp_keepalive_probe_interval_seconds",
+        "tcp_keepalive_probe_count",
         "cors_allow_origins",
         "cors_allow_credentials",
         "map_overlay_dir",
