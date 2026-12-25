@@ -31,6 +31,7 @@ struct PtzStatus {
     pan_deg: Option<f64>,
     tilt_deg: Option<f64>,
     zoom: Option<f64>,
+    failure_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -482,7 +483,10 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
         }
     };
 
-    let state_label = status.state.clone();
+    let state_label = match &status.failure_reason {
+        Some(reason) => format!("{} ({reason})", status.state),
+        None => status.state.clone(),
+    };
     let pan_tilt = match (status.pan_deg, status.tilt_deg) {
         (Some(pan), Some(tilt)) => format!("pan {pan:.0}° · tilt {tilt:.0}°"),
         _ => "position unknown".to_string(),
@@ -503,7 +507,7 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
                 {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
             </div>
             <div class="node-ptz-view">
-                <PtzLiveView node_id=node_id.clone() track_id=None on_close=Callback::new(|_| ()) />
+                <PtzLiveView node_id=node_id.clone() track_id=None />
             </div>
         </section>
     }

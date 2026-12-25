@@ -244,6 +244,7 @@ pub struct PtzStatusData {
     pub armed: bool,
     pub last_seen_ns: Option<i64>,
     pub active_track_id: Option<String>,
+    pub failure_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

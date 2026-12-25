@@ -1,0 +1,130 @@
+"""Connects, polls and shuts down one camera's driver on behalf of ``EffectorManager``."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import TYPE_CHECKING, Callable
+
+from minimappr.core.effectors.base import Effector
+from minimappr.core.effectors.error_redaction import describe_error_safely, short_failure_reason
+from minimappr.core.effectors.ptz_runtime import PtzRuntime
+from minimappr.core.effectors.shared_live_frame import SharedLiveFrame
+from minimappr.models import PtzStatus
+
+if TYPE_CHECKING:
+    from minimappr.core.effectors.registry import EffectorManagerConfig
+
+logger = logging.getLogger(__name__)
+
+
+def describe_camera_error(runtime: PtzRuntime, exc: BaseException) -> str:
+    return describe_error_safely(exc, secrets=runtime.spec.secrets)
+
+
+class PtzConnectionKeeper:
+    def __init__(self, config: "EffectorManagerConfig", *, build_driver: Callable[..., Effector | None]) -> None:
+        self._config = config
+        self._build_driver = build_driver
+
+    def should_reconnect(self, runtime: PtzRuntime) -> bool:
+        driver_is_stuck = runtime.consecutive_status_failures >= self._config.status_failures_before_reconnect
+        return (
+            (runtime.driver is None or driver_is_stuck)
+            and not runtime.slewing
+            and time.monotonic() >= runtime.next_connect_attempt_monotonic
+        )
+
+    async def try_connect(self, runtime: PtzRuntime) -> None:
+        """Connect a new driver and swap it in; on failure keep the old one and back off."""
+        driver = self._build_driver(runtime.spec, snapshot_dir=self._config.snapshot_dir)
+        if driver is None:
+            runtime.connect_failure_reason = "driver_not_configured"
+            return
+        try:
+            await asyncio.wait_for(driver.connect(), timeout=self._config.connect_timeout_seconds)
+        except BaseException as exc:
+            await self._close_driver(runtime, driver)
+            if not isinstance(exc, Exception):
+                raise
+            runtime.connect_failure_reason = short_failure_reason(exc)
+            runtime.connect_retry_delay_seconds = min(
+                self._config.max_reconnect_delay_seconds,
+                max(self._config.status_poll_interval_seconds, runtime.connect_retry_delay_seconds * 2.0),
+            )
+            runtime.next_connect_attempt_monotonic = time.monotonic() + runtime.connect_retry_delay_seconds
+            logger.warning(
+                "ptz node %s failed to connect (next attempt in %.0f s): %s",
+                runtime.spec.id,
+                runtime.connect_retry_delay_seconds,
+                describe_camera_error(runtime, exc),
+            )
+            return
+        if runtime.shut_down:
+            await self._close_driver(runtime, driver)
+            return
+        previous_driver = runtime.driver
+        runtime.driver = driver
+        runtime.connect_failure_reason = None
+        runtime.connect_retry_delay_seconds = 0.0
+        runtime.next_connect_attempt_monotonic = 0.0
+        runtime.consecutive_status_failures = 0
+        if runtime.live_frame is not None:
+            runtime.live_frame.close()
+        runtime.live_frame = (
+            SharedLiveFrame(driver.live_frame, max_age_seconds=self._config.live_frame_max_age_seconds)
+            if hasattr(driver, "live_frame")
+            else None
+        )
+        if previous_driver is not None and previous_driver is not driver:
+            await self._close_driver(runtime, previous_driver)
+        await self.refresh_status(runtime)
+
+    async def refresh_status(self, runtime: PtzRuntime) -> None:
+        """Ask the camera for its status and remember the answer."""
+        driver = runtime.driver
+        if driver is None:
+            return
+        node_id = runtime.spec.id
+        try:
+            raw = await asyncio.wait_for(driver.get_status(), timeout=self._config.status_timeout_seconds)
+        except Exception as exc:
+            logger.debug("ptz node %s get_status failed: %s", node_id, describe_camera_error(runtime, exc))
+            raw = {"state": "error", "failure_reason": short_failure_reason(exc)}
+        state = raw.get("state", "offline")
+        if state == "error":
+            runtime.consecutive_status_failures += 1
+        else:
+            runtime.consecutive_status_failures = 0
+        previous_seen_ns = runtime.camera_status.last_seen_ns if runtime.camera_status is not None else None
+        runtime.camera_status = PtzStatus(
+            node_id=node_id,
+            state=state,
+            pan_deg=raw.get("pan_deg"),
+            tilt_deg=raw.get("tilt_deg"),
+            zoom=raw.get("zoom"),
+            last_seen_ns=previous_seen_ns if state == "error" else time.time_ns(),
+            active_track_id=raw.get("active_track_id"),
+            failure_reason=raw.get("failure_reason"),
+        )
+
+    async def shut_down(self, runtime: PtzRuntime) -> None:
+        runtime.shut_down = True
+        runtime.cancel_home_return()
+        for task in list(runtime.background_tasks):
+            task.cancel()
+        if runtime.live_frame is not None:
+            runtime.live_frame.close()
+        driver, runtime.driver = runtime.driver, None
+        if driver is not None:
+            await self._close_driver(runtime, driver)
+
+    async def _close_driver(self, runtime: PtzRuntime, driver: Effector) -> None:
+        close = getattr(driver, "close", None)
+        if close is None:
+            return
+        try:
+            await asyncio.wait_for(close(), timeout=self._config.status_timeout_seconds)
+        except Exception as exc:
+            logger.debug("ptz node %s driver close failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))

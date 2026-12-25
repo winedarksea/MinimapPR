@@ -599,23 +599,6 @@ pub async fn patch_alert_status(
 
 // ── Effectors (PTZ cameras) ─────────────────────────────────────
 
-async fn post_json(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let resp = Request::post(url)
-        .header("Content-Type", "application/json")
-        .body(serde_json::to_string(body).unwrap_or_default())
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if resp.ok() {
-        resp.json::<serde_json::Value>()
-            .await
-            .map_err(|e| e.to_string())
-    } else {
-        Err(resp.text().await.unwrap_or_default())
-    }
-}
-
 pub async fn register_node(payload: serde_json::Value) -> Result<NodeStatus, String> {
     let resp = Request::post("/api/v1/nodes")
         .header("Content-Type", "application/json")
@@ -638,15 +621,7 @@ pub async fn aim_ptz_node_at_track(node_id: &str, track_id: &str) -> Result<(), 
         .unwrap_or_default();
     let url = format!("/api/v1/nodes/{encoded}/effector/aim");
     let body = serde_json::json!({ "track_id": track_id });
-    let result = post_json(&url, &body).await?;
-    match result.get("status").and_then(|v| v.as_str()) {
-        Some("COMPLETED") => Ok(()),
-        _ => Err(result
-            .get("failure_class")
-            .and_then(|v| v.as_str())
-            .unwrap_or("aim failed")
-            .to_string()),
-    }
+    ptz_action(&url, &body).await.map(|_| ())
 }
 
 /// Slew a registered camera at an explicit local ENU position.
@@ -656,15 +631,7 @@ pub async fn aim_ptz_node_at_position(node_id: &str, target_m: [f64; 3]) -> Resu
         .unwrap_or_default();
     let url = format!("/api/v1/nodes/{encoded}/effector/aim");
     let body = serde_json::json!({ "target": target_m });
-    let result = post_json(&url, &body).await?;
-    match result.get("status").and_then(|v| v.as_str()) {
-        Some("COMPLETED") => Ok(()),
-        _ => Err(result
-            .get("failure_class")
-            .and_then(|v| v.as_str())
-            .unwrap_or("aim failed")
-            .to_string()),
-    }
+    ptz_action(&url, &body).await.map(|_| ())
 }
 
 /// Capture and persist a still from a camera, linked to a track/detection.
@@ -674,21 +641,13 @@ pub async fn snapshot_ptz_node(node_id: &str, track_id: Option<&str>) -> Result<
         .unwrap_or_default();
     let url = format!("/api/v1/nodes/{encoded}/effector/snapshot");
     let body = serde_json::json!({ "track_id": track_id });
-    let result = post_json(&url, &body).await?;
-    match result.get("status").and_then(|v| v.as_str()) {
-        Some("COMPLETED") => Ok(result
-            .get("artifact_ids")
-            .and_then(|v| v.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string()),
-        _ => Err(result
-            .get("failure_class")
-            .and_then(|v| v.as_str())
-            .unwrap_or("snapshot failed")
-            .to_string()),
-    }
+    let result = ptz_action(&url, &body).await?;
+    result
+        .get("result_refs")
+        .and_then(|refs| refs.get(0))
+        .and_then(|id| id.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "still saved without an artifact id".to_string())
 }
 
 /// Live state of the outbound Home Assistant MQTT bridge. Always 200 — a bridge
@@ -742,7 +701,7 @@ pub async fn arm_ptz_node(node_id: &str) -> Result<(), String> {
         .as_string()
         .unwrap_or_default();
     let url = format!("/api/v1/nodes/{encoded}/effector/arm");
-    ptz_action(&url, &serde_json::json!({})).await
+    ptz_action(&url, &serde_json::json!({})).await.map(|_| ())
 }
 
 /// Disarm a camera node's PTZ effector.
@@ -751,13 +710,13 @@ pub async fn disarm_ptz_node(node_id: &str) -> Result<(), String> {
         .as_string()
         .unwrap_or_default();
     let url = format!("/api/v1/nodes/{encoded}/effector/disarm");
-    ptz_action(&url, &serde_json::json!({})).await
+    ptz_action(&url, &serde_json::json!({})).await.map(|_| ())
 }
 
-/// POST a PTZ action and interpret the `{status, failure_class}` result. The
-/// backend returns 409 (not 2xx) when an action is refused, so read the body in
-/// both cases rather than treating non-2xx as an opaque error.
-async fn ptz_action(url: &str, body: &serde_json::Value) -> Result<(), String> {
+/// POST a PTZ action and return its result body when it completed. The backend
+/// returns 409 (not 2xx) with a `failure_class` when an action is refused, and
+/// `detail` for request errors, so read the body in every case.
+async fn ptz_action(url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
     let resp = Request::post(url)
         .header("Content-Type", "application/json")
         .body(serde_json::to_string(body).unwrap_or_default())
@@ -769,12 +728,12 @@ async fn ptz_action(url: &str, body: &serde_json::Value) -> Result<(), String> {
         .json::<serde_json::Value>()
         .await
         .map_err(|e| e.to_string())?;
-    match result.get("status").and_then(|v| v.as_str()) {
-        Some("COMPLETED") => Ok(()),
-        _ => Err(result
-            .get("failure_class")
-            .and_then(|v| v.as_str())
-            .unwrap_or("action failed")
-            .to_string()),
+    if result.get("status").and_then(|v| v.as_str()) == Some("COMPLETED") {
+        return Ok(result);
     }
+    Err(["failure_class", "detail"]
+        .iter()
+        .find_map(|key| result.get(*key).and_then(|v| v.as_str()))
+        .unwrap_or("action failed")
+        .to_string())
 }

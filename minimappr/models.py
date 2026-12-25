@@ -1194,6 +1194,8 @@ class PtzStatus(BaseModel):
     armed: bool = False
     last_seen_ns: int | None = None
     active_track_id: str | None = None
+    # Short code for why the camera is offline or in error; never exception text.
+    failure_reason: str | None = None
 
 
 class AlertStatus(str, Enum):

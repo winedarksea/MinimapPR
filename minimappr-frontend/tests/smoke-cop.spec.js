@@ -98,3 +98,45 @@ test("transcript review displays the complete persisted text", async ({ page }) 
   await expect(page.locator(".transcript-review-text")).toHaveText(fullTranscript);
   await expect(page.getByRole("link", { name: "Analysis" })).toHaveClass(/active/);
 });
+
+test("camera live view keeps refreshing, saves stills, and stops when closed", async ({ page }) => {
+  const pixel = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  let frameRequests = 0;
+  await page.route("**/api/v1/nodes/cam-ui", (route) =>
+    route.fulfill({
+      json: {
+        id: "cam-ui",
+        node_type: "point",
+        health: "online",
+        capabilities: ["ptz_camera"],
+        ptz_status: { state: "error", armed: false, failure_reason: "timeout" },
+      },
+    }),
+  );
+  await page.route("**/api/v1/nodes/cam-ui/safety", (route) => route.fulfill({ json: {} }));
+  await page.route("**/api/v1/nodes/cam-ui/effector/snapshot.jpg*", (route) => {
+    frameRequests += 1;
+    return route.fulfill({ contentType: "image/gif", body: pixel });
+  });
+  await page.route("**/api/v1/nodes/cam-ui/effector/snapshot", (route) =>
+    route.fulfill({ json: { status: "COMPLETED", result_refs: ["artifact-ui-1"] } }),
+  );
+
+  await page.goto(`${baseUrl}/settings/nodes/cam-ui`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".effector-live-view-img")).toBeVisible();
+  await expect(page.getByText("error (timeout)")).toBeVisible();
+  await expect.poll(() => frameRequests).toBeGreaterThan(3);
+
+  await page.getByRole("button", { name: "Capture still" }).click();
+  await expect(page.getByText("Saved (artifact artifact-ui-1)")).toBeVisible();
+
+  await page.getByRole("link", { name: "Analysis" }).click();
+  await expect(page.locator(".effector-live-view-img")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  const requestsAfterClosing = frameRequests;
+  await page.waitForTimeout(1500);
+  expect(frameRequests).toBe(requestsAfterClosing);
+});

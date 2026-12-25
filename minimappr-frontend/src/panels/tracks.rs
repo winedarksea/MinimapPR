@@ -46,7 +46,10 @@ fn trigger_track_download(track_id: &str) {
 pub fn TracksPane() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
     let tracks = state.tracks;
-    let ptz_nodes = state.ptz_nodes;
+    // Only the id: `ptz_nodes` changes on every camera status update.
+    let first_ptz_node_id = Memo::new(move |_| {
+        state.ptz_nodes.with(|nodes| nodes.first().map(|node| node.node_id.clone()))
+    });
     let selected_cop_item = state.selected_cop_item;
     let audio_drawer_open = state.audio_drawer_open;
     let audio_drawer_detection_id = state.audio_drawer_detection_id;
@@ -55,9 +58,19 @@ pub fn TracksPane() -> impl IntoView {
     // Only one live view is shown at a time to keep the sidebar compact.
     let active_live_view: RwSignal<Option<(String, String)>> = RwSignal::new(None);
     let aim_error: RwSignal<Option<String>> = RwSignal::new(None);
+    // A Memo, so re-aiming at the same track keeps the running view.
+    let shown_live_view = Memo::new(move |_| active_live_view.get());
 
     view! {
         <div class="tab-pane">
+            // Above the list, which is rebuilt on every track update and would restart the view.
+            {move || shown_live_view.get().map(|(track_id, node_id)| view! {
+                <PtzLiveView
+                    node_id=node_id
+                    track_id=Some(track_id)
+                    on_close=move |_: ()| active_live_view.set(None)
+                />
+            })}
             {move || {
                 let ts = tracks.get();
                 if ts.is_empty() {
@@ -96,7 +109,6 @@ pub fn TracksPane() -> impl IntoView {
 
                             let track_id = t.track_id.clone();
                             let aim_track_id = track_id.clone();
-                            let live_view_track_id = track_id.clone();
                             let hover_id = track_id.clone();
                             let leave_id = track_id.clone();
                             let click_id = track_id.clone();
@@ -244,15 +256,12 @@ pub fn TracksPane() -> impl IntoView {
 
                                             // PTZ controls: entirely absent unless a camera-capable node is registered.
                                             {move || {
-                                                let ptz_nodes = ptz_nodes.get();
-                                                if ptz_nodes.is_empty() {
+                                                let Some(first_node_id) = first_ptz_node_id.get() else {
                                                     return ().into_any();
-                                                }
-                                                let first_node_id = ptz_nodes[0].node_id.clone();
+                                                };
                                                 let aim_track_id = aim_track_id.clone();
                                                 let click_track_id = aim_track_id.clone();
                                                 let click_node_id = first_node_id.clone();
-                                                let live_view_track_id = live_view_track_id.clone();
                                                 let is_live = active_live_view.get()
                                                     .as_ref()
                                                     .map(|(t, _)| *t == aim_track_id)
@@ -284,17 +293,6 @@ pub fn TracksPane() -> impl IntoView {
                                                                 <span class="daily-error">{e}</span>
                                                             })}
                                                         </div>
-                                                        {move || {
-                                                            active_live_view.get().filter(|(t, _)| *t == live_view_track_id).map(|(t, node_id)| {
-                                                                view! {
-                                                                    <PtzLiveView
-                                                                        node_id=node_id
-                                                                        track_id=Some(t)
-                                                                        on_close=move |_: ()| active_live_view.set(None)
-                                                                    />
-                                                                }
-                                                            })
-                                                        }}
                                                     </dd>
                                                 }.into_any()
                                             }}

@@ -1,0 +1,120 @@
+"""Per-camera runtime state for ``EffectorManager``, and driver selection."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from minimappr.core.effectors.base import Effector
+from minimappr.core.effectors.onvif_ptz import OnvifPtzDriver
+from minimappr.core.effectors.reolink_http import ReolinkHttpClient
+from minimappr.core.effectors.reolink_ptz import ReolinkPtzDriver
+from minimappr.core.effectors.shared_live_frame import SharedLiveFrame
+from minimappr.models import NodeOrientation, NodeSafetyConfig, PtzStatus, Vec3
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PTZ_DRIVER = "onvif"
+REOLINK_PTZ_DRIVER = "reolink"
+
+
+@dataclass(slots=True)
+class PtzNodeSpec:
+    id: str
+    position_m: Vec3 | None
+    orientation: NodeOrientation
+    transport: dict[str, Any]
+    metadata: dict[str, Any]
+    properties: dict[str, Any]
+    safety: NodeSafetyConfig
+
+    @property
+    def secrets(self) -> tuple[str, ...]:
+        """Values that must never appear in a log line."""
+        return (str(self.transport.get("password") or ""),)
+
+
+@dataclass(slots=True)
+class PtzRuntime:
+    spec: PtzNodeSpec
+    driver: Effector | None = None
+    # Last answer from the camera. Readers use this copy, so a slow or hung
+    # camera never delays a node list or a status broadcast.
+    camera_status: PtzStatus | None = None
+    armed: bool = False
+    slewing: bool = False
+    # Set once the node is detached, so a connect still in flight is discarded.
+    shut_down: bool = False
+    connect_failure_reason: str | None = None
+    next_connect_attempt_monotonic: float = 0.0
+    connect_retry_delay_seconds: float = 0.0
+    consecutive_status_failures: int = 0
+    last_slew_ns: int | None = None
+    active_track_id: str | None = None
+    home_return_task: asyncio.Task[None] | None = None
+    live_frame: SharedLiveFrame | None = None
+    background_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    def cancel_home_return(self) -> None:
+        task, self.home_return_task = self.home_return_task, None
+        if task is not None:
+            task.cancel()
+
+    def current_status(self) -> PtzStatus:
+        if self.driver is None or self.camera_status is None:
+            return PtzStatus(
+                node_id=self.spec.id, state="offline", armed=self.armed, failure_reason=self.connect_failure_reason
+            )
+        return self.camera_status.model_copy(
+            update={
+                "armed": self.armed,
+                "state": "slewing" if self.slewing else self.camera_status.state,
+                "active_track_id": self.camera_status.active_track_id or self.active_track_id,
+            }
+        )
+
+
+def ptz_spec_from_node_row(row: dict[str, Any]) -> PtzNodeSpec:
+    return PtzNodeSpec(
+        id=row["id"],
+        position_m=tuple(row["position_m"]) if row.get("position_m") else None,
+        orientation=NodeOrientation.model_validate(row.get("orientation") or {}),
+        transport=dict(row.get("transport") or {}),
+        metadata=dict(row.get("metadata") or {}),
+        properties=dict(row.get("properties") or {}),
+        safety=NodeSafetyConfig.model_validate(row.get("safety") or {}),
+    )
+
+
+def build_ptz_driver(spec: PtzNodeSpec, *, snapshot_dir: Path) -> Effector | None:
+    transport = spec.transport or {}
+    host = transport.get("host")
+    if not host:
+        logger.warning("ptz node %s has no transport.host; driver not created", spec.id)
+        return None
+    port = int(transport.get("port", 80))
+    username = str(transport.get("username", ""))
+    password = str(transport.get("password", ""))
+    driver_name = str(transport.get("driver") or DEFAULT_PTZ_DRIVER)
+    if driver_name == REOLINK_PTZ_DRIVER:
+        return ReolinkPtzDriver(
+            effector_id=spec.id,
+            client=ReolinkHttpClient(host=host, port=port, username=username, password=password),
+        )
+    if driver_name != DEFAULT_PTZ_DRIVER:
+        logger.warning("ptz node %s names an unknown transport.driver; driver not created", spec.id)
+        return None
+    return OnvifPtzDriver(
+        effector_id=spec.id,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        camera_pos=spec.position_m or (0.0, 0.0, 0.0),
+        camera_orientation=spec.orientation,
+        snapshot_dir=snapshot_dir,
+        rtsp_url=transport.get("rtsp_url"),
+    )

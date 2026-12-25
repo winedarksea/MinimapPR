@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -64,6 +64,7 @@ from minimappr.api.node_audio_override import (
     persist_node_audio_overrides,
 )
 from minimappr.api.recording_routes import recording_router  # recording objects contract (C1)
+from minimappr.api.effector_routes import effector_router
 from minimappr.api.speech_routes import speech_router  # speech contract (C3)
 from minimappr.api.detection_similarity_routes import detection_similarity_router
 from minimappr.api.spool_consumer import IngestSpoolConsumer
@@ -253,7 +254,6 @@ from minimappr.models import (
     StoreForwardIngestResponse,
     TrackState,
     TrainingExampleKind,
-    Vec3,
     ZoneOccupancyState,
     ZoneSpec,
 )
@@ -1698,6 +1698,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
+app.include_router(effector_router)  # PTZ cameras: /api/v1/nodes/{id}/effector/*, /api/v1/node-artifacts/*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
@@ -1765,9 +1766,13 @@ def _non_finite_floats_as_text(value: Any) -> Any:
 async def request_validation_error_handler(request: Request, exc: RequestValidationError):
     # Starlette parses NaN/Infinity in JSON bodies; echoing that input back in
     # the default 422 would make the response itself unserializable (a 500).
+    errors = exc.errors()
+    if request.url.path.startswith("/api/v1/nodes"):
+        # Node bodies carry ``transport`` credentials, and a model-level error echoes the whole body.
+        errors = [{key: value for key, value in error.items() if key != "input"} for error in errors]
     return JSONResponse(
         status_code=422,
-        content={"detail": _non_finite_floats_as_text(jsonable_encoder(exc.errors()))},
+        content={"detail": _non_finite_floats_as_text(jsonable_encoder(errors))},
     )
 
 
@@ -2429,7 +2434,7 @@ async def list_nodes(
         # Yield after each node so pipeline lock holders (NodeRegistry, MultiSensorBuffer)
         # get a chance to run between per-node awaits.
         await asyncio.sleep(0)
-    return nodes
+    return [_redact_node_transport(node) for node in nodes]
 
 
 @app.get("/api/v1/nodes/omni-detection-summary")
@@ -2461,26 +2466,6 @@ def _redact_node_transport(node: dict[str, Any]) -> dict[str, Any]:
     redacted = dict(node)
     redacted["transport"] = {}
     return redacted
-
-
-class _EffectorAimBody(BaseModel):
-    track_id: str | None = None
-    target: Vec3 | None = None
-
-    @model_validator(mode="after")
-    def _validate(self) -> "_EffectorAimBody":
-        if self.track_id is None and self.target is None:
-            raise ValueError("Either track_id or target must be provided")
-        return self
-
-
-class _EffectorSnapshotBody(BaseModel):
-    track_id: str | None = None
-    detection_id: str | None = None
-
-
-class _EffectorArmBody(BaseModel):
-    zone_id: str | None = None
 
 
 def _node_row_to_runtime_spec(node: dict[str, Any]) -> NodeSpec:
@@ -2674,103 +2659,6 @@ async def patch_node_safety(node_id: str, payload: NodeSafetyConfig, request: Re
         raise HTTPException(status_code=404, detail="Node not found")
     await _broadcast_node_updated(state, node_id)
     return payload
-
-
-async def _require_ptz_node(state, node_id: str) -> None:
-    node = await state.storage.get_node_by_id(node_id)
-    if node is None:
-        raise HTTPException(status_code=404, detail="Node not found")
-    if not _node_has_capability(node, NodeCapability.PTZ_CAMERA):
-        raise HTTPException(status_code=404, detail="node has no effector capability")
-
-
-@app.get("/api/v1/nodes/{node_id}/effector/status")
-async def get_node_effector_status(node_id: str, request: Request) -> dict:
-    state = _require_state(request)
-    await _require_ptz_node(state, node_id)
-    manager: EffectorManager = state.effector_manager
-    status = await manager.get_status(node_id)
-    capabilities = await manager.get_capabilities(node_id)
-    return {
-        "node_id": node_id,
-        "status": status.model_dump(mode="json") if status is not None else None,
-        "capabilities": capabilities,
-    }
-
-
-@app.post("/api/v1/nodes/{node_id}/effector/arm")
-async def arm_node_effector(node_id: str, payload: _EffectorArmBody, request: Request) -> JSONResponse:
-    state = _require_state(request)
-    await _require_ptz_node(state, node_id)
-    result = await state.effector_manager.arm(node_id, zone_id=payload.zone_id)
-    status_code = 200 if result.status == "COMPLETED" else 409
-    return JSONResponse(status_code=status_code, content=result.model_dump(mode="json"))
-
-
-@app.post("/api/v1/nodes/{node_id}/effector/disarm")
-async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
-    state = _require_state(request)
-    await _require_ptz_node(state, node_id)
-    result = await state.effector_manager.disarm(node_id)
-    status_code = 200 if result.status == "COMPLETED" else 409
-    return JSONResponse(status_code=status_code, content=result.model_dump(mode="json"))
-
-
-@app.post("/api/v1/nodes/{node_id}/effector/aim")
-async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
-    state = _require_state(request)
-    await _require_ptz_node(state, node_id)
-    target_pos = payload.target
-    if target_pos is None:
-        tracks = await state.storage.list_tracks(limit=1000)
-        track = next((t for t in tracks if t["id"] == payload.track_id), None)
-        if track is None:
-            raise HTTPException(status_code=404, detail="Track not found")
-        target_pos = tuple(float(v) for v in track["position_m"])
-    result = await state.effector_manager.slew_to_target(node_id, target_pos, track_id=payload.track_id)
-    status_code = 200 if result.status == "COMPLETED" else 409
-    return JSONResponse(status_code=status_code, content=result.model_dump(mode="json"))
-
-
-@app.post("/api/v1/nodes/{node_id}/effector/snapshot")
-async def snapshot_node_effector(node_id: str, payload: _EffectorSnapshotBody, request: Request) -> JSONResponse:
-    state = _require_state(request)
-    await _require_ptz_node(state, node_id)
-    result = await state.effector_manager.capture(
-        node_id,
-        track_id=payload.track_id,
-        detection_id=payload.detection_id,
-    )
-    status_code = 200 if result.status == "COMPLETED" else 409
-    return JSONResponse(status_code=status_code, content=result.model_dump(mode="json"))
-
-
-@app.get("/api/v1/nodes/{node_id}/effector/snapshot.jpg")
-async def node_effector_snapshot_live(node_id: str, request: Request) -> FileResponse:
-    state = _require_state(request)
-    await _require_ptz_node(state, node_id)
-    try:
-        path = await state.effector_manager.snapshot_live(node_id)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Snapshot failed: {exc}") from exc
-    if path is None:
-        raise HTTPException(status_code=404, detail="Effector not found or snapshot unsupported")
-    return FileResponse(path=path, media_type="image/jpeg")
-
-
-@app.get("/api/v1/node-artifacts/{artifact_id}")
-async def get_node_artifact(artifact_id: str, request: Request) -> FileResponse:
-    state = _require_state(request)
-    row = await state.storage.get_node_artifact(artifact_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Artifact not found")
-    artifact_path = Path(row["path"]).resolve()
-    snapshot_root: Path = state.settings.effector_snapshot_dir.resolve()
-    if not artifact_path.exists():
-        raise HTTPException(status_code=404, detail="Artifact file no longer exists")
-    if not artifact_path.is_relative_to(snapshot_root):
-        raise HTTPException(status_code=403, detail="Artifact path is outside snapshot directory")
-    return FileResponse(path=artifact_path, media_type="image/jpeg")
 
 
 async def _runtime_node_health_counts(

@@ -22,6 +22,14 @@ from minimappr.models import Vec3
 ExecutionStatus = Literal["COMPLETED", "FAILED", "REJECTED"]
 
 
+class EffectorDriverError(RuntimeError):
+    """Driver failure whose ``reason`` is a short code that is safe to return from the API."""
+
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 @dataclass(slots=True)
 class EffectorCapabilities:
     """What an effector was probed to support, plus the strategies selected."""

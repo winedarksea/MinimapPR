@@ -48,6 +48,10 @@ from minimappr.models import (
 
 logger = logging.getLogger(__name__)
 
+# At DEBUG aiosqlite logs every statement's parameters, which include camera
+# logins (``nodes.transport_json``).
+logging.getLogger("aiosqlite").setLevel(logging.INFO)
+
 
 def _finite_only(value: Any) -> Any:
     """Replace non-finite floats with None so the result is valid JSON.

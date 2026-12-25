@@ -12,7 +12,17 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
+from minimappr.core.effectors.base import (
+    EffectorCapabilities,
+    EffectorCommand,
+    EffectorDriverError,
+    ExecutionResult,
+)
+from minimappr.core.effectors.error_redaction import (
+    describe_error_safely,
+    short_failure_reason,
+    strip_url_queries_from_httpx_logs,
+)
 from minimappr.core.effectors.geometry import compute_pan_tilt
 from minimappr.models import NodeOrientation, Vec3
 
@@ -24,7 +34,7 @@ except Exception:  # pragma: no cover - optional runtime dependency
     ONVIFCamera = None  # type: ignore[assignment,misc]
 
 
-class OnvifPtzError(RuntimeError):
+class OnvifPtzError(EffectorDriverError):
     pass
 
 
@@ -41,6 +51,9 @@ _ZOOM_SPACE_KEYS = (
 # Angular deltas below this are treated as already-on-target for the timed
 # ContinuousMove approximation (its positioning error is far coarser anyway).
 _MIN_MOVE_DEG = 0.5
+
+# Live-view frames grabbed from RTSP are scaled to this width; evidence stills are not.
+_LIVE_FRAME_WIDTH_PX = 896
 
 
 def select_movement_strategy(supported_spaces: set[str]) -> str:
@@ -94,6 +107,32 @@ async def rtsp_frame_grab(rtsp_url: str, output_path: Path, *, timeout_s: float 
         )
 
 
+async def rtsp_live_frame(rtsp_url: str, *, timeout_s: float = 8.0) -> bytes:
+    """Grab one reduced JPEG frame through a pipe, so no live-view picture reaches disk."""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-loglevel", "error",
+        "-rtsp_transport", "tcp",
+        "-i", rtsp_url,
+        "-frames:v", "1",
+        "-vf", f"scale={_LIVE_FRAME_WIDTH_PX}:-2",
+        "-f", "image2pipe", "-c:v", "mjpeg",
+        "pipe:1",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        frame, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+    except asyncio.TimeoutError:
+        raise OnvifPtzError("RTSP frame-grab timed out", reason="timeout") from None
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if proc.returncode != 0 or not frame:
+        raise OnvifPtzError("RTSP frame-grab failed", reason="rtsp_frame_grab_failed")
+    return frame
+
+
 class OnvifPtzDriver:
     """Effector Protocol implementation for a generic ONVIF Profile S PTZ camera."""
 
@@ -112,6 +151,7 @@ class OnvifPtzDriver:
         continuous_move_speed: float = 0.5,
         wsdl_dir: str | None = None,
     ) -> None:
+        strip_url_queries_from_httpx_logs()
         self._effector_id = effector_id
         self._host = host
         self._port = port
@@ -140,7 +180,8 @@ class OnvifPtzDriver:
     async def connect(self) -> None:
         if ONVIFCamera is None:
             raise OnvifPtzError(
-                "onvif-zeep-async is not installed; add it to the environment to enable PTZ effectors"
+                "onvif-zeep-async is not installed; add it to the environment to enable PTZ effectors",
+                reason="onvif_package_missing",
             )
         self._camera = ONVIFCamera(self._host, self._port, self._username, self._password, self._wsdl_dir)
         await self._camera.update_xaddrs()
@@ -179,7 +220,7 @@ class OnvifPtzDriver:
                     supported_spaces.add(_CONTINUOUS_SPACE_KEY)
                 has_zoom = any(getattr(spaces, key, None) for key in _ZOOM_SPACE_KEYS)
         except Exception as exc:  # pragma: no cover - defensive against quirky firmware
-            logger.warning("PTZ capability probe failed for %s: %s", self._effector_id, exc)
+            logger.warning("PTZ capability probe failed for %s: %s", self._effector_id, self._describe(exc))
 
         if not supported_spaces:
             # Reolink and similar consumer PTZ firmwares are notoriously
@@ -203,7 +244,7 @@ class OnvifPtzDriver:
             if uri:
                 return str(uri)
         except Exception as exc:
-            logger.info("GetSnapshotUri unavailable for %s, will use RTSP frame-grab: %s", self._effector_id, exc)
+            logger.info("GetSnapshotUri unavailable for %s, will use RTSP frame-grab: %s", self._effector_id, self._describe(exc))
         return None
 
     async def get_capabilities(self) -> EffectorCapabilities:
@@ -238,7 +279,8 @@ class OnvifPtzDriver:
                 await self._move_via_selected_strategy(pan_deg, tilt_deg)
             except Exception as exc:
                 self._state = "error"
-                return ExecutionResult(status="FAILED", failure_class=f"{type(exc).__name__}", detail=str(exc))
+                logger.warning("ptz node %s move failed: %s", self._effector_id, self._describe(exc))
+                return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
             self._last_pan_deg = pan_deg
             self._last_tilt_deg = tilt_deg
             self._state = "idle"
@@ -264,7 +306,7 @@ class OnvifPtzDriver:
                     logger.debug(
                         "GotoHomePosition unavailable for %s (%s); slewing to home bearing",
                         self._effector_id,
-                        exc,
+                        self._describe(exc),
                     )
                     await self._move_via_selected_strategy(0.0, 0.0)
             except Exception:
@@ -362,7 +404,7 @@ class OnvifPtzDriver:
                     # Camera is answering again after a failed move/snapshot.
                     self._state = state = "idle"
             except Exception as exc:
-                logger.debug("ONVIF GetStatus failed for %s: %s", self._effector_id, exc)
+                logger.debug("ONVIF GetStatus failed for %s: %s", self._effector_id, self._describe(exc))
                 state = "error"
         return {
             "effector_id": self._effector_id,
@@ -382,21 +424,41 @@ class OnvifPtzDriver:
                 logger.warning(
                     "snapshot_uri fetch failed for %s, falling back to RTSP frame-grab: %s",
                     self._effector_id,
-                    exc,
+                    self._describe(exc),
                 )
         if not self._rtsp_url:
             raise OnvifPtzError("no snapshot URI available and no RTSP URL configured for frame-grab fallback")
         await rtsp_frame_grab(self._rtsp_url, dest_path)
         return dest_path
 
+    async def live_frame(self) -> bytes:
+        """One frame for the live view, held in memory only."""
+        if self._snapshot_uri:
+            try:
+                return await self._fetch_snapshot_uri()
+            except Exception as exc:
+                if not self._rtsp_url:
+                    raise
+                logger.debug("live frame via snapshot_uri failed for %s: %s", self._effector_id, self._describe(exc))
+        if not self._rtsp_url:
+            raise OnvifPtzError("no snapshot URI or RTSP URL", reason="snapshot_unsupported")
+        return await rtsp_live_frame(self._rtsp_url)
+
+    def _describe(self, exc: BaseException) -> str:
+        return describe_error_safely(exc, secrets=(self._password,))
+
     async def _snapshot_via_uri(self, dest_path: Path) -> None:
+        jpeg = await self._fetch_snapshot_uri()
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(jpeg)
+
+    async def _fetch_snapshot_uri(self) -> bytes:
         import httpx
 
         if not self._snapshot_uri:
             raise OnvifPtzError("no snapshot URI available")
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
         auth = (self._username, self._password) if self._username else None
         async with httpx.AsyncClient(timeout=8.0) as client:
             response = await client.get(self._snapshot_uri, auth=auth)
             response.raise_for_status()
-            dest_path.write_bytes(response.content)
+            return response.content

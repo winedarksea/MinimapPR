@@ -6,19 +6,56 @@ the [README](../README.md): the "PTZ camera slew-to-track" feature, `pip install
 
 ## Scope
 
-- The only driver is ONVIF PTZ (`minimappr/core/effectors/onvif_ptz.py`). A node becomes
-  an effector when it has the `ptz_camera` capability. No other effector hardware has a
+- There are two camera drivers: ONVIF PTZ (`minimappr/core/effectors/onvif_ptz.py`) and
+  Reolink's HTTP API (`minimappr/core/effectors/reolink_ptz.py`). A node becomes an
+  effector when it has the `ptz_camera` capability. No other effector hardware has a
   driver yet.
 - ONVIF support is the optional `onvif-zeep-async` dependency, from the `effector` or `full`
   extra. It is imported lazily, so a base install runs without it, and PTZ nodes report
   that the package is missing.
 - There is no camera discovery. You set the camera by hand in the node's `transport`:
-  `host` (required), `port` (default `80`), `username`, `password`, and an optional
-  `rtsp_url`.
+  `driver` (`onvif`, the default, or `reolink`), `host` (required), `port` (default `80`),
+  `username`, `password`, and an optional `rtsp_url` (ONVIF only).
 - The subsystem stays dormant until a PTZ node is registered. `effectors_enabled` is only a
   kill switch.
 
-## Driver behavior
+## Status, live view and credentials
+
+- **Status is cached.** A background poll (`effector_status_poll_interval_seconds`, default
+  `5.0`) asks each camera for its status. Node lists, status routes and broadcasts read the
+  last answer, so a hung camera delays nothing. `failure_reason` is a short code such as
+  `timeout`, `unreachable` or `login_rejected`.
+- **Reconnect.** A failed connect is retried with a delay that doubles up to 5 minutes,
+  because cameras lock an account after a few wrong passwords. Three failed status polls in
+  a row rebuild the driver. The armed state survives this, but not a server restart or a
+  change to `transport`.
+- **Live view.** `GET .../effector/snapshot.jpg` serves a reduced frame from memory, shared
+  by all viewers. Only `POST .../effector/snapshot` writes a file.
+- **Credentials.** No API response contains `transport`. Logs drop URLs, tokens and
+  passwords, and action failures return only a `failure_class`. The password is stored
+  unencrypted in the database, so treat copies of the database as sensitive. The camera
+  routes have no login check of their own: until they do, run a server that has a camera
+  with `MINIMAPPR_HOST=127.0.0.1`.
+
+## Reolink driver
+
+Tested against an RLC-823S1, firmware v3.1.0.4885. It provides stills, live view and status.
+**It does not aim yet.** The camera reports its position in counts with no documented unit,
+so `aim` returns `movement_not_measured` until the camera has been measured:
+
+```
+python scripts/probe_reolink_ptz.py --host <address> --password-file <file> [--move]
+```
+
+Without `--move` the script only reads. With `--move` it turns the camera through its full
+range, so someone must be beside it.
+
+The driver checks at connect whether the camera would move by itself (person tracking,
+patrol, or return to guard) and then refuses to aim with `camera_moves_itself:<feature>`.
+For person tracking, `bSmartTrack` is the switch. `aiTrack` names the tracking method and
+stays `1` on this model even when tracking is off.
+
+## ONVIF driver behavior
 
 - **Move mode.** At connect, the driver picks the first move mode the camera supports, in
   reliability order: `AbsoluteMove`, then `RelativeMove` (a delta from the `GetStatus`
@@ -29,8 +66,7 @@ the [README](../README.md): the "PTZ camera slew-to-track" feature, `pip install
   `capture()` writes the JPEG under `effector_snapshot_dir` (default
   `data/effector_snapshots`) and records it as a `node_artifacts` row linked to the
   triggering track or detection.
-- **Reconnect and error state.** A failed connect is retried on each status poll
-  (`effector_status_poll_interval_seconds`, default `5.0`). The camera reports `error` when
+- **Error state.** The camera reports `error` when
   a move fails or `GetStatus` gets no answer. It returns to `idle` once `GetStatus` answers
   again.
 - **Dwell, then return home.** After a slew, the camera holds for

@@ -1,5 +1,5 @@
 //! Add Node wizard: three branches — Audio/Sensor (ingest + live first-report
-//! watch), Camera/PTZ (ONVIF connect form → operator registration), and a
+//! watch), Camera/PTZ (connect form → operator registration), and a
 //! disabled Scan & Pair placeholder.
 
 use crate::api::register_node;
@@ -11,6 +11,8 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, Default)]
 struct CameraForm {
     id: String,
+    /// `transport.driver`; empty means the server default (ONVIF).
+    driver: String,
     host: String,
     port: String,
     username: String,
@@ -50,6 +52,9 @@ fn build_camera_payload(form: &CameraForm) -> Result<serde_json::Value, String> 
         "username": form.username.trim(),
         "password": form.password,
     });
+    if !form.driver.is_empty() {
+        transport["driver"] = serde_json::Value::String(form.driver.clone());
+    }
     if !form.rtsp_url.trim().is_empty() {
         transport["rtsp_url"] = serde_json::Value::String(form.rtsp_url.trim().to_string());
     }
@@ -81,7 +86,7 @@ pub fn AddNodeWizard(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -
                 <WizardCard
                     branch="camera" active_branch=active_branch
                     icon="videocam" title="Camera / PTZ"
-                    blurb="Operator-registered ONVIF PTZ camera. Enter connection details." />
+                    blurb="Operator-registered PTZ camera (ONVIF or Reolink). Enter connection details." />
                 <div class="node-wizard-card is-disabled" aria-disabled="true">
                     <span class="material-symbols-rounded node-wizard-card-icon" aria-hidden="true">"radar"</span>
                     <div class="node-wizard-card-title">"Scan & Pair"</div>
@@ -239,6 +244,13 @@ fn CameraBranch(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -> imp
         <div class="node-branch">
             <div class="compact-form-grid">
                 <label>"Camera ID"<input type="text" prop:value=move || form.get().id on:input=move |ev| form.update(|f| f.id = event_target_value(&ev)) /></label>
+                <label>
+                    "Camera type"
+                    <select prop:value=move || form.get().driver on:change=move |ev| form.update(|f| f.driver = event_target_value(&ev))>
+                        <option value="">"ONVIF"</option>
+                        <option value="reolink">"Reolink"</option>
+                    </select>
+                </label>
                 <label>"Host / IP"<input type="text" prop:value=move || form.get().host on:input=move |ev| form.update(|f| f.host = event_target_value(&ev)) /></label>
                 <label>"Port"<input type="number" placeholder="80" prop:value=move || form.get().port on:input=move |ev| form.update(|f| f.port = event_target_value(&ev)) /></label>
                 <label>"Username"<input type="text" prop:value=move || form.get().username on:input=move |ev| form.update(|f| f.username = event_target_value(&ev)) /></label>

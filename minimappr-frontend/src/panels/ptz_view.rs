@@ -1,30 +1,41 @@
 use crate::api::snapshot_ptz_node;
-use futures::StreamExt;
-use gloo_timers::future::IntervalStream;
+use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-/// Snapshot-refresh live view for a PTZ-capable node: an `<img>` whose `src` is
-/// re-fetched on a timer (no HLS/WebRTC in v1 — see plan scope boundary),
-/// plus a "Capture still" button that persists + links an evidence artifact.
+/// Pause between one frame arriving and the next request.
+const NEXT_FRAME_DELAY_MS: u32 = 100;
+/// Slower while the camera is not answering.
+const RETRY_AFTER_ERROR_DELAY_MS: u32 = 3_000;
+
+/// Snapshot-refresh live view for a PTZ-capable node: an `<img>` that asks for
+/// the next frame once the current one has arrived, plus a "Capture still"
+/// button that persists + links an evidence artifact.
+///
+/// The pending timer is owned by the component, so closing the view stops the
+/// requests. Mount it outside any list that re-renders on live updates.
 #[component]
 pub fn PtzLiveView(
     node_id: String,
     track_id: Option<String>,
-    #[prop(into)] on_close: Callback<()>,
+    /// Without it there is no close button, for pages where the view is permanent.
+    #[prop(optional, into)] on_close: Option<Callback<()>>,
 ) -> impl IntoView {
     let refresh_tick: RwSignal<f64> = RwSignal::new(js_sys::Date::now());
     let capturing = RwSignal::new(false);
     let capture_error: RwSignal<Option<String>> = RwSignal::new(None);
     let captured_artifact_id: RwSignal<Option<String>> = RwSignal::new(None);
 
-    Effect::new(move |_| {
-        spawn_local(async move {
-            let mut interval = IntervalStream::new(1_000);
-            while interval.next().await.is_some() {
-                refresh_tick.set(js_sys::Date::now());
-            }
-        });
+    let frame_failed = RwSignal::new(false);
+    let pending_refresh: StoredValue<Option<Timeout>, LocalStorage> = StoredValue::new_local(None);
+    let schedule_next_frame = move |delay_ms: u32| {
+        pending_refresh.set_value(Some(Timeout::new(delay_ms, move || {
+            refresh_tick.set(js_sys::Date::now());
+        })));
+    };
+    // Dropping a gloo Timeout cancels it.
+    on_cleanup(move || {
+        pending_refresh.try_set_value(None);
     });
 
     let img_src = {
@@ -65,11 +76,28 @@ pub fn PtzLiveView(
         <div class="effector-live-view">
             <div class="effector-live-view-header">
                 <span class="muted" style="font-size:0.8rem">{format!("Camera: {}", node_id)}</span>
-                <button class="btn-sm" title="Close live view" on:click=move |_| on_close.run(())>
-                    "✕"
-                </button>
+                {on_close.map(|on_close| view! {
+                    <button class="btn-sm" title="Close live view" on:click=move |_| on_close.run(())>
+                        "✕"
+                    </button>
+                })}
             </div>
-            <img class="effector-live-view-img" src=img_src alt="Live camera view" />
+            <img
+                class="effector-live-view-img"
+                src=img_src
+                alt="Live camera view"
+                on:load=move |_| {
+                    frame_failed.set(false);
+                    schedule_next_frame(NEXT_FRAME_DELAY_MS);
+                }
+                on:error=move |_| {
+                    frame_failed.set(true);
+                    schedule_next_frame(RETRY_AFTER_ERROR_DELAY_MS);
+                }
+            />
+            {move || frame_failed.get().then(|| view! {
+                <span class="daily-error" role="status">"No picture from the camera. Retrying."</span>
+            })}
             <div class="effector-live-view-actions">
                 <button class="btn-sm" disabled=move || capturing.get() on:click=on_capture>
                     {move || if capturing.get() { "Capturing…" } else { "Capture still" }}

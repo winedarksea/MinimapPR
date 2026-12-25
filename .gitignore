@@ -243,3 +243,6 @@ firmware/local_config/wifi_credentials.h
 resources/
 # Rust sidecar runtime spool when launched from its crate directory.
 minimappr-ingest-sidecar/data/
+
+# Camera login notes kept beside the checkout
+camera_*.txt
