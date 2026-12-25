@@ -96,6 +96,49 @@ async def test_deny_zone_makes_no_stt_call_row_or_file(tmp_path, storage) -> Non
     assert pipeline.counters()["policy_skip_deny_zone"] == 1
 
 
+async def test_listeners_hear_of_barred_speech_only(tmp_path, storage) -> None:
+    barred: list = []
+
+    async def broken_listener(_utterance) -> None:
+        raise RuntimeError("listener bug")
+
+    async def listener(utterance) -> None:
+        barred.append(utterance.utterance_id)
+
+    for zone_ids in (("aisle-3",), ("restroom",)):
+        pipeline, *_ = _pipeline(
+            tmp_path=tmp_path,
+            storage=storage,
+            zone_ids=zone_ids,
+            settings_overrides={"speech_capture_deny_zone_ids": "restroom"},
+        )
+        pipeline.add_barred_speech_listener(broken_listener)
+        pipeline.add_barred_speech_listener(listener)
+        await pipeline.process_utterance(make_utterance(f"utt-{zone_ids[0]}"))
+    assert barred == ["utt-restroom"]
+
+
+async def test_listeners_hear_of_speech_barred_during_transcription(tmp_path, storage) -> None:
+    barred: list = []
+
+    async def listener(utterance) -> None:
+        barred.append(utterance.utterance_id)
+
+    pipeline, *_ = _pipeline(
+        tmp_path=tmp_path, storage=storage, settings_overrides={"speech_capture_deny_zone_ids": "restroom"}
+    )
+    pipeline.add_barred_speech_listener(listener)
+    transcribe = pipeline._transcribe
+
+    async def talker_enters_the_zone(*args):
+        pipeline._attributor.zone_ids = ("restroom",)
+        return await transcribe(*args)
+
+    pipeline._transcribe = talker_enters_the_zone
+    assert await pipeline.process_utterance(make_utterance("utt-late")) is None
+    assert barred == ["utt-late"]
+
+
 async def test_retention_off_stores_text_only_row(tmp_path, storage) -> None:
     pipeline, buffer, engine, consumed, settings = _pipeline(tmp_path=tmp_path, storage=storage, zone_ids=("aisle-3",))
     utterance = make_utterance()

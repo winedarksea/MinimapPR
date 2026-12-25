@@ -92,6 +92,7 @@ async def test_enabled_pipeline_turns_talker_clip_into_one_transcript_row(tmp_pa
         zone_matcher=SimpleNamespace(),
         _on_transcript=_on_transcript,
         _position_observations=lambda: None,
+        alert_evidence=SimpleNamespace(on_speech_barred=_on_transcript),
     )
     pipeline = build_speech_pipeline(host)
     await pipeline.start()

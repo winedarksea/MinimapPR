@@ -784,7 +784,7 @@ def build_pipeline_graph(
     add_recording_objects_pipeline_nodes(  # recording objects / trajectory / speech contracts
         settings=settings, add_node=add_node, add_edge=add_edge, make_param=_param,
         audio_source_node_ids=[f"src:{node_id}:audio" for node_id in audio_node_ids],
-        track_node_id=track_id, fusion_available=fusion_available,
+        track_node_id=track_id, rules_node_id=rules_id, fusion_available=fusion_available,
     )
     structure_hash = _structure_hash(columns, lanes, graph_nodes, graph_edges)
     return PipelineGraph(

@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from minimappr.core.fusion_stage_carriers import LocalizedCandidate
+from minimappr.core.heard_call_evidence import HeardCallEvidence
 from minimappr.models import DetectionEvent, TrackState
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ class _AbsorbedCall:
     detection: DetectionEvent
     track: TrackState | None
     entity_id: str
+    evidence: HeardCallEvidence
 
 
 class AbsorbedCallRuleQueue:
@@ -91,6 +93,7 @@ class AbsorbedCallRuleQueue:
         spatial_display_mode: str,
         position_m: tuple[float, float, float],
         position_covariance_m2: list[list[float]] | None,
+        audio_quality: dict[str, Any],
     ) -> None:
         host = self._host
         event_time_ns = product.candidate.event_time_ns
@@ -117,8 +120,20 @@ class AbsorbedCallRuleQueue:
                 "label_confidence": classified.classification.confidence,
             }
         )
+        # Nothing stores this call: its audio exists only here, until the rules have seen it.
+        evidence = host.alert_evidence.capture(
+            product=product,
+            classified=classified,
+            reporting_modality=reporting_modality,
+            spatial_display_mode=spatial_display_mode,
+            position_m=position_m,
+            source_node_id=source_node_id,
+            audio_quality=audio_quality,
+            # Judged where the call was heard; the rules may place it at its animal, in another zone.
+            suppressed_by_zone=host._suppressed_by_loaded_zones(detection),
+        )
         call = _AbsorbedCall(
-            candidate_id=product.candidate.id, detection=detection, track=track, entity_id=entity_id
+            candidate_id=product.candidate.id, detection=detection, track=track, entity_id=entity_id, evidence=evidence
         )
         if host.fusion_config.offline_replay_mode:
             await self._queue.put(call)
@@ -157,5 +172,5 @@ class AbsorbedCallRuleQueue:
             return
         await self._host.zone_matcher.refresh_if_due(now_ns=call.detection.timestamp_ns)
         await self._entity_reporting.on_call_absorbed(
-            detection=call.detection, track=call.track, entity_id=call.entity_id
+            detection=call.detection, track=call.track, entity_id=call.entity_id, evidence=call.evidence
         )

@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import AsyncIterable, Awaitable, Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,9 @@ from typing import Any
 from minimappr.storage.detection_owned_files import FileUnlinkOutcome, unlink_file_paths
 
 logger = logging.getLogger(__name__)
+
+# Of these files, the ones a row references right now.
+PathsStillReferenced = Callable[[list[str]], Awaitable[set[str]]]
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 
@@ -111,16 +115,15 @@ def _stored_spellings(path: str) -> set[str]:
 
 
 async def _delete_if_still_unreferenced(
-    storage, orphan_files: list[str], *, grace_cutoff_ns: int, batch_size: int
+    paths_still_referenced: PathsStillReferenced, orphan_files: list[str], *, grace_cutoff_ns: int, batch_size: int
 ) -> FileUnlinkOutcome:
     totals = FileUnlinkOutcome()
     for start in range(0, len(orphan_files), batch_size):
         batch = orphan_files[start : start + batch_size]
-        spellings = await asyncio.to_thread(lambda paths: {path: _stored_spellings(path) for path in paths}, batch)
-        referenced = await storage.paths_referenced_by_rows([name for names in spellings.values() for name in names])
+        referenced = await paths_still_referenced(batch)
         outcome = await asyncio.to_thread(
             unlink_file_paths,
-            [path for path in batch if spellings[path].isdisjoint(referenced)],
+            [path for path in batch if path not in referenced],
             # Rewritten since the scan: its row may still be on the way.
             modified_before_ns=grace_cutoff_ns + 1,
         )
@@ -138,26 +141,52 @@ async def run_snippet_orphan_sweep(
     config: SnippetOrphanSweepConfig | None = None,
 ) -> SnippetOrphanSweepResult:
     """One sweep pass; ``dry_run`` counts without deleting."""
-    sweep_config = config or SnippetOrphanSweepConfig()
+
+    async def paths_still_referenced(paths: list[str]) -> set[str]:
+        spellings = await asyncio.to_thread(lambda: {path: _stored_spellings(path) for path in paths})
+        referenced = await storage.paths_referenced_by_rows([name for names in spellings.values() for name in names])
+        return {path for path in paths if not spellings[path].isdisjoint(referenced)}
+
+    return await sweep_unreferenced_files(
+        directory=Path(settings.snippet_dir).expanduser(),
+        reference_pages=storage.iter_detection_snippet_path_pages(),
+        paths_still_referenced=paths_still_referenced,
+        now_ns=now_ns,
+        dry_run=dry_run,
+        config=config or SnippetOrphanSweepConfig(),
+    )
+
+
+async def sweep_unreferenced_files(
+    *,
+    directory: Path,
+    reference_pages: AsyncIterable[list[str]],
+    paths_still_referenced: PathsStillReferenced,
+    now_ns: int,
+    dry_run: bool,
+    config: SnippetOrphanSweepConfig,
+) -> SnippetOrphanSweepResult:
+    """``reference_pages``: paths or names of every file a row references."""
+    sweep_config = config
     grace_cutoff_ns = now_ns - int(sweep_config.orphan_grace_seconds * NANOSECONDS_PER_SECOND)
     # References are read before the scan: a row committed after this read has
     # a file younger than the grace (unless write-to-commit exceeds it), so it is skipped.
     # An error here must propagate: a partial list would make live audio look orphaned.
     referenced_names: set[str] = set()
-    async for page in storage.iter_detection_snippet_path_pages():
+    async for page in reference_pages:
         referenced_names.update(os.path.basename(path) for path in page)
     orphan_files = await asyncio.to_thread(
-        _find_orphan_files, Path(settings.snippet_dir).expanduser(), sweep_config, referenced_names, grace_cutoff_ns
+        _find_orphan_files, directory, sweep_config, referenced_names, grace_cutoff_ns
     )
     if orphan_files is None:
         return SnippetOrphanSweepResult(False, 0, 0, 0)
     outcome = FileUnlinkOutcome()
     if not dry_run:
         outcome = await _delete_if_still_unreferenced(
-            storage, orphan_files, grace_cutoff_ns=grace_cutoff_ns, batch_size=sweep_config.files_per_delete_batch
+            paths_still_referenced, orphan_files, grace_cutoff_ns=grace_cutoff_ns, batch_size=sweep_config.files_per_delete_batch
         )
     if orphan_files:
-        logger.info("snippet orphan sweep (dry_run=%s): %d orphan files", dry_run, len(orphan_files))
+        logger.info("orphan sweep of %s (dry_run=%s): %d orphan files", directory, dry_run, len(orphan_files))
     return SnippetOrphanSweepResult(
         snippet_dir_present=True,
         orphan_files_found=len(orphan_files),

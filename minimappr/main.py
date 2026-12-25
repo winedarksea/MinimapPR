@@ -41,6 +41,7 @@ from minimappr.api.live_event_relay_wiring import (
     attach_ingest_side_live_event_relay,
     start_api_side_live_event_relay,
 )
+from minimappr.api.alert_audio_routes import alert_audio_router
 from minimappr.api.entity_routes import entity_router  # Field Mode W3-entity
 from minimappr.api.capture_route_support import (  # recording objects contract (C1)
     capture_pipeline_status as _capture_pipeline_status,
@@ -566,6 +567,7 @@ def _clear_bound_runtime_state(state) -> None:
 def _ensure_lifespan_runtime_directories(settings: Settings) -> None:
     settings.federation_peers_config_path.parent.mkdir(parents=True, exist_ok=True)
     settings.snippet_dir.mkdir(parents=True, exist_ok=True)
+    settings.evidence_clip_dir.mkdir(parents=True, exist_ok=True)
     settings.large_artifact_dir.mkdir(parents=True, exist_ok=True)
     settings.map_overlay_dir.mkdir(parents=True, exist_ok=True)
     settings.effector_snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -1697,6 +1699,7 @@ async def _combined_or_ingest_lifespan(app: FastAPI, settings: Settings):
 app = FastAPI(title="MinimapPR", version="0.1.0", lifespan=lifespan)
 app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
+app.include_router(alert_audio_router)  # GET /api/v1/alerts/{id}/audio
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
 app.include_router(hass_router)  # Home Assistant bridge: /api/v1/integrations/hass/*

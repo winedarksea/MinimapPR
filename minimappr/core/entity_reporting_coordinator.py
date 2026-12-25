@@ -38,6 +38,7 @@ from minimappr.core.bird_entity_registry import (
 from minimappr.core.entity_reporting_config import EntityReportingConfig
 from minimappr.core.entity_reporting_policy import EntityReportingPolicy
 from minimappr.core.entity_rule_evidence import call_located_by_report
+from minimappr.core.heard_call_evidence import HeardCall, HeardCallEvidence
 from minimappr.core.notification_grace_window import NotificationGraceWindow
 from minimappr.core.reporting_fusion import ReportingDecision
 from minimappr.core.track_perched_relocation import RelocationRevert
@@ -46,8 +47,9 @@ from minimappr.models import BirdEntityListResponse, DetectionEvent, TrackState
 _logger = logging.getLogger(__name__)
 
 LiveCallback = Callable[[dict], Awaitable[None]]
-# (detection, track, used-up rule ids): see ``notification_grace_window.EvaluateCallCallback``.
-FireRulesCallback = Callable[[DetectionEvent, TrackState | None, set[str]], Awaitable[None]]
+# (detection, track, used-up rule ids, the call's own evidence): see
+# ``notification_grace_window.EvaluateCallCallback``.
+FireRulesCallback = Callable[[DetectionEvent, TrackState | None, set[str], HeardCallEvidence | None], Awaitable[None]]
 ZoneSuppressionCheck = Callable[[DetectionEvent], bool]
 
 
@@ -190,6 +192,7 @@ class EntityReportingCoordinator:
         detection: DetectionEvent,
         track: TrackState | None,
         entity_id: str | None,
+        evidence: HeardCallEvidence | None = None,
     ) -> None:
         """Observe a surfaced detection and show it to the alert rules (grace-aware)."""
         self._note_event_time(detection.timestamp_ns)
@@ -212,9 +215,16 @@ class EntityReportingCoordinator:
         if change.uses_observed_fix and _is_localized(detection):
             self._located_report_by_entity_id[entity.entity_id] = detection
         await self._emit(change)
-        await self._show_to_rules(entity, detection, track)
+        await self._show_to_rules(entity, HeardCall(detection, evidence), track)
 
-    async def on_call_absorbed(self, *, detection: DetectionEvent, track: TrackState | None, entity_id: str) -> None:
+    async def on_call_absorbed(
+        self,
+        *,
+        detection: DetectionEvent,
+        track: TrackState | None,
+        entity_id: str,
+        evidence: HeardCallEvidence | None = None,
+    ) -> None:
         """An absorbed call can still be the first one a rule accepts (louder, or a new label)."""
         entity = self.registry.get(entity_id)
         if entity is None:
@@ -224,18 +234,19 @@ class EntityReportingCoordinator:
         if _is_localized(detection):
             # Bearing evidence: absorbed because the animal's own fix is the better one.
             detection = self._at_known_position(entity, detection)
-        await self._show_to_rules(entity, detection, entity_track)
+        await self._show_to_rules(entity, HeardCall(detection, evidence), entity_track)
 
-    async def _show_to_rules(self, entity: BirdEntityRecord, call: DetectionEvent, track: TrackState | None) -> None:
+    async def _show_to_rules(self, entity: BirdEntityRecord, call: HeardCall, track: TrackState | None) -> None:
         grace = self.grace_window
-        placed = call if _is_localized(call) else self._at_known_position(entity, call)
+        detection = call.detection
+        placed = detection if _is_localized(detection) else self._at_known_position(entity, detection)
         if not (entity.is_spatial and _is_localized(placed)):
             await grace.hold_or_fire(entity.entity_id, call, track)
         elif not await grace.release_for_spatial(entity.entity_id, call, track):
             await grace.notify_now(entity.entity_id, call, track)
 
     async def _evaluate_call(
-        self, entity_id: str, call: DetectionEvent, track: TrackState | None, used_up_rule_ids: set[str]
+        self, entity_id: str, call: HeardCall, track: TrackState | None, used_up_rule_ids: set[str]
     ) -> None:
         """Show one call to the rules as its animal stands now.
 
@@ -244,13 +255,14 @@ class EntityReportingCoordinator:
         and no lock is needed that a slow alert action could hold.
         """
         entity = self.registry.get(entity_id)
-        if entity is not None and not _is_localized(call):
-            call = self._at_known_position(entity, call)
+        detection = call.detection
+        if entity is not None and not _is_localized(detection):
+            detection = self._at_known_position(entity, detection)
         # Checked here because the call may have moved into another zone, or carry
         # another label than the report whose zone check already passed.
-        if self._suppressed_by_zone(call):
+        if self._suppressed_by_zone(detection):
             return
-        await self._fire_rules(call, track, used_up_rule_ids)
+        await self._fire_rules(detection, track, used_up_rule_ids, call.evidence)
 
     def _at_known_position(self, entity: BirdEntityRecord, call: DetectionEvent) -> DetectionEvent:
         report = self._located_report_by_entity_id.get(entity.entity_id)
