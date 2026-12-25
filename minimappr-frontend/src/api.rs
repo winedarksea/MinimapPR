@@ -624,14 +624,46 @@ pub async fn aim_ptz_node_at_track(node_id: &str, track_id: &str) -> Result<(), 
     ptz_action(&url, &body).await.map(|_| ())
 }
 
-/// Slew a registered camera at an explicit local ENU position.
-pub async fn aim_ptz_node_at_position(node_id: &str, target_m: [f64; 3]) -> Result<(), String> {
+/// Aim a camera at a map point (east, north in site meters). The server adds
+/// the ground height near the camera. Returns once the camera has arrived.
+pub async fn aim_ptz_node_at_ground(node_id: &str, east_north_m: [f64; 2]) -> Result<(), String> {
+    let body = serde_json::json!({ "ground_target": east_north_m });
+    ptz_action(&effector_url(node_id, "aim"), &body).await.map(|_| ())
+}
+
+/// Start moving, or keep moving, while a button is held (`hold_id` per press).
+pub async fn move_ptz_node(node_id: &str, direction: &str, speed: &str, hold_id: &str) -> Result<(), String> {
+    let body = serde_json::json!({ "direction": direction, "speed": speed, "hold_id": hold_id });
+    ptz_action(&effector_url(node_id, "move"), &body).await.map(|_| ())
+}
+
+pub async fn stop_ptz_node(node_id: &str, hold_id: Option<&str>) -> Result<(), String> {
+    let body = serde_json::json!({ "hold_id": hold_id });
+    ptz_action(&effector_url(node_id, "stop"), &body).await.map(|_| ())
+}
+
+/// Turn the camera so this point of its picture is in the middle.
+pub async fn center_ptz_node(node_id: &str, x_fraction: f64, y_fraction: f64) -> Result<(), String> {
+    let body = serde_json::json!({ "x": x_fraction, "y": y_fraction });
+    ptz_action(&effector_url(node_id, "center"), &body).await.map(|_| ())
+}
+
+pub async fn ptz_has_manual_controls(node_id: &str) -> bool {
+    let Ok(resp) = Request::get(&effector_url(node_id, "status")).send().await else {
+        return false;
+    };
+    resp.json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|status| status.pointer("/capabilities/extra/manual_controls")?.as_bool())
+        .unwrap_or(false)
+}
+
+fn effector_url(node_id: &str, action: &str) -> String {
     let encoded = js_sys::encode_uri_component(node_id)
         .as_string()
         .unwrap_or_default();
-    let url = format!("/api/v1/nodes/{encoded}/effector/aim");
-    let body = serde_json::json!({ "target": target_m });
-    ptz_action(&url, &body).await.map(|_| ())
+    format!("/api/v1/nodes/{encoded}/effector/{action}")
 }
 
 /// Capture and persist a still from a camera, linked to a track/detection.
@@ -731,9 +763,10 @@ async fn ptz_action(url: &str, body: &serde_json::Value) -> Result<serde_json::V
     if result.get("status").and_then(|v| v.as_str()) == Some("COMPLETED") {
         return Ok(result);
     }
-    Err(["failure_class", "detail"]
-        .iter()
-        .find_map(|key| result.get(*key).and_then(|v| v.as_str()))
-        .unwrap_or("action failed")
-        .to_string())
+    Err(crate::ptz_messages::describe_ptz_failure(
+        ["failure_class", "detail"]
+            .iter()
+            .find_map(|key| result.get(*key).and_then(|v| v.as_str()))
+            .unwrap_or("action failed"),
+    ))
 }

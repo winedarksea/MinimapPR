@@ -1,0 +1,117 @@
+"""Manual camera control for ``EffectorManager``: hold-to-move, centering, Stop, live settings."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.ptz_runtime import PtzRuntime, ptz_spec_from_node_row
+from minimappr.core.effectors.reolink_http import PtzDirection
+from minimappr.models import Vec3
+
+MANUAL_SPEEDS: dict[str, int] = {"slow": 2, "normal": 10, "fast": 24}
+
+
+def _rejected(reason: str) -> ExecutionResult:
+    return ExecutionResult(status="REJECTED", failure_class=reason)
+
+
+class PtzManualControlMixin:
+    """Uses the manager's runtimes and movement control.
+
+    Manual moves follow arming. They skip the rate limit and the no-go zones,
+    which are about aiming at a site position and have none to check here.
+    """
+
+    async def refresh_node(self, node: dict[str, Any]) -> None:
+        """Apply saved position, orientation, safety and calibration without reconnecting."""
+        runtime = self._runtimes.get(str(node["id"]))
+        if runtime is None:
+            return
+        runtime.spec = ptz_spec_from_node_row(node)
+        update_pose = getattr(runtime.driver, "update_pose", None)
+        if update_pose is not None:
+            update_pose(runtime.spec.position_m, runtime.spec.orientation)
+        await self._broadcast_status(runtime.spec.id)
+
+    def ground_target(self, node_id: str, east_m: float, north_m: float) -> Vec3 | str:
+        """A map point at the camera's ground level, or the reason there is none.
+
+        A map click has no height, and the site origin is often far above sea
+        level, so height 0 would be meters or hundreds of meters off.
+        """
+        runtime = self._runtimes.get(node_id)
+        if runtime is None:
+            return "not_found"
+        if runtime.spec.position_m is None:
+            return "camera_position_unknown"
+        if runtime.spec.height_above_ground_m is None:
+            return "camera_height_unknown"
+        return (east_m, north_m, runtime.spec.position_m[2] - runtime.spec.height_above_ground_m)
+
+    async def stop_movement(self, node_id: str, *, hold_id: str | None = None) -> ExecutionResult:
+        runtime = self._runtimes.get(node_id)
+        if runtime is None:
+            return ExecutionResult(status="FAILED", failure_class="not_found")
+        runtime.cancel_home_return()
+        result = await self._movements.stop(runtime.movement, getattr(runtime.driver, "stop", None), hold_id=hold_id)
+        self._refresh_status_in_background(runtime)
+        return result
+
+    async def hold_to_move(
+        self, node_id: str, direction: PtzDirection, *, speed: str, hold_id: str
+    ) -> ExecutionResult:
+        """Start moving, or keep moving, while a button is held."""
+        runtime = self._runtimes.get(node_id)
+        rejection = self._manual_rejection(runtime, "move_until")
+        if rejection is not None:
+            return rejection
+        driver = runtime.driver
+        return await self._movements.hold(
+            runtime.movement,
+            hold_id,
+            lambda expired: driver.move_until(direction, MANUAL_SPEEDS[speed], expired),
+            on_started=lambda: self._movement_started(runtime),
+        )
+
+    async def center_on_picture_point(self, node_id: str, x_fraction: float, y_fraction: float) -> ExecutionResult:
+        runtime = self._runtimes.get(node_id)
+        rejection = self._manual_rejection(runtime, "center_on_picture_point")
+        if rejection is not None:
+            return rejection
+        driver = runtime.driver
+        result = await self._movements.run(
+            runtime.movement,
+            MovementOwner.MANUAL,
+            lambda: driver.center_on_picture_point(x_fraction, y_fraction),
+            on_started=lambda: self._movement_started(runtime),
+        )
+        self._refresh_status_in_background(runtime)
+        return result
+
+    def _manual_rejection(self, runtime: PtzRuntime | None, driver_method: str) -> ExecutionResult | None:
+        if runtime is None or runtime.driver is None:
+            return ExecutionResult(status="FAILED", failure_class="not_found")
+        if runtime.spec.safety.require_arm_for_action and not runtime.armed:
+            return _rejected("interlock:disarmed")
+        if not hasattr(runtime.driver, driver_method):
+            return _rejected("manual_control_unsupported")
+        return None
+
+    def _movement_started(self, runtime: PtzRuntime) -> None:
+        runtime.cancel_home_return()
+        movement_task = runtime.movement.task
+
+        async def _report_while_moving() -> None:
+            while movement_task is not None and not movement_task.done():
+                await self._connections.refresh_status(runtime)
+                await self._broadcast_status(runtime.spec.id)
+                await asyncio.wait({movement_task}, timeout=self._config.moving_status_interval_seconds)
+            await self._connections.refresh_status(runtime)
+            await self._broadcast_status(runtime.spec.id)
+
+        report_task = asyncio.create_task(_report_while_moving(), name=f"ptz-moving-status-{runtime.spec.id}")
+        runtime.background_tasks.add(report_task)
+        report_task.add_done_callback(runtime.background_tasks.discard)

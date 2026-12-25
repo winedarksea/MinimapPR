@@ -265,6 +265,13 @@ class OnvifPtzDriver:
         self._armed = False
         return True
 
+    def update_pose(self, position: Vec3 | None, orientation: NodeOrientation) -> None:
+        self._camera_pos = position or (0.0, 0.0, 0.0)
+        self._camera_orientation = orientation
+
+    async def stop(self) -> None:
+        await self._ptz_service.Stop({"ProfileToken": self._media_profile_token, "PanTilt": True, "Zoom": True})
+
     async def execute(self, command: EffectorCommand) -> ExecutionResult:
         async with self._lock:
             if self._capabilities is None:

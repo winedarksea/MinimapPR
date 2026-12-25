@@ -19,6 +19,8 @@ from typing import Any, Awaitable, Callable
 from minimappr.core.effectors.base import EffectorCommand, ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
 from minimappr.core.effectors.ptz_connection import PtzConnectionKeeper, describe_camera_error
+from minimappr.core.effectors.ptz_movement import MovementOwner, PtzMovementControl
+from minimappr.core.effectors.ptz_manual_control import PtzManualControlMixin
 from minimappr.core.effectors.ptz_runtime import (
     PtzNodeSpec,
     PtzRuntime,
@@ -40,6 +42,9 @@ class EffectorManagerConfig:
     min_slew_interval_seconds: float = 3.0
     status_poll_interval_seconds: float = 5.0
     slew_dwell_seconds: float = 10.0
+    manual_hold_seconds: float = 120.0
+    # Status refresh while the camera moves, for the live angle readout.
+    moving_status_interval_seconds: float = 0.3
     connect_timeout_seconds: float = 15.0
     status_timeout_seconds: float = 8.0
     # Status failures in a row before the driver is rebuilt: an ONVIF session can
@@ -51,7 +56,7 @@ class EffectorManagerConfig:
     live_frame_max_age_seconds: float = 0.1
 
 
-class EffectorManager:
+class EffectorManager(PtzManualControlMixin):
     def __init__(
         self,
         *,
@@ -65,6 +70,7 @@ class EffectorManager:
         self._connections = PtzConnectionKeeper(
             config, build_driver=lambda spec, *, snapshot_dir: _build_driver(spec, snapshot_dir=snapshot_dir)
         )
+        self._movements = PtzMovementControl(manual_hold_seconds=config.manual_hold_seconds)
         self._runtimes: dict[str, PtzRuntime] = {}
         self._lock = asyncio.Lock()
         self._poll_task: asyncio.Task[None] | None = None
@@ -94,7 +100,7 @@ class EffectorManager:
                 await task
         async with self._lock:
             runtimes = list(self._runtimes.values())
-        await asyncio.gather(*(self._connections.shut_down(runtime) for runtime in runtimes))
+        await asyncio.gather(*(self._shut_down(runtime) for runtime in runtimes))
 
     async def register_node(self, node: dict[str, Any]) -> PtzNodeSpec:
         spec = ptz_spec_from_node_row(node)
@@ -110,7 +116,7 @@ class EffectorManager:
             runtime = self._runtimes.pop(node_id, None)
             registry_empty = not self._runtimes
         if runtime is not None:
-            await self._connections.shut_down(runtime)
+            await self._shut_down(runtime)
         await self._broadcast_status(node_id)
         if registry_empty:
             # Back to fully dormant: no PTZ nodes means no background work.
@@ -211,6 +217,7 @@ class EffectorManager:
         track_id: str | None = None,
         detection_id: str | None = None,
         execution_id: str | None = None,
+        owner: MovementOwner = MovementOwner.AUTOMATIC,
     ) -> ExecutionResult:
         runtime = self._runtimes.get(node_id)
         if runtime is None or runtime.driver is None:
@@ -230,18 +237,21 @@ class EffectorManager:
             )
 
         command = EffectorCommand(target_position_m=target_pos, track_id=track_id, detection_id=detection_id)
-        runtime.slewing = True
-        await self._broadcast_status(node_id)
-        try:
-            result = await runtime.driver.execute(command)
-        finally:
-            runtime.slewing = False
+        driver = runtime.driver
+        result = await self._movements.run(
+            runtime.movement,
+            owner,
+            lambda: driver.execute(command),
+            on_started=lambda: self._movement_started(runtime),
+        )
         if execution_id is not None:
             result.execution_id = execution_id
         if result.status == "COMPLETED":
             runtime.last_slew_ns = time.time_ns()
             runtime.active_track_id = track_id
-            self._schedule_home_return(runtime)
+            # A person who aimed the camera wants it to stay there.
+            if owner == MovementOwner.AUTOMATIC:
+                self._schedule_home_return(runtime)
         await self._broadcast_status(node_id)
         self._refresh_status_in_background(runtime)
         return result
@@ -358,10 +368,16 @@ class EffectorManager:
         driver = runtime.driver
         if driver is None:
             return
-        try:
+
+        async def _go_home() -> ExecutionResult:
             await driver.go_home()  # type: ignore[attr-defined]
-        except Exception as exc:
-            logger.warning("ptz node %s home return failed: %s", runtime.spec.id, describe_camera_error(runtime, exc))
+            return ExecutionResult(status="COMPLETED")
+
+        # Detached first: starting any movement cancels a pending home return.
+        runtime.home_return_task = None
+        result = await self._movements.run(runtime.movement, MovementOwner.AUTOMATIC, _go_home)
+        if result.status != "COMPLETED":
+            logger.info("ptz node %s home return did not finish: %s", runtime.spec.id, result.failure_class)
             return
         runtime.active_track_id = None
         await self._broadcast_status(runtime.spec.id)
@@ -377,13 +393,19 @@ class EffectorManager:
             )
 
         runtime = PtzRuntime(spec=spec)
+        # The old driver stops the camera and logs out before the new one connects.
+        async with self._lock:
+            replaced = self._runtimes.pop(spec.id, None)
+        if replaced is not None:
+            await self._shut_down(replaced)
         await self._connections.try_connect(runtime)
         async with self._lock:
-            replaced = self._runtimes.get(spec.id)
             self._runtimes[spec.id] = runtime
-        if replaced is not None:
-            await self._connections.shut_down(replaced)
         await self._broadcast_status(spec.id)
+
+    async def _shut_down(self, runtime: PtzRuntime) -> None:
+        await self._movements.shut_down(runtime.movement)
+        await self._connections.shut_down(runtime)
 
     def _ensure_poll_task(self) -> None:
         if not self._runtimes:

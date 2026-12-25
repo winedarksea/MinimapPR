@@ -254,6 +254,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "effector_slew_dwell_seconds",
         "effector_min_slew_interval_seconds",
         "effector_status_poll_interval_seconds",
+        "effector_manual_hold_seconds",
     ),
     "system": (
         "host",

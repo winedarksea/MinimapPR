@@ -2616,6 +2616,8 @@ async def patch_node(node_id: str, payload: NodePatchRequest, request: Request) 
         manager: EffectorManager = state.effector_manager
         await manager.detach(node_id)
         await manager.register_node(updated)
+    elif _node_has_capability(updated, NodeCapability.PTZ_CAMERA):
+        await state.effector_manager.refresh_node(updated)
     if overrides_changed:
         # Position, accuracy, orientation, mobility and filter overrides all
         # change the solve geometry (an estimator reset drops the estimate).
@@ -2657,6 +2659,9 @@ async def patch_node_safety(node_id: str, payload: NodeSafetyConfig, request: Re
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Node not found")
+    node = await state.storage.get_node_by_id(node_id)
+    if node is not None:
+        await state.effector_manager.refresh_node(node)
     await _broadcast_node_updated(state, node_id)
     return payload
 

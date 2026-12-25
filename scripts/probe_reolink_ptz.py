@@ -51,6 +51,11 @@ class ProbeConfig:
     full_turn_speed: int = 20
     full_turn_limit_seconds: float = 90.0
     end_stop_speed: int = 20
+    # Tilt ends are approached slowly: holding "up" at the top flips the camera
+    # over, which pan then shows as a jump of half a turn.
+    tilt_end_speed: int = 8
+    tilt_end_equal_reads: int = 3
+    flip_pan_counts: int = 100
     end_stop_limit_seconds: float = 45.0
     # Unchanged reads in a row, while commanded to move, that mean "at the end".
     end_stop_equal_reads: int = 5
@@ -166,20 +171,24 @@ class ReolinkMotionProbe:
             "seconds_to_rest": round(max((s.seconds - stopped_at for s in still_moving), default=0.0), 2),
         }
 
-    async def _run_to_end(self, direction: PtzDirection) -> dict[str, Any]:
+    async def _run_to_end(self, direction: PtzDirection, speed: int, equal_reads: int) -> dict[str, Any]:
         """Move until the position stops changing."""
+        start = (await self._sample()).position
         samples: list[PositionSample] = []
-        async with self._moving(direction, self._config.end_stop_speed):
+        async with self._moving(direction, speed):
             deadline = self._clock.monotonic() + self._config.end_stop_limit_seconds
             reached = False
             while not reached and self._clock.monotonic() < deadline:
                 samples.append(await self._sample())
-                tail = samples[-self._config.end_stop_equal_reads :]
-                reached = (
-                    len(tail) == self._config.end_stop_equal_reads and len({s.position for s in tail}) == 1
-                )
-        end = (await self._settle())[-1].position
-        return {"direction": direction.value, "reached_end": reached, "position": asdict(end)}
+                tail = samples[-equal_reads:]
+                reached = len(tail) == equal_reads and len({s.position for s in tail}) == 1
+        rest = (await self._settle())[-1].position
+        return {
+            "direction": direction.value,
+            "reached_end": reached,
+            "position": asdict(samples[-1].position),
+            "flipped_over": abs(rest.pan_counts - start.pan_counts) > self._config.flip_pan_counts,
+        }
 
     async def measure_full_turn(self) -> dict[str, Any]:
         samples: list[tuple[float, int]] = []
@@ -252,8 +261,14 @@ class ReolinkMotionProbe:
             for _ in range(config.shortest_burst_repeats)
         ]
         report["unattended_move"] = await self.measure_unattended_move()
-        report["tilt_ends"] = [await self._run_to_end(d) for d in (PtzDirection.UP, PtzDirection.DOWN)]
-        report["zoom_ends"] = [await self._run_to_end(d) for d in (PtzDirection.ZOOM_IN, PtzDirection.ZOOM_OUT)]
+        report["tilt_ends"] = [
+            await self._run_to_end(d, config.tilt_end_speed, config.tilt_end_equal_reads)
+            for d in (PtzDirection.UP, PtzDirection.DOWN)
+        ]
+        report["zoom_ends"] = [
+            await self._run_to_end(d, config.end_stop_speed, config.end_stop_equal_reads)
+            for d in (PtzDirection.ZOOM_IN, PtzDirection.ZOOM_OUT)
+        ]
         report["center_on_region"] = await self.measure_center_on_region()
         return report
 

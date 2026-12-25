@@ -99,6 +99,7 @@ async def test_probe_recovers_the_simulated_motor() -> None:
     assert report["unattended_move"]["stops_by_itself"] is False
     assert [end["position"]["tilt_counts"] for end in report["tilt_ends"]] == [900, 0]
     assert [end["position"]["zoom_counts"] for end in report["zoom_ends"]] == [28, 0]
+    assert not any(end["flipped_over"] for end in report["tilt_ends"])
     assert all(end["reached_end"] for end in report["tilt_ends"] + report["zoom_ends"])
     assert report["center_on_region"]["accepted"] is True
     assert camera.moving is False

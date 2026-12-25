@@ -4,6 +4,7 @@ pub mod contributors;
 pub mod detections;
 pub mod heard_nearby_tray;
 pub mod node_status;
+pub mod ptz_controls;
 pub mod ptz_view;
 pub mod rf_panel;
 pub mod seismic_panel;

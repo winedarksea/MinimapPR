@@ -2,6 +2,7 @@
 //! watch), Camera/PTZ (connect form → operator registration), and a
 //! disabled Scan & Pair placeholder.
 
+use super::camera_height::{parse_height_above_ground_m, with_height_above_ground};
 use crate::api::register_node;
 use crate::state::NodeStatus;
 use leptos::prelude::*;
@@ -21,6 +22,7 @@ struct CameraForm {
     lat: String,
     lon: String,
     alt_m: String,
+    height_above_ground_m: String,
     yaw_deg: String,
     pitch_deg: String,
 }
@@ -46,6 +48,12 @@ fn build_camera_payload(form: &CameraForm) -> Result<serde_json::Value, String> 
         .trim()
         .parse()
         .map_err(|_| "Longitude must be a number".to_string())?;
+    let alt_m: f64 = form
+        .alt_m
+        .trim()
+        .parse()
+        .map_err(|_| "Altitude above sea level must be a number".to_string())?;
+    let height_above_ground_m = parse_height_above_ground_m(&form.height_above_ground_m)?;
     let mut transport = serde_json::json!({
         "host": form.host.trim(),
         "port": parse_or(&form.port, 80.0) as u32,
@@ -61,7 +69,7 @@ fn build_camera_payload(form: &CameraForm) -> Result<serde_json::Value, String> 
     Ok(serde_json::json!({
         "id": form.id.trim(),
         "node_type": "point",
-        "position_geo": { "lat": lat, "lon": lon, "alt_m": parse_or(&form.alt_m, 0.0) },
+        "position_geo": { "lat": lat, "lon": lon, "alt_m": alt_m },
         "orientation": {
             "yaw_deg": parse_or(&form.yaw_deg, 0.0),
             "pitch_deg": parse_or(&form.pitch_deg, 0.0),
@@ -69,6 +77,7 @@ fn build_camera_payload(form: &CameraForm) -> Result<serde_json::Value, String> 
         },
         "capabilities": ["ptz_camera"],
         "transport": transport,
+        "capability_config": with_height_above_ground(&serde_json::Value::Null, height_above_ground_m),
     }))
 }
 
@@ -258,7 +267,8 @@ fn CameraBranch(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -> imp
                 <label>"RTSP URL"<input type="text" prop:value=move || form.get().rtsp_url on:input=move |ev| form.update(|f| f.rtsp_url = event_target_value(&ev)) /></label>
                 <label>"Latitude"<input type="number" step="0.000001" prop:value=move || form.get().lat on:input=move |ev| form.update(|f| f.lat = event_target_value(&ev)) /></label>
                 <label>"Longitude"<input type="number" step="0.000001" prop:value=move || form.get().lon on:input=move |ev| form.update(|f| f.lon = event_target_value(&ev)) /></label>
-                <label>"Altitude"<input type="number" step="0.1" prop:value=move || form.get().alt_m on:input=move |ev| form.update(|f| f.alt_m = event_target_value(&ev)) /></label>
+                <label>"Camera altitude above sea level (m)"<input type="number" step="0.1" prop:value=move || form.get().alt_m on:input=move |ev| form.update(|f| f.alt_m = event_target_value(&ev)) /></label>
+                <label>"Camera height above ground (m)"<input type="number" step="0.1" min="0" prop:value=move || form.get().height_above_ground_m on:input=move |ev| form.update(|f| f.height_above_ground_m = event_target_value(&ev)) /></label>
                 <label>"Home yaw"<input type="number" step="1" prop:value=move || form.get().yaw_deg on:input=move |ev| form.update(|f| f.yaw_deg = event_target_value(&ev)) /></label>
                 <label>"Home pitch"<input type="number" step="1" prop:value=move || form.get().pitch_deg on:input=move |ev| form.update(|f| f.pitch_deg = event_target_value(&ev)) /></label>
             </div>
@@ -269,5 +279,28 @@ fn CameraBranch(nodes: RwSignal<Vec<NodeStatus>>, on_close: Callback<()>) -> imp
                 {move || error.get().map(|message| view! { <span class="daily-error">{message}</span> })}
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_needs_its_altitude_and_height() {
+        let mut form = CameraForm {
+            id: "cam".into(),
+            host: "192.0.2.1".into(),
+            lat: "45".into(),
+            lon: "-93".into(),
+            ..Default::default()
+        };
+        assert!(build_camera_payload(&form).unwrap_err().contains("Altitude"));
+        form.alt_m = "260".into();
+        assert!(build_camera_payload(&form).unwrap_err().contains("Height above ground"));
+        form.height_above_ground_m = "2.5".into();
+        let payload = build_camera_payload(&form).unwrap();
+        assert_eq!(payload["position_geo"]["alt_m"], 260.0);
+        assert_eq!(payload["capability_config"]["ptz_camera"]["height_above_ground_m"], 2.5);
     }
 }

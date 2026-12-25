@@ -354,6 +354,35 @@
   visibility: hidden;
 }
 .effector-live-view-img.is-front { visibility: visible; }
+.effector-live-view-frame.is-clickable { cursor: crosshair; }
+.ptz-angle-readout { font-variant-numeric: tabular-nums; }
+.ptz-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.ptz-pad {
+  display: grid;
+  grid-template-areas:
+    ".    up   .     zoom-in"
+    "left stop right ."
+    ".    down .     zoom-out";
+  gap: 4px;
+}
+.ptz-pad-button {
+  /* A held finger must not scroll the page or select the icon. */
+  touch-action: none;
+  user-select: none;
+  min-width: 44px;
+  min-height: 36px;
+}
+.ptz-stop-button {
+  grid-area: stop;
+  background: var(--md-sys-color-error);
+  border-color: var(--md-sys-color-error);
+  color: var(--md-sys-color-on-error);
+}
 
 /* Safety */
 .node-checkbox,

@@ -97,6 +97,8 @@ class ReolinkHttpClient:
         self._token: str | None = None
         self._token_renew_at_monotonic = 0.0
         self._login_lock = asyncio.Lock()
+        self._last_position: ReolinkPosition | None = None
+        self._last_position_monotonic = 0.0
 
     # -- session ---------------------------------------------------------
 
@@ -210,14 +212,22 @@ class ReolinkHttpClient:
     async def position(self) -> ReolinkPosition:
         value = await self.command("GetPtzCurPos", {"PtzCurPos": {"channel": self._channel}})
         try:
-            position = value["PtzCurPos"]
-            return ReolinkPosition(
-                pan_counts=int(position["Ppos"]),
-                tilt_counts=int(position["Tpos"]),
-                zoom_counts=int(position["Zpos"]),
+            counts = value["PtzCurPos"]
+            position = ReolinkPosition(
+                pan_counts=int(counts["Ppos"]),
+                tilt_counts=int(counts["Tpos"]),
+                zoom_counts=int(counts["Zpos"]),
             )
         except (KeyError, TypeError, ValueError):
             raise ReolinkCameraError("bad_response") from None
+        self._last_position, self._last_position_monotonic = position, time.monotonic()
+        return position
+
+    def recent_position(self, max_age_seconds: float) -> ReolinkPosition | None:
+        """The last position read, if it is fresh enough; never asks the camera."""
+        if time.monotonic() - self._last_position_monotonic > max_age_seconds:
+            return None
+        return self._last_position
 
     async def self_movement_sources(self) -> list[str]:
         """Camera features that would move it on their own and fight our aiming.

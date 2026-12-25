@@ -97,7 +97,7 @@ def test_every_route_answers_and_never_returns_the_password(
     assert (disarmed.status_code, disarmed.json()["status"]) == (200, "COMPLETED")
 
     aimed = client.post(f"{_BASE}/aim", json={"target": [5.0, 5.0, 0.0]})
-    assert (aimed.status_code, aimed.json()["failure_class"]) == (409, "movement_not_measured")
+    assert (aimed.status_code, aimed.json()["failure_class"]) == (409, "not_calibrated")
     assert client.post(f"{_BASE}/aim", json={}).status_code == 422
     assert client.post(f"{_BASE}/aim", json={"track_id": "ghost"}).status_code == 404
 
@@ -124,6 +124,32 @@ def test_every_route_answers_and_never_returns_the_password(
     visible = caplog.text + "".join(response.text for response in responses)
     for secret in (FAKE_CAMERA_PASSWORD, *camera.issued_tokens):
         assert secret not in visible
+
+
+def test_manual_control_routes(client: TestClient, camera: FakeReolinkCamera) -> None:
+    client.post("/api/v1/nodes", json=_node_body())
+    moved = client.post(f"{_BASE}/move", json={"direction": "Left", "speed": "slow", "hold_id": "press-1"})
+    assert (moved.status_code, moved.json()["status"]) == (200, "COMPLETED")
+    assert client.post(f"{_BASE}/stop", json={"hold_id": "press-1"}).status_code == 200
+    late = client.post(f"{_BASE}/move", json={"direction": "Left", "speed": "slow", "hold_id": "press-1"})
+    assert (late.status_code, late.json()["failure_class"]) == (409, "hold_ended")
+    # The picture center is where the camera already points, so nothing moves.
+    assert client.post(f"{_BASE}/center", json={"x": 0.5, "y": 0.5}).status_code == 200
+    assert client.post(f"{_BASE}/center", json={"x": 1.5, "y": 0.5}).status_code == 422
+    assert client.post(f"{_BASE}/move", json={"direction": "Sideways", "hold_id": "x"}).status_code == 422
+    assert client.post("/api/v1/nodes/ghost/effector/stop", json={}).status_code == 409
+
+
+def test_map_click_needs_a_camera_height_and_saved_changes_reach_the_camera(client: TestClient) -> None:
+    client.driver_class["value"] = _MovableReolinkDriver  # type: ignore[attr-defined]
+    client.post("/api/v1/nodes", json=_node_body())
+    body = {"ground_target": [5.0, 5.0]}
+    assert client.post(f"{_BASE}/aim", json=body).json()["failure_class"] == "camera_height_unknown"
+    client.patch("/api/v1/nodes/cam-1", json={"capability_config": {"ptz_camera": {"height_above_ground_m": 2.0}}})
+    client.patch("/api/v1/nodes/cam-1/safety", json={"require_arm_for_action": True})
+    assert client.post(f"{_BASE}/aim", json=body).json()["failure_class"] == "interlock:disarmed"
+    client.post(f"{_BASE}/arm", json={})
+    assert client.post(f"{_BASE}/aim", json=body).status_code == 200
 
 
 def test_completed_aim_returns_200(client: TestClient) -> None:

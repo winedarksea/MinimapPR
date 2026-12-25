@@ -3,6 +3,7 @@
 //! before the live poll populates the shared `nodes` signal.
 
 use super::audio_pipeline::AudioPipelineSection;
+use super::camera_height::CameraHeightField;
 use super::placement::{placement_applies, PlacementField};
 use super::{capability_tone, patch_node};
 use crate::api::{arm_ptz_node, disarm_ptz_node};
@@ -28,9 +29,6 @@ struct PtzStatus {
     state: String,
     #[serde(default)]
     armed: bool,
-    pan_deg: Option<f64>,
-    tilt_deg: Option<f64>,
-    zoom: Option<f64>,
     failure_reason: Option<String>,
 }
 
@@ -74,6 +72,8 @@ struct NodeDetail {
     reported_orientation: Option<Orientation>,
     #[serde(default)]
     overrides: serde_json::Value,
+    #[serde(default)]
+    capability_config: serde_json::Value,
     #[serde(default)]
     permissions: serde_json::Value,
     #[serde(default)]
@@ -487,11 +487,6 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
         Some(reason) => format!("{} ({reason})", status.state),
         None => status.state.clone(),
     };
-    let pan_tilt = match (status.pan_deg, status.tilt_deg) {
-        (Some(pan), Some(tilt)) => format!("pan {pan:.0}° · tilt {tilt:.0}°"),
-        _ => "position unknown".to_string(),
-    };
-
     view! {
         <section class="node-section-card node-section-wide">
             <h3 class="node-section-title">"Camera / PTZ"</h3>
@@ -500,7 +495,6 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
                     {if armed { "Armed" } else { "Disarmed" }}
                 </span>
                 <span class="muted">{state_label}</span>
-                <span class="muted">{pan_tilt}</span>
                 <button class="btn-sm btn-primary" disabled=move || busy.get() on:click=toggle_arm>
                     {if armed { "Disarm" } else { "Arm" }}
                 </button>
@@ -509,6 +503,7 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
             <div class="node-ptz-view">
                 <PtzLiveView node_id=node_id.clone() track_id=None />
             </div>
+            <CameraHeightField node_id=node_id.clone() capability_config=node.capability_config.clone() reload=reload />
         </section>
     }
 }

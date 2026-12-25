@@ -8,13 +8,16 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from minimappr.core.effectors.base import ExecutionResult
 from minimappr.core.effectors.error_redaction import short_failure_reason
+from minimappr.core.effectors.ptz_movement import MovementOwner
+from minimappr.core.effectors.reolink_http import PtzDirection
 from minimappr.core.effectors.registry import EffectorManager
 from minimappr.models import NodeCapability, Vec3
 
@@ -24,13 +27,17 @@ _TRACK_LOOKUP_LIMIT = 1000
 
 
 class _EffectorAimBody(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     track_id: str | None = None
     target: Vec3 | None = None
+    # East and north in site meters, for a map click: the server fills in ground height.
+    ground_target: tuple[float, float] | None = None
 
     @model_validator(mode="after")
     def _validate(self) -> "_EffectorAimBody":
-        if self.track_id is None and self.target is None:
-            raise ValueError("Either track_id or target must be provided")
+        if self.track_id is None and self.target is None and self.ground_target is None:
+            raise ValueError("track_id, target or ground_target must be provided")
         return self
 
 
@@ -41,6 +48,23 @@ class _EffectorSnapshotBody(BaseModel):
 
 class _EffectorArmBody(BaseModel):
     zone_id: str | None = None
+
+
+class _EffectorMoveBody(BaseModel):
+    direction: PtzDirection
+    speed: Literal["slow", "normal", "fast"] = "normal"
+    # One id per button press; the client repeats the request while it is held.
+    hold_id: str = Field(min_length=1, max_length=64)
+
+
+class _EffectorCenterBody(BaseModel):
+    # Fractions of the picture from its top left corner.
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+
+
+class _EffectorStopBody(BaseModel):
+    hold_id: str | None = Field(default=None, max_length=64)
 
 
 def _require_storage_state(request: Request):
@@ -90,6 +114,11 @@ async def disarm_node_effector(node_id: str, request: Request) -> JSONResponse:
 async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Request) -> JSONResponse:
     manager = await _require_ptz_manager(request, node_id)
     target_position = payload.target
+    if target_position is None and payload.ground_target is not None:
+        ground = manager.ground_target(node_id, *payload.ground_target)
+        if isinstance(ground, str):
+            return _execution_response(ExecutionResult(status="REJECTED", failure_class=ground))
+        target_position = ground
     if target_position is None:
         tracks = await request.app.state.storage.list_tracks(limit=_TRACK_LOOKUP_LIMIT)
         track = next((row for row in tracks if row["id"] == payload.track_id), None)
@@ -97,8 +126,31 @@ async def aim_node_effector(node_id: str, payload: _EffectorAimBody, request: Re
             raise HTTPException(status_code=404, detail="Track not found")
         target_position = tuple(float(value) for value in track["position_m"])
     return _execution_response(
-        await manager.slew_to_target(node_id, target_position, track_id=payload.track_id)
+        await manager.slew_to_target(
+            node_id, target_position, track_id=payload.track_id, owner=MovementOwner.MANUAL
+        )
     )
+
+
+@effector_router.post("/api/v1/nodes/{node_id}/effector/stop")
+async def stop_node_effector(node_id: str, payload: _EffectorStopBody, request: Request) -> JSONResponse:
+    # No node lookup first: Stop must not wait on the database.
+    manager: EffectorManager = _require_storage_state(request).effector_manager
+    return _execution_response(await manager.stop_movement(node_id, hold_id=payload.hold_id))
+
+
+@effector_router.post("/api/v1/nodes/{node_id}/effector/move")
+async def move_node_effector(node_id: str, payload: _EffectorMoveBody, request: Request) -> JSONResponse:
+    manager = await _require_ptz_manager(request, node_id)
+    return _execution_response(
+        await manager.hold_to_move(node_id, payload.direction, speed=payload.speed, hold_id=payload.hold_id)
+    )
+
+
+@effector_router.post("/api/v1/nodes/{node_id}/effector/center")
+async def center_node_effector(node_id: str, payload: _EffectorCenterBody, request: Request) -> JSONResponse:
+    manager = await _require_ptz_manager(request, node_id)
+    return _execution_response(await manager.center_on_picture_point(node_id, payload.x, payload.y))
 
 
 @effector_router.post("/api/v1/nodes/{node_id}/effector/snapshot")

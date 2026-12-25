@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from minimappr.core.effectors.base import Effector
+from minimappr.core.effectors.ptz_movement import MovementState
 from minimappr.core.effectors.onvif_ptz import OnvifPtzDriver
 from minimappr.core.effectors.reolink_http import ReolinkHttpClient
 from minimappr.core.effectors.reolink_ptz import ReolinkPtzDriver
@@ -30,6 +31,12 @@ class PtzNodeSpec:
     metadata: dict[str, Any]
     properties: dict[str, Any]
     safety: NodeSafetyConfig
+    capability_config: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def height_above_ground_m(self) -> float | None:
+        value = (self.capability_config.get("ptz_camera") or {}).get("height_above_ground_m")
+        return float(value) if isinstance(value, (int, float)) else None
 
     @property
     def secrets(self) -> tuple[str, ...]:
@@ -45,7 +52,7 @@ class PtzRuntime:
     # camera never delays a node list or a status broadcast.
     camera_status: PtzStatus | None = None
     armed: bool = False
-    slewing: bool = False
+    movement: MovementState = field(default_factory=MovementState)
     # Set once the node is detached, so a connect still in flight is discarded.
     shut_down: bool = False
     connect_failure_reason: str | None = None
@@ -57,6 +64,10 @@ class PtzRuntime:
     home_return_task: asyncio.Task[None] | None = None
     live_frame: SharedLiveFrame | None = None
     background_tasks: set[asyncio.Task[None]] = field(default_factory=set)
+
+    @property
+    def slewing(self) -> bool:
+        return self.movement.is_moving
 
     def cancel_home_return(self) -> None:
         task, self.home_return_task = self.home_return_task, None
@@ -86,6 +97,7 @@ def ptz_spec_from_node_row(row: dict[str, Any]) -> PtzNodeSpec:
         metadata=dict(row.get("metadata") or {}),
         properties=dict(row.get("properties") or {}),
         safety=NodeSafetyConfig.model_validate(row.get("safety") or {}),
+        capability_config=dict(row.get("capability_config") or {}),
     )
 
 

@@ -1,0 +1,218 @@
+"""Who may move a camera, and stopping it whatever else is going on.
+
+One movement runs at a time. A manual one replaces an automatic one and then
+keeps automatic aiming away for a while; ``stop`` waits for nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from enum import IntEnum
+from typing import Any, Awaitable, Callable
+
+from minimappr.core.effectors.base import ExecutionResult
+from minimappr.core.effectors.error_redaction import short_failure_reason
+
+logger = logging.getLogger(__name__)
+
+
+class MovementOwner(IntEnum):
+    """Higher values take the camera from lower ones."""
+
+    AUTOMATIC = 0
+    MANUAL = 1
+    CALIBRATION = 2
+
+
+@dataclass(frozen=True, slots=True)
+class HoldToMoveConfig:
+    # The browser renews a held button about three times a second. Without a
+    # renewal (page closed, network lost) the camera stops after this long.
+    renewal_limit_seconds: float = 0.9
+    longest_hold_seconds: float = 30.0
+    check_seconds: float = 0.05
+
+
+@dataclass(slots=True)
+class MovementState:
+    """One camera's movement; lives in ``PtzRuntime``."""
+
+    task: asyncio.Task[ExecutionResult] | None = None
+    owner: MovementOwner = MovementOwner.AUTOMATIC
+    manual_until_monotonic: float = 0.0
+    # Counts stops, so a move that was waiting its turn does not start after one.
+    stop_count: int = 0
+    start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    hold_id: str | None = None
+    hold_renewed_monotonic: float = 0.0
+    # A renewal can arrive after the Stop that ended its hold.
+    ended_hold_ids: deque[str] = field(default_factory=lambda: deque(maxlen=32))
+
+    @property
+    def is_moving(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+
+def _rejected(reason: str) -> ExecutionResult:
+    return ExecutionResult(status="REJECTED", failure_class=reason)
+
+
+class PtzMovementControl:
+    def __init__(self, *, manual_hold_seconds: float, hold: HoldToMoveConfig | None = None) -> None:
+        self._manual_hold_seconds = manual_hold_seconds
+        self._hold = hold or HoldToMoveConfig()
+
+    async def run(
+        self,
+        state: MovementState,
+        owner: MovementOwner,
+        move: Callable[[], Awaitable[ExecutionResult]],
+        *,
+        on_started: Callable[[], None] | None = None,
+    ) -> ExecutionResult:
+        """Run ``move`` as the only movement and return its result.
+
+        ``move`` must stop the camera itself when cancelled.
+        """
+        task_or_rejection = await self._start(state, owner, move, on_started)
+        if isinstance(task_or_rejection, ExecutionResult):
+            return task_or_rejection
+        task = task_or_rejection
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.wait({task})
+            raise
+        finally:
+            if owner >= MovementOwner.MANUAL:
+                self._extend_manual_hold(state)
+        if task.cancelled():
+            return _rejected("superseded")
+        error = task.exception()
+        if error is not None:
+            logger.warning("camera movement failed: %s", short_failure_reason(error))
+            return ExecutionResult(status="FAILED", failure_class=short_failure_reason(error))
+        return task.result()
+
+    async def _start(self, state, owner, move, on_started) -> asyncio.Task[ExecutionResult] | ExecutionResult:
+        stop_count = state.stop_count
+        async with state.start_lock:
+            if state.stop_count != stop_count:
+                return _rejected("stopped")
+            if owner < MovementOwner.MANUAL and time.monotonic() < state.manual_until_monotonic:
+                return _rejected("held_by_manual")
+            if state.is_moving:
+                if state.owner > owner:
+                    return _rejected("held_by_" + state.owner.name.lower())
+                await self._cancel_current(state)
+                if state.stop_count != stop_count:
+                    return _rejected("stopped")
+            if owner >= MovementOwner.MANUAL:
+                self._extend_manual_hold(state)
+            state.owner = owner
+            state.task = asyncio.create_task(_as_coroutine(move), name="ptz-movement")
+            if on_started is not None:
+                on_started()
+            return state.task
+
+    async def hold(
+        self, state: MovementState, hold_id: str, move_until: Callable[[Callable[[], bool]], Awaitable[ExecutionResult]],
+        *, on_started: Callable[[], None] | None = None,
+    ) -> ExecutionResult:
+        """Start a hold-to-move, or renew it when ``hold_id`` is already moving.
+
+        ``move_until(expired)`` moves until ``expired()`` is true. Returns at once.
+        """
+        if hold_id in state.ended_hold_ids:
+            return _rejected("hold_ended")
+        state.hold_renewed_monotonic = time.monotonic()
+        if state.hold_id == hold_id and state.is_moving:
+            self._extend_manual_hold(state)
+            return ExecutionResult(status="COMPLETED")
+        if state.hold_id == hold_id:
+            # It ended by itself: a limit, an error or another command.
+            state.ended_hold_ids.append(hold_id)
+            return _rejected(_why_it_ended(state.task))
+        started = time.monotonic()
+
+        def _expired() -> bool:
+            now = time.monotonic()
+            return (
+                state.hold_id != hold_id
+                or now - state.hold_renewed_monotonic > self._hold.renewal_limit_seconds
+                or now - started > self._hold.longest_hold_seconds
+            )
+
+        async def _move() -> ExecutionResult:
+            return await move_until(_expired)
+
+        previous_hold_id, state.hold_id = state.hold_id, hold_id
+        if previous_hold_id is not None:
+            state.ended_hold_ids.append(previous_hold_id)
+        outcome = await self._start(state, MovementOwner.MANUAL, _move, on_started)
+        if isinstance(outcome, ExecutionResult):
+            return outcome
+        outcome.add_done_callback(_log_hold_failure)
+        return ExecutionResult(status="COMPLETED")
+
+    async def stop(
+        self, state: MovementState, stop_motor: Callable[[], Awaitable[None]] | None, *, hold_id: str | None = None
+    ) -> ExecutionResult:
+        """Stop now. Skips every queue, lock and interlock."""
+        state.stop_count += 1
+        for ended in {hold_id, state.hold_id} - {None}:
+            state.ended_hold_ids.append(ended)
+        state.hold_id = None
+        self._extend_manual_hold(state)
+        if state.task is not None:
+            state.task.cancel()
+        if stop_motor is None:
+            return _rejected("stop_unsupported")
+        try:
+            await stop_motor()
+            if state.is_moving:
+                # A start request already on its way can land after the first Stop.
+                await asyncio.wait({state.task})
+                await stop_motor()
+        except Exception as exc:
+            logger.error("camera did not accept Stop: %s", short_failure_reason(exc))
+            return ExecutionResult(status="FAILED", failure_class=short_failure_reason(exc))
+        return ExecutionResult(status="COMPLETED")
+
+    async def shut_down(self, state: MovementState) -> None:
+        state.stop_count += 1
+        await self._cancel_current(state)
+
+    async def _cancel_current(self, state: MovementState) -> None:
+        if state.is_moving:
+            state.task.cancel()
+            await asyncio.wait({state.task})
+
+    def _extend_manual_hold(self, state: MovementState) -> None:
+        state.manual_until_monotonic = time.monotonic() + self._manual_hold_seconds
+
+
+def _why_it_ended(task: asyncio.Task[ExecutionResult] | None) -> str:
+    if task is None or task.cancelled():
+        return "hold_ended"
+    error = task.exception()
+    if error is not None:
+        return short_failure_reason(error)
+    return task.result().failure_class or "hold_ended"
+
+
+async def _as_coroutine(move: Callable[[], Awaitable[ExecutionResult]]) -> ExecutionResult:
+    return await move()
+
+
+def _log_hold_failure(task: asyncio.Task[Any]) -> None:
+    with contextlib.suppress(asyncio.CancelledError):
+        error = task.exception()
+        if error is not None:
+            logger.warning("camera hold-to-move failed: %s", short_failure_reason(error))

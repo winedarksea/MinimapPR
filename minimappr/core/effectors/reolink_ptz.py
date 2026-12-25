@@ -4,21 +4,29 @@ Chosen with ``transport.driver = "reolink"``. It exists beside the ONVIF driver
 because ONVIF on these cameras has no position readback and only continuous
 moves, while the HTTP API reports motor positions.
 
-Aiming is refused for now: the position counts have no known scale until the
-camera is measured (``scripts/probe_reolink_ptz.py``), and a guessed scale would
-point the camera somewhere arbitrary.
+Aiming at a site position is refused until the camera is calibrated: motor counts
+convert to angles, but which way count 0 faces is not known. Manual moves and
+centering on a picture point need no calibration.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from minimappr.core.effectors.base import EffectorCapabilities, EffectorCommand, ExecutionResult
-from minimappr.core.effectors.reolink_http import ReolinkHttpClient
+from minimappr.core.effectors.closed_loop_slew import PAN_AXIS, TILT_AXIS, ClosedLoopSlew
+from minimappr.core.effectors.ptz_view_geometry import PtzOptics, picture_point_offset_deg
+from minimappr.core.effectors.reolink_http import (
+    PtzDirection,
+    ReolinkCameraError,
+    ReolinkHttpClient,
+    ReolinkPosition,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +36,25 @@ class ReolinkLiveViewConfig:
     # The camera scales the picture itself; 16:9, about 50 kB instead of 630 kB.
     width: int = 896
     height: int = 512
+
+
+@dataclass(frozen=True, slots=True)
+class ReolinkMovementConfig:
+    degrees_per_count: float = 360.0 / PAN_AXIS.counts_per_turn
+    # Tilt 460 is taken as straight up (90 degrees). Good enough for click-to-center;
+    # calibration measures it.
+    zenith_tilt_counts: int = 460
+    # Holding "up" ends this many seconds of travel below the top: one position
+    # read, the wait for the next one, and the Stop.
+    hold_up_reaction_seconds: float = 0.7
+    # A move in progress already reads the position; status reuses reads this fresh.
+    status_reuse_seconds: float = 0.6
+    # A read slower than this ends an upward hold, before the motor reaches the top.
+    hold_up_read_limit_seconds: float = 0.4
+    hold_check_seconds: float = 0.05
+
+
+_UPWARD = {PtzDirection.UP, PtzDirection.LEFT_UP, PtzDirection.RIGHT_UP}
 
 
 class ReolinkPtzDriver:
@@ -44,9 +71,16 @@ class ReolinkPtzDriver:
         self._self_movement_sources: list[str] = []
         self._model: str | None = None
         self._armed = False
+        self._movement = ReolinkMovementConfig()
+        self._optics = PtzOptics()
+        self._slew = ClosedLoopSlew(self)
+        self._stop_failed = False
 
     async def connect(self) -> None:
         await self._client.login()
+        # A previous connection, or a server that was killed, may have left it turning:
+        # this camera does not stop by itself.
+        await self._client.stop()
         self._model = (await self._client.device_info()).get("model")
         self._self_movement_sources = await self._client.self_movement_sources()
         if self._self_movement_sources:
@@ -57,6 +91,9 @@ class ReolinkPtzDriver:
             )
 
     async def close(self) -> None:
+        if self._stop_failed:
+            with contextlib.suppress(ReolinkCameraError):
+                await self._client.stop()
         await self._client.close()
 
     async def get_capabilities(self) -> EffectorCapabilities:
@@ -64,7 +101,7 @@ class ReolinkPtzDriver:
             snapshot_strategies=["reolink_http"],
             selected_snapshot_strategy="reolink_http",
             has_zoom=True,
-            extra={"model": self._model, "self_movement_sources": list(self._self_movement_sources)},
+            extra={"model": self._model, "self_movement_sources": list(self._self_movement_sources), "manual_controls": True},
         )
 
     async def arm(self, *, zone_id: str | None = None) -> bool:
@@ -78,15 +115,94 @@ class ReolinkPtzDriver:
 
     async def execute(self, command: EffectorCommand) -> ExecutionResult:
         del command
+        return self._movement_refusal() or ExecutionResult(status="REJECTED", failure_class="not_calibrated")
+
+    def _movement_refusal(self) -> ExecutionResult | None:
         if self._self_movement_sources:
             return ExecutionResult(
                 status="REJECTED", failure_class=f"camera_moves_itself:{self._self_movement_sources[0]}"
             )
-        return ExecutionResult(status="REJECTED", failure_class="movement_not_measured")
+        return None
+
+    async def stop(self) -> None:
+        try:
+            await self._client.stop()
+        except BaseException:
+            # Repeated by the next status poll.
+            self._stop_failed = True
+            raise
+        self._stop_failed = False
+
+    async def start_moving(self, direction: PtzDirection, *, speed: int) -> None:
+        # This move sends its own Stop; repeating an older one would cut it short.
+        self._stop_failed = False
+        await self._client.start_moving(direction, speed=speed)
+
+    async def position(self) -> ReolinkPosition:
+        return await self._client.position()
+
+    async def move_until(self, direction: PtzDirection, speed: int, expired: Callable[[], bool]) -> ExecutionResult:
+        """Move while ``expired()`` is false, keeping "up" clear of the flip at the top."""
+        refusal = self._movement_refusal()
+        if refusal is not None:
+            return refusal
+        going_up = direction in _UPWARD
+        at_the_top = ExecutionResult(status="REJECTED", failure_class="target_out_of_range")
+        if going_up and not await self._may_go_up(speed):
+            return at_the_top
+        try:
+            await self.start_moving(direction, speed=speed)
+            while not expired():
+                if going_up:
+                    async with asyncio.timeout(self._movement.hold_up_read_limit_seconds):
+                        if not await self._may_go_up(speed):
+                            return at_the_top
+                await asyncio.sleep(self._movement.hold_check_seconds)
+        except TimeoutError:
+            raise ReolinkCameraError("timeout") from None
+        finally:
+            await asyncio.shield(self.stop())
+        return ExecutionResult(status="COMPLETED")
+
+    async def _may_go_up(self, speed: int) -> bool:
+        reaction_counts = TILT_AXIS.rate(speed) * self._movement.hold_up_reaction_seconds
+        return (await self._client.position()).tilt_counts + reaction_counts < TILT_AXIS.highest_counts
+
+    async def center_on_picture_point(self, x_fraction: float, y_fraction: float) -> ExecutionResult:
+        refusal = self._movement_refusal()
+        if refusal is not None:
+            return refusal
+        position = await self._client.position()
+        pan_deg, tilt_deg = picture_point_offset_deg(
+            x_fraction,
+            y_fraction,
+            zoom_counts=position.zoom_counts,
+            elevation_deg=self._elevation_deg(position),
+            optics=self._optics,
+        )
+        scale = self._movement.degrees_per_count
+        await self._slew.slew_to(
+            pan_counts=round(position.pan_counts + pan_deg / scale) % PAN_AXIS.counts_per_turn,
+            tilt_counts=round(position.tilt_counts + tilt_deg / scale),
+        )
+        return ExecutionResult(status="COMPLETED")
+
+    def _elevation_deg(self, position: ReolinkPosition) -> float:
+        return 90.0 - (self._movement.zenith_tilt_counts - position.tilt_counts) * self._movement.degrees_per_count
 
     async def get_status(self) -> dict[str, Any]:
-        await self._client.position()
-        return {"state": "idle", "armed": self._armed}
+        if self._stop_failed:
+            await self.stop()
+        position = self._client.recent_position(self._movement.status_reuse_seconds)
+        if position is None:
+            position = await self._client.position()
+        return {
+            "state": "idle",
+            "armed": self._armed,
+            "pan_deg": round(position.pan_counts * self._movement.degrees_per_count, 1),
+            "tilt_deg": round(self._elevation_deg(position), 1),
+            "zoom": round(self._optics.magnification(position.zoom_counts), 2),
+        }
 
     async def snapshot(self, *, dest_path: Path) -> Path:
         jpeg = await self._client.still_jpeg()

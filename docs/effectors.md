@@ -39,21 +39,55 @@ the [README](../README.md): the "PTZ camera slew-to-track" feature, `pip install
 
 ## Reolink driver
 
-Tested against an RLC-823S1, firmware v3.1.0.4885. It provides stills, live view and status.
-**It does not aim yet.** The camera reports its position in counts with no documented unit,
-so `aim` returns `movement_not_measured` until the camera has been measured:
+Tested against an RLC-823S1, firmware v3.1.0.4885. It provides stills, live view, status,
+manual control and click-to-center. **Aiming at a track or map point is refused with
+`not_calibrated`**: the driver knows how far the camera turns, but not which way its zero
+faces.
 
-```
-python scripts/probe_reolink_ptz.py --host <address> --password-file <file> [--move]
-```
+The camera only offers "start moving" and "stop", and reports its position in motor counts
+about 0.3 s late. `closed_loop_slew.py` predicts the arrival, stops early, waits for the
+camera to rest, then corrects with short slow pulses to within 3 counts (0.7 degrees).
+Measured with `scripts/probe_reolink_ptz.py --move`:
 
-Without `--move` the script only reads. With `--move` it turns the camera through its full
-range, so someone must be beside it.
+| | Value |
+|---|---|
+| Pan | 1600 counts per turn (0.225 degrees each), endless, wraps to 0; "right" counts up |
+| Tilt | 25 to 460; "up" counts up |
+| Shortest pulse | usually 2 to 5 counts |
+| Speed | about 13 counts/s at the slowest, 165 at pan speed 20 |
+
+- **The top flips the camera.** Holding "up" at tilt 460 turns it over and pan jumps half a
+  turn. Targets end at 440, fast upward moves stop short, and a held "up" ends early.
+- **It does not stop by itself.** Every move ends with a Stop. The driver also sends one at
+  each connect and repeats an unconfirmed one at the next status poll. If the server is
+  killed or the network drops during a move, the camera keeps turning until the server
+  reaches it again.
+- The probe script turns the camera through its full range with `--move`, so someone must be
+  beside it. Without `--move` it only reads.
 
 The driver checks at connect whether the camera would move by itself (person tracking,
-patrol, or return to guard) and then refuses to aim with `camera_moves_itself:<feature>`.
+patrol, or return to guard) and then refuses to move with `camera_moves_itself:<feature>`.
 For person tracking, `bSmartTrack` is the switch. `aiTrack` names the tracking method and
 stays `1` on this model even when tracking is off.
+
+## Manual control and who may move the camera
+
+| Route (`POST .../effector/...`) | What it does |
+|---|---|
+| `move` `{direction, speed, hold_id}` | Moves while it is repeated with the same `hold_id`, about every 0.3 s. Stops 0.9 s after the last repeat, or after 30 s. |
+| `center` `{x, y}` | Turns so this point of the picture (fractions from the top left) is in the middle. |
+| `stop` `{hold_id?}` | Stops now. Skips every queue, interlock and lookup. |
+| `aim` `{track_id}`, `{target}` or `{ground_target}` | Aims at a track, a site position, or a map point (east, north). |
+
+- **One move at a time.** A manual move replaces an automatic one, and automatic aiming then
+  stays away for `effector_manual_hold_seconds` (default `120`). Stop also starts that hold.
+- `move` and `center` follow arming, but not the rate limit or the no-go zones. Only the
+  Reolink driver supports them.
+- **Map points have no height.** The server uses the ground height under the camera: its
+  position minus `capability_config.ptz_camera.height_above_ground_m`. Without either value
+  the aim is refused (`camera_position_unknown`, `camera_height_unknown`).
+- Changes to position, orientation, safety and `capability_config` reach a running camera
+  at once and keep it armed. Only a `transport` change reconnects.
 
 ## ONVIF driver behavior
 
@@ -69,7 +103,7 @@ stays `1` on this model even when tracking is off.
 - **Error state.** The camera reports `error` when
   a move fails or `GetStatus` gets no answer. It returns to `idle` once `GetStatus` answers
   again.
-- **Dwell, then return home.** After a slew, the camera holds for
+- **Dwell, then return home.** After an automatic aim (not a manual one), the camera holds for
   `effector_slew_dwell_seconds` (default `10.0`; `0` disables the return). It then calls
   `GotoHomePosition`, or slews to the home bearing (pan 0, tilt 0) if the camera has no home
   preset. A newer slew cancels a pending return.

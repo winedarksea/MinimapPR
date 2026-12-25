@@ -23,6 +23,7 @@ class FakeReolinkCamera:
         self.stops_to_refuse = 0
         self.stills_to_refuse = 0
         self.hang = False
+        self.position: dict[str, int] = {"Fpos": 186, "Ppos": 25, "Tpos": 115, "Zpos": 26, "channel": 0}
         self.ai_config: dict[str, Any] = {"aiTrack": 1, "bSmartTrack": 0, "trackType": {"people": 1}}
         self.patrols: list[dict[str, Any]] = [{"id": 0, "enable": 0, "running": 0}]
         self.guard: dict[str, Any] = {"benable": 0, "bexistPos": 0, "timeout": 60}
@@ -61,7 +62,7 @@ class FakeReolinkCamera:
             command,
             {
                 "GetDevInfo": {"DevInfo": {"model": "RLC-823S1"}},
-                "GetPtzCurPos": {"PtzCurPos": {"Fpos": 186, "Ppos": 25, "Tpos": 115, "Zpos": 26, "channel": 0}},
+                "GetPtzCurPos": {"PtzCurPos": self.position},
                 "GetAiCfg": self.ai_config,
                 "GetPtzPatrol": {"PtzPatrol": self.patrols},
                 "GetPtzGuard": {"PtzGuard": self.guard},

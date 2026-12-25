@@ -384,10 +384,9 @@ Near-term speech work is under [Speech](#speech).
 
 ### PTZ camera and effectors
 
-Built: ONVIF driver, Reolink driver (view only), slew to detection, still capture, rules action. See `docs/effectors.md`.
+Built: ONVIF driver, Reolink driver (view, manual control and click-to-center), slew to detection, still capture, rules action. See `docs/effectors.md`.
 
-- [ ] **Reolink aiming** — stills, live view and status work on a real RLC-823S1. Next: measure its movement (`scripts/probe_reolink_ptz.py --move`), then closed-loop aiming, manual controls and calibration.
-- [ ] **Safety, position and orientation edits do not reach a running camera driver** until `transport` changes or the server restarts.
+- [ ] **Reolink aiming** — accurate moves work on a simulated camera. Next: check them on the real one, then calibrate so it can aim at site positions.
 - [ ] **Rule-driven camera moves are awaited in the detection pipeline**, so a slow camera would stall it. No default rule moves a camera.
 - [ ] **A manual aim is undone after 10 s** by the return-home timer (ONVIF driver).
 - [ ] **Map aiming assumes ground height 0**, which is wrong wherever the site is above sea level.

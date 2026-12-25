@@ -126,6 +126,24 @@ test("camera live view keeps refreshing, saves stills, and stops when closed", a
     route.fulfill({ json: { status: "COMPLETED", result_refs: ["artifact-ui-1"] } }),
   );
 
+  const moves = [];
+  const stops = [];
+  const centers = [];
+  const record = (list, reply) => (route) => {
+    list.push(route.request().postDataJSON());
+    return route.fulfill(reply);
+  };
+  const completed = { json: { status: "COMPLETED", result_refs: [] } };
+  await page.route("**/api/v1/nodes/cam-ui/effector/status", (route) =>
+    route.fulfill({ json: { capabilities: { extra: { manual_controls: true } } } }),
+  );
+  await page.route("**/api/v1/nodes/cam-ui/effector/move", record(moves, completed));
+  await page.route("**/api/v1/nodes/cam-ui/effector/stop", record(stops, completed));
+  await page.route(
+    "**/api/v1/nodes/cam-ui/effector/center",
+    record(centers, { status: 409, json: { status: "REJECTED", failure_class: "interlock:disarmed" } }),
+  );
+
   await page.goto(`${baseUrl}/settings/nodes/cam-ui`, { waitUntil: "domcontentloaded" });
   const liveView = page.locator(".effector-live-view-frame");
   const frontFrame = page.locator(".effector-live-view-img.is-front");
@@ -137,6 +155,29 @@ test("camera live view keeps refreshing, saves stills, and stops when closed", a
     expect(await frontFrame.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
     await page.waitForTimeout(40);
   }
+
+  // Holding renews one press; letting go ends that same press.
+  await page.getByRole("button", { name: "Turn left" }).hover();
+  await page.mouse.down();
+  await expect.poll(() => moves.length).toBeGreaterThan(2);
+  await page.mouse.up();
+  await expect.poll(() => stops.length).toBeGreaterThan(0);
+  const movesAfterRelease = moves.length;
+  await page.waitForTimeout(700);
+  expect(moves.length).toBe(movesAfterRelease);
+  expect(new Set(moves.map((move) => move.hold_id)).size).toBe(1);
+  expect(moves[0]).toMatchObject({ direction: "Left", speed: "normal" });
+  expect(stops[0].hold_id).toBe(moves[0].hold_id);
+
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect.poll(() => stops.at(-1).hold_id).toBe(null);
+
+  const frame = await liveView.boundingBox();
+  await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
+  await expect.poll(() => centers.length).toBe(1);
+  expect(centers[0].x).toBeCloseTo(0.5, 1);
+  expect(centers[0].y).toBeCloseTo(0.5, 1);
+  await expect(page.getByText("The camera is disarmed. Arm it first.")).toBeVisible();
 
   await page.getByRole("button", { name: "Capture still" }).click();
   await expect(page.getByText("Saved (artifact artifact-ui-1)")).toBeVisible();
