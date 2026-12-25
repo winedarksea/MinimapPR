@@ -1056,6 +1056,13 @@ class Storage(
             self._write_owner = asyncio.current_task()
             try:
                 yield
+            except BaseException:
+                # A cancelled statement still runs on SQLite's thread and would open
+                # its transaction after the lock is free, failing the next writer's
+                # BEGIN. The rollback queues behind it, so it settles before release.
+                if self._batch_depth == 0 and self._db is not None:
+                    await self._rollback_quietly(self._db)
+                raise
             finally:
                 self._write_owner = None
 
