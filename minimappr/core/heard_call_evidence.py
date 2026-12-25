@@ -45,6 +45,10 @@ class HeardCallEvidence:
     label_category: str
     label_confidence: float
     position_m: tuple[float, float, float] | None
+    # Where the zones place the call: at its node when it was not localized.
+    zone_position_m: tuple[float, float, float]
+    # What the retention policy judges it by (``evidence_clip_policy.py``).
+    retention_context: dict[str, Any]
     audio: HeldClipAudio | None
     # Why there is no audio; None when there is.
     audio_withheld_reason: str | None = None

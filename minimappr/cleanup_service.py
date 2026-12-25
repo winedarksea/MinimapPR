@@ -23,7 +23,11 @@ from minimappr.classifiers.birdnet_v3_label_migration import (
 # --- end Field Mode W3-birdnet-cutover ---
 from minimappr.core.snippet_orphan_sweep import run_snippet_orphan_sweep
 from minimappr.effector_snapshot_retention import run_effector_snapshot_retention
-from minimappr.evidence_clip_retention import run_evidence_clip_retention, run_evidence_orphan_sweep
+from minimappr.evidence_clip_retention import (
+    EvidencePolicyScan,
+    run_evidence_clip_retention,
+    run_evidence_orphan_sweep,
+)
 from minimappr.interfaces import StorageBackend
 from minimappr.recording_objects_retention import run_recording_objects_retention
 from minimappr.storage.retention_batching import PolicyScanProgress
@@ -182,6 +186,7 @@ class CleanupService:
         self._last_sqlite_maintenance_ns: int | None = None
         self._last_snippet_orphan_sweep_ns: int | None = None
         self._last_evidence_orphan_sweep_ns: int | None = None
+        self._evidence_policy_scan = EvidencePolicyScan(rows_per_cycle=settings.retention_policy_rows_per_cycle)
         self._policy_scan_progress = PolicyScanProgress(rows_per_call=settings.retention_policy_rows_per_cycle)
         self._last_cycle_seconds: float | None = None
         self._last_cycle_completed_ns: int | None = None
@@ -353,7 +358,9 @@ class CleanupService:
     async def _run_evidence_housekeeping(self, *, now_ns: int, dry_run: bool) -> dict[str, Any]:
         arguments = {"settings": self._settings, "storage": self._storage, "now_ns": now_ns, "dry_run": dry_run}
         try:
-            summary: dict[str, Any] = await run_evidence_clip_retention(**arguments)
+            summary: dict[str, Any] = await run_evidence_clip_retention(
+                **arguments, policy_scan=None if dry_run else self._evidence_policy_scan
+            )
             if _interval_elapsed(
                 self._last_evidence_orphan_sweep_ns, now_ns, self._settings.snippet_orphan_sweep_interval_seconds
             ):

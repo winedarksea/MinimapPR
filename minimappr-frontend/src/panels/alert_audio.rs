@@ -22,6 +22,8 @@ fn unavailable_text(reason: Option<&str>) -> String {
         Some("disabled") => "alert audio is turned off",
         Some("quota_full") => "today's limit is used up",
         Some("expired_or_replaced") => "deleted by age or by the daily limit",
+        Some("disk_space_low") => "the disk is nearly full",
+        Some("retention_policy_unreadable") => "the retention policy file cannot be read",
         Some("memory_limit" | "too_many_waiting") => "too many calls at once",
         Some("server_stopped" | "interrupted") => "the server stopped before it was saved",
         Some(privacy) if privacy.starts_with("skip_") => "a no-recording zone applies",

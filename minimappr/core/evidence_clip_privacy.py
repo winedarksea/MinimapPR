@@ -8,12 +8,18 @@ not be recorded bars the whole clip.
 Talkers are looked for exactly as the speech pipeline does (tracks, recent solves,
 or nobody knows: the full circle around the node), over the clip's length to either
 side of the event because a clip may start or end at it.
+
+The speech pipeline judges later and with more information, so what it bars is
+remembered here (``BarredSpeechSpans``) and also taken out of clips already saved. That
+goes for every clip, whatever its label: the pipeline has its own detector of speech.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from minimappr.core.evidence_clip_config import NANOSECONDS_PER_SECOND
@@ -30,7 +36,51 @@ if TYPE_CHECKING:
 # Label categories that are a human voice. ``unknown`` is not: most clips would then count as speech.
 SPEECH_LABEL_CATEGORIES = frozenset({"speech", "human", "person"})
 
+# Voices that detections file as ``unknown``, and must go on to; only their audio is speech.
+# Whole names, because words mislead: a "singing bowl" is no voice, nor is a singing bird.
+SPEECH_LABEL_NAMES = frozenset(
+    {
+        "conversation", "narration", "monologue", "narration, monologue", "babbling", "whispering", "chatter", "yell",
+        "singing", "child singing", "male singing", "female singing", "synthetic singing", "a capella", "choir",
+        "chant", "mantra", "rapping", "yodeling",
+    }
+)
+# Enough for the calls a grace window can hold; older spans no longer concern a clip not yet saved.
+REMEMBERED_BARRED_SPANS = 1_000
+
+BARRED_BY_SPEECH_PIPELINE = "skip_barred_by_speech_pipeline"
 SPEECH_AUDIO_NOT_KEPT = "speech_audio_not_kept"
+
+
+@dataclass(frozen=True, slots=True)
+class _BarredSpan:
+    node_id: str
+    start_ns: int
+    end_ns: int
+
+
+class BarredSpeechSpans:
+    def __init__(self) -> None:
+        self._spans: deque[_BarredSpan] = deque(maxlen=REMEMBERED_BARRED_SPANS)
+
+    def add(self, utterance: SpeechUtterance) -> None:
+        self._spans.append(
+            _BarredSpan(utterance.node_id, utterance.utterance_start_ns, utterance.utterance_end_ns)
+        )
+
+    def withheld_reason(self, evidence: "HeardCallEvidence") -> str | None:
+        start_ns, end_ns = _clip_reach_ns(evidence)
+        barred = any(
+            evidence.source_node_id in (None, span.node_id) and span.start_ns <= end_ns and span.end_ns >= start_ns
+            for span in self._spans
+        )
+        return BARRED_BY_SPEECH_PIPELINE if barred else None
+
+
+def _clip_reach_ns(evidence: "HeardCallEvidence") -> tuple[int, int]:
+    """Everything the clip may contain."""
+    clip_ns = int(evidence.audio.duration_seconds * NANOSECONDS_PER_SECOND) if evidence.audio is not None else 1
+    return evidence.event_time_ns - clip_ns, evidence.event_time_ns + clip_ns
 
 
 class EvidenceSpeechPrivacyGate:
@@ -38,15 +88,17 @@ class EvidenceSpeechPrivacyGate:
         self._host = host
         self._attributor: Any = None
 
-    def may_carry_speech(self, *, label_category: str, scores: dict[str, float]) -> bool:
+    def may_carry_speech(self, *, label: str, label_category: str, scores: dict[str, float]) -> bool:
         """The call's own label, or any voice label scoring as high as what starts a speech capture."""
-        if label_category in SPEECH_LABEL_CATEGORIES:
+        if label_category in SPEECH_LABEL_CATEGORIES or self._is_voice(label):
             return True
         min_confidence = self._host.settings.stt_trigger_min_confidence
-        category_for_label = self._host.taxonomy_provider.category_for_label
-        return any(
-            score >= min_confidence and category_for_label(label) in SPEECH_LABEL_CATEGORIES
-            for label, score in scores.items()
+        return any(score >= min_confidence and self._is_voice(scored_label) for scored_label, score in scores.items())
+
+    def _is_voice(self, label: str) -> bool:
+        return (
+            label.strip().lower() in SPEECH_LABEL_NAMES
+            or self._host.taxonomy_provider.category_for_label(label) in SPEECH_LABEL_CATEGORIES
         )
 
     def speech_audio_is_kept(self) -> bool:
@@ -79,7 +131,7 @@ class EvidenceSpeechPrivacyGate:
         judgement = await asyncio.to_thread(judge_speech_capture, policy, attributions)
         if judgement.skip_decisions:
             return judgement.skip_decisions[0].action.value
-        if judgement.must_null_track_ids or judgement.unlocatable_track_ids:
+        if judgement.skips_anyone:
             return "another_talker_may_not_be_recorded"
         return None
 
@@ -103,8 +155,7 @@ class EvidenceSpeechPrivacyGate:
         node_sensor_ids = tuple(
             descriptor.sensor_id for descriptor in await self._host.registry.sensors_for_node(node_id)
         )
-        clip_ns = int(evidence.audio.duration_seconds * NANOSECONDS_PER_SECOND) if evidence.audio is not None else 1
-        start_ns, end_ns = evidence.event_time_ns - clip_ns, evidence.event_time_ns + clip_ns
+        start_ns, end_ns = _clip_reach_ns(evidence)
         return SpeechUtterance(
             utterance_id=f"evidence-{evidence.event_time_ns}",
             node_id=node_id,

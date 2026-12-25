@@ -24,6 +24,8 @@ DEFAULT_ALERT_EVIDENCE_CLIPS_PER_DAY = 500
 DEFAULT_ALERT_EVIDENCE_RETENTION_SECONDS = 2_592_000
 DEFAULT_EVIDENCE_CLIP_MAX_PENDING = 32
 DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES = 128.0
+# Roomy, because the database usually lives on the same disk and must never run out.
+DEFAULT_EVIDENCE_CLIP_MIN_FREE_MEGABYTES = 2_000.0
 
 EVIDENCE_CLIP_SETTING_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -41,6 +43,10 @@ EVIDENCE_CLIP_SETTING_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
         "evidence_clip_max_held_megabytes", float, DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES, True,
         "Memory for audio of calls the alert rules have not judged, or whose clip is not written yet.",
+    ),
+    SettingSpec(
+        "evidence_clip_min_free_megabytes", float, DEFAULT_EVIDENCE_CLIP_MIN_FREE_MEGABYTES, True,
+        "No clip is written when that would leave less free disk space than this. 0 = no limit.",
     ),
 )
 EVIDENCE_CLIP_SETTING_KEYS: tuple[str, ...] = tuple(spec.key for spec in EVIDENCE_CLIP_SETTING_SPECS)
@@ -68,6 +74,7 @@ class EvidenceClipConfig:
     clip_dir: Path
     max_pending_clips: int
     max_held_bytes: int
+    min_free_disk_bytes: int
     categories: dict[str, EvidenceCategoryPolicy]
 
     def policy_for(self, category: str) -> EvidenceCategoryPolicy:
@@ -87,6 +94,7 @@ def evidence_clip_config_from_settings(settings) -> EvidenceClipConfig:
         clip_dir=Path(settings.evidence_clip_dir),
         max_pending_clips=int(settings.evidence_clip_max_pending),
         max_held_bytes=int(settings.evidence_clip_max_held_megabytes * BYTES_PER_MEGABYTE),
+        min_free_disk_bytes=int(settings.evidence_clip_min_free_megabytes * BYTES_PER_MEGABYTE),
         categories={policy.category: policy for policy in policies},
     )
 
@@ -99,7 +107,8 @@ def evidence_clip_setting_errors(values) -> list[str]:
         errors.append("alert_evidence_retention_seconds: must be >= 0")
     if values.evidence_clip_max_pending < 1:
         errors.append("evidence_clip_max_pending: must be >= 1")
-    held_megabytes = values.evidence_clip_max_held_megabytes
-    if not (math.isfinite(held_megabytes) and held_megabytes >= 0.0):
-        errors.append("evidence_clip_max_held_megabytes: must be finite and >= 0")
+    for key in ("evidence_clip_max_held_megabytes", "evidence_clip_min_free_megabytes"):
+        megabytes = getattr(values, key)
+        if not (math.isfinite(megabytes) and megabytes >= 0.0):
+            errors.append(f"{key}: must be finite and >= 0")
     return errors

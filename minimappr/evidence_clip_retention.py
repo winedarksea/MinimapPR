@@ -1,7 +1,9 @@
 """Housekeeping for evidence clips (called from ``CleanupService``).
 
 Every cycle: clips past their category's age limit go, and clips with speech in them also
-once speech audio may not be kept (any more), as utterance audio does. On the slower
+once speech audio may not be kept (any more), as utterance audio does. The operator's
+retention policy is asked again for the next ``rows_per_cycle`` clips, as for detection
+audio; clips it now excludes go. On the slower
 orphan-sweep interval: clips whose alert is gone, and files no row references.
 
 A detection's own retention does not touch evidence: the clip belongs to the alert.
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from minimappr.core.evidence_clip_config import (
@@ -21,13 +24,16 @@ from minimappr.core.evidence_clip_config import (
     NANOSECONDS_PER_SECOND,
     EvidenceClipConfig,
 )
+from minimappr.core.evidence_clip_policy import EvidenceRetentionPolicy
 from minimappr.core.evidence_clip_store import (
     EVIDENCE_CLIP_ID_PREFIX,
     EVIDENCE_CLIP_SUFFIX,
     PARTIAL_FILE_SUFFIX,
+    remove_evidence_clips,
 )
 from minimappr.core.snippet_orphan_sweep import SnippetOrphanSweepConfig, sweep_unreferenced_files
 from minimappr.storage.detection_owned_files import unlink_file_paths
+from minimappr.storage.evidence_clip_queries import NOT_SAVED_BY_RETENTION
 from minimappr.storage.retention_batching import RETENTION_BATCHES
 from minimappr.storage.retention_write_batch import run_to_completion
 
@@ -35,6 +41,14 @@ EVIDENCE_ORPHAN_SWEEP_CONFIG = SnippetOrphanSweepConfig(
     snippet_file_name_prefixes=(EVIDENCE_CLIP_ID_PREFIX,),
     snippet_file_suffixes=(EVIDENCE_CLIP_SUFFIX, PARTIAL_FILE_SUFFIX),
 )
+
+
+@dataclass(slots=True)
+class EvidencePolicyScan:
+    """Where the policy pass goes on next time. In memory only: a restart starts over."""
+
+    rows_per_cycle: int
+    last_clip_id: str = ""
 
 
 def _expiry_conditions(settings, config: EvidenceClipConfig, now_ns: int) -> list[tuple[str, tuple[Any, ...]]]:
@@ -68,7 +82,42 @@ async def _delete_batch_and_files(
     return len(file_names), outcome.delete_errors
 
 
-async def run_evidence_clip_retention(*, settings, storage, now_ns: int, dry_run: bool) -> dict[str, int]:
+async def _apply_retention_policy(
+    *, settings, storage, config: EvidenceClipConfig, now_ns: int, dry_run: bool, scan: EvidencePolicyScan | None
+) -> tuple[int, int]:
+    """Judged off the event loop and without the write guard, one page at a time."""
+    policy = await asyncio.to_thread(EvidenceRetentionPolicy.load, settings)
+    clips_deleted = delete_errors = 0
+    last_clip_id = scan.last_clip_id if scan is not None else ""
+    rows_left = scan.rows_per_cycle if scan is not None else None
+    while rows_left is None or rows_left > 0:
+        page_rows = RETENTION_BATCHES.policy_rows_per_batch
+        if rows_left is not None:
+            page_rows = min(page_rows, rows_left)
+        rows = await storage.evidence_policy_page(after_id=last_clip_id, max_rows=page_rows)
+        expired_ids = await asyncio.to_thread(policy.expired_clip_ids, rows, now_ns)
+        if dry_run:
+            clips_deleted += len(expired_ids)
+        else:
+            deleted, errors = await remove_evidence_clips(
+                storage, config, expired_ids, alert_status=NOT_SAVED_BY_RETENTION
+            )
+            clips_deleted += deleted
+            delete_errors += errors
+        last_clip_id = str(rows[-1]["id"]) if len(rows) == page_rows else ""
+        if not last_clip_id:
+            break
+        if rows_left is not None:
+            rows_left -= len(rows)
+    if scan is not None:
+        scan.last_clip_id = last_clip_id
+    return clips_deleted, delete_errors
+
+
+async def run_evidence_clip_retention(
+    *, settings, storage, now_ns: int, dry_run: bool, policy_scan: EvidencePolicyScan | None = None
+) -> dict[str, int]:
+    """Without ``policy_scan`` the policy is asked for every clip."""
     config = settings.evidence_clip_config()
     clips_deleted = delete_errors = 0
     for where_sql, params in _expiry_conditions(settings, config, now_ns):
@@ -81,6 +130,11 @@ async def run_evidence_clip_retention(*, settings, storage, now_ns: int, dry_run
             delete_errors += errors
             if not deleted:
                 break
+    policy_deleted, policy_errors = await _apply_retention_policy(
+        settings=settings, storage=storage, config=config, now_ns=now_ns, dry_run=dry_run, scan=policy_scan
+    )
+    clips_deleted += policy_deleted
+    delete_errors += policy_errors
     return {"clips_deleted": clips_deleted, "file_delete_errors": delete_errors}
 
 

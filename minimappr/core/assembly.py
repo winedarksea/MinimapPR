@@ -179,6 +179,10 @@ def _classifier_retains_audio(classifier_source: str, label: str) -> bool:
     return normalized not in negatives
 
 
+def audio_classifier_source(classification_features: dict[str, Any]) -> str:
+    return str(classification_features.get("winner_member") or "yamnet").strip().lower()
+
+
 class DetectionAssembler:
     """Assembles DetectionEvent records from classification output.
 
@@ -252,28 +256,35 @@ class DetectionAssembler:
             "birdnet_model_version": birdnet_model_version,
         })
 
-    def audio_lifetime_seconds(
-        self, *, label: str, confidence: float, classification_features: dict[str, Any], retention_tier: str
-    ) -> float | None:
-        """How long a call's audio may be stored: 0 = never write it, ``None`` = no limit.
+    def audio_is_never_stored(
+        self, *, label: str, classification_features: dict[str, Any], retention_tier: str
+    ) -> bool:
+        """Every rule but the retention policy file that keeps a call's audio off the disk.
 
-        Every retention rule that keeps audio off the disk belongs here, because alert
-        evidence (``alert_evidence.py``) asks it too.
+        Alert evidence (``alert_evidence.py``) asks this too, so a new rule belongs here. It
+        reads the policy file itself, because the one loaded for detections is that of the start.
         """
         if retention_tier in {"ephemeral", "experiment"}:
-            return 0
+            return True
         # An explicit zero global retention is a privacy/storage opt-out for all
         # classifier outputs; per-classifier defaults must not override it.
         if self._snippet_retention_seconds <= 0:
-            return 0
-        classifier_source = str(classification_features.get("winner_member") or "yamnet").strip().lower()
+            return True
         # Classifiers report a negative label ("unknown"/"ambient"/"no_drone")
         # for non-detections. Never materialize an audio file for those; positive
         # classes (drone, coyote, ...) keep their audio. Metadata remains available.
-        if not _classifier_retains_audio(classifier_source, label):
+        return not _classifier_retains_audio(audio_classifier_source(classification_features), label)
+
+    def audio_lifetime_seconds(
+        self, *, label: str, confidence: float, classification_features: dict[str, Any], retention_tier: str
+    ) -> float | None:
+        """How long a call's audio may be stored: 0 = never write it, ``None`` = no limit."""
+        if self.audio_is_never_stored(
+            label=label, classification_features=classification_features, retention_tier=retention_tier
+        ):
             return 0
         return self._resolve_audio_retention_seconds(
-            classifier_source=classifier_source,
+            classifier_source=audio_classifier_source(classification_features),
             label=label,
             confidence=confidence,
             retention_tier=retention_tier,

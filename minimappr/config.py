@@ -2373,6 +2373,7 @@ class Settings:
     alert_evidence_retention_seconds: int = evidence_clip_defaults.DEFAULT_ALERT_EVIDENCE_RETENTION_SECONDS
     evidence_clip_max_pending: int = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_PENDING
     evidence_clip_max_held_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MAX_HELD_MEGABYTES
+    evidence_clip_min_free_megabytes: float = evidence_clip_defaults.DEFAULT_EVIDENCE_CLIP_MIN_FREE_MEGABYTES
 
     node_audio_overrides: dict = field(default_factory=dict)
 

@@ -8,7 +8,10 @@ is a category of its own with a random score.
 
 Contract:
 - ``submit`` never waits for the disk; past ``max_pending_clips`` the clip is refused.
-- ``permit`` is asked right before the write and can still say no (privacy).
+- A clip that may not be judged yet (``not_before_monotonic``) holds up no other.
+- ``permit`` is asked right before the write and can still say no (privacy), and
+  ``barred_since`` right after the row: what it knows arrives at any time.
+- Nothing is written below the free-space floor: the database shares the disk.
 - A file appears under its final name only when complete, and before its row; if the
   row is refused the file is removed. No file work happens under the write guard.
 - Unfinished work at shutdown is dropped after ``drain``'s time limit.
@@ -17,18 +20,20 @@ Contract:
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import os
+import shutil
 import time
 import uuid
 from collections import Counter, deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from minimappr.core.assembly import _collapse_long_exact_zero_runs
-from minimappr.core.evidence_clip_config import EvidenceClipConfig
+from minimappr.core.evidence_clip_config import BYTES_PER_MEGABYTE, NANOSECONDS_PER_SECOND, EvidenceClipConfig
 from minimappr.core.heard_call_evidence import HeldClipAudio
 from minimappr.storage.detection_owned_files import unlink_file_paths
 from minimappr.storage.evidence_clip_queries import (
@@ -37,6 +42,7 @@ from minimappr.storage.evidence_clip_queries import (
     NOT_SAVED_QUOTA,
     EvidenceClipRow,
 )
+from minimappr.storage.retention_batching import RETENTION_BATCHES
 from minimappr.storage.retention_write_batch import run_to_completion
 from minimappr.utils.audio import write_wav_mono
 
@@ -48,13 +54,18 @@ EVIDENCE_CLIP_SUFFIX = ".wav"
 PARTIAL_FILE_SUFFIX = ".partial"
 # Below this share of lost audio the gaps stay as they are, as in detection snippets.
 MISSING_RATIO_THAT_CLOSES_GAPS = 0.05
+PCM16_BYTES_PER_SAMPLE = 2
+DISK_FULL_ERROR_NUMBERS = frozenset({errno.ENOSPC, errno.EDQUOT})
 
 NOT_SAVED_QUEUE_FULL = f"{EVIDENCE_NOT_SAVED_PREFIX}too_many_waiting"
 NOT_SAVED_WRITE_FAILED = f"{EVIDENCE_NOT_SAVED_PREFIX}write_failed"
+NOT_SAVED_DISK_SPACE_LOW = f"{EVIDENCE_NOT_SAVED_PREFIX}disk_space_low"
 NOT_SAVED_SHUTDOWN = f"{EVIDENCE_NOT_SAVED_PREFIX}server_stopped"
 
 # None: may be saved. Otherwise the reason it may not.
 PermitCheck = Callable[[], Awaitable[str | None]]
+# The same without waiting, so nothing can change between its answer and acting on it.
+ImmediatePermitCheck = Callable[[], str | None]
 
 
 @dataclass(frozen=True, eq=False)
@@ -75,6 +86,11 @@ class EvidenceClipRequest:
     permit: PermitCheck | None = None
     # Not judged before this ``time.monotonic()``, for a check that needs late information.
     not_before_monotonic: float = 0.0
+    barred_since: ImmediatePermitCheck | None = None
+
+    @property
+    def must_wait(self) -> bool:
+        return self.not_before_monotonic > time.monotonic()
 
 
 class EvidenceClipStore:
@@ -84,21 +100,31 @@ class EvidenceClipStore:
         self._pending: deque[EvidenceClipRequest] = deque()
         self._writer_task: asyncio.Task[None] | None = None
         self._outcomes: Counter[str] = Counter()
+        self._submitted = asyncio.Event()
+        # From the first clip refused for lack of space to the next one written.
+        self._disk_space_low = False
 
     @property
     def busy(self) -> bool:
         return self._writer_task is not None and not self._writer_task.done()
 
     def snapshot(self) -> dict[str, Any]:
-        return {"pending_clips": len(self._pending), "outcomes": dict(self._outcomes)}
+        return {
+            "pending_clips": len(self._pending),
+            "outcomes": dict(self._outcomes),
+            "disk_space_low": self._disk_space_low,
+        }
 
     def submit(self, request: EvidenceClipRequest) -> str | None:
         """Queue a clip; returns the refusal status when it cannot be."""
         self._config_provider().policy_for(request.category)  # an unknown category is a bug: fail here
-        if len(self._pending) >= self._config_provider().max_pending_clips:
+        # Counted apart: a burst of clips that have to wait must not use up the room of the others.
+        same_kind = sum(pending.must_wait == request.must_wait for pending in self._pending)
+        if same_kind >= self._config_provider().max_pending_clips:
             self._outcomes[NOT_SAVED_QUEUE_FULL] += 1
             return NOT_SAVED_QUEUE_FULL
         self._pending.append(request)
+        self._submitted.set()
         if not self.busy:
             self._writer_task = asyncio.create_task(self._write_pending(), name="evidence-clip-writer")
         return None
@@ -133,10 +159,11 @@ class EvidenceClipStore:
 
     async def _write_pending(self) -> None:
         while self._pending:
-            wait_seconds = self._pending[0].not_before_monotonic - time.monotonic()
-            if wait_seconds > 0.0:
-                await asyncio.sleep(wait_seconds)
-            request = self._pending.popleft()
+            request = next((pending for pending in self._pending if not pending.must_wait), None)
+            if request is None:
+                await self._wait_for_next_due_or_submitted()
+                continue
+            self._pending.remove(request)
             try:
                 status = await run_to_completion(self._save(request))
             except Exception:  # noqa: BLE001 - the writer must outlive any disk or storage error
@@ -145,6 +172,14 @@ class EvidenceClipStore:
             self._outcomes[status] += 1
             if status != EVIDENCE_SAVED:
                 await self._mark_not_saved(request, status)
+
+    async def _wait_for_next_due_or_submitted(self) -> None:
+        self._submitted.clear()
+        due_at = min(pending.not_before_monotonic for pending in self._pending)
+        try:
+            await asyncio.wait_for(self._submitted.wait(), timeout=max(0.0, due_at - time.monotonic()))
+        except TimeoutError:
+            pass  # the next one is due
 
     async def _mark_not_saved(self, request: EvidenceClipRequest, status: str) -> None:
         try:
@@ -169,7 +204,17 @@ class EvidenceClipStore:
 
         clip_id = f"{EVIDENCE_CLIP_ID_PREFIX}{uuid.uuid4().hex}"
         clip_path = config.clip_dir / f"{clip_id}{EVIDENCE_CLIP_SUFFIX}"
-        await asyncio.to_thread(_write_clip_file, clip_path, request.audio)
+        try:
+            has_space = await asyncio.to_thread(_leaves_free_space, clip_path, request.audio, config.min_free_disk_bytes)
+            if has_space:
+                await asyncio.to_thread(_write_clip_file, clip_path, request.audio)
+        except OSError as error:
+            if error.errno not in DISK_FULL_ERROR_NUMBERS:
+                raise
+            has_space = False
+        self._note_disk_space(has_space, config)
+        if not has_space:
+            return NOT_SAVED_DISK_SPACE_LOW
         row = EvidenceClipRow(
             id=clip_id,
             category=request.category,
@@ -182,6 +227,7 @@ class EvidenceClipStore:
             detection_id=request.detection_id,
             source_node_id=request.source_node_id,
             file_name=clip_path.name,
+            clip_ns=int(request.audio.duration_seconds * NANOSECONDS_PER_SECOND),
             contains_speech=request.contains_speech,
             details=request.details,
         )
@@ -198,7 +244,58 @@ class EvidenceClipStore:
             released.append(str(clip_path))
         if released:
             await asyncio.to_thread(unlink_file_paths, released)
+        barred_reason = request.barred_since() if request.barred_since is not None else None
+        if outcome.status == EVIDENCE_SAVED and barred_reason is not None:
+            status = f"{EVIDENCE_NOT_SAVED_PREFIX}{barred_reason}"
+            await remove_evidence_clips(self._storage, config, [clip_id], alert_status=status)
+            return status
         return outcome.status
+
+    async def withdraw(self, clip_ids: Sequence[str], *, alert_status: str) -> int:
+        """Delete clips already saved; their alerts then say why. Returns how many there were."""
+        removed, _errors = await remove_evidence_clips(
+            self._storage, self._config_provider(), clip_ids, alert_status=alert_status
+        )
+        return removed
+
+    def _note_disk_space(self, has_space: bool, config: EvidenceClipConfig) -> None:
+        if has_space == (not self._disk_space_low):
+            return
+        self._disk_space_low = not has_space
+        if has_space:
+            logger.info("evidence clips: enough disk space again, clips are saved")
+        else:
+            logger.warning(
+                "evidence clips: not saved while %s has less than %d MB free",
+                config.clip_dir,
+                config.min_free_disk_bytes // BYTES_PER_MEGABYTE,
+            )
+
+
+async def remove_evidence_clips(
+    storage: Any, config: EvidenceClipConfig, clip_ids: Sequence[str], *, alert_status: str
+) -> tuple[int, int]:
+    """Rows first, in small batches, then their files off the event loop: (clips removed, files not deleted)."""
+
+    async def remove_batch(batch: Sequence[str]) -> tuple[int, int]:
+        file_names = await storage.withdraw_evidence_clips(batch, alert_status=alert_status)
+        outcome = await asyncio.to_thread(unlink_file_paths, [str(config.clip_dir / name) for name in file_names])
+        return len(file_names), outcome.delete_errors
+
+    removed = delete_errors = 0
+    batch_rows = RETENTION_BATCHES.file_owning_rows_per_delete_batch
+    for start in range(0, len(clip_ids), batch_rows):
+        batch_removed, batch_errors = await run_to_completion(remove_batch(clip_ids[start : start + batch_rows]))
+        removed += batch_removed
+        delete_errors += batch_errors
+    return removed, delete_errors
+
+
+def _leaves_free_space(clip_path: Path, audio: HeldClipAudio, min_free_bytes: int) -> bool:
+    """Blocking. Asked of the nearest directory that exists: the first clip creates its own."""
+    directory = next(parent for parent in clip_path.absolute().parents if parent.exists())
+    clip_bytes = audio.samples.size * PCM16_BYTES_PER_SAMPLE
+    return min_free_bytes <= 0 or shutil.disk_usage(directory).free - clip_bytes >= min_free_bytes
 
 
 def _write_clip_file(clip_path: Path, audio: HeldClipAudio) -> None:

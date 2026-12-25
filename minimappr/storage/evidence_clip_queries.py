@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS evidence_clips (
     detection_id TEXT,
     source_node_id TEXT,
     file_name TEXT NOT NULL,
+    clip_ns INTEGER NOT NULL DEFAULT 0,
     contains_speech INTEGER NOT NULL DEFAULT 0,
     details_json TEXT NOT NULL DEFAULT '{}'
 )
@@ -43,6 +44,8 @@ _ALERT_COLUMNS = {
     # NULL: raised before evidence existed, or by something other than a heard call.
     "evidence_status": "TEXT",
 }
+# Added after the table first existed.
+_CLIP_COLUMNS = {"clip_ns": "INTEGER NOT NULL DEFAULT 0"}
 _INDEXES_DDL = (
     "CREATE INDEX IF NOT EXISTS idx_evidence_clips_quota ON evidence_clips(category, quota_period, score)",
     "CREATE INDEX IF NOT EXISTS idx_evidence_clips_age ON evidence_clips(category, created_ns)",
@@ -55,6 +58,9 @@ EVIDENCE_PENDING = "pending"
 EVIDENCE_SAVED = "saved"
 EVIDENCE_NOT_SAVED_PREFIX = "not_saved:"
 NOT_SAVED_QUOTA = f"{EVIDENCE_NOT_SAVED_PREFIX}quota_full"
+# The operator's retention rules, asked before the write and again by the housekeeping.
+WITHHELD_BY_RETENTION = "audio_not_kept_for_this_label"
+NOT_SAVED_BY_RETENTION = f"{EVIDENCE_NOT_SAVED_PREFIX}{WITHHELD_BY_RETENTION}"
 NOT_SAVED_ALERT_GONE = f"{EVIDENCE_NOT_SAVED_PREFIX}alert_deleted"
 
 # What an alert offers to play, as served by the API.
@@ -81,6 +87,8 @@ class EvidenceClipRow:
     detection_id: str | None
     source_node_id: str | None
     file_name: str
+    # The clip's length. Where in it the event lies is not known.
+    clip_ns: int = 0
     contains_speech: bool = False
     # Free-form, for example the scores a category ranks by.
     details: dict[str, Any] = field(default_factory=dict)
@@ -116,9 +124,11 @@ class EvidenceClipStoreMixin:
     async def _ensure_evidence_clip_schema(self) -> None:
         db = self._require_db()
         await db.execute(_EVIDENCE_CLIPS_DDL)
-        for name, definition in _ALERT_COLUMNS.items():
+        columns = [("alerts", *item) for item in _ALERT_COLUMNS.items()]
+        columns += [("evidence_clips", *item) for item in _CLIP_COLUMNS.items()]
+        for table, name, definition in columns:
             try:
-                await self._ensure_columns("alerts", {name: definition})
+                await self._ensure_columns(table, {name: definition})
             except sqlite3.OperationalError as error:
                 # The other process of a split deployment migrates the same file at the same time.
                 if "duplicate column name" not in str(error):
@@ -225,6 +235,39 @@ class EvidenceClipStoreMixin:
                 (*params, RETENTION_BATCHES.file_owning_rows_per_delete_batch),
             )
         return [str(row["file_name"]) for row in rows]
+
+    async def withdraw_evidence_clips(self, clip_ids: Sequence[str], *, alert_status: str) -> list[str]:
+        """Delete these clips (at most one delete batch) and tell their alerts why; returns the file names."""
+        if not clip_ids:
+            return []
+        db = self._require_db()
+        marks = ",".join("?" * len(clip_ids))
+        async with self.retention_write_batch():
+            await db.execute(
+                f"UPDATE alerts SET evidence_status = ? WHERE evidence_clip_id IN ({marks})", (alert_status, *clip_ids)
+            )
+            rows = await db.execute_fetchall(
+                f"DELETE FROM evidence_clips WHERE id IN ({marks}) RETURNING file_name", tuple(clip_ids)
+            )
+        return [str(row["file_name"]) for row in rows]
+
+    async def evidence_clip_ids_overlapping(self, *, source_node_id: str, start_ns: int, end_ns: int) -> list[str]:
+        """Clips of a node (or of no known one) that may hold sound from this span."""
+        rows = await self.fetch_between_batches(
+            "SELECT id FROM evidence_clips WHERE (source_node_id = ? OR source_node_id IS NULL) "
+            "AND event_time_ns - clip_ns <= ? AND event_time_ns + clip_ns >= ?",
+            (source_node_id, end_ns, start_ns),
+        )
+        return [str(row["id"]) for row in rows]
+
+    async def evidence_policy_page(self, *, after_id: str, max_rows: int) -> list[dict[str, Any]]:
+        """What the retention policy judges a clip by; the detection may have been reviewed or be gone."""
+        rows = await self.fetch_between_batches(
+            "SELECT e.id, e.category, e.created_ns, e.label, e.label_confidence, e.details_json, d.review_state "
+            "FROM evidence_clips e LEFT JOIN detections d ON d.id = e.detection_id WHERE e.id > ? ORDER BY e.id LIMIT ?",
+            (after_id, max_rows),
+        )
+        return [dict(row) for row in rows]
 
     async def evidence_clip_ids_without_alert(self, category: str) -> list[str]:
         """Clips of an alert-owned category whose alert is gone, found one page at a time."""

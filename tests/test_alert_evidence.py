@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from minimappr.core.speech_contracts import SpeechUtterance
 from minimappr.models import ClassificationResult
 from minimappr.storage.evidence_clip_queries import AUDIO_SOURCE_EVIDENCE, AUDIO_SOURCE_NONE
 from minimappr.utils.audio import read_wav_mono
@@ -161,33 +162,42 @@ async def test_a_result_below_the_display_threshold_never_keeps_audio(tmp_path: 
             label_category="wildlife",
         )
         assert reason == scene.fusion.alert_evidence._withheld_at_capture(
-            classified, suppressed_by_zone=False, contains_speech=False
+            classified, retention_tier="short", suppressed_by_zone=False, contains_speech=False
         )
     finally:
         await scene.close()
 
 
-async def test_a_retention_rule_that_keeps_no_audio_of_a_label_covers_evidence(tmp_path: Path) -> None:
+async def test_a_retention_rule_that_keeps_no_audio_of_a_label_covers_evidence_without_a_restart(tmp_path: Path) -> None:
     policy_path = tmp_path / "retention.json"
-    policy_path.write_text(
-        json.dumps(
-            {
-                "rules": [
-                    {
-                        "id": "no-coyote-audio",
-                        "priority": 5_000,
-                        "match": {"labels": [COYOTE]},
-                        "actions": {"snippet_max_age_seconds": 0},
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    scene = await entity_alert_scene(tmp_path, rules=ANY_RULE, retention_policy_path=policy_path, **AUDIO_KEPT)
+    no_coyote_audio = {
+        "id": "no-coyote-audio",
+        "priority": 5_000,
+        "match": {"label": COYOTE},
+        "actions": {"snippet_max_age_seconds": 0},
+    }
+    rules = [modality_rule("first", []), modality_rule("second", [], min_confidence=0.95)]
+    scene = await entity_alert_scene(tmp_path, rules=rules, retention_policy_path=policy_path, **AUDIO_KEPT)
     try:
+        policy_path.write_text(json.dumps({"rules": [no_coyote_audio]}), encoding="utf-8")
         await scene.hear(0, position_m=DEN_M)
-        assert await refused(scene) == "audio_not_kept_for_this_label"
+        assert await refused(scene, "first") == "audio_not_kept_for_this_label"
+        policy_path.write_text(json.dumps({"rules": []}), encoding="utf-8")
+        await scene.hear(10, confidence=0.97, position_m=DEN_M)
+        assert (await scene.alerts("second"))[0]["audio_source"] == AUDIO_SOURCE_EVIDENCE
+        policy_path.write_text("{", encoding="utf-8")
+        assert await scene.fusion.alert_evidence._withheld_by_retention_policy({}) == "retention_policy_unreadable"
+    finally:
+        await scene.close()
+
+
+async def test_a_zone_drawn_after_the_call_was_heard_still_bars_its_audio(tmp_path: Path) -> None:
+    scene = await entity_alert_scene(tmp_path, rules=ANY_RULE, **AUDIO_KEPT)
+    try:
+        await scene.hear(0, confidence=0.3, position_m=DEN_M)
+        await add_square_zone(scene, "private", DEN_M, 2.0, zone_type="exclusion_zone")
+        await scene.hear(1, position_m=DEN_M)  # the pipeline still has the zones it read at 0 s
+        assert await refused(scene) == "suppressed_by_zone"
     finally:
         await scene.close()
 
@@ -286,6 +296,59 @@ async def test_speech_heard_under_another_label_is_speech(tmp_path: Path) -> Non
     try:
         await scene.hear(0, position_m=DEN_M, extra_scores={"Speech": 0.7})
         assert await refused(scene) == "speech_audio_not_kept"
+    finally:
+        await scene.close()
+
+
+@pytest.mark.parametrize("label", ["Conversation", "Whispering", "Narration, monologue", "Babbling", "Singing", "Child singing"])
+async def test_voices_that_detections_file_as_unknown_are_speech_for_evidence(tmp_path: Path, label: str) -> None:
+    scene = await entity_alert_scene(tmp_path, rules=ANY_RULE, **AUDIO_KEPT)
+    try:
+        assert scene.fusion.taxonomy_provider.category_for_label(label) == "unknown"
+        await scene.hear(0, position_m=DEN_M, extra_scores={label: 0.7})
+        assert await refused(scene) == "speech_audio_not_kept"
+    finally:
+        await scene.close()
+
+
+def barred_utterance(at_s: float, *, node_id: str = "den-node") -> SpeechUtterance:
+    start_ns, end_ns = seconds(at_s), seconds(at_s + 0.5)
+    return SpeechUtterance("utt", node_id, ("den-node:0",), start_ns, end_ns, start_ns, end_ns, 0.9)
+
+
+async def test_a_clip_goes_when_the_speech_pipeline_later_bars_its_speech(tmp_path: Path) -> None:
+    scene = await speech_scene(tmp_path)
+    try:
+        await scene.hear(0, label=SPEECH, position_m=DEN_M)
+        for elsewhere in (barred_utterance(30), barred_utterance(0, node_id="other-node")):
+            await scene.fusion.alert_evidence.on_speech_barred(elsewhere)
+        assert len(clip_files(scene)) == 1
+        await scene.fusion.alert_evidence.on_speech_barred(barred_utterance(0.8))
+        assert await refused(scene) == "skip_barred_by_speech_pipeline"
+    finally:
+        await scene.close()
+
+
+@pytest.mark.parametrize("barred_during_the_write", [False, True])
+async def test_speech_barred_before_its_clip_is_stored_is_not_kept(
+    tmp_path: Path, monkeypatch, barred_during_the_write: bool
+) -> None:
+    """Whatever the classifier called the call: the pipeline heard speech in it."""
+    scene = await entity_alert_scene(tmp_path, rules=ANY_RULE, **AUDIO_KEPT)
+    evidence = scene.fusion.alert_evidence
+    insert = scene.storage.insert_evidence_clip
+
+    async def barred_first(*args, **kwargs):
+        await evidence.on_speech_barred(barred_utterance(0))
+        return await insert(*args, **kwargs)
+
+    try:
+        if barred_during_the_write:
+            monkeypatch.setattr(scene.storage, "insert_evidence_clip", barred_first)
+        else:
+            await evidence.on_speech_barred(barred_utterance(0))
+        await scene.hear(0, position_m=DEN_M)
+        assert await refused(scene) == "skip_barred_by_speech_pipeline"
     finally:
         await scene.close()
 

@@ -172,6 +172,9 @@ def _add_alert_evidence_node(*, settings, add_node, add_edge, make_param, rules_
                 "evidence_clip_max_held_megabytes",
                 suffix=" MB",
             ),
+            make_param(
+                "Min free disk", settings.evidence_clip_min_free_megabytes, "evidence_clip_min_free_megabytes", suffix=" MB"
+            ),
         ],
         status=PipelineStageStatus(health=_health(fusion_available) if enabled else "off"),
         link="/settings/config#evidence_clips",
