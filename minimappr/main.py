@@ -186,6 +186,7 @@ from minimappr.core.hass.track_slots import TrackSlotCandidate
 from minimappr.core.fusion_node import FusionNode
 from minimappr.core.geo_restriction import excludes_audio_ingest
 from minimappr.core.geo import LocalCoordinateFrame
+from minimappr.core.housekeeping_log_line import describe_removed_data
 from minimappr.core.logging_ring import install_global as install_log_ring, process_start_ns
 from minimappr.core.rules import ConfigRuleEngine, RuleDef, default_rules_as_dicts, reporting_modality_errors
 from minimappr.core.site_origin import (
@@ -460,8 +461,9 @@ async def _cleanup_loop(app: FastAPI) -> None:
         try:
             now_ns = time.time_ns()
             cleanup_summary = await state.cleanup_service.run_housekeeping_cycle(now_ns=now_ns)
-            if any(cleanup_summary["partial_cleanup"].values()) or any(cleanup_summary["retention_cleanup"].values()):
-                logger.info("Cleanup cycle removed data: %s", cleanup_summary)
+            removed_data = describe_removed_data(cleanup_summary)
+            if removed_data is not None:
+                logger.info("Housekeeping removed %s", removed_data)
             await state.fusion_node.housekeeping_tick(now_ns=now_ns)
         except asyncio.CancelledError:
             raise
