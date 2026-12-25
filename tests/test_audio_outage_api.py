@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from minimappr.main import app
 from tests.test_http_api import _binary_frame, _binary_ingest_payload, _configure_env
-from tests.test_ingest_bit_report_lock_isolation import _write_lock_held
+from tests.test_ingest_bit_report_lock_isolation import _json_frame, _write_lock_held
 
 
 def _post(client: TestClient, *, index: int, start_time_ns: int):
@@ -59,3 +59,23 @@ def test_the_running_server_records_an_outage_without_delaying_audio(monkeypatch
         (stopped,) = [row for row in client.get("/api/v1/audio-outages").json()["outages"] if row["ongoing"]]
         assert stopped["silent_seconds"] > 0.0 and stopped["lost_seconds"] is None
         assert client.get("/api/v1/audio-outages", params={"node_id": "nobody"}).json()["outages"] == []
+
+
+def test_only_the_nodes_own_microphone_audio_is_followed(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path, snippet_retention_seconds=0)
+    node = {
+        "id": "json-node",
+        "node_type": "point",
+        "position_m": [0.0, 0.0, 0.0],
+        "sensor_offsets_m": [[0.0, 0.0, 0.0]],
+        "capabilities": ["audio"],
+    }
+    followed: list[int] = []
+    with TestClient(app) as client:
+        recorder = app.state.fusion_node._audio_outage_recorder
+        monkeypatch.setattr(recorder, "observe", lambda frame: followed.append(frame.sequence))
+        for sequence, source_type in enumerate(["raw_sensor", "peer_track", "local_track", "raw_sensor"]):
+            frame = {**_json_frame(sequence), "source_type": source_type}
+            response = client.post("/api/v1/ingest/frame", json={"node": node, "frame": frame})
+            assert response.status_code == 200, response.text
+    assert followed == [0, 3]
