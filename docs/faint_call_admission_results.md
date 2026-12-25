@@ -131,7 +131,7 @@ An earlier run with other seeds lost 0 of 15,432 calls without echo, dead microp
 
 The absolute trigger alone caused the white and pink triggers, both visible detections, and 9 of the 99 per hour in rain. The noise texture filter marks both detections as noise but does not hide them, by decision. The sidecar replay gives 44 triggers per hour in rain with 20 ms uploads and 0.3 with 80 ms ones.
 
-**Full-app sweep** (same calls as "Results" below, `MINIMAPPR_ENABLE_FAINT_ADMISSION_SWEEP=1`, 2026-12-24). It ran before the last fixes to long uploads, wide arrays and dead microphones, and was not repeated.
+**Full-app sweep** (same calls as "Results" below, `MINIMAPPR_ENABLE_FAINT_ADMISSION_SWEEP=1`, 2026-12-24). Repeated on the final code on 2026-12-25 (35 min 25 s at load 0.4-1.9): admission and false triggers are the same in every row, and solved and classified differ by at most one call (4 %).
 
 | candidate | background | admitted | solved | classified | stored localized | false trig/h (offline, 20 min steady) | offline startup false |
 |---|---|---|---|---|---|---|---|
