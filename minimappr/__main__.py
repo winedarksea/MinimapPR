@@ -24,6 +24,7 @@ except ImportError:
 
 from minimappr.cleanup_service import CleanupService
 from minimappr.config import Settings
+from minimappr.core.tcp_keepalive import TcpKeepaliveOptions, uvicorn_http_protocol
 from minimappr.storage.db import Storage
 
 
@@ -122,6 +123,7 @@ def _run_server(*, no_sidecar: bool = False) -> None:
         # High-frequency ingest frames would flood the access log; application
         # code emits periodic summaries instead via IngestProcessor.
         access_log=False,
+        http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
     )
 
 
@@ -149,6 +151,7 @@ def _run_split_python_server(settings: Settings) -> None:
             host=settings.host,
             port=settings.port,
             access_log=False,
+            http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
         )
     finally:
         _restore_env("MINIMAPPR_PROCESS_ROLE", previous_process_role)
@@ -233,6 +236,7 @@ def _run_ingest_server() -> None:
         host=settings.ingest_host,
         port=settings.ingest_port,
         access_log=False,
+        http=uvicorn_http_protocol(TcpKeepaliveOptions.from_settings(settings)),
     )
 
 

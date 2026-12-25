@@ -196,6 +196,7 @@ from minimappr.core.site_origin import (
     persist_site_origin,
 )
 from minimappr.core.zones import ZoneMatcher
+from minimappr.core.tcp_keepalive import open_connection_count
 from minimappr.core import system_info
 from minimappr.calibration.bundle import build_ground_truth_payload, write_bundle_zip
 from minimappr.calibration.bundle_validation import validate_calibration_artifact_directory
@@ -4787,6 +4788,7 @@ async def get_system_diagnostics(request: Request) -> dict:
     settings: Settings = state.settings
     diagnostics = await asyncio.to_thread(system_info.collect, db_path=settings.db_path, start_ns=process_start_ns())
     diagnostics["process_role"] = settings.process_role
+    diagnostics["http_server"] = {"open_connections": open_connection_count()}
     ingest_concurrency = getattr(state, "ingest_concurrency", None)
     capture_available, capture_unavailable_reason = _capture_pipeline_status(state)
     diagnostics["ingest"] = {

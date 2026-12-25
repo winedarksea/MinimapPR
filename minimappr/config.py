@@ -1066,6 +1066,11 @@ class Settings:
     process_role: str = "combined"
     host: str = "0.0.0.0"
     port: int = 8080
+    # Client connections (core/tcp_keepalive.py): after this much silence the kernel
+    # probes the peer; one that answers no probe is closed after 30 + 3 x 10 = 60 s.
+    tcp_keepalive_idle_seconds: int = 30
+    tcp_keepalive_probe_interval_seconds: int = 10
+    tcp_keepalive_probe_count: int = 3
     ingest_host: str = "0.0.0.0"
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
@@ -2339,6 +2344,14 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_BACKEND must be one of python/rust")
         if self.ingest_port <= 0 or self.ingest_port > 65535:
             raise ValueError("MINIMAPPR_INGEST_PORT must be in [1, 65535]")
+        # Upper bounds are what the Linux kernel accepts.
+        for keepalive_setting, kernel_maximum in (
+            ("tcp_keepalive_idle_seconds", 32_767),
+            ("tcp_keepalive_probe_interval_seconds", 32_767),
+            ("tcp_keepalive_probe_count", 127),
+        ):
+            if not 1 <= getattr(self, keepalive_setting) <= kernel_maximum:
+                raise ValueError(f"MINIMAPPR_{keepalive_setting.upper()} must be in [1, {kernel_maximum}]")
         if self.ingest_max_concurrent < 1:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
@@ -3108,6 +3121,9 @@ class Settings:
             process_role=_env_str("MINIMAPPR_PROCESS_ROLE", "combined"),
             host=_env_str("MINIMAPPR_HOST", "0.0.0.0"),
             port=_env_int("MINIMAPPR_PORT", 8080),
+            tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
+            tcp_keepalive_probe_interval_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_INTERVAL_SECONDS", 10),
+            tcp_keepalive_probe_count=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_COUNT", 3),
             ingest_host=_env_str("MINIMAPPR_INGEST_HOST", "0.0.0.0"),
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
