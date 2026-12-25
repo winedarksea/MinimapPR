@@ -16,6 +16,7 @@ same pair delays, through both ingest paths:
 ``--rust`` repeats the Cartesian solves with the Rust solver (``minimappr_py``).
 A "curve" ``{"outlier_scale_s": seconds}`` keeps today's weights and changes the solver's
 outlier scale instead; ``--baseline-outlier-scale-s 0`` compares it with plain least squares.
+``--site-errors`` gives the solver a wrong sound speed and wrong node positions, and adds wind.
 ``report`` prints paired differences with 95 % bootstrap intervals over scenes.
 ``e8`` does the same for two or more ``--calls`` files of the ``point_network_bakeoff``
 example, today's first; ``curves`` prints its ``--pair-quality-curve`` argument per curve.
@@ -52,6 +53,7 @@ from minimappr.core.height_constrained_localization import HeightConstrainedSolv
 from minimappr.core.height_constrained_localization_settings import height_constrained_solver_config_from_settings  # noqa: E402
 from minimappr.core.localization_band_policy import solve_pair_front_ends  # noqa: E402
 from minimappr.core.localization_dispatch import build_localizer_from_settings  # noqa: E402
+from minimappr.core.node_position_covariance import NodePositionUncertainty  # noqa: E402
 from minimappr.core.pair_timing_uncertainty import (  # noqa: E402
     inverse_variance_pair_weight,
     pair_timing_uncertainty_seconds,
@@ -60,6 +62,7 @@ from minimappr.core.pair_timing_uncertainty import (  # noqa: E402
 from minimappr.core.tdoa_measurements import measure_pair_tdoas, normalized_pair_quality  # noqa: E402
 from tests.pair_weight_report import TODAY, compare_e8_calls, report  # noqa: E402
 from tests.pair_weight_scenes import (  # noqa: E402
+    CLOCK_CLASSES,
     HUMIDITY_FRACTION,
     LAYOUTS,
     SAMPLE_RATE_HZ,
@@ -270,7 +273,7 @@ def _plane_wave_direction(scene: PairWeightScene, measurements: list) -> tuple[f
 
 
 def _rust_case(kwargs: dict) -> dict:
-    """``solve_cartesian_tdoa`` keyword arguments as a ``minimappr_py`` case (no position or clock terms)."""
+    """``solve_cartesian_tdoa`` keyword arguments as a ``minimappr_py`` case (no clock terms)."""
     case = {
         key: kwargs[key]
         for key in (
@@ -278,6 +281,7 @@ def _rust_case(kwargs: dict) -> dict:
             "far_field_initial_range_m", "radial_refinement_enabled", "bearing_observed_obs_floor",
             "curvature_evidence_timing_floor_seconds", "minimum_near_field_range_apertures", "sensor_node_ids",
             "cone_radial_std_floor_m", "network_curvature_guard_enabled", "tdoa_outlier_scale_seconds",
+            "sound_speed_uncertainty_fraction",
         )
         if key in kwargs
     }
@@ -296,6 +300,8 @@ def _rust_case(kwargs: dict) -> dict:
         fields(c, ("node_a", "node_b", "origin_a_m", "origin_b_m", "measured_log_amplitude_ratio", "strength"))
         for c in kwargs.get("amplitude_constraints") or []
     ]
+    if kwargs.get("node_position_uncertainty") is not None:
+        case["node_position_std_m"] = dict(kwargs["node_position_uncertainty"].node_position_std_m)
     if kwargs.get("bearing_prior") is not None:
         case["bearing_prior"] = fields(kwargs["bearing_prior"], ("direction", "strength", "quality"))
     return case
@@ -348,10 +354,11 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool)
                  temperature_c=TEMPERATURE_C, humidity_fraction=HUMIDITY_FRACTION,
                  sensor_timing_uncertainty_seconds=scene.sensor_clock_std_s, sensor_node_ids=scene.sensor_node_ids)
     replay = CorrelationReplay()
+    position_std_m = dict.fromkeys(sensor_ids, scene.node_position_std_m)
 
     def direct():
         with replay.for_solve("direct"):
-            return solver.localize(**audio)
+            return solver.localize(**audio, node_position_std_m=position_std_m)
 
     def planar():
         with replay.for_solve("planar"):
@@ -367,6 +374,7 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool)
                 sensor_node_ids=scene.sensor_node_ids, sensor_clock_offset_std_s=scene.sensor_clock_std_s
             ),
             sensor_node_ids=scene.sensor_node_ids,
+            node_position_uncertainty=NodePositionUncertainty.from_sensor_position_std(scene.sensor_node_ids, position_std_m),
             tdoa_outlier_scale_seconds=solver.tdoa_outlier_scale_seconds,
         )
 
@@ -375,7 +383,7 @@ def solve_rows(spec: SceneSpec, curves: dict[str, dict | None], with_rust: bool)
             sensor_positions=scene.sensor_positions, ordered_sensor_ids=sensor_ids, pair_tdoas=pair_tdoas,
             request=HeightConstrainedSolveRequest(
                 config=height_constrained_solver_config_from_settings(settings), sensor_node_ids=scene.sensor_node_ids,
-                sensor_position_std_m=dict.fromkeys(sensor_ids, 0.0), sensor_clock_offset_std_s=scene.sensor_clock_std_s,
+                sensor_position_std_m=position_std_m, sensor_clock_offset_std_s=scene.sensor_clock_std_s,
             ),
             sound_speed_mps=SOUND_SPEED_MPS, sample_rate_hz=SAMPLE_RATE_HZ, interpolation_factor=solver.interp_factor,
         )
@@ -446,7 +454,7 @@ def print_pair_table(rows: list[dict]) -> None:
 def _specs(arguments: argparse.Namespace) -> list[SceneSpec]:
     layouts = arguments.layouts or list(LAYOUTS)
     return [
-        SceneSpec(layout, range_band, snr_band, seed)
+        SceneSpec(layout, range_band, snr_band, seed, site_errors=arguments.site_errors, clock_class=arguments.clock)
         for seed in range(arguments.first_seed, arguments.first_seed + arguments.seeds)
         for layout in layouts
         for range_band in LAYOUTS[layout].range_bands_m
@@ -467,6 +475,8 @@ def main() -> None:
     parser.add_argument("--layouts", nargs="*")
     parser.add_argument("--curves", type=Path, help="pairs: write the fitted curves here; solve: the curves to compare")
     parser.add_argument("--baseline-outlier-scale-s", type=float, help="solve: the baseline's outlier scale, if not the default")
+    parser.add_argument("--site-errors", action="store_true")
+    parser.add_argument("--clock", choices=CLOCK_CLASSES, help="one clock class for every scene")
     parser.add_argument("--rust", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--json", type=Path)

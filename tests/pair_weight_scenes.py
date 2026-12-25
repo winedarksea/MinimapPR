@@ -8,6 +8,9 @@ There is no trigger, so results do not move with the trigger settings.
 Noise is half per-microphone hiss and half ambient sound from many directions,
 so nearby microphones share part of it, as outdoors. Echoes are image sources
 at fixed points in space: every microphone hears each one from its true place.
+
+With ``site_errors`` the solver's sound speed and node positions are wrong, and
+there is wind, by the amounts of ``tests/outlier_error_scenes.py``.
 """
 
 from __future__ import annotations
@@ -26,6 +29,12 @@ from minimappr.sim.long_range_ladder_config import SyntheticSourceConfig
 from minimappr.sim.long_range_ladder_sources import synthetic_impulse
 from tests import outdoor_scene_sounds
 from tests.helpers import SIRITH_TETRA_SENSOR_OFFSETS_M
+from tests.outlier_error_scenes import (
+    NODE_POSITION_STD_M,
+    SOUND_SPEED_ERROR_FRACTION,
+    VERTICAL_POSITION_STD_M,
+    WIND_STD_MPS,
+)
 from tests.range_matrix_cells import PLANAR_SENSOR_OFFSETS_BODY_M
 
 SAMPLE_RATE_HZ = 48_000
@@ -99,6 +108,9 @@ class SceneSpec:
     source_kind: str | None = None
     # "white", or an ``outdoor_scene_sounds.NOISE_KINDS`` background.
     noise_kind: str = "white"
+    site_errors: bool = False
+    # None draws one of ``CLOCK_CLASSES``.
+    clock_class: str | None = None
 
 
 @dataclass
@@ -115,6 +127,8 @@ class PairWeightScene:
     # Arrival on the node's own clock: what a perfect timing measurement returns.
     stamped_arrival_s: dict[str, float]
     sensor_snr_db: dict[str, float]
+    # What a node states about its position; 0 = exact.
+    node_position_std_m: float
 
     def true_tdoa_s(self, sensor_a: str, sensor_b: str) -> float:
         return self.stamped_arrival_s[sensor_a] - self.stamped_arrival_s[sensor_b]
@@ -255,6 +269,17 @@ def _paths(source_m: np.ndarray, centroid_m: np.ndarray, echoes: bool, rng: np.r
     return paths
 
 
+def _site_errors(spec: SceneSpec, node_count: int) -> tuple[np.ndarray, float, np.ndarray]:
+    """Node shifts (m), true sound speed and wind (m/s). Their own random stream, so a
+    scene is otherwise the same with and without them."""
+    if not spec.site_errors:
+        return np.zeros((node_count, 3)), SOUND_SPEED_MPS, np.zeros(3)
+    rng = np.random.default_rng([spec.seed, *map(ord, spec.layout + spec.range_band + spec.snr_band + "site")])
+    shifts_m = rng.standard_normal((node_count, 3)) * (NODE_POSITION_STD_M, NODE_POSITION_STD_M, VERTICAL_POSITION_STD_M)
+    sound_speed_mps = SOUND_SPEED_MPS * (1.0 + SOUND_SPEED_ERROR_FRACTION * rng.standard_normal())
+    return shifts_m, sound_speed_mps, np.append(WIND_STD_MPS * rng.standard_normal(2), 0.0)
+
+
 def draw_scene(spec: SceneSpec) -> PairWeightScene:
     rng = np.random.default_rng([spec.seed, *map(ord, spec.layout + spec.range_band + spec.snr_band)])
     layout = LAYOUTS[spec.layout]
@@ -262,6 +287,8 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     echoes = bool(rng.random() < 0.5)
     nodes_m = _node_positions(layout, rng)
     clock_class = "gps" if len(nodes_m) == 1 else str(rng.choice(CLOCK_CLASSES, p=CLOCK_CLASS_PROBABILITIES))
+    if spec.clock_class is not None and len(nodes_m) > 1:
+        clock_class = spec.clock_class
     node_clock_std_s = _node_clock_std_s(clock_class, len(nodes_m))
     node_clock_error_s = [std_s * rng.standard_normal() for std_s in node_clock_std_s]
 
@@ -289,9 +316,18 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     waveform = source_waveform(source_kind, rng)
     band_hz = _energy_band_hz(waveform)
 
-    ranges_m = np.linalg.norm(positions_m - source_m, axis=1)
+    node_shifts_m, true_sound_speed_mps, wind_mps = _site_errors(spec, len(nodes_m))
+    true_positions_m = positions_m + node_shifts_m[nodes_of_sensors]
+
+    def travel_seconds(from_m: np.ndarray, to_m: np.ndarray) -> float:
+        path_m = to_m - from_m
+        length_m = float(np.linalg.norm(path_m))
+        return length_m / (true_sound_speed_mps + float(wind_mps @ path_m) / max(length_m, 1.0e-9))
+
+    ranges_m = np.linalg.norm(true_positions_m - source_m, axis=1)
+    travel_s = np.array([travel_seconds(source_m, position) for position in true_positions_m])
     clock_errors_s = np.asarray(node_clock_error_s)[nodes_of_sensors]
-    first_arrival_s = float(ranges_m.min()) / SOUND_SPEED_MPS
+    first_arrival_s = float(travel_s.min())
     lag_beyond_s = 0.5 * (window_seconds - NODE_LOCAL_WINDOW_SECONDS)
     window_start_s = first_arrival_s - lag_beyond_s - rng.uniform(*ONSET_IN_WINDOW_SECONDS)
 
@@ -306,11 +342,11 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
     received = np.empty((len(positions_m), samples))
     direct_levels = np.empty(len(positions_m))
     onset_samples = int(NODE_LOCAL_WINDOW_SECONDS * SAMPLE_RATE_HZ)
-    for index, position in enumerate(positions_m):
+    for index, position in enumerate(true_positions_m):
         transfer = np.zeros(frequencies_hz.size, dtype=complex)
         for path_index, (image_m, amplitude) in enumerate(paths):
             path_m = float(np.linalg.norm(image_m - position))
-            delay_s = path_m / SOUND_SPEED_MPS + clock_errors_s[index] - window_start_s + lead_samples / SAMPLE_RATE_HZ
+            delay_s = travel_seconds(image_m, position) + clock_errors_s[index] - window_start_s + lead_samples / SAMPLE_RATE_HZ
             gain = amplitude / max(path_m, 0.1) * 10.0 ** (-absorption_db * path_m / 20.0)
             transfer += gain * np.exp(-2j * np.pi * frequencies_hz * delay_s)
             if path_index == 0:
@@ -340,6 +376,7 @@ def draw_scene(spec: SceneSpec) -> PairWeightScene:
         sensor_node_ids={sensor_id: f"node-{node}" for sensor_id, node in zip(sensor_ids, node_index)},
         sensor_clock_std_s={sensor_id: node_clock_std_s[node] for sensor_id, node in zip(sensor_ids, node_index)},
         sensor_windows=dict(zip(sensor_ids, received.astype(np.float32))),
-        stamped_arrival_s=dict(zip(sensor_ids, ranges_m / SOUND_SPEED_MPS + clock_errors_s)),
+        stamped_arrival_s=dict(zip(sensor_ids, travel_s + clock_errors_s)),
         sensor_snr_db=dict(zip(sensor_ids, 20.0 * np.log10(np.maximum(direct_levels * level, 1e-30) / noise_in_band_rms))),
+        node_position_std_m=NODE_POSITION_STD_M if spec.site_errors and len(nodes_m) > 1 else 0.0,
     )
