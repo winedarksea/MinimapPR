@@ -5,7 +5,7 @@ sound speed, wind, node position and clock errors, alone and together, with and 
 wrong correlation peaks. Every scene is solved with each way of handling outliers:
 
 - ``off``: plain least squares.
-- ``refit``: the live code and its default settings (``core/tdoa_outlier_refit.py``).
+- ``refit``: the live code (``core/tdoa_outlier_refit.py``) at 100 us; the setting is off by default.
 - ``soft ...``: the fit limited by a soft-L1 loss instead of leaving pairs out, at one
   scale for every pair, or at each pair's own limit.
 
@@ -51,6 +51,7 @@ from tests.pair_weight_report import call_outcome
 
 WRONG_PEAK_RATES = (0.0, 0.1)
 SETTINGS = Settings()
+OUTLIER_SCALE_SECONDS = 1.0e-4
 # A fix this far out is useless however far it is; without a cap a few of them set p90. The
 # cap also makes a lost call look like a poor fix, so the outcomes are counted beside it.
 ERROR_CAP_M = 2_000.0
@@ -131,6 +132,7 @@ def solve_scene(spec: OutlierSceneSpec, modes: tuple[str, ...]) -> list[dict] | 
                 ),
                 sensor_node_ids=scene.sensor_node_ids,
                 far_field_max_range_m=SETTINGS.localization_far_field_max_range_m,
+                tdoa_outlier_scale_seconds=OUTLIER_SCALE_SECONDS,
                 node_position_uncertainty=NodePositionUncertainty(
                     scene.sensor_node_ids, dict.fromkeys(scene.sensor_node_ids.values(), NODE_POSITION_STD_M)
                 ),
