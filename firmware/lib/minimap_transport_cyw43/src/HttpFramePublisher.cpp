@@ -16,6 +16,7 @@
 
 #include "mmpr/Base64.h"
 #include "mmpr/NodeProtocol.h"
+#include "mmpr/UplinkFailure.h"
 
 namespace mmpr {
 namespace {
@@ -736,6 +737,7 @@ bool ensureConnected(
   state.err = ERR_OK;
   state.pcb = tcp_new_ip_type(IP_GET_TYPE(&state.remoteAddr));
   if (state.pcb == nullptr) {
+    state.err = ERR_MEM;
     return false;
   }
 
@@ -763,7 +765,7 @@ bool ensureConnected(
   if (!state.connected) {
     state.err = state.err == ERR_OK ? ERR_TIMEOUT : state.err;
     if (state.failureStage == PublishFailureStage::kNone) {
-      state.failureStage = PublishFailureStage::kConnect;
+      state.failureStage = PublishFailureStage::kTimeout;
     }
     abortConnection(state);
     return false;
@@ -792,6 +794,7 @@ bool beginConnection(
   state.err = ERR_OK;
   state.pcb = tcp_new_ip_type(IP_GET_TYPE(&state.remoteAddr));
   if (state.pcb == nullptr) {
+    state.err = ERR_MEM;
     return false;
   }
 
@@ -812,33 +815,39 @@ bool beginConnection(
   return true;
 }
 
+// Names a request that ended without an HTTP status. requestBytesWritten decides
+// whether the server could have any of it: lwIP was handed bytes or it was not.
+PublishResult transportFailure(const HttpFramePublisher::TransportState& state) {
+  if (state.err == ERR_MEM) {
+    return outOfMemoryFailure();
+  }
+  PublishFailureStage stage = PublishFailureStage::kResponseParse;
+  if (state.failureStage != PublishFailureStage::kNone) {
+    stage = state.failureStage;
+  }
+  const int32_t lwipError = static_cast<int32_t>(state.err);
+  return state.requestBytesWritten == 0 ? failedBeforeSending(stage, lwipError)
+                                        : failedAfterSending(stage, lwipError);
+}
+
 PublishResult finishRequestResult(HttpFramePublisher::TransportState& state, bool keepResponseBody) {
   PublishResult result = {};
+  if (state.statusCode > 0) {
+    result.statusCode = state.statusCode;
+    result.ok = state.statusCode >= 200 && state.statusCode < 300;
+    if (!result.ok) {
+      result.failureStage = failureStageForRejectedHttpStatus(state.statusCode);
+      result.lwipError = static_cast<int32_t>(state.err);
+    }
+  } else {
+    result = transportFailure(state);
+  }
   if (state.requestStartedMs != 0) {
     result.latencyMs = to_ms_since_boot(get_absolute_time()) - state.requestStartedMs;
   }
   fillTimingSplit(state, result);
-  result.failureStage = PublishFailureStage::kNone;
-  result.lwipError = static_cast<int32_t>(state.err);
-  if (state.statusCode > 0) {
-    result.statusCode = state.statusCode;
-  } else {
-    result.statusCode = (state.err == ERR_OK || state.err == ERR_CLSD) ? -4 : -3;
-    if (state.err == ERR_TIMEOUT) {
-      result.failureStage = PublishFailureStage::kTimeout;
-    } else if (state.failureStage != PublishFailureStage::kNone) {
-      result.failureStage = state.failureStage;
-    } else {
-      result.failureStage = PublishFailureStage::kResponseParse;
-    }
-  }
-  if (keepResponseBody || result.statusCode < 200 || result.statusCode >= 300) {
+  if (keepResponseBody || !result.ok) {
     result.responseBody = state.response;
-  }
-  result.ok = (result.statusCode >= 200 && result.statusCode < 300);
-  if (result.ok) {
-    result.failureStage = PublishFailureStage::kNone;
-    result.lwipError = 0;
   }
   if (state.responseMustClose) {
     closeConnection(state);
@@ -858,13 +867,8 @@ PublishResult post(
     bool keepResponseBody,
     HttpFramePublisher::TransportState& state) {
   PublishResult result = {};
-  result.ok = false;
-  result.statusCode = -3;
-  result.failureStage = PublishFailureStage::kNone;
-  result.lwipError = 0;
-
   if (host.empty() || path.empty()) {
-    return result;
+    return invalidEndpointFailure();
   }
 
   resetRequestState(state, keepResponseBody);
@@ -888,10 +892,7 @@ PublishResult post(
 
   const absolute_time_t deadline = make_timeout_time_ms(timeoutMs);
   if (!ensureConnected(host, port, deadline, state)) {
-    result.statusCode = (state.err == ERR_TIMEOUT) ? -4 : -3;
-    result.failureStage =
-        (state.err == ERR_TIMEOUT) ? PublishFailureStage::kTimeout : state.failureStage;
-    result.lwipError = static_cast<int32_t>(state.err);
+    result = transportFailure(state);
     result.latencyMs = to_ms_since_boot(get_absolute_time()) - state.requestStartedMs;
     return result;
   }
@@ -911,9 +912,7 @@ PublishResult post(
     state.err = ERR_TIMEOUT;
     state.failureStage = PublishFailureStage::kTimeout;
     abortConnection(state);
-    result.statusCode = -4;
-    result.failureStage = PublishFailureStage::kTimeout;
-    result.lwipError = static_cast<int32_t>(ERR_TIMEOUT);
+    result = transportFailure(state);
     result.latencyMs = to_ms_since_boot(get_absolute_time()) - state.requestStartedMs;
     if (keepResponseBody) {
       result.responseBody = state.response;
@@ -1012,34 +1011,27 @@ bool HttpFramePublisher::beginPublish(
     bool keepResponseBody,
     PublishResult& immediateResult) {
   immediateResult = {};
-  immediateResult.ok = false;
-  immediateResult.statusCode = -1;
-  immediateResult.failureStage = PublishFailureStage::kNone;
-  immediateResult.lwipError = 0;
-
   if (transportState_ == nullptr || transportState_->asyncPublishActive) {
-    immediateResult.statusCode = -7;
+    immediateResult = alreadyInFlightFailure();
     return false;
   }
   if (!endpointValid_) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = PublishFailureStage::kResponseParse;
+    immediateResult = invalidEndpointFailure();
     return false;
   }
   if (!isWiFiConnected()) {
-    immediateResult.statusCode = -1;
-    immediateResult.failureStage = PublishFailureStage::kWiFiDisconnected;
+    immediateResult = wifiDownFailure();
     return false;
   }
 
   IngestPayloadParts payloadParts;
   try {
     if (!buildIngestPayloadParts(node, frame, environment, payloadParts)) {
-      immediateResult.statusCode = -2;
+      immediateResult = encodingFailure();
       return false;
     }
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -1058,9 +1050,7 @@ bool HttpFramePublisher::beginPublish(
   refreshRequestDeadline(*transportState_);
 
   if (!beginConnection(host_, port_, *transportState_)) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = transportState_->failureStage;
-    immediateResult.lwipError = static_cast<int32_t>(transportState_->err);
+    immediateResult = transportFailure(*transportState_);
     closeConnection(*transportState_);
     return false;
   }
@@ -1077,27 +1067,20 @@ bool HttpFramePublisher::beginStoreForwardPublish(
     bool keepResponseBody,
     PublishResult& immediateResult) {
   immediateResult = {};
-  immediateResult.ok = false;
-  immediateResult.statusCode = -1;
-  immediateResult.failureStage = PublishFailureStage::kNone;
-  immediateResult.lwipError = 0;
-
   if (transportState_ == nullptr || transportState_->asyncPublishActive) {
-    immediateResult.statusCode = -7;
+    immediateResult = alreadyInFlightFailure();
     return false;
   }
   if (!endpointValid_) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = PublishFailureStage::kResponseParse;
+    immediateResult = invalidEndpointFailure();
     return false;
   }
   if (!isWiFiConnected()) {
-    immediateResult.statusCode = -1;
-    immediateResult.failureStage = PublishFailureStage::kWiFiDisconnected;
+    immediateResult = wifiDownFailure();
     return false;
   }
   if (frames.empty()) {
-    immediateResult.statusCode = -2;
+    immediateResult = encodingFailure();
     return false;
   }
 
@@ -1114,11 +1097,11 @@ bool HttpFramePublisher::beginStoreForwardPublish(
             frames.size(),
             sortByToa,
             payloadParts)) {
-      immediateResult.statusCode = -2;
+      immediateResult = encodingFailure();
       return false;
     }
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -1134,7 +1117,7 @@ bool HttpFramePublisher::beginStoreForwardPublish(
       audioSegments.push_back(reinterpret_cast<const uint8_t*>(frames[i].interleavedSamples));
     }
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -1149,9 +1132,7 @@ bool HttpFramePublisher::beginStoreForwardPublish(
   refreshRequestDeadline(*transportState_);
 
   if (!beginConnection(host_, port_, *transportState_)) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = transportState_->failureStage;
-    immediateResult.lwipError = static_cast<int32_t>(transportState_->err);
+    immediateResult = transportFailure(*transportState_);
     closeConnection(*transportState_);
     return false;
   }
@@ -1168,27 +1149,20 @@ bool HttpFramePublisher::beginBinaryStoreForwardPublish(
     bool keepResponseBody,
     PublishResult& immediateResult) {
   immediateResult = {};
-  immediateResult.ok = false;
-  immediateResult.statusCode = -1;
-  immediateResult.failureStage = PublishFailureStage::kNone;
-  immediateResult.lwipError = 0;
-
   if (transportState_ == nullptr || transportState_->asyncPublishActive) {
-    immediateResult.statusCode = -7;
+    immediateResult = alreadyInFlightFailure();
     return false;
   }
   if (!endpointValid_) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = PublishFailureStage::kResponseParse;
+    immediateResult = invalidEndpointFailure();
     return false;
   }
   if (!isWiFiConnected()) {
-    immediateResult.statusCode = -1;
-    immediateResult.failureStage = PublishFailureStage::kWiFiDisconnected;
+    immediateResult = wifiDownFailure();
     return false;
   }
   if (frames.empty()) {
-    immediateResult.statusCode = -2;
+    immediateResult = encodingFailure();
     return false;
   }
 
@@ -1205,11 +1179,11 @@ bool HttpFramePublisher::beginBinaryStoreForwardPublish(
             frames.size(),
             sortByToa,
             payloadParts)) {
-      immediateResult.statusCode = -2;
+      immediateResult = encodingFailure();
       return false;
     }
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -1225,7 +1199,7 @@ bool HttpFramePublisher::beginBinaryStoreForwardPublish(
       audioSegments.push_back(reinterpret_cast<const uint8_t*>(frames[i].interleavedSamples));
     }
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -1245,9 +1219,7 @@ bool HttpFramePublisher::beginBinaryStoreForwardPublish(
   refreshRequestDeadline(*transportState_);
 
   if (!beginConnection(host_, port_, *transportState_)) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = transportState_->failureStage;
-    immediateResult.lwipError = static_cast<int32_t>(transportState_->err);
+    immediateResult = transportFailure(*transportState_);
     closeConnection(*transportState_);
     return false;
   }
@@ -1261,23 +1233,16 @@ bool HttpFramePublisher::beginJsonPost(
     bool keepResponseBody,
     PublishResult& immediateResult) {
   immediateResult = {};
-  immediateResult.ok = false;
-  immediateResult.statusCode = -1;
-  immediateResult.failureStage = PublishFailureStage::kNone;
-  immediateResult.lwipError = 0;
-
   if (transportState_ == nullptr || transportState_->asyncPublishActive) {
-    immediateResult.statusCode = -7;
+    immediateResult = alreadyInFlightFailure();
     return false;
   }
   if (!endpointValid_) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = PublishFailureStage::kResponseParse;
+    immediateResult = invalidEndpointFailure();
     return false;
   }
   if (!isWiFiConnected()) {
-    immediateResult.statusCode = -1;
-    immediateResult.failureStage = PublishFailureStage::kWiFiDisconnected;
+    immediateResult = wifiDownFailure();
     return false;
   }
 
@@ -1288,7 +1253,7 @@ bool HttpFramePublisher::beginJsonPost(
     payloadPart.encodedAudioBytes = 0;
     payloadPart.suffix.clear();
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -1310,9 +1275,7 @@ bool HttpFramePublisher::beginJsonPost(
   refreshRequestDeadline(*transportState_);
 
   if (!beginConnection(host_, port_, *transportState_)) {
-    immediateResult.statusCode = -3;
-    immediateResult.failureStage = transportState_->failureStage;
-    immediateResult.lwipError = static_cast<int32_t>(transportState_->err);
+    immediateResult = transportFailure(*transportState_);
     closeConnection(*transportState_);
     return false;
   }
@@ -1344,9 +1307,7 @@ bool HttpFramePublisher::pollPublish(PublishResult& result) {
     transportState_->failureStage = PublishFailureStage::kTimeout;
     abortConnection(*transportState_);
     transportState_->asyncPublishActive = false;
-    result.statusCode = -4;
-    result.failureStage = PublishFailureStage::kTimeout;
-    result.lwipError = static_cast<int32_t>(ERR_TIMEOUT);
+    result = transportFailure(*transportState_);
     result.latencyMs = to_ms_since_boot(get_absolute_time()) - transportState_->requestStartedMs;
     fillTimingSplit(*transportState_, result);
     if (transportState_->keepResponse) {
@@ -1372,28 +1333,19 @@ PublishResult HttpFramePublisher::publish(
     const AudioFrame& frame,
     const EnvironmentalSample* environment,
     bool keepResponseBody) {
-  PublishResult result = {};
-  result.ok = false;
-  result.statusCode = -1;
-  result.failureStage = PublishFailureStage::kNone;
-  result.lwipError = 0;
-
   if (!endpointValid_) {
-    result.statusCode = -3;
-    result.failureStage = PublishFailureStage::kResponseParse;
-    return result;
+    return invalidEndpointFailure();
   }
   if (!isWiFiConnected()) {
-    result.statusCode = -1;
-    result.failureStage = PublishFailureStage::kWiFiDisconnected;
-    return result;
+    return wifiDownFailure();
   }
+
+  PublishResult result = {};
 
   IngestPayloadParts payloadParts;
   try {
     if (!buildIngestPayloadParts(node, frame, environment, payloadParts)) {
-      result.statusCode = -2;
-      return result;
+      return encodingFailure();
     }
 
     std::vector<IngestPayloadParts> payloadSegments;
@@ -1411,8 +1363,7 @@ PublishResult HttpFramePublisher::publish(
         keepResponseBody,
         *transportState_);
   } catch (const std::bad_alloc&) {
-    result.statusCode = -6;
-    return result;
+    return outOfMemoryFailure();
   }
   if (!result.ok && result.statusCode < 0 && transportState_ != nullptr) {
     // Do not retry synchronously here. A timed-out POST already consumed the

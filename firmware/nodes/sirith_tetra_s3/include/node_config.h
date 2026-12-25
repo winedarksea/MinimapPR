@@ -269,6 +269,11 @@ static constexpr uint32_t kAudioQueueDepthMs = static_cast<uint32_t>(
 // flows. Also the node's only expression of "do not retry" for a 400/413.
 static constexpr uint32_t kPublishBatchMaxRetries = 1;
 
+// How old a batch may get while the link refuses work (Wi-Fi down, connection
+// refused). It has to outlast one full timeout plus a full queue, or a batch
+// that never got a chance would expire; beyond that it is stale.
+static constexpr uint32_t kHeldBatchMaxAgeMs = kHttpTimeoutMs + kAudioQueueDepthMs;
+
 // --- Network and backend ---
 static constexpr const char* kServerBaseUrl = MMPR_NODECFG_SERVER_BASE_URL;
 static constexpr uint32_t kWiFiConnectTimeoutMs = 15000;

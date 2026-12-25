@@ -240,7 +240,8 @@ mmpr::NodeRunner gRunner(
     nodecfg::kAudioQueueSlots,
     nodecfg::kPublishBatchMaxRetries,
     nodecfg::kEnableClockHoldoverMaintenance,
-    nodecfg::kWireAudioSampleFormat);
+    nodecfg::kWireAudioSampleFormat,
+    nodecfg::kHeldBatchMaxAgeMs);
 
 mmpr::GpsRuntimeStats gGpsRuntimeStats = {};
 

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -17,6 +18,7 @@
 
 #include "mmpr/EspWiFiSupport.h"
 #include "mmpr/PlatformTime.h"
+#include "mmpr/UplinkFailure.h"
 
 namespace mmpr {
 namespace {
@@ -41,6 +43,11 @@ bool caseInsensitiveStartsWith(const char* text, const char* prefix) {
     ++prefix;
   }
   return true;
+}
+
+// For errno left by a failed or short socket call after the connection opened.
+PublishResult socketFailure(bool timedOut, PublishFailureStage stage, int32_t socketError) {
+  return failedAfterSending(timedOut ? PublishFailureStage::kTimeout : stage, socketError);
 }
 
 }  // namespace
@@ -147,9 +154,6 @@ void EspHttpFramePublisher::taskLoop() {
 
 void EspHttpFramePublisher::runOneRequest() {
   PublishResult result = {};
-  result.ok = false;
-  result.statusCode = -1;
-  result.failureStage = PublishFailureStage::kNone;
 
   if (retryAfterMs_ > 0) {
     sleepMs(retryAfterMs_);
@@ -157,8 +161,7 @@ void EspHttpFramePublisher::runOneRequest() {
   }
 
   if (!espWiFiConnected()) {
-    result.statusCode = -7;
-    result.failureStage = PublishFailureStage::kWiFiDisconnected;
+    result = wifiDownFailure();
   } else if (ensureSocket(result) && sendRequest(result)) {
     readResponse(result);
   }
@@ -181,8 +184,7 @@ bool EspHttpFramePublisher::ensureSocket(PublishResult& result) {
   hints.ai_socktype = SOCK_STREAM;
   struct addrinfo* resolved = nullptr;
   if (getaddrinfo(host_.c_str(), portText, &hints, &resolved) != 0 || resolved == nullptr) {
-    result.statusCode = -2;
-    result.failureStage = PublishFailureStage::kDns;
+    result = failedBeforeSending(PublishFailureStage::kDns);
     if (resolved != nullptr) {
       freeaddrinfo(resolved);
     }
@@ -192,8 +194,7 @@ bool EspHttpFramePublisher::ensureSocket(PublishResult& result) {
   const int fd = socket(resolved->ai_family, resolved->ai_socktype, resolved->ai_protocol);
   if (fd < 0) {
     freeaddrinfo(resolved);
-    result.statusCode = -3;
-    result.failureStage = PublishFailureStage::kConnect;
+    result = outOfMemoryFailure();  // no socket left
     return false;
   }
 
@@ -205,10 +206,9 @@ bool EspHttpFramePublisher::ensureSocket(PublishResult& result) {
   freeaddrinfo(resolved);
   if (connectResult != 0) {
     if (errno != EINPROGRESS) {
+      const int connectError = errno;
       close(fd);
-      result.statusCode = -3;
-      result.failureStage = PublishFailureStage::kConnect;
-      result.lwipError = errno;
+      result = failedBeforeSending(PublishFailureStage::kConnect, connectError);
       return false;
     }
     fd_set writable;
@@ -224,10 +224,8 @@ bool EspHttpFramePublisher::ensureSocket(PublishResult& result) {
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &soErrorLen) != 0 ||
         soError != 0) {
       close(fd);
-      result.statusCode = selected == 0 ? -4 : -3;
-      result.failureStage =
-          selected == 0 ? PublishFailureStage::kTimeout : PublishFailureStage::kConnect;
-      result.lwipError = soError;
+      result = failedBeforeSending(
+          selected == 0 ? PublishFailureStage::kTimeout : PublishFailureStage::kConnect, soError);
       return false;
     }
   }
@@ -264,9 +262,7 @@ bool EspHttpFramePublisher::sendAll(const void* data, size_t bytes, PublishResul
       continue;
     }
     const bool timedOut = (sent < 0) && (errno == EAGAIN || errno == EWOULDBLOCK);
-    result.statusCode = timedOut ? -4 : -3;
-    result.failureStage = timedOut ? PublishFailureStage::kTimeout : PublishFailureStage::kSend;
-    result.lwipError = errno;
+    result = socketFailure(timedOut, PublishFailureStage::kSend, errno);
     closeSocket();
     return false;
   }
@@ -287,9 +283,8 @@ bool EspHttpFramePublisher::sendRequest(PublishResult& result) {
       const ssize_t written = lwip_writev(socketFd_, cursor, pending);
       if (written <= 0) {
         const bool timedOut = (written < 0) && (errno == EAGAIN || errno == EWOULDBLOCK);
-        result.statusCode = timedOut ? -4 : -3;
-        result.failureStage = timedOut ? PublishFailureStage::kTimeout : PublishFailureStage::kSend;
-        result.lwipError = errno;
+        // lwIP does not say how much of a failed write was queued.
+        result = socketFailure(timedOut, PublishFailureStage::kSend, errno);
         closeSocket();
         return false;
       }
@@ -345,30 +340,26 @@ bool EspHttpFramePublisher::readResponse(PublishResult& result) {
     const ssize_t received = recv(socketFd_, buffer, sizeof(buffer), 0);
     if (received <= 0) {
       const bool timedOut = (received < 0) && (errno == EAGAIN || errno == EWOULDBLOCK);
-      result.statusCode = timedOut ? -4 : -3;
-      result.failureStage = timedOut ? PublishFailureStage::kTimeout : PublishFailureStage::kRecv;
-      result.lwipError = received == 0 ? 0 : errno;
+      result = socketFailure(timedOut, PublishFailureStage::kRecv, received == 0 ? 0 : errno);
       closeSocket();
       return false;
     }
     responseScratch_.append(buffer, static_cast<size_t>(received));
     headerEnd = responseScratch_.find("\r\n\r\n");
     if (headerEnd == std::string::npos && responseScratch_.size() > kMaxResponseBytes) {
-      result.statusCode = -5;
-      result.failureStage = PublishFailureStage::kResponseParse;
+      result = failedAfterSending(PublishFailureStage::kResponseParse);
       closeSocket();
       return false;
     }
   }
 
   // Status line: "HTTP/1.1 202 Accepted".
-  int statusCode = -5;
+  int statusCode = 0;
   if (responseScratch_.size() > 12 && responseScratch_.compare(0, 5, "HTTP/") == 0) {
     statusCode = std::atoi(responseScratch_.c_str() + 9);
   }
   if (statusCode <= 0) {
-    result.statusCode = -5;
-    result.failureStage = PublishFailureStage::kResponseParse;
+    result = failedAfterSending(PublishFailureStage::kResponseParse);
     closeSocket();
     return false;
   }
@@ -436,43 +427,33 @@ bool EspHttpFramePublisher::readResponse(PublishResult& result) {
 }
 
 void EspHttpFramePublisher::applyStatusPolicy(PublishResult& result, uint32_t retryAfterMs) {
-  // Maps the ingest sidecar's documented statuses onto the runner's failure
-  // vocabulary. NodeRunner has no "shrink the batch" or "never retry" seam --
-  // its policy is kPublishBatchMaxRetries attempts then discard -- so 400/413
+  // NodeRunner has no "shrink the batch" or "never retry" seam -- a rejected
+  // batch gets kPublishBatchMaxRetries retries, then is discarded -- so 400/413
   // are surfaced as loud, clearly-actionable log lines and left to that path.
   if (result.ok) {
     return;
   }
+  result.failureStage = failureStageForRejectedHttpStatus(result.statusCode);
   switch (result.statusCode) {
     case 503:
-      result.failureStage = PublishFailureStage::kRecv;
       retryAfterMs_ = retryAfterMs > kMaxRetryAfterMs ? kMaxRetryAfterMs : retryAfterMs;
       ESP_LOGW(kTag, "server busy (503) retry_after=%u ms",
                static_cast<unsigned>(retryAfterMs_));
       break;
     case 413:
-      result.failureStage = PublishFailureStage::kResponseParse;
       ESP_LOGE(kTag,
                "413 payload too large -- lower nodecfg::kTargetPublishBytes / "
                "kPublishBatchFrames; every batch this size will fail");
       break;
     case 499:
-      // Sidecar-specific: client disconnected mid-upload. Same shape as a
-      // timeout from the node's point of view, and the socket is unusable.
-      result.failureStage = PublishFailureStage::kTimeout;
+      // Sidecar-specific: client disconnected mid-upload; the socket is unusable.
       closeSocket();
       break;
     case 400:
-      result.failureStage = PublishFailureStage::kResponseParse;
       ESP_LOGE(kTag, "400 rejected by ingest -- payload is malformed, retrying will not help: %s",
                result.responseBody.c_str());
       break;
     default:
-      if (result.statusCode >= 500) {
-        result.failureStage = PublishFailureStage::kRecv;
-      } else if (result.statusCode >= 400) {
-        result.failureStage = PublishFailureStage::kResponseParse;
-      }
       break;
   }
 }
@@ -485,79 +466,75 @@ bool EspHttpFramePublisher::beginBinaryStoreForwardPublish(
     bool keepResponseBody,
     PublishResult& immediateResult) {
   immediateResult = {};
-  immediateResult.ok = false;
-  immediateResult.statusCode = -1;
-
   if (!endpointValid_ || taskHandle_ == nullptr) {
-    immediateResult.statusCode = -1;
-    immediateResult.failureStage = PublishFailureStage::kConnect;
+    immediateResult = invalidEndpointFailure();
     return false;
   }
   if (requestInFlight_.load(std::memory_order_acquire)) {
-    immediateResult.statusCode = -6;
-    immediateResult.failureStage = PublishFailureStage::kSend;
+    immediateResult = alreadyInFlightFailure();
     return false;
   }
   if (frames.empty()) {
-    immediateResult.statusCode = -1;
-    immediateResult.failureStage = PublishFailureStage::kSend;
+    immediateResult = encodingFailure();
     return false;
   }
   if (!espWiFiConnected()) {
-    immediateResult.statusCode = -7;
-    immediateResult.failureStage = PublishFailureStage::kWiFiDisconnected;
+    immediateResult = wifiDownFailure();
     return false;
   }
 
-  payloadParts_.clear();
-  audioSegments_.clear();
-  if (!buildBinaryStoreForwardPayloadParts(
-          node,
-          frames.data(),
-          environments.empty() ? nullptr : environments.data(),
-          frames.size(),
-          sortByToa,
-          payloadParts_) ||
-      payloadParts_.size() != frames.size()) {
-    immediateResult.statusCode = -6;
-    immediateResult.failureStage = PublishFailureStage::kResponseParse;
-    return false;
-  }
-
-  // Parts are 1:1 with frames in index order -- sortByToa only sets a flag byte
-  // in the MMB3 header, it does not permute the frames -- so part i's audio is
-  // frames[i]'s buffer.
-  size_t contentLength = 0;
-  audioSegments_.reserve(payloadParts_.size());
-  for (size_t i = 0; i < payloadParts_.size(); ++i) {
-    const IngestPayloadParts& parts = payloadParts_[i];
-    const AudioFrame& frame = frames[i];
-    AudioSegment segment;
-    segment.data = reinterpret_cast<const uint8_t*>(frame.interleavedSamples);
-    segment.bytes = parts.rawAudioBytes;
-    if (segment.data == nullptr || segment.bytes == 0) {
-      immediateResult.statusCode = -6;
-      immediateResult.failureStage = PublishFailureStage::kResponseParse;
+  try {
+    payloadParts_.clear();
+    audioSegments_.clear();
+    if (!buildBinaryStoreForwardPayloadParts(
+            node,
+            frames.data(),
+            environments.empty() ? nullptr : environments.data(),
+            frames.size(),
+            sortByToa,
+            payloadParts_) ||
+        payloadParts_.size() != frames.size()) {
+      immediateResult = encodingFailure();
       return false;
     }
-    audioSegments_.push_back(segment);
-    contentLength += parts.prefix.size() + segment.bytes + parts.suffix.size();
-  }
 
-  requestHeader_.clear();
-  requestHeader_.reserve(192);
-  requestHeader_ += "POST ";
-  requestHeader_ += path_;
-  requestHeader_ += " HTTP/1.1\r\nHost: ";
-  requestHeader_ += host_;
-  if (port_ != 80) {
-    requestHeader_ += ':';
-    requestHeader_ += std::to_string(port_);
+    // Parts are 1:1 with frames in index order -- sortByToa only sets a flag byte
+    // in the MMB3 header, it does not permute the frames -- so part i's audio is
+    // frames[i]'s buffer.
+    size_t contentLength = 0;
+    audioSegments_.reserve(payloadParts_.size());
+    for (size_t i = 0; i < payloadParts_.size(); ++i) {
+      const IngestPayloadParts& parts = payloadParts_[i];
+      const AudioFrame& frame = frames[i];
+      AudioSegment segment;
+      segment.data = reinterpret_cast<const uint8_t*>(frame.interleavedSamples);
+      segment.bytes = parts.rawAudioBytes;
+      if (segment.data == nullptr || segment.bytes == 0) {
+        immediateResult = encodingFailure();
+        return false;
+      }
+      audioSegments_.push_back(segment);
+      contentLength += parts.prefix.size() + segment.bytes + parts.suffix.size();
+    }
+
+    requestHeader_.clear();
+    requestHeader_.reserve(192);
+    requestHeader_ += "POST ";
+    requestHeader_ += path_;
+    requestHeader_ += " HTTP/1.1\r\nHost: ";
+    requestHeader_ += host_;
+    if (port_ != 80) {
+      requestHeader_ += ':';
+      requestHeader_ += std::to_string(port_);
+    }
+    requestHeader_ += "\r\nConnection: keep-alive\r\nContent-Type: application/octet-stream";
+    requestHeader_ += "\r\nContent-Length: ";
+    requestHeader_ += std::to_string(contentLength);
+    requestHeader_ += "\r\n\r\n";
+  } catch (const std::bad_alloc&) {
+    immediateResult = outOfMemoryFailure();
+    return false;
   }
-  requestHeader_ += "\r\nConnection: keep-alive\r\nContent-Type: application/octet-stream";
-  requestHeader_ += "\r\nContent-Length: ";
-  requestHeader_ += std::to_string(contentLength);
-  requestHeader_ += "\r\n\r\n";
 
   keepResponseBody_ = keepResponseBody;
   requestStartedMs_ = nowMonotonicMs();
@@ -577,9 +554,7 @@ bool EspHttpFramePublisher::pollPublish(PublishResult& result) {
   }
   result = pendingResult_;
   if (cancelRequested_.load(std::memory_order_relaxed)) {
-    result.ok = false;
-    result.statusCode = -6;
-    result.failureStage = PublishFailureStage::kSend;
+    result = failedAfterSending(PublishFailureStage::kSend);
   }
   requestInFlight_.store(false, std::memory_order_release);
   return true;

@@ -141,8 +141,12 @@ inline constexpr int32_t kEspC5BridgeStatusBusy = -100;
 inline constexpr int32_t kEspC5BridgeStatusDeadline = -101;
 // No Wi-Fi association / IP when the DATA_POST arrived.
 inline constexpr int32_t kEspC5BridgeStatusNoLink = -102;
-// TCP connect or send failed before a response (reset, refused, DNS).
+// The connection failed after it was opened (send error, reset): the server may
+// already have some or all of the batch.
 inline constexpr int32_t kEspC5BridgeStatusTransportError = -103;
+// No connection could be opened (DNS, refused, no route), so nothing was sent.
+// Kept apart from -103 because only this one lets the host safely hold the batch.
+inline constexpr int32_t kEspC5BridgeStatusConnectFailed = -104;
 
 // Minimum margin the host's per-attempt POST_STATUS wait keeps over the
 // DATA_POST's postDeadlineMs (+ SPI transfer), so the bridge's deadline reply

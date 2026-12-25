@@ -371,6 +371,11 @@ static constexpr uint32_t kAudioQueueDepthMs = static_cast<uint32_t>(
 // it so fresh audio flows (losing a stuck batch beats falling permanently behind).
 static constexpr uint32_t kPublishBatchMaxRetries = 1;
 
+// How old a batch may get while the link refuses work (Wi-Fi down, connection
+// refused). It has to outlast one full timeout plus a full queue, or a batch
+// that never got a chance would expire; beyond that it is stale.
+static constexpr uint32_t kHeldBatchMaxAgeMs = kHttpTimeoutMs + kAudioQueueDepthMs;
+
 // --- Network and backend ---
 static constexpr const char* kServerBaseUrl = MMPR_NODECFG_SERVER_BASE_URL;
 static constexpr bool kEnableBleScan = MMPR_ENABLE_BLE_SCAN == 1;

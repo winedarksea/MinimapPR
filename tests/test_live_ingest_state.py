@@ -48,6 +48,26 @@ async def test_live_frame_claim_is_atomic_and_process_local() -> None:
 
 
 @pytest.mark.asyncio
+async def test_resent_frame_is_a_duplicate_even_when_its_timestamp_moved() -> None:
+    """Firmware re-stamps a held or retried batch from its current clock, so the
+    copy the server may already have differs by clock corrections. Sequence and
+    sample range stay fixed and must decide."""
+    state = LiveIngestState()
+    resent = FrameIdentity.from_frame(
+        node_id="node-1",
+        boot_session="boot-1",
+        source_type="raw_sensor",
+        start_sample_index=0,
+        end_sample_index=512,
+        start_time_ns=1_000_250_000,
+        frame_sequence=1,
+    )
+
+    assert await state.claim_processed_frame(_identity()) is True
+    assert await state.claim_processed_frame(resent) is False
+
+
+@pytest.mark.asyncio
 async def test_reserved_frame_is_retryable_until_buffer_insertion_commits() -> None:
     state = LiveIngestState(retransmit_in_flight_wait_seconds=0.05)
     identity = _identity()

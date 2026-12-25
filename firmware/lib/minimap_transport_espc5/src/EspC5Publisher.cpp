@@ -3,6 +3,7 @@
 #include "pico/time.h"
 
 #include "mmpr/NodeProtocol.h"
+#include "mmpr/UplinkFailure.h"
 
 namespace mmpr {
 
@@ -14,6 +15,31 @@ namespace {
 constexpr size_t kResponseReadChunkBytes = 64;
 // A POST_STATUS frame's minimum wire size: sync(1) + header(6) + payload(5) + crc(4).
 constexpr size_t kMinPostStatusFrameBytes = 1 + kEspC5FrameHeaderSize + 5 + kEspC5FrameCrcSize;
+
+// Translates a failed POST_STATUS into the failure names every uplink uses. The
+// raw bridge code survives in lwipError, the transport-specific field.
+PublishResult failureFromPostStatus(int32_t statusCode) {
+  switch (statusCode) {
+    case kEspC5BridgeStatusNoLink:
+      return failedBeforeSending(PublishFailureStage::kWiFiDisconnected, statusCode);
+    case kEspC5BridgeStatusConnectFailed:
+      return failedBeforeSending(PublishFailureStage::kConnect, statusCode);
+    case kEspC5BridgeStatusBusy:
+      // The bridge discards a frame it calls busy without attempting the POST.
+      return failedBeforeSending(PublishFailureStage::kTimeout, statusCode);
+    case kEspC5BridgeStatusDeadline:
+      return failedAfterSending(PublishFailureStage::kTimeout, statusCode);
+    default:
+      break;
+  }
+  if (statusCode <= 0) {
+    return failedAfterSending(PublishFailureStage::kRecv, statusCode);
+  }
+  PublishResult rejected = {};
+  rejected.statusCode = statusCode;
+  rejected.failureStage = failureStageForRejectedHttpStatus(statusCode);
+  return rejected;
+}
 }  // namespace
 
 EspC5Publisher::EspC5Publisher(const char* ingestPath,
@@ -46,17 +72,12 @@ bool EspC5Publisher::beginBinaryStoreForwardPublish(
     bool keepResponseBody,
     PublishResult& immediateResult) {
   immediateResult = {};
-  immediateResult.ok = false;
-  immediateResult.statusCode = -1;
-  immediateResult.failureStage = PublishFailureStage::kNone;
-  immediateResult.lwipError = 0;
-
   if (state_ != State::kIdle) {
-    immediateResult.statusCode = -7;  // publish already in flight
+    immediateResult = alreadyInFlightFailure();
     return false;
   }
   if (frames.empty()) {
-    immediateResult.statusCode = -2;
+    immediateResult = encodingFailure();
     return false;
   }
   // Note: linkUp_ defaults to false because no LINK_STATUS producer exists
@@ -79,7 +100,7 @@ bool EspC5Publisher::beginBinaryStoreForwardPublish(
             frames.size(),
             sortByToa,
             payloadParts)) {
-      immediateResult.statusCode = -2;
+      immediateResult = encodingFailure();
       return false;
     }
 
@@ -93,7 +114,7 @@ bool EspC5Publisher::beginBinaryStoreForwardPublish(
       body.append(part.prefix);
       if (part.encodedAudioBytes > 0) {
         if (frames[i].interleavedSamples == nullptr) {
-          immediateResult.statusCode = -2;
+          immediateResult = encodingFailure();
           return false;
         }
         body.append(reinterpret_cast<const char*>(frames[i].interleavedSamples), part.encodedAudioBytes);
@@ -101,7 +122,7 @@ bool EspC5Publisher::beginBinaryStoreForwardPublish(
       body.append(part.suffix);
     }
   } catch (const std::bad_alloc&) {
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
 
@@ -111,7 +132,7 @@ bool EspC5Publisher::beginBinaryStoreForwardPublish(
     encodeDataPostFrame(seq, bridgePostDeadlineMs_, ingestPath_, body, inFlightFrame_);
   } catch (const std::bad_alloc&) {
     inFlightFrame_.clear();
-    immediateResult.statusCode = -6;
+    immediateResult = outOfMemoryFailure();
     return false;
   }
   // Free the body before the blocking SPI transfer: the encoded frame already
@@ -184,17 +205,13 @@ bool EspC5Publisher::tryDecodeStatusResponse(PublishResult& result) {
       case EspC5DecodeStatus::kCrcMismatch: {
         // A full-length frame arrived but failed its integrity check. Drop it
         // and report failure rather than silently retrying forever.
-        result.ok = false;
-        result.statusCode = -5;
-        result.failureStage = PublishFailureStage::kResponseParse;
+        result = failedAfterSending(PublishFailureStage::kResponseParse);
         fillTiming(result, to_ms_since_boot(get_absolute_time()));
         return true;
       }
 
       case EspC5DecodeStatus::kBadLength: {
-        result.ok = false;
-        result.statusCode = -5;
-        result.failureStage = PublishFailureStage::kResponseParse;
+        result = failedAfterSending(PublishFailureStage::kResponseParse);
         fillTiming(result, to_ms_since_boot(get_absolute_time()));
         return true;
       }
@@ -220,9 +237,7 @@ bool EspC5Publisher::tryDecodeStatusResponse(PublishResult& result) {
         bool ok = false;
         int32_t statusCode = -1;
         if (!decodePostStatusPayload(frame.payload, ok, statusCode)) {
-          result.ok = false;
-          result.statusCode = -5;
-          result.failureStage = PublishFailureStage::kResponseParse;
+          result = failedAfterSending(PublishFailureStage::kResponseParse);
           fillTiming(result, to_ms_since_boot(get_absolute_time()));
           return true;
         }
@@ -234,9 +249,12 @@ bool EspC5Publisher::tryDecodeStatusResponse(PublishResult& result) {
           return false;
         }
 
-        result.ok = ok;
-        result.statusCode = statusCode;
-        result.failureStage = ok ? PublishFailureStage::kNone : PublishFailureStage::kRecv;
+        if (ok) {
+          result.ok = true;
+          result.statusCode = statusCode;
+        } else {
+          result = failureFromPostStatus(statusCode);
+        }
         fillTiming(result, to_ms_since_boot(get_absolute_time()));
         return true;
       }
@@ -248,10 +266,6 @@ bool EspC5Publisher::tryDecodeStatusResponse(PublishResult& result) {
 
 bool EspC5Publisher::pollPublish(PublishResult& result) {
   result = {};
-  result.ok = false;
-  result.statusCode = -1;
-  result.failureStage = PublishFailureStage::kNone;
-  result.lwipError = 0;
 
   if (state_ == State::kIdle) {
     return false;
@@ -292,8 +306,7 @@ bool EspC5Publisher::pollPublish(PublishResult& result) {
       state_ = State::kBusyBackoff;
       return false;
     }
-    result.ok = false;
-    result.failureStage = PublishFailureStage::kTimeout;
+    result = failureFromPostStatus(kEspC5BridgeStatusBusy);
     fillTiming(result, nowMs);
     finishPublish();
     return true;
@@ -302,9 +315,8 @@ bool EspC5Publisher::pollPublish(PublishResult& result) {
   // Per attempt: a busy resend gets a full window, because the bridge starts
   // a fresh postDeadlineMs for it.
   if (nowMs - attemptStartedMs_ >= hostResponseTimeoutMs_) {
-    result.ok = false;
-    result.statusCode = -4;
-    result.failureStage = PublishFailureStage::kTimeout;
+    // No reply at all: the bridge may still have completed the POST.
+    result = failedAfterSending(PublishFailureStage::kTimeout);
     fillTiming(result, nowMs);
     finishPublish();
     return true;
