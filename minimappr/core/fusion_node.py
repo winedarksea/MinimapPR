@@ -1198,7 +1198,7 @@ class FusionNode:
             # is retained below in classification features instead of
             # inventing a value outside the persisted DetectionEvent contract.
             source_type="raw_sensor",
-            time_quality=TimeQuality.FREE_RUNNING,
+            time_quality=self.registry.latest_clock_quality.get(node.id) or TimeQuality.FREE_RUNNING,
             source_observation_ids=[],
         )
         localization_branch = LocalizationBranch(
