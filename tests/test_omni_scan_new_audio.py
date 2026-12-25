@@ -122,7 +122,7 @@ async def test_a_stopped_stream_below_the_rms_gate_is_judged_once() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_partly_resumed_stream_waits_for_the_minimum_and_is_then_scanned() -> None:
+async def test_a_resumed_stream_is_read_without_the_sound_from_before_the_outage() -> None:
     stream, results = _Stream(_buffer()), []
     scanner = _scanner([stream], results)
     await stream.send(0, 30)
@@ -130,15 +130,49 @@ async def test_a_partly_resumed_stream_waits_for_the_minimum_and_is_then_scanned
 
     await stream.send(40, 40.25)  # one packet after the outage
     await scanner.scan_once()
-    await stream.send(40.25, 42.75)
     await scanner.scan_once()
-    assert [_end_s(result) for result in results] == [30.0]
-    assert scanner.stats()["scans_waiting_for_new_audio"] == 2
+    assert [_end_s(result) for result in results] == [30.0, 40.25]
+    heard = results[1].audio[results[1].audio != 0.0]
+    assert np.array_equal(heard, stream.heard(40, 40.25))
+    assert scanner.stats()["scans_new_part_only"] == 1
 
-    await stream.send(42.75, 43)
+    await stream.send(40.25, 43.25)  # the minimum: the whole window again
     await scanner.scan_once()
-    assert [_end_s(result) for result in results] == [30.0, 43.0]
-    assert np.array_equal(results[-1].audio[-3 * RATE_HZ :], stream.heard(40, 43))
+    assert _end_s(results[-1]) == 43.25
+    assert results[-1].audio.size == 21 * RATE_HZ
+
+
+@pytest.mark.asyncio
+async def test_a_short_burst_between_two_outages_is_scanned_once() -> None:
+    stream, results = _Stream(_buffer()), []
+    scanner = _scanner([stream], results)
+    await stream.send(0, 30)
+    await scanner.scan_once()
+    await stream.send(70, 72.5)
+    for _ in range(4):
+        await scanner.scan_once()
+    assert [_end_s(result) for result in results] == [30.0, 72.5]
+
+
+@pytest.mark.asyncio
+async def test_a_nodes_first_short_sound_is_scanned_once() -> None:
+    stream, results = _Stream(_buffer()), []
+    scanner = _scanner([stream], results)
+    await stream.send(0, 2.5)
+    for _ in range(3):
+        await scanner.scan_once()
+    assert [_end_s(result) for result in results] == [2.5]
+
+
+@pytest.mark.asyncio
+async def test_a_stream_with_heavy_steady_loss_is_scanned_at_every_tick() -> None:
+    stream, results = _Stream(_buffer()), []
+    scanner = _scanner([stream], results)
+    lost = frozenset(frame for frame in range(800) if frame % 8 != 0)
+    for tick in range(6):
+        await stream.send(tick * 30, (tick + 1) * 30, lost_frames=lost)
+        await scanner.scan_once()
+    assert len(results) == 6
 
 
 @pytest.mark.asyncio
@@ -158,7 +192,7 @@ async def test_the_last_sound_before_an_outage_is_scanned_once_without_rereading
 
 
 @pytest.mark.asyncio
-async def test_sound_before_a_short_outage_is_scanned_while_the_resumed_sound_waits() -> None:
+async def test_sound_on_both_sides_of_a_short_outage_is_scanned() -> None:
     stream, results = _Stream(_buffer()), []
     scanner = _scanner([stream], results, omni_scan_interval_seconds=10.0)
     await stream.send(0, 20)
@@ -167,14 +201,9 @@ async def test_sound_before_a_short_outage_is_scanned_while_the_resumed_sound_wa
     await stream.send(29, 30)
 
     await scanner.scan_once()
-    assert _end_s(results[-1]) == 21.0
-    assert np.array_equal(results[-1].audio[-RATE_HZ:], stream.heard(20, 21))
-    await scanner.scan_once()
-    assert len(results) == 2
-
-    await stream.send(30, 40)
-    await scanner.scan_once()
-    assert _end_s(results[-1]) == 40.0
+    assert _end_s(results[-1]) == 30.0
+    assert np.array_equal(results[-1].audio[-10 * RATE_HZ : -9 * RATE_HZ], stream.heard(20, 21))
+    assert np.array_equal(results[-1].audio[-RATE_HZ:], stream.heard(29, 30))
 
 
 @pytest.mark.asyncio
@@ -231,11 +260,13 @@ async def test_a_clock_step_is_not_new_audio(step_s) -> None:
 
     await stream.send(40, 40.5, clock_offset_s=step_s)
     await scanner.scan_once()
-    assert len(results) == 1
+    # Counted by the clock, 5 s or an hour would have been new: a full window.
+    assert scanner.stats()["scans_new_part_only"] == 1
+    assert np.array_equal(results[-1].audio[results[-1].audio != 0.0], stream.heard(40, 40.5))
 
     await stream.send(40.5, 44, clock_offset_s=step_s)
     await scanner.scan_once()
-    assert len(results) == 2
+    assert len(results) == 3
     assert np.array_equal(results[-1].audio[-4 * RATE_HZ :], stream.heard(40, 44))
 
 
@@ -248,13 +279,25 @@ async def test_a_reboot_starts_new_audio_from_sample_zero() -> None:
 
     await stream.send(105, 106, first_index_at_s=105)
     await scanner.scan_once()
-    assert len(results) == 1
+    assert np.array_equal(results[-1].audio, stream.heard(105, 106))
     await stream.send(106, 110, first_index_at_s=105)
     await scanner.scan_once()
     await scanner.scan_once()
 
-    assert [_end_s(result) for result in results] == [100.0, 110.0]
+    assert [_end_s(result) for result in results] == [100.0, 106.0, 110.0]
     assert np.array_equal(results[-1].audio, stream.heard(105, 110))
+
+
+@pytest.mark.asyncio
+async def test_a_node_that_keeps_rebooting_is_scanned_after_every_reboot() -> None:
+    """Up for 15 s each time: every boot puts its audio on the same sample indices."""
+    stream, results = _Stream(_buffer()), []
+    scanner = _scanner([stream], results)
+    for boot in range(5):
+        await stream.send(15 * boot, 15 * (boot + 1), first_index_at_s=15 * boot)
+        await scanner.scan_once()
+        assert len(results) == boot + 1
+        assert np.isin(stream.heard(15 * boot, 15 * (boot + 1)), results[-1].audio).all()
 
 
 @pytest.mark.asyncio
@@ -289,8 +332,9 @@ async def test_each_node_is_judged_in_its_own_sample_rate() -> None:
     await fast.send(40, 40.5)
     await scanner.scan_once()
 
-    assert [(result.node.id, _end_s(result)) for result in results] == [
-        ("node-slow", 30.0), ("node-fast", 30.0), ("node-slow", 43.0),
+    # The slow node is due a whole window, the fast one only its new part.
+    assert [(result.node.id, _end_s(result), result.audio.size / result.sample_rate_hz) for result in results] == [
+        ("node-slow", 30.0, 21.0), ("node-fast", 30.0, 21.0), ("node-slow", 43.0, 21.0), ("node-fast", 40.5, 3.0),
     ]
 
 

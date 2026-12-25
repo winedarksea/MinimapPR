@@ -10,7 +10,7 @@ import numpy as np
 @dataclass(frozen=True, slots=True)
 class SampleStreamPosition:
     """Where a window starts in its sensor's stream. Sample indices compare only
-    within one ``stream_epoch``; a buffer that re-anchors starts a new one."""
+    within one ``stream_epoch``; a re-anchor or a reboot starts a new one."""
 
     stream_epoch: int
     start_sample_index: int

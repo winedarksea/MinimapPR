@@ -3,7 +3,7 @@
 The scanner is the "BirdNET always runs on continuous omni batches (~30s)" half of
 the classifier overhaul. It runs one asyncio task, started/stopped with the
 FusionNode. Each tick it pulls a recent window per registered node from the ring
-buffers, skips it unless enough of it is new (``omni_scan_new_audio``), RMS-gates it, runs the ``omni_continuous`` routing-context classifier in
+buffers, skips what it has already read (``omni_scan_new_audio``), RMS-gates it, runs the ``omni_continuous`` routing-context classifier in
 a worker thread, and hands the result to a sink callback (the FusionNode's
 ``ingest_continuous_scan_result``) which routes it through the normal omni
 assembly + site-wide dedupe path.
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 NANOSECONDS_PER_SECOND = 1_000_000_000
 # The minimum of new audio is capped at this share of the interval and the
 # window: a node streaming without a break brings one interval of audio per scan,
-# so even with half of it lost it is scanned at the full rate.
+# so even with half of it lost it gets whole windows.
 MAX_MINIMUM_NEW_AUDIO_SHARE = 0.5
 
 
@@ -171,8 +171,7 @@ class ContinuousOmniScanner:
         self._scans_skipped_rms = 0
         self._scans_skipped_no_audio = 0
         self._scans_skipped_no_new_audio = 0
-        self._scans_waiting_for_new_audio = 0
-        self._scans_short_continuation = 0
+        self._scans_new_part_only = 0
         self._scans_skipped_node_position_missing = 0
         self._overruns = 0
         self._last_scan_monotonic: float | None = None
@@ -276,13 +275,10 @@ class ContinuousOmniScanner:
             return
         read_plan = await asyncio.to_thread(self._new_audio_tracker.plan_read, node.id, recent, self._read_policy)
         if not read_plan.reads_audio:
-            if read_plan.kind is OmniScanReadKind.WAITING:
-                self._scans_waiting_for_new_audio += 1
-            else:
-                self._scans_skipped_no_new_audio += 1
+            self._scans_skipped_no_new_audio += 1
             return
-        if read_plan.kind is OmniScanReadKind.SHORT_CONTINUATION:
-            self._scans_short_continuation += 1
+        if read_plan.kind is OmniScanReadKind.NEW_PART_ONLY:
+            self._scans_new_part_only += 1
         sample_rate_hz = recent.sample_rate_hz
         aligned, coverage, end_time_ns = _planned_read(recent, read_plan)
         # A ~15 s multi-channel window: per-channel RMS, stack, mean and RMS all
@@ -433,8 +429,7 @@ class ContinuousOmniScanner:
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
             "scans_skipped_no_new_audio": self._scans_skipped_no_new_audio,
-            "scans_waiting_for_new_audio": self._scans_waiting_for_new_audio,
-            "scans_short_continuation": self._scans_short_continuation,
+            "scans_new_part_only": self._scans_new_part_only,
             "scans_skipped_node_position_missing": self._scans_skipped_node_position_missing,
             "scans_listening_concealed": self._scans_listening_concealed,
             "overruns": self._overruns,

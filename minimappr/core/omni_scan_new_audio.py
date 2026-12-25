@@ -25,11 +25,9 @@ from minimappr.core.recent_sensor_windows import RecentSensorWindows
 class OmniScanReadKind(str, Enum):
     # The usual read: the whole window.
     FULL_WINDOW = "full_window"
-    # Less new audio than the minimum, but it continues what was already read:
-    # the last sound before an outage, or a scan that ran early.
-    SHORT_CONTINUATION = "short_continuation"
-    # Less than the minimum since the stream came back: wait for more.
-    WAITING = "waiting"
+    # Less new audio than the minimum (an outage before or after it, a scan that
+    # ran early): only the new part, so old sound around it is not reported again.
+    NEW_PART_ONLY = "new_part_only"
     NOTHING_NEW = "nothing_new"
 
 
@@ -50,7 +48,7 @@ class OmniScanReadPlan:
 
     @property
     def reads_audio(self) -> bool:
-        return self.kind in (OmniScanReadKind.FULL_WINDOW, OmniScanReadKind.SHORT_CONTINUATION)
+        return self.kind in (OmniScanReadKind.FULL_WINDOW, OmniScanReadKind.NEW_PART_ONLY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +60,6 @@ class _ReadCoverage:
     sample_count: int
     # One bit per sample: a mask per microphone is kept for as long as the node exists.
     packed_mask: np.ndarray
-    read_end_sample_index: int
 
     def aligned_to(self, start_sample_index: int, sample_count: int) -> np.ndarray:
         aligned = np.zeros(sample_count, dtype=np.bool_)
@@ -87,38 +84,24 @@ class OmniScanNewAudioTracker:
             del self._read_by_node[node_id]
 
     def plan_read(self, node_id: str, recent: RecentSensorWindows, policy: OmniScanReadPolicy) -> OmniScanReadPlan:
-        # The microphone with the most new audio decides: a dead channel must not
-        # hold back the others.
-        sensor_id, new_mask, new_count = "", np.zeros(0, dtype=np.bool_), 0
-        for candidate_sensor_id, covered in recent.coverage.items():
-            candidate_mask = covered & ~self._already_read(node_id, candidate_sensor_id, recent)
-            candidate_count = int(np.count_nonzero(candidate_mask))
-            if candidate_count > new_count:
-                sensor_id, new_mask, new_count = candidate_sensor_id, candidate_mask, candidate_count
-        if new_count == 0:
+        new_on_any_microphone = np.zeros(next(iter(recent.coverage.values())).size, dtype=np.bool_)
+        most_new_samples = 0
+        for sensor_id, covered in recent.coverage.items():
+            new_mask = covered & ~self._already_read(node_id, sensor_id, recent)
+            most_new_samples = max(most_new_samples, int(np.count_nonzero(new_mask)))
+            new_on_any_microphone |= new_mask
+        if most_new_samples == 0:
             return OmniScanReadPlan(OmniScanReadKind.NOTHING_NEW)
         minimum_samples = max(1, round(policy.minimum_new_audio_seconds * recent.sample_rate_hz))
-        if new_count >= minimum_samples:
-            return OmniScanReadPlan(OmniScanReadKind.FULL_WINDOW, 0, new_mask.size)
-        previous = self._previous_read(node_id, sensor_id, recent)
-        new_offsets = np.flatnonzero(new_mask)
-        first_new_offset = int(new_offsets[0])
-        window_start_index = recent.positions[sensor_id].start_sample_index
-        # A silence of the minimum's length separates "still the same stream" from
-        # "came back after an outage"; shorter holes are ordinary packet loss.
-        if (
-            previous is None
-            or window_start_index + first_new_offset - previous.read_end_sample_index >= minimum_samples
-        ):
-            return OmniScanReadPlan(OmniScanReadKind.WAITING)
-        after_outage = np.flatnonzero(np.diff(new_offsets) > minimum_samples)
-        last_new_offset = int(new_offsets[after_outage[0]] if after_outage.size else new_offsets[-1])
-        end_offset = last_new_offset + 1
-        # Not the whole window: at the end of an outage-shortened scan that is
-        # mostly sound already reported, which would be reported again, late.
+        if most_new_samples >= minimum_samples:
+            return OmniScanReadPlan(OmniScanReadKind.FULL_WINDOW, 0, new_on_any_microphone.size)
+        # Never put off: with an interval longer than the window, or a stream that
+        # stops again, this audio is out of the next scan's window.
+        new_offsets = np.flatnonzero(new_on_any_microphone)
+        first_new_offset, end_offset = int(new_offsets[0]), int(new_offsets[-1]) + 1
         overlap_samples = round(policy.normal_overlap_seconds * recent.sample_rate_hz)
         start_offset = max(0, min(first_new_offset - overlap_samples, end_offset - minimum_samples))
-        return OmniScanReadPlan(OmniScanReadKind.SHORT_CONTINUATION, start_offset, end_offset)
+        return OmniScanReadPlan(OmniScanReadKind.NEW_PART_ONLY, start_offset, end_offset)
 
     def mark_read(self, node_id: str, recent: RecentSensorWindows, plan: OmniScanReadPlan) -> None:
         read_by_sensor: dict[str, _ReadCoverage] = {}
@@ -126,29 +109,20 @@ class OmniScanNewAudioTracker:
             position = recent.positions[sensor_id]
             read = self._already_read(node_id, sensor_id, recent)
             read[plan.start_offset : plan.end_offset] |= covered[plan.start_offset : plan.end_offset]
-            previous = self._previous_read(node_id, sensor_id, recent)
-            read_end = position.start_sample_index + plan.end_offset
             read_by_sensor[sensor_id] = _ReadCoverage(
                 stream_epoch=position.stream_epoch,
                 start_sample_index=position.start_sample_index,
                 sample_count=read.size,
                 packed_mask=np.packbits(read),
-                read_end_sample_index=read_end if previous is None else max(read_end, previous.read_end_sample_index),
             )
         self._read_by_node[node_id] = read_by_sensor
 
-    def _previous_read(self, node_id: str, sensor_id: str, recent: RecentSensorWindows) -> _ReadCoverage | None:
+    def _already_read(self, node_id: str, sensor_id: str, recent: RecentSensorWindows) -> np.ndarray:
+        sample_count = recent.coverage[sensor_id].size
         previous = self._read_by_node.get(node_id, {}).get(sensor_id)
         # Another epoch numbers its samples afresh (reboot, large clock
         # correction, new sample rate) and holds only audio received since.
         if previous is None or previous.stream_epoch != recent.positions[sensor_id].stream_epoch:
-            return None
-        return previous
-
-    def _already_read(self, node_id: str, sensor_id: str, recent: RecentSensorWindows) -> np.ndarray:
-        sample_count = recent.coverage[sensor_id].size
-        previous = self._previous_read(node_id, sensor_id, recent)
-        if previous is None:
             return np.zeros(sample_count, dtype=np.bool_)
         return previous.aligned_to(recent.positions[sensor_id].start_sample_index, sample_count)
 

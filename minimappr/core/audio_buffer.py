@@ -139,8 +139,8 @@ class _BufferState:
     start_time_ns: int | None
     # Fitted crystal rate offset (plan 4F); 0 = the nominal rate.
     timeline_rate_offset_ppb: int
-    # Changes whenever the buffer drops its audio and numbers samples afresh:
-    # sample indices compare only within one epoch.
+    # Changes whenever a sample index stops meaning the same audio (re-anchor,
+    # reboot): indices compare only within one epoch.
     stream_epoch: int
 
 
@@ -396,6 +396,12 @@ class SensorStreamBuffer:
         merged_coverage[existing_offset : existing_offset + state.coverage.size] = state.coverage
 
         incoming_offset = incoming_start_sample_index - merged_start_sample_index
+        incoming_span = slice(incoming_offset, incoming_offset + samples.size)
+        # Different audio on received samples: the node numbers afresh (a reboot
+        # soon after its last one stays within the re-anchor threshold above).
+        replaces_received_audio = incoming_start_sample_index < current_end_sample_index and bool(
+            np.any(merged_coverage[incoming_span] & (merged[incoming_span] != samples))
+        )
         # Late-arriving frames should overwrite previously padded zeros rather than
         # being discarded as overlap when HTTP delivery is slightly out of order.
         merged[incoming_offset : incoming_offset + samples.size] = samples
@@ -418,7 +424,7 @@ class SensorStreamBuffer:
             timeline_origin_sample_index=timeline.origin_sample_index,
             start_time_ns=None,
             timeline_rate_offset_ppb=timeline.rate_offset_ppb,
-            stream_epoch=state.stream_epoch,
+            stream_epoch=next(_stream_epochs) if replaces_received_audio else state.stream_epoch,
         )
         self._state = self._pruned(
             replace(merged_state, start_time_ns=self._sample_index_to_time_ns(merged_state, merged_start_sample_index)),
