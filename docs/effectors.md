@@ -120,6 +120,63 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 - The driver takes flip off to mean the camera hangs upside down. That case is tested only in
   calculation, not on a camera.
 
+## Automatic aim (rules)
+
+A rule can turn a camera to what was heard. No default rule does. Add one on the Rules page
+or with `PUT /api/v1/rules`:
+
+```json
+{
+  "id": "look_at_people",
+  "scope": "detection",
+  "when": {"label_categories": ["human"], "reporting_modalities": ["localized"], "min_confidence": 0.6},
+  "actions": [
+    {"type": "cue_and_capture", "destination": "effector", "payload": {"node_id": "cam-1"}}
+  ],
+  "cooldown_seconds": 30
+}
+```
+
+Leave `"enabled": false` in it until the camera is calibrated and people know it can move.
+
+| Action type | What it does |
+|---|---|
+| `cue` | Aims. |
+| `capture` | Saves a still from wherever the camera points. Needs no position. |
+| `cue_and_capture` | Aims, waits for arrival and saves a still linked to the detection and track. No arrival, no still. |
+
+**The pipeline only queues.** Each camera has one background worker
+(`core/effectors/automatic_aim.py`), which exists only while there is work. It finishes the
+move it is on, then takes the newest target. Older ones that were waiting are `superseded`.
+A target that waits for the rate limit can also be replaced. Aims go through the same
+[interlocks](#safety-interlocks) and movement ownership as before.
+
+**Which targets are used** (`core/effector_aim_target.py`):
+
+| Skipped as | When |
+|---|---|
+| `placed_at_node` | The detection was heard but not located (`spatial_display_mode` is `node_only`), so its position is the node's own. |
+| `bearing_only_camera_far` | Only a direction is known: `bearing_only`, or a range mode of `range_asymptotic`, `range_boundary` or `range_bearing_projected`. Used only when the camera is within `effector_aim_bearing_only_max_node_distance_m` (default `3.0`) of where the bearing starts. |
+| `target_too_old` | Heard more than `effector_aim_max_target_age_seconds` ago (default `20`). Checked when the rule fires and again when the worker starts. |
+| `target_time_in_future` | Dated that far ahead: the node's clock is wrong. |
+
+- The map draws `range_bearing_projected` as localized, but its distance is assumed, so for
+  aiming it counts as a bearing.
+- With `entity_reporting_enabled`, a call that was not located can be placed at an earlier
+  report of the same animal. The report's time then counts as its age.
+- A node whose clock is wrong by less than the limit cannot be told apart from a fresh or
+  slightly old detection.
+
+**During a manual hold a cue is skipped (`held_by_manual`), not kept for later.** With
+`entity_reporting_enabled`, a rule fires once per bird, so a bird first heard during a hold,
+or skipped for any other reason above, is not looked at again while it stays the same bird. Keep `"reporting_modalities": ["localized"]` as in
+the example: a call that was not located then does not use up the rule.
+
+**The outcome is on the alert.** Its payload has `queued: true` at once, and later `status`,
+`failure_class`, `detail` and `artifact_ids`. An alert whose action was not completed becomes
+`escalated`, unless someone answered it in the meantime: their status stays. If the server is
+killed during a move, the alert keeps `queued` without a `status`.
+
 ## ONVIF driver behavior
 
 - **Move mode.** At connect, the driver picks the first move mode the camera supports, in
@@ -134,6 +191,10 @@ Set the camera's position first. Routes are under `/api/v1/nodes/{id}/effector/c
 - **Error state.** The camera reports `error` when
   a move fails or `GetStatus` gets no answer. It returns to `idle` once `GetStatus` answers
   again.
+- **Arrival.** `AbsoluteMove` and `RelativeMove` answer before the camera has arrived. For
+  `cue_and_capture` the driver then asks for the position until it is within 1.5 degrees of
+  the target, for at most 15 s. A camera that reports no position gives
+  `arrival_unconfirmed` and no still. Tested only against mocks.
 - **Dwell, then return home.** After an automatic aim (not a manual one), the camera holds for
   `effector_slew_dwell_seconds` (default `10.0`; `0` disables the return). It then calls
   `GotoHomePosition`, or slews to the home bearing (pan 0, tilt 0) if the camera has no home
