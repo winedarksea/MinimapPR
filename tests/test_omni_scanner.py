@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
+from minimappr.classifiers.base import AudioClassifier
 from minimappr.core.omni_scanner import ContinuousOmniScanner, OmniScanResult
 from minimappr.core.recent_sensor_windows import RecentSensorWindows, SampleStreamPosition
 from minimappr.models import ClassificationResult, NodeSpec, NodeType
@@ -53,7 +54,7 @@ class _StubBuffer:
         )
 
 
-class _StubClassifier:
+class _StubClassifier(AudioClassifier):
     def __init__(self, label="Bird", confidence=0.7):
         self.calls = 0
         self.close_calls = 0

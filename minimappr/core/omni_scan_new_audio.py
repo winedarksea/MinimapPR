@@ -25,14 +25,15 @@ from minimappr.core.recent_sensor_windows import RecentSensorWindows
 class OmniScanReadKind(str, Enum):
     # The usual read: the whole window.
     FULL_WINDOW = "full_window"
-    # Less new audio than the minimum (an outage before or after it, a scan that
-    # ran early): only the new part, so old sound around it is not reported again.
+    # Much of the window was read before (an outage, a scan that ran early): only
+    # the new part, so the old sound beside it is not reported again, late.
     NEW_PART_ONLY = "new_part_only"
     NOTHING_NEW = "nothing_new"
 
 
 @dataclass(frozen=True, slots=True)
 class OmniScanReadPolicy:
+    # The shortest clip read; it also bounds the old audio read beside new audio.
     minimum_new_audio_seconds: float
     # Already read audio a scan repeats at the normal pace (window - interval).
     normal_overlap_seconds: float
@@ -45,6 +46,8 @@ class OmniScanReadPlan:
     kind: OmniScanReadKind
     start_offset: int = 0
     end_offset: int = 0
+    # Which samples of the whole window are new, on any microphone.
+    window_sample_is_new: np.ndarray | None = None
 
     @property
     def reads_audio(self) -> bool:
@@ -84,24 +87,33 @@ class OmniScanNewAudioTracker:
             del self._read_by_node[node_id]
 
     def plan_read(self, node_id: str, recent: RecentSensorWindows, policy: OmniScanReadPolicy) -> OmniScanReadPlan:
-        new_on_any_microphone = np.zeros(next(iter(recent.coverage.values())).size, dtype=np.bool_)
-        most_new_samples = 0
+        window_samples = next(iter(recent.coverage.values())).size
+        new_on_any_microphone = np.zeros(window_samples, dtype=np.bool_)
+        read_on_any_microphone = np.zeros(window_samples, dtype=np.bool_)
         for sensor_id, covered in recent.coverage.items():
-            new_mask = covered & ~self._already_read(node_id, sensor_id, recent)
-            most_new_samples = max(most_new_samples, int(np.count_nonzero(new_mask)))
-            new_on_any_microphone |= new_mask
-        if most_new_samples == 0:
+            already_read = self._already_read(node_id, sensor_id, recent)
+            new_on_any_microphone |= covered & ~already_read
+            read_on_any_microphone |= already_read
+        if not new_on_any_microphone.any():
             return OmniScanReadPlan(OmniScanReadKind.NOTHING_NEW)
-        minimum_samples = max(1, round(policy.minimum_new_audio_seconds * recent.sample_rate_hz))
-        if most_new_samples >= minimum_samples:
-            return OmniScanReadPlan(OmniScanReadKind.FULL_WINDOW, 0, new_on_any_microphone.size)
         # Never put off: with an interval longer than the window, or a stream that
         # stops again, this audio is out of the next scan's window.
         new_offsets = np.flatnonzero(new_on_any_microphone)
         first_new_offset, end_offset = int(new_offsets[0]), int(new_offsets[-1]) + 1
+        # From where the old audio ends, not from the first new sample: a gap holds
+        # nothing old, and lost packets must not shift the window.
+        read_before = np.flatnonzero(read_on_any_microphone[:first_new_offset])
+        old_audio_end_offset = int(read_before[-1]) + 1 if read_before.size else 0
+        shortest_clip_samples = max(1, round(policy.minimum_new_audio_seconds * recent.sample_rate_hz))
         overlap_samples = round(policy.normal_overlap_seconds * recent.sample_rate_hz)
-        start_offset = max(0, min(first_new_offset - overlap_samples, end_offset - minimum_samples))
-        return OmniScanReadPlan(OmniScanReadKind.NEW_PART_ONLY, start_offset, end_offset)
+        start_offset = min(old_audio_end_offset - overlap_samples, end_offset - shortest_clip_samples)
+        if start_offset < shortest_clip_samples:
+            # Little old audio to leave out: scan times jitter, and unbroken
+            # audio must keep its whole windows.
+            start_offset = 0
+        reads_whole_window = start_offset == 0 and end_offset == window_samples
+        kind = OmniScanReadKind.FULL_WINDOW if reads_whole_window else OmniScanReadKind.NEW_PART_ONLY
+        return OmniScanReadPlan(kind, start_offset, end_offset, new_on_any_microphone)
 
     def mark_read(self, node_id: str, recent: RecentSensorWindows, plan: OmniScanReadPlan) -> None:
         read_by_sensor: dict[str, _ReadCoverage] = {}

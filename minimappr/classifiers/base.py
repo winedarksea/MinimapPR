@@ -3,16 +3,32 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 import numpy as np
 
 from minimappr.models import ClassificationResult
 
 
+@dataclass(frozen=True, slots=True)
+class NewAudioClip:
+    """The part of a window to classify when the rest was classified before."""
+
+    clip: np.ndarray
+    # The whole window the clip was cut from, and which of its samples are new.
+    window: np.ndarray
+    window_sample_is_new: np.ndarray
+
+
 class AudioClassifier(ABC):
     @abstractmethod
     def classify(self, samples: np.ndarray, sample_rate_hz: int) -> ClassificationResult:
         raise NotImplementedError
+
+    def classify_new_audio(self, audio: NewAudioClip, sample_rate_hz: int) -> ClassificationResult:
+        """Classify the clip alone. A classifier whose pattern can be longer than
+        a clip overrides this to look at the window as well."""
+        return self.classify(audio.clip, sample_rate_hz)
 
     def close(self) -> None:
         """Release any resources held by this classifier (e.g. subprocess pools).

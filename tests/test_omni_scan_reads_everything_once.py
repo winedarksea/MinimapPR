@@ -103,10 +103,11 @@ class _Run:
             assert not reads, "a read without new audio"
         self.received_since_tick = False
         minimum_s = min(3.0, MAX_MINIMUM_NEW_AUDIO_SHARE * min(self.interval_s, self.window_s))
-        if not self.indices_reused and 0 < len(new_in_window) < round(minimum_s * RATE_HZ):
-            span = max(new_in_window) - min(new_in_window) + 1
+        if new_in_window and not self.indices_reused:
+            minimum = round(minimum_s * RATE_HZ)
             overlap = round(max(0.0, self.window_s - self.interval_s) * RATE_HZ)
-            assert len(read_now - new_in_window) <= overlap + max(span, round(minimum_s * RATE_HZ))
+            old_between_new = max(new_in_window) - min(new_in_window) + 1 - len(new_in_window)
+            assert len(read_now - new_in_window) <= max(overlap, minimum) + minimum + old_between_new, "old audio read again"
         self.already_read |= read_now
         return len(reads)
 

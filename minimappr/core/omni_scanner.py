@@ -23,7 +23,7 @@ from typing import Awaitable, Callable
 
 import numpy as np
 
-from minimappr.classifiers.base import AudioClassifier
+from minimappr.classifiers.base import AudioClassifier, NewAudioClip
 from minimappr.core.classifier_high_band_reference import (
     UnsteeredBandSplitRenderConfig,
     render_unsteered_band_split,
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 NANOSECONDS_PER_SECOND = 1_000_000_000
 # The minimum of new audio is capped at this share of the interval and the
 # window: a node streaming without a break brings one interval of audio per scan,
-# so even with half of it lost it gets whole windows.
+# so even with half of it lost it is not cut short.
 MAX_MINIMUM_NEW_AUDIO_SHARE = 0.5
 
 
@@ -305,9 +305,7 @@ class ContinuousOmniScanner:
                 return
             self._scans_admitted_noise_floor_relative += 1
 
-        classification = await asyncio.to_thread(
-            self._classifier.classify, audio, sample_rate_hz
-        )
+        classification = await self._classification(audio, recent, read_plan)
         # Only now: a failed classification leaves the audio new for the next tick.
         await asyncio.to_thread(self._new_audio_tracker.mark_read, node.id, recent, read_plan)
         listening_audio = await self._listening_audio(
@@ -327,6 +325,24 @@ class ContinuousOmniScanner:
                 listening_audio=listening_audio,
             )
         )
+
+    async def _classification(
+        self, audio: np.ndarray, recent: RecentSensorWindows, plan: OmniScanReadPlan
+    ) -> ClassificationResult:
+        if plan.kind is OmniScanReadKind.FULL_WINDOW:
+            return await asyncio.to_thread(self._classifier.classify, audio, recent.sample_rate_hz)
+        # A clip can be too short for an alarm cadence; that member gets the window.
+        _, clearest_channel, sample_count = await asyncio.to_thread(
+            _clearest_channel_and_common_length, recent.windows
+        )
+        if self._clearest_channel_gate_enabled:
+            window = np.asarray(clearest_channel, dtype=np.float32)
+        else:
+            window = await self._unsteered_audio(
+                recent.windows, sample_count, recent.sample_rate_hz, count_render_telemetry=False
+            )
+        new_audio = NewAudioClip(clip=audio, window=window, window_sample_is_new=plan.window_sample_is_new)
+        return await asyncio.to_thread(self._classifier.classify_new_audio, new_audio, recent.sample_rate_hz)
 
     async def _listening_audio(
         self,

@@ -1387,10 +1387,9 @@ class Settings:
     omni_scan_interval_seconds: float = 30.0
     omni_scan_window_seconds: float = 21.0
     omni_scan_min_rms: float = 0.001
-    # A scan reads the whole window only when it holds this much new audio; with
-    # less (around an outage) it reads just the new part, not the old sound beside
-    # it. 3 s is one BirdNET analysis frame. The scanner caps it at half the
-    # interval and half the window, so unbroken audio always gets whole windows.
+    # When much of the window was scanned before (around an outage), a scan reads
+    # just the new part, in a clip of at least this length. 3 s is one BirdNET
+    # analysis frame. The scanner caps it at half the interval and half the window.
     omni_scan_min_new_audio_seconds: float = 3.0
     # Gate (and classify) the clearest single channel instead of the channel mean:
     # the mean can phase-cancel a narrowband call one microphone hears well.

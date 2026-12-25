@@ -136,9 +136,9 @@ async def test_a_resumed_stream_is_read_without_the_sound_from_before_the_outage
     assert np.array_equal(heard, stream.heard(40, 40.25))
     assert scanner.stats()["scans_new_part_only"] == 1
 
-    await stream.send(40.25, 43.25)  # the minimum: the whole window again
+    await stream.send(40.25, 70.25)  # a whole interval of sound: whole windows again
     await scanner.scan_once()
-    assert _end_s(results[-1]) == 43.25
+    assert _end_s(results[-1]) == 70.25
     assert results[-1].audio.size == 21 * RATE_HZ
 
 
@@ -176,19 +176,25 @@ async def test_a_stream_with_heavy_steady_loss_is_scanned_at_every_tick() -> Non
 
 
 @pytest.mark.asyncio
-async def test_the_last_sound_before_an_outage_is_scanned_once_without_rereading_old_sound() -> None:
+@pytest.mark.parametrize(
+    ("stops_at_s", "read_from_s"),
+    # Lead-in only up to the shortest clip: re-reading 21 s would report the old calls again.
+    [(31.5, 28.5), (33.0, 30.0), (45.0, 30.0)],
+)
+async def test_the_last_sound_before_an_outage_is_scanned_once_without_rereading_old_sound(
+    stops_at_s, read_from_s
+) -> None:
     stream, results = _Stream(_buffer()), []
     scanner = _scanner([stream], results)
     await stream.send(0, 30)
     await scanner.scan_once()
-    await stream.send(30, 31.5)  # the node drops out 1.5 s after the scan
+    await stream.send(30, stops_at_s)
 
     await scanner.scan_once()
     await scanner.scan_once()
 
-    assert [_end_s(result) for result in results] == [30.0, 31.5]
-    # Lead-in only up to the minimum: re-reading the whole 21 s would report the old calls again.
-    assert np.array_equal(results[1].audio, stream.heard(28.5, 31.5))
+    assert [_end_s(result) for result in results] == [30.0, stops_at_s]
+    assert np.array_equal(results[1].audio, stream.heard(read_from_s, stops_at_s))
 
 
 @pytest.mark.asyncio
@@ -260,14 +266,13 @@ async def test_a_clock_step_is_not_new_audio(step_s) -> None:
 
     await stream.send(40, 40.5, clock_offset_s=step_s)
     await scanner.scan_once()
-    # Counted by the clock, 5 s or an hour would have been new: a full window.
-    assert scanner.stats()["scans_new_part_only"] == 1
+    # Counted by the clock, 5 s or an hour would have been new.
     assert np.array_equal(results[-1].audio[results[-1].audio != 0.0], stream.heard(40, 40.5))
 
     await stream.send(40.5, 44, clock_offset_s=step_s)
     await scanner.scan_once()
     assert len(results) == 3
-    assert np.array_equal(results[-1].audio[-4 * RATE_HZ :], stream.heard(40, 44))
+    assert np.array_equal(results[-1].audio[-round(3.5 * RATE_HZ) :], stream.heard(40.5, 44))
 
 
 @pytest.mark.asyncio
@@ -316,7 +321,8 @@ async def test_a_backfilled_gap_is_scanned_and_a_repeated_frame_is_not() -> None
     await scanner.scan_once()
     await scanner.scan_once()
     assert len(results) == 2
-    assert np.array_equal(results[-1].audio, stream.heard(9, 30))
+    assert np.array_equal(results[-1].audio, stream.heard(20, 25))
+    assert _end_s(results[-1]) == 25.0
 
 
 @pytest.mark.asyncio
@@ -332,9 +338,9 @@ async def test_each_node_is_judged_in_its_own_sample_rate() -> None:
     await fast.send(40, 40.5)
     await scanner.scan_once()
 
-    # The slow node is due a whole window, the fast one only its new part.
+    # Both read from the end of their old audio at 30 s, whatever their rate.
     assert [(result.node.id, _end_s(result), result.audio.size / result.sample_rate_hz) for result in results] == [
-        ("node-slow", 30.0, 21.0), ("node-fast", 30.0, 21.0), ("node-slow", 43.0, 21.0), ("node-fast", 40.5, 3.0),
+        ("node-slow", 30.0, 21.0), ("node-fast", 30.0, 21.0), ("node-slow", 43.0, 13.0), ("node-fast", 40.5, 10.5),
     ]
 
 
