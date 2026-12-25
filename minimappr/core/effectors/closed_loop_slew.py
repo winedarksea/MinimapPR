@@ -95,8 +95,8 @@ class SlewConfig:
     stop_delay_seconds: float = 0.12
     # Moves are aimed this much travel below a hard end; a slower one finishes.
     hard_end_margin_seconds: float = 0.3
-    settle_poll_seconds: float = 0.1
-    settle_equal_reads: int = 2
+    # The camera is at rest within 0.3 s of a Stop, about when the Stop is answered.
+    rest_seconds: float = 0.1
     settle_limit_seconds: float = 4.0
     # Longest single move before it is stopped and re-planned.
     max_burst_seconds: float = 6.0
@@ -139,19 +139,29 @@ class ClosedLoopSlew:
         position = await self.motor.position()
         for correction in range(self.config.max_corrections + 1):
             errors = [(axis.error(getattr(position, name), target), axis, name, target) for axis, name, target in targets]
-            elapsed = self.clock.monotonic() - started
             # Re-checks both axes every pass, so an unexpected flip is corrected too.
-            error, axis, name, target = max(errors, key=lambda entry: abs(entry[0]))
-            if abs(error) <= self.config.tolerance_counts:
-                return SlewOutcome(position, correction, elapsed)
-            if correction == self.config.max_corrections or elapsed > self.config.total_limit_seconds:
-                break
-            if abs(error) < self.config.pulse_below_counts:
-                await self._pulse(axis, error)
-            else:
-                await self._travel(axis, name, target, error)
+            remaining = [entry for entry in errors if abs(entry[0]) > self.config.tolerance_counts]
             try:
-                position = await self._settle()
+                if not remaining:
+                    # One read may have caught a slow last turn, so arrival takes two alike.
+                    confirmed = await self._confirm_rest(position)
+                    if confirmed == position:
+                        return SlewOutcome(position, correction, self.clock.monotonic() - started)
+                    position = confirmed
+                    continue
+                if (
+                    correction == self.config.max_corrections
+                    or self.clock.monotonic() - started > self.config.total_limit_seconds
+                ):
+                    break
+                # Both axes in one pass: neither needs the other's resting position.
+                for error, axis, name, target in sorted(remaining, key=lambda entry: -abs(entry[0])):
+                    if abs(error) < self.config.pulse_below_counts:
+                        await self._pulse(axis, error)
+                    else:
+                        await self._travel(axis, name, target, error)
+                await self.clock.sleep(self.config.rest_seconds)
+                position = await self.motor.position()
             except BaseException:
                 # A start request that was cut short can still land after its Stop.
                 await asyncio.shield(self.motor.stop())
@@ -205,12 +215,13 @@ class ClosedLoopSlew:
         finally:
             await asyncio.shield(self.motor.stop())
 
-    async def _settle(self) -> ReolinkPosition:
+    async def _confirm_rest(self, previous: ReolinkPosition) -> ReolinkPosition:
+        """Read until two reads in a row agree."""
         deadline = self.clock.monotonic() + self.config.settle_limit_seconds
-        reads = [await self.motor.position()]
         while self.clock.monotonic() < deadline:
-            await self.clock.sleep(self.config.settle_poll_seconds)
-            reads.append(await self.motor.position())
-            if len(set(reads[-self.config.settle_equal_reads :])) == 1:
-                return reads[-1]
+            await self.clock.sleep(self.config.rest_seconds)
+            position = await self.motor.position()
+            if position == previous:
+                return position
+            previous = position
         raise SlewError("not_settled")
