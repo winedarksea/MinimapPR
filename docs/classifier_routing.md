@@ -38,6 +38,10 @@ default runs YAMNet only, so the drone head rides it.
 windows and RMS-gates that mix before inference. The default minimum RMS is
 `0.001` (`MINIMAPPR_OMNI_SCAN_MIN_RMS`). A normalized sum preserves the gate's
 amplitude scale while retaining the SNR benefit for coherent sources.
+A node is scanned only when it has sent new audio. After an outage that means at
+least `MINIMAPPR_OMNI_SCAN_MIN_NEW_AUDIO_SECONDS` (default `3.0`, capped at half
+the scan interval and half the window); the last sound before the outage is still
+scanned, once, without repeating the audio already read.
 - **`chains`**: a stage attached after a parent member. `input: "embedding"`
   feeds the parent's per-frame YAMNet embeddings directly (no re-inference) —
   this is how the drone head rides YAMNet for free in every context where

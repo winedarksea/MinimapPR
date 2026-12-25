@@ -919,6 +919,7 @@ _FRONT_END_FIDELITY_BEAMFORM_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
 )
 # --- use-case Wave 2 integration --- omni relative gate (2E), node state reset
 _WAVE2_GATE_PARAM_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("Omni min new audio", "omni_scan_min_new_audio_seconds", " s"),
     ("Omni relative gate", "omni_scan_noise_floor_relative_enabled", ""),
     ("Omni relative bar", "omni_scan_relative_db", " dB"),
     ("Node trigger state reset", "dsp_stream_inactivity_evict_seconds", " s"),

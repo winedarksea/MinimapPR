@@ -77,6 +77,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             "omni_scan_interval_seconds",
             "omni_scan_window_seconds",
             "omni_scan_min_rms",
+            "omni_scan_min_new_audio_seconds",
             "omni_scan_clearest_channel_gate_enabled",
             # --- use-case Wave 2 (plan 2E) --- omni scan relative gate
             "omni_scan_noise_floor_relative_enabled",

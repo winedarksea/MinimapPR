@@ -146,6 +146,7 @@ from minimappr.core.localization_uncertainty import (
 from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistry
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
+from minimappr.core.omni_scan_new_audio import OmniScanNewAudioTracker
 from minimappr.core.pipeline_realtime import DetectionDelaySource, PipelineRealtimeTracker
 from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
@@ -809,6 +810,7 @@ class FusionNode:
         self._omni_scanner: Any = None
         self._omni_scanner_rebind_task: asyncio.Task | None = None
         self._omni_scanner_wanted = False
+        self._omni_scan_new_audio_tracker = OmniScanNewAudioTracker()
         # Speech pipeline (C3 contract): the factory owns construction; disabled -> no-op object.
         self.speech_pipeline = build_speech_pipeline(self)
         # Localization-overhaul seams (no-ops until later milestones plug in);
@@ -883,6 +885,7 @@ class FusionNode:
                 sink=self.ingest_continuous_scan_result,
                 high_band_reference_mic_enabled=self.settings.classifier_render_high_band_reference_mic_enabled,
                 noise_floor_gate_config=self.settings.omni_scan_noise_floor_gate_config(),
+                new_audio_tracker=self._omni_scan_new_audio_tracker,
             )
             await self._omni_scanner.start()
         except Exception:  # noqa: BLE001 — scanner is best-effort, must not block startup

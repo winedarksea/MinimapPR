@@ -1387,6 +1387,10 @@ class Settings:
     omni_scan_interval_seconds: float = 30.0
     omni_scan_window_seconds: float = 21.0
     omni_scan_min_rms: float = 0.001
+    # New audio a node must have sent, after an outage, before it is scanned again.
+    # 3 s is one BirdNET analysis frame. The scanner caps it at half the interval
+    # and half the window, so unbroken audio is always scanned at the full rate.
+    omni_scan_min_new_audio_seconds: float = 3.0
     # Gate (and classify) the clearest single channel instead of the channel mean:
     # the mean can phase-cancel a narrowband call one microphone hears well.
     omni_scan_clearest_channel_gate_enabled: bool = False
@@ -2714,6 +2718,8 @@ class Settings:
             raise ValueError("MINIMAPPR_OMNI_SCAN_WINDOW_SECONDS must be > 0")
         if self.omni_scan_min_rms < 0.0:
             raise ValueError("MINIMAPPR_OMNI_SCAN_MIN_RMS must be >= 0")
+        if not (math.isfinite(self.omni_scan_min_new_audio_seconds) and self.omni_scan_min_new_audio_seconds >= 0.0):
+            raise ValueError("MINIMAPPR_OMNI_SCAN_MIN_NEW_AUDIO_SECONDS must be a finite value >= 0")
         for _short_block_key in ("trigger_short_block_seconds", "localization_trigger_short_block_seconds"):
             if not (math.isfinite(getattr(self, _short_block_key)) and getattr(self, _short_block_key) > 0.0):
                 raise ValueError(f"{_short_block_key} must be a finite value > 0")
@@ -3586,6 +3592,7 @@ class Settings:
             omni_scan_interval_seconds=_env_float("MINIMAPPR_OMNI_SCAN_INTERVAL_SECONDS", 30.0),
             omni_scan_window_seconds=_env_float("MINIMAPPR_OMNI_SCAN_WINDOW_SECONDS", 21.0),
             omni_scan_min_rms=_env_float("MINIMAPPR_OMNI_SCAN_MIN_RMS", 0.001),
+            omni_scan_min_new_audio_seconds=_env_float("MINIMAPPR_OMNI_SCAN_MIN_NEW_AUDIO_SECONDS", 3.0),
             omni_scan_clearest_channel_gate_enabled=_env_bool("MINIMAPPR_OMNI_SCAN_CLEAREST_CHANNEL_GATE_ENABLED", False),
             t3t4_enabled=_env_bool("MINIMAPPR_T3T4_ENABLED", True),
             t3t4_min_confidence=_env_float("MINIMAPPR_T3T4_MIN_CONFIDENCE", 0.5),

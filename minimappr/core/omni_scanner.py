@@ -3,7 +3,7 @@
 The scanner is the "BirdNET always runs on continuous omni batches (~30s)" half of
 the classifier overhaul. It runs one asyncio task, started/stopped with the
 FusionNode. Each tick it pulls a recent window per registered node from the ring
-buffers, RMS-gates it, runs the ``omni_continuous`` routing-context classifier in
+buffers, skips it unless enough of it is new (``omni_scan_new_audio``), RMS-gates it, runs the ``omni_continuous`` routing-context classifier in
 a worker thread, and hands the result to a sink callback (the FusionNode's
 ``ingest_continuous_scan_result``) which routes it through the normal omni
 assembly + site-wide dedupe path.
@@ -30,10 +30,23 @@ from minimappr.core.classifier_high_band_reference import (
 )
 from minimappr.core.listener_gap_concealment import conceal_listener_gaps
 from minimappr.core.node_registry import NodeRegistry
+from minimappr.core.omni_scan_new_audio import (
+    OmniScanNewAudioTracker,
+    OmniScanReadKind,
+    OmniScanReadPlan,
+    OmniScanReadPolicy,
+)
 from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGate, OmniScanNoiseFloorGateConfig
+from minimappr.core.recent_sensor_windows import RecentSensorWindows
 from minimappr.models import ClassificationResult, NodeSpec
 
 logger = logging.getLogger(__name__)
+
+NANOSECONDS_PER_SECOND = 1_000_000_000
+# The minimum of new audio is capped at this share of the interval and the
+# window: a node streaming without a break brings one interval of audio per scan,
+# so even with half of it lost it is scanned at the full rate.
+MAX_MINIMUM_NEW_AUDIO_SHARE = 0.5
 
 
 @dataclass(slots=True)
@@ -60,6 +73,20 @@ def _rms(signal: np.ndarray) -> float:
     if signal.size == 0:
         return 0.0
     return float(np.sqrt(np.mean(np.square(signal, dtype=np.float64))))
+
+
+def _planned_read(
+    recent: RecentSensorWindows, plan: OmniScanReadPlan
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], int]:
+    """(windows, coverage, end time) of the part of ``recent`` the plan reads."""
+    part = slice(plan.start_offset, plan.end_offset)
+    window_samples = next(iter(recent.windows.values())).size
+    unread_tail_ns = round((window_samples - plan.end_offset) * NANOSECONDS_PER_SECOND / recent.sample_rate_hz)
+    return (
+        {sensor_id: samples[part] for sensor_id, samples in recent.windows.items()},
+        {sensor_id: mask[part] for sensor_id, mask in recent.coverage.items()},
+        recent.latest_end_ns - unread_tail_ns,
+    )
 
 
 def _clearest_channel_and_common_length(
@@ -101,6 +128,7 @@ class ContinuousOmniScanner:
         high_band_reference_mic_enabled: bool = False,
         unsteered_render_config: UnsteeredBandSplitRenderConfig | None = None,
         noise_floor_gate_config: OmniScanNoiseFloorGateConfig | None = None,
+        new_audio_tracker: OmniScanNewAudioTracker | None = None,
     ) -> None:
         self._settings = settings
         self._classifier = classifier
@@ -111,6 +139,15 @@ class ContinuousOmniScanner:
 
         self._interval_seconds = max(1.0, float(settings.omni_scan_interval_seconds))
         self._window_seconds = max(0.5, float(settings.omni_scan_window_seconds))
+        self._read_policy = OmniScanReadPolicy(
+            minimum_new_audio_seconds=min(
+                max(0.0, float(settings.omni_scan_min_new_audio_seconds)),
+                MAX_MINIMUM_NEW_AUDIO_SHARE * min(self._interval_seconds, self._window_seconds),
+            ),
+            normal_overlap_seconds=max(0.0, self._window_seconds - self._interval_seconds),
+        )
+        # The owner passes one that outlives this scanner's restarts.
+        self._new_audio_tracker = new_audio_tracker or OmniScanNewAudioTracker()
         self._min_rms = max(0.0, float(settings.omni_scan_min_rms))
         self._clearest_channel_gate_enabled = bool(settings.omni_scan_clearest_channel_gate_enabled)
         # Reference-mic high band flag (render contract §2a, default off);
@@ -133,6 +170,9 @@ class ContinuousOmniScanner:
         self._scans_completed = 0
         self._scans_skipped_rms = 0
         self._scans_skipped_no_audio = 0
+        self._scans_skipped_no_new_audio = 0
+        self._scans_waiting_for_new_audio = 0
+        self._scans_short_continuation = 0
         self._scans_skipped_node_position_missing = 0
         self._overruns = 0
         self._last_scan_monotonic: float | None = None
@@ -215,6 +255,7 @@ class ContinuousOmniScanner:
     # ------------------------------------------------------------------ #
     async def scan_once(self) -> None:
         nodes = await self._registry.list_nodes()
+        self._new_audio_tracker.retain_nodes({runtime.spec.id for runtime in nodes})
         for runtime in nodes:
             if self._stop_event.is_set():
                 return
@@ -227,13 +268,23 @@ class ContinuousOmniScanner:
             # Counted: an unplaced node (e.g. GPS dropout) is otherwise invisible here.
             self._scans_skipped_node_position_missing += 1
             return
-        window = await self._buffer.get_recent_window_with_coverage_for_sensors(
+        recent = await self._buffer.get_recent_windows_with_positions_for_sensors(
             sensor_ids, self._window_seconds
         )
-        if window is None:
+        if recent is None:
             self._scans_skipped_no_audio += 1
             return
-        aligned, coverage, sample_rate_hz, end_time_ns = window
+        read_plan = await asyncio.to_thread(self._new_audio_tracker.plan_read, node.id, recent, self._read_policy)
+        if not read_plan.reads_audio:
+            if read_plan.kind is OmniScanReadKind.WAITING:
+                self._scans_waiting_for_new_audio += 1
+            else:
+                self._scans_skipped_no_new_audio += 1
+            return
+        if read_plan.kind is OmniScanReadKind.SHORT_CONTINUATION:
+            self._scans_short_continuation += 1
+        sample_rate_hz = recent.sample_rate_hz
+        aligned, coverage, end_time_ns = _planned_read(recent, read_plan)
         # A ~15 s multi-channel window: per-channel RMS, stack, mean and RMS all
         # run in worker threads. ``aligned`` holds buffer copies the loop never
         # touches again, so handing them to a thread is race-free.
@@ -254,12 +305,15 @@ class ContinuousOmniScanner:
         if rms < self._min_rms:
             if not stands_over_floor:
                 self._scans_skipped_rms += 1
+                await asyncio.to_thread(self._new_audio_tracker.mark_read, node.id, recent, read_plan)
                 return
             self._scans_admitted_noise_floor_relative += 1
 
         classification = await asyncio.to_thread(
             self._classifier.classify, audio, sample_rate_hz
         )
+        # Only now: a failed classification leaves the audio new for the next tick.
+        await asyncio.to_thread(self._new_audio_tracker.mark_read, node.id, recent, read_plan)
         listening_audio = await self._listening_audio(
             aligned, coverage, sensor_id, common_sample_count, sample_rate_hz, audio
         )
@@ -367,6 +421,7 @@ class ContinuousOmniScanner:
             "interval_seconds": self._interval_seconds,
             "window_seconds": self._window_seconds,
             "min_rms": self._min_rms,
+            "min_new_audio_seconds": self._read_policy.minimum_new_audio_seconds,
             "clearest_channel_gate_enabled": self._clearest_channel_gate_enabled,
             "noise_floor_relative_gate_enabled": self._noise_floor_gate is not None,
             "noise_floor_relative_db": (
@@ -377,6 +432,9 @@ class ContinuousOmniScanner:
             "scans_completed": self._scans_completed,
             "scans_skipped_rms": self._scans_skipped_rms,
             "scans_skipped_no_audio": self._scans_skipped_no_audio,
+            "scans_skipped_no_new_audio": self._scans_skipped_no_new_audio,
+            "scans_waiting_for_new_audio": self._scans_waiting_for_new_audio,
+            "scans_short_continuation": self._scans_short_continuation,
             "scans_skipped_node_position_missing": self._scans_skipped_node_position_missing,
             "scans_listening_concealed": self._scans_listening_concealed,
             "overruns": self._overruns,

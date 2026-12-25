@@ -26,6 +26,7 @@ import numpy as np
 from minimappr.config import Settings
 from minimappr.core.omni_scan_noise_floor_gate import OmniScanNoiseFloorGateConfig
 from minimappr.core.omni_scanner import ContinuousOmniScanner
+from minimappr.core.recent_sensor_windows import RecentSensorWindows, SampleStreamPosition
 from minimappr.models import NodeSpec, NodeType
 # The noise replay moved to minimappr.sim (the long-range ladder gate reuses it); re-exported here.
 from minimappr.sim.trigger_noise_replay import (  # noqa: F401 - re-exported names
@@ -56,14 +57,20 @@ class _CaptureWindowBuffer:
         self._capture = capture
         self.scan_end_seconds = 0.0
 
-    async def get_recent_window_with_coverage_for_sensors(self, sensor_ids, window_seconds):
+    async def get_recent_windows_with_positions_for_sensors(self, sensor_ids, window_seconds):
         end = int(round(self.scan_end_seconds * SAMPLE_RATE_HZ))
         start = max(0, end - int(round(window_seconds * SAMPLE_RATE_HZ)))
         if end <= start:
             return None
         aligned = {sensor_id: self._capture[index, start:end] for index, sensor_id in enumerate(self._sensor_ids)}
         coverage = {sensor_id: np.ones(end - start, dtype=bool) for sensor_id in aligned}
-        return aligned, coverage, SAMPLE_RATE_HZ, int(self.scan_end_seconds * 1e9)
+        return RecentSensorWindows(
+            windows=aligned,
+            coverage=coverage,
+            positions={sensor_id: SampleStreamPosition(stream_epoch=1, start_sample_index=start) for sensor_id in aligned},
+            sample_rate_hz=SAMPLE_RATE_HZ,
+            latest_end_ns=int(self.scan_end_seconds * 1e9),
+        )
 
 
 class _SingleNodeRegistry:
@@ -113,6 +120,7 @@ def replay_omni_scans(
         omni_scan_interval_seconds=settings.omni_scan_interval_seconds,
         omni_scan_window_seconds=settings.omni_scan_window_seconds,
         omni_scan_min_rms=settings.omni_scan_min_rms,
+        omni_scan_min_new_audio_seconds=settings.omni_scan_min_new_audio_seconds,
         omni_scan_clearest_channel_gate_enabled=clearest_channel_gate,
     )
     node = NodeSpec(id="omni-replay", node_type=NodeType.SIRITH_TETRA, position_m=(0.0, 0.0, 0.0), sensor_offsets_m=[(0.0, 0.0, 0.0)] * len(sensor_ids))

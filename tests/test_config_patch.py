@@ -186,6 +186,16 @@ def test_patch_omni_scan_min_rms(monkeypatch, tmp_path: Path) -> None:
         assert resp.json()["omni_scan_min_rms"] == 0.002
 
 
+def test_patch_omni_scan_min_new_audio_seconds(monkeypatch, tmp_path: Path) -> None:
+    _configure_env(monkeypatch, tmp_path)
+    with TestClient(app) as client:
+        resp = client.patch("/api/v1/config", json={"omni_scan_min_new_audio_seconds": 6.0})
+        assert resp.status_code == 200
+        assert resp.json()["omni_scan_min_new_audio_seconds"] == 6.0
+        rejected = client.patch("/api/v1/config", json={"omni_scan_min_new_audio_seconds": -1.0})
+        assert rejected.status_code == 422
+
+
 def test_patch_coordinate_mode(monkeypatch, tmp_path: Path) -> None:
     _configure_env(monkeypatch, tmp_path)
     with TestClient(app) as client:

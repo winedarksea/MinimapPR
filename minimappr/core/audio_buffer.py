@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import time
 from dataclasses import dataclass, replace
@@ -19,9 +20,13 @@ from minimappr.core.sample_timeline_mapping import (
 from minimappr.core.synchronized_window_skips import SampleRateMismatch
 from minimappr.core.localization_overhaul_config import DEFAULT_LOCALIZATION_LATE_FRAME_REANCHOR_STALE_SECONDS
 from minimappr.core.node_clock_trust import BufferClockTrust
+from minimappr.core.recent_sensor_windows import RecentSensorWindows, SampleStreamPosition
 from minimappr.core.timeline_discipline import BufferTimelineDiscipline, TimelineDisciplinePolicy
 
 logger = logging.getLogger(__name__)
+
+# Process-wide, so a replaced buffer (new sample rate) cannot reuse a number.
+_stream_epochs = itertools.count(1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +139,9 @@ class _BufferState:
     start_time_ns: int | None
     # Fitted crystal rate offset (plan 4F); 0 = the nominal rate.
     timeline_rate_offset_ppb: int
+    # Changes whenever the buffer drops its audio and numbers samples afresh:
+    # sample indices compare only within one epoch.
+    stream_epoch: int
 
 
 def _empty_buffer_state() -> _BufferState:
@@ -145,6 +153,7 @@ def _empty_buffer_state() -> _BufferState:
         timeline_origin_sample_index=0,
         start_time_ns=None,
         timeline_rate_offset_ppb=0,
+        stream_epoch=0,
     )
 
 
@@ -409,6 +418,7 @@ class SensorStreamBuffer:
             timeline_origin_sample_index=timeline.origin_sample_index,
             start_time_ns=None,
             timeline_rate_offset_ppb=timeline.rate_offset_ppb,
+            stream_epoch=state.stream_epoch,
         )
         self._state = self._pruned(
             replace(merged_state, start_time_ns=self._sample_index_to_time_ns(merged_state, merged_start_sample_index)),
@@ -488,6 +498,7 @@ class SensorStreamBuffer:
             start_time_ns=start_time_ns,
             # A fitted rate is the crystal's: it survives a re-anchor.
             timeline_rate_offset_ppb=self._state.timeline_rate_offset_ppb,
+            stream_epoch=next(_stream_epochs),
         )
 
     def get_range(self, start_ns: int, end_ns: int) -> np.ndarray:
@@ -549,6 +560,7 @@ class SensorStreamBuffer:
             timeline_origin_sample_index=state.timeline_origin_sample_index,
             start_time_ns=self._sample_index_to_time_ns(state, pruned_start_sample_index),
             timeline_rate_offset_ppb=state.timeline_rate_offset_ppb,
+            stream_epoch=state.stream_epoch,
         )
 
     def get_window(self, center_time_ns: int, window_seconds: float) -> np.ndarray | None:
@@ -1285,6 +1297,17 @@ class MultiSensorBuffer:
     ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], int, int] | None:
         """Each sensor's buffer tail and its coverage mask (same snapshot),
         trimmed to a common length: ``(windows, coverage, sample_rate_hz, latest_end_ns)``."""
+        recent = await self.get_recent_windows_with_positions_for_sensors(sensor_ids, window_seconds)
+        if recent is None:
+            return None
+        return recent.windows, recent.coverage, recent.sample_rate_hz, recent.latest_end_ns
+
+    async def get_recent_windows_with_positions_for_sensors(
+        self,
+        sensor_ids: list[str],
+        window_seconds: float,
+    ) -> RecentSensorWindows | None:
+        """As above, plus where each window starts in its sensor's sample stream."""
         async with self._lock:
             available: list[tuple[str, SensorStreamBuffer, _BufferState]] = []
             sample_rate_counts: dict[int, int] = {}
@@ -1312,6 +1335,7 @@ class MultiSensorBuffer:
             latest_end_ns = 0
             recent: dict[str, np.ndarray] = {}
             recent_coverage: dict[str, np.ndarray] = {}
+            recent_ends: dict[str, SampleStreamPosition] = {}
             for sensor_id, buffer, buffer_state in available:
                 if self._buffer_for_synchronized_read(sensor_id, dominant_sample_rate_hz) is None:
                     continue
@@ -1320,6 +1344,10 @@ class MultiSensorBuffer:
                     continue
                 recent[sensor_id] = tail
                 recent_coverage[sensor_id] = buffer_state.coverage[-window_samples:].copy()
+                recent_ends[sensor_id] = SampleStreamPosition(
+                    stream_epoch=buffer_state.stream_epoch,
+                    start_sample_index=buffer_state.buffer_start_sample_index + buffer_state.samples.size,
+                )
                 end_ns = buffer._state_end_time_ns(buffer_state)
                 if end_ns is None:
                     continue
@@ -1333,7 +1361,16 @@ class MultiSensorBuffer:
                 return None
             aligned = {sensor_id: window[-common_samples:] for sensor_id, window in recent.items()}
             aligned_coverage = {sensor_id: mask[-common_samples:] for sensor_id, mask in recent_coverage.items()}
-            return aligned, aligned_coverage, dominant_sample_rate_hz, latest_end_ns
+            return RecentSensorWindows(
+                windows=aligned,
+                coverage=aligned_coverage,
+                positions={
+                    sensor_id: replace(end, start_sample_index=end.start_sample_index - common_samples)
+                    for sensor_id, end in recent_ends.items()
+                },
+                sample_rate_hz=dominant_sample_rate_hz,
+                latest_end_ns=latest_end_ns,
+            )
 
     async def sensor_timeline_residual_seconds(self, sensor_id: str) -> float | None:
         """The sensor buffer's measured packet-vs-timeline residual (windowed,
