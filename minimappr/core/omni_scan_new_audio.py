@@ -34,7 +34,7 @@ class OmniScanReadKind(str, Enum):
 @dataclass(frozen=True, slots=True)
 class OmniScanReadPolicy:
     # The shortest clip read; it also bounds the old audio read beside new audio.
-    minimum_new_audio_seconds: float
+    shortest_clip_seconds: float
     # Already read audio a scan repeats at the normal pace (window - interval).
     normal_overlap_seconds: float
 
@@ -104,7 +104,7 @@ class OmniScanNewAudioTracker:
         # nothing old, and lost packets must not shift the window.
         read_before = np.flatnonzero(read_on_any_microphone[:first_new_offset])
         old_audio_end_offset = int(read_before[-1]) + 1 if read_before.size else 0
-        shortest_clip_samples = max(1, round(policy.minimum_new_audio_seconds * recent.sample_rate_hz))
+        shortest_clip_samples = max(1, round(policy.shortest_clip_seconds * recent.sample_rate_hz))
         overlap_samples = round(policy.normal_overlap_seconds * recent.sample_rate_hz)
         start_offset = min(old_audio_end_offset - overlap_samples, end_offset - shortest_clip_samples)
         if start_offset < shortest_clip_samples:

@@ -140,7 +140,7 @@ class ContinuousOmniScanner:
         self._interval_seconds = max(1.0, float(settings.omni_scan_interval_seconds))
         self._window_seconds = max(0.5, float(settings.omni_scan_window_seconds))
         self._read_policy = OmniScanReadPolicy(
-            minimum_new_audio_seconds=min(
+            shortest_clip_seconds=min(
                 max(0.0, float(settings.omni_scan_shortest_clip_seconds)),
                 MAX_MINIMUM_NEW_AUDIO_SHARE * min(self._interval_seconds, self._window_seconds),
             ),
@@ -433,7 +433,7 @@ class ContinuousOmniScanner:
             "interval_seconds": self._interval_seconds,
             "window_seconds": self._window_seconds,
             "min_rms": self._min_rms,
-            "min_new_audio_seconds": self._read_policy.minimum_new_audio_seconds,
+            "shortest_clip_seconds": self._read_policy.shortest_clip_seconds,
             "clearest_channel_gate_enabled": self._clearest_channel_gate_enabled,
             "noise_floor_relative_gate_enabled": self._noise_floor_gate is not None,
             "noise_floor_relative_db": (

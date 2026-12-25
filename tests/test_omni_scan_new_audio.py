@@ -401,6 +401,6 @@ async def test_a_scanner_restart_does_not_reread_a_stopped_stream(tmp_path, monk
 
 
 @pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
-def test_the_minimum_of_new_audio_must_be_a_usable_number(value: float) -> None:
-    with pytest.raises(ValueError, match="OMNI_SCAN_MIN_NEW_AUDIO"):
+def test_the_shortest_clip_must_be_a_usable_number(value: float) -> None:
+    with pytest.raises(ValueError, match="OMNI_SCAN_SHORTEST_CLIP"):
         Settings(omni_scan_shortest_clip_seconds=value)
