@@ -750,15 +750,40 @@ fixes that were the same with the setting off. 595 direct calls went from a posi
 | E8 | two birds: p90 | 1.00 [0.77, 1.13] | 1.10 |
 
 Everything else holds, point 3 included. The error of a call that ends as a bearing is that of its placeholder position,
-which flatters it. Scored at the cap instead (`--bearings-at-cap`), these site-error medians fail too:
+which flatters it. With `--bearings-at-cap` such a call counts as lost, at the 2 km cap, and more slices fail. All of them,
+on over off. A slice fails when the upper end of an interval passes 1.10, "all" when it does not improve:
 
-| path | slice | median ratio |
-|---|---|---|
-| direct | 3 tetras over 12 m | 1.43 [1.19, 1.83] |
-| direct | 5 points over 30 m | 1.44 [1.00, 2.16] |
-| direct | mixed clocks | 1.03 [0.81, 1.39] |
-| direct | whistle / speech / owl | 0.96 [0.74, 1.36] / 0.90 [0.67, 1.20] / 0.87 [0.63, 1.13] |
-| sidecar | 3 tetras over 12 m, p90 | 1.98 [1.00, 2.39] |
+| set | path | slice | median ratio | p90 ratio |
+|---|---|---|---|---|
+| site errors | both | all | holds | 1.00 [1.00, 1.00] |
+| site errors | direct | 3 tetras over 12 m | **1.43** [1.19, 1.83] | holds |
+| site errors | direct | 5 points over 30 m | **1.44** [1.00, 2.16] | holds |
+| site errors | direct | mixed clocks | 1.03 [0.81, 1.39] | holds |
+| site errors | direct | whistle / speech / owl | 0.96 [0.74, 1.36] / 0.90 [0.67, 1.20] / 0.87 [0.63, 1.13] | holds |
+| site errors | sidecar | 3 tetras over 12 m | holds | **1.98** [1.00, 2.39] |
+| exact site | both | all | holds | 1.00 [1.00, 1.00] |
+| exact site | direct | 3 tetras over 12 m | 1.02 [0.66, 1.57] | 1.07 [1.00, 1.39] |
+| exact site | direct | speech | 0.83 [0.54, 1.24] | holds |
+| exact site | sidecar | 3 tetras over 12 m | holds | **3.07** [1.02, 3.27] (651 m → the cap) |
+| mixed clocks, 5 points over 30 m | direct | all | holds | 1.10 [1.00, 1.69] |
+| mixed clocks, 5 points over 30 m | direct | caw | 0.87 [0.33, 1.20] | 1.05 [1.00, 1.91] |
+| mixed clocks, 5 points over 30 m | direct | chip | holds | 1.02 [0.65, 2.16] |
+| mixed clocks, 5 points over 30 m | direct | impulse | 0.90 [0.62, 1.13] | 1.07 [0.73, 2.34] |
+| mixed clocks, 5 points over 30 m | direct | owl | 0.54 [0.35, 1.37] | 1.00 [1.00, 1.89] |
+| mixed clocks, 5 points over 30 m | direct | song | holds | **2.18** [1.00, 4.05] (917 m → the cap) |
+| mixed clocks, 5 points over 30 m | direct | speech | 0.88 [0.39, 1.87] | 1.00 [1.00, 3.27] |
+| mixed clocks, 5 points over 30 m | direct | whistle | 0.79 [0.41, 1.46] | 1.00 [1.00, 1.81] |
+| mixed clocks, 5 points over 30 m | sidecar | all | holds | 1.00 [1.00, 1.00] |
+| mixed clocks, 5 points over 30 m | sidecar | caw | holds | 1.00 [1.00, 1.83] |
+| mixed clocks, 5 points over 30 m | sidecar | chip | holds | 1.00 [0.47, 1.13] |
+| mixed clocks, 5 points over 30 m | sidecar | impulse | holds | 0.85 [0.29, 1.20] |
+| mixed clocks, 5 points over 30 m | sidecar | owl | 0.45 [0.22, 1.26] | 1.00 [1.00, 1.87] |
+| mixed clocks, 5 points over 30 m | sidecar | song | holds | 1.00 [0.77, 2.53] |
+| mixed clocks, 5 points over 30 m | sidecar | speech | holds | 1.00 [0.55, 2.33] |
+| mixed clocks, 5 points over 30 m | sidecar | whistle | 0.63 [0.31, 1.17] | 1.00 [1.00, 1.85] |
+
+Bold: more than 10 % worse as measured. The others fail because the interval allows it, mostly for want of scenes: the
+mixed-clock set has about 100 per source type.
 
 An earlier round judged the rule by the error ratio (geometric mean) instead of the p90. That was chosen after seeing the
 results, so it does not count.
@@ -767,6 +792,10 @@ results, so it does not count.
 
 - **Two of five nodes hearing an echo** (1 km): median 67 → 77 m, p90 480 → 477 m. Seven of the ten pairs are then wrong, and
   no fit can tell which three are right. With one such node it is 52 → 31 m, with two of six 35 → 30 m.
+- **A position that becomes a bearing is a poor one.** Its median azimuth error is 40-75°, often no better than what plain
+  least squares points at for the same calls. It says honestly that there is no range; it does not say where to look.
+- **A wrong speed of sound** far beyond the stated 1 %: with 5 % error, 5 points over 300 m, p90 goes 65 → 96 m and 12 % of
+  the fixes are lost, because good pairs then look wrong. Stating 2.5 % avoids it (65 → 65 m, none lost).
 - **Regions.** The region keeps the residuals of all pairs, but only the kept ones count as information. Three tetras over
   12 m on the sidecar path still lose coverage: 0.644 → 0.584 [-0.09, -0.03]; so do 5 points over 30 m (0.523 → 0.463).
 - **Lost positions.** The mixed-clock cell keeps fewer positions (653 → 577 direct, 640 → 590 sidecar), and there the p90 with

@@ -130,12 +130,17 @@ fn plane_mirror_term_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matr
     )
 }
 
-/// Sum of the enabled terms (m^2), or `None` when none applies.
-pub fn cartesian_supplementary_covariance_m2(inputs: &CartesianFinalizationInputs<'_>) -> Option<Matrix3<f64>> {
+/// Sum of the enabled terms (m^2), or `None` when none applies. The clock term subtracts
+/// the pair clock variance the base covariance holds, so alone it is indefinite: disable
+/// it where the base is not the pairs' own covariance.
+pub fn cartesian_supplementary_covariance_m2(
+    inputs: &CartesianFinalizationInputs<'_>,
+    clock_correlation_enabled: bool,
+) -> Option<Matrix3<f64>> {
     if inputs.informative_request.measurements.is_empty() {
         return None;
     }
-    let clock_term = clock_correlation_term_m2(inputs);
+    let clock_term = if clock_correlation_enabled { clock_correlation_term_m2(inputs) } else { None };
     let mirror_term = if inputs.informative_request.plane_mirror_covariance_enabled { plane_mirror_term_m2(inputs) } else { None };
     match (clock_term, mirror_term) {
         (None, None) => None,
