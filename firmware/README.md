@@ -208,7 +208,7 @@ ESP32-S3, ESP32-C5) against a fake network, one case per failure type. It pins t
 | Publish failure | What happens to the batch |
 |---|---|
 | Nothing was sent (Wi-Fi down, DNS, connection refused or unanswered, C5 bridge busy) | Kept, retried with a pause of up to 200 ms, discarded once older than `kHeldBatchMaxAgeMs` |
-| May have been received (timeout, reset, malformed reply) | One retry, then discarded. The server ignores the copy it already has: it compares sequence and sample range, which never change on a retry |
+| May have been received (timeout, reset, malformed reply) | One retry, then discarded. The retry keeps its sequence and sample range, and the Python server uses them to ignore a copy it already has. The Rust ingest sidecar has no such check: it processes the copy again |
 | Rejected by the server, encoding error, out of memory | One retry, then discarded |
 
 Audio captured meanwhile goes to the queue, which drops its oldest packet when full.

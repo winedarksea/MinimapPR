@@ -361,8 +361,11 @@ static constexpr uint32_t kAudioRingFrames = kAudioRingFramesAuto;
 #endif
 #ifdef MMPR_NODECFG_AUDIO_QUEUE_SLOTS
 static constexpr size_t kAudioQueueSlots = MMPR_NODECFG_AUDIO_QUEUE_SLOTS;
+// The override is the whole count, so it gets no allowance above the RAM ceiling.
+static constexpr size_t kAudioQueueSlotsAboveCeiling = 0;
 #else
 static constexpr size_t kAudioQueueSlots = kAudioQueueSlotsAuto + kExtraAudioQueueSlots;
+static constexpr size_t kAudioQueueSlotsAboveCeiling = kExtraAudioQueueSlots;
 #endif
 #ifdef MMPR_NODECFG_PUBLISH_BATCH_FRAMES
 static constexpr size_t kPublishBatchFrames = MMPR_NODECFG_PUBLISH_BATCH_FRAMES;
@@ -759,7 +762,7 @@ static_assert(
           (kPublishBatchFrames < static_cast<size_t>(kAudioQueueSlots)
                ? kPublishBatchFrames
                : static_cast<size_t>(kAudioQueueSlots)))) <=
-        kAudioBufferRamCeiling + (kExtraAudioQueueSlots * kDerivPacketSlotBytes),
+        kAudioBufferRamCeiling + (kAudioQueueSlotsAboveCeiling * kDerivPacketSlotBytes),
     "audio ring + queue + active batch budget exceeds kAudioBufferRamCeiling");
 
 }  // namespace nodecfg
