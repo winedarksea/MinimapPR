@@ -146,7 +146,7 @@ from minimappr.core.localization_uncertainty import (
 from minimappr.core.node_registry import BAKED_HEADING_NOT_REPORTED, NodeRegistry
 from minimappr.core.pair_timing_uncertainty import ClockUncertaintyPolicy
 from minimappr.core.reported_position_fix import ReportedPositionFixPolicy
-from minimappr.core.pipeline_realtime import PipelineRealtimeTracker
+from minimappr.core.pipeline_realtime import DetectionDelaySource, PipelineRealtimeTracker
 from minimappr.core.bearing_cone_radial_envelope import covariance_with_radial_std_at_least
 from minimappr.core.range_projection import (
     LEGACY_PRIOR_PROJECTED,
@@ -1268,6 +1268,7 @@ class FusionNode:
         )
         if detection_product is None:
             return
+        detection_product.delay_source = DetectionDelaySource.OMNI_SCAN
         await self._process_rules_and_delivery(detection_product)
 
     async def _ingest_request(
@@ -3484,7 +3485,9 @@ class FusionNode:
         await self.live_callback(payload)
         self._metrics.detections_emitted += 1
         self._metrics.last_detection_emission_ns = time.time_ns()
-        self._realtime_tracker.record_completed(event_time_ns=product.event_time_ns)
+        self._realtime_tracker.record_completed(
+            event_time_ns=product.event_time_ns, source=product.delay_source
+        )
 
         # --- Field Mode W3-entity --- each rule fires once per entity (grace-aware).
         if self.entity_reporting is not None and self.entity_reporting.applies_to(detection.label_category):
