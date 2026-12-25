@@ -36,6 +36,8 @@ class AudioOutageRow:
     # None: unknown, because the stream restarted or its return was not seen.
     lost_seconds: float | None
     lost_frames: int | None
+    # Not the difference of the server times: the wall clock may have been set meanwhile.
+    silent_seconds: float | None
     node_restarted: bool
     # The server stopping began it: the node was still being heard until then.
     server_was_stopped: bool
@@ -44,8 +46,8 @@ class AudioOutageRow:
     # Above 0 after a server was killed: audio may have arrived for this much longer
     # than was saved, so ``lost_seconds`` may be too high by as much.
     start_uncertain_seconds: float
-    # The wall clock changed while no server ran: both times are as read, but the
-    # time between them is not how long the outage lasted.
+    # The host restarted meanwhile and nothing confirms its wall clock: both times are
+    # as read, but how long the outage lasted is not known.
     times_uncertain: bool
     # None: this process was not watching for the whole gap.
     server_longest_stall_seconds: float | None
@@ -59,12 +61,7 @@ class AudioOutageRow:
 class AudioStreamRow:
     node_id: str
     last_audio_ns: int
-    capture_end_ns: int
-    position: dict[str, Any]
-    node_state: dict[str, Any] | None
-    # Set while the stream has been silent since before a server stop.
-    server_stopped_ns: int | None
-    start_uncertain_seconds: float
+    state: dict[str, Any]
     # When the node's own row was last refreshed. Read only.
     node_last_seen_ns: int = 0
 
@@ -73,6 +70,8 @@ class AudioStreamRow:
 class AudioServerRun:
     alive_ns: int
     stopped_cleanly: bool
+    # Which boot of the host its clock readings belong to.
+    host_boot_id: str | None
 
 
 @dataclass(slots=True)
@@ -117,6 +116,7 @@ async def ensure_audio_outage_tables(db: Any) -> None:
             capture_end_ns INTEGER,
             lost_seconds REAL,
             lost_frames INTEGER,
+            silent_seconds REAL,
             node_restarted INTEGER NOT NULL,
             server_was_stopped INTEGER NOT NULL,
             server_stopped_ns INTEGER,
@@ -155,11 +155,7 @@ async def ensure_audio_outage_tables(db: Any) -> None:
         CREATE TABLE IF NOT EXISTS audio_streams (
             node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
             last_audio_ns INTEGER NOT NULL,
-            capture_end_ns INTEGER NOT NULL,
-            position TEXT NOT NULL,
-            node_state TEXT,
-            server_stopped_ns INTEGER,
-            start_uncertain_seconds REAL NOT NULL
+            state TEXT NOT NULL
         )
         """
     )
@@ -169,7 +165,8 @@ async def ensure_audio_outage_tables(db: Any) -> None:
         CREATE TABLE IF NOT EXISTS audio_server_run (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             alive_ns INTEGER NOT NULL,
-            stopped_cleanly INTEGER NOT NULL
+            stopped_cleanly INTEGER NOT NULL,
+            host_boot_id TEXT
         )
         """
     )
@@ -222,8 +219,7 @@ class AudioOutageStoreMixin:
         streams: list[AudioStreamRow],
         *,
         ended_node_ids: list[str],
-        server_alive_ns: int,
-        stopped_cleanly: bool,
+        server: AudioServerRun,
     ) -> None:
         """All or nothing: the streams are as recent as the sign of life."""
         db = self._require_db()
@@ -231,30 +227,21 @@ class AudioOutageStoreMixin:
             await db.executemany("DELETE FROM audio_streams WHERE node_id = ?", [(node_id,) for node_id in ended_node_ids])
             # A node deleted meanwhile is skipped, not an error that fails the others.
             await db.executemany(
-                "INSERT OR REPLACE INTO audio_streams (node_id, last_audio_ns, capture_end_ns, position, node_state, "
-                "server_stopped_ns, start_uncertain_seconds) "
-                "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)",
-                [
-                    (
-                        stream.node_id,
-                        stream.last_audio_ns,
-                        stream.capture_end_ns,
-                        json.dumps(stream.position),
-                        None if stream.node_state is None else json.dumps(stream.node_state),
-                        stream.server_stopped_ns,
-                        stream.start_uncertain_seconds,
-                    )
-                    for stream in streams
-                ],
+                "INSERT OR REPLACE INTO audio_streams (node_id, last_audio_ns, state) "
+                "SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?1)",
+                [(stream.node_id, stream.last_audio_ns, json.dumps(stream.state)) for stream in streams],
             )
             await db.execute(
-                "INSERT OR REPLACE INTO audio_server_run (id, alive_ns, stopped_cleanly) VALUES (1, ?, ?)",
-                (server_alive_ns, stopped_cleanly),
+                "INSERT OR REPLACE INTO audio_server_run (id, alive_ns, stopped_cleanly, host_boot_id) "
+                "VALUES (1, ?, ?, ?)",
+                (server.alive_ns, server.stopped_cleanly, server.host_boot_id),
             )
 
     async def last_audio_server_run(self) -> AudioServerRun | None:
         rows = list(await self._require_db().execute_fetchall("SELECT * FROM audio_server_run"))
-        return AudioServerRun(rows[0]["alive_ns"], bool(rows[0]["stopped_cleanly"])) if rows else None
+        if not rows:
+            return None
+        return AudioServerRun(rows[0]["alive_ns"], bool(rows[0]["stopped_cleanly"]), rows[0]["host_boot_id"])
 
     async def list_audio_streams(self) -> list[AudioStreamRow]:
         rows = await self._require_db().execute_fetchall(
@@ -264,11 +251,7 @@ class AudioOutageStoreMixin:
             AudioStreamRow(
                 node_id=row["node_id"],
                 last_audio_ns=row["last_audio_ns"],
-                capture_end_ns=row["capture_end_ns"],
-                position=json.loads(row["position"]),
-                node_state=json.loads(row["node_state"]) if row["node_state"] else None,
-                server_stopped_ns=row["server_stopped_ns"],
-                start_uncertain_seconds=row["start_uncertain_seconds"],
+                state=json.loads(row["state"]),
                 node_last_seen_ns=row["last_seen_ns"],
             )
             for row in rows

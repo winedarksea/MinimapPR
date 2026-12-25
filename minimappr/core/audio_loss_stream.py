@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from minimappr.core.audio_loss_events import (
@@ -22,11 +22,16 @@ WRAP_MODULI: dict[PositionSource, tuple[int, ...]] = {
 
 
 @dataclass(slots=True)
-class ReportedSilence:
-    outage_id: str
-    resumed_monotonic_seconds: float | None = None
-    # The silence itself, once it ended.
-    silence: LossWindow | None = None
+class UploadPause:
+    """Uploads stopped for a while."""
+
+    window: LossWindow
+    # The newest position when it began. A gap from here on shows as soon as it is over.
+    position: int
+    # The outage already reported while it lasted.
+    outage_id: str | None = None
+    # The host was restarted: how long this lasted comes from a wall clock that may be wrong.
+    length_unproven: bool = False
 
 
 @dataclass(slots=True)
@@ -38,6 +43,7 @@ class MissingAudio:
     missing_frames: int | None
     units_per_second: float
     reported_as_ongoing: bool
+    server_was_stopped: bool
 
     def fill(self, start: int, end: int) -> None:
         remaining: list[tuple[int, int]] = []
@@ -77,28 +83,56 @@ class NodeStream:
     capture_end_ns: int
     diagnostics: dict[str, Any] | None
     previous_boot: tuple[str, int | None] | None = None
-    # The last break in uploads, and the position live audio had when it ended.
-    # A node sends what it still holds first, however long that takes, so until
-    # the stream reaches that position any gap belongs to this break. Infinite
-    # after a server restart: only the wall clock says how long that took, and it
-    # may have been changed. There the lag below shows when the backlog is through.
-    pause: LossWindow | None = None
-    pause_start_position: int = 0
-    pause_end_position: float = 0.0
-    # Since a server restart: the least that arrivals trailed the positions (offset
-    # unknown), since when, and what it would be had the break lasted as long as
-    # the wall clock says.
-    least_lag_seconds: float = math.inf
-    least_lag_since_seconds: float = 0.0
-    wall_clock_lag_seconds: float | None = None
+    # Pauses whose part of the stream has not all been passed yet, oldest first.
+    pauses: list[UploadPause] = field(default_factory=list)
+    # The most that positions were ahead of the clock, both in seconds, in this period
+    # and the one before: how live audio arrives. Renewed, as a node's clock drifts.
+    live_lead_seconds: float = 0.0
+    previous_live_lead_seconds: float = 0.0
+    live_lead_until_seconds: float = 0.0
     # Since when only positions far behind the newest have arrived.
     far_behind_since_seconds: float | None = None
-    gaps: list[MissingAudio] | None = None
-    reported_silence: ReportedSilence | None = None
+    gaps: list[MissingAudio] = field(default_factory=list)
+    # The outage reported for the silence going on now.
+    silence_outage_id: str | None = None
     # For a stream carried over from an earlier process, until its next audio.
     server_stopped_ns: int | None = None
     start_uncertain_seconds: float = 0.0
-    times_uncertain: bool = False
+    host_restarted: bool = False
+
+    def measure_live_lead_anew(self, position: int, now: float) -> None:
+        self.live_lead_seconds = self.previous_live_lead_seconds = position / self.units_per_second - now
+
+    def note_live_lead(self, position: int, now: float, *, period_seconds: float) -> None:
+        lead_seconds = position / self.units_per_second - now
+        if now >= self.live_lead_until_seconds:
+            self.live_lead_until_seconds = now + period_seconds
+            self.previous_live_lead_seconds, self.live_lead_seconds = self.live_lead_seconds, lead_seconds
+        elif lead_seconds > self.live_lead_seconds:
+            self.live_lead_seconds = lead_seconds
+
+    def correct_clock_at(self, pause: UploadPause, position: int, now: float) -> None:
+        """The clock was wrong since ``pause``; all known is that ``position`` is not
+        ahead of live audio. What came before keeps its place in the stream."""
+        earlier_lead_seconds = max(self.live_lead_seconds, self.previous_live_lead_seconds)
+        self.measure_live_lead_anew(position, now)
+        moved_seconds = self.live_lead_seconds - earlier_lead_seconds
+        for earlier in self.pauses:
+            earlier.window.monotonic_start_seconds -= moved_seconds
+            if earlier is pause:
+                return
+            earlier.window.monotonic_end_seconds -= moved_seconds
+
+    def captured_during(self, pause: UploadPause) -> tuple[float, float]:
+        """The part of the node's stream, from and to which position.
+
+        The position of live audio advances with time, so this is known however late,
+        slowly or unevenly the node sends what it held.
+        """
+        lead_seconds = max(self.live_lead_seconds, self.previous_live_lead_seconds)
+        start = (pause.window.monotonic_start_seconds + lead_seconds) * self.units_per_second
+        end = (pause.window.monotonic_end_seconds + lead_seconds) * self.units_per_second
+        return start, end
 
 
 def frame_position(frame: ObservedFrame) -> tuple[PositionSource, int, int, float]:
@@ -125,7 +159,7 @@ def is_same_boot(session: str, boot_id: int | None, other_session: str, other_bo
 def new_stream(
     frame: ObservedFrame, source: PositionSource, end: int, units_per_second: float, boot_id: int | None, now: float
 ) -> NodeStream:
-    return NodeStream(
+    stream = NodeStream(
         source=source,
         next_position=end,
         units_per_second=units_per_second,
@@ -139,6 +173,8 @@ def new_stream(
         capture_end_ns=frame.capture_end_ns,
         diagnostics=frame.timing_diagnostics,
     )
+    stream.measure_live_lead_anew(end, now)
+    return stream
 
 
 def window_since_last_arrival(stream: NodeStream) -> LossWindow:
@@ -149,7 +185,7 @@ def window_since_last_arrival(stream: NodeStream) -> LossWindow:
         before_diagnostics=stream.diagnostics,
         server_stopped_ns=stream.server_stopped_ns,
         start_uncertain_seconds=stream.start_uncertain_seconds,
-        times_uncertain=stream.times_uncertain,
+        times_uncertain=stream.host_restarted,
     )
 
 
@@ -167,3 +203,79 @@ def missing_frame_count(stream: NodeStream, frame: ObservedFrame, start: int) ->
     if frame.sequence is None or stream.last_sequence is None or frame.sequence <= stream.last_sequence:
         return None
     return frame.sequence - stream.last_sequence - 1
+
+
+def joined_window(windows: list[LossWindow]) -> LossWindow:
+    """From where the first begins to where the last ends."""
+    first, last = windows[0], windows[-1]
+    return replace(
+        first,
+        server_end_ns=last.server_end_ns,
+        monotonic_end_seconds=last.monotonic_end_seconds,
+        capture_end_ns=last.capture_end_ns,
+        after_diagnostics=last.after_diagnostics,
+        server_stopped_ns=next((w.server_stopped_ns for w in windows if w.server_stopped_ns is not None), None),
+        times_uncertain=any(window.times_uncertain for window in windows),
+    )
+
+
+# What a later process needs to carry on with a stream, as JSON values.
+_SAVED_FIELDS = (
+    "next_position",
+    "units_per_second",
+    "wrap_modulus",
+    "last_sequence",
+    "boot_session",
+    "boot_id",
+    "started_monotonic_seconds",
+    "last_arrival_ns",
+    "last_arrival_monotonic_seconds",
+    "capture_end_ns",
+    "live_lead_seconds",
+    "previous_live_lead_seconds",
+    "live_lead_until_seconds",
+    "server_stopped_ns",
+    "start_uncertain_seconds",
+    "host_restarted",
+)
+
+
+def saved_stream(stream: NodeStream, summarize: Callable[[dict[str, Any] | None], Any]) -> dict[str, Any]:
+    """``summarize`` reduces the node's diagnostics to what the records keep."""
+    pauses = [asdict(replace(pause, window=_summarized(pause.window, summarize))) for pause in stream.pauses]
+    return {
+        **{name: getattr(stream, name) for name in _SAVED_FIELDS},
+        "source": stream.source.value,
+        "diagnostics": summarize(stream.diagnostics),
+        "pauses": pauses,
+    }
+
+
+def restored_stream(saved: dict[str, Any], *, clock_offset_seconds: float) -> NodeStream:
+    """``clock_offset_seconds`` turns the saved process's clock readings into this one's."""
+    stream = NodeStream(
+        **{
+            **saved,
+            "source": PositionSource(saved["source"]),
+            "pauses": [
+                UploadPause(**{**pause, "window": LossWindow(**pause["window"])}) for pause in saved["pauses"]
+            ],
+        }
+    )
+    stream.started_monotonic_seconds += clock_offset_seconds
+    stream.last_arrival_monotonic_seconds += clock_offset_seconds
+    stream.live_lead_seconds -= clock_offset_seconds
+    stream.previous_live_lead_seconds -= clock_offset_seconds
+    stream.live_lead_until_seconds += clock_offset_seconds
+    for pause in stream.pauses:
+        pause.window.monotonic_start_seconds += clock_offset_seconds
+        pause.window.monotonic_end_seconds += clock_offset_seconds
+    return stream
+
+
+def _summarized(window: LossWindow, summarize: Callable[[dict[str, Any] | None], Any]) -> LossWindow:
+    return replace(
+        window,
+        before_diagnostics=summarize(window.before_diagnostics),
+        after_diagnostics=summarize(window.after_diagnostics),
+    )

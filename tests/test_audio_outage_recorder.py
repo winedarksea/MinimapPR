@@ -62,9 +62,16 @@ async def _save_node(storage: Storage, node_id: str, *, last_seen_ns: int) -> No
     )
 
 
-def _recorder(storage, clock: ManualClock, **config) -> AudioOutageRecorder:
+def _recorder(
+    storage, clock: ManualClock, *, host_restarted: bool = False, knows_boot: bool = True, **config
+) -> AudioOutageRecorder:
+    booted_seconds = 950.0 if host_restarted else 0.0
     return AudioOutageRecorder(
-        storage, AudioOutageRecorderConfig(**config), monotonic_seconds=clock.monotonic, wall_clock_ns=clock.wall_ns
+        storage,
+        AudioOutageRecorderConfig(**config),
+        monotonic_seconds=lambda: clock.seconds - booted_seconds,
+        wall_clock_ns=clock.wall_ns,
+        boot_id=lambda: f"booted-at-{booted_seconds}" if knows_boot else None,
     )
 
 
@@ -446,9 +453,12 @@ def _step_server_clock(clock: ManualClock, node: SimulatedNode, seconds: int) ->
     node.clock_error_ns -= seconds * NANOSECONDS_PER_SECOND
 
 
+@pytest.mark.parametrize("host_restarted", [False, True])
 @pytest.mark.parametrize("held_seconds", [0.0, 3.0])
 @pytest.mark.parametrize("step_seconds", [0, 3_600, -3_600, 40 * 86_400])
-async def test_a_clock_step_over_a_restart_distorts_no_record(open_storage, step_seconds, held_seconds) -> None:
+async def test_a_clock_step_over_a_restart_distorts_no_record(
+    open_storage, step_seconds, held_seconds, host_restarted
+) -> None:
     clock = ManualClock()
     storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
     first, node = _recorder(storage, clock), SimulatedNode(clock)
@@ -459,7 +469,7 @@ async def test_a_clock_step_over_a_restart_distorts_no_record(open_storage, step
     held = node.capture_seconds(held_seconds)
     node.capture_seconds(40.0)
     _step_server_clock(clock, node, step_seconds)
-    second = _recorder(storage, clock)
+    second = _recorder(storage, clock, host_restarted=host_restarted)
     second.set_event_loop_stall_monitor(EventLoopStallMonitor(monotonic_seconds=clock.monotonic))
     await second.start()
     for frame in held:
@@ -470,20 +480,26 @@ async def test_a_clock_step_over_a_restart_distorts_no_record(open_storage, step
     await _run_on(node, second, seconds=75)
 
     link, restart = sorted(await _outages(storage), key=lambda row: row.lost_seconds)
-    assert restart.server_was_stopped and restart.times_uncertain is (step_seconds != 0)
+    # Within one boot of the host nothing depends on the wall clock.
+    assert restart.server_was_stopped and restart.times_uncertain is (host_restarted and step_seconds != 0)
+    if restart.times_uncertain:
+        assert restart.silent_seconds is None
+    else:
+        assert restart.silent_seconds == pytest.approx(40.1 + held_seconds, abs=5.1)
     assert restart.server_longest_stall_seconds is None
     assert 40.0 <= restart.lost_seconds <= 45.1
     assert 0 <= last_heard_ns - restart.server_start_ns <= 5.1 * NANOSECONDS_PER_SECOND
     assert link.lost_seconds == pytest.approx(5.0)
     assert not link.server_was_stopped and not link.times_uncertain
-    assert (link.server_end_ns - link.server_start_ns) / NANOSECONDS_PER_SECOND == pytest.approx(5.1)
+    assert link.silent_seconds == pytest.approx(5.1)
     daily = await _daily(storage)
     assert len(daily) == (2 if step_seconds > 86_400 else 1)
     assert sum(totals.lost_seconds for _, _, totals in daily) == pytest.approx(restart.lost_seconds + 5.0)
     await second.stop(5.0)
 
 
-async def test_nothing_lost_over_a_restart_with_a_clock_step_leaves_no_trace(open_storage) -> None:
+@pytest.mark.parametrize("host_restarted", [False, True])
+async def test_nothing_lost_over_a_restart_with_a_clock_step_leaves_no_trace(open_storage, host_restarted) -> None:
     clock = ManualClock()
     storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
     first, node = _recorder(storage, clock), SimulatedNode(clock)
@@ -492,7 +508,7 @@ async def test_nothing_lost_over_a_restart_with_a_clock_step_leaves_no_trace(ope
     await first.stop(5.0)
     held = node.capture_seconds(5.0)
     _step_server_clock(clock, node, 3_600)
-    second = _recorder(storage, clock)
+    second = _recorder(storage, clock, host_restarted=host_restarted)
     await second.start()
     for frame in held:
         frame.received_ns = clock.wall_ns()
@@ -506,7 +522,10 @@ async def test_nothing_lost_over_a_restart_with_a_clock_step_leaves_no_trace(ope
     await second.stop(5.0)
 
 
-async def test_a_node_reboot_over_a_restart_is_recorded_even_if_the_clock_went_back(open_storage) -> None:
+@pytest.mark.parametrize("host_restarted", [False, True])
+async def test_a_node_reboot_over_a_restart_is_recorded_even_if_the_clock_went_back(
+    open_storage, host_restarted
+) -> None:
     clock = ManualClock()
     storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
     first, node = _recorder(storage, clock), SimulatedNode(clock)
@@ -516,11 +535,12 @@ async def test_a_node_reboot_over_a_restart_is_recorded_even_if_the_clock_went_b
     clock.seconds += 40.0
     _step_server_clock(clock, node, -3_600)
     node.reboot(boot_session="boot-2", boot_id=78)
-    second = _recorder(storage, clock)
+    second = _recorder(storage, clock, host_restarted=host_restarted)
     await second.start()
     await _run_on(node, second)
     (outage,) = await _outages(storage)
-    assert outage.node_restarted and outage.server_was_stopped and outage.times_uncertain
+    assert outage.node_restarted and outage.server_was_stopped and outage.times_uncertain is host_restarted
+    assert outage.silent_seconds == (None if host_restarted else pytest.approx(40.1))
     assert outage.lost_seconds is None
     await second.stop(5.0)
 
@@ -625,4 +645,104 @@ async def test_a_backlog_that_trickles_in_after_a_restart_is_not_live_audio(open
     (outage,) = await _outages(storage)
     assert outage.lost_seconds == pytest.approx(20.0 + 16.0)
     assert outage.server_was_stopped and not outage.times_uncertain
+    await second.stop(5.0)
+
+
+@pytest.mark.parametrize("uploads_per_frame", [1.2, 1.5, 3.0])
+@pytest.mark.parametrize("stall_seconds", [0.0, 2.5])
+async def test_a_loss_behind_a_slow_backlog_belongs_to_the_restart(
+    open_storage, uploads_per_frame, stall_seconds
+) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=18)
+    await first.stop(5.0)
+    # The node keeps the oldest 12 s, and drops live audio until there is room again.
+    held = node.capture_seconds(12.0)
+    node.capture_seconds(30.0)
+    second = _recorder(storage, clock)
+    await second.start()
+    credit = 0.0
+    lost_frames = 300
+    while held:
+        node.capture()
+        lost_frames += 1
+        credit += uploads_per_frame
+        if len(held) == 90:
+            lost_frames += len(node.capture_seconds(stall_seconds))
+        while held and credit >= 1.0:
+            credit -= 1.0
+            frame = held.pop(0)
+            frame.received_ns = clock.wall_ns()
+            second.observe(frame)
+    await _run_on(node, second)
+
+    (outage,) = await _outages(storage)
+    assert outage.lost_frames == lost_frames
+    assert outage.server_was_stopped and not outage.times_uncertain
+    if not stall_seconds:  # Which else may be part of it.
+        assert outage.silent_seconds == pytest.approx(42.1)
+    await second.stop(5.0)
+
+
+async def test_what_a_killed_server_did_not_save_says_nothing_about_the_clock(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=20)
+    await _kill(first)
+    held = node.capture_seconds(3.0)
+    node.capture_seconds(40.0)
+    second = _recorder(storage, clock, host_restarted=True)
+    await second.start()
+    for frame in held:
+        frame.received_ns = clock.wall_ns()
+        second.observe(frame)
+    await _run_on(node, second)
+    unsaved, restart = sorted(await _outages(storage), key=lambda row: row.lost_seconds)
+    assert 2.0 < unsaved.lost_seconds < 5.1
+    assert restart.lost_seconds == pytest.approx(40.0)
+    assert unsaved.server_was_stopped and restart.server_was_stopped and not restart.times_uncertain
+    await second.stop(5.0)
+
+
+async def test_a_wrong_clock_after_a_host_restart_does_not_touch_the_outage_before(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first)
+    node.capture_seconds(4.0)
+    node.stream(first.observe, 3.0)
+    stopped_ns = clock.wall_ns()
+    await first.stop(5.0)
+    node.capture_seconds(28.0)
+    _step_server_clock(clock, node, -30)
+    second = _recorder(storage, clock, host_restarted=True)
+    await second.start()
+    await _run_on(node, second)
+    link, restart = sorted(await _outages(storage), key=lambda row: row.lost_seconds)
+    assert (link.server_was_stopped, link.silent_seconds) == (False, pytest.approx(4.1))
+    assert restart.server_was_stopped and restart.times_uncertain
+    assert restart.server_start_ns == stopped_ns
+    await second.stop(5.0)
+
+
+async def test_without_a_boot_id_the_wall_clock_needs_confirming(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock, knows_boot=False), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first)
+    await first.stop(5.0)
+    node.capture_seconds(40.0)
+    _step_server_clock(clock, node, 3_600)
+    second = _recorder(storage, clock, host_restarted=True, knows_boot=False)
+    await second.start()
+    await _run_on(node, second)
+    (outage,) = await _outages(storage)
+    assert outage.server_was_stopped and outage.times_uncertain
     await second.stop(5.0)

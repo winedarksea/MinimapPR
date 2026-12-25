@@ -17,11 +17,10 @@ microsecond.
 
 from __future__ import annotations
 
-import math
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from minimappr.core.audio_loss_events import (
     NANOSECONDS_PER_SECOND,
@@ -32,18 +31,17 @@ from minimappr.core.audio_loss_events import (
     OutageStarted,
     OutageWithdrawn,
     PositionSource,
-    SavedStream,
-    StreamPosition,
 )
 from minimappr.core.audio_loss_stream import (
     WRAP_MODULI,
     MissingAudio,
     NodeStream,
-    ReportedSilence,
+    UploadPause,
     boot_id_of,
     end_window,
     frame_position,
     is_same_boot,
+    joined_window,
     missing_frame_count,
     new_stream,
     window_since_last_arrival,
@@ -57,10 +55,10 @@ class AudioLossTrackerConfig:
     # Missing audio may still arrive this long after the gap shows. A node silent
     # for longer is reported as an ongoing outage.
     late_audio_window_seconds: float = 10.0
-    # Pause between uploads that marks a break in the connection.
-    arrival_pause_seconds: float = 0.5
-    # After a server restart, this long without gaining on live audio means live.
-    steady_uploads_seconds: float = 2.0
+    # Uploads this irregular, or this far behind, are normal.
+    jitter_seconds: float = 0.5
+    # A backlog takes less than this, so in this time a node was live at least once.
+    live_lead_period_seconds: float = 300.0
     # With only capture times to go by, how much more than the server waited can be
     # missing (what a node buffers). Anything above it is a clock step.
     clock_step_slack_seconds: float = 1.0
@@ -108,7 +106,9 @@ class AudioLossTracker:
             return
 
         self._note_arrival(stream, frame, now)
-        stream.units_per_second = units_per_second
+        if units_per_second != stream.units_per_second:
+            stream.units_per_second = units_per_second
+            stream.measure_live_lead_anew(stream.next_position, now)
         if stream.wrap_modulus is not None or start < stream.next_position:
             unwrapped_start = self._unwrap(stream, frame, start, now)
             end += unwrapped_start - start
@@ -129,69 +129,63 @@ class AudioLossTracker:
         stream.capture_end_ns = frame.capture_end_ns
         stream.diagnostics = frame.timing_diagnostics
         stream.far_behind_since_seconds = None
-        if stream.pause_end_position == math.inf:
-            self._note_lag_after_server_restart(stream, now)
+        stream.note_live_lead(end, now, period_seconds=self._config.live_lead_period_seconds)
+        if stream.pauses:
+            self._drop_passed_pauses(frame.node_id, stream, now)
 
     def _note_arrival(self, stream: NodeStream, frame: ObservedFrame, now: float) -> None:
         paused_seconds = now - stream.last_arrival_monotonic_seconds
-        # A server restart is a break however short the wall clock makes it look.
-        if paused_seconds >= self._config.arrival_pause_seconds or stream.server_stopped_ns is not None:
+        if paused_seconds >= self._config.jitter_seconds or stream.server_stopped_ns is not None:
             self._note_pause(stream, frame, now)
-        reported = stream.reported_silence
-        if reported is not None and reported.resumed_monotonic_seconds is None:
-            reported.resumed_monotonic_seconds = now
-            reported.silence = stream.pause
         stream.last_arrival_ns = frame.received_ns
         stream.last_arrival_monotonic_seconds = now
         stream.server_stopped_ns = None
         stream.start_uncertain_seconds = 0.0
-        stream.times_uncertain = False
+        stream.host_restarted = False
 
     def _note_pause(self, stream: NodeStream, frame: ObservedFrame, now: float) -> None:
-        # Uploads that stop again before the backlog is through are the same break.
-        # Less than one pause's worth of backlog is only jitter.
-        same_break = self._pause_behind_backlog(stream, jitter=self._jitter(stream)) is not None
-        if same_break:
-            if stream.far_behind_since_seconds is not None:
-                return  # Frames that move nothing forward say nothing about the backlog.
-            if now - stream.last_arrival_monotonic_seconds <= self._config.outage_min_seconds:
-                return  # Uploads in batches pause all the time; that must not add up.
-        else:
-            stream.pause = window_since_last_arrival(stream)
-            stream.pause_start_position = stream.next_position
-            stream.pause_end_position = 0.0 if stream.server_stopped_ns is None else math.inf
-            if stream.server_stopped_ns is not None:
-                stream.least_lag_seconds = math.inf
-                stream.wall_clock_lag_seconds = (
-                    stream.last_arrival_monotonic_seconds - stream.next_position / stream.units_per_second
-                )
-        end_window(stream.pause, frame, now)
-        if stream.pause_end_position != math.inf:
-            stream.pause_end_position = (
-                stream.pause_start_position + stream.pause.duration_seconds() * stream.units_per_second
+        window = window_since_last_arrival(stream)
+        end_window(window, frame, now)
+        stream.pauses.append(
+            UploadPause(
+                window,
+                position=stream.next_position,
+                outage_id=stream.silence_outage_id,
+                length_unproven=stream.host_restarted,
             )
+        )
+        stream.silence_outage_id = None
 
-    def _note_lag_after_server_restart(self, stream: NodeStream, now: float) -> None:
-        """A backlog is sent faster than live audio. Two frames some time apart that
-        arrived equally late show that it is through, whatever stalled in between."""
-        lag_seconds = now - stream.next_position / stream.units_per_second
-        jitter_seconds = self._config.arrival_pause_seconds
-        if lag_seconds < stream.least_lag_seconds - jitter_seconds:
-            stream.least_lag_seconds = lag_seconds
-            stream.least_lag_since_seconds = now
-        elif (
-            lag_seconds <= stream.least_lag_seconds + jitter_seconds
-            and now - stream.least_lag_since_seconds >= self._config.steady_uploads_seconds
-        ):
-            stream.pause_end_position = stream.next_position
+    def _can_lose_audio(self, window: LossWindow) -> bool:
+        """Shorter pauses are how a node uploads in batches."""
+        return window.server_stopped_ns is not None or window.duration_seconds() > self._config.outage_min_seconds
 
-    def _jitter(self, stream: NodeStream) -> float:
-        return self._config.arrival_pause_seconds * stream.units_per_second
+    def _drop_passed_pauses(self, node_id: str, stream: NodeStream, now: float) -> None:
+        """Kept a while even so: a node may turn out to have been further behind."""
+        while stream.pauses:
+            pause = stream.pauses[0]
+            if now - pause.window.monotonic_end_seconds < self._config.late_audio_window_seconds:
+                return
+            if stream.captured_during(pause)[1] > stream.next_position:
+                return
+            del stream.pauses[0]
+            self._withdraw(node_id, [pause])
 
-    @staticmethod
-    def _pause_behind_backlog(stream: NodeStream, *, jitter: float = 0.0) -> LossWindow | None:
-        """The last break, while the stream has not caught up with the moment it ended."""
-        return stream.pause if stream.next_position + jitter < stream.pause_end_position else None
+    def _withdraw(self, node_id: str, pauses: list[UploadPause]) -> None:
+        """What was reported while they lasted has lost nothing more."""
+        for pause in pauses:
+            if pause.outage_id is not None:
+                self._events.append(OutageWithdrawn(node_id, pause.outage_id))
+                pause.outage_id = None
+
+    def _take_outage_id(self, node_id: str, pauses: list[UploadPause]) -> str | None:
+        """The one of these pauses' reported outages that stands for them all."""
+        reported = [pause for pause in pauses if pause.outage_id is not None]
+        if not reported:
+            return None
+        outage_id, reported[0].outage_id = reported[0].outage_id, None
+        self._withdraw(node_id, reported[1:])
+        return outage_id
 
     def _unwrap(self, stream: NodeStream, frame: ObservedFrame, raw_start: int, now: float) -> int:
         """Position nearest the newest one, once the sender's counter has wrapped."""
@@ -212,42 +206,66 @@ class AudioLossTracker:
     def _could_be_lost(self, stream: NodeStream, frame: ObservedFrame, missing_seconds: float, now: float) -> bool:
         """No more audio can be missing than the time that passed, on either clock."""
         config = self._config
-        pause = self._pause_behind_backlog(stream)
-        waited = now - pause.monotonic_start_seconds if pause is not None else 0.0
+        waited = now - stream.pauses[0].window.monotonic_start_seconds if stream.pauses else 0.0
         if stream.source is PositionSource.CAPTURE_TIME:
             return missing_seconds <= waited + config.clock_step_slack_seconds
         captured = (frame.capture_start_ns - stream.capture_end_ns) / NANOSECONDS_PER_SECOND
         return missing_seconds <= max(waited, captured) + config.late_audio_window_seconds
 
     def _open_gap(self, stream: NodeStream, frame: ObservedFrame, start: int, now: float) -> None:
-        pause = self._pause_behind_backlog(stream)
-        if pause is not None:
-            window = replace(
-                pause,
-                capture_start_ns=stream.capture_end_ns,
-                capture_end_ns=frame.capture_start_ns,
-                after_diagnostics=frame.timing_diagnostics,
-            )
+        """The missing audio belongs to the pauses during which it was captured, or else
+        to the one it shows after: a full node drops older audio too, and a killed
+        server loses what it did not save."""
+        for pause in stream.pauses:
+            if pause.length_unproven:
+                self._check_length(stream, pause, start, now)
+        stream.note_live_lead(start, now, period_seconds=self._config.live_lead_period_seconds)
+        pauses = [pause for pause in stream.pauses if self._can_lose_audio(pause.window)]
+        causes = []
+        for pause in pauses:
+            captured_from, captured_to = stream.captured_during(pause)
+            if captured_from < start and captured_to > stream.next_position:
+                causes.append(pause)
+        if not causes:
+            causes = [pause for pause in pauses if pause.position == stream.next_position][-1:]
+        if causes:
+            window = joined_window([pause.window for pause in causes])
+            window.capture_start_ns = stream.capture_end_ns
+            window.capture_end_ns = frame.capture_start_ns
+            window.after_diagnostics = frame.timing_diagnostics
         else:
             # The node kept sending, so it lost this before sending.
             window = LossWindow(
                 frame.received_ns, now, stream.capture_end_ns, stream.diagnostics,
                 frame.received_ns, now, frame.capture_start_ns, frame.timing_diagnostics,
             )
-        reported, stream.reported_silence = stream.reported_silence, None
-        if stream.gaps is None:
-            stream.gaps = []
+        outage_id = self._take_outage_id(frame.node_id, causes)
         stream.gaps.append(
             MissingAudio(
-                outage_id=reported.outage_id if reported is not None else uuid.uuid4().hex,
+                outage_id=outage_id or uuid.uuid4().hex,
                 window=window,
                 opened_monotonic_seconds=now,
                 missing=[(stream.next_position, start)],
                 missing_frames=missing_frame_count(stream, frame, start),
                 units_per_second=stream.units_per_second,
-                reported_as_ongoing=reported is not None,
+                reported_as_ongoing=outage_id is not None,
+                server_was_stopped=bool(causes) and self._began_with_server_stop(causes[0].window),
             )
         )
+
+    def _check_length(self, stream: NodeStream, pause: UploadPause, gap_end: int, now: float) -> None:
+        """After a host restart the first long gap is that restart's: a node cannot hold
+        audio for that long. If it ends when the wall clock says, the clock was right."""
+        # What a killed server received but did not save makes a shorter gap.
+        long_seconds = self._config.outage_min_seconds + pause.window.start_uncertain_seconds
+        if (gap_end - stream.next_position) / stream.units_per_second <= long_seconds:
+            return
+        pause.length_unproven = False
+        _, captured_to = stream.captured_during(pause)
+        if abs(captured_to - gap_end) / stream.units_per_second <= self._config.outage_min_seconds:
+            pause.window.times_uncertain = False
+        else:
+            stream.correct_clock_at(pause, gap_end, now)
 
     def _place_late_frame(
         self,
@@ -260,7 +278,7 @@ class AudioLossTracker:
         boot_id: int | None,
         now: float,
     ) -> None:
-        for gap in stream.gaps or ():
+        for gap in stream.gaps:
             gap.fill(start, end)
         window = self._config.late_audio_window_seconds
         if (stream.next_position - end) / units_per_second <= window:
@@ -286,32 +304,55 @@ class AudioLossTracker:
     ) -> None:
         """Positions before and after cannot be compared: only the silence is known."""
         self._settle_gaps(frame.node_id, stream, opened_before_seconds=now)
-        reported = stream.reported_silence
-        # An earlier break whose backlog never got through is an outage of its own:
-        # what it lost beyond that backlog went unseen.
-        pause = self._pause_behind_backlog(stream, jitter=self._jitter(stream))
-        if reported is not None and reported.silence is not None:
-            if pause is None:
-                self._events.append(OutageWithdrawn(frame.node_id, reported.outage_id))
-            else:
-                self._settle_unknown_loss(frame.node_id, pause, reported, node_restarted=False)
-            reported = None
-        elif pause is not None:
-            self._settle_unknown_loss(frame.node_id, pause, None, node_restarted=False)
+        # Audio still unsent went unseen, and so did what was lost beyond it.
+        unsent_position = stream.next_position + self._config.jitter_seconds * stream.units_per_second
+        unsent = [
+            pause
+            for pause in stream.pauses
+            if self._can_lose_audio(pause.window)
+            and stream.captured_during(pause)[1] > unsent_position
+            and (
+                # A pause after the count began anew is not part of the old one.
+                stream.far_behind_since_seconds is None
+                or pause.window.monotonic_start_seconds < stream.far_behind_since_seconds
+                or pause.outage_id is not None
+            )
+        ]
+        if unsent:
+            self._settle_unknown_loss(
+                frame.node_id,
+                joined_window([pause.window for pause in unsent]),
+                self._take_outage_id(frame.node_id, unsent),
+                node_restarted=False,
+                server_was_stopped=self._began_with_server_stop(unsent[0].window),
+            )
+        self._withdraw(frame.node_id, stream.pauses)
         # Zero length if this arrival is already noted.
         silence = window_since_last_arrival(stream)
         end_window(silence, frame, now)
-        self._settle_unknown_loss(frame.node_id, silence, reported, node_restarted=node_restarted)
+        self._settle_unknown_loss(
+            frame.node_id,
+            silence,
+            stream.silence_outage_id,
+            node_restarted=node_restarted,
+            server_was_stopped=self._began_with_server_stop(silence),
+        )
         restarted = new_stream(frame, source, end, units_per_second, boot_id, now)
         if node_restarted:
             restarted.previous_boot = (stream.boot_session, stream.boot_id)
         self._streams[frame.node_id] = restarted
 
     def _settle_unknown_loss(
-        self, node_id: str, silence: LossWindow, reported: ReportedSilence | None, *, node_restarted: bool
+        self,
+        node_id: str,
+        silence: LossWindow,
+        outage_id: str | None,
+        *,
+        node_restarted: bool,
+        server_was_stopped: bool,
     ) -> None:
         if (
-            reported is None
+            outage_id is None
             and not silence.times_uncertain
             and silence.duration_seconds() <= self._config.outage_min_seconds
         ):
@@ -319,13 +360,13 @@ class AudioLossTracker:
         self._events.append(
             LossSettled(
                 node_id=node_id,
-                outage_id=reported.outage_id if reported is not None else uuid.uuid4().hex,
+                outage_id=outage_id or uuid.uuid4().hex,
                 window=silence,
                 lost_seconds=None,
                 lost_frames=None,
                 is_outage=True,
                 node_restarted=node_restarted,
-                server_was_stopped=self._began_with_server_stop(silence),
+                server_was_stopped=server_was_stopped,
             )
         )
 
@@ -337,102 +378,41 @@ class AudioLossTracker:
         window = self._config.late_audio_window_seconds
         for node_id, stream in self._streams.items():
             self._settle_gaps(node_id, stream, opened_before_seconds=now - window)
-            self._withdraw_resumed_silence(node_id, stream, resumed_before_seconds=now - window)
-            if stream.reported_silence is None and now - stream.last_arrival_monotonic_seconds >= window:
+            if stream.silence_outage_id is None and now - stream.last_arrival_monotonic_seconds >= window:
                 self._report_silence(node_id, stream)
         events, self._events = self._events, []
         return events
 
     def collect_at_shutdown(self) -> list[LossEvent]:
-        """Settle what this process saw; ``streams_to_save`` carries the rest over."""
+        """Settle what this process saw; the saved streams carry the rest over."""
         now = self._monotonic_seconds()
         for node_id, stream in self._streams.items():
             self._settle_gaps(node_id, stream, opened_before_seconds=now)
-            self._withdraw_resumed_silence(node_id, stream)
         events, self._events = self._events, []
         return events
 
-    def streams_to_save(self) -> list[SavedStream]:
-        return [
-            SavedStream(
-                node_id=node_id,
-                last_audio_ns=stream.last_arrival_ns,
-                capture_end_ns=stream.capture_end_ns,
-                diagnostics=stream.diagnostics,
-                position=StreamPosition(
-                    source=stream.source,
-                    next_position=stream.next_position,
-                    units_per_second=stream.units_per_second,
-                    wrap_modulus=stream.wrap_modulus,
-                    last_sequence=stream.last_sequence,
-                    boot_session=stream.boot_session,
-                    boot_id=stream.boot_id,
-                ),
-                server_stopped_ns=stream.server_stopped_ns,
-                start_uncertain_seconds=stream.start_uncertain_seconds,
-            )
-            for node_id, stream in self._streams.items()
-        ]
+    def streams(self) -> dict[str, NodeStream]:
+        return self._streams
 
-    def resume_stream(
-        self, saved: SavedStream, *, silent_seconds: float, times_uncertain: bool, open_outage_id: str | None
-    ) -> None:
-        """Carry on from an earlier process. ``open_outage_id``: the outage it already reported.
-
-        ``silent_seconds`` comes from the wall clock, so it only times the reports;
-        how much was lost, and what ends the break, is read from the positions.
-        """
-        position = saved.position
-        last_arrival_seconds = self._monotonic_seconds() - silent_seconds
-        self._streams[saved.node_id] = NodeStream(
-            source=position.source,
-            next_position=position.next_position,
-            units_per_second=position.units_per_second,
-            wrap_modulus=position.wrap_modulus,
-            last_sequence=position.last_sequence,
-            boot_session=position.boot_session,
-            boot_id=position.boot_id,
-            started_monotonic_seconds=last_arrival_seconds,
-            last_arrival_ns=saved.last_audio_ns,
-            last_arrival_monotonic_seconds=last_arrival_seconds,
-            capture_end_ns=saved.capture_end_ns,
-            diagnostics=saved.diagnostics,
-            reported_silence=None if open_outage_id is None else ReportedSilence(open_outage_id),
-            server_stopped_ns=saved.server_stopped_ns,
-            start_uncertain_seconds=saved.start_uncertain_seconds,
-            times_uncertain=times_uncertain,
-        )
+    def resume_stream(self, node_id: str, stream: NodeStream) -> None:
+        """Carry on from an earlier process, with ``stream`` on this one's clock."""
+        self._streams[node_id] = stream
 
     def forget_node(self, node_id: str) -> None:
         self._streams.pop(node_id, None)
         self._events = [event for event in self._events if event.node_id != node_id]
 
     def _report_silence(self, node_id: str, stream: NodeStream) -> None:
-        stream.reported_silence = ReportedSilence(uuid.uuid4().hex)
+        stream.silence_outage_id = uuid.uuid4().hex
         window = window_since_last_arrival(stream)
         self._events.append(
             OutageStarted(
                 node_id=node_id,
-                outage_id=stream.reported_silence.outage_id,
+                outage_id=stream.silence_outage_id,
                 window=window,
                 server_was_stopped=self._began_with_server_stop(window),
             )
         )
-
-    def _withdraw_resumed_silence(
-        self, node_id: str, stream: NodeStream, *, resumed_before_seconds: float = math.inf
-    ) -> None:
-        reported = stream.reported_silence
-        if reported is None or reported.resumed_monotonic_seconds is None:
-            return
-        if reported.resumed_monotonic_seconds <= resumed_before_seconds:
-            stream.reported_silence = None
-            self._events.append(OutageWithdrawn(node_id, reported.outage_id))
-
-    def _check_wall_clock(self, stream: NodeStream, window: LossWindow) -> None:
-        """Live again, the stream shows how long the server was really gone."""
-        clock_error_seconds = stream.least_lag_seconds - stream.wall_clock_lag_seconds
-        window.times_uncertain = abs(clock_error_seconds) > self._config.outage_min_seconds
 
     def _began_with_server_stop(self, window: LossWindow) -> bool:
         """The node was still being heard when the server went away."""
@@ -447,8 +427,6 @@ class AudioLossTracker:
             gap = stream.gaps.pop(0)
             lost_seconds = gap.lost_seconds()
             is_outage = lost_seconds > self._config.outage_min_seconds
-            if gap.window.server_stopped_ns is not None:
-                self._check_wall_clock(stream, gap.window)
             if gap.reported_as_ongoing and not is_outage:
                 self._events.append(OutageWithdrawn(node_id, gap.outage_id))
             if lost_seconds > 0:
@@ -461,6 +439,6 @@ class AudioLossTracker:
                         lost_frames=gap.missing_frames,
                         is_outage=is_outage,
                         node_restarted=False,
-                        server_was_stopped=self._began_with_server_stop(gap.window),
+                        server_was_stopped=gap.server_was_stopped,
                     )
                 )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from minimappr.core.audio_loss_events import (
@@ -9,7 +11,7 @@ from minimappr.core.audio_loss_events import (
     OutageWithdrawn,
 )
 from minimappr.core.audio_loss_tracker import AudioLossTracker
-from tests.audio_outage_fixtures import ManualClock, SimulatedNode, sent_now
+from tests.audio_outage_fixtures import FRAME_SAMPLES, ManualClock, SimulatedNode, sent_now
 
 
 @pytest.fixture
@@ -434,3 +436,62 @@ def test_a_reboot_right_after_the_backlog_does_not_make_it_a_loss(clock, tracker
     node.reboot(boot_session="boot-2", boot_id=78)
     (reboot,) = _run_on(node, tracker)
     assert reboot.node_restarted and reboot.window.duration_seconds() == pytest.approx(6.1)
+
+
+def test_older_audio_a_full_node_drops_belongs_to_the_pause_that_filled_it(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 20.0)
+    held = []
+    for _ in range(5):  # Falls behind, but never pauses for long.
+        held += node.capture_seconds(1.5)
+        tracker.observe(*sent_now(clock, [held.pop(0)]))
+    held += node.capture_seconds(5.0)
+    # What it dropped for lack of room is older than the pause that just ended.
+    for frame in sent_now(clock, held[30:]):
+        tracker.observe(frame)
+    (loss,) = _run_on(node, tracker)
+    assert loss.lost_seconds == pytest.approx(3.0)
+    assert loss.window.duration_seconds() == pytest.approx(5.0)
+
+
+def test_a_node_behind_since_its_reboot_is_not_taken_for_live(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    held = node.capture_seconds(20.0)  # Before the server first hears of it.
+    for frame in sent_now(clock, held[:20]):
+        tracker.observe(frame)
+    node.capture_seconds(10.0)
+    for frame in sent_now(clock, held[20:]):
+        tracker.observe(frame)
+    (loss,) = _run_on(node, tracker)
+    assert loss.lost_seconds == pytest.approx(10.0)
+    assert loss.window.duration_seconds() == pytest.approx(10.0)
+
+
+def _outage_with_backlog(node: SimulatedNode, tracker: AudioLossTracker) -> list:
+    held = node.capture_seconds(2.0)
+    node.capture_seconds(3.0)
+    for frame in sent_now(node.clock, held):
+        tracker.observe(frame)
+    return _run_on(node, tracker)
+
+
+def test_a_count_that_fell_far_short_is_forgotten_in_time(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    for _ in range(5):
+        node.stream(tracker.observe, 5.0)
+        clock.seconds += 1.9  # Neither captured nor counted.
+    node.stream(tracker.observe, 700.0)
+    tracker.collect()
+    (loss,) = _outage_with_backlog(node, tracker)
+    assert loss.lost_seconds == pytest.approx(3.0)
+    assert loss.window.duration_seconds() == pytest.approx(5.0)
+
+
+def test_live_audio_is_found_again_when_the_frame_length_changes(clock, tracker) -> None:
+    node = SimulatedNode(clock, sends_sample_index=False)
+    for _ in range(300):
+        clock.seconds += 0.1
+        tracker.observe(replace(node.capture(), sample_count=2 * FRAME_SAMPLES))
+    (loss,) = _outage_with_backlog(node, tracker)
+    assert loss.lost_seconds == pytest.approx(3.0)
+    assert loss.window.duration_seconds() == pytest.approx(5.0)

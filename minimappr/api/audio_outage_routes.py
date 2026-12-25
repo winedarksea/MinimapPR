@@ -58,7 +58,8 @@ class AudioOutageView(BaseModel):
     server_stopped_ns: int | None
     # After a server was killed, lost_seconds may be too high by this much.
     start_uncertain_seconds: float
-    # The server's clock was changed while it was stopped: the times do not tell the duration.
+    # The server's host restarted meanwhile, and nothing confirms its clock: the times may not
+    # tell how long this lasted.
     times_uncertain: bool
     # None: not watched for the whole outage.
     server_longest_stall_seconds: float | None
@@ -87,16 +88,13 @@ class AudioOutagesResponse(BaseModel):
 
 
 def _outage_view(row: AudioOutageRow, now_ns: int) -> AudioOutageView:
-    silence_end_ns = now_ns if row.is_open else row.server_end_ns
+    silent_seconds = row.silent_seconds
+    if row.is_open and not row.times_uncertain:
+        silent_seconds = max(0, now_ns - row.server_start_ns) / _NANOSECONDS_PER_SECOND
     values = {name: getattr(row, name) for name in AudioOutageView.model_fields if hasattr(row, name)}
     return AudioOutageView(
-        **values,
+        **{**values, "silent_seconds": silent_seconds},
         ongoing=row.is_open,
-        silent_seconds=(
-            None
-            if silence_end_ns is None or row.times_uncertain
-            else max(0, silence_end_ns - row.server_start_ns) / _NANOSECONDS_PER_SECOND
-        ),
         failure_counter_changes=failure_counter_changes(row.node_state_before, row.node_state_after),
     )
 

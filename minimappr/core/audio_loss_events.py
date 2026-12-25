@@ -32,19 +32,6 @@ class ObservedFrame:
     timing_diagnostics: dict[str, Any] | None
 
 
-@dataclass(frozen=True, slots=True)
-class StreamPosition:
-    """Where a stream stands: enough to measure the loss after a server restart."""
-
-    source: PositionSource
-    next_position: int
-    units_per_second: float
-    wrap_modulus: int | None
-    last_sequence: int | None
-    boot_session: str
-    boot_id: int | None
-
-
 @dataclass(slots=True)
 class LossWindow:
     """The break itself. ``*_diagnostics`` are the node's own counters on either side."""
@@ -61,26 +48,13 @@ class LossWindow:
     server_stopped_ns: int | None = None
     # A killed server may have received audio for this much longer than it saved.
     start_uncertain_seconds: float = 0.0
-    # The wall clock was changed while no server ran, so the server times do not
-    # tell how long this lasted.
+    # The host was restarted meanwhile, and nothing confirms what its wall clock says
+    # about how long this lasted.
     times_uncertain: bool = False
 
     def duration_seconds(self) -> float:
         end = self.monotonic_end_seconds
         return 0.0 if end is None else end - self.monotonic_start_seconds
-
-
-@dataclass(frozen=True, slots=True)
-class SavedStream:
-    """What the next process needs to carry on with a stream."""
-
-    node_id: str
-    last_audio_ns: int
-    capture_end_ns: int
-    diagnostics: dict[str, Any] | None
-    position: StreamPosition
-    server_stopped_ns: int | None = None
-    start_uncertain_seconds: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

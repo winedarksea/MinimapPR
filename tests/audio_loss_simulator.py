@@ -1,104 +1,69 @@
-"""Random link, server, node and clock trouble with known truth, for the outage records.
+"""A node, its link and a server's outage recorder in simulated time, with known truth.
 
-``run_scenario(seed)`` plays minutes of trouble against a real ``AudioOutageRecorder``
-(on storage kept in memory) and returns what the records must say and what they say.
+The truth is the recorder's rule on the simulation's own clock: lost audio belongs
+to the interruptions during which it was captured, else to the one it shows after,
+and those make one outage.
+Some situations cannot be told apart from what the server sees:
 
-Some situations cannot be told apart from what the server sees. The truth here
-follows the recorder's documented choice for each, and the scenarios stay out of
-the last three, which it gets wrong:
-
-* Audio a killed server received after its last save counts as lost: at most
-  ``MAX_UNSAVED_SECONDS``, with ``start_uncertain_seconds`` on the record.
-* A server that stops less than 10 s after the link failed is taken to have begun
-  the outage: the node was not yet reported silent.
-* Audio lost inside the node while the link is down belongs to the link outage.
+* Within ``Simulation.edge_seconds`` of an interruption's edge a loss may be counted in or out:
+  the server does not see how far behind live audio the node was. Either passes.
+* So it is for a node that has been behind since it, or the host, was restarted.
+  An interruption that ended more than 10 s ago may not be counted at all.
+* Audio a killed server received after its last save counts as lost.
+* A server that stops less than 10 s after the link failed began the outage: the
+  node was not yet reported silent.
 * Buffered audio lost in a reboot is gone unseen: its outage has unknown loss.
-  Less than 0.5 s of it is taken for jitter.
-* Trouble within ``PROOF_SECONDS`` after a restart: that uploads are back to live
-  audio takes that long to show, so it would join the restart.
-* A backlog drained at exactly the speed of live audio looks like live audio.
-* Short gaps of the last minute are missing from a killed server's daily totals.
+* After a host restart the first long gap is that restart's. If it is not as long as the
+  wall clock says, the times are uncertain, though the clock may have been right.
+  A clock wrong by no more than the node's backlog plus 2 s looks right.
+
+Scenarios stay out of these, which it can get wrong:
+
+* The wall clock is wrong after a host restart and the node's backlog takes more
+  than 10 s: the loss behind it may look like the node's own.
 * A loss not yet settled when the server is killed (about 11 s) goes unrecorded.
 """
 
 from __future__ import annotations
 
-import copy
+import math
 import random
 from collections import deque
 from dataclasses import dataclass, field
-from itertools import zip_longest
 
 from minimappr.core.audio_loss_events import NANOSECONDS_PER_SECOND, ObservedFrame
-from minimappr.core.audio_outage_recorder import AudioOutageRecorder
-from minimappr.storage.audio_outage_store import AudioLossTotals, AudioOutageRow, AudioServerRun
+from minimappr.core.audio_loss_tracker import AudioLossTrackerConfig
+from minimappr.core.audio_outage_recorder import AudioOutageRecorder, AudioOutageRecorderConfig
+from minimappr.storage.audio_outage_store import AudioLossTotals
 from tests.audio_outage_fixtures import FRAME_SECONDS, ManualClock, SimulatedNode
+from tests.audio_outage_truth import (
+    OUTAGE_MIN_SECONDS,
+    ROUNDING,
+    SILENT_SECONDS,
+    Cause,
+    ExpectedRecord,
+    MemoryStorage,
+    differences,
+)
 
 MAX_UNSAVED_SECONDS = 6.0  # Saved every 5 s, by a sweep that runs each second.
-PROOF_SECONDS = 4.0
-_OUTAGE_MIN_SECONDS = 2.0
-_SILENT_SECONDS = 10.0
+SETTLE_SECONDS = 12.0
 _JITTER_SECONDS = 0.5
-_STEPS_SECONDS = (3, -3, 30, -30, 3_600, -3_600)
 
 
-class MemoryStorage:
-    """The part of the storage the recorder uses."""
-
-    def __init__(self) -> None:
-        self.outages: dict[str, AudioOutageRow] = {}
-        self.totals = AudioLossTotals()
-        self._streams: dict = {}
-        self._run: AudioServerRun | None = None
-        self.stream_saves = 0
-
-    async def save_audio_loss_changes(self, node_id, changes) -> None:
-        for outage_id, row in changes.outages.items():
-            if row is None:
-                self.outages.pop(outage_id, None)
-            else:
-                self.outages[outage_id] = copy.copy(row)
-        for totals in changes.totals_by_day.values():
-            self.totals.lost_seconds += totals.lost_seconds
-            self.totals.outage_count += totals.outage_count
-
-    async def save_audio_streams(self, streams, *, ended_node_ids, server_alive_ns, stopped_cleanly) -> None:
-        self._streams.update((stream.node_id, stream) for stream in streams)
-        self._run = AudioServerRun(server_alive_ns, stopped_cleanly)
-        self.stream_saves += 1
-
-    async def last_audio_server_run(self):
-        return self._run
-
-    async def list_audio_streams(self):
-        return [copy.copy(stream) for stream in self._streams.values()]
-
-    async def list_open_audio_outages(self):
-        return [copy.copy(row) for row in self.outages.values() if row.is_open]
-
-    async def count_audio_outages_by_day(self, *, since_ns):
-        return {}
-
-
-@dataclass
-class ExpectedRecord:
-    lost_seconds: float | None
-    start_ns: int
-    # None: the clock was changed meanwhile.
-    seconds: float | None
-    server_was_stopped: bool
-    node_restarted: bool = False
-
-
-@dataclass
-class _Break:
-    """Uploads stopped, until all audio from before they resumed is through."""
+@dataclass(frozen=True)
+class Interruption:
+    """No audio reached the server, for longer than batches explain or because it was stopped."""
 
     start_ns: int
     start_seconds: float
     end_seconds: float
-    server_was_stopped: bool
-    clock_stepped: bool
+    # When the newest audio before it was captured.
+    newest_captured_seconds: float
+    server_stopped_seconds: float | None
+    server_was_killed: bool
+    host_restarted: bool
+    clock_step_seconds: int
 
 
 @dataclass
@@ -116,7 +81,8 @@ class Simulation:
     expected: list[ExpectedRecord] = field(default_factory=list)
     log: list[str] = field(default_factory=list)
     lost_frames: int = 0
-    forgotten_seconds: float = 0.0
+    # Counted by a killed server but never saved.
+    forgotten: AudioLossTotals = field(default_factory=AudioLossTotals)
 
     def __post_init__(self) -> None:
         self.random = random.Random(self.seed)
@@ -124,27 +90,38 @@ class Simulation:
         self.batch_frames = self.random.choice((1, 10))
         self.keeps_newest = self.random.random() < 0.5
         self.capacity_frames = self.random.choice((10, 40, 120))
-        self.frames_per_tick = self.random.choice((3, 8, 1_000))
+        self.uploads_per_frame = self.random.choice((1.05, 1.2, 1.5, 2, 3, 8, 1_000))
+        self.reorders = self.random.random() < 0.3
         self.log.append(
-            f"batch={self.batch_frames} keeps_newest={self.keeps_newest} "
-            f"capacity={self.capacity_frames} frames_per_tick={self.frames_per_tick}"
+            f"batch={self.batch_frames} keeps_newest={self.keeps_newest} capacity={self.capacity_frames} "
+            f"uploads_per_frame={self.uploads_per_frame} reorders={self.reorders}"
         )
         self.held: deque[_HeldFrame] = deque()
         self.lost_before_next = 0
+        self.upload_credit = 0.0
+        # A batch overtaken by the ones after it, and when it arrives.
+        self.overtaken: tuple[float, list[_HeldFrame]] | None = None
         self.node_is_capturing = True
         self.link_is_up = True
         self.recorder: AudioOutageRecorder | None = None
+        self.host_boots = 0
+        self.host_booted_seconds = -500.0
+        self.interruptions: list[Interruption] = []
         self.last_arrival: tuple[int, float] | None = None
-        self.open_break: _Break | None = None
-        # The first server stop since the last audio.
-        self.server_stop_seconds: float | None = None
-        # Received since the server last saved where the stream stands, and that arrival.
-        self.unsaved_frames = 0
-        self.saved_arrival: tuple[int, float] | None = None
-        self.saves_seen = 0
-        self.clock_step_seconds = 0  # Since the last audio.
-        self.rebooted = False
+        self.newest: ObservedFrame | None = None
         self.newest_captured_seconds = 0.0
+        # How far behind live audio the node was at best, since that could last be known.
+        self.least_lag_seconds = 0.0
+        # Since the last audio.
+        self.server_stopped_seconds: float | None = None
+        self.server_was_killed = False
+        self.clock_step_seconds = 0
+        self.host_restarted = False
+        self.node_rebooted = False
+        # Received since the server last saved where the stream stands, and what it saved.
+        self.unsaved_frames = 0
+        self.saved: tuple | None = None
+        self.saves_seen = 0
         self.ticks = 0
 
     # -- the world, a frame at a time -----------------------------------------
@@ -166,7 +143,8 @@ class Simulation:
     def _note_save(self) -> None:
         if self.storage.stream_saves != self.saves_seen:
             self.saves_seen = self.storage.stream_saves
-            self.unsaved_frames, self.saved_arrival = 0, self.last_arrival
+            self.unsaved_frames = 0
+            self.saved = (self.last_arrival, self.newest, self.newest_captured_seconds)
 
     def _hold(self, frame: ObservedFrame) -> None:
         if len(self.held) >= self.capacity_frames:
@@ -174,256 +152,233 @@ class Simulation:
                 self.lost_before_next += 1
                 return
             dropped = self.held.popleft()
-            if self.held:
-                self.held[0].lost_before += dropped.lost_before + 1
-            else:
-                self.lost_before_next += dropped.lost_before + 1
+            self._pass_on_lost(dropped.lost_before + 1)
         self.held.append(_HeldFrame(frame, self.clock.seconds, self.lost_before_next))
         self.lost_before_next = 0
 
     def _upload(self) -> None:
-        budget = max(self.frames_per_tick, self.batch_frames)
-        while len(self.held) >= self.batch_frames and budget >= self.batch_frames:
-            budget -= self.batch_frames
-            for _ in range(self.batch_frames):
-                self._deliver(self.held.popleft())
+        self.upload_credit = min(self.upload_credit + self.uploads_per_frame, max(self.uploads_per_frame, 12))
+        while len(self.held) >= self.batch_frames and self.upload_credit >= self.batch_frames:
+            self.upload_credit -= self.batch_frames
+            batch = [self.held.popleft() for _ in range(self.batch_frames)]
+            if (
+                self.reorders
+                and self.overtaken is None
+                and len(self.held) >= self.batch_frames
+                and self.random.random() < 0.2
+            ):
+                self._pass_on_lost(sum(held.lost_before for held in batch))
+                self.overtaken = (self.clock.seconds + self.random.uniform(0.0, 3.0), batch)
+                continue
+            for held in batch:
+                self._deliver(held)
+        if self.overtaken is not None and self.clock.seconds >= self.overtaken[0]:
+            self._deliver_overtaken()
+
+    def _deliver_overtaken(self) -> None:
+        if self.overtaken is None:
+            return
+        batch, self.overtaken = self.overtaken[1], None
+        if self.newest_captured_seconds < batch[0].captured_seconds:
+            # Nothing overtook it after all.
+            self._pass_on_lost(-sum(held.lost_before for held in batch))
+            for held in batch:
+                self._deliver(held)
+            return
+        self._note_interruption()
+        for held in batch:
+            self._receive(held)
+
+    def _pass_on_lost(self, frames: int) -> None:
+        if self.held:
+            self.held[0].lost_before += frames
+        else:
+            self.lost_before_next += frames
 
     def _deliver(self, held: _HeldFrame) -> None:
-        now = self.clock.seconds
-        if self.rebooted:
-            self._expect_reboot(now)
-        elif self.last_arrival is not None:
-            self._note_break(now)
-            if held.lost_before:
-                self._expect_loss(held.lost_before, now)
-        self.last_arrival = (self.clock.wall_ns(), now)
+        self._note_interruption()
+        if self.node_rebooted:
+            self._expect_reboot()
+        elif held.lost_before:
+            self._expect_loss(held)
+        if self.node_rebooted or self.host_restarted:
+            self.least_lag_seconds = math.inf
+        self.node_rebooted = False
+        self.newest, self.newest_captured_seconds = held.frame, held.captured_seconds
+        self.least_lag_seconds = min(self.least_lag_seconds, self.clock.seconds - held.captured_seconds)
+        self._receive(held)
+
+    def _receive(self, held: _HeldFrame) -> None:
+        self.last_arrival = (self.clock.wall_ns(), self.clock.seconds)
+        self.server_stopped_seconds, self.server_was_killed = None, False
+        self.clock_step_seconds, self.host_restarted = 0, False
         self.unsaved_frames += 1
-        self.server_stop_seconds, self.clock_step_seconds, self.rebooted = None, 0, False
-        if self.open_break is not None and held.captured_seconds >= self.open_break.end_seconds - FRAME_SECONDS / 2:
-            self.open_break = None
-        self.newest_captured_seconds = held.captured_seconds
         held.frame.received_ns = self.clock.wall_ns()
         self.recorder.observe(held.frame)
 
     # -- the truth --------------------------------------------------------------
 
-    def _silence(self, now: float) -> _Break:
+    def _note_interruption(self) -> None:
+        if self.last_arrival is None:
+            return
         start_ns, start_seconds = self.last_arrival
-        stopped_seconds = self.server_stop_seconds
-        return _Break(
-            start_ns,
-            start_seconds,
-            now,
-            server_was_stopped=stopped_seconds is not None and stopped_seconds - start_seconds < _SILENT_SECONDS,
-            clock_stepped=self.clock_step_seconds != 0,
-        )
-
-    def _note_break(self, now: float) -> None:
-        silence = self._silence(now)
-        paused_seconds = now - silence.start_seconds
-        if self.server_stop_seconds is not None:
-            self.open_break = silence
-        elif self.open_break is None:
-            if paused_seconds > self.batch_frames * FRAME_SECONDS + 0.5:
-                self.open_break = silence
-        elif paused_seconds > _OUTAGE_MIN_SECONDS:
-            self.open_break.end_seconds = now
-
-    def _unsent_seconds(self) -> float:
-        return self.open_break.end_seconds - self.newest_captured_seconds
-
-    def _expect_loss(self, lost_frames: int, now: float) -> None:
-        self.lost_frames += lost_frames
-        lost_seconds = lost_frames * FRAME_SECONDS
-        during = self.open_break or _Break(self.clock.wall_ns(), now, now, False, False)
-        if lost_seconds > _OUTAGE_MIN_SECONDS + 1e-6:
-            self._expect(during, lost_seconds)
-
-    def _expect_reboot(self, now: float) -> None:
-        if self.open_break is not None:
-            if self._unsent_seconds() > _JITTER_SECONDS and self.open_break.end_seconds - self.open_break.start_seconds > _OUTAGE_MIN_SECONDS + 1e-6:
-                self._expect(self.open_break, None)
-            self.open_break = None
-        silence = self._silence(now)
-        if now - silence.start_seconds > _OUTAGE_MIN_SECONDS + 1e-6:
-            self._expect(silence, None, node_restarted=True)
-
-    def _expect(self, during: _Break, lost_seconds: float | None, **values) -> None:
-        self.expected.append(
-            ExpectedRecord(
-                lost_seconds,
-                during.start_ns,
-                None if during.clock_stepped else during.end_seconds - during.start_seconds,
-                during.server_was_stopped,
-                **values,
-            )
-        )
-
-    # -- trouble ------------------------------------------------------------------
-
-    async def play(self) -> None:
-        await self._start_server()
-        await self.advance(20.0)
-        for _ in range(self.random.randint(3, 7)):
-            trouble = self.random.choice(
-                (
-                    self._link_outage,
-                    self._recurring_stalls,
-                    self._loss_inside_the_node,
-                    self._reboot,
-                    self._reboot_during_backlog,
-                    self._server_restart,
-                    self._server_restart,
-                    self._server_restart_during_link_outage,
+        seconds = self.clock.seconds - start_seconds
+        if seconds > OUTAGE_MIN_SECONDS + ROUNDING or self.server_stopped_seconds is not None:
+            self.interruptions.append(
+                Interruption(
+                    start_ns,
+                    start_seconds,
+                    self.clock.seconds,
+                    self.newest_captured_seconds,
+                    self.server_stopped_seconds,
+                    self.server_was_killed,
+                    self.host_restarted,
+                    self.clock_step_seconds,
                 )
             )
-            self.log.append(f"{self.clock.seconds:.1f} {trouble.__name__}")
-            await trouble()
-            await self._catch_up()
-            # Short enough for trouble to follow a restart closely.
-            await self.advance(self.random.choice((PROOF_SECONDS, 8.0, 15.0, 40.0)))
-        await self.advance(15.0)
-        await self._stop_server(killed=False)
 
-    async def _catch_up(self) -> None:
-        while len(self.held) >= self.batch_frames or self.open_break is not None:
-            await self.advance(FRAME_SECONDS)
+    def _causes(self, captured_from: float, captured_to: float) -> list[Cause]:
+        """Of audio captured in this period, for every reading of the edges."""
+        edge = self.edge_seconds
+        causes = []
+        shifts = {0.0, -edge, edge, self.least_lag_seconds, self.least_lag_seconds + edge}
+        for from_seconds in sorted((captured_from + shift for shift in shifts), key=lambda s: abs(s - captured_from)):
+            for to_seconds in (captured_to + shift for shift in shifts):
+                during = [
+                    interruption
+                    for interruption in self.interruptions
+                    if interruption.end_seconds > from_seconds + ROUNDING
+                    and interruption.start_seconds < to_seconds - ROUNDING
+                ]
+                if not during:
+                    during = [
+                        interruption
+                        for interruption in self.interruptions
+                        if interruption.newest_captured_seconds == captured_from
+                    ][-1:]
+                is_exact = (from_seconds, to_seconds) == (captured_from, captured_to)
+                if during or is_exact or not self._took_too_long(captured_to - captured_from):
+                    causes.append(self._joined(during))
+                if self.least_lag_seconds > edge:
+                    recent = [i for i in during if self.clock.seconds - i.end_seconds < SILENT_SECONDS]
+                    causes.append(self._joined(recent))
+        return list(dict.fromkeys(causes))
 
-    async def _link_outage(self) -> None:
-        self.link_is_up = False
-        await self.advance(self.random.uniform(0.6, 40.0))
-        self.link_is_up = True
+    def _took_too_long(self, lost_seconds: float) -> bool:
+        """For the node to have lost it while uploads went on."""
+        if not self.interruptions:
+            return False
+        resumed_seconds = self.clock.seconds - self.interruptions[-1].end_seconds
+        return resumed_seconds < SILENT_SECONDS and lost_seconds > resumed_seconds + self.edge_seconds
 
-    async def _recurring_stalls(self) -> None:
-        for _ in range(self.random.randint(3, 20)):
-            self.link_is_up = False
-            await self.advance(self.random.uniform(0.6, 4.0))
-            self.link_is_up = True
-            await self.advance(self.random.uniform(3.0, 8.0))
+    @property
+    def edge_seconds(self) -> float:
+        return self.batch_frames * FRAME_SECONDS + 0.05
 
-    async def _loss_inside_the_node(self) -> None:
-        self.node_is_capturing = False
-        await self.advance(self.random.uniform(0.3, 6.0))
-        self.node_is_capturing = True
+    def _joined(self, during: list[Interruption]) -> Cause:
+        if not during:
+            return Cause(self.clock.wall_ns(), 0.0, False, False, 0)
+        first, last = during[0], during[-1]
+        silent_seconds = None
+        if first.server_stopped_seconds is not None:
+            silent_seconds = first.server_stopped_seconds - first.start_seconds
+        server_was_stopped = silent_seconds is not None and silent_seconds < SILENT_SECONDS
+        if first.server_was_killed and 0.0 <= silent_seconds - SILENT_SECONDS <= MAX_UNSAVED_SECONDS:
+            server_was_stopped = None
+        return Cause(
+            first.start_ns,
+            last.end_seconds - first.start_seconds,
+            server_was_stopped,
+            any(interruption.host_restarted for interruption in during),
+            sum(abs(interruption.clock_step_seconds) for interruption in during if interruption.host_restarted),
+        )
 
-    async def _reboot(self) -> None:
-        self.held.clear()
-        self.clock.seconds += self.random.uniform(0.5, 8.0)
-        self.node.reboot(boot_session=f"boot-{self.ticks}", boot_id=self.ticks)
-        self.lost_before_next, self.rebooted = 0, True
+    def _expect_loss(self, held: _HeldFrame) -> None:
+        self.lost_frames += held.lost_before
+        if held.lost_before * FRAME_SECONDS > OUTAGE_MIN_SECONDS + ROUNDING:
+            self.expected.append(
+                ExpectedRecord(
+                    held.lost_before,
+                    self._causes(self.newest_captured_seconds, held.captured_seconds - FRAME_SECONDS),
+                    captured=(self.newest.capture_end_ns, held.frame.capture_start_ns),
+                )
+            )
 
-    async def _reboot_during_backlog(self) -> None:
-        await self._link_outage()
-        await self.advance(self.random.choice((0.1, 0.5, 1.0)))
-        if self.open_break is not None:
-            lasted_seconds = self.open_break.end_seconds - self.open_break.start_seconds
-            over_limits = (self._unsent_seconds() - _JITTER_SECONDS, lasted_seconds - _OUTAGE_MIN_SECONDS)
-            if any(abs(over_limit) < 1e-3 for over_limit in over_limits):
-                await self._catch_up()  # On a limit, rounding would decide.
-        await self._reboot()
+    def _expect_reboot(self) -> None:
+        _, silent_since_seconds = self.last_arrival
+        silence = None
+        if self.interruptions and self.interruptions[-1].end_seconds == self.clock.seconds:
+            silence = self.interruptions.pop()
+        # Whatever was still to come from before; under half a second is jitter.
+        causes = [
+            cause if cause.seconds > OUTAGE_MIN_SECONDS + ROUNDING else None
+            for cause in self._causes(self.newest_captured_seconds + _JITTER_SECONDS, silent_since_seconds)
+        ]
+        if any(causes):
+            self.expected.append(ExpectedRecord(None, causes))
+        if silence is not None:
+            cause = self._joined([silence])
+            if cause.seconds > OUTAGE_MIN_SECONDS + ROUNDING or cause.host_restarted:
+                self.expected.append(ExpectedRecord(None, [cause], node_restarted=True))
+        self.interruptions.clear()
 
-    async def _server_restart(self) -> None:
-        killed = self.random.random() < 0.5
-        if killed:
-            await self.advance(12.0)  # See the module's last ambiguity.
-        await self._stop_server(killed=killed)
-        await self.advance(self.random.choice((0.5, 4.0, self.random.uniform(4.0, 60.0))))
-        if self.clock.seconds - self.server_stop_seconds >= 4.0 and self.random.random() < 0.5:
-            self._step_clock()
-        await self._start_server()
-
-    async def _server_restart_during_link_outage(self) -> None:
-        self.link_is_up = False
-        await self.advance(self.random.uniform(12.0, 30.0))
-        for _ in range(self.random.randint(1, 2)):
-            await self._server_restart()
-            await self.advance(self.random.uniform(1.0, 15.0))
-        self.link_is_up = True
-
-    def _step_clock(self) -> None:
-        seconds = self.random.choice(_STEPS_SECONDS)
-        self.log.append(f"{self.clock.seconds:.1f} clock step {seconds}")
-        self.clock.wall_offset_ns += seconds * NANOSECONDS_PER_SECOND
-        self.node.clock_error_ns -= seconds * NANOSECONDS_PER_SECOND
-        self.clock_step_seconds += seconds
+    # -- the server ---------------------------------------------------------------
 
     async def _start_server(self) -> None:
+        booted_seconds, boot_id = self.host_booted_seconds, f"host-boot-{self.host_boots}"
         self.recorder = AudioOutageRecorder(
-            self.storage, monotonic_seconds=self.clock.monotonic, wall_clock_ns=self.clock.wall_ns
+            self.storage,
+            monotonic_seconds=lambda: self.clock.seconds - booted_seconds,
+            wall_clock_ns=self.clock.wall_ns,
+            config=AudioOutageRecorderConfig(tracker=AudioLossTrackerConfig(
+                outage_min_seconds=OUTAGE_MIN_SECONDS, late_audio_window_seconds=SILENT_SECONDS
+            )),
+            boot_id=lambda: boot_id,
         )
         await self.recorder._resume_streams()
 
     async def _stop_server(self, *, killed: bool) -> None:
         self.log.append(f"{self.clock.seconds:.1f} server {'killed' if killed else 'stopped'}")
-        if not killed:
+        self._deliver_overtaken()
+        if killed:
+            for changes in self.recorder._pending_by_node.values():
+                for totals in changes.totals_by_day.values():
+                    self.forgotten.add(totals)
+            self._lose_unsaved_frames()
+        else:
             recorder = self.recorder
             for event in recorder._tracker.collect_at_shutdown():
                 recorder._apply(event)
             await recorder._write_pending(include_totals=True)
             await recorder._save_streams(stopping=True)
             self._note_save()
-        else:
-            self.forgotten_seconds += sum(
-                totals.lost_seconds
-                for changes in self.recorder._pending_by_node.values()
-                for totals in changes.totals_by_day.values()
-            )
         self.recorder = None
-        if self.server_stop_seconds is None:
-            self.server_stop_seconds = self.clock.seconds
-        if self.unsaved_frames:
-            assert self.unsaved_frames * FRAME_SECONDS <= MAX_UNSAVED_SECONDS
-            first = self.held[0] if self.held else None
-            if first is None:
-                self.lost_before_next += self.unsaved_frames
-            else:
-                first.lost_before += self.unsaved_frames
-            self.unsaved_frames, self.last_arrival = 0, self.saved_arrival
+        if self.server_stopped_seconds is None:
+            self.server_stopped_seconds, self.server_was_killed = self.clock.seconds, killed
 
-    # -- the verdict --------------------------------------------------------------
+    def _lose_unsaved_frames(self) -> None:
+        if not self.unsaved_frames:
+            return
+        assert self.unsaved_frames * FRAME_SECONDS <= MAX_UNSAVED_SECONDS
+        self._pass_on_lost(self.unsaved_frames)
+        self.unsaved_frames = 0
+        self.last_arrival, self.newest, self.newest_captured_seconds = self.saved
 
     def differences(self) -> list[str]:
         """How the records differ from the truth; empty if they agree."""
-        rows = list(self.storage.outages.values())
+        return differences(
+            self.expected,
+            list(self.storage.outages.values()),
+            # The batch next to a gap may have come late.
+            capture_tolerance_seconds=self.reorders * self.batch_frames * FRAME_SECONDS,
+            host_restart_slack_seconds=OUTAGE_MIN_SECONDS + self.capacity_frames * FRAME_SECONDS + 0.1,
+        ) + self._wrong_totals()
+
+    def _wrong_totals(self) -> list[str]:
+        outage_count = sum(not row.is_open for row in self.storage.outages.values())
         found = []
-        for expected, row in zip_longest(self.expected, rows):
-            if expected is None:
-                found.append(f"not expected: {row}")
-                continue
-            wrong = ["missing"] if row is None else self._wrong(expected, row)
-            if wrong:
-                found.append(f"{', '.join(wrong)}\n  expected {expected}\n  found    {row}")
-        lost_seconds = self.lost_frames * FRAME_SECONDS - self.forgotten_seconds
-        if abs(self.storage.totals.lost_seconds - lost_seconds) > 0.01:
-            found.append(f"total lost: expected {lost_seconds}, found {self.storage.totals.lost_seconds}")
+        for name, truth in (("lost_seconds", self.lost_frames * FRAME_SECONDS), ("outage_count", outage_count)):
+            total = getattr(self.storage.totals, name) + getattr(self.forgotten, name)
+            if abs(total - truth) > 0.01:
+                found.append(f"total {name}: expected {truth}, found {total}")
         return found
-
-    def _wrong(self, expected: ExpectedRecord, row: AudioOutageRow) -> list[str]:
-        # A batch arrives at once: its frames cannot be timed more finely.
-        tolerance = self.batch_frames * FRAME_SECONDS + 0.25
-        wrong = []
-        if row.is_open:
-            wrong.append("still open")
-        if (row.lost_seconds is None) != (expected.lost_seconds is None):
-            wrong.append("lost known")
-        elif row.lost_seconds is not None and abs(row.lost_seconds - expected.lost_seconds) > 0.01:
-            wrong.append("lost")
-        if abs(expected.start_ns - row.server_start_ns) / NANOSECONDS_PER_SECOND > tolerance:
-            wrong.append("start")
-        if row.times_uncertain != (expected.seconds is None):
-            wrong.append("times_uncertain")
-        elif expected.seconds is not None and row.server_end_ns is not None:
-            seconds = (row.server_end_ns - row.server_start_ns) / NANOSECONDS_PER_SECOND
-            if abs(seconds - expected.seconds) > tolerance:
-                wrong.append("length")
-        if row.server_was_stopped != expected.server_was_stopped:
-            wrong.append("server_was_stopped")
-        if row.node_restarted != expected.node_restarted:
-            wrong.append("node_restarted")
-        return wrong
-
-
-async def run_scenario(seed: int) -> Simulation:
-    simulation = Simulation(seed)
-    await simulation.play()
-    return simulation
