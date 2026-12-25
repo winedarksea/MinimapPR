@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Coyote review</title>
+<style>
+  body { margin: 0; background: #14171a; color: #e6e6e6; font: 16px/1.45 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 14px; font-weight: 500; margin: 14px 0 4px; color: #b6bec6; }
+  #bar { height: 6px; background: #2b3036; border-radius: 3px; margin: 10px 0; }
+  #fill { height: 100%; width: 0; background: #7fb3d5; border-radius: 3px; }
+  canvas { display: block; width: 100%; background: #000; border-radius: 4px; cursor: crosshair; touch-action: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  button { background: #262c32; color: inherit; border: 1px solid #454d55; border-radius: 6px; padding: 9px 14px; font: inherit; cursor: pointer; }
+  button:hover { background: #333a42; }
+  button:focus-visible { outline: 2px solid #7fb3d5; }
+  button.on { background: #2d5f80; border-color: #7fb3d5; }
+  kbd { background: #0c0e10; border: 1px solid #454d55; border-radius: 3px; padding: 0 5px; font-size: 13px; }
+  #message { min-height: 24px; margin-top: 10px; }
+  #message.error { color: #ff9b8a; font-weight: 600; }
+  .muted { color: #9aa4ad; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="title">Loading…</h1><span id="count" class="muted"></span></header>
+  <div id="bar"><div id="fill"></div></div>
+  <p>Is there a coyote in this clip? Play the best seconds first. If the full picture shows anything else that could be a call,
+    press <kbd>F</kbd> and hear it all. Dogs, geese, sirens and wind are "no".</p>
+  <h2>Best 6 seconds</h2>
+  <canvas id="zoom" width="1100" height="260"></canvas>
+  <h2>Full clip (0–5 kHz, blue = best seconds, orange = your marks)</h2>
+  <canvas id="full" width="1100" height="150"></canvas>
+  <div class="row">
+    <button id="playBest">Play best seconds <kbd>Space</kbd></button>
+    <button id="playFull">Play full clip <kbd>F</kbd></button>
+    <button id="playMark">Play marks <kbd>M</kbd></button>
+    <button id="version">Wind removed <kbd>R</kbd></button>
+  </div>
+  <div class="row">
+    <button data-answer="yes">Yes <kbd>Y</kbd></button>
+    <button data-answer="no">No <kbd>N</kbd></button>
+    <button data-answer="unsure">Unsure <kbd>U</kbd></button>
+    <span style="flex:1"></span>
+    <button id="previous">Back <kbd>←</kbd></button>
+    <button id="next">Next <kbd>→</kbd></button>
+  </div>
+  <div id="message" role="status"></div>
+  <p class="muted">For a yes, drag across the call on either picture, or press <kbd>[</kbd> and <kbd>]</kbd> while it plays
+    to set start and end, then <kbd>Enter</kbd>. <kbd>C</kbd> clears the marks. If you mark nothing, the best seconds are used,
+    so do mark a call that lies outside them.
+    Every answer is saved at once; you can close the page and come back.</p>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let items = [], index = 0, audio = null, source = null, playing = null, version = "call";
+let buffers = {}, picture = null, mark = null, heardFull = false, drag = null, loadNumber = 0;
+
+const current = () => items[index];
+const say = (text, isError = false) => { $("message").textContent = text; $("message").className = isError ? "error" : ""; };
+const best = () => [current().excerpt_start_seconds, current().excerpt_end_seconds];
+
+async function fetchOk(url, options) {
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || response.statusText);
+  return response;
+}
+
+async function show(newIndex) {
+  stop();
+  index = Math.max(0, Math.min(items.length - 1, newIndex));
+  const item = current(), answer = item.answer, load = ++loadNumber;
+  buffers = {}; picture = null; heardFull = Boolean(answer && answer.heard_full_clip);
+  mark = answer && answer.start_seconds !== null ? { start: answer.start_seconds, end: answer.end_seconds, source: answer.mark_source } : null;
+  refresh(); say("");
+  const image = new Image();
+  image.onload = () => { if (load === loadNumber) { picture = image; draw(); } };
+  image.src = `/media/${item.item}.png`;
+}
+
+function refresh() {
+  const done = items.filter(item => item.answer).length;
+  $("title").textContent = `Clip ${index + 1} of ${items.length}`;
+  $("count").textContent = done === items.length ? "All answered. Thank you, you can close this page." : `${done} answered`;
+  $("fill").style.width = `${100 * done / items.length}%`;
+  for (const button of document.querySelectorAll("[data-answer]"))
+    button.classList.toggle("on", Boolean(current().answer) && current().answer.answer === button.dataset.answer);
+  $("version").firstChild.textContent = version === "call" ? "Wind removed " : "As recorded ";
+  draw();
+}
+
+function views() { return { zoom: best(), full: [0, current().duration_seconds] }; }
+
+function draw() {
+  if (!items.length) return;
+  const now = playhead();
+  for (const [id, [from, to]] of Object.entries(views())) {
+    const canvas = $(id), g = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+    const x = seconds => (seconds - from) / (to - from) * w;
+    g.clearRect(0, 0, w, h);
+    if (picture) {
+      const scale = picture.width / current().duration_seconds;
+      g.drawImage(picture, from * scale, 0, (to - from) * scale, picture.height, 0, 0, w, h);
+    }
+    const band = (start, end, fill, stroke) => {
+      g.fillStyle = fill; g.fillRect(x(start), 0, x(end) - x(start), h);
+      g.strokeStyle = stroke; g.lineWidth = 2; g.strokeRect(x(start), 1, x(end) - x(start), h - 2);
+    };
+    if (id === "full") band(...best(), "rgba(127,179,213,.12)", "#7fb3d5");
+    if (mark) band(mark.start, mark.end, "rgba(255,170,60,.18)", "#ffaa3c");
+    if (now !== null) { g.fillStyle = "#fff"; g.fillRect(x(now), 0, 2, h); }
+  }
+}
+
+function playhead() {
+  if (!playing) return null;
+  return Math.min(playing.end, playing.from + audio.currentTime - playing.startedAt);
+}
+
+function stop() {
+  if (source) { source.onended = null; source.stop(); source = null; }
+  playing = null;
+}
+
+async function play(from, to, isFull = false) {
+  stop();
+  try {
+    audio = audio || new AudioContext();
+    await audio.resume();
+    const load = loadNumber, wanted = version;
+    if (!buffers[wanted]) {
+      const response = await fetchOk(`/media/${current().item}.${wanted}.wav`);
+      const decoded = await audio.decodeAudioData(await response.arrayBuffer());
+      if (load !== loadNumber) return;
+      buffers[wanted] = decoded;
+    }
+    stop();
+    source = audio.createBufferSource();
+    source.buffer = buffers[wanted];
+    source.connect(audio.destination);
+    playing = { from, end: to, startedAt: audio.currentTime };
+    source.onended = () => { if (isFull) heardFull = true; source = null; playing = null; draw(); };
+    source.start(0, from, to - from);
+    requestAnimationFrame(tick);
+  } catch (error) { say(`Could not play: ${error.message}`, true); }
+}
+
+function tick() { draw(); if (playing) requestAnimationFrame(tick); }
+
+async function save(answer, advance) {
+  const item = current();
+  const body = { item: item.item, answer, heard_full_clip: heardFull,
+    start_seconds: mark ? mark.start : null, end_seconds: mark ? mark.end : null, mark_source: mark ? mark.source : null };
+  try {
+    const response = await fetchOk("/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    item.answer = await response.json();
+    if (advance && current() === item && index < items.length - 1) await show(index + 1);
+    else { refresh(); if (current() === item) say(`Saved: ${answer}.`); }
+    return true;
+  } catch (error) { say(`NOT SAVED: ${error.message}. Is the review server still running?`, true); return false; }
+}
+
+async function choose(answer) {
+  if (answer !== "yes") { mark = null; await save(answer, true); return; }
+  if (!mark) { const [start, end] = best(); mark = { start, end, source: "excerpt" }; }
+  if (await save("yes", false) && mark.source === "excerpt") say("Saved: yes. Drag across the call to mark it, or press Enter to keep the best seconds.");
+}
+
+async function setMark(start, end) {
+  const limit = current().duration_seconds;
+  start = Math.max(0, Math.min(limit, start)); end = Math.max(0, Math.min(limit, end));
+  if (end - start < 0.1) return;
+  mark = { start: +start.toFixed(3), end: +end.toFixed(3), source: "hand" };
+  draw();
+  if (current().answer && current().answer.answer === "yes") await save("yes", false);
+}
+
+async function clearMark() {
+  mark = null; draw();
+  if (current().answer && current().answer.answer === "yes") await choose("yes");
+}
+
+function markEdge(edge) {
+  const now = playhead();
+  if (now === null) { say("Press [ or ] while the clip is playing."); return; }
+  const [from, to] = playing ? [playing.from, playing.end] : best();
+  const kept = mark && mark.source === "hand" ? mark : { start: from, end: to };
+  if (edge === "start") setMark(now, kept.end > now ? kept.end : to); else setMark(kept.start < now ? kept.start : from, now);
+}
+
+for (const id of ["zoom", "full"]) {
+  const canvas = $(id);
+  const at = event => { const box = canvas.getBoundingClientRect(), [from, to] = views()[id];
+    return from + (event.clientX - box.left) / box.width * (to - from); };
+  canvas.onpointerdown = event => { drag = { id, start: at(event) }; canvas.setPointerCapture(event.pointerId); };
+  canvas.onpointermove = event => { if (drag && drag.id === id) { const now = at(event);
+    if (Math.abs(now - drag.start) > 0.1) { mark = { start: Math.min(drag.start, now), end: Math.max(drag.start, now), source: "hand" }; draw(); } } };
+  canvas.onpointerup = event => { if (drag && drag.id === id) { const now = at(event), start = drag.start; drag = null; setMark(Math.min(start, now), Math.max(start, now)); } };
+}
+
+const actions = {
+  " ": () => playing ? (stop(), draw()) : play(...best()),
+  f: () => play(0, current().duration_seconds, true),
+  m: () => mark ? play(mark.start, mark.end) : say("No marks yet."),
+  r: () => { const at = playing; version = version === "call" ? "raw" : "call"; refresh(); if (at) play(at.from, at.end); },
+  y: () => choose("yes"), n: () => choose("no"), u: () => choose("unsure"),
+  "[": () => markEdge("start"), "]": () => markEdge("end"), c: clearMark,
+  arrowleft: () => show(index - 1), arrowright: () => show(index + 1), enter: () => show(index + 1),
+};
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || !items.length) return;
+  const action = actions[event.key.toLowerCase()];
+  if (action) { event.preventDefault(); action(); }
+});
+$("playBest").onclick = actions[" "]; $("playFull").onclick = actions.f; $("playMark").onclick = actions.m;
+$("version").onclick = actions.r; $("previous").onclick = actions.arrowleft; $("next").onclick = actions.arrowright;
+for (const button of document.querySelectorAll("button")) button.addEventListener("click", () => button.blur());
+for (const button of document.querySelectorAll("[data-answer]")) button.addEventListener("click", () => choose(button.dataset.answer));
+
+(async () => {
+  try {
+    items = await (await fetchOk("/api/items")).json();
+    const firstOpen = items.findIndex(item => !item.answer);
+    await show(firstOpen < 0 ? 0 : firstOpen);
+  } catch (error) { say(`Could not load the clips: ${error.message}`, true); }
+})();
+</script>
+</body>
+</html>
