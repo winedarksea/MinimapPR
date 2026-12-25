@@ -76,6 +76,31 @@ pub(crate) fn soft_l1(residuals: &DVector<f64>) -> (f64, DVector<f64>, DVector<f
     (0.5 * half_cost, first, second)
 }
 
+/// What the solver minimises over the residuals.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Loss {
+    /// SciPy's `soft_l1` with `f_scale = 1`: linear in effect for residuals in seconds.
+    SoftL1,
+    /// SciPy's `linear`, for residuals of any unit.
+    Linear,
+}
+
+impl Loss {
+    fn cost(self, residuals: &DVector<f64>) -> f64 {
+        match self {
+            Self::SoftL1 => soft_l1_cost(residuals),
+            Self::Linear => 0.5 * residuals.norm_squared(),
+        }
+    }
+
+    fn scaled_system(self, jacobian: DMatrix<f64>, residuals: &DVector<f64>) -> (DMatrix<f64>, DVector<f64>) {
+        match self {
+            Self::SoftL1 => robust_scaled_system(&jacobian, residuals),
+            Self::Linear => (jacobian, residuals.clone()),
+        }
+    }
+}
+
 pub(crate) fn soft_l1_cost(residuals: &DVector<f64>) -> f64 {
     0.5 * residuals
         .iter()
@@ -246,6 +271,24 @@ pub fn scipy_trf_least_squares(
     initial_position: Vector3<f64>,
     settings: &TrfSettings,
 ) -> Option<TrfOutcome> {
+    trust_region_least_squares(model, initial_position, settings, Loss::SoftL1)
+}
+
+/// The same with SciPy's default `loss="linear"`.
+pub fn scipy_trf_linear_least_squares(
+    model: &dyn PositionResidualModel,
+    initial_position: Vector3<f64>,
+    settings: &TrfSettings,
+) -> Option<TrfOutcome> {
+    trust_region_least_squares(model, initial_position, settings, Loss::Linear)
+}
+
+fn trust_region_least_squares(
+    model: &dyn PositionResidualModel,
+    initial_position: Vector3<f64>,
+    settings: &TrfSettings,
+    loss: Loss,
+) -> Option<TrfOutcome> {
     let mut position = initial_position;
     let mut residuals = model.residuals(&position);
     if !all_finite(residuals.as_slice()) {
@@ -253,9 +296,9 @@ pub fn scipy_trf_least_squares(
     }
     let residual_count = residuals.len();
     let mut function_evaluations = 1_usize;
-    let mut cost = soft_l1(&residuals).0;
-    let (mut jacobian, mut scaled_residuals) = robust_scaled_system(
-        &forward_difference_jacobian(model, &position, &residuals),
+    let mut cost = loss.cost(&residuals);
+    let (mut jacobian, mut scaled_residuals) = loss.scaled_system(
+        forward_difference_jacobian(model, &position, &residuals),
         &residuals,
     );
     let mut gradient = jacobian.transpose() * &scaled_residuals;
@@ -301,7 +344,7 @@ pub fn scipy_trf_least_squares(
                 radius = RADIUS_SHRINK_FACTOR * step_norm;
                 continue;
             }
-            candidate_cost = soft_l1_cost(&candidate_residuals);
+            candidate_cost = loss.cost(&candidate_residuals);
             actual_reduction = cost - candidate_cost;
             let (new_radius, ratio) = update_trust_radius(
                 radius,
@@ -329,7 +372,7 @@ pub fn scipy_trf_least_squares(
             residuals = candidate_residuals;
             cost = candidate_cost;
             let raw_jacobian = forward_difference_jacobian(model, &position, &residuals);
-            (jacobian, scaled_residuals) = robust_scaled_system(&raw_jacobian, &residuals);
+            (jacobian, scaled_residuals) = loss.scaled_system(raw_jacobian, &residuals);
             gradient = jacobian.transpose() * &scaled_residuals;
         }
     }
@@ -342,4 +385,32 @@ pub fn scipy_trf_least_squares(
         function_evaluations,
         scaled_jacobian: jacobian,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two readings of every coordinate that disagree by far more than one unit.
+    struct DisagreeingReadings;
+
+    impl PositionResidualModel for DisagreeingReadings {
+        fn residuals(&self, position: &Vector3<f64>) -> DVector<f64> {
+            DVector::from_fn(9, |row, _| position[row % 3] - if row < 6 { 0.0 } else { 300.0 })
+        }
+
+        fn jacobian(&self, _position: &Vector3<f64>) -> DMatrix<f64> {
+            DMatrix::from_fn(9, 3, |row, column| f64::from(u8::from(row % 3 == column)))
+        }
+    }
+
+    #[test]
+    fn only_the_linear_loss_averages_large_residuals() {
+        let start = Vector3::new(10.0, 10.0, 10.0);
+        let settings = TrfSettings::default();
+        let linear = scipy_trf_linear_least_squares(&DisagreeingReadings, start, &settings).expect("solves");
+        assert!((linear.position_m - Vector3::repeat(100.0)).norm() < 1.0e-6, "{linear:?}");
+        let limited = scipy_trf_least_squares(&DisagreeingReadings, start, &settings).expect("solves");
+        assert!(limited.position_m.amax() < 2.0, "{limited:?}");
+    }
 }
