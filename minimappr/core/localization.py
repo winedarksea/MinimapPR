@@ -48,7 +48,7 @@ from minimappr.core.pair_timing_uncertainty import (
     solver_reference_time_std_seconds,
 )
 from minimappr.core.sound_speed import speed_of_sound_mps
-from minimappr.core.tdoa_outlier_loss import DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
+from minimappr.core.tdoa_outlier_refit import DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION, DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
 from minimappr.core.tdoa_measurements import (
     PairMeasurementStats,
     cross_node_refusal_result_update,
@@ -290,8 +290,9 @@ class LocalizationEngine:
     # Bearing-cone radial std floor of an unobservable-range solve
     # (far_field_bearing_cone.py; Settings localization_cone_radial_std_floor_m).
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M
-    # Settings localization_tdoa_outlier_scale_seconds (tdoa_outlier_loss.py; 0 = off).
+    # Settings localization_tdoa_outlier_scale_seconds (tdoa_outlier_refit.py; 0 = off).
     tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
+    sound_speed_uncertainty_fraction: float = DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION
     # Multi-node curvature guard (plan 2.5; Settings
     # localization_network_curvature_guard_enabled). Off = legacy.
     network_curvature_guard_enabled: bool = False
@@ -441,6 +442,7 @@ class LocalizationEngine:
                 cone_radial_std_floor_m=self.cone_radial_std_floor_m,
                 network_curvature_guard_enabled=self.network_curvature_guard_enabled,
                 tdoa_outlier_scale_seconds=self.tdoa_outlier_scale_seconds,
+                sound_speed_uncertainty_fraction=self.sound_speed_uncertainty_fraction,
             )
         except (ValueError, np.linalg.LinAlgError) as exc:
             raise LocalizationError(str(exc)) from exc

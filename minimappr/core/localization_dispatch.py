@@ -763,6 +763,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
         ),
         cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
         tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+        sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
         network_curvature_guard_enabled=cfg.localization_network_curvature_guard_enabled,
     )
     algorithms: dict[str, Localizer] = {
@@ -783,6 +784,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
             **cross_node_search_kwargs,
         ),
         "music": MusicLocalizer(
@@ -801,6 +803,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
             **cross_node_search_kwargs,
         ),
         "esprit": EspritLocalizer(
@@ -817,6 +820,7 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
             tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
             **cross_node_search_kwargs,
         ),
     }

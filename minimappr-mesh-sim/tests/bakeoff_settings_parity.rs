@@ -92,10 +92,15 @@ fn gate_and_seed_defaults_match_the_python_settings() {
 
 #[test]
 fn outlier_scale_matches_the_python_solver_default() {
-    let outlier_module = repository_file("minimappr/core/tdoa_outlier_loss.py");
+    let outlier_module = repository_file("minimappr/core/tdoa_outlier_refit.py");
     assert_eq!(
         PointBakeoffConfig::default().production.tdoa_outlier_scale_s,
         python_module_constant(&outlier_module, "DEFAULT_TDOA_OUTLIER_SCALE_SECONDS")
+    );
+    // The bake-off has no setting for this one: the re-solve takes the solver's default.
+    assert_eq!(
+        minimappr_core::tdoa_solver::outlier_pair_refit::DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
+        python_module_constant(&outlier_module, "DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION")
     );
 }
 

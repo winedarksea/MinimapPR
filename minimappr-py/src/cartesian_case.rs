@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use minimappr_core::tdoa_solver::cartesian_tdoa_solve::{
-    CartesianRefinementEngine, CartesianTdoaSolve, CartesianTdoaSolveRequest,
+    CartesianRefinementEngine, CartesianTdoaSolve, CartesianTdoaSolveRequest, NodePositionUncertainty,
     BEARING_OBSERVED_OBS_FACTOR_FLOOR, DEFAULT_FAR_FIELD_INITIAL_RANGE_M,
 };
 use minimappr_core::tdoa_solver::far_field_model_selection::{
@@ -103,10 +103,20 @@ pub struct CartesianCaseInput {
     network_curvature_guard_enabled: bool,
     #[serde(default = "default_tdoa_outlier_scale_seconds")]
     tdoa_outlier_scale_seconds: f64,
+    #[serde(default = "default_sound_speed_uncertainty_fraction")]
+    sound_speed_uncertainty_fraction: f64,
+    /// Node -> stated 1-sigma position error (m); needs `sensor_node_ids`.
+    #[serde(default)]
+    node_position_std_m: Option<BTreeMap<String, f64>>,
+    #[serde(default)]
+    far_field_max_range_m: Option<f64>,
 }
 
+fn default_sound_speed_uncertainty_fraction() -> f64 {
+    minimappr_core::tdoa_solver::outlier_pair_refit::DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION
+}
 fn default_tdoa_outlier_scale_seconds() -> f64 {
-    minimappr_core::tdoa_solver::outlier_limited_residuals::DEFAULT_TDOA_OUTLIER_SCALE_S
+    minimappr_core::tdoa_solver::outlier_pair_refit::DEFAULT_TDOA_OUTLIER_SCALE_S
 }
 fn default_cone_radial_std_floor_m() -> f64 {
     minimappr_core::range_projection::CONE_RADIAL_STD_FLOOR_M
@@ -164,21 +174,25 @@ impl CartesianCaseInput {
         request.far_field_initial_range_m = self.far_field_initial_range_m;
         request.far_field_prior_radial_std_m = self.far_field_prior_radial_std_m;
         request.radial_refinement_enabled = self.radial_refinement_enabled;
-        request.far_field_max_range_m = None;
+        request.far_field_max_range_m = self.far_field_max_range_m;
         request.bearing_observed_obs_floor = self.bearing_observed_obs_floor;
         request.canopy_height_prior = None;
         request.refinement_engine = CartesianRefinementEngine::ScipyTrfParity;
-        request.node_position_uncertainty = None;
         request.clock_offset_uncertainty = None;
         request.plane_mirror_covariance_enabled = true;
         request.compact_array_guard = CompactArrayGuardSettings {
             curvature_evidence_timing_floor_seconds: self.curvature_evidence_timing_floor_seconds,
             minimum_near_field_range_apertures: self.minimum_near_field_range_apertures,
         };
+        request.node_position_uncertainty = self.node_position_std_m.map(|node_position_std_m| NodePositionUncertainty {
+            sensor_node_ids: self.sensor_node_ids.clone().unwrap_or_default(),
+            node_position_std_m,
+        });
         request.sensor_node_ids = self.sensor_node_ids;
         request.cone_radial_std_floor_m = self.cone_radial_std_floor_m;
         request.network_curvature_guard_enabled = self.network_curvature_guard_enabled;
         request.tdoa_outlier_scale_s = self.tdoa_outlier_scale_seconds;
+        request.sound_speed_uncertainty_fraction = self.sound_speed_uncertainty_fraction;
         request
     }
 }

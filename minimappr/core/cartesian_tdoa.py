@@ -55,11 +55,10 @@ from minimappr.core.spatial_constraints import (
     spatial_constraint_residual_seconds,
 )
 from minimappr.core.subspace_bearing import BearingPrior
-from minimappr.core.tdoa_outlier_loss import (
+from minimappr.core.tdoa_outlier_refit import (
+    DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
     DEFAULT_TDOA_OUTLIER_SCALE_SECONDS,
-    UNLIMITED_LOSS_SCALE,
-    has_outlier,
-    outlier_limited,
+    refit_without_outlier_pairs,
 )
 from minimappr.core.tdoa_measurements import (
     PairTdoaMeasurement,
@@ -284,6 +283,7 @@ def solve_cartesian_tdoa(
     cone_radial_std_floor_m: float = CONE_RADIAL_STD_FLOOR_M,
     network_curvature_guard_enabled: bool = False,
     tdoa_outlier_scale_seconds: float = DEFAULT_TDOA_OUTLIER_SCALE_SECONDS,
+    sound_speed_uncertainty_fraction: float = DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
 ) -> CartesianTdoaSolve:
     """``node_position_uncertainty`` (stated node position accuracies) widens
     the covariance by the nodes' rigid position errors propagated through this
@@ -311,10 +311,11 @@ def solve_cartesian_tdoa(
     clock/position noise to a bearing placeholder
     (``far_field_model_selection.network_far_field_alternative_if_curvature_unsupported``);
     it needs ``sensor_node_ids``.
-    ``tdoa_outlier_scale_seconds`` is the weighted residual beyond which a row
-    counts by its size, not its square (``core/tdoa_outlier_loss.py``; 0 = plain
-    least squares). It steers the position only: the covariance keeps the plain
-    residual rms, so pairs the fit rejects still widen the stated region."""
+    ``tdoa_outlier_scale_seconds`` (0 = plain least squares) and
+    ``sound_speed_uncertainty_fraction`` decide which pairs miss by too much to be
+    honest and are left out (``core/tdoa_outlier_refit.py``). That steers the
+    position only: the covariance keeps the residual rms of every pair, so the
+    ones left out still widen the stated region."""
     bearing_constraints = bearing_constraints or []
     amplitude_constraints = amplitude_constraints or []
     sensor_ids = sorted(sensor_positions)
@@ -367,15 +368,9 @@ def solve_cartesian_tdoa(
     if algebraic_position is not None:
         initial_positions.insert(0, algebraic_position)
 
-    def combined_residual_seconds(position_m: np.ndarray) -> np.ndarray:
+    def constraint_residual_seconds(position_m: np.ndarray) -> np.ndarray:
         return np.concatenate(
             (
-                _weighted_residual_seconds(
-                    position_m,
-                    sensor_positions=sensor_positions,
-                    measurements=measurements,
-                    sound_speed_mps=sound_speed_mps,
-                ),
                 _bearing_prior_residual_seconds(
                     position_m,
                     centroid_m=centroid_m,
@@ -391,29 +386,36 @@ def solve_cartesian_tdoa(
             )
         )
 
+    def combined_residual_seconds(position_m: np.ndarray) -> np.ndarray:
+        pair_residual_seconds = _weighted_residual_seconds(
+            position_m,
+            sensor_positions=sensor_positions,
+            measurements=measurements,
+            sound_speed_mps=sound_speed_mps,
+        )
+        return np.concatenate((pair_residual_seconds, constraint_residual_seconds(position_m)))
+
     residual_scale = optimizer_residual_scale(measurement.weight for measurement in measurements)
 
     def optimized_residual(position_m: np.ndarray) -> np.ndarray:
         return combined_residual_seconds(position_m) * residual_scale
 
-    def limited_residual_seconds(position_m: np.ndarray) -> np.ndarray:
-        return outlier_limited(combined_residual_seconds(position_m), tdoa_outlier_scale_seconds)
-
-    def refine(initial_position: np.ndarray, optimizer_loss_scale: float) -> np.ndarray | None:
+    candidate_solutions: list[tuple[float, np.ndarray]] = []
+    for initial_position in initial_positions[:MAX_REFINEMENT_START_COUNT]:
+        solved = None
         try:
             solved = least_squares(
                 optimized_residual,
                 x0=initial_position,
                 method="trf",
                 loss="soft_l1",
-                f_scale=optimizer_loss_scale,
                 max_nfev=MAX_REFINEMENT_EVALUATIONS,
                 xtol=1.0e-9,
                 ftol=1.0e-9,
                 gtol=1.0e-9,
             )
         except (ValueError, np.linalg.LinAlgError):
-            return None
+            continue
         if not solved.success and np.all(np.isfinite(solved.x)):
             try:
                 solved = least_squares(
@@ -421,51 +423,44 @@ def solve_cartesian_tdoa(
                     x0=solved.x,
                     method="trf",
                     loss="soft_l1",
-                    f_scale=optimizer_loss_scale,
                     max_nfev=MAX_RETRY_REFINEMENT_EVALUATIONS,
                     xtol=1.0e-11,
                     ftol=1.0e-11,
                     gtol=1.0e-11,
                 )
             except (ValueError, np.linalg.LinAlgError):
-                return None
-        if solved.success and np.all(np.isfinite(solved.x)) and np.all(np.isfinite(solved.jac)):
-            return solved.x
-        return None
-
-    def candidates_from(
-        starts: list[np.ndarray], optimizer_loss_scale: float, cost_residual: Callable[[np.ndarray], np.ndarray]
-    ) -> list[tuple[float, np.ndarray]]:
-        candidates = []
-        for start in starts:
-            refined = refine(start, optimizer_loss_scale)
-            if refined is not None:
-                residual = cost_residual(refined)
-                cost = float(np.dot(residual, residual))
-                if np.isfinite(cost):
-                    candidates.append((cost, refined))
-        return candidates
-
-    candidate_solutions = candidates_from(
-        initial_positions[:MAX_REFINEMENT_START_COUNT], UNLIMITED_LOSS_SCALE, combined_residual_seconds
-    )
+                continue
+        if not solved.success:
+            continue
+        residual = combined_residual_seconds(solved.x)
+        cost = float(np.dot(residual, residual))
+        if (
+            np.all(np.isfinite(solved.x))
+            and np.all(np.isfinite(residual))
+            and np.all(np.isfinite(solved.jac))
+            and np.isfinite(cost)
+        ):
+            candidate_solutions.append((cost, solved.x))
     if not candidate_solutions:
         raise ValueError("Cartesian TDOA refinement did not converge")
     _, best_position = min(candidate_solutions, key=lambda candidate: candidate[0])
-
-    # The limited fit starts from the least-squares minima: from a distant start
-    # its gradient is so flat that it stops short of a far source.
-    outliers_limited = has_outlier(combined_residual_seconds(best_position), tdoa_outlier_scale_seconds)
-    if outliers_limited:
-        limited_solutions = candidates_from(
-            [position for _, position in candidate_solutions],
-            # In seconds, so it moves with the residuals the optimiser sees.
-            tdoa_outlier_scale_seconds * residual_scale,
-            limited_residual_seconds,
-        )
-        if limited_solutions:
-            _, best_position = min(limited_solutions, key=lambda candidate: candidate[0])
-    range_search_residual = limited_residual_seconds if outliers_limited else combined_residual_seconds
+    outlier_refit = refit_without_outlier_pairs(
+        least_squares_positions_m=[position for _, position in candidate_solutions],
+        best_position_m=best_position,
+        measurements=measurements,
+        sensor_positions=sensor_positions,
+        sound_speed_mps=sound_speed_mps,
+        sample_time_std_s=sample_time_std_s,
+        outlier_scale_seconds=tdoa_outlier_scale_seconds,
+        sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
+        node_position_uncertainty=node_position_uncertainty,
+        constraint_residual_seconds=constraint_residual_seconds,
+        maximum_range_m=far_field_max_range_m,
+    )
+    range_search_residual = combined_residual_seconds
+    if outlier_refit is not None:
+        best_position = outlier_refit.position_m
+        range_search_residual = outlier_refit.range_search_residual_seconds
 
     residual = combined_residual_seconds(best_position)
     residual_rms_s = float(np.sqrt(np.mean(np.square(residual))))

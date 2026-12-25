@@ -5,9 +5,9 @@
 //! The LM engine differs from the server's SciPy TRF in two ways that change
 //! results negligibly:
 //! - Plain LM replaces SciPy TRF with `loss="soft_l1"`. The first fit's loss
-//!   scale is 1 s and its residuals ~1e-5 s, so soft-L1 is least squares there;
-//!   the outlier refit gives LM residuals whose squares already sum to the loss
-//!   ([`super::outlier_limited_residuals`]).
+//!   scale is 1 s and its residuals ~1e-5 s, so soft-L1 is least squares; the
+//!   outlier refit ([`super::outlier_pair_refit`]) puts its own loss into the
+//!   residuals.
 //! - LM uses the analytic Jacobian (SciPy used 2-point finite differences).
 //!
 //! Optional extension: a [`CanopyHeightPrior`] row plus a z-mirrored restart of
@@ -34,8 +34,8 @@ use super::measurement_types::{
     AmplitudeRatioConstraint, BearingPrior, PairTdoaMeasurement, SensorPositions,
     SpatialBearingConstraint,
 };
-use super::outlier_limited_residuals::{
-    has_outlier, LossScaledModel, OutlierLimitedModel, DEFAULT_TDOA_OUTLIER_SCALE_S,
+use super::outlier_pair_refit::{
+    refit_without_outlier_pairs, DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION, DEFAULT_TDOA_OUTLIER_SCALE_S,
 };
 use super::radial_range_refinement::{
     adaptive_radial_refinement, radial_standard_deviation, RadialRefinementRequest,
@@ -149,10 +149,11 @@ pub struct CartesianTdoaSolveRequest {
     /// noise becomes a bearing placeholder
     /// ([`super::network_curvature_guard`]). Needs `sensor_node_ids`.
     pub network_curvature_guard_enabled: bool,
-    /// Weighted residual (s) beyond which a row counts by its size, not its
-    /// square ([`super::outlier_limited_residuals`]); 0 = plain least squares.
-    /// Steers the position only: the covariance keeps the plain residual rms.
+    /// Pairs that miss by more than this and three of their own sigmas (s) are left
+    /// out ([`super::outlier_pair_refit`]); 0 = plain least squares.
     pub tdoa_outlier_scale_s: f64,
+    /// 1-sigma relative error of `sound_speed_mps` along a path (temperature, wind).
+    pub sound_speed_uncertainty_fraction: f64,
 }
 
 /// Sensor id -> node id, and each node's per-axis 1-sigma position error (m).
@@ -208,6 +209,7 @@ impl CartesianTdoaSolveRequest {
             cone_radial_std_floor_m: CONE_RADIAL_STD_FLOOR_M,
             network_curvature_guard_enabled: false,
             tdoa_outlier_scale_s: DEFAULT_TDOA_OUTLIER_SCALE_S,
+            sound_speed_uncertainty_fraction: DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
         }
     }
 
@@ -359,44 +361,63 @@ fn lowest_cost(candidates: &[(f64, Vector3<f64>)]) -> Option<Vector3<f64>> {
         .map(|(_, position)| *position)
 }
 
-/// SciPy's gradient test is absolute, and dividing the residuals by the loss
-/// scale divides the gradient by its square.
-fn settings_for_loss_scale(settings: TrfSettings, loss_scale_s: f64) -> TrfSettings {
+/// Bounds the outlier refit's time; Python `MAX_REFIT_EVALUATIONS`.
+const MAX_REFIT_EVALUATIONS: usize = 60;
+
+/// SciPy settings of the outlier refit. Its gradient test is absolute and Python fits
+/// it in sample times, so in seconds the limit shrinks by the square.
+fn refit_trf_settings(sample_time_std_s: f64) -> TrfSettings {
     TrfSettings {
-        gtol: settings.gtol / (loss_scale_s * loss_scale_s),
-        ..settings
+        gtol: SCIPY_PRIMARY_TRF_SETTINGS.gtol * sample_time_std_s * sample_time_std_s,
+        max_function_evaluations: MAX_REFIT_EVALUATIONS,
+        ..SCIPY_PRIMARY_TRF_SETTINGS
     }
 }
 
-/// One refinement; `Some((cost, x))` for an accepted candidate. An
-/// `outlier_scale_s` limits the pull of rows beyond it; `None` is least squares.
+/// One refinement; `Some((cost, x))` for an accepted candidate.
 fn refine_from_start(
-    model: &CartesianResidualModel<'_>,
+    model: &dyn PositionResidualModel,
     start: Vector3<f64>,
     engine: CartesianRefinementEngine,
     residual_scale: f64,
-    outlier_scale_s: Option<f64>,
 ) -> Option<(f64, Vector3<f64>)> {
-    let limited = outlier_scale_s.map(|scale| OutlierLimitedModel { model, outlier_scale_s: scale });
-    let cost_model: &dyn PositionResidualModel = limited.as_ref().map_or(model, |limited| limited);
     let position = match engine {
         CartesianRefinementEngine::LevenbergMarquardt => {
-            let outcome = refine_position_with_retry(cost_model, start, residual_scale);
+            let outcome = refine_position_with_retry(model, start, residual_scale);
             outcome.converged.then_some(outcome.position_m)?
         }
         CartesianRefinementEngine::ScipyTrfParity => {
-            let loss_scale_s = outlier_scale_s.unwrap_or(1.0);
-            let scaled = LossScaledModel { model, loss_scale_s };
-            let primary = settings_for_loss_scale(SCIPY_PRIMARY_TRF_SETTINGS, loss_scale_s);
-            let mut outcome = scipy_trf_least_squares(&scaled, start, &primary)?;
+            let mut outcome = scipy_trf_least_squares(model, start, &SCIPY_PRIMARY_TRF_SETTINGS)?;
             if !outcome.success && outcome.position_m.iter().all(|value| value.is_finite()) {
-                let retry = settings_for_loss_scale(SCIPY_RETRY_TRF_SETTINGS, loss_scale_s);
-                outcome = scipy_trf_least_squares(&scaled, outcome.position_m, &retry)?;
+                outcome = scipy_trf_least_squares(model, outcome.position_m, &SCIPY_RETRY_TRF_SETTINGS)?;
             }
             (outcome.success && outcome.jacobian_finite).then_some(outcome.position_m)?
         }
     };
-    let cost = residual_cost(cost_model, &position);
+    finite_candidate(model, position)
+}
+
+/// One fit of the outlier refit. Like Python's, an unconverged one still counts: its
+/// cost decides, and the budget is what bounds the solve time.
+fn refit_from_start(
+    model: &dyn PositionResidualModel,
+    start: Vector3<f64>,
+    engine: CartesianRefinementEngine,
+    sample_time_std_s: f64,
+) -> Option<(f64, Vector3<f64>)> {
+    let position = match engine {
+        CartesianRefinementEngine::LevenbergMarquardt => {
+            refine_position_with_retry(model, start, 1.0 / sample_time_std_s).position_m
+        }
+        CartesianRefinementEngine::ScipyTrfParity => {
+            scipy_trf_least_squares(model, start, &refit_trf_settings(sample_time_std_s))?.position_m
+        }
+    };
+    finite_candidate(model, position)
+}
+
+fn finite_candidate(model: &dyn PositionResidualModel, position: Vector3<f64>) -> Option<(f64, Vector3<f64>)> {
+    let cost = residual_cost(model, &position);
     (cost.is_finite() && position.iter().all(|value| value.is_finite())).then_some((cost, position))
 }
 
@@ -429,32 +450,29 @@ pub fn solve_cartesian_tdoa(
     let (starts, plane_wave_direction) =
         initial_positions(request, &centroid_m, aperture_m, minimum_position_std_m)?;
     let residual_scale = 1.0 / sample_time_std_s;
-    let refine = |start: Vector3<f64>, outlier_scale_s: Option<f64>| {
-        refine_from_start(&model, start, request.refinement_engine, residual_scale, outlier_scale_s)
-    };
-    let mut candidates: Vec<(f64, Vector3<f64>)> =
-        starts.into_iter().filter_map(|start| refine(start, None)).collect();
+    let refine =
+        |start: Vector3<f64>| refine_from_start(&model, start, request.refinement_engine, residual_scale);
+    let mut candidates: Vec<(f64, Vector3<f64>)> = starts.into_iter().filter_map(refine).collect();
     if let (Some(canopy), Some(position)) = (&request.canopy_height_prior, lowest_cost(&candidates)) {
         let probes = canopy.band_probe_starts(&position, centroid_m.z);
-        candidates.extend(probes.into_iter().filter_map(|probe| refine(probe, None)));
+        candidates.extend(probes.into_iter().filter_map(refine));
     }
     let mut best_position =
         lowest_cost(&candidates).ok_or(TdoaSolverError::RefinementDidNotConverge)?;
-
-    // The limited fit starts from the least-squares minima: from a distant
-    // start its gradient is so flat that it stops short of a far source.
-    let outlier_scale_s = request.tdoa_outlier_scale_s;
-    let limited_model = has_outlier(&model.residuals(&best_position), outlier_scale_s)
-        .then_some(OutlierLimitedModel { model: &model, outlier_scale_s });
-    if limited_model.is_some() {
-        let refits: Vec<(f64, Vector3<f64>)> = candidates
-            .iter()
-            .filter_map(|(_, position)| refine(*position, Some(outlier_scale_s)))
-            .collect();
-        best_position = lowest_cost(&refits).unwrap_or(best_position);
+    let outlier_refit = refit_without_outlier_pairs(
+        request,
+        &model,
+        candidates.iter().map(|(_, position)| *position),
+        &best_position,
+        &centroid_m,
+        sample_time_std_s,
+        |refit_model, start| refit_from_start(refit_model, start, request.refinement_engine, sample_time_std_s),
+    );
+    let mut range_search_model: &dyn PositionResidualModel = &model;
+    if let Some((refit_model, position)) = &outlier_refit {
+        best_position = *position;
+        range_search_model = refit_model;
     }
-    let range_search_model: &dyn PositionResidualModel =
-        limited_model.as_ref().map_or(&model, |limited| limited);
 
     let mut residual_rms_s = root_mean_square(&model.residuals(&best_position));
     let mut effective_time_std_s = residual_rms_s.max(sample_time_std_s);

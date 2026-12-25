@@ -161,6 +161,7 @@ CONFIG_STAGE_GROUPS: tuple[tuple[str, str, PipelineStageKind | None, tuple[str, 
             # hard-coded geometry constants made configurable (TODO 2.2)
             "localization_cone_radial_std_floor_m",
             "localization_tdoa_outlier_scale_seconds",
+            "localization_sound_speed_uncertainty_fraction",
             "localization_phase_slope_max_tau_seconds",
             "multi_node_bearing_fusion_enabled",
             "localization_bearing_cone_far_field_envelope_enabled",
