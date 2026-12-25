@@ -439,3 +439,99 @@ async def test_saving_gives_way_at_once_while_another_process_writes(open_storag
         # Ingest writes queue behind this one; SQLite's own wait would be 5 s.
         assert time.monotonic() - started < 2.0
         assert recorder.snapshot()["failed_writes"] >= 1
+
+
+def _step_server_clock(clock: ManualClock, node: SimulatedNode, seconds: int) -> None:
+    clock.wall_offset_ns += seconds * NANOSECONDS_PER_SECOND
+    node.clock_error_ns -= seconds * NANOSECONDS_PER_SECOND
+
+
+@pytest.mark.parametrize("held_seconds", [0.0, 3.0])
+@pytest.mark.parametrize("step_seconds", [0, 3_600, -3_600, 40 * 86_400])
+async def test_a_clock_step_over_a_restart_distorts_no_record(open_storage, step_seconds, held_seconds) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=16)
+    last_heard_ns = clock.wall_ns()
+    await _kill(first)
+    held = node.capture_seconds(held_seconds)
+    node.capture_seconds(40.0)
+    _step_server_clock(clock, node, step_seconds)
+    second = _recorder(storage, clock)
+    second.set_event_loop_stall_monitor(EventLoopStallMonitor(monotonic_seconds=clock.monotonic))
+    await second.start()
+    for frame in held:
+        frame.received_ns = clock.wall_ns()
+        second.observe(frame)
+    await _run_on(node, second, seconds=30)
+    node.capture_seconds(5.0)
+    await _run_on(node, second, seconds=75)
+
+    link, restart = sorted(await _outages(storage), key=lambda row: row.lost_seconds)
+    assert restart.server_was_stopped and restart.times_uncertain is (step_seconds != 0)
+    assert restart.server_longest_stall_seconds is None
+    assert 40.0 <= restart.lost_seconds <= 45.1
+    assert 0 <= last_heard_ns - restart.server_start_ns <= 5.1 * NANOSECONDS_PER_SECOND
+    assert link.lost_seconds == pytest.approx(5.0)
+    assert not link.server_was_stopped and not link.times_uncertain
+    assert (link.server_end_ns - link.server_start_ns) / NANOSECONDS_PER_SECOND == pytest.approx(5.1)
+    daily = await _daily(storage)
+    assert len(daily) == (2 if step_seconds > 86_400 else 1)
+    assert sum(totals.lost_seconds for _, _, totals in daily) == pytest.approx(restart.lost_seconds + 5.0)
+    await second.stop(5.0)
+
+
+async def test_nothing_lost_over_a_restart_with_a_clock_step_leaves_no_trace(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=16)
+    await first.stop(5.0)
+    held = node.capture_seconds(5.0)
+    _step_server_clock(clock, node, 3_600)
+    second = _recorder(storage, clock)
+    await second.start()
+    for frame in held:
+        frame.received_ns = clock.wall_ns()
+        second.observe(frame)
+    await _run_on(node, second, seconds=30)
+    assert await _outages(storage) == []
+    node.samples += 3 * 16_000  # Lost inside the node.
+    await _run_on(node, second)
+    (loss,) = await _outages(storage)
+    assert (loss.server_was_stopped, loss.server_end_ns - loss.server_start_ns) == (False, 0)
+    await second.stop(5.0)
+
+
+async def test_a_node_reboot_over_a_restart_is_recorded_even_if_the_clock_went_back(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", last_seen_ns=clock.wall_ns())
+    first, node = _recorder(storage, clock), SimulatedNode(clock)
+    await first.start()
+    await _run_on(node, first, seconds=16)
+    await first.stop(5.0)
+    clock.seconds += 40.0
+    _step_server_clock(clock, node, -3_600)
+    node.reboot(boot_session="boot-2", boot_id=78)
+    second = _recorder(storage, clock)
+    await second.start()
+    await _run_on(node, second)
+    (outage,) = await _outages(storage)
+    assert outage.node_restarted and outage.server_was_stopped and outage.times_uncertain
+    assert outage.lost_seconds is None
+    await second.stop(5.0)
+
+
+async def test_a_deleted_node_does_not_keep_the_other_streams_from_being_saved(open_storage) -> None:
+    clock = ManualClock()
+    storage = await open_storage("a.db", "node-a", "node-b")
+    recorder = _recorder(storage, clock)
+    for node_id in ("node-a", "node-b"):
+        SimulatedNode(clock, node_id=node_id).stream(recorder.observe, 1.0)
+    await storage.delete_node("node-a")  # By another process: the recorder is not told.
+    await recorder.sweep()
+    assert [row.node_id for row in await storage.list_audio_streams()] == ["node-b"]
+    assert recorder.snapshot()["failed_writes"] == 0

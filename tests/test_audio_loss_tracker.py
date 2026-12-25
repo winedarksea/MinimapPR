@@ -330,4 +330,81 @@ def test_regular_slow_uploads_never_grow_into_one_long_pause(clock, tracker) -> 
     node.capture_seconds(4.0)
     (loss,) = _run_on(node, tracker)
     assert loss.lost_seconds == pytest.approx(4.0)
-    assert loss.window.duration_seconds() < 6.0
+    # From the last batch on: that it came 0.1 s late is jitter, not an earlier break.
+    assert loss.window.duration_seconds() == pytest.approx(4.1, abs=0.06)
+
+
+@pytest.mark.parametrize("batch_seconds", [0.1, 1.0])
+def test_a_count_that_fell_short_does_not_tie_later_losses_to_an_old_outage(clock, tracker, batch_seconds) -> None:
+    node = SimulatedNode(clock)
+
+    def stream(seconds: float) -> list:
+        events = []
+        for _ in range(round(seconds / batch_seconds)):
+            for frame in sent_now(clock, node.capture_seconds(batch_seconds)):
+                tracker.observe(frame)
+            events += tracker.collect()
+        return events
+
+    stream(5.0)
+    node.capture_seconds(30.0)
+    node.samples -= 16_000  # Its audio clock stood still for a second.
+    node.sequence -= 10
+    first = stream(60.0)
+    node.samples += 3 * 16_000  # Lost inside the node, which keeps sending.
+    second = stream(14.0)
+    node.capture_seconds(5.0)
+    third = stream(14.0)
+
+    assert [event.lost_seconds for event in first + second + third] == [pytest.approx(s) for s in (29.0, 3.0, 5.0)]
+    assert second[0].window.duration_seconds() <= batch_seconds + 0.01
+    assert third[0].window.duration_seconds() == pytest.approx(5.0 + batch_seconds)
+
+
+def test_uploads_after_an_unannounced_reset_do_not_lengthen_the_outage(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 60.0)
+    clock.seconds += 30.0
+    node.reboot(boot_session=node.boot_session, boot_id=node.boot_id)
+    events = []
+    for _ in range(6):
+        for frame in sent_now(clock, node.capture_seconds(3.0)):
+            tracker.observe(frame)
+        events += tracker.collect()
+    (loss,) = [event for event in events if isinstance(event, LossSettled)]
+    assert loss.lost_seconds is None
+    assert loss.window.duration_seconds() == pytest.approx(33.0)
+
+
+def test_a_reboot_during_the_backlog_is_kept_apart_from_the_outage_before(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    held = node.capture_seconds(3.0)
+    node.capture_seconds(30.0)
+    (started,) = tracker.collect()
+    for frame in sent_now(clock, held[:10]):
+        tracker.observe(frame)
+    clock.seconds += 6.0
+    node.reboot(boot_session="boot-2", boot_id=78)
+
+    outage, reboot = _run_on(node, tracker)
+
+    assert (outage.outage_id, outage.node_restarted, outage.lost_seconds) == (started.outage_id, False, None)
+    assert outage.window.duration_seconds() == pytest.approx(33.0)
+    assert (reboot.node_restarted, reboot.lost_seconds) == (True, None)
+    assert reboot.window.duration_seconds() == pytest.approx(6.1)
+
+
+def test_a_reboot_after_everything_arrived_does_not_revive_the_silence_before(clock, tracker) -> None:
+    node = SimulatedNode(clock)
+    node.stream(tracker.observe, 5.0)
+    held = node.capture_seconds(12.0)
+    (started,) = tracker.collect()
+    for frame in sent_now(clock, held):
+        tracker.observe(frame)
+    node.stream(tracker.observe, 1.0)
+    clock.seconds += 6.0
+    node.reboot(boot_session="boot-2", boot_id=78)
+    withdrawn, reboot = _run_on(node, tracker)
+    assert withdrawn == OutageWithdrawn(node.node_id, started.outage_id)
+    assert reboot.node_restarted and reboot.window.duration_seconds() == pytest.approx(6.1)

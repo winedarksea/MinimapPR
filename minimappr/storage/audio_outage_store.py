@@ -44,6 +44,9 @@ class AudioOutageRow:
     # Above 0 after a server was killed: audio may have arrived for this much longer
     # than was saved, so ``lost_seconds`` may be too high by as much.
     start_uncertain_seconds: float
+    # The wall clock changed while no server ran: both times are as read, but the
+    # time between them is not how long the outage lasted.
+    times_uncertain: bool
     # None: this process was not watching for the whole gap.
     server_longest_stall_seconds: float | None
     server_stalled_seconds: float | None
@@ -98,7 +101,7 @@ class AudioLossChanges:
 
 _OUTAGE_COLUMNS = tuple(column.name for column in fields(AudioOutageRow))
 _JSON_COLUMNS = frozenset({"node_state_before", "node_state_after"})
-_BOOLEAN_COLUMNS = frozenset({"node_restarted", "server_was_stopped", "is_open"})
+_BOOLEAN_COLUMNS = frozenset({"node_restarted", "server_was_stopped", "times_uncertain", "is_open"})
 _TOTAL_COLUMNS = tuple(column.name for column in fields(AudioLossTotals))
 
 
@@ -118,6 +121,7 @@ async def ensure_audio_outage_tables(db: Any) -> None:
             server_was_stopped INTEGER NOT NULL,
             server_stopped_ns INTEGER,
             start_uncertain_seconds REAL NOT NULL,
+            times_uncertain INTEGER NOT NULL,
             server_longest_stall_seconds REAL,
             server_stalled_seconds REAL,
             node_state_before TEXT,

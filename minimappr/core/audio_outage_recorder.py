@@ -177,7 +177,8 @@ class AudioOutageRecorder:
     def _apply_settled_loss(self, event: LossSettled) -> None:
         window = event.window
         if event.lost_seconds is not None:
-            for day_start_ns, fraction in _fractions_by_day(window.server_start_ns, window.server_end_ns):
+            end_ns = None if window.times_uncertain else window.server_end_ns
+            for day_start_ns, fraction in _fractions_by_day(window.server_start_ns, end_ns):
                 self._totals(event.node_id, day_start_ns).lost_seconds += event.lost_seconds * fraction
         totals = self._totals(event.node_id, _day_start_ns(window.server_start_ns))
         if not event.is_outage:
@@ -195,10 +196,10 @@ class AudioOutageRecorder:
         row = self._ended_row(event)
         self._pending(event.node_id).outages[event.outage_id] = row
         _logger.warning(
-            "Audio outage on node %s: %s lost, uploads paused %.1f s, longest server stall %s%s",
+            "Audio outage on node %s: %s lost, uploads paused %s, longest server stall %s%s",
             event.node_id,
             _seconds_text(row.lost_seconds),
-            window.duration_seconds(),
+            _seconds_text(None if window.times_uncertain else window.duration_seconds()),
             _seconds_text(row.server_longest_stall_seconds),
             ", began with a server stop" if row.server_was_stopped else ", node restarted" if row.node_restarted else "",
         )
@@ -206,7 +207,8 @@ class AudioOutageRecorder:
     def _ended_row(self, event: LossSettled) -> AudioOutageRow:
         window = event.window
         stalls = None
-        if self._stall_monitor is not None and window.monotonic_end_seconds is not None:
+        watched = window.server_stopped_ns is None and window.monotonic_end_seconds is not None
+        if self._stall_monitor is not None and watched:
             stalls = self._stall_monitor.stalls_between(window.monotonic_start_seconds, window.monotonic_end_seconds)
         return AudioOutageRow(
             id=event.outage_id,
@@ -221,6 +223,7 @@ class AudioOutageRecorder:
             server_was_stopped=event.server_was_stopped,
             server_stopped_ns=window.server_stopped_ns,
             start_uncertain_seconds=window.start_uncertain_seconds,
+            times_uncertain=window.times_uncertain,
             server_longest_stall_seconds=None if stalls is None else stalls.longest_seconds,
             server_stalled_seconds=None if stalls is None else stalls.total_seconds,
             node_state_before=node_link_snapshot(window.before_diagnostics),
@@ -301,6 +304,7 @@ class AudioOutageRecorder:
         self._record_counts_by_node_and_day = await self._storage.count_audio_outages_by_day(since_ns=counted_since_ns)
         open_outages = {row.id: row for row in await self._storage.list_open_audio_outages()}
         server = await self._storage.last_audio_server_run()
+        clock_went_back = server is not None and now_ns < server.alive_ns
         for row in await self._storage.list_audio_streams() if server is not None else ():
             self._saved_audio_ns_by_node[row.node_id] = row.last_audio_ns
             # Heard from after this server's last sign of life: another one, without
@@ -323,12 +327,14 @@ class AudioOutageRecorder:
                 del open_outages[outage.id]
                 self._open_record_ids.add(outage.id)
                 outage.server_stopped_ns = stream.server_stopped_ns
+                outage.times_uncertain = clock_went_back
                 self._pending(row.node_id).outages[outage.id] = outage
             # Saved again although it did not move: the stop is new.
             self._saved_audio_ns_by_node[row.node_id] = -1
             self._tracker.resume_stream(
                 stream,
                 silent_seconds=max(0, now_ns - row.last_audio_ns) / NANOSECONDS_PER_SECOND,
+                times_uncertain=clock_went_back,
                 open_outage_id=None if outage is None else outage.id,
             )
         for outage in open_outages.values():
@@ -387,6 +393,7 @@ def _open_row(event: OutageStarted) -> AudioOutageRow:
         server_was_stopped=event.server_was_stopped,
         server_stopped_ns=event.window.server_stopped_ns,
         start_uncertain_seconds=event.window.start_uncertain_seconds,
+        times_uncertain=event.window.times_uncertain,
         server_longest_stall_seconds=None,
         server_stalled_seconds=None,
         node_state_before=node_link_snapshot(event.window.before_diagnostics),

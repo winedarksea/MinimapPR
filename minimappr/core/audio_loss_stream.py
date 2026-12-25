@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -78,10 +79,15 @@ class NodeStream:
     previous_boot: tuple[str, int | None] | None = None
     # The last break in uploads, and the position live audio had when it ended.
     # A node sends what it still holds first, however long that takes, so until
-    # the stream reaches that position any gap belongs to this break.
+    # the stream reaches that position any gap belongs to this break. Infinite
+    # after a server restart: only the wall clock says how long that took, and it
+    # may have been changed, so the positions must show when the backlog is through.
     pause: LossWindow | None = None
     pause_start_position: int = 0
     pause_end_position: float = 0.0
+    # How far uploads trail live audio (offset unknown) at best, and since when.
+    least_behind_seconds: float = math.inf
+    least_behind_since_seconds: float = 0.0
     # Since when only positions far behind the newest have arrived.
     far_behind_since_seconds: float | None = None
     gaps: list[MissingAudio] | None = None
@@ -89,6 +95,7 @@ class NodeStream:
     # For a stream carried over from an earlier process, until its next audio.
     server_stopped_ns: int | None = None
     start_uncertain_seconds: float = 0.0
+    times_uncertain: bool = False
 
 
 def frame_position(frame: ObservedFrame) -> tuple[PositionSource, int, int, float]:
@@ -139,6 +146,7 @@ def window_since_last_arrival(stream: NodeStream) -> LossWindow:
         before_diagnostics=stream.diagnostics,
         server_stopped_ns=stream.server_stopped_ns,
         start_uncertain_seconds=stream.start_uncertain_seconds,
+        times_uncertain=stream.times_uncertain,
     )
 
 

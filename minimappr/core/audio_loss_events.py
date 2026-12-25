@@ -61,6 +61,9 @@ class LossWindow:
     server_stopped_ns: int | None = None
     # A killed server may have received audio for this much longer than it saved.
     start_uncertain_seconds: float = 0.0
+    # The wall clock was changed while no server ran, so the server times do not
+    # tell how long this lasted.
+    times_uncertain: bool = False
 
     def duration_seconds(self) -> float:
         end = self.monotonic_end_seconds

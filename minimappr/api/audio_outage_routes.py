@@ -44,9 +44,10 @@ class AudioOutageView(BaseModel):
     server_end_ns: int | None  # None: ongoing, or the end was not seen.
     capture_start_ns: int
     capture_end_ns: int | None
-    # Until uploads ran steadily again; for an ongoing outage, so far.
+    # Until uploads resumed; for an ongoing outage, so far. None: end or duration unknown.
     silent_seconds: float | None
-    # None: ongoing, or not measurable (the node restarted or its end was not seen).
+    # None: ongoing, or not measurable: the node restarted (also when it did so with
+    # audio from before still unsent), or the end was not seen.
     lost_seconds: float | None
     # Zero with audio lost: the node itself failed to capture it.
     lost_frames: int | None
@@ -57,6 +58,8 @@ class AudioOutageView(BaseModel):
     server_stopped_ns: int | None
     # After a server was killed, lost_seconds may be too high by this much.
     start_uncertain_seconds: float
+    # The server's clock was changed while it was stopped: the times do not tell the duration.
+    times_uncertain: bool
     # None: not watched for the whole outage.
     server_longest_stall_seconds: float | None
     server_stalled_seconds: float | None
@@ -90,7 +93,9 @@ def _outage_view(row: AudioOutageRow, now_ns: int) -> AudioOutageView:
         **values,
         ongoing=row.is_open,
         silent_seconds=(
-            None if silence_end_ns is None else max(0, silence_end_ns - row.server_start_ns) / _NANOSECONDS_PER_SECOND
+            None
+            if silence_end_ns is None or row.times_uncertain
+            else max(0, silence_end_ns - row.server_start_ns) / _NANOSECONDS_PER_SECOND
         ),
         failure_counter_changes=failure_counter_changes(row.node_state_before, row.node_state_after),
     )
