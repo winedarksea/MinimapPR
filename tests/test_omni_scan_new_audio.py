@@ -306,6 +306,24 @@ async def test_a_node_that_keeps_rebooting_is_scanned_after_every_reboot() -> No
 
 
 @pytest.mark.asyncio
+async def test_an_overlapping_frame_placed_by_time_does_not_bring_back_old_sound() -> None:
+    """Without sample indices a jittery timestamp can overlap received audio."""
+    stream, results = _Stream(_buffer()), []
+    scanner = _scanner([stream], results)
+    for start_s, end_s in ((0.0, 30.0), (29.8, 30.3)):
+        await stream.buffer.append(
+            sensor_id=stream.sensor_id, sample_rate_hz=RATE_HZ, start_time_ns=T0_NS + round(start_s * NS),
+            samples=stream.heard(start_s + 50.0, end_s + 50.0),
+        )
+        await stream.buffer.append(
+            sensor_id=stream.sensor_id, sample_rate_hz=RATE_HZ, start_time_ns=T0_NS + round((end_s - 0.2) * NS),
+            samples=stream.heard(end_s, end_s + 0.25),
+        )
+        await scanner.scan_once()
+    assert results[1].audio.size == 3 * RATE_HZ
+
+
+@pytest.mark.asyncio
 async def test_a_backfilled_gap_is_scanned_and_a_repeated_frame_is_not() -> None:
     stream, results = _Stream(_buffer()), []
     scanner = _scanner([stream], results)

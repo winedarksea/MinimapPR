@@ -399,8 +399,11 @@ class SensorStreamBuffer:
         incoming_span = slice(incoming_offset, incoming_offset + samples.size)
         # Different audio on received samples: the node numbers afresh (a reboot
         # soon after its last one stays within the re-anchor threshold above).
-        replaces_received_audio = incoming_start_sample_index < current_end_sample_index and bool(
-            np.any(merged_coverage[incoming_span] & (merged[incoming_span] != samples))
+        # Frames placed by time only overlap through jitter: same numbering.
+        replaces_received_audio = (
+            explicit_sample_coverage
+            and incoming_start_sample_index < current_end_sample_index
+            and bool(np.any(merged_coverage[incoming_span] & (merged[incoming_span] != samples)))
         )
         # Late-arriving frames should overwrite previously padded zeros rather than
         # being discarded as overlap when HTTP delivery is slightly out of order.
