@@ -33,6 +33,17 @@ pub fn describe_ptz_failure(reason: &str) -> String {
         "target_out_of_range" => "The camera cannot turn that far.",
         "camera_position_unknown" => "Set the camera's position first.",
         "camera_height_unknown" => "Set the camera's height above ground first (Settings, Nodes).",
+        "held_by_manual" => "Someone was moving the camera by hand, so it was left alone.",
+        "placed_at_node" => "The sound could not be located, only heard at a node.",
+        "bearing_only_camera_far" => "Only the direction from a node is known, and the camera is not beside that node.",
+        "bearing_origin_unknown" => "Only a direction is known, and not from where.",
+        "target_too_old" => "It was heard too long ago.",
+        "target_time_in_future" => "The node's clock is wrong, so the age of the sound is unknown.",
+        "no_target_position" => "There was nothing with a position to aim at.",
+        "arrival_unconfirmed" => "The camera does not report its position, so no still was taken.",
+        "camera_shut_down" => "The camera was removed or the server stopped.",
+        "missing_node_id" => "The rule does not name a camera.",
+        "unknown_action_type" => "The rule has an action type cameras do not know.",
         "held_by_calibration" => "Calibration is using the camera.",
         "manual_control_unsupported" => "This camera has no manual controls here.",
         "stop_unsupported" => "This camera cannot be stopped from here.",
@@ -48,6 +59,27 @@ pub fn describe_ptz_failure(reason: &str) -> String {
     .to_string()
 }
 
+/// What became of a rule's camera action, from the alert's payload. None for other alerts.
+pub fn describe_camera_alert(destination: &str, payload: &serde_json::Value) -> Option<String> {
+    if destination != "effector" {
+        return None;
+    }
+    let text = |key: &str| payload.get(key).and_then(|value| value.as_str());
+    let reason = text("failure_class").map(describe_ptz_failure);
+    Some(match (text("status"), text("detail"), reason) {
+        (None, _, _) if payload.get("queued").is_some() => "Camera: waiting or moving.".to_string(),
+        (Some("COMPLETED"), Some("camera_moved_during_still"), _) => {
+            "Camera: still saved, but the camera was moved while taking it.".to_string()
+        }
+        (Some("COMPLETED"), _, _) => "Camera: done.".to_string(),
+        (_, Some("aimed_without_still"), Some(reason)) => {
+            format!("Camera: aimed, but no still was saved. {reason}")
+        }
+        (_, _, Some(reason)) => format!("Camera: {reason}"),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,5 +91,18 @@ mod tests {
         assert!(describe_ptz_failure("calibration_outdated:camera_position").starts_with("The camera position changed"));
         assert!(describe_ptz_failure("measurements_disagree:3").contains("tag 3"));
         assert_eq!(describe_ptz_failure("command_refused"), "command_refused");
+    }
+
+    #[test]
+    fn camera_alerts_say_what_happened() {
+        let describe = |payload| describe_camera_alert("effector", &payload).unwrap();
+        assert!(describe(serde_json::json!({"queued": true})).contains("moving"));
+        assert!(describe(serde_json::json!({"queued": true, "status": "COMPLETED", "detail": null})).contains("done"));
+        let skipped = serde_json::json!({"status": "REJECTED", "failure_class": "placed_at_node"});
+        assert!(describe(skipped.clone()).contains("could not be located"));
+        let no_still = serde_json::json!({"status": "FAILED", "failure_class": "timeout", "detail": "aimed_without_still"});
+        assert!(describe(no_still).contains("no still"));
+        assert_eq!(describe_camera_alert("cop", &skipped), None);
+        assert_eq!(describe_camera_alert("effector", &serde_json::json!({})), None);
     }
 }

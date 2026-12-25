@@ -1,4 +1,5 @@
 use crate::audio::detection_actions::DetectionAudioActions;
+use crate::ptz_messages::describe_camera_alert;
 use crate::state::{Alert, AppState, CopItemKind, CopSelection};
 use crate::ui::{
     alert_status_badge_class, classify_age_from_ns, cop_sidebar_element_id, is_cop_item_selected,
@@ -212,6 +213,7 @@ fn AlertCard(alert: Alert) -> impl IntoView {
         .destination
         .clone()
         .unwrap_or_else(|| "cop".to_string());
+    let camera_outcome = describe_camera_alert(&destination, &alert.payload);
     let payload_summary =
         if alert.payload.is_object() && !alert.payload.as_object().unwrap().is_empty() {
             serde_json::to_string(&alert.payload).unwrap_or_else(|_| "{}".to_string())
@@ -304,6 +306,7 @@ fn AlertCard(alert: Alert) -> impl IntoView {
             </header>
 
             <p class="alert-card-message">{message}</p>
+            {camera_outcome.map(|outcome| view! { <p class="alert-card-message">{outcome}</p> })}
 
             <div class="alert-evidence-grid">
                 <EvidencePivots detection_id=detection_id.clone() track_id=track_id.clone() />
