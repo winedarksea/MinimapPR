@@ -691,15 +691,18 @@ pub async fn snapshot_ptz_node(node_id: &str, track_id: Option<&str>) -> Result<
     }
 }
 
-/// Live state of the outbound Home Assistant MQTT bridge. Always 200 — a bridge
-/// that was never built reports `connection_state: "disabled"`.
+/// Live state of the outbound Home Assistant MQTT bridge. A bridge that
+/// was never built reports `connection_state: "disabled"`; 503/504 means the
+/// ingest process that owns the bridge is down or stalled, so its state is unknown.
 pub async fn get_hass_status() -> Result<crate::state::HassBridgeStatus, String> {
     let resp = Request::get("/api/v1/integrations/hass/status")
         .send()
         .await
         .map_err(|error| error.to_string())?;
     if !resp.ok() {
-        return Err(resp.text().await.unwrap_or_default());
+        let http_status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(readable_error_detail(http_status, &body));
     }
     resp.json::<crate::state::HassBridgeStatus>()
         .await
@@ -729,11 +732,18 @@ async fn hass_action(url: &str) -> Result<(), String> {
     if resp.ok() {
         return Ok(());
     }
+    let http_status = resp.status();
     let body = resp.text().await.unwrap_or_default();
-    let detail = serde_json::from_str::<serde_json::Value>(&body)
+    Err(readable_error_detail(http_status, &body))
+}
+
+/// The `detail` text of an API error, or the HTTP status when the body is not
+/// ours to show (empty, or a proxy's HTML page).
+fn readable_error_detail(http_status: u16, body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
         .ok()
-        .and_then(|value| value.get("detail").and_then(|d| d.as_str()).map(String::from));
-    Err(detail.unwrap_or(body))
+        .and_then(|value| value.get("detail").and_then(|d| d.as_str()).map(String::from))
+        .unwrap_or_else(|| format!("the server answered HTTP {http_status}"))
 }
 
 /// Arm a camera node's PTZ effector so it will accept slew/aim actions.
@@ -776,5 +786,21 @@ async fn ptz_action(url: &str, body: &serde_json::Value) -> Result<(), String> {
             .and_then(|v| v.as_str())
             .unwrap_or("action failed")
             .to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::readable_error_detail;
+
+    #[test]
+    fn hass_error_detail_shows_our_message_and_never_a_raw_body() {
+        assert_eq!(
+            readable_error_detail(504, r#"{"detail":"Ingest worker did not answer within 4 s"}"#),
+            "Ingest worker did not answer within 4 s"
+        );
+        for body in ["", "<html>Bad gateway</html>", r#"{"detail":[1]}"#] {
+            assert_eq!(readable_error_detail(502, body), "the server answered HTTP 502");
+        }
     }
 }

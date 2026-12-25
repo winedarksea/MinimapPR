@@ -8,6 +8,7 @@ from typing import Any
 
 from minimappr.interfaces import ActionDescriptor, RuleActionHandler
 from minimappr.models import DetectionEvent, TrackState
+from minimappr.storage.evidence_clip_queries import AUDIO_SOURCE_NONE, AUDIO_SOURCE_PENDING
 
 logger = logging.getLogger("minimappr.core.rules")
 
@@ -68,6 +69,8 @@ class WebsocketRuleActionHandler(RuleActionHandler):
             "payload": descriptor.payload,
             "detection_id": detection.id if detection else None,
             "track_id": track.id if track else None,
+            # A call's audio is written after its alert; the next poll of the alerts says how that went.
+            "audio_source": AUDIO_SOURCE_PENDING if detection else AUDIO_SOURCE_NONE,
         }
         # Omit rather than null-fill: the consumer types these as required
         # strings, and an explicit null fails deserialization where absence

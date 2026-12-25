@@ -420,17 +420,14 @@ def _build_hass_bridge(
     resolves to disabled, which keeps it fully dormant (no task, no queues, no
     ledger read) exactly like ``EffectorManager`` with no PTZ nodes.
     """
-    return HassBridge(config=settings.hass_config(), live_callback=live_hub.broadcast)
-
-
-def _wire_hass_live_event_tee(live_hub: LiveEventHub, hass_bridge: HassBridge) -> Callable[[], None]:
-    """Tee live events into the bridge. Returns the unsubscribe callable.
-
-    ``handle_live_event`` is a bare ``put_nowait`` — it runs inside
-    ``LiveEventHub.broadcast()`` on the fusion hot path, so all interpretation
-    happens later in the publisher task.
-    """
-    return live_hub.subscribe("hass_bridge", hass_bridge.handle_live_event)
+    return HassBridge(
+        config=settings.hass_config(),
+        live_callback=live_hub.broadcast,
+        # The bridge subscribes only while it runs. Its sink is a bare
+        # ``put_nowait``: it runs inside ``LiveEventHub.broadcast()`` on the
+        # fusion hot path, so interpretation happens later in the publisher task.
+        subscribe_to_live_events=lambda sink: live_hub.subscribe("hass_bridge", sink),
+    )
 
 
 def _wire_hass_rules_handler(fusion_node: FusionNode, hass_bridge: HassBridge) -> None:

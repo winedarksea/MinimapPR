@@ -171,6 +171,10 @@ usually the fastest way to find the knob you want.
 |---|---|---|
 | `MINIMAPPR_HOST` / `MINIMAPPR_PORT` | `0.0.0.0` / `8080` | bind address |
 | `MINIMAPPR_DB_PATH` | `data/minimappr.db` | SQLite database |
+| `MINIMAPPR_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
+| `MINIMAPPR_LOG_FILE_DIR` | empty (off) | Also write one rotating log file per process here: `minimappr-api.log`, `minimappr-ingest.log` or `minimappr-combined.log`. The log on stderr continues, so send that to `/dev/null` if it would otherwise fill a file |
+| `MINIMAPPR_LOG_FILE_MAX_BYTES` | `20000000` | Size at which a log file rotates |
+| `MINIMAPPR_LOG_FILE_BACKUP_COUNT` | `5` | Rotated files kept per process |
 | `MINIMAPPR_SITE_ORIGIN_SOURCE` | `auto` | derive site origin from node GPS midpoint, else the fallback coords below |
 | `MINIMAPPR_SITE_ORIGIN_LAT` / `_LON` / `_ALT_M` | `44.987` / `-93.258` / `0.0` | fallback reference point for local ↔ geographic conversion |
 | `MINIMAPPR_COORDINATE_MODE` | `flat` | `flat` (local XY meters) or `geodetic` |

@@ -88,6 +88,7 @@ def _host(settings: Settings, *, buffer=None, with_buffer: bool = True):
         coordinate_frame=None,
         zone_matcher=SimpleNamespace(),
         _on_transcript=_on_transcript,
+        alert_evidence=SimpleNamespace(on_speech_barred=_on_transcript),
     )
 
 

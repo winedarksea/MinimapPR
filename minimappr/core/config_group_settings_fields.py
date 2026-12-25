@@ -232,9 +232,11 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "reporting_window_seconds",
         "omni_suppression_scope",
         "omni_suppression_max_distance_m",
+        "pipeline_drop_summary_interval_seconds",
     ),
     "object_recording": ("iamf_ambi_profile",),
     "speech": ("speech_audio_dir",),
+    "evidence_clips": ("evidence_clip_dir",),
     "storage_retention": (
         "db_path",
         "snippet_dir",
@@ -265,6 +267,11 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "effector_status_poll_interval_seconds",
     ),
     "system": (
+        "log_level",
+        "log_file_dir",
+        "log_file_max_bytes",
+        "log_file_backup_count",
+        "log_queue_capacity_lines",
         "host",
         "port",
         "tcp_keepalive_idle_seconds",

@@ -179,6 +179,10 @@ def _classifier_retains_audio(classifier_source: str, label: str) -> bool:
     return normalized not in negatives
 
 
+def audio_classifier_source(classification_features: dict[str, Any]) -> str:
+    return str(classification_features.get("winner_member") or "yamnet").strip().lower()
+
+
 class DetectionAssembler:
     """Assembles DetectionEvent records from classification output.
 
@@ -251,6 +255,41 @@ class DetectionAssembler:
             "label_source": None,
             "birdnet_model_version": birdnet_model_version,
         })
+
+    def audio_is_never_stored(
+        self, *, label: str, classification_features: dict[str, Any], retention_tier: str
+    ) -> bool:
+        """Every rule but the retention policy file that keeps a call's audio off the disk.
+
+        Alert evidence (``alert_evidence.py``) asks this too, so a new rule belongs here. It
+        reads the policy file itself, because the one loaded for detections is that of the start.
+        """
+        if retention_tier in {"ephemeral", "experiment"}:
+            return True
+        # An explicit zero global retention is a privacy/storage opt-out for all
+        # classifier outputs; per-classifier defaults must not override it.
+        if self._snippet_retention_seconds <= 0:
+            return True
+        # Classifiers report a negative label ("unknown"/"ambient"/"no_drone")
+        # for non-detections. Never materialize an audio file for those; positive
+        # classes (drone, coyote, ...) keep their audio. Metadata remains available.
+        return not _classifier_retains_audio(audio_classifier_source(classification_features), label)
+
+    def audio_lifetime_seconds(
+        self, *, label: str, confidence: float, classification_features: dict[str, Any], retention_tier: str
+    ) -> float | None:
+        """How long a call's audio may be stored: 0 = never write it, ``None`` = no limit."""
+        if self.audio_is_never_stored(
+            label=label, classification_features=classification_features, retention_tier=retention_tier
+        ):
+            return 0
+        return self._resolve_audio_retention_seconds(
+            classifier_source=audio_classifier_source(classification_features),
+            label=label,
+            confidence=confidence,
+            retention_tier=retention_tier,
+            birdnet_model_version=birdnet_model_version_for_classification_features(classification_features),
+        )
 
     def replace_coordinate_frame(self, coordinate_frame: LocalCoordinateFrame) -> None:
         self._coordinate_frame = coordinate_frame
@@ -486,27 +525,12 @@ class DetectionAssembler:
         # -- snippet writing ---------------------------------------------------
         snippet_path: str | None = None
         snippet_expires_ns: int | None = None
-        classifier_source = str(
-            classification_features.get("winner_member") or "yamnet"
-        ).strip().lower()
-        # An explicit zero global retention is a privacy/storage opt-out for all
-        # classifier outputs; per-classifier defaults must not override it.
-        classifier_audio_retention_seconds = (
-            0
-            if self._snippet_retention_seconds <= 0
-            else self._resolve_audio_retention_seconds(
-                classifier_source=classifier_source,
-                label=classification_label,
-                confidence=classification_confidence,
-                retention_tier=retention_tier,
-                birdnet_model_version=birdnet_model_version_for_classification_features(classification_features),
-            )
+        classifier_audio_retention_seconds = self.audio_lifetime_seconds(
+            label=classification_label,
+            confidence=classification_confidence,
+            classification_features=classification_features,
+            retention_tier=retention_tier,
         )
-        # Classifiers report a negative label ("unknown"/"ambient"/"no_drone")
-        # for non-detections. Never materialize an audio file for those; positive
-        # classes (drone, coyote, ...) keep their audio. Metadata remains available.
-        if not _classifier_retains_audio(classifier_source, classification_label):
-            classifier_audio_retention_seconds = 0
         # A sub-display result is never shown alone, so its audio never lands.
         if track_resolution.below_display_threshold:
             classifier_audio_retention_seconds = 0
@@ -514,7 +538,7 @@ class DetectionAssembler:
             classifier_audio_retention_seconds is None
             or classifier_audio_retention_seconds > 0
         )
-        if keeps_audio and retention_tier not in {"ephemeral", "experiment"}:
+        if keeps_audio:
             snippet_signal = classification_signal if listening_signal is None else listening_signal
             if isinstance(audio_quality, dict):
                 missing_ratio = float(audio_quality.get("missing_ratio") or 0.0)

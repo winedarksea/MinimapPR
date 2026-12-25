@@ -83,9 +83,26 @@ Two input paths, because they carry different kinds of state:
 
 3. Restart MinimapPR. Entities appear in HA within one publish interval.
 
-The bridge runs only when `process_role != "api"`. In a split deployment the
-api-only process deliberately does not start it — two processes publishing the
-same retained topics would fight over every entity's state.
+Exactly one process owns the MQTT client, because two publishing the same
+retained topics would fight over every entity's state:
+
+| Deployment | Owner |
+|---|---|
+| Combined (Python ingest or Rust sidecar) | that process |
+| Split API + ingest | the ingest process |
+| `process_role=api` over the Rust backend | none; the status says so |
+
+In a split deployment the API process forwards status, republish and purge to
+the ingest process, and asks it to reconcile after a node or zone edit. That
+request runs in the background, so an edit succeeds even while ingest is down
+(the failure is logged). If ingest does not answer, status, republish and purge
+return 503 or 504 rather than a misleading "disabled".
+
+These routes have no login, like the rest of the API: access is whatever can
+reach the port. If `MINIMAPPR_HOST` is a loopback address (for example behind an
+authenticating proxy), the ingest port answers them for loopback callers only.
+Both processes must see the same `MINIMAPPR_HOST` for that. All `hass_*` settings
+need a restart of the owning process.
 
 ## Entities and topics
 
