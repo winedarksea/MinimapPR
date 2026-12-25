@@ -4,6 +4,8 @@ While the loop is stalled no frame is accepted, and a node only buffers about
 0.9 s. A task sleeps for a short fixed time and records how late it wakes. The
 worst lateness is kept per time slot, so "recent" stays bounded and an old
 stall ages out instead of hiding the current state for the process's life.
+Notable stalls are also kept one by one, so a gap in a node's audio can be
+checked against them.
 """
 
 from __future__ import annotations
@@ -25,6 +27,15 @@ class EventLoopStallMonitorConfig:
     # "Recent" covers ``slot_count`` slots: 15 minutes, some 50 housekeeping cycles.
     slot_seconds: float = 60.0
     slot_count: int = 15
+    # Kept one by one. Shorter stalls are far from filling a node's buffer.
+    listed_stall_min_seconds: float = 0.1
+    listed_stall_count: int = 1024
+
+
+@dataclass(frozen=True, slots=True)
+class StallOverlap:
+    longest_seconds: float
+    total_seconds: float
 
 
 @dataclass(slots=True)
@@ -44,6 +55,9 @@ class EventLoopStallMonitor:
         self._config = config or EventLoopStallMonitorConfig()
         self._monotonic_seconds = monotonic_seconds
         self._slots: deque[_StallSlot] = deque(maxlen=self._config.slot_count)
+        self._started_monotonic_seconds = monotonic_seconds()
+        # (start, end), oldest first.
+        self._listed_stalls: deque[tuple[float, float]] = deque(maxlen=self._config.listed_stall_count)
 
     async def run_forever(self) -> None:
         interval = self._config.sample_interval_seconds
@@ -60,6 +74,29 @@ class EventLoopStallMonitor:
         if stall_seconds > slot.longest_stall_seconds:
             slot.longest_stall_seconds = stall_seconds
             slot.longest_stall_ended_ns = time.time_ns()
+        if stall_seconds >= self._config.listed_stall_min_seconds:
+            self._listed_stalls.append((now - stall_seconds, now))
+
+    def stalls_between(self, start_seconds: float, end_seconds: float) -> StallOverlap | None:
+        """Listed stalls that overlap a period on the monotonic clock.
+
+        None if this process was not watching for all of it, which is not the
+        same as "no stall".
+        """
+        if start_seconds < self._started_monotonic_seconds:
+            return None
+        listed = self._listed_stalls
+        if len(listed) == listed.maxlen and listed[0][0] > start_seconds:
+            return None
+        overlapping = [
+            (stall_start, stall_end)
+            for stall_start, stall_end in listed
+            if stall_end > start_seconds and stall_start < end_seconds
+        ]
+        return StallOverlap(
+            longest_seconds=max((end - start for start, end in overlapping), default=0.0),
+            total_seconds=sum(min(end, end_seconds) - max(start, start_seconds) for start, end in overlapping),
+        )
 
     def snapshot(self) -> dict[str, Any]:
         window_seconds = self._config.slot_seconds * self._config.slot_count

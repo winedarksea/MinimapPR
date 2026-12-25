@@ -32,3 +32,24 @@ async def test_stall_monitor_measures_a_blocked_loop() -> None:
     await asyncio.sleep(0.05)
     task.cancel()
     assert monitor.snapshot()["longest_recent_stall_ms"] >= 150.0
+
+
+def test_stalls_are_looked_up_by_period() -> None:
+    clock = [100.0]
+    monitor = EventLoopStallMonitor(
+        EventLoopStallMonitorConfig(listed_stall_count=2), monotonic_seconds=lambda: clock[0]
+    )
+    clock[0] = 110.0
+    monitor.record_stall(3.0)  # 107 to 110
+    monitor.record_stall(0.05)  # Too short to list.
+    overlap = monitor.stalls_between(109.0, 120.0)
+    assert (overlap.longest_seconds, overlap.total_seconds) == (pytest.approx(3.0), pytest.approx(1.0))
+    assert monitor.stalls_between(111.0, 120.0).longest_seconds == 0.0
+    # Not watching yet, or no longer remembered: unknown, not "no stall".
+    assert monitor.stalls_between(99.0, 120.0) is None
+    clock[0] = 130.0
+    monitor.record_stall(1.0)
+    clock[0] = 140.0
+    monitor.record_stall(1.0)
+    assert monitor.stalls_between(105.0, 120.0) is None
+    assert monitor.stalls_between(130.0, 141.0).longest_seconds == pytest.approx(1.0)
