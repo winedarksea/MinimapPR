@@ -5,7 +5,7 @@
 //! is down, which is exactly when an operator opens it.
 
 use crate::api::{get_hass_status, hass_purge_discovery, hass_republish_discovery};
-use crate::state::AppState;
+use crate::state::{AppState, HassBridgeStatus};
 use futures::future::{AbortHandle, Abortable};
 use futures::StreamExt;
 use gloo_timers::future::IntervalStream;
@@ -31,14 +31,34 @@ fn state_label(connection_state: &str) -> String {
         "disconnected" => "disconnected".to_string(),
         "error" => "error".to_string(),
         "disabled" => "disabled".to_string(),
+        "unknown" => "unknown".to_string(),
         other => other.to_string(),
     }
+}
+
+/// The last status, unless the latest poll failed: what the bridge does now is
+/// then unknown, and an old "connected" would be a wrong answer.
+fn current_status(
+    last_status: Option<HassBridgeStatus>,
+    poll_error: Option<&String>,
+) -> Option<HassBridgeStatus> {
+    last_status.filter(|_| poll_error.is_none())
+}
+
+fn current_connection_state(current: Option<HassBridgeStatus>) -> String {
+    current.map_or_else(|| "unknown".to_string(), |value| value.connection_state)
 }
 
 #[component]
 pub fn HassStatusCard() -> impl IntoView {
     let state = use_context::<AppState>().expect("AppState");
-    let status = state.hass_status;
+    let last_status = state.hass_status;
+    // Separate from `error`, which reports the buttons: a poll must neither
+    // erase that nor leave its own failure on screen after it recovers.
+    let poll_error = RwSignal::new(None::<String>);
+    let status = Memo::new(move |_| {
+        poll_error.with(|reason| current_status(last_status.get(), reason.as_ref()))
+    });
     let action_pending = RwSignal::new(false);
     let purge_armed = RwSignal::new(false);
     let message = RwSignal::new(None::<String>);
@@ -51,8 +71,11 @@ pub fn HassStatusCard() -> impl IntoView {
     let refresh = move || {
         spawn_local(async move {
             match get_hass_status().await {
-                Ok(value) => status.set(Some(value)),
-                Err(reason) => error.set(Some(reason)),
+                Ok(value) => {
+                    last_status.set(Some(value));
+                    poll_error.set(None);
+                }
+                Err(reason) => poll_error.set(Some(reason)),
             }
         });
     };
@@ -137,15 +160,17 @@ pub fn HassStatusCard() -> impl IntoView {
                     </p>
                 </div>
                 {move || {
-                    let connection_state = status
-                        .get()
-                        .map(|value| value.connection_state)
-                        .unwrap_or_else(|| "disabled".to_string());
+                    let connection_state = current_connection_state(status.get());
                     let tone = state_tone(&connection_state);
                     view! { <span class=format!("tone-badge {tone}")>{state_label(&connection_state)}</span> }
                 }}
             </div>
 
+            {move || {
+                poll_error.get().map(|reason| view! {
+                    <p class="daily-error">{format!("Bridge status is unavailable: {reason}")}</p>
+                })
+            }}
             {move || {
                 status
                     .get()
@@ -215,5 +240,26 @@ pub fn HassStatusCard() -> impl IntoView {
             {move || message.get().map(|text| view! { <span class="review-status-ok">{text}</span> })}
             {move || error.get().map(|text| view! { <span class="daily-error">{text}</span> })}
         </section>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hass_status_is_unknown_while_polls_fail_and_returns_when_they_recover() {
+        let connected = Some(HassBridgeStatus {
+            connection_state: "connected".to_string(),
+            ..Default::default()
+        });
+        let failure = "Ingest worker unreachable".to_string();
+        let state_after = |poll_error: Option<&String>| {
+            current_connection_state(current_status(connected.clone(), poll_error))
+        };
+        assert_eq!(state_after(None), "connected");
+        assert_eq!(state_after(Some(&failure)), "unknown");
+        assert_eq!(state_after(None), "connected");
+        assert_eq!(current_connection_state(None), "unknown");
     }
 }
