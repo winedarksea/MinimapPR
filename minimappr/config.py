@@ -1081,6 +1081,11 @@ class Settings:
     process_role: str = "combined"
     host: str = "0.0.0.0"
     port: int = 8080
+    # Client connections (core/tcp_keepalive.py): after this much silence the kernel
+    # probes the peer; one that answers no probe is closed after 30 + 3 x 10 = 60 s.
+    tcp_keepalive_idle_seconds: int = 30
+    tcp_keepalive_probe_interval_seconds: int = 10
+    tcp_keepalive_probe_count: int = 3
     ingest_host: str = "0.0.0.0"
     ingest_port: int = 8081
     ingest_max_concurrent: int = 64
@@ -1090,6 +1095,10 @@ class Settings:
     # below ingest_request_timeout_seconds so this wait, not the route's
     # wait_for, decides the outcome.
     ingest_retransmit_in_flight_wait_seconds: float = 2.0
+    # Node overflow/recovery reports waiting for storage; past this the oldest is
+    # dropped. A node raises at most one per upload, so 256 covers a storage
+    # block far longer than any housekeeping pass.
+    ingest_pending_bit_report_limit: int = 256
     # How often a split ``process_role=ingest`` process re-reads operator node
     # overrides (orientation, sensor offsets, position) from the shared DB, so a
     # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
@@ -1880,6 +1889,10 @@ class Settings:
 
     cleanup_interval_seconds: float = 15.0
     sqlite_maintenance_interval_seconds: float = 3600.0
+    # Snippet rows (and artifact rows) judged against the retention policy per
+    # housekeeping cycle; a full pass over 30,000 snippets then takes ~16 minutes.
+    retention_policy_rows_per_cycle: int = 500
+    snippet_orphan_sweep_interval_seconds: float = 3600.0
     node_degraded_after_seconds: float = 15.0
     node_offline_after_seconds: float = 45.0
     # Per-node GPS position Kalman filter (1-D applied independently to each ENU axis).
@@ -1910,10 +1923,18 @@ class Settings:
     # Consecutive acceptance-radius rejections after which the estimate itself is
     # treated as wrong and rebuilt from live fixes. Without this, an estimate that
     # is wrong (node relocated, or state restored against a different site origin)
-    # rejects every correct fix as an outlier and can never recover. At ~30 fixes/s
-    # per node this is ~2 s of sustained disagreement — far longer than a multipath
-    # burst, far shorter than never.
+    # rejects every correct fix as an outlier and can never recover. At one sample
+    # per second (below) this is a minute of sustained disagreement — longer than
+    # a multipath burst, far shorter than never.
     node_position_kde_rejection_streak_reset: int = 60
+    # Every audio frame repeats the node's current fix, so the filter takes one
+    # sample per this interval. GPS receivers solve about once a second.
+    node_position_kde_sample_interval_seconds: float = 1.0
+    # How many samples the filter remembers. A move inside the acceptance radius
+    # shows once new fixes outnumber old ones, after ln(2) x cap x interval:
+    # 4096 -> about 47 min, i.e. within the hour. Larger averages GPS wander
+    # longer but registers a move later. Floored at the reservoir capacity.
+    node_position_kde_sample_count_cap: int = 4096
     # Altitude handling for nodes that have NEVER produced a 3D fix but report a
     # GGA altitude under a 2D fix (receivers emit one regardless). "site_origin"
     # (default) pins ENU z to the site datum (0.0) until a real 3D fix arrives;
@@ -2391,6 +2412,14 @@ class Settings:
             raise ValueError("MINIMAPPR_INGEST_BACKEND must be one of python/rust")
         if self.ingest_port <= 0 or self.ingest_port > 65535:
             raise ValueError("MINIMAPPR_INGEST_PORT must be in [1, 65535]")
+        # Upper bounds are what the Linux kernel accepts.
+        for keepalive_setting, kernel_maximum in (
+            ("tcp_keepalive_idle_seconds", 32_767),
+            ("tcp_keepalive_probe_interval_seconds", 32_767),
+            ("tcp_keepalive_probe_count", 127),
+        ):
+            if not 1 <= getattr(self, keepalive_setting) <= kernel_maximum:
+                raise ValueError(f"MINIMAPPR_{keepalive_setting.upper()} must be in [1, {kernel_maximum}]")
         if self.ingest_max_concurrent < 1:
             raise ValueError("MINIMAPPR_INGEST_MAX_CONCURRENT must be >= 1")
         if self.ingest_request_timeout_seconds <= 0.0:
@@ -2427,6 +2456,10 @@ class Settings:
             raise ValueError("MINIMAPPR_CLEANUP_INTERVAL_SECONDS must be > 0")
         if self.sqlite_maintenance_interval_seconds <= 0.0:
             raise ValueError("MINIMAPPR_SQLITE_MAINTENANCE_INTERVAL_SECONDS must be > 0")
+        if self.retention_policy_rows_per_cycle < 1:
+            raise ValueError("MINIMAPPR_RETENTION_POLICY_ROWS_PER_CYCLE must be >= 1")
+        if self.snippet_orphan_sweep_interval_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_SNIPPET_ORPHAN_SWEEP_INTERVAL_SECONDS must be > 0")
         if self.capture_final_tracks_settle_seconds < 0.0:
             raise ValueError("MINIMAPPR_CAPTURE_FINAL_TRACKS_SETTLE_SECONDS must be >= 0")
         from minimappr.spatial_audio.profiles import PROFILES
@@ -3162,6 +3195,9 @@ class Settings:
             process_role=_env_str("MINIMAPPR_PROCESS_ROLE", "combined"),
             host=_env_str("MINIMAPPR_HOST", "0.0.0.0"),
             port=_env_int("MINIMAPPR_PORT", 8080),
+            tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
+            tcp_keepalive_probe_interval_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_INTERVAL_SECONDS", 10),
+            tcp_keepalive_probe_count=_env_int("MINIMAPPR_TCP_KEEPALIVE_PROBE_COUNT", 3),
             ingest_host=_env_str("MINIMAPPR_INGEST_HOST", "0.0.0.0"),
             ingest_port=ingest_port,
             ingest_max_concurrent=_env_int("MINIMAPPR_INGEST_MAX_CONCURRENT", 64),
@@ -3955,6 +3991,10 @@ class Settings:
             cleanup_interval_seconds=_env_float("MINIMAPPR_CLEANUP_INTERVAL_SECONDS", 15.0),
             sqlite_maintenance_interval_seconds=_env_float(
                 "MINIMAPPR_SQLITE_MAINTENANCE_INTERVAL_SECONDS", 3600.0
+            ),
+            retention_policy_rows_per_cycle=_env_int("MINIMAPPR_RETENTION_POLICY_ROWS_PER_CYCLE", 500),
+            snippet_orphan_sweep_interval_seconds=_env_float(
+                "MINIMAPPR_SNIPPET_ORPHAN_SWEEP_INTERVAL_SECONDS", 3600.0
             ),
             node_degraded_after_seconds=_env_float("MINIMAPPR_NODE_DEGRADED_AFTER_SECONDS", 15.0),
             node_offline_after_seconds=_env_float("MINIMAPPR_NODE_OFFLINE_AFTER_SECONDS", 45.0),

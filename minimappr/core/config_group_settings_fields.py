@@ -94,6 +94,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "ingest_max_concurrent",
         "ingest_request_timeout_seconds",
         "ingest_retransmit_in_flight_wait_seconds",
+        "ingest_pending_bit_report_limit",
         "ingest_storage_mode",
         "ingest_consumer_name",
         "direct_ingest_enabled",
@@ -132,6 +133,8 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "node_position_kde_checkpoint_seconds",
         "node_position_kde_acceptance_radius_m",
         "node_position_kde_rejection_streak_reset",
+        "node_position_kde_sample_interval_seconds",
+        "node_position_kde_sample_count_cap",
     ),
     "preprocess": (
         "ingest_gain_multiplier",
@@ -240,6 +243,8 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "retention_pings_seconds",
         "cleanup_interval_seconds",
         "sqlite_maintenance_interval_seconds",
+        "retention_policy_rows_per_cycle",
+        "snippet_orphan_sweep_interval_seconds",
     ),
     "federation": (
         "federation_peers_config_path",
@@ -258,6 +263,9 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
     "system": (
         "host",
         "port",
+        "tcp_keepalive_idle_seconds",
+        "tcp_keepalive_probe_interval_seconds",
+        "tcp_keepalive_probe_count",
         "cors_allow_origins",
         "cors_allow_credentials",
         "map_overlay_dir",

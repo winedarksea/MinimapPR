@@ -116,8 +116,10 @@ async def _expire_speech_audio(settings, storage, now_ns: int, *, dry_run: bool)
     speech_config = settings.speech_config()
     retention_ns = int(speech_config.audio_retention_seconds * NANOSECONDS_PER_SECOND)
     cutoff_ns = now_ns - retention_ns if speech_config.audio_retention_enabled else now_ns + 1
-    if dry_run:
-        return await storage.count_transcript_audio_older_than(cutoff_ns)
+    expired = await storage.count_transcript_audio_older_than(cutoff_ns)
+    if dry_run or not expired:
+        # Nothing to clear is the usual case; do not take the write lock for it.
+        return expired
     audio_paths = await storage.clear_transcript_audio_older_than(cutoff_ns)
     await asyncio.to_thread(_unlink_files, audio_paths)
     return len(audio_paths)

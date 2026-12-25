@@ -196,6 +196,7 @@ from minimappr.core.site_origin import (
     persist_site_origin,
 )
 from minimappr.core.zones import ZoneMatcher
+from minimappr.core.tcp_keepalive import open_connection_count
 from minimappr.core import system_info
 from minimappr.calibration.bundle import build_ground_truth_payload, write_bundle_zip
 from minimappr.calibration.bundle_validation import validate_calibration_artifact_directory
@@ -539,6 +540,7 @@ def _clear_bound_runtime_state(state) -> None:
         "bit_evaluator",
         "diagnostics",
         "cleanup_service",
+        "event_loop_stall_monitor",
         "ingest_spool_consumer",
         "sidecar_state",
         "capture_manager",
@@ -1995,6 +1997,23 @@ async def ingest_binary(request: Request) -> StoreForwardIngestResponse:
         ) from exc
 
 
+def _bit_report_row(report: BITReport) -> dict[str, Any]:
+    """``insert_bit_report`` keyword arguments."""
+    return dict(
+        report_id=report.id,
+        node_id=report.node_id,
+        report_type=report.report_type.value,
+        overall_status=report.overall_status.value,
+        timestamp_ns=report.timestamp_ns,
+        received_ns=report.received_ns,
+        results_json=json.dumps([r.model_dump(mode="json") for r in report.results]),
+        failure_codes_json=json.dumps(report.failure_codes),
+        firmware_version=report.firmware_version,
+        uptime_seconds=report.uptime_seconds,
+        metadata_json=json.dumps(report.metadata),
+    )
+
+
 async def _emit_runner_cbit(state, node_id: str, delta: dict, timing_diag: dict) -> None:
     """Submit an edge-triggered CBIT degradation or recovery for firmware transport."""
     if delta.get("state") == "recovered":
@@ -2021,19 +2040,10 @@ async def _emit_runner_cbit(state, node_id: str, delta: dict, timing_diag: dict)
         results=results,
     )
     report = await state.bit_evaluator.submit_report(node_id, report_in, received_ns=now_ns)
-    await state.storage.insert_bit_report(
-        report_id=report.id,
-        node_id=report.node_id,
-        report_type=report.report_type.value,
-        overall_status=report.overall_status.value,
-        timestamp_ns=report.timestamp_ns,
-        received_ns=report.received_ns,
-        results_json=json.dumps([r.model_dump(mode="json") for r in report.results]),
-        failure_codes_json=json.dumps(report.failure_codes),
-        firmware_version=report.firmware_version,
-        uptime_seconds=report.uptime_seconds,
-        metadata_json=json.dumps(report.metadata),
-    )
+    # Not awaited: this runs before the node's audio batch is answered, and the
+    # write lock can be held longer than the node can buffer. The live state above
+    # and the event below carry the report themselves and do not need the row.
+    state.fusion_node.queue_bit_report(_bit_report_row(report))
     await state.live_hub.broadcast(
         {
             "type": "bit_report",
@@ -2898,19 +2908,7 @@ async def submit_bit_report(
     )
 
     # Persist to durable storage
-    await state.storage.insert_bit_report(
-        report_id=report.id,
-        node_id=report.node_id,
-        report_type=report.report_type.value,
-        overall_status=report.overall_status.value,
-        timestamp_ns=report.timestamp_ns,
-        received_ns=report.received_ns,
-        results_json=json.dumps([r.model_dump(mode="json") for r in report.results]),
-        failure_codes_json=json.dumps(report.failure_codes),
-        firmware_version=report.firmware_version,
-        uptime_seconds=report.uptime_seconds,
-        metadata_json=json.dumps(report.metadata),
-    )
+    await state.storage.insert_bit_report(**_bit_report_row(report))
 
     # Broadcast BIT report via WebSocket for live dashboard
     await state.live_hub.broadcast(
@@ -4797,6 +4795,7 @@ async def get_system_diagnostics(request: Request) -> dict:
     settings: Settings = state.settings
     diagnostics = await asyncio.to_thread(system_info.collect, db_path=settings.db_path, start_ns=process_start_ns())
     diagnostics["process_role"] = settings.process_role
+    diagnostics["http_server"] = {"open_connections": open_connection_count()}
     ingest_concurrency = getattr(state, "ingest_concurrency", None)
     capture_available, capture_unavailable_reason = _capture_pipeline_status(state)
     diagnostics["ingest"] = {
@@ -4830,6 +4829,10 @@ async def get_system_diagnostics(request: Request) -> dict:
         },
         "request_timeout_seconds": settings.ingest_request_timeout_seconds,
     }
+    # Only the process that runs housekeeping and accepts frames has a monitor.
+    stall_monitor = getattr(state, "event_loop_stall_monitor", None)
+    diagnostics["event_loop"] = stall_monitor.snapshot() if stall_monitor is not None else None
+    diagnostics["housekeeping"] = state.cleanup_service.housekeeping_status() if stall_monitor is not None else None
     fusion_status_for_funnel: dict | None = None
     dsp_status_raw: object = None
     if hasattr(state, "fusion_node"):

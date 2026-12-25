@@ -627,6 +627,9 @@ class FusionNode:
             node_position_kde_checkpoint_seconds=settings.node_position_kde_checkpoint_seconds,
             node_position_kde_acceptance_radius_m=settings.node_position_kde_acceptance_radius_m,
             node_position_kde_rejection_streak_reset=settings.node_position_kde_rejection_streak_reset,
+            node_position_kde_sample_interval_seconds=settings.node_position_kde_sample_interval_seconds,
+            node_position_kde_sample_count_cap=settings.node_position_kde_sample_count_cap,
+            pending_bit_report_limit=settings.ingest_pending_bit_report_limit,
             gps_2d_altitude_mode=getattr(settings, "gps_2d_altitude_mode", "site_origin"),
             # Field Mode W3-attribution: noise-floor-relative trigger (None = absolute gate only).
             # The impulse family (plan 2A) needs its short-block sub-decision even
@@ -1039,6 +1042,8 @@ class FusionNode:
         self._localization_workers.clear()
         self._classification_workers.clear()
         self._rules_workers.clear()
+        if not await self._ingest_processor.drain_background_writes(join_timeout_s):
+            self._last_error = "Timeout saving pending node metadata during shutdown"
 
     # ------------------------------------------------------------------
     # Ingest — delegates to IngestProcessor
@@ -1340,6 +1345,7 @@ class FusionNode:
             },
             "last_trigger_ns": self._ingest_processor.last_trigger_ns,
             "trigger_funnel": self._ingest_processor.trigger_funnel_snapshot(),
+            "ingest_metadata_writer": self._ingest_processor.metadata_writer_snapshot(),
             "last_error": self._last_error,
             "registered_nodes": len(nodes),
             "metrics": asdict(self._metrics),
@@ -1360,6 +1366,10 @@ class FusionNode:
         metrics.localization_excluded_sensor_recent_counts_by_sensor = recent_by_sensor
         metrics.localization_excluded_sensor_recent_counts_by_reason = counts_by_reason(recent_by_sensor)
         metrics.localization_excluded_sensor_recent_window_seconds = ledger.recent_window_seconds
+
+    def queue_bit_report(self, report: dict[str, Any]) -> None:
+        """Save a BIT report raised on the audio path without waiting for storage."""
+        self._ingest_processor.queue_bit_report(report)
 
     def observe_firmware_runner_stats(
         self,
