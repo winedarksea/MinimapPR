@@ -8,9 +8,10 @@ import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, get_args
+from typing import Any, Callable
 
 from minimappr.core.rule_action_handlers import LoggingRuleActionHandler, WebsocketRuleActionHandler  # noqa: F401 - re-exported
+from minimappr.core.rule_localization_choice import LOCALIZATION_CHOICE_NAMES, localization_choices_met_by
 from minimappr.interfaces import (
     RULE_ALREADY_USED_UP_REASON,
     RULE_COOLDOWN_REASON,
@@ -22,8 +23,6 @@ from minimappr.models import DetectionEvent, TrackState, TranscriptRecord
 
 
 logger = logging.getLogger(__name__)
-
-KNOWN_REPORTING_MODALITIES = frozenset(get_args(DetectionEvent.model_fields["reporting_modality"].annotation))
 
 
 def _as_set(value: Any) -> set[str]:
@@ -91,10 +90,10 @@ def reporting_modality_errors(rules: list[RuleDef], *, saved_rules: list[dict[st
     Values the saved file already holds pass: every save sends all rules, so
     refusing an old one would block edits to the others.
     """
-    accepted = set(KNOWN_REPORTING_MODALITIES)
+    accepted = set(LOCALIZATION_CHOICE_NAMES)
     for saved in saved_rules:
         accepted |= _as_set(saved["when"]["reporting_modalities"])
-    known = ", ".join(sorted(KNOWN_REPORTING_MODALITIES))
+    known = ", ".join(f"{value} ({name})" for value, name in LOCALIZATION_CHOICE_NAMES.items())
     return [
         f"rules[{index}] ({rule.rule_id}): unknown reporting_modalities {sorted(unknown)}; use {known}"
         for index, rule in enumerate(rules)
@@ -336,7 +335,7 @@ def _matches(
     status = ""
     confidence: float | None = None
     source_type = ""
-    reporting_modality = ""
+    localization_choices_met: set[str] = set()
 
     if detection is not None:
         label = detection.label.strip().lower()
@@ -344,7 +343,7 @@ def _matches(
         zone_ids = {zone.strip().lower() for zone in detection.zone_ids}
         confidence = float(detection.label_confidence)
         source_type = detection.source_type.strip().lower()
-        reporting_modality = detection.reporting_modality.strip().lower()
+        localization_choices_met = localization_choices_met_by(detection)
     if track is not None:
         if not label:
             label = track.label.strip().lower()
@@ -357,7 +356,7 @@ def _matches(
         return False, "label"
     if cond.label_categories and category not in cond.label_categories:
         return False, "category"
-    if cond.reporting_modalities and reporting_modality not in cond.reporting_modalities:
+    if cond.reporting_modalities and localization_choices_met.isdisjoint(cond.reporting_modalities):
         return False, "reporting_modality"
     if cond.zone_ids and zone_ids.isdisjoint(cond.zone_ids):
         return False, "zone"
@@ -398,7 +397,7 @@ def default_rules() -> list[RuleDef]:
             cooldown_seconds=2.0,
         ),
         # BirdNET exposes a direct "coyote" label for wildlife deployments.
-        # Alerts are limited to canonical localized detections so omni-only
+        # Alerts need a direction or a position ("localized"), so omni-only
         # BirdNET hits are still stored for review without paging operators.
         RuleDef(
             rule_id="coyote_alert",

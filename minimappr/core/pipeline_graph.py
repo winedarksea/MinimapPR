@@ -35,6 +35,7 @@ from ..config import Settings, TrackingConfig
 from ..core.config_groups import EXPOSED_CONFIG_KEYS
 from ..core.recording_objects_pipeline_nodes import add_recording_objects_pipeline_nodes
 from ..core.pipeline_graph_detection_funnel import detection_funnel_for_graph, detection_funnel_status_metrics
+from ..core.rule_localization_choice import localization_choice_summary
 from ..core.rules import RuleDef
 from ..core.tracking_mode_config import TrackingMode, TrackingModeConfig
 from ..models import (
@@ -1645,7 +1646,7 @@ def _rule_condition_summary(rule: RuleDef) -> str:
     if c.zone_ids:
         parts.append("zones: " + ",".join(sorted(c.zone_ids)))
     if c.reporting_modalities:
-        parts.append("modality: " + ",".join(sorted(c.reporting_modalities)))
+        parts.append("position: " + localization_choice_summary(c.reporting_modalities))
     if c.min_confidence is not None:
         parts.append(f"conf≥{c.min_confidence:g}")
     summary = "; ".join(parts) if parts else "any"
