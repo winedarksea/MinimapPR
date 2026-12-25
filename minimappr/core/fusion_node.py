@@ -90,6 +90,7 @@ from minimappr.core.localization_sensor_participation import (
 )
 from minimappr.core.sensor_level_tracker import SensorLevelTracker
 from minimappr.core.sensor_participation_settings import sensor_participation_config_from_settings
+from minimappr.core.sound_speed_uncertainty import solve_sound_speed_uncertainty_fraction
 from minimappr.core.ingest_same_event_gate import same_event_gate_from_settings
 from minimappr.core.ingest_same_sound_gate import SameSoundTriggerGate
 from minimappr.core.ingest_detector_family_adapters import build_python_ingest_detector_family_dispatcher
@@ -2183,6 +2184,10 @@ class FusionNode:
             localization_kwargs["node_position_std_m"] = {
                 sensor_id: sensor_position_std_m[sensor_id] for sensor_id in selected_ids if sensor_id in sensor_position_std_m
             }
+        if "sound_speed_uncertainty_fraction" in localize_parameters:
+            localization_kwargs["sound_speed_uncertainty_fraction"] = solve_sound_speed_uncertainty_fraction(
+                conditions, self.localization_config
+            )
         if "sensor_gain_offsets_db" in localize_parameters:
             localization_kwargs["sensor_gain_offsets_db"] = (
                 selected_sensor_gain_offsets_db

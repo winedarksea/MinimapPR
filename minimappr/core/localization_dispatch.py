@@ -131,6 +131,7 @@ class LocalizationDispatcher:
         node_position_std_m: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         result = self._localize_for_strategy(
             sensor_positions=sensor_positions,
@@ -145,6 +146,7 @@ class LocalizationDispatcher:
             node_position_std_m=node_position_std_m,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             sensor_pair_coverage=sensor_pair_coverage,
+            sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
         )
         return self._apply_wavelength_penalty(
             result=result,
@@ -262,6 +264,7 @@ class LocalizationDispatcher:
         node_position_std_m: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         if self._normalized_strategy() == "cascade":
             return self._localize_with_cascade(
@@ -277,6 +280,7 @@ class LocalizationDispatcher:
                 node_position_std_m=node_position_std_m,
                 cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
                 sensor_pair_coverage=sensor_pair_coverage,
+                sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
             )
         return self._localize_selected_algorithm(
             name=self.select_algorithm_name(sensor_positions),
@@ -292,6 +296,7 @@ class LocalizationDispatcher:
             node_position_std_m=node_position_std_m,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             sensor_pair_coverage=sensor_pair_coverage,
+            sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
         )
 
     def _localize_selected_algorithm(
@@ -310,6 +315,7 @@ class LocalizationDispatcher:
         node_position_std_m: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         return self._run_algorithm(
             name=name,
@@ -325,6 +331,7 @@ class LocalizationDispatcher:
             node_position_std_m=node_position_std_m,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             sensor_pair_coverage=sensor_pair_coverage,
+            sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
         )
 
     def _geometry_aware_choice(self, sensor_positions: dict[str, np.ndarray]) -> str:
@@ -354,6 +361,7 @@ class LocalizationDispatcher:
         node_position_std_m: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         result = self._localize_selected_algorithm(
             name=self.default_algorithm,
@@ -369,6 +377,7 @@ class LocalizationDispatcher:
             node_position_std_m=node_position_std_m,
             cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
             sensor_pair_coverage=sensor_pair_coverage,
+            sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
         )
         if not self._should_refine_cascade_result(result):
             return result
@@ -393,6 +402,7 @@ class LocalizationDispatcher:
                     node_position_std_m=node_position_std_m,
                     cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
                     sensor_pair_coverage=sensor_pair_coverage,
+                    sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
                 )
                 if candidate.confidence > best.confidence:
                     best = candidate
@@ -431,6 +441,7 @@ class LocalizationDispatcher:
         node_position_std_m: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         localizer = self.algorithms.get(name, self._fallback)
         attempted = name if name in self.algorithms else "gcc_phat"
@@ -451,6 +462,7 @@ class LocalizationDispatcher:
                 node_position_std_m=node_position_std_m,
                 cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
                 sensor_pair_coverage=sensor_pair_coverage,
+                sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
             )
             self._record_algorithm_provenance(
                 result,
@@ -476,6 +488,7 @@ class LocalizationDispatcher:
                 node_position_std_m=node_position_std_m,
                 cross_node_untrusted_sensor_ids=cross_node_untrusted_sensor_ids,
                 sensor_pair_coverage=sensor_pair_coverage,
+                sound_speed_uncertainty_fraction=sound_speed_uncertainty_fraction,
             )
             self._fallback_count += 1
             self._record_algorithm_provenance(
@@ -665,6 +678,7 @@ class LocalizationDispatcher:
         node_position_std_m: dict[str, float] | None = None,
         cross_node_untrusted_sensor_ids: frozenset[str] | None = None,
         sensor_pair_coverage: SensorPairCoverage | None = None,
+        sound_speed_uncertainty_fraction: float | None = None,
     ) -> LocalizationResult:
         """Call a localizer while preserving compatibility with plugin implementations."""
         localization_kwargs: dict[str, object] = {}
@@ -723,6 +737,10 @@ class LocalizationDispatcher:
             localizer, parameter_name="sensor_pair_coverage"
         ):
             localization_kwargs["sensor_pair_coverage"] = sensor_pair_coverage
+        if sound_speed_uncertainty_fraction is not None and self._localizer_supports_parameter(
+            localizer, parameter_name="sound_speed_uncertainty_fraction"
+        ):
+            localization_kwargs["sound_speed_uncertainty_fraction"] = sound_speed_uncertainty_fraction
         return localizer.localize(
             sensor_positions=sensor_positions,
             sensor_windows=sensor_windows,
@@ -762,6 +780,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             cfg.localization_compact_array_minimum_near_field_range_apertures
         ),
         cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+        tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+        sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
         network_curvature_guard_enabled=cfg.localization_network_curvature_guard_enabled,
     )
     algorithms: dict[str, Localizer] = {
@@ -781,6 +801,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
             **cross_node_search_kwargs,
         ),
         "music": MusicLocalizer(
@@ -798,6 +820,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
             **cross_node_search_kwargs,
         ),
         "esprit": EspritLocalizer(
@@ -813,6 +837,8 @@ def build_localizer_from_settings(settings: Settings | LocalizationConfig) -> Lo
             compact_array_guard=compact_array_guard,
             bearing_observed_obs_floor=bearing_observed_obs_floor,
             cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+            tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+            sound_speed_uncertainty_fraction=cfg.localization_sound_speed_uncertainty_fraction,
             **cross_node_search_kwargs,
         ),
     }

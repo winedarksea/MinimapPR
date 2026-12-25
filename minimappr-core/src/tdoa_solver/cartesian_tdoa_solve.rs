@@ -4,9 +4,10 @@
 //!
 //! The LM engine differs from the server's SciPy TRF in two ways that change
 //! results negligibly:
-//! - Plain LM replaces SciPy TRF with `loss="soft_l1"` (f_scale 1). The
-//!   residuals are seconds-scaled (~1e-5), so soft-L1's weight `(1 + r²)^-¼`
-//!   differs from 1 by ~1e-10 and the minimiser is the same.
+//! - Plain LM replaces SciPy TRF with `loss="soft_l1"`. The first fit's loss
+//!   scale is 1 s and its residuals ~1e-5 s, so soft-L1 is least squares; the
+//!   outlier refit ([`super::outlier_pair_refit`]) puts its own loss into the
+//!   residuals.
 //! - LM uses the analytic Jacobian (SciPy used 2-point finite differences).
 //!
 //! Optional extension: a [`CanopyHeightPrior`] row plus a z-mirrored restart of
@@ -33,10 +34,13 @@ use super::measurement_types::{
     AmplitudeRatioConstraint, BearingPrior, PairTdoaMeasurement, SensorPositions,
     SpatialBearingConstraint,
 };
+use super::outlier_pair_refit::{
+    refit_without_outlier_pairs, DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION, DEFAULT_TDOA_OUTLIER_SCALE_S,
+};
 use super::radial_range_refinement::{
     adaptive_radial_refinement, radial_standard_deviation, RadialRefinementRequest,
 };
-use super::scipy_trf_compatible::{scipy_trf_least_squares, TrfSettings};
+use super::scipy_trf_compatible::{scipy_trf_least_squares, scipy_trf_linear_least_squares, TrfSettings};
 use super::spatial_constraint_terms::{
     append_bearing_jacobian, append_bearing_residual, append_spatial_constraint_jacobian,
     append_spatial_constraint_residuals, append_tdoa_jacobian, append_tdoa_residuals,
@@ -145,6 +149,11 @@ pub struct CartesianTdoaSolveRequest {
     /// noise becomes a bearing placeholder
     /// ([`super::network_curvature_guard`]). Needs `sensor_node_ids`.
     pub network_curvature_guard_enabled: bool,
+    /// Pairs that miss by more than this and three of their own sigmas (s) are left
+    /// out ([`super::outlier_pair_refit`]); 0 = plain least squares.
+    pub tdoa_outlier_scale_s: f64,
+    /// 1-sigma relative error of `sound_speed_mps` along a path (temperature, wind).
+    pub sound_speed_uncertainty_fraction: f64,
 }
 
 /// Sensor id -> node id, and each node's per-axis 1-sigma position error (m).
@@ -199,6 +208,8 @@ impl CartesianTdoaSolveRequest {
             sensor_node_ids: None,
             cone_radial_std_floor_m: CONE_RADIAL_STD_FLOOR_M,
             network_curvature_guard_enabled: false,
+            tdoa_outlier_scale_s: DEFAULT_TDOA_OUTLIER_SCALE_S,
+            sound_speed_uncertainty_fraction: DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION,
         }
     }
 
@@ -342,9 +353,40 @@ pub const SCIPY_RETRY_TRF_SETTINGS: TrfSettings = TrfSettings {
     max_function_evaluations: 500,
 };
 
-/// One multi-start refinement; `Some((Σr², x))` for an accepted candidate.
+/// The first position of lowest cost.
+fn lowest_cost(candidates: &[(f64, Vector3<f64>)]) -> Option<Vector3<f64>> {
+    candidates
+        .iter()
+        .min_by(|(cost_a, _), (cost_b, _)| cost_a.total_cmp(cost_b))
+        .map(|(_, position)| *position)
+}
+
+/// Bounds the outlier refit's time; Python `MAX_REFIT_EVALUATIONS`.
+const MAX_REFIT_EVALUATIONS: usize = 60;
+
+/// The rows in sample times, as Python fits them: the solver's tolerances and guards are
+/// partly absolute, and squared seconds fall below them short of the minimum.
+struct InSampleTimes<'model> {
+    model: &'model dyn PositionResidualModel,
+    sample_time_std_s: f64,
+}
+
+impl PositionResidualModel for InSampleTimes<'_> {
+    fn residuals(&self, position_m: &Vector3<f64>) -> DVector<f64> {
+        self.model.residuals(position_m) / self.sample_time_std_s
+    }
+
+    fn jacobian(&self, position_m: &Vector3<f64>) -> DMatrix<f64> {
+        self.model.jacobian(position_m) / self.sample_time_std_s
+    }
+}
+
+const REFIT_TRF_SETTINGS: TrfSettings =
+    TrfSettings { max_function_evaluations: MAX_REFIT_EVALUATIONS, ..SCIPY_PRIMARY_TRF_SETTINGS };
+
+/// One refinement; `Some((cost, x))` for an accepted candidate.
 fn refine_from_start(
-    model: &CartesianResidualModel<'_>,
+    model: &dyn PositionResidualModel,
     start: Vector3<f64>,
     engine: CartesianRefinementEngine,
     residual_scale: f64,
@@ -357,12 +399,35 @@ fn refine_from_start(
         CartesianRefinementEngine::ScipyTrfParity => {
             let mut outcome = scipy_trf_least_squares(model, start, &SCIPY_PRIMARY_TRF_SETTINGS)?;
             if !outcome.success && outcome.position_m.iter().all(|value| value.is_finite()) {
-                outcome =
-                    scipy_trf_least_squares(model, outcome.position_m, &SCIPY_RETRY_TRF_SETTINGS)?;
+                outcome = scipy_trf_least_squares(model, outcome.position_m, &SCIPY_RETRY_TRF_SETTINGS)?;
             }
             (outcome.success && outcome.jacobian_finite).then_some(outcome.position_m)?
         }
     };
+    finite_candidate(model, position)
+}
+
+/// One fit of the outlier refit. Like Python's, an unconverged one still counts: its
+/// cost decides, and the budget is what bounds the solve time.
+fn refit_from_start(
+    model: &dyn PositionResidualModel,
+    start: Vector3<f64>,
+    engine: CartesianRefinementEngine,
+    sample_time_std_s: f64,
+) -> Option<(f64, Vector3<f64>)> {
+    let position = match engine {
+        CartesianRefinementEngine::LevenbergMarquardt => {
+            refine_position_with_retry(model, start, 1.0 / sample_time_std_s).position_m
+        }
+        CartesianRefinementEngine::ScipyTrfParity => {
+            let model = InSampleTimes { model, sample_time_std_s };
+            scipy_trf_linear_least_squares(&model, start, &REFIT_TRF_SETTINGS)?.position_m
+        }
+    };
+    finite_candidate(model, position)
+}
+
+fn finite_candidate(model: &dyn PositionResidualModel, position: Vector3<f64>) -> Option<(f64, Vector3<f64>)> {
     let cost = residual_cost(model, &position);
     (cost.is_finite() && position.iter().all(|value| value.is_finite())).then_some((cost, position))
 }
@@ -396,31 +461,47 @@ pub fn solve_cartesian_tdoa(
     let (starts, plane_wave_direction) =
         initial_positions(request, &centroid_m, aperture_m, minimum_position_std_m)?;
     let residual_scale = 1.0 / sample_time_std_s;
-    let mut best: Option<(f64, Vector3<f64>)> = None;
-    let consider = |start: Vector3<f64>, best: &mut Option<(f64, Vector3<f64>)>| {
-        if let Some((cost, position)) =
-            refine_from_start(&model, start, request.refinement_engine, residual_scale)
-        {
-            if best.is_none_or(|(best_cost, _)| cost < best_cost) {
-                *best = Some((cost, position));
-            }
-        }
+    let refine =
+        |start: Vector3<f64>| refine_from_start(&model, start, request.refinement_engine, residual_scale);
+    let mut candidates: Vec<(f64, Vector3<f64>)> = starts.into_iter().filter_map(refine).collect();
+    if let (Some(canopy), Some(position)) = (&request.canopy_height_prior, lowest_cost(&candidates)) {
+        let probes = canopy.band_probe_starts(&position, centroid_m.z);
+        candidates.extend(probes.into_iter().filter_map(refine));
+    }
+    let mut best_position =
+        lowest_cost(&candidates).ok_or(TdoaSolverError::RefinementDidNotConverge)?;
+    let outlier_refit = refit_without_outlier_pairs(
+        request,
+        &model,
+        candidates.iter().map(|(_, position)| *position),
+        &best_position,
+        &centroid_m,
+        sample_time_std_s,
+        |refit_model, start| refit_from_start(refit_model, start, request.refinement_engine, sample_time_std_s),
+    );
+    let mut range_search_model: &dyn PositionResidualModel = &model;
+    let mut range_projection_mode: &'static str = RANGE_REFINED;
+    let mut radial_refinement_std_m: Option<f64> = None;
+    let placeholder_range_m = request.far_field_initial_range_m.max(aperture_m).max(minimum_position_std_m);
+    let at_range = |position_m: Vector3<f64>, range_m: f64| {
+        let offset_m = position_m - centroid_m;
+        centroid_m + offset_m * (range_m / offset_m.norm().max(EPSILON))
     };
-    for start in starts {
-        consider(start, &mut best);
-    }
-    if let (Some(canopy), Some((_, position))) = (&request.canopy_height_prior, best) {
-        for probe in canopy.band_probe_starts(&position, centroid_m.z) {
-            consider(probe, &mut best);
+    if let Some(refit) = &outlier_refit {
+        best_position = refit.position_m;
+        range_search_model = &refit.model;
+        if !refit.range_is_measured {
+            best_position = at_range(best_position, placeholder_range_m);
+            range_projection_mode = RANGE_ASYMPTOTIC;
+            radial_refinement_std_m = Some(placeholder_range_m);
         }
     }
-    let (_, mut best_position) = best.ok_or(TdoaSolverError::RefinementDidNotConverge)?;
+    let informative_request = outlier_refit.as_ref().and_then(|refit| refit.informative_request(request));
+    let informative_request = informative_request.as_ref().unwrap_or(request);
 
     let mut residual_rms_s = root_mean_square(&model.residuals(&best_position));
     let mut effective_time_std_s = residual_rms_s.max(sample_time_std_s);
-    let mut range_projection_mode: &'static str = RANGE_REFINED;
-    let mut radial_refinement_std_m: Option<f64> = None;
-    let preliminary_jacobian = observability_jacobian(request, &best_position, sample_time_std_s);
+    let preliminary_jacobian = observability_jacobian(informative_request, &best_position, sample_time_std_s);
     let best_range_before_radial_refinement_m = (best_position - centroid_m).norm();
     let preliminary_radial_std_m = radial_standard_deviation(
         &best_position,
@@ -436,8 +517,10 @@ pub fn solve_cartesian_tdoa(
         >= aperture_m * COMPACT_ARRAY_RADIAL_REFINEMENT_APERTURE_MULTIPLIER;
     if has_tdoa_measurements
         && request.radial_refinement_enabled
+        && range_projection_mode == RANGE_REFINED
         && (weak_cartesian_range || compact_array_far_field_candidate)
     {
+        let searched_rms_s = root_mean_square(&range_search_model.residuals(&best_position));
         let best_offset = best_position - centroid_m;
         let best_offset_norm = best_offset.norm();
         let refinement = adaptive_radial_refinement(&RadialRefinementRequest {
@@ -449,7 +532,7 @@ pub fn solve_cartesian_tdoa(
                 .max(minimum_position_std_m),
             minimum_radius_m: (aperture_m * RADIAL_SEARCH_MINIMUM_APERTURE_FRACTION)
                 .max(minimum_position_std_m),
-            residual_model: &model,
+            residual_model: range_search_model,
             effective_time_std_s,
             asymptotic_radial_std_fraction: Some(if request.bearing_prior.is_some() {
                 PRIOR_DOMINATED_ASYMPTOTIC_RADIAL_STD_FRACTION
@@ -459,11 +542,19 @@ pub fn solve_cartesian_tdoa(
             maximum_radius_m: request.far_field_max_range_m,
         })?;
         if refinement.fit_residual_rms_seconds
-            < residual_rms_s * (1.0 - RADIAL_REFINEMENT_MINIMUM_RELATIVE_IMPROVEMENT)
+            < searched_rms_s * (1.0 - RADIAL_REFINEMENT_MINIMUM_RELATIVE_IMPROVEMENT)
         {
             best_position = refinement.position_m;
             radial_refinement_std_m = Some(refinement.radial_std_m);
             range_projection_mode = refinement.projection_mode;
+            if let (Some(_), Some(maximum_m)) = (&outlier_refit, request.far_field_max_range_m) {
+                if (best_position - centroid_m).norm() > maximum_m {
+                    // From a distant start the search looks past the envelope.
+                    best_position = at_range(best_position, maximum_m);
+                    radial_refinement_std_m = Some(refinement.radial_std_m.max(maximum_m));
+                    range_projection_mode = RANGE_ASYMPTOTIC;
+                }
+            }
             residual_rms_s = root_mean_square(&model.residuals(&best_position));
             effective_time_std_s = residual_rms_s.max(sample_time_std_s);
         }
@@ -485,10 +576,7 @@ pub fn solve_cartesian_tdoa(
                     sample_time_std_s,
                     request.compact_array_guard.curvature_evidence_timing_floor_seconds,
                 ),
-                far_field_radius_m: request
-                    .far_field_initial_range_m
-                    .max(aperture_m)
-                    .max(minimum_position_std_m),
+                far_field_radius_m: placeholder_range_m,
                 array_aperture_m: aperture_m,
                 minimum_near_field_range_apertures: request
                     .compact_array_guard
@@ -521,9 +609,10 @@ pub fn solve_cartesian_tdoa(
             effective_time_std_s = residual_rms_s.max(sample_time_std_s);
         }
     }
-    let final_jacobian = observability_jacobian(request, &best_position, sample_time_std_s);
+    let final_jacobian = observability_jacobian(informative_request, &best_position, sample_time_std_s);
     finalize_cartesian_solution(&CartesianFinalizationInputs {
         request,
+        informative_request,
         best_position_m: best_position,
         centroid_m,
         aperture_m,

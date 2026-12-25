@@ -38,6 +38,7 @@ from minimappr.core.rust_tdoa_solve import (
     solve_height_constrained_from_rust_tdoas,
     solve_localization_from_rust_tdoas,
 )
+from minimappr.core.sound_speed_uncertainty import solve_sound_speed_uncertainty_fraction
 
 if TYPE_CHECKING:
     from minimappr.core.fusion_node import FusionNode
@@ -264,6 +265,14 @@ def python_cartesian_estimate_from_rust_tdoas(
         minimum_near_field_range_apertures=cfg.localization_compact_array_minimum_near_field_range_apertures,
         sensor_node_ids=sensor_node_ids,
         cone_radial_std_floor_m=cfg.localization_cone_radial_std_floor_m,
+        tdoa_outlier_scale_seconds=cfg.localization_tdoa_outlier_scale_seconds,
+        sound_speed_uncertainty_fraction=solve_sound_speed_uncertainty_fraction(
+            host.environment_provider.get_conditions(
+                tuple(float(axis) for axis in np.mean(list(sensor_positions.values()), axis=0))
+            ),
+            cfg,
+            used_sound_speed_mps=payload.localization_sound_speed_mps,
+        ),
         network_curvature_guard_enabled=cfg.localization_network_curvature_guard_enabled,
     )
     if solved is None:

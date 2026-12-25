@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +31,9 @@ from minimappr.core.multi_node_bearing_fusion import BearingObservation, fuse_be
 from minimappr.core.spatial_constraints import AmplitudeRatioConstraint, SpatialBearingConstraint
 from minimappr.core.subspace_bearing import BearingPrior
 from minimappr.core.tdoa_measurements import PairTdoaMeasurement, solve_reference_tdoas
+from minimappr.core.node_position_covariance import NodePositionUncertainty
+from minimappr.core.tdoa_outlier_refit import DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION, DEFAULT_TDOA_OUTLIER_SCALE_SECONDS
+from tests.outlier_error_scenes import OutlierSceneSpec, draw_outlier_scene
 
 GOLDEN_PATH = Path(__file__).resolve().parent / "fixtures" / "tdoa_solver_parity_goldens.npz"
 SOUND_SPEED_MPS = 343.0
@@ -59,6 +63,7 @@ def _cartesian_case(
     noise_std_s: float,
     seed: int,
     reference_sensor: str | None = None,
+    wrong_peaks: dict[int, float] | None = None,
     **extra: object,
 ) -> dict:
     rng = np.random.default_rng(seed)
@@ -77,6 +82,8 @@ def _cartesian_case(
                 "weight": float(rng.uniform(0.5, 1.0)),
             }
         )
+    for pair_index, error_s in (wrong_peaks or {}).items():
+        measurements[pair_index]["tdoa_seconds"] += error_s
     reference = reference_sensor or sensor_ids[0]
     reference_tdoa_s = solve_reference_tdoas(
         measurements=[PairTdoaMeasurement(**measurement) for measurement in measurements],
@@ -99,6 +106,25 @@ def _cartesian_case(
         case["sensor_node_ids"] = _node_ids(sensor_positions)
     case.update(extra)
     return case
+
+
+def _outlier_scene_case(spec: OutlierSceneSpec, **extra) -> dict:
+    scene = draw_outlier_scene(spec)
+    sensor_ids = sorted(scene.sensor_positions)
+    return {
+        "kind": "cartesian",
+        "sensor_positions": {sensor_id: position_m.tolist() for sensor_id, position_m in scene.sensor_positions.items()},
+        "measurements": [asdict(measurement) for measurement in scene.measurements],
+        "sound_speed_mps": SOUND_SPEED_MPS,
+        "sample_rate_hz": SAMPLE_RATE_HZ,
+        "interpolation_factor": INTERPOLATION_FACTOR,
+        "reference_sensor": sensor_ids[0],
+        "reference_tdoa_s": solve_reference_tdoas(
+            measurements=scene.measurements, sensor_ids=sensor_ids, reference_sensor=sensor_ids[0]
+        ),
+        "sensor_node_ids": scene.sensor_node_ids,
+        **extra,
+    }
 
 
 def _unit(vector: tuple[float, float, float]) -> list[float]:
@@ -139,6 +165,8 @@ def _node_ids(sensor_positions: dict[str, list[float]]) -> dict[str, str]:
 
 def build_cases() -> list[dict]:
     one_sample_s = 1.0 / (SAMPLE_RATE_HZ * INTERPOLATION_FACTOR)
+    # Stated, so that these cases do not follow the default.
+    refit = {"tdoa_outlier_scale_seconds": 1.0e-4}
     distributed = {
         "n0": [0.0, 0.0, 1.5], "n1": [18.0, 1.0, 1.2], "n2": [17.0, 19.0, 1.8], "n3": [-1.0, 17.5, 1.0],
     }
@@ -286,6 +314,44 @@ def build_cases() -> list[dict]:
             sensor_positions=three_tetras, source_m=(40.0, 25.0, 8.0), noise_std_s=0.5 * one_sample_s,
             seed=700, network_curvature_guard_enabled=True,
         ),
+        # Outlier refit (localization_tdoa_outlier_scale_seconds): one pair of six
+        # nodes 20 ms off, left out by the refit and kept without it.
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02}, **refit,
+        ),
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02},
+            tdoa_outlier_scale_seconds=0.0,
+        ),
+        # The limit grows with the stated node position error: 8 ms off, left out by
+        # exact nodes and kept as honest by nodes placed to 1 m.
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.008}, **refit,
+        ),
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.008}, **refit,
+            node_position_std_m={node: 1.0 for node in six_mics},
+        ),
+        # The kept pairs fit a source hundreds of kilometres out best: the refit takes the
+        # minimum inside the range envelope instead.
+        _outlier_scene_case(
+            OutlierSceneSpec("5 points", 30, "holdover", "exact", wrong_peak_rate=0.15, seed=156),
+            far_field_max_range_m=5000.0, **refit,
+        ),
+        # Rows that are not pair delays stay in the refit.
+        _cartesian_case(
+            sensor_positions=six_mics, source_m=(6.0, 12.0, 6.0), noise_std_s=2 * one_sample_s, seed=800, wrong_peaks={4: 0.02}, **refit,
+            bearing_constraints=[
+                {"node_id": "n0", "origin_m": [0.0, 0.0, 1.5], "direction": _unit((6.0, 12.0, 4.5)), "strength": 1.5, "quality": 0.8},
+            ],
+        ),
+        # The kept pairs measure no range: their bearing, at the placeholder range.
+        *(
+            _outlier_scene_case(
+                OutlierSceneSpec("5 points", 30, "ntp", "exact", wrong_peak_rate=0.1, seed=seed), far_field_max_range_m=5000.0, **refit,
+            )
+            for seed in (639, 1277)
+        ),
     ]
     return cases
 
@@ -348,6 +414,7 @@ def run_python_case(case: dict) -> dict:
         ],
         far_field_initial_range_m=case.get("far_field_initial_range_m", 50.0),
         far_field_prior_radial_std_m=case.get("far_field_prior_radial_std_m"),
+        far_field_max_range_m=case.get("far_field_max_range_m"),
         radial_refinement_enabled=case.get("radial_refinement_enabled", True),
         # Absent keys take Python's defaults and the oracle takes Rust's, so
         # default-keyed compact-array cases pin that both equal the live config.
@@ -360,6 +427,13 @@ def run_python_case(case: dict) -> dict:
         bearing_observed_obs_floor=case.get("bearing_observed_obs_floor", BEARING_OBSERVED_OBS_FACTOR_FLOOR),
         sensor_node_ids=case.get("sensor_node_ids"),
         cone_radial_std_floor_m=case.get("cone_radial_std_floor_m", CONE_RADIAL_STD_FLOOR_M),
+        tdoa_outlier_scale_seconds=case.get("tdoa_outlier_scale_seconds", DEFAULT_TDOA_OUTLIER_SCALE_SECONDS),
+        sound_speed_uncertainty_fraction=case.get("sound_speed_uncertainty_fraction", DEFAULT_SOUND_SPEED_UNCERTAINTY_FRACTION),
+        node_position_uncertainty=(
+            NodePositionUncertainty(case["sensor_node_ids"], case["node_position_std_m"])
+            if "node_position_std_m" in case
+            else None
+        ),
         network_curvature_guard_enabled=case.get("network_curvature_guard_enabled", False),
     )
     return {

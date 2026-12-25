@@ -117,7 +117,8 @@ def test_rust_tdoa_solver_matches_python_goldens() -> None:
         _compare_result(index, case, result, arrays)
 
 
-def test_python_solver_still_matches_goldens() -> None:
+# One test per case: a case that fails on a platform's rounding must not hide the ones after it.
+@pytest.mark.parametrize("index", range(len(_load_goldens()[0])))
+def test_python_solver_still_matches_goldens(index: int) -> None:
     cases, arrays = _load_goldens()
-    for index, case in enumerate(cases):
-        _compare_result(index, case, run_python_case(case), arrays)
+    _compare_result(index, cases[index], run_python_case(cases[index]), arrays)
