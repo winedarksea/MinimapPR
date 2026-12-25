@@ -343,27 +343,22 @@ class AudioOutageRecorder:
             )
             if row.node_last_seen_ns > unseen_after_ns:
                 continue
-            outage = next(
-                (
-                    outage
-                    for outage in open_outages.values()
-                    if outage.node_id == row.node_id and outage.server_start_ns == row.last_audio_ns
-                ),
-                None,
-            )
-            stream = restored_stream(
-                row.state, clock_offset_seconds=self._clock_offset_seconds(row, now_ns, same_host_boot=same_host_boot)
-            )
+            try:
+                stream = restored_stream(
+                    row.state,
+                    clock_offset_seconds=self._clock_offset_seconds(row, now_ns, same_host_boot=same_host_boot),
+                )
+            except (KeyError, TypeError, ValueError) as exc:
+                # Without a stream to go with it, the row is deleted by the next save.
+                _logger.warning(
+                    "The saved audio stream of node %s is unreadable; what it lost since is not recorded: %r",
+                    row.node_id,
+                    exc,
+                )
+                continue
             stream.host_restarted = stream.host_restarted or not same_host_boot
             self._mark_server_stop(stream, server)
-            if outage is not None:
-                stream.silence_outage_id = outage.id
-                outage.server_stopped_ns = stream.server_stopped_ns
-                outage.times_uncertain = stream.host_restarted
-                self._pending(row.node_id).outages[outage.id] = outage
-            for outage_id in [stream.silence_outage_id, *(pause.outage_id for pause in stream.pauses)]:
-                if open_outages.pop(outage_id, None) is not None:
-                    self._open_record_ids.add(outage_id)
+            self._resume_outages(row, stream, open_outages)
             # Saved again although it did not move: the stop is new.
             self._saved_audio_ns_by_node[row.node_id] = -1
             self._tracker.resume_stream(row.node_id, stream)
@@ -374,6 +369,21 @@ class AudioOutageRecorder:
             totals = self._totals(outage.node_id, _day_start_ns(outage.server_start_ns))
             totals.outage_count += 1
             totals.outages_with_unknown_loss += 1
+
+    def _resume_outages(
+        self, row: AudioStreamRow, stream: NodeStream, open_outages: dict[str, AudioOutageRow]
+    ) -> None:
+        """Takes those out of ``open_outages`` that this stream will settle."""
+        for outage in open_outages.values():
+            if outage.node_id == row.node_id and outage.server_start_ns == row.last_audio_ns:
+                stream.silence_outage_id = outage.id
+                outage.server_stopped_ns = stream.server_stopped_ns
+                outage.times_uncertain = stream.host_restarted
+                self._pending(row.node_id).outages[outage.id] = outage
+                break
+        for outage_id in [stream.silence_outage_id, *(pause.outage_id for pause in stream.pauses)]:
+            if open_outages.pop(outage_id, None) is not None:
+                self._open_record_ids.add(outage_id)
 
     def _clock_offset_seconds(self, row: AudioStreamRow, now_ns: int, *, same_host_boot: bool) -> float:
         """From the saved clock readings to this process's. Only a host restart needs the wall clock."""

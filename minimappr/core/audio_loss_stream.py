@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
+from types import NoneType
 from typing import Any
 
 from minimappr.core.audio_loss_events import (
@@ -221,26 +222,27 @@ def joined_window(windows: list[LossWindow]) -> LossWindow:
     )
 
 
-# What a later process needs to carry on with a stream, as JSON values.
-_SAVED_FIELDS = (
-    "next_position",
-    "units_per_second",
-    "wrap_modulus",
-    "last_sequence",
-    "boot_session",
-    "boot_id",
-    "started_monotonic_seconds",
-    "last_arrival_ns",
-    "last_arrival_monotonic_seconds",
-    "capture_end_ns",
-    "batch_seconds",
-    "live_lead_seconds",
-    "previous_live_lead_seconds",
-    "live_lead_until_seconds",
-    "server_stopped_ns",
-    "start_uncertain_seconds",
-    "host_restarted",
-)
+# What a later process needs to carry on with a stream, as JSON values. The types are
+# checked on reading: a wrong one would only show while audio is received.
+_SAVED_FIELDS: dict[str, tuple[type, ...]] = {
+    "next_position": (int,),
+    "units_per_second": (int, float),
+    "wrap_modulus": (int, NoneType),
+    "last_sequence": (int, NoneType),
+    "boot_session": (str,),
+    "boot_id": (int, str, NoneType),
+    "started_monotonic_seconds": (int, float),
+    "last_arrival_ns": (int,),
+    "last_arrival_monotonic_seconds": (int, float),
+    "capture_end_ns": (int,),
+    "batch_seconds": (int, float),
+    "live_lead_seconds": (int, float),
+    "previous_live_lead_seconds": (int, float),
+    "live_lead_until_seconds": (int, float),
+    "server_stopped_ns": (int, NoneType),
+    "start_uncertain_seconds": (int, float),
+    "host_restarted": (bool,),
+}
 
 
 def saved_stream(stream: NodeStream, summarize: Callable[[dict[str, Any] | None], Any]) -> dict[str, Any]:
@@ -255,7 +257,15 @@ def saved_stream(stream: NodeStream, summarize: Callable[[dict[str, Any] | None]
 
 
 def restored_stream(saved: dict[str, Any], *, clock_offset_seconds: float) -> NodeStream:
-    """``clock_offset_seconds`` turns the saved process's clock readings into this one's."""
+    """``clock_offset_seconds`` turns the saved process's clock readings into this one's.
+
+    Raises KeyError, TypeError or ValueError if ``saved`` is damaged or of another version.
+    """
+    for name, types in _SAVED_FIELDS.items():
+        if not isinstance(saved[name], types):
+            raise TypeError(f"{name} is {saved[name]!r}")
+    if saved["units_per_second"] <= 0:
+        raise ValueError("units_per_second is not positive")
     stream = NodeStream(
         **{
             **saved,
