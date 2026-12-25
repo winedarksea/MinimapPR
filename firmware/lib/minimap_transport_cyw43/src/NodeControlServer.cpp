@@ -14,8 +14,9 @@ namespace {
 
 constexpr size_t kMaxMethodBytes = 8;
 constexpr size_t kMaxTargetBytes = 192;
-constexpr size_t kMaxBodyBytes = 2048;
-constexpr size_t kMaxResponseBytes = 2048;
+// Fits the stats body with every counter at its widest (about 2.6 KB).
+constexpr size_t kMaxBodyBytes = 2816;
+constexpr size_t kMaxHeaderBytes = 192;
 constexpr uint8_t kIdlePollAbortThreshold = 12;
 
 bool appendCopy(char* dest, size_t destBytes, const char* src, size_t srcBytes) {
@@ -324,6 +325,7 @@ bool NodeControlServer::prepareStatsBody(char* bodyBuffer, size_t bodyBufferByte
       "{\"frames_captured\":%llu,\"frames_published\":%llu,\"frames_dropped\":%llu,"
       "\"publish_errors\":%llu,\"packet_continuity_violations\":%llu,"
       "\"queue_overflows\":%llu,\"discarded_batches\":%llu,\"queue_depth\":%u,\"queue_slots_high_water\":%u,"
+      "\"held_publish_attempts\":%llu,\"longest_loop_gap_us\":%lu,"
       "\"queue_slots_capacity\":%u,\"queued_packet_depth\":%u,\"queued_packet_capacity\":%u,"
       "\"active_publish_packet_depth\":%u,\"active_publish_packet_capacity\":%u,\"last_packet_age_us\":%llu,"
       "\"last_audio_drain_duration_us\":%u,\"last_publisher_pump_duration_us\":%u,"
@@ -347,6 +349,8 @@ bool NodeControlServer::prepareStatsBody(char* bodyBuffer, size_t bodyBufferByte
       static_cast<unsigned long long>(stats.discardedBatches),
       static_cast<unsigned>(stats.queueDepth),
       static_cast<unsigned>(stats.queueSlotsHighWater),
+      static_cast<unsigned long long>(stats.heldPublishAttempts),
+      static_cast<unsigned long>(stats.longestLoopGapUs),
       static_cast<unsigned>(stats.queueSlotsCapacity),
       static_cast<unsigned>(stats.queuedPacketDepth),
       static_cast<unsigned>(stats.queuedPacketCapacity),
@@ -538,31 +542,34 @@ err_t NodeControlServer::sendJsonAndClose(
     return ERR_ABRT;
   }
 
-  char response[kMaxResponseBytes] = {};
+  // Header and body are written separately: joining them needs a second
+  // body-sized buffer on the small lwIP callback stack.
+  char header[kMaxHeaderBytes] = {};
   const size_t bodyBytes = std::strlen(jsonBody);
-  const int responseBytes = std::snprintf(
-      response,
-      sizeof(response),
+  const int headerBytes = std::snprintf(
+      header,
+      sizeof(header),
       "HTTP/1.1 %d %s\r\n"
       "Connection: close\r\n"
       "Cache-Control: no-store\r\n"
       "Content-Type: application/json\r\n"
-      "Content-Length: %lu\r\n\r\n"
-      "%s",
+      "Content-Length: %lu\r\n\r\n",
       statusCode,
       reason,
-      static_cast<unsigned long>(bodyBytes),
-      jsonBody);
-  if (responseBytes <= 0 || static_cast<size_t>(responseBytes) >= sizeof(response)) {
+      static_cast<unsigned long>(bodyBytes));
+  if (headerBytes <= 0 || static_cast<size_t>(headerBytes) >= sizeof(header)) {
     closeActiveClient(true);
     return ERR_ABRT;
   }
 
-  const err_t writeErr = tcp_write(
+  err_t writeErr = tcp_write(
       tpcb,
-      response,
-      static_cast<uint16_t>(responseBytes),
-      TCP_WRITE_FLAG_COPY);
+      header,
+      static_cast<uint16_t>(headerBytes),
+      TCP_WRITE_FLAG_COPY | TCP_WRITE_FLAG_MORE);
+  if (writeErr == ERR_OK) {
+    writeErr = tcp_write(tpcb, jsonBody, static_cast<uint16_t>(bodyBytes), TCP_WRITE_FLAG_COPY);
+  }
   if (writeErr != ERR_OK) {
     closeActiveClient(true);
     return ERR_ABRT;
