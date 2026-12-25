@@ -229,6 +229,7 @@ SETTINGS_FIELDS_NOT_IN_FLAT_CONFIG_BY_GROUP: dict[str, tuple[str, ...]] = {
         "reporting_window_seconds",
         "omni_suppression_scope",
         "omni_suppression_max_distance_m",
+        "pipeline_drop_summary_interval_seconds",
     ),
     "object_recording": ("iamf_ambi_profile",),
     "speech": ("speech_audio_dir",),

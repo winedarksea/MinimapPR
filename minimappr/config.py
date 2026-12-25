@@ -1079,6 +1079,8 @@ def _load_federation_peers(*, raw_json: str | None, config_path: Path) -> tuple[
 @dataclass(slots=True)
 class Settings:
     process_role: str = "combined"
+    # Ordinary pipeline drops are logged as counts this often (core/pipeline_drop_summary.py).
+    pipeline_drop_summary_interval_seconds: float = 300.0
     host: str = "0.0.0.0"
     port: int = 8080
     # Client connections (core/tcp_keepalive.py): after this much silence the kernel
@@ -2405,6 +2407,8 @@ class Settings:
         if not (0.0 <= self.min_localization_confidence <= 1.0):
             raise ValueError("MINIMAPPR_MIN_LOCALIZATION_CONFIDENCE must be in [0,1]")
         self.process_role = self.process_role.strip().lower() or "combined"
+        if self.pipeline_drop_summary_interval_seconds <= 0.0:
+            raise ValueError("MINIMAPPR_PIPELINE_DROP_SUMMARY_INTERVAL_SECONDS must be > 0")
         if self.process_role not in {"combined", "api", "ingest"}:
             raise ValueError("MINIMAPPR_PROCESS_ROLE must be one of combined/api/ingest")
         self.ingest_backend = self.ingest_backend.strip().lower() or "python"
@@ -3193,6 +3197,9 @@ class Settings:
             ingest_backend = ingest_backend_raw
         kwargs: dict[str, object] = dict(
             process_role=_env_str("MINIMAPPR_PROCESS_ROLE", "combined"),
+            pipeline_drop_summary_interval_seconds=_env_float(
+                "MINIMAPPR_PIPELINE_DROP_SUMMARY_INTERVAL_SECONDS", 300.0
+            ),
             host=_env_str("MINIMAPPR_HOST", "0.0.0.0"),
             port=_env_int("MINIMAPPR_PORT", 8080),
             tcp_keepalive_idle_seconds=_env_int("MINIMAPPR_TCP_KEEPALIVE_IDLE_SECONDS", 30),
