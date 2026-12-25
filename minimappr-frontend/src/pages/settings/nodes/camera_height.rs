@@ -3,6 +3,7 @@
 //! A click on the map has no height. The server takes the ground there to be as
 //! high as the ground under the camera, which it gets from this value.
 
+use super::detail::fetch_capability_config;
 use super::patch_node;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -55,11 +56,15 @@ pub fn CameraHeightField(
             }
         };
         let id = node_id.clone();
-        let body = serde_json::json!({
-            "capability_config": with_height_above_ground(&capability_config, height_m)
-        });
         spawn_local(async move {
-            match patch_node(&id, body).await {
+            let saved = match fetch_capability_config(&id).await {
+                Ok(current) => {
+                    let config = with_height_above_ground(&current, height_m);
+                    patch_node(&id, serde_json::json!({ "capability_config": config })).await
+                }
+                Err(message) => Err(message),
+            };
+            match saved {
                 Ok(()) => reload.run(()),
                 Err(message) => error.set(Some(message)),
             }

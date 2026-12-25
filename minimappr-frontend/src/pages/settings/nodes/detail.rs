@@ -3,6 +3,7 @@
 //! before the live poll populates the shared `nodes` signal.
 
 use super::audio_pipeline::AudioPipelineSection;
+use super::camera_calibration::CameraCalibration;
 use super::camera_height::CameraHeightField;
 use super::placement::{placement_applies, PlacementField};
 use super::{capability_tone, patch_node};
@@ -96,6 +97,11 @@ impl NodeDetail {
             .map(|map| map.contains_key(key))
             .unwrap_or(false)
     }
+}
+
+/// The stored capability settings as they are now: calibration changes them while the page is open.
+pub(super) async fn fetch_capability_config(node_id: &str) -> Result<serde_json::Value, String> {
+    fetch_node(node_id).await.map(|node| node.capability_config)
 }
 
 async fn fetch_node(node_id: &str) -> Result<NodeDetail, String> {
@@ -504,6 +510,7 @@ fn PtzSection(node: NodeDetail, reload: Callback<()>) -> impl IntoView {
                 <PtzLiveView node_id=node_id.clone() track_id=None />
             </div>
             <CameraHeightField node_id=node_id.clone() capability_config=node.capability_config.clone() reload=reload />
+            <CameraCalibration node_id=node_id.clone() />
         </section>
     }
 }

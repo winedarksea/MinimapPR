@@ -121,7 +121,7 @@ class PtzCalibrationControlMixin:
             sightings.append(MountSighting(str(tag_id), pan_deg, elevation_deg, point_m))
         picture = driver.picture_settings()
         fit = fit_mount(sightings, camera_m, upside_down=picture.camera_is_upside_down)
-        report = _report(fit)
+        report = _report(fit, tag_positions_m, relative_to_camera)
         if fit.rms_error_deg > MountFitConfig().largest_rms_error_deg:
             logger.warning("camera %s calibration refused: %s", runtime.spec.id, report)
             raise CalibrationError("measurements_disagree:" + _worst_tag(fit))
@@ -179,15 +179,18 @@ def _worst_tag(fit: MountFit) -> str:
     return max(errors, key=errors.get)
 
 
-def _report(fit: MountFit) -> dict[str, Any]:
+def _report(fit: MountFit, tag_positions_m: dict[int, Vec3], relative_to_camera: bool) -> dict[str, Any]:
     return {
         "method": fit.method,
         "level_mount_reason": fit.level_mount_reason,
         "aim_uncertainty_deg": round(fit.aim_uncertainty_deg, 2),
         "rms_error_deg": round(fit.rms_error_deg, 2),
+        # As entered, so the settings page can show them again.
+        "relative_to_camera": relative_to_camera,
         "tags": [
             {
                 "tag_id": int(label),
+                "position_m": tag_positions_m[int(label)],
                 "error_deg": round(error, 2),
                 "error_deg_without_itself": (
                     round(fit.error_deg_without_itself[label], 2) if label in fit.error_deg_without_itself else None

@@ -40,9 +40,8 @@ the [README](../README.md): the "PTZ camera slew-to-track" feature, `pip install
 ## Reolink driver
 
 Tested against an RLC-823S1, firmware v3.1.0.4885. It provides stills, live view, status,
-manual control and click-to-center. **Aiming at a track or map point is refused with
-`not_calibrated`**: the driver knows how far the camera turns, but not which way its zero
-faces.
+manual control, click-to-center and, once [calibrated](#calibration-reolink-driver), aiming at
+tracks and map points.
 
 The camera only offers "start moving" and "stop", and reports its position in motor counts
 about 0.3 s late. On the real camera, 16 test moves ended within 0.7 degrees of the target.

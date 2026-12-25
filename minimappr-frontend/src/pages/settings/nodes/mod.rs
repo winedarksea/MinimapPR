@@ -2,6 +2,7 @@
 //! and a capability-driven per-node detail page (`NodeDetailView`).
 
 mod audio_pipeline;
+pub(crate) mod camera_calibration;
 mod camera_height;
 mod detail;
 mod placement;

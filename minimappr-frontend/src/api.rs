@@ -2,6 +2,8 @@ use crate::state::{
     Alert, AppState, CopStatus, Detection, FusionStatus, NodeOmniDetectionSummary, NodeStatus,
     Track, TranscriptLine, ZoneOccupancyState, ZoneSpec, MAX_FEED_LEN,
 };
+use crate::pages::settings::nodes::camera_calibration::CalibrationState;
+use crate::ptz_messages::describe_ptz_failure;
 use crate::state::track_live_merge::merge_polled_tracks;
 use futures::StreamExt;
 use gloo_net::http::Request;
@@ -725,6 +727,63 @@ async fn hass_action(url: &str) -> Result<(), String> {
         .ok()
         .and_then(|value| value.get("detail").and_then(|d| d.as_str()).map(String::from));
     Err(detail.unwrap_or(body))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum CalibrationAction {
+    Survey,
+    PointedAt,
+    Fit,
+    Clear,
+}
+
+pub async fn get_camera_calibration(node_id: &str) -> Result<CalibrationState, String> {
+    let resp = Request::get(&effector_url(node_id, "calibration"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.ok() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+/// Run a calibration step. The state comes back after a refused step too.
+pub async fn camera_calibration_action(
+    node_id: &str,
+    action: CalibrationAction,
+    body: &serde_json::Value,
+) -> (Result<(), String>, Option<CalibrationState>) {
+    let request = match action {
+        CalibrationAction::Survey => Request::post(&effector_url(node_id, "calibration/survey")),
+        CalibrationAction::PointedAt => Request::post(&effector_url(node_id, "calibration/pointed-at")),
+        CalibrationAction::Fit => Request::post(&effector_url(node_id, "calibration/fit")),
+        CalibrationAction::Clear => Request::delete(&effector_url(node_id, "calibration")),
+    };
+    let answer = async {
+        request
+            .json(body)
+            .map_err(|e| e.to_string())?
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|e| e.to_string())
+    };
+    let answer = match answer.await {
+        Ok(answer) => answer,
+        Err(message) => return (Err(message), None),
+    };
+    let text = |key: &str| answer.get(key).and_then(|value| value.as_str());
+    let outcome = if text("status") == Some("COMPLETED") {
+        // A completed survey can still have missed a tag.
+        text("detail").map_or(Ok(()), |detail| Err(describe_ptz_failure(detail)))
+    } else {
+        Err(describe_ptz_failure(text("failure_class").unwrap_or("action failed")))
+    };
+    let state = answer.get("state").and_then(|state| serde_json::from_value(state.clone()).ok());
+    (outcome, state)
 }
 
 /// Arm a camera node's PTZ effector so it will accept slew/aim actions.

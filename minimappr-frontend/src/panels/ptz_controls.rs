@@ -159,10 +159,13 @@ pub fn PtzAngleReadout(node_id: String) -> impl IntoView {
     let readout = Memo::new(move |_| {
         state.ptz_nodes.with(|nodes| {
             let status = nodes.iter().find(|node| node.node_id == node_id)?.ptz_status.as_ref()?;
-            let (pan, tilt) = (status.pan_deg?, status.tilt_deg?);
+            let angles = match (status.bearing_deg, status.elevation_deg) {
+                (Some(bearing), Some(elevation)) => format!("bearing {bearing:.1}° · elevation {elevation:.1}°"),
+                _ => format!("pan {:.1}° · tilt {:.1}°", status.pan_deg?, status.tilt_deg?),
+            };
             let zoom = status.zoom.map(|zoom| format!(" · {zoom:.1}×")).unwrap_or_default();
             let moving = if status.state == "slewing" { " · moving" } else { "" };
-            Some(format!("pan {pan:.1}° · tilt {tilt:.1}°{zoom}{moving}"))
+            Some(format!("{angles}{zoom}{moving}"))
         })
     });
     view! {
