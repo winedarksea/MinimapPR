@@ -1111,6 +1111,14 @@ class Settings:
     # dropped. A node raises at most one per upload, so 256 covers a storage
     # block far longer than any housekeeping pass.
     ingest_pending_bit_report_limit: int = 256
+    # Audio outage records (core/audio_outage_recorder.py). A gap losing more than
+    # the minimum gets its own record; shorter ones only add to the daily totals.
+    ingest_outage_min_seconds: float = 2.0
+    # Missing audio that still arrives within this time is not lost. Nodes hold
+    # audio for about 3 s. A node silent for longer is listed as an ongoing outage.
+    ingest_outage_late_audio_window_seconds: float = 10.0
+    # A link that keeps dropping must not fill the database.
+    ingest_outage_records_per_node_per_day: int = 200
     # How often a split ``process_role=ingest`` process re-reads operator node
     # overrides (orientation, sensor offsets, position) from the shared DB, so a
     # PATCH /api/v1/nodes/{id} applies without restarting ingest. 0 disables.
@@ -1968,6 +1976,8 @@ class Settings:
     retention_long_seconds: int = 63_072_000
     retention_experiment_seconds: int = 21_600
     retention_bit_reports_seconds: int = 604_800
+    # Outage records and daily audio-loss totals (small rows); -1 keeps them.
+    retention_audio_outages_seconds: int = 7_776_000
     retention_pings_seconds: int = 86_400
     retention_track_updates_seconds: int = 604_800
     retention_alerts_seconds: int = 2_592_000
@@ -2464,6 +2474,11 @@ class Settings:
                 "MINIMAPPR_INGEST_RETRANSMIT_IN_FLIGHT_WAIT_SECONDS must be > 0 and below "
                 "MINIMAPPR_INGEST_REQUEST_TIMEOUT_SECONDS (the wait must end before the route times out)"
             )
+        for outage_setting in ("ingest_outage_min_seconds", "ingest_outage_late_audio_window_seconds"):
+            if not (math.isfinite(getattr(self, outage_setting)) and getattr(self, outage_setting) > 0.0):
+                raise ValueError(f"MINIMAPPR_{outage_setting.upper()} must be a finite value > 0")
+        if self.ingest_outage_records_per_node_per_day < 0:
+            raise ValueError("MINIMAPPR_INGEST_OUTAGE_RECORDS_PER_NODE_PER_DAY must be >= 0")
         if not math.isfinite(self.node_override_sync_interval_seconds) or self.node_override_sync_interval_seconds < 0.0:
             raise ValueError("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS must be a finite value >= 0")
         if not self.ingest_base_url:
@@ -3058,6 +3073,7 @@ class Settings:
             "retention_long_seconds",
             "retention_experiment_seconds",
             "retention_bit_reports_seconds",
+            "retention_audio_outages_seconds",
             "retention_pings_seconds",
             "retention_track_updates_seconds",
             "retention_alerts_seconds",
@@ -3245,6 +3261,11 @@ class Settings:
             ingest_retransmit_in_flight_wait_seconds=_env_float(
                 "MINIMAPPR_INGEST_RETRANSMIT_IN_FLIGHT_WAIT_SECONDS", 2.0
             ),
+            ingest_outage_min_seconds=_env_float("MINIMAPPR_INGEST_OUTAGE_MIN_SECONDS", 2.0),
+            ingest_outage_late_audio_window_seconds=_env_float(
+                "MINIMAPPR_INGEST_OUTAGE_LATE_AUDIO_WINDOW_SECONDS", 10.0
+            ),
+            ingest_outage_records_per_node_per_day=_env_int("MINIMAPPR_INGEST_OUTAGE_RECORDS_PER_NODE_PER_DAY", 200),
             node_override_sync_interval_seconds=_env_float("MINIMAPPR_NODE_OVERRIDE_SYNC_INTERVAL_SECONDS", 2.0),
             ingest_base_url=_env_str("MINIMAPPR_INGEST_BASE_URL", ""),
             ingest_backend=ingest_backend,
@@ -4048,6 +4069,7 @@ class Settings:
             retention_long_seconds=_env_int("MINIMAPPR_RETENTION_LONG_SECONDS", 63_072_000),
             retention_experiment_seconds=_env_int("MINIMAPPR_RETENTION_EXPERIMENT_SECONDS", 21_600),
             retention_bit_reports_seconds=_env_int("MINIMAPPR_RETENTION_BIT_REPORTS_SECONDS", 604_800),
+            retention_audio_outages_seconds=_env_int("MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS", 7_776_000),
             retention_pings_seconds=_env_int("MINIMAPPR_RETENTION_PINGS_SECONDS", 86_400),
             retention_track_updates_seconds=_env_int("MINIMAPPR_RETENTION_TRACK_UPDATES_SECONDS", 604_800),
             retention_alerts_seconds=_env_int("MINIMAPPR_RETENTION_ALERTS_SECONDS", 2_592_000),
@@ -4843,6 +4865,18 @@ class Settings:
             median_channel_level=self.trigger_noise_floor_median_channel_level_enabled,
         )
     # --- end Field Mode W3-attribution ---
+
+    def audio_outage_recorder_config(self):
+        from minimappr.core.audio_loss_tracker import AudioLossTrackerConfig
+        from minimappr.core.audio_outage_recorder import AudioOutageRecorderConfig
+
+        return AudioOutageRecorderConfig(
+            tracker=AudioLossTrackerConfig(
+                outage_min_seconds=self.ingest_outage_min_seconds,
+                late_audio_window_seconds=self.ingest_outage_late_audio_window_seconds,
+            ),
+            records_per_node_per_day=self.ingest_outage_records_per_node_per_day,
+        )
 
     def storage_config(self) -> StorageConfig:
         return StorageConfig(

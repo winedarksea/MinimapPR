@@ -50,6 +50,8 @@ from minimappr.core.bearing_fusion_partial_constraints import (
 )
 from minimappr.core.bearing_fusion_track_velocity import track_velocity_on_cone
 from minimappr.core.audio_buffer import AudioCoverageStats, MultiSensorBuffer, coverage_stats_for_mask
+from minimappr.core.audio_outage_recorder import AudioOutageRecorder
+from minimappr.core.event_loop_stall_monitor import EventLoopStallMonitor
 from minimappr.core.beamforming import create_beamformer
 from minimappr.core.classification_chunking import ClassificationChunkingPolicy
 from minimappr.core.classification import ClassificationOrchestrator, ClassifiedResult
@@ -608,6 +610,7 @@ class FusionNode:
         # One same-event gate for the broadband trigger and every family (plan 2C).
         same_event_gate = same_event_gate_from_settings(settings)
         impulse_family_enabled = bool(settings.localization_impulse_family_enabled)
+        self._audio_outage_recorder = AudioOutageRecorder(storage, settings.audio_outage_recorder_config())
         self._ingest_processor = IngestProcessor(
             localization_config=self.localization_config,
             fusion_config=self.fusion_config,
@@ -634,6 +637,7 @@ class FusionNode:
             node_position_kde_sample_interval_seconds=settings.node_position_kde_sample_interval_seconds,
             node_position_kde_sample_count_cap=settings.node_position_kde_sample_count_cap,
             pending_bit_report_limit=settings.ingest_pending_bit_report_limit,
+            audio_outage_recorder=self._audio_outage_recorder,
             gps_2d_altitude_mode=getattr(settings, "gps_2d_altitude_mode", "site_origin"),
             # Field Mode W3-attribution: noise-floor-relative trigger (None = absolute gate only).
             # The impulse family (plan 2A) needs its short-block sub-decision even
@@ -832,6 +836,7 @@ class FusionNode:
 
         self._stopping = False
         await self._ingest_processor.hydrate_position_estimator_states()
+        await self._audio_outage_recorder.start()
         corrected_label_names = await correct_persisted_birdnet_species_label_categories(
             self.storage, self.taxonomy_provider
         )
@@ -1052,6 +1057,9 @@ class FusionNode:
         self._rules_workers.clear()
         if not await self._ingest_processor.drain_background_writes(join_timeout_s):
             self._last_error = "Timeout saving pending node metadata during shutdown"
+        # After the node rows, which the records reference.
+        if not await self._audio_outage_recorder.stop(join_timeout_s):
+            self._last_error = "Timeout saving audio loss records during shutdown"
 
     # ------------------------------------------------------------------
     # Ingest — delegates to IngestProcessor
@@ -1355,6 +1363,7 @@ class FusionNode:
             "last_trigger_ns": self._ingest_processor.last_trigger_ns,
             "trigger_funnel": self._ingest_processor.trigger_funnel_snapshot(),
             "ingest_metadata_writer": self._ingest_processor.metadata_writer_snapshot(),
+            "audio_outage_recorder": self._audio_outage_recorder.snapshot(),
             "last_error": self._last_error,
             "registered_nodes": len(nodes),
             "metrics": asdict(self._metrics),
@@ -1375,6 +1384,10 @@ class FusionNode:
         metrics.localization_excluded_sensor_recent_counts_by_sensor = recent_by_sensor
         metrics.localization_excluded_sensor_recent_counts_by_reason = counts_by_reason(recent_by_sensor)
         metrics.localization_excluded_sensor_recent_window_seconds = ledger.recent_window_seconds
+
+    def set_event_loop_stall_monitor(self, monitor: EventLoopStallMonitor) -> None:
+        """Lets outage records say whether this server was stalled at the time."""
+        self._audio_outage_recorder.set_event_loop_stall_monitor(monitor)
 
     def queue_bit_report(self, report: dict[str, Any]) -> None:
         """Save a BIT report raised on the audio path without waiting for storage."""

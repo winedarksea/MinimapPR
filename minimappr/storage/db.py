@@ -18,6 +18,7 @@ import aiosqlite
 from pydantic import ValidationError
 
 from minimappr.storage import node_artifact_queries, node_registry_sync_queries
+from minimappr.storage.audio_outage_store import AudioOutageStoreMixin, ensure_audio_outage_tables
 from minimappr.storage.detection_embedding_store import DetectionEmbeddingStoreMixin
 from minimappr.storage.detection_foreign_key_indexes import ensure_detection_foreign_key_indexes
 from minimappr.storage.evidence_clip_queries import EvidenceClipStoreMixin, alert_audio_view
@@ -126,6 +127,7 @@ class Storage(
     SourceTrajectoryStoreMixin,
     TranscriptStoreMixin,
     DetectionEmbeddingStoreMixin,
+    AudioOutageStoreMixin,
     EvidenceClipStoreMixin,
 ):
     def __init__(self, db_path: Path) -> None:
@@ -681,6 +683,7 @@ class Storage(
         await self._ensure_evidence_clip_schema()
         await ensure_detection_foreign_key_indexes(db)
         await ensure_housekeeping_indexes(db)
+        await ensure_audio_outage_tables(db)
         await self._deduplicate_reporting_window_canonicals()
         await self._ensure_reporting_window_uniqueness_index()
         await self._migrate_effectors_into_nodes()

@@ -23,6 +23,8 @@ import numpy as np
 
 from minimappr.config import FusionConfig, LocalizationConfig
 from minimappr.core.audio_buffer import MultiSensorBuffer
+from minimappr.core.audio_loss_events import ObservedFrame
+from minimappr.core.audio_outage_recorder import AudioOutageRecorder
 from minimappr.core.cross_node_timing_trust import cross_node_timing_untrusted, node_clock_skew_exceeds_trust
 from minimappr.core.geo import LocalCoordinateFrame
 from minimappr.core.ingest_health import IngestHealthClassifier, runner_stats_from_timing_diagnostics
@@ -190,6 +192,7 @@ class IngestProcessor:
         node_position_kde_sample_count_cap: int = 4096,
         position_fix_monotonic_clock: Callable[[], float] = time.monotonic,
         pending_bit_report_limit: int = 256,
+        audio_outage_recorder: AudioOutageRecorder | None = None,
         gps_2d_altitude_mode: str = "site_origin",
         relative_trigger: NoiseFloorRelativeTrigger | None = None,
         relative_trigger_short_block_seconds: float | None = None,
@@ -250,6 +253,8 @@ class IngestProcessor:
         self._buffer = buffer
         self._storage = storage
         self._metadata_writer = IngestMetadataWriter(storage, pending_bit_report_limit=pending_bit_report_limit)
+        # Started and stopped by the owner; None: lost audio is not recorded.
+        self._audio_outage_recorder = audio_outage_recorder
         self._coordinate_frame = coordinate_frame
         self._preprocessor_factory = preprocessor_factory
         self._live_ingest_state = live_ingest_state or LiveIngestState()
@@ -461,6 +466,8 @@ class IngestProcessor:
         # First, and before any await: a refresh waiting for the write lock would
         # otherwise re-create the deleted row.
         self._metadata_writer.discard_node(node_id)
+        if self._audio_outage_recorder is not None:
+            self._audio_outage_recorder.forget_node(node_id)
         await self.reset_position_estimator(node_id)
         self._persisted_node_ids.discard(node_id)
         self._last_trusted_altitude_m.pop(node_id, None)
@@ -755,6 +762,22 @@ class IngestProcessor:
             await self._live_ingest_state.release_reserved_frame(frame_identity)
             raise
         await self._live_ingest_state.commit_reserved_frame(frame_identity)
+        if self._audio_outage_recorder is not None and frame.source_type == "raw_sensor":
+            self._audio_outage_recorder.observe(
+                ObservedFrame(
+                    node_id=normalized_node.id,
+                    boot_session=boot_session,
+                    start_sample_index=frame.start_sample_index,
+                    end_sample_index=frame.end_sample_index,
+                    sequence=frame.sequence,
+                    sample_rate_hz=frame.sample_rate_hz,
+                    sample_count=audio.shape[1],
+                    capture_start_ns=frame.start_time_ns,
+                    capture_end_ns=frame.start_time_ns + audio.shape[1] * 1_000_000_000 // frame.sample_rate_hz,
+                    received_ns=server_received_ns,
+                    timing_diagnostics=frame.timing_diagnostics,
+                )
+            )
         # After the append: the measured residual and step state include this frame.
         buffer_clock_trust = await self._buffer.sensor_clock_trust(runtime.sensor_ids[0]) if runtime.sensor_ids else None
         residual_over_hard_limit = buffer_clock_trust is not None and buffer_clock_trust.timeline_residual_over_hard_limit

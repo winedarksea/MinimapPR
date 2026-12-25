@@ -251,6 +251,8 @@ Environment variables override `data/config.yml`, which in turn overrides the bu
 - `MINIMAPPR_RETENTION_ALERTS_SECONDS` (default `2592000`, `-1` disables cleanup)
 - `MINIMAPPR_RETENTION_ENVIRONMENT_SECONDS` (default `604800`, `-1` disables cleanup)
 - `MINIMAPPR_RETENTION_DROPPED_TRACKS_SECONDS` (default `604800`, `-1` disables cleanup)
+- `MINIMAPPR_RETENTION_AUDIO_OUTAGES_SECONDS` (default `7776000`, `-1` disables cleanup): lost-audio records and daily
+  totals, served by `GET /api/v1/audio-outages`
 
 **Site geometry**
 - `MINIMAPPR_SITE_ORIGIN_SOURCE` (`auto` default; uses the midpoint of active nodes with GPS `position_geo` when available, otherwise the configured fallback coordinates)
