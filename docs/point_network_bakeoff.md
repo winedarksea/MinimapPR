@@ -670,9 +670,14 @@ the sidecar median going from 60 to 72 m. The typical error does fall by 5-8 %, 
 It was not shipped either, because the rule asked for smaller errors and this changes none. It is still well short of 95 %,
 and part of its gain is simply a region 35-50 % wider. With today's weights only the M factor has an effect.
 
-Not measured: E8 (the candidate had already failed), the Rust solver, and the curve or the 30 µs scale alone on fresh seeds.
-The code, the curve and the commands are on the local branch `pair-region-weights-experiment`, not meant for merging. Fresh
-seeds 20000-20059 (solver scenes) and 21000-21029 (site errors) are now used up.
+**The region change alone on E8** (Rust solver, 600 fresh scenes, 474 calls fixed): coverage 0.865 → 0.888
+[+0.011, +0.038]. No position moved, no fix was lost, and no call that was covered before stopped being covered. The median
+region radius goes from 2.03 to 2.22 m (17 % wider on average), the 90th percentile from 37 to 55 m. Four-node networks stay
+the weakest at 0.768. The sidecar's own SRP localizer does not use this solve and does not change.
+
+Not measured: the curve on E8 (the candidate had already failed), and the curve or the 30 µs scale alone on fresh seeds. The
+trial code was not kept. Fresh seeds 20000-20059 (solver scenes), 21000-21029 (site errors) and E8 8200001-8200600 are now
+used up.
 
 **What would change it.** A quality measure other than Q that tells good pairs from bad ones after the outlier step. Another
 curve over Q is unlikely to help.
