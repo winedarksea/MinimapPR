@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -42,6 +43,7 @@ def test_an_explicit_onednn_choice_is_kept() -> None:
 # 32 different YAMNet patch counts, called from as many threads as the server's
 # to_thread pool: oneDNN keeps its kernels per thread and per input shape.
 _CLASSIFY_MANY_LENGTHS = """
+import importlib.util
 import json
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
@@ -60,7 +62,8 @@ print(json.dumps(read_process_memory()["anonymous_executable_mapped_bytes"] - be
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
 def test_generated_code_stays_flat_over_32_clip_lengths() -> None:
-    pytest.importorskip("tensorflow")
+    if importlib.util.find_spec("tensorflow") is None:  # importing it here would load it into pytest
+        pytest.skip("tensorflow is not installed")
     grown_bytes = json.loads(_run_python(_CLASSIFY_MANY_LENGTHS))
     # Measured 0 with oneDNN off and about 450 MiB with it on.
     assert grown_bytes < 16 * MEBIBYTE
