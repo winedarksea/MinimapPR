@@ -45,11 +45,19 @@ class ZoneMatcher:
         self._refresh_interval_seconds = max(1.0, refresh_interval_seconds)
         self._last_refresh_ns = 0
         self._zones: list[_ZoneShape] = []
+        self._refresh_requested = False
+
+    def request_refresh(self) -> None:
+        """Re-read the zones on the next use: they were just edited."""
+        self._refresh_requested = True
 
     async def refresh_if_due(self, now_ns: int | None = None) -> None:
         now = now_ns if now_ns is not None else time.time_ns()
-        if now - self._last_refresh_ns < int(self._refresh_interval_seconds * 1_000_000_000):
+        interval_ns = int(self._refresh_interval_seconds * 1_000_000_000)
+        if not self._refresh_requested and now - self._last_refresh_ns < interval_ns:
             return
+        # Cleared before the read, so an edit that lands during it asks again.
+        self._refresh_requested = False
         rows = await self._storage.list_zones()
         zones: list[_ZoneShape] = []
         for row in rows:

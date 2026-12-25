@@ -46,6 +46,12 @@ from minimappr.api.capture_route_support import (  # recording objects contract 
     capture_pipeline_status as _capture_pipeline_status,
     sensor_ids_from_node_row as _sensor_ids_from_node_row,
 )
+from minimappr.api.hass_routes import (
+    HASS_ROUTE_PREFIX,
+    hass_router,
+    request_hass_reconcile as _request_hass_reconcile,
+    stop_hass_reconcile_forwarding,
+)
 from minimappr.api.ingest_worker_proxy import (  # recording objects contract (C1)
     ingest_runtime_base_url as _ingest_runtime_base_url,
     proxy_json_to_python_worker as _proxy_json_to_python_worker,
@@ -222,7 +228,6 @@ from minimappr.models import (
     FederationAck,
     FederationHeartbeat,
     FederationStatusResponse,
-    HassBridgeStatusResponse,
     FederationTrackSnapshot,
     FusionStatusResponse,
     MapOverlayKind,
@@ -282,6 +287,8 @@ _INGEST_PATH_PREFIXES = (
     # both roles of a split deployment.
     "/api/v1/diagnostics",
     "/api/v1/debug",
+    # The ingest process owns the MQTT bridge; the API process forwards here.
+    f"{HASS_ROUTE_PREFIX}/",
 )
 
 
@@ -573,18 +580,6 @@ def _bind_runtime_state(state, *, resolved_site_origin=None, **state_fields) -> 
         setattr(state, name, value)
     if resolved_site_origin is not None:
         _apply_site_origin_resolution(state, resolved_site_origin)
-
-
-def _request_hass_reconcile(state) -> None:
-    """Nudge the HA bridge after zone/node CRUD so entities appear/vanish now.
-
-    Synchronous by design: these are request handlers, and the bridge only sets a
-    flag its publisher picks up next cycle. The periodic reconcile is the safety
-    net if a call site is ever missed.
-    """
-    bridge = getattr(state, "hass_bridge", None)
-    if bridge is not None:
-        bridge.request_reconcile()
 
 
 def _request_site_geometry_push(state, reason: str) -> None:
@@ -1467,6 +1462,7 @@ async def _api_only_lifespan(app: FastAPI, settings: Settings):
     finally:
         shutdown_timeout_s = _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
         await stop_transcript_live_relay(app)
+        await stop_hass_reconcile_forwarding(app.state)
         if live_event_relay_client is not None:
             await live_event_relay_client.stop()
         await _stop_site_geometry_publisher(app.state)
@@ -1697,6 +1693,7 @@ app.include_router(entity_router)  # Field Mode W3-entity: GET /api/v1/entities
 app.include_router(recording_router)  # recording objects contract (C1): /api/v1/capture*, /api/v1/recordings*
 app.include_router(speech_router)  # speech contract (C3): /api/v1/transcripts*, /api/v1/speech/*
 app.include_router(detection_similarity_router)  # GET /api/v1/detections/{id}/similar
+app.include_router(hass_router)  # Home Assistant bridge: /api/v1/integrations/hass/*
 app.include_router(live_event_relay_router)  # Wave 3B: ingest->API live relay (ingest role only)
 
 
@@ -2508,6 +2505,9 @@ def _node_row_to_runtime_spec(node: dict[str, Any]) -> NodeSpec:
 
 
 async def _broadcast_node_updated(state, node_id: str) -> None:
+    # The live event reaches the bridge only within one process; in split mode
+    # the reconcile must be asked for.
+    _request_hass_reconcile(state)
     live_hub = getattr(state, "live_hub", None)
     if live_hub is None:
         return
@@ -2578,7 +2578,6 @@ async def register_node(payload: NodeRegistrationRequest, request: Request) -> d
         if node_row is not None:
             await manager.register_node(node_row)
     await _broadcast_node_updated(state, spec.id)
-    _request_hass_reconcile(state)
     node = await _enriched_node_detail(state, spec.id)
     if node is None:
         raise HTTPException(status_code=500, detail="Node registration did not persist")
@@ -4184,71 +4183,6 @@ async def debug_selftest(request: Request) -> dict:
 async def federation_status(request: Request) -> dict:
     state = _require_state(request)
     return await state.federation.status()
-
-
-@app.get("/api/v1/integrations/hass/status", response_model=HassBridgeStatusResponse)
-async def hass_status(request: Request) -> dict:
-    """Live bridge state. 200 with ``connection_state="disabled"`` when absent —
-    the Settings page needs something to render in every deployment shape,
-    including the api-only role where no bridge is built."""
-    state = _require_state(request)
-    bridge = getattr(state, "hass_bridge", None)
-    if bridge is None:
-        from minimappr.core.hass.aiomqtt_transport import aiomqtt_available
-
-        settings: Settings = state.settings
-        return {
-            "enabled": False,
-            "connection_state": "disabled",
-            "transport": None,
-            "transport_available": aiomqtt_available(),
-            "mqtt_host": settings.hass_mqtt_host,
-            "mqtt_port": settings.hass_mqtt_port,
-            "mqtt_tls_enabled": settings.hass_mqtt_tls_enabled,
-            "discovery_prefix": settings.hass_discovery_prefix,
-            "base_topic": settings.hass_base_topic,
-            "device_id": settings.hass_device_id,
-        }
-    return bridge.status()
-
-
-def _require_hass_bridge(state):
-    """503 rather than a silent success: an operator clicking "purge" needs to
-    know nothing happened."""
-    bridge = getattr(state, "hass_bridge", None)
-    if bridge is None or not bridge.enabled:
-        raise HTTPException(status_code=503, detail="The Home Assistant bridge is not enabled")
-    return bridge
-
-
-@app.post("/api/v1/integrations/hass/republish-discovery")
-async def hass_republish_discovery(request: Request) -> dict:
-    """Force a full reconcile + snapshot next cycle.
-
-    Recovery path after purging retained messages on the broker by hand: the
-    ledger would otherwise consider every entity already-published and skip it.
-    """
-    bridge = _require_hass_bridge(_require_state(request))
-    # Also the explicit re-enable after a purge, which otherwise sticks.
-    bridge.resume_discovery()
-    return {"ok": True, "connection_state": bridge.connection_state}
-
-
-@app.post("/api/v1/integrations/hass/purge-discovery")
-async def hass_purge_discovery(request: Request) -> dict:
-    """Blank every retained topic we published and clear the ledger.
-
-    Run this before uninstalling, or HA keeps the entities forever as
-    permanently-unavailable rows in its registry.
-    """
-    bridge = _require_hass_bridge(_require_state(request))
-    result = await bridge.purge_discovery()
-    # Not ok while any blank failed to queue (queue full): re-run to retry them.
-    return {
-        "ok": result.failed == 0,
-        "queued_removals": result.queued,
-        "failed_removals": result.failed,
-    }
 
 
 @app.post("/api/v1/federation/heartbeat", response_model=FederationAck)
